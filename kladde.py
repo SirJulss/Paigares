@@ -6,13 +6,15 @@
     python3 kladde.py check        # zeigt, was gefunden wurde und was fehlt
 
 Optionen: --port N, --no-window, --data DIR (Notizbücher, Standard ~/Kladde), --models DIR,
---llama-server PFAD, --size standard|klein, --no-math (nur das Textmodell, spart Speicher).
+--llama-server PFAD, --size standard|klein, --no-math (nur das Textmodell, spart Speicher),
+--cpu (Grafikkarte nicht benutzen).
 """
 from __future__ import annotations
 
 import argparse
 import json
 import os
+import shlex
 import shutil
 import signal
 import socket
@@ -40,6 +42,7 @@ CONFIG_FILE = XDG_CONFIG / "config.json"
 DEFAULTS = {
     "port": 8765, "text_port": 8781, "math_port": 8782, "size": "standard", "math": True,
     "data": str(Path.home() / "Kladde"), "models": str(XDG_DATA / "models"), "llama_server": None,
+    "gpu": True, "llama_args": [],
 }
 
 
@@ -133,7 +136,7 @@ def cmd_check(cfg: dict, args=None) -> None:
     eng = export.engine_name()
     print(f"LaTeX → PDF:   {eng or '– kein TeX gefunden (PDF-Export aus; .tex geht trotzdem)'}")
     print(f"Notizbücher:   {Path(cfg['data']).expanduser()}")
-    print(f"Speicher:      {mem_gb():.1f} GB RAM, Modelle: {cfg['size']}")
+    print(f"Speicher:      {mem_gb():.1f} GB RAM, Modelle: {cfg['size']}, {'GPU wenn möglich' if cfg['gpu'] else 'nur CPU'}")
     if not ok:
         print("\nEs fehlt noch etwas, siehe oben.")
 
@@ -154,9 +157,10 @@ BROWSERS = ["chromium", "chromium-browser", "google-chrome-stable", "google-chro
 
 
 def open_window(url: str) -> subprocess.Popen | None:
-    """An app window without browser chrome (Chromium family), else a normal browser tab."""
-    for name in BROWSERS:
-        exe = shutil.which(name)
+    """An app window without browser chrome (Chromium family), else a normal browser tab.
+    KLADDE_BROWSER picks the browser, KLADDE_BROWSER_ARGS adds flags (e.g. --ozone-platform=x11)."""
+    for name in [os.environ.get("KLADDE_BROWSER")] + BROWSERS:
+        exe = name and shutil.which(name)
         if not exe:
             continue
         profile = XDG_DATA / "fenster"
@@ -164,13 +168,31 @@ def open_window(url: str) -> subprocess.Popen | None:
         cmd = [exe, f"--app={url}", f"--user-data-dir={profile}", "--class=Kladde", "--name=kladde",
                "--no-first-run", "--no-default-browser-check", "--ozone-platform-hint=auto",
                "--enable-features=TouchpadOverscrollHistoryNavigation", "--disable-features=Translate"]
+        cmd += shlex.split(os.environ.get("KLADDE_BROWSER_ARGS", ""))
         return subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     webbrowser.open(url)
     return None
 
 
+def running_kladde(port: int) -> bool:
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/status", timeout=1) as r:
+            return "models" in json.loads(r.read())
+    except (OSError, ValueError):
+        return False
+
+
 def cmd_run(cfg: dict, args) -> None:
+    if running_kladde(cfg["port"]):  # started a second time: just show the one that runs
+        url = f"http://127.0.0.1:{cfg['port']}/"
+        print(f"Kladde läuft schon: {url}")
+        if not args.no_window:
+            win = open_window(url)
+            if win:
+                win.wait()
+        return
     binary = find_llama_server(cfg.get("llama_server"))
+    extra = ([] if cfg["gpu"] else ["-ngl", "0"]) + [str(a) for a in cfg.get("llama_args") or []]
     logs = XDG_DATA / "logs"
     models: dict = {}
     for role in ("text", "math"):
@@ -178,7 +200,7 @@ def cmd_run(cfg: dict, args) -> None:
             models[role] = None
             continue
         m, p = model_paths(cfg, role)
-        models[role] = Model(role, m, p, cfg[f"{role}_port"], binary, logs / f"{role}.log")
+        models[role] = Model(role, m, p, cfg[f"{role}_port"], binary, logs / f"{role}.log", extra)
     for m in models.values():
         if m:
             m.start()
@@ -224,6 +246,7 @@ def main() -> None:
     ap.add_argument("--size", choices=list(MODEL_SETS), help="standard (~5 GB) oder klein (~3 GB)")
     ap.add_argument("--klein", action="store_true", help="kurz für --size klein")
     ap.add_argument("--no-math", action="store_true", help="ohne Mathe-Modell (spart ~2,5 GB RAM)")
+    ap.add_argument("--cpu", action="store_true", help="Modelle nur auf der CPU rechnen (ohne Grafikkarte)")
     ap.add_argument("--text-port", type=int)
     ap.add_argument("--math-port", type=int)
     args = ap.parse_args()
@@ -236,6 +259,8 @@ def main() -> None:
         cfg["size"] = "klein"
     if args.no_math:
         cfg["math"] = False
+    if args.cpu:
+        cfg["gpu"] = False
     {"run": cmd_run, "setup": cmd_setup, "check": cmd_check}[args.command](cfg, args)
 
 

@@ -4,45 +4,58 @@ import { buildDocument, esc } from './latex.js';
 import { Sheet } from './sheet.js';
 import { Reader } from './reader.js';
 import { Preview, Editor } from './preview.js';
+import * as ink from './ink.js';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 
-async function api(method, path, body) {
+async function api(method, path, body, raw = false) {
   const r = await fetch(path, {
     method,
-    headers: body !== undefined ? { 'Content-Type': 'application/json' } : {},
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    headers: raw ? { 'Content-Type': 'application/pdf' } : body !== undefined ? { 'Content-Type': 'application/json' } : {},
+    body: raw ? body : body !== undefined ? JSON.stringify(body) : undefined,
   });
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(data.error || `Fehler ${r.status}`), { status: r.status, data });
   return data;
 }
-
 function toast(msg, ms = 3500) {
   const t = $('#toast');
   t.textContent = msg;
   t.hidden = false;
   clearTimeout(toast.t);
-  toast.t = setTimeout(() => (t.hidden = true), ms);
+  if (ms) toast.t = setTimeout(() => (t.hidden = true), ms);
 }
+const debounce = (f, ms) => { let t = 0; return (...a) => { clearTimeout(t); t = setTimeout(() => f(...a), ms); }; };
+const newPageId = () => 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const fileUrl = name => `/api/notebooks/${S.slug}/files/${name}`;
 
 // ------------------------------------------------------------------ preferences (this computer)
 const PREFS_KEY = 'kladde.prefs';
-const prefs = { fingerDraws: false, paper: 'kaestchen', showPreview: true, split: 0.56, tool: 'pen', ...JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') };
+const prefs = {
+  fingerDraws: false, showPreview: true, split: 0.58, tool: 'pen', theme: 'system', drawer: false,
+  brush: { pen: { type: 'pen', color: null, width: null }, pencil: { color: null, width: null }, marker: { color: ink.MARKER_COLORS[0].hex, width: null } },
+  eraser: { mode: 'stroke', size: 14 }, customColors: [],
+  ...JSON.parse(localStorage.getItem(PREFS_KEY) || '{}'),
+};
 const savePrefs = () => localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+for (const t of ['pen', 'pencil', 'marker']) prefs.brush[t] = { color: t === 'marker' ? ink.MARKER_COLORS[0].hex : null, width: null, ...(prefs.brush[t] || {}) };
+prefs.eraser = { mode: 'stroke', size: 14, ...(prefs.eraser || {}) };
+const COVERS = ['#2f6f6a', '#3b6fb6', '#b3413a', '#c27c1a', '#7a3db0', '#2f8a57', '#5b6270', '#c2577f'];
 
 // ------------------------------------------------------------------ state
 const S = {
-  nb: null, slug: null, rev: 0, pageIx: 0,
+  nb: null, slug: null, rev: 0, cur: null,
   pageCache: new Map(), // page id -> { cache, ver, res }
   unitPage: new Map(), // unit key -> page
-  doc: null, sel: null, selBox: null,
-  dirty: false, saving: false, again: false, saveTimer: 0,
-  pdfFor: null, tab: 'preview', frame: 0, statusFrame: 0,
-  models: null,
+  unitInfo: new Map(), // page id -> { units, status, types } for the sheet's margin chips
+  doc: null, sel: null, selPage: null, selBox: null,
+  dirtyPages: new Map(), metaDirty: false, saving: false, again: false, saveTimer: 0,
+  pdfFor: null, tab: 'preview', frame: 0, statusFrame: 0, models: null, jump: null,
 };
-const page = () => S.nb.pages[S.pageIx];
+const dirty = () => S.metaDirty || S.dirtyPages.size > 0;
+const curPage = () => S.cur || S.nb?.pages[0];
+const pageIx = pg => S.nb.pages.indexOf(pg);
 
 // ------------------------------------------------------------------ math in the preview (KaTeX)
 const mcache = new Map();
@@ -63,12 +76,13 @@ function math(m, display) {
 }
 
 // ------------------------------------------------------------------ analysis and building
+const inLatex = pg => pg.latex !== false;
 function analysisOf(pg) {
   let pc = S.pageCache.get(pg.id);
   if (!pc) S.pageCache.set(pg.id, (pc = { cache: new Map(), ver: -1, res: null }));
   if (pc.ver !== (pg._ver || 0) || !pc.res) {
     if (pc.cache.size > 600) pc.cache.clear();
-    pc.res = analyze(pg.strokes.filter(s => s.tool !== 'pencil'), { cache: pc.cache });
+    pc.res = inLatex(pg) ? analyze(pg.strokes.filter(ink.isWriting), { cache: pc.cache }) : { S: 30, units: [], pieces: [] };
     pc.ver = pg._ver || 0;
   }
   return pc.res;
@@ -90,8 +104,9 @@ function build() {
   const units = [], results = {}, overrides = {}, unitTypes = {}, strokes = new Map();
   const jobs = [];
   S.unitPage.clear();
-  const cur = page();
+  const cur = curPage();
   for (const pg of S.nb.pages) {
+    if (!inLatex(pg)) continue;
     const res = analysisOf(pg);
     const types = typesFor(pg, res.units);
     pg._types = types;
@@ -124,19 +139,27 @@ function schedule() {
 function refresh() {
   if (!S.nb) return;
   const jobs = build();
-  const pg = page();
-  const res = analysisOf(pg);
   // keep the selection on the same place when its strokes changed
-  if (S.sel && !res.units.some(u => u.key === S.sel)) {
-    const near = S.selBox && res.units.find(u => overlap(u.box, S.selBox) >= 0.5);
-    select(near ? near.key : null, null);
+  if (S.sel && S.selPage) {
+    const res = analysisOf(S.selPage);
+    if (!res.units.some(u => u.key === S.sel)) {
+      const near = S.selBox && res.units.find(u => overlap(u.box, S.selBox) >= 0.5);
+      select(near ? near.key : null, near ? S.selPage : null, null);
+    }
   }
-  const mine = S.doc.units.filter(u => S.unitPage.get(u.key) === pg);
-  preview.render(mine, { empty: EMPTY_PAGE });
+  showPreview();
   reader.lang = S.nb.settings?.lang || 'de';
   reader.sync(jobs); // calls back into refreshStatus
   if (S.tab === 'tex') showTex();
+  S.unitInfo.clear();
+  sheet.redraw();
   updatePageBar();
+}
+function showPreview() {
+  const pg = curPage();
+  if (!pg || !S.doc) return;
+  const mine = S.doc.units.filter(u => S.unitPage.get(u.key) === pg);
+  preview.render(mine, { empty: inLatex(pg) ? EMPTY_PAGE : PDF_PAGE });
 }
 function unitStatus(pg) {
   const res = analysisOf(pg), m = new Map();
@@ -149,13 +172,23 @@ function unitStatus(pg) {
   }
   return m;
 }
+function unitInfo(pg) {
+  if (!S.nb || !inLatex(pg)) return null;
+  let i = S.unitInfo.get(pg.id);
+  if (!i) {
+    const res = analysisOf(pg);
+    i = { units: res.units, status: unitStatus(pg), types: pg._types || new Map() };
+    S.unitInfo.set(pg.id, i);
+  }
+  return i;
+}
 function refreshStatus() {
   if (S.statusFrame) return;
   S.statusFrame = requestAnimationFrame(() => {
     S.statusFrame = 0;
     if (!S.nb) return;
-    const pg = page(), res = analysisOf(pg);
-    sheet.setUnits(res.units, unitStatus(pg), pg._types);
+    S.unitInfo.clear();
+    sheet.redraw();
     if (S.sel) {
       const ctx = editorCtx(S.sel);
       if (ctx) editor.update(ctx);
@@ -165,12 +198,12 @@ function refreshStatus() {
 }
 
 // ------------------------------------------------------------------ selection and the editor
-function select(key, from) {
+function select(key, pg, from) {
   S.sel = key;
-  const pg = page();
-  const u = key && analysisOf(pg).units.find(u => u.key === key);
+  S.selPage = key ? pg : null;
+  const u = key && pg && analysisOf(pg).units.find(u => u.key === key);
   S.selBox = u ? u.box : null;
-  sheet.setSelectedUnit(key, from === 'preview');
+  sheet.setSelectedUnit(u ? key : null, pg, from === 'preview');
   preview.setSelected(key, from === 'sheet');
   if (!key || !u) return editor.close();
   if (S.tab !== 'preview') setTab('preview');
@@ -178,7 +211,9 @@ function select(key, from) {
   editor.open(editorCtx(key));
 }
 function editorCtx(key) {
-  const pg = page(), res = analysisOf(pg);
+  const pg = S.selPage;
+  if (!pg) return null;
+  const res = analysisOf(pg);
   const u = res.units.find(u => u.key === key);
   if (!u) return null;
   const as = pg._types?.get(key) || null;
@@ -195,101 +230,150 @@ function editorCtx(key) {
   return { unit: u, built, pieces, as, override: (pg.overrides || {})[key] ?? null };
 }
 
-// ------------------------------------------------------------------ saving
-function changed(analysisToo = true) {
-  if (analysisToo) page()._ver = (page()._ver || 0) + 1;
-  S.dirty = true;
+// ------------------------------------------------------------------ saving: only the pages that changed
+function changed(pg, analysisToo = true) {
+  if (pg) {
+    if (analysisToo) pg._ver = (pg._ver || 0) + 1;
+    pg._v = (pg._v || 0) + 1;
+    S.dirtyPages.set(pg.id, pg._v);
+    thumbsStale(pg);
+  } else S.metaDirty = true;
   setSaveState('…');
   clearTimeout(S.saveTimer);
-  S.saveTimer = setTimeout(save, 1200);
+  S.saveTimer = setTimeout(save, 1000);
   schedule();
 }
-function serialize() {
-  // drop readings nothing refers to any more, beyond a few hundred kept for undo
-  for (const pg of S.nb.pages) {
-    const live = new Set(analysisOf(pg).pieces.flatMap(p => [p.key, 'code:' + p.key]));
-    const dead = Object.entries(pg.results).filter(([k]) => !live.has(k)).sort((a, b) => (b[1].at || 0) - (a[1].at || 0));
-    for (const [k] of dead.slice(300)) delete pg.results[k];
+// LaTeX to searchable words
+function plainText(s) {
+  return String(s || '')
+    .replace(/\\[dt]?frac\{([^{}]*)\}\{([^{}]*)\}/g, '$1/$2')
+    .replace(/\\(left|right|big|Big|bigg|quad|qquad|[,;:!])/g, ' ')
+    .replace(/\\([A-Za-z]+)\*?/g, (m, w) => (/^(text|textbf|textit|emph|mathrm|mathbf|mathit|mathcal|mathbb|operatorname|underline|overline|section|subsection|item|begin|end)$/.test(w) ? ' ' : ' ' + w + ' '))
+    .replace(/[{}$^_\\&~]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+// what the server's search reads: the recognised text of every piece on the page, with where it is
+function searchIndex(pg) {
+  if (!inLatex(pg)) return [];
+  const res = analysisOf(pg), byId = new Map(pg.strokes.map(s => [s.id, s])), out = [];
+  const over = pg.overrides || {};
+  for (const u of res.units) if (over[u.key] != null) out.push({ t: plainText(over[u.key]), bb: u.box.map(Math.round) });
+  for (const p of res.pieces) {
+    if (over[p.unit] != null) continue;
+    const r = pg.results[rkeyOf(p, pg._types?.get(p.unit))];
+    if (!r || !r.latex) continue;
+    const sts = p.ids.map(id => byId.get(id)).filter(Boolean);
+    const bb = sts.reduce((b, s) => [Math.min(b[0], s.box[0]), Math.min(b[1], s.box[1]), Math.max(b[2], s.box[2]), Math.max(b[3], s.box[3])], [Infinity, Infinity, -Infinity, -Infinity]);
+    const t = plainText(r.latex);
+    if (t) out.push({ t, bb: sts.length ? bb.map(Math.round) : null });
   }
-  return JSON.parse(JSON.stringify(S.nb, (k, v) => (k === 'box' || k.startsWith('_') ? undefined : v)));
+  return out;
+}
+function serializePage(pg) {
+  // drop readings nothing refers to any more, beyond a few hundred kept for undo
+  const live = new Set(analysisOf(pg).pieces.flatMap(p => [p.key, 'code:' + p.key]));
+  const dead = Object.entries(pg.results).filter(([k]) => !live.has(k)).sort((a, b) => (b[1].at || 0) - (a[1].at || 0));
+  for (const [k] of dead.slice(300)) delete pg.results[k];
+  return JSON.parse(JSON.stringify({ ...pg, index: searchIndex(pg) }, (k, v) => (k === 'box' || k.startsWith('_') ? undefined : v)));
 }
 async function save() {
   if (!S.nb) return;
   if (S.saving) { S.again = true; return; }
   clearTimeout(S.saveTimer);
+  if (!dirty()) return;
   S.saving = true;
-  S.dirty = false;
   if (S.frame) { cancelAnimationFrame(S.frame); S.frame = 0; refresh(); }
-  const slug = S.slug;
+  const slug = S.slug, sent = new Map(S.dirtyPages), pages = {};
+  for (const [id] of sent) {
+    const pg = S.nb.pages.find(p => p.id === id);
+    if (pg) pages[id] = serializePage(pg);
+  }
+  const body = {
+    rev: S.rev, order: S.nb.pages.map(p => p.id), pages, tex: S.doc?.tex || '',
+    meta: { title: S.nb.title, settings: S.nb.settings, nextId: S.nb.nextId },
+  };
+  S.metaDirty = false;
   try {
-    const r = await api('PUT', `/api/notebooks/${slug}`, { notebook: serialize(), rev: S.rev, tex: S.doc.tex });
-    if (slug === S.slug) S.rev = r.rev;
-    setSaveState(S.dirty ? '…' : 'gespeichert');
+    const r = await api('PUT', `/api/notebooks/${slug}`, body);
+    if (slug === S.slug) {
+      S.rev = r.rev;
+      for (const [id, v] of sent) if (S.dirtyPages.get(id) === v) S.dirtyPages.delete(id);
+    }
+    setSaveState(dirty() ? '…' : 'gespeichert');
   } catch (e) {
+    S.metaDirty = true;
     if (e.status === 409) {
       setSaveState('Konflikt');
       if (confirm('Dieses Notizbuch wurde in einem anderen Fenster geändert. Die andere Fassung laden? (Abbrechen: diese hier behalten und überschreiben)')) {
         S.saving = false;
-        return openNotebook(slug, S.pageIx);
+        S.dirtyPages.clear();
+        S.metaDirty = false;
+        return openNotebook(slug);
       }
       S.rev = e.data.rev;
-      S.dirty = true;
+      for (const pg of S.nb.pages) S.dirtyPages.set(pg.id, pg._v || 0); // overwrite: send everything
     } else {
       setSaveState('nicht gespeichert');
       toast('Speichern fehlgeschlagen: ' + e.message);
-      S.dirty = true;
     }
-    setTimeout(() => S.dirty && save(), 4000);
+    setTimeout(() => dirty() && save(), 4000);
   } finally {
     S.saving = false;
     if (S.again) { S.again = false; save(); }
   }
 }
 function setSaveState(t) { $('#savestate').textContent = t; }
-document.addEventListener('visibilitychange', () => { if (document.hidden && S.dirty) save(); });
-window.addEventListener('beforeunload', e => { if (S.dirty || S.saving) { save(); e.preventDefault(); } });
+document.addEventListener('visibilitychange', () => { if (document.hidden && dirty()) save(); });
+window.addEventListener('beforeunload', e => { if (dirty() || S.saving) { save(); e.preventDefault(); } });
 
 // ------------------------------------------------------------------ the sheet, the reader, the preview
 const sheet = new Sheet($('#sheet'), {
-  change: () => changed(true),
-  select: key => select(key, 'sheet'),
+  change: pg => changed(pg, true),
+  current: pg => { if (S.nb && pg !== S.cur) { S.cur = pg; showPreview(); updatePageBar(); markThumb(); } },
+  select: (key, pg) => select(key, pg, 'sheet'),
   pen: down => reader.setHold(down),
   nextId: () => (S.nb.nextId = (S.nb.nextId || 1) + 1) - 1,
+  units: pg => unitInfo(pg),
+  background: (pg, px) => import('./pdf.js').then(m => m.renderPage(fileUrl(pg.bg.file), pg.bg.page, px)),
+  history: () => { $('#undo').disabled = !sheet.undoStack.length; $('#redo').disabled = !sheet.redoStack.length; },
+  addPage: () => addPage(S.nb.pages.length),
+  wantTool: t => setTool(t),
 });
 const reader = new Reader({
   onResult(rkey, data, job) {
     const pg = S.nb?.pages.find(p => p.id === job.page);
     if (!pg) return;
     pg.results[rkey] = { latex: data.latex, model: data.model, at: Date.now() };
-    changed(false);
+    changed(pg, false);
   },
   onState: refreshStatus,
 });
-const preview = new Preview($('#preview'), { select: key => select(key, 'preview') });
+const preview = new Preview($('#preview'), { select: key => select(key, S.unitPage.get(key), 'preview') });
 const editor = new Editor($('#editor'), {
   edit(rkey, latex) {
-    page().results[rkey] = { latex, model: 'hand', at: Date.now(), edited: true };
-    changed(false);
+    S.selPage.results[rkey] = { latex, model: 'hand', at: Date.now(), edited: true };
+    changed(S.selPage, false);
   },
   reread(job, mode) { reader.retry({ ...job, strokes: job.strokes }, mode); },
   setType(u, as) {
-    const pg = page();
+    const pg = S.selPage;
     pg.unitTypes = (pg.unitTypes || []).filter(t => overlap(t.area, u.box) < 0.5);
     if (as) pg.unitTypes.push({ area: u.box.map(v => Math.round(v)), as });
-    changed(false);
+    changed(pg, false);
     refresh();
     editor.open(editorCtx(u.key));
   },
   setOverride(u, latex) {
-    const pg = page();
+    const pg = S.selPage;
     pg.overrides ||= {};
     if (latex == null || !latex.trim()) delete pg.overrides[u.key];
     else pg.overrides[u.key] = latex;
-    changed(false);
+    changed(pg, false);
     refresh();
     editor.open(editorCtx(u.key));
   },
-  close: () => select(null, null),
+  close: () => select(null, null, null),
 });
 
 const EMPTY_PAGE = `<div class="hint">
@@ -300,16 +384,28 @@ const EMPTY_PAGE = `<div class="hint">
     <li><b>Definition, Satz, Lemma, Beweis, Bsp.:</b> als erstes Wort der Zeile</li>
     <li><b>Tabelle:</b> Linien ziehen, mit oder ohne Rahmen</li>
     <li><b>Automat:</b> Kreise, Pfeile, Doppelkreis für Endzustand, Pfeil von außen für den Start</li>
-    <li><b>Kasten</b> um einen Merksatz, <b>Durchkritzeln</b> löscht, <b>Bleistift</b> wird nicht übernommen</li>
+    <li><b>Kasten</b> um einen Merksatz, <b>Durchkritzeln</b> löscht, <b>Bleistift</b> und <b>Textmarker</b> werden nicht übernommen</li>
   </ul></div>`;
+const PDF_PAGE = `<div class="hint"><p><b>Eine Seite zum Draufschreiben.</b> Was du hier schreibst, bleibt als Handschrift und kommt nicht ins LaTeX.</p>
+  <p>Soll es doch übernommen werden: Menü <b>⋮</b> → „Handschrift ins LaTeX übernehmen“.</p></div>`;
 
 // ------------------------------------------------------------------ the notebook view
-async function openNotebook(slug, pageIx = 0) {
-  if (S.dirty && S.slug && S.slug !== slug) await save();
+function newPage(over = {}) {
+  const st = S.nb.settings;
+  return { id: newPageId(), format: st.format || 'a4', paper: st.paper || 'kaestchen', strokes: [], results: {}, overrides: {}, unitTypes: [], ...over };
+}
+async function openNotebook(slug) {
+  if (S.opening === slug) return S.openPromise;
+  S.opening = slug;
+  S.openPromise = openNotebook1(slug).finally(() => { if (S.opening === slug) S.opening = null; });
+  return S.openPromise;
+}
+async function openNotebook1(slug) {
+  if (dirty() && S.slug && S.slug !== slug) await save();
   let nb;
   try {
     nb = await api('GET', `/api/notebooks/${slug}`);
-  } catch (e) {
+  } catch {
     toast('Notizbuch nicht gefunden');
     location.hash = '#/';
     return;
@@ -317,75 +413,222 @@ async function openNotebook(slug, pageIx = 0) {
   S.slug = slug;
   S.rev = nb.rev;
   delete nb.slug;
-  nb.settings = { lang: 'de', tableStyle: 'booktabs', pixel: false, ...(nb.settings || {}) };
+  delete nb.rev;
+  nb.settings = { lang: 'de', tableStyle: 'booktabs', pixel: false, paper: 'kaestchen', format: 'a4', ...(nb.settings || {}) };
+  if (!nb.pages?.length) nb.pages = [{ id: newPageId(), format: nb.settings.format, paper: nb.settings.paper, strokes: [] }];
   for (const pg of nb.pages) {
     pg.results ||= {};
     pg.overrides ||= {};
     if (!Array.isArray(pg.unitTypes)) pg.unitTypes = [];
     if (!Array.isArray(pg.strokes)) pg.strokes = [];
+    pg.format ||= 'endless'; // pages from before there was a choice grew with the writing
+    pg.paper ||= nb.settings.paper;
   }
   if (!nb.nextId) nb.nextId = 1 + Math.max(0, ...nb.pages.flatMap(p => p.strokes.map(s => s.id)));
   S.nb = nb;
   S.pageCache.clear();
+  S.unitInfo.clear();
+  S.dirtyPages.clear();
+  S.metaDirty = false;
   S.pdfFor = null;
-  S.sel = null;
-  S.pageIx = Math.min(pageIx, nb.pages.length - 1);
+  S.sel = S.selPage = null;
+  S.cur = nb.pages[0];
   showView('book');
   $('#title').textContent = nb.title;
   document.title = `${nb.title} – Kladde`;
   applySettings();
-  sheet.setPage(page());
+  sheet.setPages(nb.pages, false);
   editor.close();
   setSaveState('');
+  closePopovers();
   refresh();
+  renderThumbs(true);
+  if (S.jump) {
+    const j = S.jump;
+    S.jump = null;
+    requestAnimationFrame(() => jumpTo(j.pageId, j.bb));
+  }
 }
-function goPage(i) {
-  if (!S.nb || i < 0 || i >= S.nb.pages.length) return;
-  S.pageIx = i;
-  select(null, null);
-  sheet.setPage(page());
-  refresh();
+function jumpTo(pageId, bb) {
+  if (!S.nb.pages.some(p => p.id === pageId)) return;
+  sheet.scrollToBox(pageId, bb || null, !!bb);
 }
-function addPage() {
-  const id = 'p' + Date.now().toString(36);
-  S.nb.pages.splice(S.pageIx + 1, 0, { id, title: '', strokes: [], results: {}, overrides: {}, unitTypes: [] });
-  changed(false);
-  goPage(S.pageIx + 1);
+function addPage(at = pageIx(curPage()) + 1, over = {}) {
+  const pg = newPage(over);
+  S.nb.pages.splice(at, 0, pg);
+  changed(pg, true);
+  changed(null);
+  sheet.setPages(S.nb.pages);
+  sheet.scrollToPage(at);
+  renderThumbs();
+  return pg;
 }
-function deletePage() {
+function duplicatePage() {
+  const src = curPage(), at = pageIx(src) + 1;
+  const copy = JSON.parse(JSON.stringify(src, (k, v) => (k === 'box' || k.startsWith('_') ? undefined : v)));
+  copy.id = newPageId();
+  copy.strokes = copy.strokes.map(st => ({ ...st, id: sheet.cb.nextId() }));
+  copy.results = {};
+  S.nb.pages.splice(at, 0, copy);
+  changed(copy, true);
+  changed(null);
+  sheet.setPages(S.nb.pages);
+  sheet.scrollToPage(at);
+  renderThumbs();
+}
+function deletePage(pg = curPage()) {
   if (S.nb.pages.length <= 1) return toast('Die letzte Seite bleibt.');
-  if (page().strokes.length && !confirm('Diese Seite mit allem darauf löschen?')) return;
-  S.nb.pages.splice(S.pageIx, 1);
-  changed(false);
-  goPage(Math.max(0, S.pageIx - 1));
+  if ((pg.strokes.length || pg.bg) && !confirm('Diese Seite mit allem darauf löschen?')) return;
+  const ix = pageIx(pg);
+  S.nb.pages.splice(ix, 1);
+  S.dirtyPages.delete(pg.id);
+  if (S.cur === pg) S.cur = S.nb.pages[Math.max(0, ix - 1)];
+  if (S.selPage === pg) select(null, null, null);
+  changed(null);
+  sheet.setPages(S.nb.pages);
+  sheet.scrollToPage(Math.max(0, ix - 1));
+  renderThumbs();
 }
 function updatePageBar() {
-  $('#pglabel').textContent = `Seite ${S.pageIx + 1} / ${S.nb.pages.length}`;
-  $('#pgprev').disabled = S.pageIx === 0;
-  $('#pgnext').disabled = S.pageIx === S.nb.pages.length - 1;
-  $('#undo').disabled = !sheet.undoStack.length;
-  $('#redo').disabled = !sheet.redoStack.length;
+  if (!S.nb) return;
+  const ix = pageIx(curPage());
+  $('#pglabel').textContent = `${ix + 1} / ${S.nb.pages.length}`;
+  $('#pgprev').disabled = ix <= 0;
+  $('#pgnext').disabled = ix >= S.nb.pages.length - 1;
 }
 
 $('#title').addEventListener('input', () => {
   S.nb.title = $('#title').textContent.trim() || 'Notizen';
   document.title = `${S.nb.title} – Kladde`;
-  changed(false);
+  changed(null);
 });
 $('#title').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } });
 $('#back').addEventListener('click', () => (location.hash = '#/'));
-$('#pgprev').addEventListener('click', () => goPage(S.pageIx - 1));
-$('#pgnext').addEventListener('click', () => goPage(S.pageIx + 1));
-$('#pgadd').addEventListener('click', addPage);
+$('#pgprev').addEventListener('click', () => sheet.scrollToPage(pageIx(curPage()) - 1));
+$('#pgnext').addEventListener('click', () => sheet.scrollToPage(pageIx(curPage()) + 1));
 $('#undo').addEventListener('click', () => sheet.undo());
 $('#redo').addEventListener('click', () => sheet.redo());
-for (const b of $$('[data-tool]')) b.addEventListener('click', () => setTool(b.dataset.tool));
+
+// ------------------------------------------------------------------ tools and their options
+for (const b of $$('[data-tool]')) b.addEventListener('click', () => (prefs.tool === b.dataset.tool && b.dataset.tool !== 'lasso' ? openBrushPop(b) : setTool(b.dataset.tool)));
 function setTool(t) {
   prefs.tool = t;
   savePrefs();
   sheet.setTool(t);
   for (const b of $$('[data-tool]')) b.classList.toggle('on', b.dataset.tool === t);
+  renderBrushbar();
+  $('#brushpop').hidden = true;
 }
+function applyBrushes() {
+  for (const t of ['pen', 'pencil', 'marker']) sheet.setBrush(t, prefs.brush[t]);
+  sheet.eraserMode = prefs.eraser.mode;
+  sheet.eraserSize = prefs.eraser.size;
+}
+const brushTool = () => (prefs.tool === 'pencil' || prefs.tool === 'marker' ? prefs.tool : 'pen');
+function swatches(tool, list, cls = 'sw') {
+  const b = prefs.brush[tool];
+  return list.map(c => `<button class="${cls}${(b.color || null) === c.hex ? ' on' : ''}" data-color="${c.hex || ''}" title="${c.name}" style="--c:${c.hex || 'var(--ink)'}"></button>`).join('');
+}
+function widthsHtml(tool) {
+  const b = prefs.brush[tool], kind = tool === 'pen' && b.type === 'ball' ? 'ball' : tool;
+  const ws = ink.WIDTHS[kind], def = ink.TOOLS[kind].width;
+  const cur = b.width ?? def;
+  const names = ['fein', 'mittel', 'dick'];
+  return ws.map((w, i) => `<button class="wd${Math.abs(cur - w) < 0.01 || (b.width == null && i === 1) ? ' on' : ''}" data-width="${w}" title="${names[i]}"><i style="height:${tool === 'marker' ? 4 + i * 3 : 1.5 + i * 1.6}px"></i></button>`).join('');
+}
+function renderBrushbar() {
+  const t = prefs.tool, el = $('#brushbar');
+  if (t === 'eraser') {
+    const e = prefs.eraser;
+    el.innerHTML = `<button class="opt${e.mode === 'stroke' ? ' on' : ''}" data-emode="stroke" title="Berührte Striche ganz entfernen">Ganze Striche</button>
+      <button class="opt${e.mode === 'precise' ? ' on' : ''}" data-emode="precise" title="Nur wegradieren, was der Radierer berührt">Punktgenau</button>
+      ${e.mode === 'precise' ? '<span class="sep"></span>' + [8, 14, 28].map((s, i) => `<button class="wd${e.size === s ? ' on' : ''}" data-esize="${s}" title="${['klein', 'mittel', 'groß'][i]}"><i style="height:${3 + i * 3}px;width:${3 + i * 3}px;border-radius:50%"></i></button>`).join('') : ''}`;
+    return;
+  }
+  if (t === 'lasso') {
+    el.innerHTML = '<span class="hint">Umkreisen · ziehen · Ecken skalieren · Strg+C/V</span>';
+    return;
+  }
+  const tool = brushTool(), b = prefs.brush[tool];
+  let h = '';
+  if (tool === 'pen') {
+    h += swatches('pen', ink.COLORS.slice(0, 6)) + '<button class="more" data-more title="Mehr Farben">⋯</button><span class="sep"></span>';
+    h += widthsHtml('pen') + '<span class="sep"></span>';
+    h += typesHtml(b);
+  } else if (tool === 'marker') {
+    h += swatches('marker', ink.MARKER_COLORS) + '<span class="sep"></span>' + widthsHtml('marker');
+  } else {
+    h += widthsHtml('pencil') + '<span class="hint">nur für dich, kommt nicht ins LaTeX</span>';
+  }
+  el.innerHTML = h;
+}
+function typesHtml(b) {
+  return `<button class="opt${b.type !== 'ball' ? ' on' : ''}" data-type="pen" title="Füller: Strich folgt dem Druck">Füller</button><button class="opt${b.type === 'ball' ? ' on' : ''}" data-type="ball" title="Kugelschreiber: gleichmäßiger Strich">Kuli</button>`;
+}
+// a button of the brush bar or the brush popover; false if it was none of them
+function brushAction(b) {
+  const tool = brushTool();
+  if (b.dataset.emode) prefs.eraser.mode = b.dataset.emode;
+  else if (b.dataset.esize) prefs.eraser.size = +b.dataset.esize;
+  else if ('color' in b.dataset) prefs.brush[tool].color = b.dataset.color || null;
+  else if (b.dataset.width) prefs.brush[tool].width = +b.dataset.width;
+  else if (b.dataset.type) {
+    const br = prefs.brush.pen;
+    if (br.width != null) { // keep the same fine/medium/thick choice when switching the pen type
+      const i = ink.WIDTHS.pen.indexOf(br.width);
+      br.width = i >= 0 ? ink.WIDTHS[b.dataset.type === 'ball' ? 'ball' : 'pen'][i] : br.width;
+    }
+    br.type = b.dataset.type;
+  } else return false;
+  savePrefs();
+  applyBrushes();
+  renderBrushbar();
+  return true;
+}
+$('#brushbar').addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if ('more' in b.dataset) openBrushPop(b);
+  else brushAction(b);
+});
+// everything about the active pen in one place: all colours, own colour, width, pen type
+function brushPopHtml(tool) {
+  const b = prefs.brush[tool];
+  let h = '';
+  if (tool !== 'pencil') {
+    const list = tool === 'marker' ? ink.MARKER_COLORS : [...ink.COLORS, ...prefs.customColors.map(h => ({ hex: h, name: h }))];
+    h += `<div class="grid">${swatches(tool, list)}</div>`;
+  }
+  h += `<div class="prow"><span>Stärke</span>${widthsHtml(tool)}</div>`;
+  if (tool === 'pen') h += `<div class="prow"><span>Stift</span>${typesHtml(b)}</div>`;
+  if (tool !== 'pencil') h += `<label>Eigene Farbe <input type="color" id="customColor" value="${b.color || '#2453b8'}"></label>`;
+  return h;
+}
+function openBrushPop(anchor) {
+  const tool = ['pen', 'marker', 'pencil'].includes(prefs.tool) ? brushTool() : null;
+  const pop = $('#brushpop');
+  if (!tool || !pop.hidden) { pop.hidden = true; return; }
+  pop.innerHTML = brushPopHtml(tool);
+  const r = anchor.getBoundingClientRect(), br = $('#book').getBoundingClientRect();
+  pop.style.left = Math.max(8, Math.min(r.left - br.left, br.width - 290)) + 'px';
+  pop.style.right = 'auto';
+  pop.hidden = false;
+}
+$('#brushpop').addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b || !brushAction(b)) return;
+  if ('color' in b.dataset) $('#brushpop').hidden = true;
+  else $('#brushpop').innerHTML = brushPopHtml(brushTool());
+});
+$('#brushpop').addEventListener('change', e => {
+  if (e.target.id !== 'customColor') return;
+  const hex = e.target.value, tool = prefs.tool === 'marker' ? 'marker' : 'pen';
+  prefs.brush[tool].color = hex;
+  if (tool === 'pen' && !ink.COLORS.some(c => c.hex === hex)) prefs.customColors = [hex, ...prefs.customColors.filter(c => c !== hex)].slice(0, 6);
+  savePrefs();
+  applyBrushes();
+  renderBrushbar();
+});
 
 // ------------------------------------------------------------------ side panel: preview, LaTeX, PDF
 for (const b of $$('.tabs [data-tab]')) b.addEventListener('click', () => setTab(b.dataset.tab));
@@ -395,7 +638,7 @@ function setTab(t) {
   for (const d of $$('.tab')) d.hidden = d.dataset.tab !== t;
   if (t !== 'preview') editor.close();
   if (t === 'tex') showTex();
-  if (t === 'pdf' && S.pdfFor !== S.doc?.tex) makePdf();
+  if (t === 'pdf' && S.pdfFor !== S.doc?.tex && S.pdfKind !== 'ink') makePdf();
 }
 function showTex() {
   const tex = S.doc?.tex || '';
@@ -421,6 +664,7 @@ $('#makePdf').addEventListener('click', makePdf);
 async function makePdf() {
   if (!S.nb) return;
   const tex = S.doc.tex;
+  S.pdfKind = 'latex';
   $('#pdfstate').textContent = S.nb.settings.pixel ? 'LuaLaTeX läuft (Pixel-Schrift) …' : 'LaTeX läuft …';
   $('#makePdf').disabled = true;
   $('#pdflog').hidden = true;
@@ -428,9 +672,8 @@ async function makePdf() {
     await save();
     const r = await api('POST', `/api/notebooks/${S.slug}/pdf`, { tex });
     S.pdfFor = tex;
-    $('#pdfstate').textContent = `fertig (${r.engine})`;
-    $('#pdfframe').src = `/api/notebooks/${S.slug}/pdf?t=${Date.now()}`;
-    $('#pdfframe').hidden = false;
+    $('#pdfstate').textContent = `LaTeX-PDF fertig (${r.engine})`;
+    showPdf(`/api/notebooks/${S.slug}/pdf?t=${Date.now()}`, `${S.slug}.pdf`);
   } catch (e) {
     $('#pdfstate').textContent = 'LaTeX-Fehler';
     $('#pdflog').hidden = false;
@@ -440,8 +683,73 @@ async function makePdf() {
     $('#makePdf').disabled = false;
   }
 }
+function showPdf(url, name) {
+  if (S.blobUrl && S.blobUrl !== url) { URL.revokeObjectURL(S.blobUrl); S.blobUrl = null; }
+  $('#pdfframe').src = url;
+  $('#pdfframe').hidden = false;
+  const a = $('#pdfDownload');
+  a.href = url;
+  a.download = name;
+  a.hidden = false;
+}
+function loadScript(src) {
+  return new Promise((ok, fail) => {
+    if (document.querySelector(`script[src="${src}"]`)) return ok();
+    const s = Object.assign(document.createElement('script'), { src, onload: ok, onerror: fail });
+    document.head.append(s);
+  });
+}
+// the pages as written, as a printable DIN-A4 PDF (imported PDF pages included)
+async function makeInkPdf() {
+  if (!S.nb) return;
+  closePopovers();
+  if (!prefs.showPreview) togglePreview(true);
+  S.pdfKind = 'ink';
+  setTab('pdf');
+  $('#pdfstate').textContent = 'Handschrift-PDF wird erzeugt …';
+  $('#pdflog').hidden = true;
+  $('#makeInkPdf').disabled = true;
+  try {
+    await loadScript('vendor/pdf-lib/pdf-lib.min.js');
+    const { inkPdf } = await import('./inkpdf.js');
+    const bytes = await inkPdf(window.PDFLib, S.nb.pages, {
+      paper: true, title: S.nb.title, author: S.nb.settings.author || '',
+      loadFile: name => fetch(fileUrl(name)).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }),
+      // a PDF page that cannot be copied as vectors (encrypted, broken) goes in as a picture, ~200 dpi
+      renderBg: async bg => {
+        const { renderPage } = await import('./pdf.js');
+        const px = Math.min(2400, Math.max(800, Math.round((bg.w || 595) / 72 * 200)));
+        const cv = await renderPage(fileUrl(bg.file), bg.page, px);
+        const blob = await new Promise(ok => cv.toBlob(ok, 'image/jpeg', 0.88));
+        return { bytes: new Uint8Array(await blob.arrayBuffer()), type: 'jpg' };
+      },
+    });
+    const fb = bytes.fallbacks || [];
+    const r = await api('POST', `/api/notebooks/${S.slug}/export`, bytes, true).catch(() => null);
+    const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+    showPdf(url, `${S.slug}-handschrift.pdf`);
+    S.blobUrl = url;
+    $('#pdfstate').textContent = (r ? `Handschrift-PDF fertig, ${S.nb.pages.length} ${S.nb.pages.length === 1 ? 'Seite' : 'Seiten'} – auch im Ordner` : 'Handschrift-PDF fertig') + fallbackNote(fb);
+  } catch (e) {
+    $('#pdfstate').textContent = 'Handschrift-PDF ging nicht: ' + e.message;
+  } finally {
+    $('#makeInkPdf').disabled = false;
+  }
+}
+$('#makeInkPdf').addEventListener('click', makeInkPdf);
+// pages whose PDF background could not be copied as vectors, in a few words
+function fallbackNote(fb) {
+  if (!fb.length) return '';
+  const pics = fb.filter(f => f.image).length, bare = fb.length - pics;
+  const why = fb.some(f => f.reason === 'encrypted') ? 'PDF verschlüsselt' : 'PDF nicht lesbar';
+  const parts = [];
+  if (pics) parts.push(`${pics} PDF-${pics === 1 ? 'Seite' : 'Seiten'} als Bild`);
+  if (bare) parts.push(`${bare} ohne Hintergrund`);
+  for (const f of fb) console.warn('Handschrift-PDF:', f.file, 'Seite', f.page, f.reason, f.detail);
+  return ` (${parts.join(', ')}: ${why})`;
+}
 
-// split view, preview on/off
+// split view, preview on/off, full screen
 function togglePreview(on = !prefs.showPreview) {
   prefs.showPreview = on;
   savePrefs();
@@ -450,6 +758,7 @@ function togglePreview(on = !prefs.showPreview) {
   sheet.resize();
 }
 $('#togglePreview').addEventListener('click', () => togglePreview());
+$('#fullBtn').addEventListener('click', () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {}));
 {
   const dv = $('#divider');
   let drag = null;
@@ -468,39 +777,313 @@ function applySplit() {
   sheet.resize();
 }
 
-// ------------------------------------------------------------------ settings
+// ------------------------------------------------------------------ theme
+const darkQuery = matchMedia('(prefers-color-scheme: dark)');
+function applyTheme() {
+  const t = prefs.theme === 'system' ? (darkQuery.matches ? 'dark' : 'light') : prefs.theme;
+  document.documentElement.dataset.theme = t;
+  sheet.setDark(t === 'dark');
+  thumbsStale();
+}
+darkQuery.addEventListener('change', () => prefs.theme === 'system' && applyTheme());
+for (const b of $$('.themeBtn')) b.addEventListener('click', () => {
+  prefs.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  savePrefs();
+  applyTheme();
+});
+
+// ------------------------------------------------------------------ the page overview
+const thumbVer = new Map(); // page id -> version drawn
+function thumbsStale(pg) { if (pg) thumbVer.delete(pg.id); else thumbVer.clear(); if (prefs.drawer) renderThumbsSoon(); }
+const renderThumbsSoon = debounce(() => renderThumbs(), 700);
+function toggleDrawer(on = !prefs.drawer) {
+  prefs.drawer = on;
+  savePrefs();
+  $('#drawer').hidden = !on;
+  $('#drawerBtn').classList.toggle('on', on);
+  sheet.resize();
+  if (on) renderThumbs(true);
+}
+$('#drawerBtn').addEventListener('click', () => toggleDrawer());
+function markThumb() {
+  if (!prefs.drawer) return;
+  const id = curPage()?.id;
+  for (const t of $$('.pthumb')) {
+    const on = t.dataset.id === id;
+    if (on && !t.classList.contains('on')) t.scrollIntoView({ block: 'nearest' });
+    t.classList.toggle('on', on);
+  }
+}
+function renderThumbs(full = false) {
+  if (!prefs.drawer || !S.nb) return;
+  const box = $('#thumbs');
+  const ids = S.nb.pages.map(p => p.id).join(',');
+  if (full || box.dataset.ids !== ids) {
+    box.innerHTML = S.nb.pages.map((p, i) => `<button class="pthumb" data-id="${p.id}"><canvas></canvas><span class="n">${i + 1}</span></button>`).join('');
+    box.dataset.ids = ids;
+    thumbVer.clear();
+  }
+  const dark = document.documentElement.dataset.theme === 'dark';
+  const todo = S.nb.pages.filter(p => thumbVer.get(p.id) !== (p._v || 0));
+  const step = () => {
+    const t0 = performance.now();
+    while (todo.length && performance.now() - t0 < 12) {
+      const pg = todo.shift();
+      const el = box.querySelector(`[data-id="${pg.id}"] canvas`);
+      if (el) drawThumb(el, pg, dark);
+      thumbVer.set(pg.id, pg._v || 0);
+    }
+    if (todo.length) requestIdleCallback(step, { timeout: 300 });
+  };
+  step();
+  markThumb();
+}
+function drawThumb(cv, pg, dark) {
+  const sz = ink.pageSize(pg), W = 168 * (window.devicePixelRatio || 1), k = W / sz.w;
+  const H = Math.min(sz.h * k, W * 2.4);
+  cv.width = W;
+  cv.height = Math.round(H);
+  const c = cv.getContext('2d');
+  const pageDark = dark && !pg.bg;
+  c.fillStyle = pageDark ? '#23262c' : pg.bg ? '#fff' : '#fffdf8';
+  c.fillRect(0, 0, cv.width, cv.height);
+  const X = q => q[0] * k, Y = q => q[1] * k;
+  const strokes = () => {
+    for (const st of pg.strokes) if (st.tool === 'marker') ink.drawStroke(c, st, X, Y, k, pageDark);
+    for (const st of pg.strokes) if (st.tool !== 'marker') ink.drawStroke(c, st, X, Y, Math.max(k, 0.25), pageDark);
+  };
+  if (pg.bg) {
+    import('./pdf.js').then(m => m.renderPage(fileUrl(pg.bg.file), pg.bg.page, W)).then(bmp => { c.drawImage(bmp, 0, 0, cv.width, sz.h * k); strokes(); }, () => strokes());
+  } else {
+    ink.drawPaper(c, pg.paper, sz.w, 0, H / k, x => x * k, y => y * k, k, pageDark);
+    strokes();
+  }
+}
+// tap a page to go there, drag it to move it
+{
+  const box = $('#thumbs');
+  let drag = null;
+  box.addEventListener('pointerdown', e => {
+    const t = e.target.closest('.pthumb');
+    if (!t) return;
+    drag = { el: t, id: t.dataset.id, y0: e.clientY, moving: false, pid: e.pointerId };
+  });
+  box.addEventListener('pointermove', e => {
+    if (!drag || e.pointerId !== drag.pid) return;
+    if (!drag.moving && Math.abs(e.clientY - drag.y0) > 8) {
+      drag.moving = true;
+      drag.el.classList.add('dragging');
+      box.setPointerCapture(e.pointerId);
+    }
+    if (!drag.moving) return;
+    for (const t of $$('.pthumb')) t.classList.remove('drop-before', 'drop-after');
+    const over = document.elementFromPoint(e.clientX, e.clientY)?.closest('.pthumb');
+    if (over && over !== drag.el) {
+      const r = over.getBoundingClientRect();
+      drag.target = over.dataset.id;
+      drag.after = e.clientY > r.top + r.height / 2;
+      over.classList.add(drag.after ? 'drop-after' : 'drop-before');
+    }
+    const r = box.getBoundingClientRect();
+    if (e.clientY < r.top + 30) box.scrollTop -= 12;
+    if (e.clientY > r.bottom - 30) box.scrollTop += 12;
+  });
+  const end = () => {
+    if (!drag) return;
+    const d = drag;
+    drag = null;
+    for (const t of $$('.pthumb')) t.classList.remove('drop-before', 'drop-after', 'dragging');
+    if (!d.moving) return sheet.scrollToPage(S.nb.pages.findIndex(p => p.id === d.id));
+    if (!d.target) return;
+    const pages = S.nb.pages, from = pages.findIndex(p => p.id === d.id);
+    const [pg] = pages.splice(from, 1);
+    let to = pages.findIndex(p => p.id === d.target) + (d.after ? 1 : 0);
+    pages.splice(to, 0, pg);
+    changed(null);
+    sheet.setPages(pages);
+    sheet.scrollToPage(to);
+    renderThumbs();
+  };
+  box.addEventListener('pointerup', end);
+  box.addEventListener('pointercancel', () => { drag = null; for (const t of $$('.pthumb')) t.classList.remove('drop-before', 'drop-after', 'dragging'); });
+}
+$('#drawerAdd').addEventListener('click', () => addPage());
+$('#drawerPdf').addEventListener('click', () => pickPdf(false));
+
+// ------------------------------------------------------------------ PDF import
+let pdfForNew = false;
+function pickPdf(asNew) {
+  pdfForNew = asNew;
+  closePopovers();
+  $('#pdfInput').value = '';
+  $('#pdfInput').click();
+}
+$('#pdfInput').addEventListener('change', e => { const f = e.target.files[0]; if (f) importPdf(f, pdfForNew); });
+async function importPdf(file, asNew) {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (String.fromCharCode(...bytes.slice(0, 5)) !== '%PDF-') return toast('Das ist kein PDF.');
+  try {
+    if (asNew) {
+      const nb = await api('POST', '/api/notebooks', { title: file.name.replace(/\.pdf$/i, '') || 'PDF' });
+      location.hash = `#/n/${nb.slug}`;
+      await openNotebook(nb.slug);
+    }
+    toast('PDF wird gelesen …', 0);
+    const { name } = await api('POST', `/api/notebooks/${S.slug}/files`, bytes, true);
+    const { openPdf, pageInfos, closePdf } = await import('./pdf.js');
+    const doc = await openPdf(bytes.slice());
+    const infos = await pageInfos(doc, (i, n) => { if (n > 3) toast(`PDF wird gelesen … Seite ${i} von ${n}`, 0); }).finally(() => closePdf(doc));
+    const made = infos.map((inf, i) => newPage({ bg: { file: name, page: i + 1, w: inf.w, h: inf.h }, bgIndex: inf.lines, latex: false, paper: 'blanko', format: 'a4' }));
+    let at = pageIx(curPage()) + 1;
+    const only = S.nb.pages.length === 1 && !S.nb.pages[0].strokes.length && !S.nb.pages[0].bg;
+    if (asNew && only) { S.nb.pages.splice(0, 1); at = 0; }
+    S.nb.pages.splice(at, 0, ...made);
+    for (const pg of made) changed(pg, true);
+    changed(null);
+    sheet.setPages(S.nb.pages);
+    sheet.scrollToPage(at);
+    renderThumbs();
+    await save();
+    toast(`${made.length} ${made.length === 1 ? 'Seite' : 'Seiten'} aus „${file.name}“ eingefügt – schreib einfach drauf.`);
+  } catch (e) {
+    toast('PDF-Import ging nicht: ' + e.message, 6000);
+  }
+}
+$('#importPdf').addEventListener('click', () => pickPdf(true));
+
+// ------------------------------------------------------------------ search
+function markWords(text, q) {
+  const words = q.toLowerCase().split(/\s+/).filter(w => w.length > 1).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  let h = esc(text);
+  if (words.length) h = h.replace(new RegExp(`(${words.join('|')})`, 'gi'), '<mark>$1</mark>');
+  return h;
+}
+const KIND = { hand: '', pdf: 'PDF', title: 'Titel' };
+async function search(q, slug) {
+  const p = new URLSearchParams({ q });
+  if (slug) p.set('slug', slug);
+  return (await api('GET', '/api/search?' + p)).hits || [];
+}
+const runSearch = debounce(async () => {
+  const q = $('#q').value.trim(), out = $('#hits');
+  if (q.length < 2) { out.innerHTML = ''; return; }
+  if (dirty()) await save();
+  let hits = [];
+  try { hits = await search(q, S.slug); } catch (e) { out.innerHTML = `<div class="nohits">${esc(e.message)}</div>`; return; }
+  S.hits = hits;
+  out.innerHTML = hits.length ? hits.map((h, i) => `<button class="hit${i ? '' : ' on'}" data-i="${i}"><span class="where">${h.page != null ? 'Seite ' + (h.page + 1) : 'Notizbuch'}${KIND[h.kind] ? `<span class="kind">${KIND[h.kind]}</span>` : ''}</span>${markWords(h.text, q)}</button>`).join('')
+    : '<div class="nohits">Nichts gefunden. Gesucht wird in dem, was die Modelle gelesen haben, und im Text importierter PDFs.</div>';
+}, 220);
+function openSearch() {
+  closePopovers();
+  $('#searchPanel').hidden = false;
+  $('#q').focus();
+  $('#q').select();
+}
+$('#searchBtn').addEventListener('click', e => { e.stopPropagation(); $('#searchPanel').hidden ? openSearch() : closePopovers(); });
+$('#q').addEventListener('input', runSearch);
+$('#q').addEventListener('keydown', e => {
+  const hs = $$('#hits .hit');
+  let i = hs.findIndex(h => h.classList.contains('on'));
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    i = Math.max(0, Math.min(hs.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)));
+    hs.forEach((h, j) => h.classList.toggle('on', j === i));
+    hs[i]?.scrollIntoView({ block: 'nearest' });
+  } else if (e.key === 'Enter' && hs[i]) { e.preventDefault(); hs[i].click(); }
+});
+$('#hits').addEventListener('click', e => {
+  const b = e.target.closest('.hit');
+  if (!b) return;
+  const h = S.hits[+b.dataset.i];
+  $$('#hits .hit').forEach(x => x.classList.toggle('on', x === b));
+  if (h.pageId) jumpTo(h.pageId, h.bb);
+});
+// on the home view: all notebooks
+const runGlobalSearch = debounce(async () => {
+  const q = $('#gq').value.trim(), out = $('#ghits');
+  if (q.length < 2) { out.hidden = true; $('#shelf').hidden = false; return; }
+  let hits = [];
+  try { hits = await search(q); } catch (e) { hits = []; }
+  S.ghits = hits;
+  out.hidden = false;
+  $('#shelf').hidden = true;
+  out.innerHTML = `<h2>${hits.length ? hits.length + ' Treffer' : 'Nichts gefunden'}</h2>` + hits.map((h, i) => `<button class="hit" data-i="${i}"><span class="where">${esc(h.notebook)}${h.page != null ? ' · Seite ' + (h.page + 1) : ''}${KIND[h.kind] ? `<span class="kind">${KIND[h.kind]}</span>` : ''}</span>${markWords(h.text, q)}</button>`).join('');
+}, 220);
+$('#gq').addEventListener('input', runGlobalSearch);
+$('#ghits').addEventListener('click', e => {
+  const b = e.target.closest('.hit');
+  if (!b) return;
+  const h = S.ghits[+b.dataset.i];
+  if (h.pageId) S.jump = { pageId: h.pageId, bb: h.bb };
+  location.hash = `#/n/${h.slug}`;
+});
+
+// ------------------------------------------------------------------ settings: page, notebook, computer
+function closePopovers() { for (const p of $$('.popover')) p.hidden = true; }
 $('#settingsBtn').addEventListener('click', e => {
   e.stopPropagation();
   const p = $('#settings');
-  p.hidden = !p.hidden;
-  if (!p.hidden) fillSettings();
+  const open = p.hidden;
+  closePopovers();
+  if (open) { fillSettings(); p.hidden = false; }
 });
-document.addEventListener('click', e => { if (!e.target.closest('#settings, #settingsBtn')) $('#settings').hidden = true; });
+document.addEventListener('pointerdown', e => {
+  if (!e.target.closest('.popover, #settingsBtn, #searchBtn, [data-tool], .brushbar .more')) closePopovers();
+});
+function covers(el, cur, attr) {
+  el.innerHTML = COVERS.map(c => `<button type="button" class="${c === cur ? 'on' : ''}" ${attr}="${c}" style="--c:${c}"></button>`).join('');
+}
 function fillSettings() {
-  const st = S.nb.settings;
+  const st = S.nb.settings, pg = curPage();
+  $('#pg-paper').value = pg.paper || 'kaestchen';
+  $('#pg-format').value = pg.format || 'a4';
+  $('#pg-paper').disabled = $('#pg-format').disabled = !!pg.bg;
+  $('#pg-latex').checked = inLatex(pg);
   $('#set-lang').value = st.lang;
   $('#set-table').value = st.tableStyle;
   $('#set-pixel').checked = !!st.pixel;
   $('#set-author').value = st.author || '';
-  $('#set-paper').value = prefs.paper;
+  $('#set-paper').value = st.paper || 'kaestchen';
+  $('#set-format').value = st.format || 'a4';
+  covers($('#set-color'), st.color || COVERS[0], 'data-cover');
+  $('#set-theme').value = prefs.theme;
   $('#set-finger').checked = !!prefs.fingerDraws;
 }
 $('#settings').addEventListener('change', e => {
-  const st = S.nb.settings;
-  const id = e.target.id;
-  if (id === 'set-lang') st.lang = e.target.value;
-  if (id === 'set-table') st.tableStyle = e.target.value;
-  if (id === 'set-pixel') st.pixel = e.target.checked;
-  if (id === 'set-paper') { prefs.paper = e.target.value; savePrefs(); }
-  if (id === 'set-finger') { prefs.fingerDraws = e.target.checked; savePrefs(); }
-  applySettings();
-  if (id.startsWith('set-') && !['set-paper', 'set-finger'].includes(id)) changed(false);
+  const st = S.nb.settings, pg = curPage(), id = e.target.id, v = e.target.value;
+  if (id === 'pg-paper' || id === 'pg-format') {
+    pg[id === 'pg-paper' ? 'paper' : 'format'] = v;
+    sheet.pageChanged(pg);
+    changed(pg, false);
+    thumbsStale(pg);
+  } else if (id === 'pg-latex') {
+    if (e.target.checked) delete pg.latex; else pg.latex = false;
+    changed(pg, true);
+    sheet.pageChanged(pg);
+  } else if (id === 'set-theme') { prefs.theme = v; savePrefs(); applyTheme(); }
+  else if (id === 'set-finger') { prefs.fingerDraws = e.target.checked; savePrefs(); applySettings(); }
+  else if (id.startsWith('set-')) {
+    if (id === 'set-lang') st.lang = v;
+    if (id === 'set-table') st.tableStyle = v;
+    if (id === 'set-pixel') st.pixel = e.target.checked;
+    if (id === 'set-paper') st.paper = v;
+    if (id === 'set-format') st.format = v;
+    applySettings();
+    changed(null);
+  }
   refresh();
 });
-$('#set-author').addEventListener('input', e => { S.nb.settings.author = e.target.value; changed(false); });
-$('#set-delpage').addEventListener('click', () => { $('#settings').hidden = true; deletePage(); });
+$('#settings').addEventListener('click', e => {
+  const c = e.target.closest('[data-cover]');
+  if (c) { S.nb.settings.color = c.dataset.cover; covers($('#set-color'), c.dataset.cover, 'data-cover'); changed(null); }
+});
+$('#set-author').addEventListener('input', e => { S.nb.settings.author = e.target.value; changed(null); });
+$('#pg-del').addEventListener('click', () => { closePopovers(); deletePage(); });
+$('#pg-dup').addEventListener('click', () => { closePopovers(); duplicatePage(); });
+$('#set-import').addEventListener('click', () => pickPdf(false));
+$('#set-inkpdf').addEventListener('click', makeInkPdf);
 function applySettings() {
-  sheet.setPaper(prefs.paper);
   sheet.fingerDraws = !!prefs.fingerDraws;
   $('#preview').classList.toggle('pixel', !!S.nb?.settings?.pixel);
   mcache.clear();
@@ -534,13 +1117,13 @@ function showModelStatus() {
   for (const el of $$('.status')) {
     el.className = 'status ' + cls;
     el.textContent = text;
-    el.title = title;
+    el.title = title || text;
   }
 }
 
 // ------------------------------------------------------------------ home: the notebooks
 async function showHome() {
-  if (S.dirty) await save();
+  if (dirty()) await save();
   S.nb = null;
   S.slug = null;
   document.title = 'Kladde';
@@ -553,12 +1136,12 @@ async function showHome() {
   }
   const el = $('#booklist');
   if (!list.length) {
-    el.innerHTML = `<div class="nobooks"><p>Noch kein Notizbuch. Leg eins an – eins pro Vorlesung bewährt sich – oder sieh dir das Beispiel an.</p></div>`;
+    el.innerHTML = `<div class="nobooks"><p>Noch kein Notizbuch. Leg eins an – eins pro Vorlesung bewährt sich –, importier ein Vorlesungs-PDF oder sieh dir das Beispiel an.</p></div>`;
     return;
   }
   const fmt = d => { try { return new Date(d.replace(/([+-]\d\d)(\d\d)$/, '$1:$2')).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' }); } catch { return d; } };
   el.innerHTML = list.map(n => `
-    <article class="book" data-slug="${esc(n.slug)}">
+    <article class="book" data-slug="${esc(n.slug)}" style="--c:${esc(n.color || COVERS[0])}">
       <div class="spine"></div>
       <h3>${esc(n.title)}</h3>
       <p class="muted">${n.pages} ${n.pages === 1 ? 'Seite' : 'Seiten'} · ${esc(fmt(n.modified))}</p>
@@ -580,13 +1163,21 @@ $('#booklist').addEventListener('click', async e => {
   const b = e.target.closest('.book');
   if (b) location.hash = `#/n/${b.dataset.slug}`;
 });
-$('#new').addEventListener('click', () => { $('#newform').hidden = false; $('#newtitle').focus(); });
+let newColor = COVERS[0];
+$('#new').addEventListener('click', () => {
+  $('#newform').hidden = false;
+  covers($('#newcolor'), newColor, 'data-newcover');
+  $('#newtitle').focus();
+});
+$('#newcolor').addEventListener('click', e => { const c = e.target.closest('[data-newcover]'); if (c) { newColor = c.dataset.newcover; covers($('#newcolor'), newColor, 'data-newcover'); } });
 $('#newcancel').addEventListener('click', () => ($('#newform').hidden = true));
 $('#newform').addEventListener('submit', async e => {
   e.preventDefault();
   const title = $('#newtitle').value.trim();
   if (!title) return;
-  const nb = await api('POST', '/api/notebooks', { title }).catch(err => toast(err.message));
+  const settings = { lang: 'de', tableStyle: 'booktabs', pixel: false, paper: $('#newpaper').value, format: $('#newformat').value, color: newColor };
+  const notebook = { title, settings, nextId: 1, pages: [{ id: newPageId(), format: settings.format, paper: settings.paper, strokes: [], results: {}, overrides: {}, unitTypes: [] }] };
+  const nb = await api('POST', '/api/notebooks', { title, notebook }).catch(err => toast(err.message));
   $('#newform').hidden = true;
   $('#newtitle').value = '';
   if (nb) location.hash = `#/n/${nb.slug}`;
@@ -607,32 +1198,57 @@ function route() {
   const m = /^#\/n\/([a-z0-9-]+)/.exec(location.hash);
   if (m) {
     if (m[1] !== S.slug) openNotebook(m[1]);
+    else if (S.jump) { const j = S.jump; S.jump = null; jumpTo(j.pageId, j.bb); }
   } else showHome();
 }
 window.addEventListener('hashchange', route);
 
 document.addEventListener('keydown', e => {
-  if (!S.nb || $('#book').hidden) return;
+  if ($('#book').hidden) {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') { e.preventDefault(); $('#gq').focus(); }
+    return;
+  }
+  if (!S.nb) return;
   const typing = e.target.closest('input, textarea, select, [contenteditable]');
-  const mod = e.ctrlKey || e.metaKey;
-  if (mod && e.key.toLowerCase() === 'z' && !typing) { e.preventDefault(); e.shiftKey ? sheet.redo() : sheet.undo(); }
-  else if (mod && e.key.toLowerCase() === 'y' && !typing) { e.preventDefault(); sheet.redo(); }
-  else if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); save(); }
-  else if (e.key === 'Escape') { if (!$('#settings').hidden) $('#settings').hidden = true; else if (sheet.sel) sheet.clearSelection(); else select(null, null); }
-  else if (typing || mod || e.altKey) return;
+  const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+  if (mod && k === 'f') { e.preventDefault(); openSearch(); return; }
+  if (mod && k === 's') { e.preventDefault(); save(); return; }
+  if (e.key === 'Escape') {
+    if ($$('.popover').some(p => !p.hidden)) closePopovers();
+    else if (sheet.sel) sheet.clearSelection();
+    else select(null, null, null);
+    return;
+  }
+  if (typing) return;
+  if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? sheet.redo() : sheet.undo(); }
+  else if (mod && k === 'y') { e.preventDefault(); sheet.redo(); }
+  else if (mod && k === 'c') { if (sheet.copySelection()) { e.preventDefault(); toast('Kopiert', 1200); } }
+  else if (mod && k === 'x') { e.preventDefault(); sheet.cutSelection(); }
+  else if (mod && k === 'v') { if (sheet.paste()) e.preventDefault(); }
+  else if (mod && k === 'd') { e.preventDefault(); sheet.duplicateSelection(); }
+  else if (mod && (k === '+' || k === '=')) { e.preventDefault(); sheet.zoomBy(1.25); }
+  else if (mod && k === '-') { e.preventDefault(); sheet.zoomBy(0.8); }
+  else if (mod && k === '0') { e.preventDefault(); sheet.fitWidth(); }
+  else if (mod && k === '.') { e.preventDefault(); togglePreview(); }
+  else if (mod || e.altKey) return;
   else if ((e.key === 'Delete' || e.key === 'Backspace') && sheet.sel) { e.preventDefault(); sheet.deleteSelection(); }
-  else if (e.key === 'p') setTool('pen');
-  else if (e.key === 'b') setTool('pencil');
-  else if (e.key === 'e') setTool('eraser');
-  else if (e.key === 'l') setTool('lasso');
+  else if (k === 'p') setTool('pen');
+  else if (k === 'm') setTool('marker');
+  else if (k === 'b') setTool('pencil');
+  else if (k === 'e') setTool('eraser');
+  else if (k === 'l') setTool('lasso');
   else if (e.key === 'PageDown' || e.key === 'PageUp') { sheet.view.y += (e.key === 'PageDown' ? 0.85 : -0.85) * sheet.h / sheet.s; sheet.clampView(); sheet.redraw(); }
 });
 
 // ------------------------------------------------------------------ start
+applyBrushes();
 setTool(prefs.tool === 'eraser' || prefs.tool === 'lasso' ? 'pen' : prefs.tool);
+applyTheme();
 document.body.classList.toggle('nopreview', !prefs.showPreview);
 $('#togglePreview').classList.toggle('on', prefs.showPreview);
+$('#drawer').hidden = !prefs.drawer;
+$('#drawerBtn').classList.toggle('on', prefs.drawer);
 applySplit();
 pollStatus();
 route();
-window.kladde = { S, sheet, reader, refresh, save }; // for debugging and tests
+window.kladde = { S, sheet, reader, refresh, save, prefs }; // for debugging and tests

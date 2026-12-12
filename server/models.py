@@ -58,7 +58,8 @@ def find_llama_server(hint: str | None = None) -> str | None:
         p = shutil.which(name)
         if p:
             return p
-    for d in (Path.home() / ".local/share/kladde/llama.cpp/build/bin", Path("/usr/local/bin"), Path("/opt/llama.cpp/bin")):
+    data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+    for d in (data / "kladde/llama.cpp/build/bin", Path("/usr/local/bin"), Path("/opt/llama.cpp/bin")):
         if (d / "llama-server").is_file():
             return str(d / "llama-server")
     return None

@@ -3,14 +3,18 @@
     python3 -m unittest discover -s tests -p 'test_*.py'
 """
 import base64
+import hashlib
+import http.client
 import io
 import json
+import os
 import shutil
 import sys
 import tempfile
 import threading
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -23,7 +27,10 @@ from server.app import App, serve  # noqa: E402
 from server.cleanup import clean_reading, math_only, segments  # noqa: E402
 from server.models import Model  # noqa: E402
 from server.recognize import Recognizer  # noqa: E402
+from server.search import forms, fuzzy_prefix  # noqa: E402
 from server.store import Store, slugify  # noqa: E402
+
+PDF = b"%PDF-1.4\n" + bytes(range(256)) * 40 + b"\n%%EOF\n"
 
 
 def tiny_png() -> str:
@@ -85,6 +92,21 @@ class CleanupTest(unittest.TestCase):
         self.assertEqual(slugify("Theoretische Informatik: Übung 3"), "theoretische-informatik-uebung-3")
 
 
+class SearchUnitTest(unittest.TestCase):
+    def test_forms(self):
+        self.assertEqual(forms("Übergänge"), ("übergänge", "ubergange", "uebergaenge"))
+        self.assertEqual(forms("Straße")[0], "strasse")
+        self.assertEqual(forms("ÜBUNG"), ("übung", "ubung", "uebung"), "decomposed umlaut, upper case")
+
+    def test_fuzzy_prefix(self):
+        self.assertEqual(fuzzy_prefix("atomaten", "automaten", 2), 1)
+        self.assertEqual(fuzzy_prefix("atonaten", "automaten", 2), 2)
+        self.assertEqual(fuzzy_prefix("autoamt", "automat", 1), 1, "a swap of neighbours is one edit")
+        self.assertEqual(fuzzy_prefix("atomat", "automatentheorie", 1), 1, "a typo at the start of a longer word")
+        self.assertIsNone(fuzzy_prefix("atonat", "automat", 1))
+        self.assertIsNone(fuzzy_prefix("abcd", "xyzw", 1))
+
+
 class ServerTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -119,6 +141,339 @@ class ServerTest(unittest.TestCase):
                 return resp.status, (json.loads(raw) if resp.headers.get_content_type() == "application/json" else raw)
         except urllib.error.HTTPError as e:
             return e.code, json.loads(e.read() or b"{}")
+
+    def raw(self, method, path, data=None, headers=None):
+        r = urllib.request.Request(self.base + path, data, headers or {}, method=method)
+        try:
+            with urllib.request.urlopen(r, timeout=30) as resp:
+                return resp.status, resp.headers, resp.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.headers, e.read()
+
+    def make(self, title, pages, **meta):
+        """A notebook with these pages, saved the new way."""
+        _, nb = self.req("POST", "/api/notebooks", {"title": title})
+        body = {"rev": nb["rev"], "meta": {"title": nb["title"], "settings": nb["settings"], "nextId": 1, **meta},
+                "order": [p["id"] for p in pages], "pages": {p["id"]: p for p in pages}}
+        code, r = self.req("PUT", f"/api/notebooks/{nb['slug']}", body)
+        self.assertEqual(code, 200, r)
+        return nb["slug"], r["rev"]
+
+    def snapshot(self, slug):
+        d = self.store.root / slug
+        return {str(f.relative_to(d)): (f.read_bytes(), f.stat().st_mtime_ns) for f in sorted(d.rglob("*")) if f.is_file()}
+
+    def search(self, q, slug=None):
+        qs = urllib.parse.urlencode({"q": q, **({"slug": slug} if slug else {})})
+        code, r = self.req("GET", f"/api/search?{qs}")
+        self.assertEqual(code, 200, r)
+        return r["hits"]
+
+    # ---------------------------------------------------------------- storage, one file per page
+    def test_migration_of_single_file_notebook(self):
+        d = self.store.root / "altes-heft"
+        d.mkdir()
+        old = {"version": 1, "title": "Altes Heft", "created": "2025-01-01T10:00:00+0100", "modified": "2025-01-02T10:00:00+0100",
+               "rev": 7, "nextId": 5, "settings": {"lang": "de", "color": "#c33"}, "extra": {"keep": True},
+               "pages": [{"id": "p1", "title": "Eins", "strokes": [{"id": 1}]}, {"title": "ohne ID", "strokes": []},
+                         {"id": "p1", "title": "doppelt", "strokes": []}]}
+        raw = json.dumps(old).encode()
+        (d / "notebook.json").write_bytes(raw)
+        lst = {n["slug"]: n for n in self.req("GET", "/api/notebooks")[1]["notebooks"]}
+        self.assertEqual((lst["altes-heft"]["pages"], lst["altes-heft"]["color"]), (3, "#c33"), "listed before conversion")
+        code, nb = self.req("GET", "/api/notebooks/altes-heft")
+        self.assertEqual(code, 200, nb)
+        self.assertEqual([p["title"] for p in nb["pages"]], ["Eins", "ohne ID", "doppelt"])
+        ids = [p["id"] for p in nb["pages"]]
+        self.assertEqual(ids[0], "p1")
+        self.assertEqual(len(set(ids)), 3, "pages without or with a taken id get a new one")
+        self.assertEqual((nb["slug"], nb["title"], nb["rev"], nb["nextId"], nb["extra"]), ("altes-heft", "Altes Heft", 7, 5, {"keep": True}))
+        self.assertNotIn("order", nb)
+        self.assertEqual((d / "notebook.json.bak").read_bytes(), raw, "the old file is kept")
+        meta = json.loads((d / "notebook.json").read_text())
+        self.assertNotIn("pages", meta)
+        self.assertEqual(meta["order"], ids)
+        for p in nb["pages"]:
+            self.assertEqual(json.loads((d / "pages" / f"{p['id']}.json").read_text()), p)
+        code, again = self.req("GET", "/api/notebooks/altes-heft")
+        self.assertEqual(again, nb, "converted once, same notebook after")
+        code, r = self.req("PUT", "/api/notebooks/altes-heft", {"rev": 7, "meta": {"title": "Altes Heft"}, "order": ids})
+        self.assertEqual((code, r["rev"]), (200, 8))
+        self.assertEqual((d / "notebook.json.bak").read_bytes(), raw, "a save does not replace the old file")
+
+    def test_put_writes_only_the_pages_sent(self):
+        pages = [{"id": f"p{i}", "title": f"Seite {i}", "strokes": [{"id": i, "pts": [[i, i, 0.5]]}]} for i in (1, 2, 3)]
+        slug, rev = self.make("Nur geänderte Seiten", pages)
+        d = self.store.root / slug
+        old = 1_600_000_000_000_000_000
+        for i in (1, 2, 3):
+            os.utime(d / "pages" / f"p{i}.json", ns=(old, old))
+        before = self.snapshot(slug)
+        page2 = {**pages[1], "strokes": [{"id": 9, "pts": [[9, 9, 0.5]]}]}
+        code, r = self.req("PUT", f"/api/notebooks/{slug}", {
+            "rev": rev, "meta": {"title": "Umbenannt", "settings": {"color": "#36c"}, "nextId": 10, "pages": "ignored", "own": 1},
+            "order": ["p1", "p2", "p3"], "pages": {"p2": page2}, "tex": "\\documentclass{article}"})
+        self.assertEqual((code, r["rev"]), (200, rev + 1), r)
+        after = self.snapshot(slug)
+        for f in ("pages/p1.json", "pages/p3.json"):
+            self.assertEqual(after[f], before[f], f"{f} untouched: same bytes, same mtime")
+        self.assertNotEqual(after["pages/p2.json"], before["pages/p2.json"])
+        self.assertTrue((d / f"{slug}.tex").is_file())
+        meta = json.loads((d / "notebook.json").read_text())
+        self.assertEqual((meta["title"], meta["own"], meta["order"], meta["rev"]), ("Umbenannt", 1, ["p1", "p2", "p3"], rev + 1))
+        self.assertNotIn("pages", meta)
+        code, nb = self.req("GET", f"/api/notebooks/{slug}")
+        self.assertEqual(nb["pages"], [pages[0], page2, pages[2]])
+        self.assertEqual((nb["title"], nb["nextId"], nb["rev"]), ("Umbenannt", 10, rev + 1))
+        # the same page again, unchanged: not rewritten either
+        code, r = self.req("PUT", f"/api/notebooks/{slug}", {"rev": rev + 1, "meta": nb, "order": ["p1", "p2", "p3"], "pages": {"p1": pages[0]}})
+        self.assertEqual(code, 200, r)
+        self.assertEqual(self.snapshot(slug)["pages/p1.json"], before["pages/p1.json"])
+        # a conflict: the current rev comes back, nothing is written
+        before = self.snapshot(slug)
+        code, r = self.req("PUT", f"/api/notebooks/{slug}", {"rev": rev, "meta": nb, "order": ["p1"], "pages": {"p1": page2 | {"id": "p1"}}})
+        self.assertEqual((code, r["rev"]), (409, rev + 2))
+        self.assertEqual(self.snapshot(slug), before)
+        lst = {n["slug"]: n for n in self.req("GET", "/api/notebooks")[1]["notebooks"]}
+        (d / "pages" / "p3.json").write_text("kaputt")  # the list does not read pages
+        lst2 = {n["slug"]: n for n in self.req("GET", "/api/notebooks")[1]["notebooks"]}
+        self.assertEqual((lst[slug]["pages"], lst[slug]["color"], lst[slug]["title"]), (3, "#36c", "Umbenannt"))
+        self.assertEqual(lst2[slug]["pages"], 3)
+        self.assertIn("hasPdf", lst[slug])
+
+    def test_removed_pages_are_kept_aside(self):
+        pages = [{"id": i, "strokes": []} for i in ("a", "b", "c")]
+        slug, rev = self.make("Seiten weg", pages)
+        d = self.store.root / slug
+        self.assertFalse((d / "pages" / "p1.json").exists(), "the first page of a new notebook, not in the order: put aside")
+        self.assertTrue((d / "pages" / ".geloescht" / "p1.json").is_file())
+        b = (d / "pages" / "b.json").read_bytes()
+        code, r = self.req("PUT", f"/api/notebooks/{slug}", {"rev": rev, "meta": {"title": "x"}, "order": ["a", "c"]})
+        self.assertEqual(code, 200, r)
+        self.assertEqual((d / "pages" / ".geloescht" / "b.json").read_bytes(), b)
+        self.assertFalse((d / "pages" / "b.json").exists())
+        self.assertEqual([p["id"] for p in self.req("GET", f"/api/notebooks/{slug}")[1]["pages"]], ["a", "c"])
+        code, r = self.req("PUT", f"/api/notebooks/{slug}", {"rev": r["rev"], "meta": {}, "order": ["b", "a", "c"], "pages": {"b": {"id": "b", "strokes": [1]}}})
+        self.assertEqual(code, 200, r)
+        code, r = self.req("PUT", f"/api/notebooks/{slug}", {"rev": r["rev"], "meta": {}, "order": ["a", "c"]})
+        self.assertEqual((d / "pages" / ".geloescht" / "b.json").read_bytes(), b, "never overwritten")
+        self.assertEqual(json.loads((d / "pages" / ".geloescht" / "b.2.json").read_text())["strokes"], [1])
+
+    def test_bad_saves_change_nothing(self):
+        slug, rev = self.make("Falsche Saves", [{"id": "p1", "strokes": []}, {"id": "p2", "strokes": []}])
+        before = self.snapshot(slug)
+        page = {"strokes": [1]}
+        for body in (
+            {"order": ["p1", "p2", "../x"], "pages": {"../x": page}},  # bad id
+            {"order": ["p1", "p2", "a b"]},
+            {"order": ["p1", "p2", "p3\n"], "pages": {"p3\n": page}},
+            {"order": ["p1", "p2", "x" * 65], "pages": {"x" * 65: page}},
+            {"order": ["p1", "p2", "neu"]},  # unknown id: neither on disk nor sent
+            {"order": ["p1"], "pages": {"p2": page}},  # a page not in the order
+            {"order": ["p1", "p2", "p1"]},  # twice
+            {"order": ["p1", "p2"], "pages": {"p2": {"id": "p1"}}},  # wrong id inside
+            {"order": ["p1", "p2"], "pages": {"p2": [1]}},
+            {"order": "p1"},
+            {"order": ["p1", "p2"], "pages": [page]},
+            {"notebook": {"title": "alt", "pages": [{"id": "p1"}, {"id": "p1"}]}},  # old form, twice
+            {"notebook": {"title": "alt", "pages": [{"strokes": []}]}},  # old form, no id
+            {"notebook": {"title": "alt"}},
+            {},
+        ):
+            code, r = self.req("PUT", f"/api/notebooks/{slug}", {"rev": rev, "meta": {"title": "x"}, **body} if body else {"rev": rev})
+            self.assertEqual(code, 400, (body, r))
+            self.assertEqual(self.snapshot(slug), before, body)
+        self.assertEqual(self.req("GET", f"/api/notebooks/{slug}")[1]["rev"], rev)
+        self.assertEqual(self.req("PUT", "/api/notebooks/gibt-es-nicht", {"rev": 1, "order": []})[0], 404)
+
+    def test_old_form_put(self):
+        _, nb = self.req("POST", "/api/notebooks", {"title": "Alte Form"})
+        slug = nb["slug"]
+        nb["pages"].append({"id": "p2", "title": "zwei", "strokes": [{"id": 3}]})
+        code, r = self.req("PUT", f"/api/notebooks/{slug}", {"notebook": nb, "rev": nb["rev"]})
+        self.assertEqual((code, r["rev"]), (200, 2))
+        d = self.store.root / slug
+        self.assertEqual(json.loads((d / "pages" / "p2.json").read_text())["title"], "zwei")
+        nb["pages"] = nb["pages"][::-1][:1]
+        code, r = self.req("PUT", f"/api/notebooks/{slug}", {"notebook": nb, "rev": 2})
+        self.assertEqual(code, 200, r)
+        got = self.req("GET", f"/api/notebooks/{slug}")[1]
+        self.assertEqual([p["id"] for p in got["pages"]], ["p2"])
+        self.assertTrue((d / "pages" / ".geloescht" / "p1.json").is_file())
+        self.assertEqual(json.loads((d / "notebook.json").read_text())["order"], ["p2"])
+
+    def test_create_with_notebook(self):
+        ex = {"title": "Import", "nextId": 3, "settings": {"lang": "en"}, "rev": 99, "order": ["zzz"],
+              "pages": [{"id": "x1", "strokes": [{"id": 1}]}, {"strokes": [{"id": 2}]}, "kaputt", {"id": ["p9"]}]}
+        code, nb = self.req("POST", "/api/notebooks", {"title": "Importiert", "notebook": ex})
+        self.assertEqual(code, 201, nb)
+        self.assertEqual((nb["title"], nb["rev"], nb["nextId"], nb["settings"]), ("Importiert", 1, 3, {"lang": "en"}))
+        ids = [p["id"] for p in nb["pages"]]
+        self.assertEqual(ids[0], "x1")
+        self.assertEqual(len(set(ids)), 3, "pages without a usable id get one, non-pages are dropped")
+        d = self.store.root / nb["slug"]
+        meta = json.loads((d / "notebook.json").read_text())
+        self.assertEqual(meta["order"], ids)
+        self.assertNotIn("pages", meta)
+        self.assertEqual(sorted(f.name for f in (d / "pages").glob("*.json")), sorted(f"{i}.json" for i in ids))
+        self.assertEqual(self.req("GET", f"/api/notebooks/{nb['slug']}")[1], nb)
+
+    # ---------------------------------------------------------------- imported PDFs
+    def test_file_upload_and_download(self):
+        slug, _ = self.make("Mit PDF", [{"id": "p1"}])
+        name = hashlib.sha256(PDF).hexdigest()[:20] + ".pdf"
+        url = f"/api/notebooks/{slug}/files"
+        code, _, body = self.raw("POST", url, PDF, {"Content-Type": "application/pdf"})
+        self.assertEqual((code, json.loads(body)), (201, {"name": name, "size": len(PDF)}))
+        f = self.store.root / slug / "files" / name
+        mtime = f.stat().st_mtime_ns
+        code, _, body = self.raw("POST", url, PDF, {"Content-Type": "application/pdf", "Origin": "http://127.0.0.1:8765"})
+        self.assertEqual((code, json.loads(body)), (200, {"name": name, "size": len(PDF)}), "the same file again")
+        self.assertEqual(f.stat().st_mtime_ns, mtime)
+        self.assertEqual(self.raw("POST", url, PDF, {"Content-Type": "text/plain"})[0], 415)
+        self.assertEqual(self.raw("POST", url, b"GIF89a" + PDF, {"Content-Type": "application/pdf"})[0], 400)
+        self.assertEqual(self.raw("POST", url, b"%PD", {"Content-Type": "application/pdf"})[0], 400)
+        self.assertEqual(self.raw("POST", url, PDF, {"Content-Type": "application/pdf", "Origin": "https://example.com"})[0], 403)
+        self.assertEqual(self.raw("POST", "/api/notebooks/gibt-es-nicht/files", PDF, {"Content-Type": "application/pdf"})[0], 404)
+        self.assertEqual(os.listdir(f.parent), [name], "nothing else stored, no temporary files left")
+
+        code, h, body = self.raw("GET", f"{url}/{name}")
+        self.assertEqual((code, body), (200, PDF))
+        self.assertEqual(h["Content-Type"], "application/pdf")
+        self.assertEqual(h["Content-Length"], str(len(PDF)))
+        self.assertEqual(h["Cache-Control"], "private, max-age=31536000, immutable")
+        code, h, body = self.raw("GET", f"{url}/{name}", headers={"Range": "bytes=0-4"})
+        self.assertEqual((code, body, h["Content-Range"]), (206, b"%PDF-", f"bytes 0-4/{len(PDF)}"))
+        code, h, body = self.raw("GET", f"{url}/{name}", headers={"Range": "bytes=-7"})
+        self.assertEqual((code, body), (206, PDF[-7:]))
+        code, h, body = self.raw("GET", f"{url}/{name}", headers={"Range": f"bytes=100-"})
+        self.assertEqual((code, body), (206, PDF[100:]))
+        code, h, _ = self.raw("GET", f"{url}/{name}", headers={"Range": f"bytes={len(PDF)}-"})
+        self.assertEqual((code, h["Content-Range"]), (416, f"bytes */{len(PDF)}"))
+        self.assertEqual(self.raw("GET", f"{url}/{name}", headers={"Range": "bytes=9-3"})[::2], (200, PDF), "no valid range: all")
+        code, h, body = self.raw("HEAD", f"{url}/{name}")
+        self.assertEqual((code, h["Content-Length"], body), (200, str(len(PDF)), b""))
+        for bad in ("0" * 20 + ".pdf", name.upper(), name[:-4] + ".json", "..%2Fnotebook.json", "../../notebook.json"):
+            self.assertEqual(self.raw("GET", f"{url}/{bad}")[0], 404, bad)
+
+    def test_refused_upload_keeps_connection_usable(self):
+        slug, _ = self.make("Verbindung", [{"id": "p1"}])
+        c = http.client.HTTPConnection("127.0.0.1", self.httpd.server_address[1], timeout=10)
+        c.request("POST", f"/api/notebooks/{slug}/files", b"nope" * 100, {"Content-Type": "text/plain"})
+        r = c.getresponse()
+        self.assertEqual(r.status, 415)
+        r.read()
+        c.request("GET", "/api/status")
+        self.assertEqual(c.getresponse().status, 200)
+        c.close()
+
+    def test_handwriting_export(self):
+        slug, _ = self.make("Export", [{"id": "p1"}])
+        url = f"/api/notebooks/{slug}/export"
+        self.assertEqual(self.raw("GET", url)[0], 404)
+        code, _, body = self.raw("POST", url, PDF, {"Content-Type": "application/pdf"})
+        path = Path(json.loads(body)["path"])
+        self.assertEqual((code, path), (200, (self.store.root / slug / f"{slug}-handschrift.pdf").absolute()))
+        self.assertTrue(path.is_absolute())
+        self.assertEqual(path.read_bytes(), PDF)
+        code, _, body = self.raw("POST", url, PDF + b"neu", {"Content-Type": "application/pdf"})
+        self.assertEqual(path.read_bytes(), PDF + b"neu", "replaced")
+        code, h, body = self.raw("GET", url)
+        self.assertEqual((code, body), (200, PDF + b"neu"))
+        self.assertEqual(h["Content-Disposition"], f'attachment; filename="{slug}-handschrift.pdf"')
+        self.assertEqual(self.raw("POST", url, b"<html>", {"Content-Type": "application/pdf"})[0], 400)
+        self.assertEqual(self.raw("POST", url, PDF, {"Content-Type": "application/json"})[0], 415)
+        self.assertEqual(path.read_bytes(), PDF + b"neu")
+        self.assertEqual([f.name for f in path.parent.iterdir() if f.name.startswith(".")], [], "no temporary files left")
+
+    # ---------------------------------------------------------------- search
+    def test_search(self):
+        ti, _ = self.make("Theoretische Informatik", [
+            {"id": "p1", "title": "Endliche Automaten", "index": [
+                {"t": "Ein endlicher Automat hat Zustände", "bb": [10, 20, 300, 40]},
+                {"t": "Übergänge zwischen Zuständen", "bb": [10, 50, 300, 70]}]},
+            {"id": "p2", "index": [{"t": "Kellerautomaten erkennen kontextfreie Sprachen", "bb": None},
+                                   {"t": "Die Straße", "bb": [1, 2, 3]}],
+             "bgIndex": [{"t": "Satz 3.1: Jede reguläre Sprache ist kontextfrei.", "bb": [0, 0, 595, 20]}]},
+            {"id": "p3", "index": [{"t": "Atonaten mit Ausgabe", "bb": [5, 5, 50, 15]}, "kaputt", {"t": 5}]},
+        ])
+        la, _ = self.make("Lineare Algebra", [{"id": "q1", "index": [{"t": "Automaten auch hier", "bb": [1, 1, 2, 2]}]}])
+
+        hits = self.search("Zustände", ti)
+        self.assertEqual(hits[0], {"slug": ti, "notebook": "Theoretische Informatik", "page": 0, "pageId": "p1", "kind": "hand",
+                                   "text": "Ein endlicher Automat hat Zustände", "bb": [10, 20, 300, 40], "score": hits[0]["score"]})
+        self.assertIn("Übergänge zwischen Zuständen", [h["text"] for h in hits], "Zuständen: Zustände is its start")
+
+        self.assertEqual([h["text"] for h in self.search("Kellerauto", ti)], ["Kellerautomaten erkennen kontextfreie Sprachen"])
+        for q in ("ubergange", "uebergaenge", "ÜBERGÄNGE", "Ubergänge"):
+            self.assertEqual([h["text"] for h in self.search(q, ti)], ["Übergänge zwischen Zuständen"], q)
+        self.assertEqual([h["text"] for h in self.search("strasse", ti)], ["Die Straße"])
+        self.assertEqual(self.search("strasse", ti)[0]["bb"], None, "a malformed box is left out")
+
+        texts = [h["text"] for h in self.search("Atomaten", ti)]
+        self.assertIn("Endliche Automaten", texts, "a typo in the query")
+        self.assertIn("Atonaten mit Ausgabe", texts)
+        texts = [h["text"] for h in self.search("Atonaten", ti)]
+        self.assertIn("Endliche Automaten", texts, "the misread word as the query still finds the right one")
+        self.assertEqual(texts[0], "Atonaten mit Ausgabe", "the exact one first")
+        self.assertIn("Atonaten mit Ausgabe", [h["text"] for h in self.search("Automaten", ti)], "and the misread handwriting is found")
+
+        hits = self.search("endlicher Automat", ti)
+        self.assertEqual(hits[0]["text"], "Ein endlicher Automat hat Zustände")
+        rev = self.search("Automat endlicher", ti)
+        self.assertEqual(rev[0]["text"], "Ein endlicher Automat hat Zustände", "words in another order")
+        self.assertLess(rev[0]["score"], hits[0]["score"], "the phrase as written scores higher")
+        self.assertEqual(self.search("endlicher Fahrrad", ti), [], "every word must match")
+
+        hits = self.search("Theoretische")
+        self.assertEqual(hits[0], {"slug": ti, "notebook": "Theoretische Informatik", "page": None, "pageId": None, "kind": "title",
+                                   "text": "Theoretische Informatik", "bb": None, "score": hits[0]["score"]})
+
+        hits = self.search("kontextfrei", ti)
+        self.assertEqual([(h["kind"], h["page"], h["pageId"]) for h in hits], [("pdf", 1, "p2"), ("hand", 1, "p2")])
+        self.assertEqual(hits[0]["bb"], [0, 0, 595, 20])
+        self.assertGreater(hits[0]["score"], hits[1]["score"], "the whole word before the start of a word")
+
+        hits = self.search("Automaten", ti)
+        scores = [h["score"] for h in hits]
+        self.assertEqual(scores, sorted(scores, reverse=True))
+        self.assertEqual((hits[0]["kind"], hits[0]["text"]), ("title", "Endliche Automaten"), "an exact title first")
+        self.assertEqual(hits[-1]["text"], "Atonaten mit Ausgabe", "the typo last")
+
+        self.assertEqual({h["slug"] for h in self.search("Automaten", la)}, {la})
+        self.assertEqual({h["slug"] for h in self.search("Automaten")} >= {ti, la}, True)
+        self.assertEqual(self.search(""), [])
+        d = self.store.root / "alt-und-gesucht"  # still one file: search converts it first
+        d.mkdir()
+        (d / "notebook.json").write_text(json.dumps({"title": "Alt", "rev": 3, "pages": [{"id": "p1", "index": [{"t": "Pumpinglemma"}]}]}))
+        self.assertEqual([(h["slug"], h["pageId"]) for h in self.search("pumping")], [("alt-und-gesucht", "p1")])
+        self.assertTrue((d / "pages" / "p1.json").is_file() and (d / "notebook.json.bak").is_file())
+        self.assertEqual(self.search("  ,;  "), [])
+        self.assertEqual(self.req("GET", "/api/search?q=x&slug=gibt-es-nicht")[0], 404)
+
+    def test_search_order_and_freshness(self):
+        a, rev_a = self.make("Frisch A", [{"id": "p1", "index": [{"t": "Quarkteilchen eins"}]},
+                                          {"id": "p2", "index": [{"t": "Quarkteilchen zwei"}]}])
+        b, _ = self.make("Frisch B", [{"id": "p1", "index": [{"t": "Quarkteilchen drei"}]}])
+        for slug, when in ((a, "2030-01-01T00:00:00+0000"), (b, "2020-01-01T00:00:00+0000")):
+            f = self.store.root / slug / "notebook.json"
+            meta = json.loads(f.read_text())
+            meta["modified"] = when
+            f.write_text(json.dumps(meta))
+        self.assertEqual([(h["slug"], h["page"]) for h in self.search("Quarkteilchen")], [(a, 0), (a, 1), (b, 0)],
+                         "same score: the notebook changed last first, then page order")
+        long = "Vorspann " * 30 + "Neutrinomasse gemessen " + "Nachspann " * 30
+        rev_a = json.loads((self.store.root / a / "notebook.json").read_text())["rev"]
+        code, r = self.req("PUT", f"/api/notebooks/{a}", {"rev": rev_a, "meta": {"title": "Frisch A"}, "order": ["p2", "p1"],
+                                                         "pages": {"p1": {"id": "p1", "index": [{"t": long}]}}})
+        self.assertEqual(code, 200, r)
+        self.assertEqual([h["text"] for h in self.search("Quarkteilchen", a)], ["Quarkteilchen zwei"], "a changed page is read again")
+        hit = self.search("Neutrinomasse", a)[0]
+        self.assertEqual((hit["page"], hit["pageId"]), (1, "p1"), "the new page order")
+        self.assertTrue(hit["text"].startswith("…") and hit["text"].endswith("…"), hit["text"])
+        self.assertIn("Neutrinomasse gemessen", hit["text"])
+        self.assertLessEqual(len(hit["text"]), 125)
+        self.assertEqual(self.search("Quarkteilchen drei"), [h for h in self.search("Quarkteilchen drei", b)])
 
     def test_status_and_static(self):
         code, s = self.req("GET", "/api/status")
