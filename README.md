@@ -59,9 +59,10 @@ account and no cloud. Every device keeps all notebooks and works offline.
 
 ## Installation
 
-**The apps** for Linux (`.deb`, `.AppImage`), Windows (`.msi`, `.exe`), macOS (`.dmg`) and Android
-(`.apk`) are built by GitHub Actions and attached to each
-[release](https://github.com/SirJulss/Paigares/releases).
+**The apps** for Linux (`.deb`, `.rpm`, `.AppImage`), Windows (`.msi`, `.exe`), macOS (`.dmg`)
+and Android (`.apk`) are built by GitHub Actions. A tag `v*` (for example `git tag v0.3.0 && git push
+origin v0.3.0`) makes a draft [release](https://github.com/SirJulss/Paigares/releases) with all of
+them. Every run of **Apps and server image** also keeps them as downloads under Actions.
 
 - Without models of their own (Windows, macOS, Android), the apps have the handwriting read by your
   home server, started with AI on (see below).
