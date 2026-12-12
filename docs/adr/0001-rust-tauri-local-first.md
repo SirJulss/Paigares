@@ -107,6 +107,19 @@ The Python server stays until the Rust server passes:
 
 After that it is removed.
 
+## Changes while building (2026-12-12)
+
+- **The app serves its pages over 127.0.0.1, not through a custom URI scheme.**
+  - Android's WebView does not hand request bodies to a custom scheme, and saving a notebook needs them.
+  - The app now starts the same axum router on a local port and the window loads `http://127.0.0.1:<port>/`. Every platform takes the same path as the `paigares` command.
+  - The only native call is `open_external`, which opens a PDF or a link in the system's viewer. The pages may call it because the app's capability lists that origin.
+- **The home server only syncs by default.** At the user's request:
+  - Without `--ai` it keeps the notebooks of all devices and shows them, read only. No models run on it.
+  - With `--ai` it reads handwriting for the devices, and its pages can be written on in a browser.
+  - Each device chooses whether it reads handwriting itself or lets the server do it.
+- **Browsers log in with a pairing code**, the same kind of code as for devices, and get an HttpOnly cookie. Only requests from a loopback address count as "this computer": a Host header alone can be set by anyone.
+- **Android signing.** CI signs with a key from the repository secrets when they are set (`tools/android-key.sh` makes one). Without them, it uses a key made for that build only.
+
 ## Options considered
 
 ### UI: Tauri 2 with the existing web UI (chosen)
@@ -157,8 +170,8 @@ Rejected: it delays everything the user needs for a language preference in the U
 1. [x] Workspace, `core`: data model, store compatible with `~/Paigares`, search; tests ported from `tests/test_server.py` (removed with the Python server).
 2. [x] `server`: today's API in `axum`, model supervision, recognition, LaTeX compile; `tools/e2e.mjs` passes against it.
 3. [x] Stroke ids per device, operation log, merge, sync endpoints, pairing and tokens; merge tests for two devices writing the same page offline.
-4. [ ] Tauri app: custom URI scheme into the local router, sync client, settings for server address and pairing; Linux build here.
-5. [ ] Phone layout for the UI, checked with the beauty review on phone, tablet and desktop.
-6. [ ] GitHub Actions: app builds for Windows, macOS and Android, plus server image.
-7. [ ] Server setup: Docker Compose, systemd, Tailscale guide in the README.
-8. [ ] Remove the Python server.
+4. [x] Tauri app with the router on 127.0.0.1 (see above), sync client, settings for server address and pairing; Linux build here.
+5. [x] Phone layout for the UI, checked with the beauty review on phone, tablet and desktop.
+6. [x] GitHub Actions: app builds for Windows, macOS and Android, plus the server image.
+7. [x] Server setup: Docker Compose, systemd, Tailscale guide (`docs/home-server.md`).
+8. [x] Remove the Python server.

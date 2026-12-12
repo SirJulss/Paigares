@@ -4,8 +4,9 @@ A notebook for your stylus that turns your handwriting into LaTeX. You write as 
 paper. In the background, Paigares picks out headings, lists, formulas, tables and automata and
 sets them as a LaTeX document. Your handwriting is always saved next to the LaTeX.
 
-Everything runs on your own computer. There is no account and no cloud, and once it is set up
-Paigares needs no internet connection.
+Paigares runs on your own devices: as an app on Linux, Windows, macOS and Android, and syncs them
+through a home server of your own (in Docker, for example), reached over Tailscale. There is no
+account and no cloud. Every device keeps all notebooks and works offline.
 
 ![A page of notes on the left, the LaTeX it became on the right](docs/screenshots/notebook.png)
 
@@ -58,8 +59,18 @@ Paigares needs no internet connection.
 
 ## Installation
 
-Paigares runs on Linux. It opens in a Chromium-based browser (Chromium, Chrome, Brave, Edge or
-Vivaldi) as its own window. The install script takes care of the rest:
+**The apps** for Linux (`.deb`, `.AppImage`), Windows (`.msi`, `.exe`), macOS (`.dmg`) and Android
+(`.apk`) are built by GitHub Actions and attached to each
+[release](https://github.com/SirJulss/Paigares/releases).
+
+- Without models of their own (Windows, macOS, Android), the apps have the handwriting read by your
+  home server, started with AI on (see below).
+- The macOS app is not signed: open it the first time with a right click, **Open**.
+- On Android, allow installing apps from your browser or file manager when it asks.
+
+**Linux with the models.** On Linux, Paigares can run the recognition models itself. It then opens
+in a Chromium-based browser (Chromium, Chrome, Brave, Edge or Vivaldi) as its own window. The
+install script takes care of the rest:
 
 ```bash
 git clone https://github.com/SirJulss/Paigares.git
@@ -109,6 +120,25 @@ target/release/paigares
 
 `paigares check` shows what was found and what is missing.
 
+## Sync and the home server
+
+The home server keeps the notebooks of all your devices; each device keeps a full copy and syncs
+when it reaches the server. By default the server only syncs and shows the notebooks in a browser,
+read only. With AI on, it also reads handwriting for devices without models, and can be used in a
+browser like the app.
+
+```bash
+docker compose up -d
+```
+
+```bash
+docker exec paigares paigares pair
+```
+
+The second command shows a pairing code. In the app: **Settings → Sync**, the server's address
+and the code. [docs/home-server.md](docs/home-server.md) covers Docker, running it without Docker
+as a service, Tailscale, the browser and backups.
+
 ## Starting
 
 Run `paigares` in a terminal or pick "Paigares" in your app menu. It opens in its own window.
@@ -121,6 +151,9 @@ If Paigares is already running, starting it again only opens another window for 
 | `paigares --no-math` | without the formula model, saves about 2.5 GB of memory |
 | `paigares --data FOLDER` | keep notebooks somewhere else |
 | `paigares check` | check the setup |
+| `paigares --hub` | the home server, sync only; add `--ai` to run the models there |
+| `paigares pair` | a pairing code from the running home server |
+| `paigares devices` | the devices and browsers paired with it; `paigares remove 3` removes device 3 |
 
 Settings live in `~/.config/paigares/config.json`, the program files and models in
 `~/.local/share/paigares/`.
@@ -128,13 +161,14 @@ Settings live in `~/.config/paigares/config.json`, the program files and models 
 ## Using it
 
 A stylus writes, a finger moves the page. If you want to write with your finger, change that in
-the settings (gear icon at the top right, "This computer").
+the settings (the gear on the home screen, or **Settings and sync** in the menu of a notebook).
 
-Tap the active tool again to see all its colors, widths and pen types. The preview on the right
-shows what Paigares has read; the button with the TeX icon hides it, so the page gets the full
-width.
+The colour and the width next to the tools open all colors, widths and pen types. The preview on
+the right shows what Paigares has read; the button with the TeX icon hides it, so the page gets the
+full width. On a phone the tools sit at the bottom, the preview below the page, and the menu holds
+the pages, the search, pencil and lasso.
 
-![The home screen with your notebooks and a cheat sheet](docs/screenshots/home.png)
+![The home screen with your notebooks](docs/screenshots/home.png)
 
 **Keyboard**
 
@@ -150,7 +184,8 @@ width.
 | `Page Up`, `Page Down` | scroll |
 | `Esc` | clear the selection, close popups |
 
-**How Paigares reads your pages.** The home screen has a cheat sheet. In short: underline
+**How Paigares reads your pages.** The **?** on the home screen opens a cheat sheet and the
+example notebook. In short: underline
 headings or write them larger, start list items with a dot, a dash, "1." or "a)", draw tables
 as a grid of lines (with or without a frame), draw automata as circles with arrows (double
 circle = final state, arrow from outside = start). Code, formulas and freehand sketches can be
@@ -203,10 +238,15 @@ Pick a specific browser with `PAIGARES_BROWSER=brave` (or another name).
 
 ## Development
 
-The program is written in Rust (`crates/`): `paigares-core` keeps the notebooks on disk, searches
-them and merges changes from several devices; `paigares-server` has the HTTP API, recognition,
-LaTeX export and the `paigares` command. The interface is plain JavaScript without a build step
-(`static/`).
+The program is written in Rust (`crates/`):
+
+- `paigares-core` keeps the notebooks on disk, searches them and merges changes from several
+  devices.
+- `paigares-server` has the HTTP API, recognition, LaTeX export, sync and the `paigares` command.
+- `paigares-app` is the app (Tauri 2). It runs the same server inside, on `127.0.0.1`, and shows
+  its pages.
+
+The interface is plain JavaScript without a build step (`static/`).
 
 ```bash
 cargo test --workspace
@@ -226,6 +266,15 @@ cargo run --release -- --no-window
 ```bash
 node tools/e2e.mjs http://127.0.0.1:8765 /tmp/paigares-e2e
 ```
+
+The app, for this computer (Linux needs the WebKitGTK development packages, see
+`.github/workflows/apps.yml`):
+
+```bash
+cd crates/paigares-app && npm ci && npx tauri build
+```
+
+`npx tauri android build --apk` builds the Android app, with the Android SDK and NDK installed.
 
 ## License
 

@@ -33,6 +33,7 @@ async function api(method, path, body, raw = false) {
 }
 // a short message; with an action, a button next to it (e.g. Undo)
 function toast(msg, ms = 3500, action = null) {
+  if (!$('#login').hidden) return; // the login page says what is needed
   const t = $('#toast');
   t.textContent = msg;
   if (action) {

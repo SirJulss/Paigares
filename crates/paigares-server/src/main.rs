@@ -5,6 +5,8 @@
 //!     paigares check      shows what was found and what is missing
 //!     paigares --hub      runs as the home server other devices sync with
 //!     paigares pair       shows a code to pair a device with the running home server
+//!     paigares devices    lists the devices and browsers paired with it
+//!     paigares remove X   removes device number X, or the browser with id X
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -24,6 +26,8 @@ enum Command {
     Setup,
     Check,
     Pair,
+    Devices,
+    Remove,
 }
 
 #[derive(Parser, Debug)]
@@ -31,6 +35,9 @@ enum Command {
 struct Args {
     #[arg(value_enum, default_value = "run")]
     command: Command,
+    /// for remove: a device number or a browser id (see `paigares devices`)
+    #[arg(hide = true)]
+    target: Option<String>,
     #[arg(long)]
     port: Option<u16>,
     /// open no window, only start the server
@@ -352,6 +359,49 @@ async fn cmd_pair(cfg: &Config) -> Result<(), String> {
     Ok(())
 }
 
+/// Ask the running home server which devices and browsers are paired.
+async fn cmd_devices(cfg: &Config) -> Result<(), String> {
+    let v = home_server(cfg, reqwest::Method::GET, "/api/sync/devices").await?;
+    let list = |k: &str| v[k].as_array().cloned().unwrap_or_default();
+    let (devices, browsers) = (list("devices"), list("browsers"));
+    if devices.is_empty() && browsers.is_empty() {
+        println!("Nothing paired yet: `paigares pair` shows a code.");
+    }
+    for d in devices {
+        println!("device {:>3}  {:<28} seen {}", d["device"], d["name"].as_str().unwrap_or(""), d["seen"].as_str().unwrap_or(""));
+    }
+    for b in browsers {
+        println!("browser {}  {:<26} seen {}", b["id"].as_str().unwrap_or(""), b["name"].as_str().unwrap_or(""), b["seen"].as_str().unwrap_or(""));
+    }
+    Ok(())
+}
+
+/// Remove a device (by its number) or a browser (by its id) from the running home server.
+async fn cmd_remove(cfg: &Config, target: Option<&str>) -> Result<(), String> {
+    let t = target.ok_or("which one? `paigares remove 3` for device 3, or a browser's id; `paigares devices` lists them")?;
+    let path = if t.bytes().all(|b| b.is_ascii_digit()) { format!("/api/sync/devices/{t}") } else { format!("/api/sync/browsers/{t}") };
+    home_server(cfg, reqwest::Method::DELETE, &path).await?;
+    println!("Removed {t}. It can sync again only after pairing anew.");
+    Ok(())
+}
+
+/// A request to the home server running on this computer.
+async fn home_server(cfg: &Config, method: reqwest::Method, path: &str) -> Result<Value, String> {
+    let port = cfg.port("port");
+    let http = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(5)).build().map_err(|e| e.to_string())?;
+    let r = http
+        .request(method, format!("http://127.0.0.1:{port}{path}"))
+        .send()
+        .await
+        .map_err(|_| format!("no Paigares home server is running on port {port}: start it with `paigares --hub`"))?;
+    let status = r.status();
+    let v: Value = r.json().await.unwrap_or(Value::Null);
+    if !status.is_success() {
+        return Err(v["error"].as_str().unwrap_or("the server refused").to_owned());
+    }
+    Ok(v)
+}
+
 #[tokio::main]
 async fn main() {
     let args = Args::parse();
@@ -413,6 +463,8 @@ async fn main() {
             Ok(())
         }
         Command::Pair => cmd_pair(&cfg).await,
+        Command::Devices => cmd_devices(&cfg).await,
+        Command::Remove => cmd_remove(&cfg, args.target.as_deref()).await,
     };
     if let Err(e) = r {
         eprintln!("{e}");

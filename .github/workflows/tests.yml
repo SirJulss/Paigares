@@ -25,6 +25,8 @@ jobs:
         run: cargo test --locked
       - name: Clippy
         run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Poppler and TeX for the PDF tests
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils texlive-latex-recommended texlive-fonts-recommended texlive-pictures texlive-lang-german lmodern
       - name: JavaScript tests
         run: node --test tests/*.test.mjs
 

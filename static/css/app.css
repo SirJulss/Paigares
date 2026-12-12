@@ -434,6 +434,9 @@ body.dragging { cursor: col-resize; user-select: none; }
 body.readonly .edit, body.remote .local, body.android .local { display: none !important; }
 body.readonly #title { pointer-events: none; }
 body.readonly .addpage, body.readonly .selmenu { display: none !important; }
+/* nobody reads handwriting on a read-only server: what no device has read yet is marked, not loading */
+body.readonly .doc .pending { animation: none; background: none; min-width: 0; height: auto; vertical-align: baseline; }
+body.readonly .doc .pending::after { content: 'not read yet'; font: italic .8em var(--ui); color: var(--muted); }
 
 /* ------------------------------------------------------------ phones */
 @media (max-width: 599px) {
