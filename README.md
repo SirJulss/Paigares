@@ -53,7 +53,7 @@ Getestet unter Linux. Du brauchst Python 3.10 oder neuer und einen Chromium-Brow
 Installationsskript:
 
 ```bash
-git clone <adresse-dieses-repos> kladde
+git clone https://github.com/SirJulss/kladde.git
 ```
 
 ```bash
