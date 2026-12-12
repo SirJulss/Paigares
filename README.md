@@ -1,56 +1,65 @@
 # Kladde
 
-Ein Notizbuch für den Stift, das aus deiner Handschrift LaTeX macht. Du schreibst wie auf Papier.
-Kladde erkennt nebenher Überschriften, Aufzählungen, Formeln, Tabellen und Automaten und setzt
-daraus ein LaTeX-Dokument zusammen. Die Handschrift bleibt dabei immer gespeichert: Die
-Erkennung ist eine Lesart deiner Seiten, kein Ersatz für sie.
+A notebook for your stylus that turns your handwriting into LaTeX. You write as you would on
+paper. In the background, Kladde picks out headings, lists, formulas, tables and automata and
+sets them as a LaTeX document. Your handwriting is always kept: the recognition is one reading
+of your pages, not a replacement for them.
 
-Alles läuft auf deinem Rechner. Es gibt kein Konto und keine Cloud, und nach der Einrichtung
-braucht Kladde kein Internet.
+Everything runs on your own computer. There is no account and no cloud, and once it is set up
+Kladde needs no internet connection.
 
-## Was Kladde kann
+![A page of notes on the left, the LaTeX it became on the right](docs/screenshots/notebook.png)
 
-**Schreiben**
-- Füller, Kugelschreiber, Bleistift und Textmarker, jeweils mit Farbe und Strichstärke.
-  Der Füller reagiert auf Druck.
-- Radierer für ganze Striche oder punktgenau. Das Radier-Ende oder die Seitentaste des Stifts
-  radiert direkt. Durchkritzeln löscht ebenfalls.
-- Lasso: Auswahl verschieben, an den Ecken skalieren, umfärben, kopieren, ausschneiden,
-  duplizieren, auf eine andere Seite ziehen.
-- Zoomen und Verschieben mit zwei Fingern, mit zwei Fingern tippen macht rückgängig, mit
-  drei wiederholt. Die Hand darf auf dem Bildschirm liegen.
-- Vorlagen kariert, liniert, gepunktet und blanko. Seiten im Format DIN A4 oder endlos:
-  Eine endlose Seite wächst nach rechts und unten mit, solange du schreibst.
-- Hell und dunkel, oder wie das System eingestellt ist.
+## What Kladde does
 
-**Verwalten**
-- Beliebig viele Notizbücher mit beliebig vielen Seiten. Seitenübersicht zum Springen und
-  Umsortieren.
-- Speichert von selbst, nach jeder Änderung. Nur geänderte Seiten werden geschrieben, dicke
-  Notizbücher speichern also genauso schnell wie dünne.
-- PDF-Import: Vorlesungsfolien oder Übungsblätter als Seiten einfügen und darauf schreiben.
-  Was du auf PDF-Seiten schreibst, landet nicht im LaTeX.
-- Suche über Handschrift und importierte PDFs, in einem Notizbuch oder in allen.
-  Sie verzeiht Tippfehler und Umlaute („Atomaten“ findet „Automaten“).
-- Export als LaTeX (`.tex` und gesetztes PDF) und als Handschrift-PDF, das genau so aussieht
-  wie deine Seiten.
+**Writing**
+- Fountain pen, ballpoint, pencil and highlighter, each with its own color and width.
+  The fountain pen follows the pressure of the stylus.
+- An eraser for whole strokes or for exactly what it touches. The eraser end or the side button
+  of the stylus erases directly. Scribbling over something deletes it, too.
+- Lasso: move a selection, scale it by its corners, recolor, copy, cut, duplicate, or drag it
+  onto another page.
+- Pinch with two fingers to zoom and scroll. Tap with two fingers to undo, with three to redo.
+  Your hand can rest on the screen.
+- Grid, lined, dotted and blank paper. A4 pages, or endless pages that grow to the right and
+  downwards while you write.
+- Light and dark mode, or whatever your system uses.
 
-**Erkennen**
-- Text und Formeln liest je ein kleines Bildmodell (Qwen3-VL-2B und Uni-MuMER), das
-  lokal über llama.cpp läuft. Das passiert im Hintergrund, während du weiterschreibst.
-- Die Struktur kommt aus der Anordnung auf dem Blatt: Unterstrichenes wird Überschrift,
-  Linienraster werden Tabellen (booktabs), Kreise mit Pfeilen werden Automaten (TikZ),
-  ein Kasten um einen Satz wird umrahmt, „Def.“, „Satz“, „Beweis“ und Co. werden Umgebungen.
-- Jede Lesung lässt sich am Rand antippen und korrigieren. Die Korrektur bleibt, bis du den
-  Absatz neu schreibst.
-- Bleistift und Textmarker sind nur für dich und tauchen im LaTeX nicht auf.
-- Optional ein Pixel-Look für die Formeln mit [MinecrafTeX](https://github.com/ChattelionLuo/MinecrafTeX).
+![Dark mode, with the page overview open](docs/screenshots/dark.png)
+
+**Organizing**
+- As many notebooks and pages as you like, with a page overview for jumping around and
+  reordering pages.
+- Saves on its own after every change. Only pages that changed are written, so a thick notebook
+  saves as fast as a thin one.
+- PDF import: add lecture slides or worksheets as pages and write on them. Notes on PDF pages
+  stay out of the LaTeX.
+- Search across your handwriting and imported PDFs, in one notebook or all of them. It forgives
+  typos and umlauts ("atomata" finds "automata", "Ubergang" finds "Übergang").
+- Export as LaTeX (`.tex` and the typeset PDF) and as a handwriting PDF that looks exactly like
+  your pages.
+
+![Notes and highlighter on an imported lecture slide](docs/screenshots/pdf.png)
+
+**Recognition**
+- Text and formulas are read by two small vision models (Qwen3-VL-2B and Uni-MuMER) that run
+  locally through llama.cpp, while you keep writing.
+- The structure comes from the layout of the page: underlined lines become headings, grids of
+  lines become tables (booktabs), circles with arrows become automata (TikZ), a box around a
+  sentence frames it, and "Definition", "Theorem", "Proof" and friends become environments.
+- Notes can be in English or German, set per notebook. German notes get German LaTeX
+  (babel `ngerman`, "Satz", "Beweis") and German keywords work as well ("Def.", "Satz", "Bsp.").
+- Tap a paragraph in the margin to correct any reading. The correction stays until you rewrite
+  that paragraph.
+- Pencil and highlighter are just for you and never show up in the LaTeX.
+- Optionally, a pixel look for formulas with [MinecrafTeX](https://github.com/ChattelionLuo/MinecrafTeX).
+
+![Colors, widths and pen types of the active tool](docs/screenshots/pens.png)
 
 ## Installation
 
-Getestet unter Linux. Du brauchst Python 3.10 oder neuer und einen Chromium-Browser
-(Chromium, Chrome, Brave, Edge oder Vivaldi) für das App-Fenster. Den Rest erledigt das
-Installationsskript:
+Tested on Linux. You need Python 3.10 or newer and a Chromium-based browser (Chromium, Chrome,
+Brave, Edge or Vivaldi) for the app window. The install script takes care of the rest:
 
 ```bash
 git clone https://github.com/SirJulss/kladde.git
@@ -60,131 +69,131 @@ git clone https://github.com/SirJulss/kladde.git
 cd kladde && ./install.sh
 ```
 
-Das Skript erkennt Arch (auch CachyOS), Fedora und Debian/Ubuntu und
+The script recognizes Arch (including CachyOS), Fedora and Debian/Ubuntu, and
 
-1. installiert die Pakete: Python, Compiler, Vulkan-Header, TeX Live (deutsch, TikZ, LuaLaTeX)
-   und Chromium, falls kein Chromium-Browser da ist,
-2. baut `llama-server` aus llama.cpp, mit Vulkan, wenn die Grafikkarte es kann, sonst nur für
-   die CPU,
-3. lädt die beiden Modelle (etwa 5 GB, mit `--klein` etwa 3 GB),
-4. legt `kladde` in `~/.local/bin` und einen Eintrag ins App-Menü.
+1. installs the packages: Python, a compiler, Vulkan headers, TeX Live (with German, TikZ and
+   LuaLaTeX) and Chromium if no Chromium-based browser is installed,
+2. builds `llama-server` from llama.cpp, with Vulkan if your graphics card supports it,
+   otherwise for the CPU only,
+3. downloads the two models (about 5 GB, or about 3 GB with `--small`),
+4. puts `kladde` into `~/.local/bin` and adds an entry to your app menu.
 
-Es fragt vor jedem Schritt, der etwas installiert. Optionen:
+It asks before every step that installs something. Options:
 
-| Option | Wirkung |
+| Option | Effect |
 |---|---|
-| `--yes` | nicht nachfragen |
-| `--klein` | kleinere Modelle (~3 GB statt ~5 GB), etwas ungenauer |
-| `--cpu` | Grafikkarte nicht benutzen |
-| `--no-tex` | kein TeX Live (dann gibt es kein gesetztes PDF, LaTeX-Quelltext schon) |
-| `--no-packages` | keine Systempakete anfassen |
-| `--no-models` | Modelle später mit `kladde setup` laden |
-| `--uninstall` | Programm, Modelle und Menüeintrag entfernen; deine Notizbücher bleiben |
+| `--yes` | don't ask |
+| `--small` | smaller models (~3 GB instead of ~5 GB), a little less accurate |
+| `--cpu` | don't use the graphics card |
+| `--no-tex` | no TeX Live (no typeset PDF then, the LaTeX source still works) |
+| `--no-packages` | don't touch system packages |
+| `--no-models` | download the models later with `kladde setup` |
+| `--uninstall` | remove the program, models and menu entry; your notebooks stay |
 
-Ohne das Skript geht es auch von Hand: `llama-server` irgendwo hinlegen, dann
+You can also set it up by hand: put `llama-server` somewhere, then
 
 ```bash
-python3 kladde.py setup --llama-server /pfad/zu/llama-server
+python3 kladde.py setup --llama-server /path/to/llama-server
 ```
 
 ```bash
 python3 kladde.py
 ```
 
-`kladde check` zeigt, was gefunden wurde und was fehlt.
+`kladde check` shows what was found and what is missing.
 
-## Starten
+## Starting
 
-`kladde` im Terminal oder „Kladde“ im App-Menü. Es öffnet sich ein eigenes Fenster. Ein zweiter
-Start holt das laufende Fenster nach vorn, statt Kladde doppelt zu starten.
+Run `kladde` in a terminal or pick "Kladde" in your app menu. It opens in its own window.
+Starting it a second time brings the running window to the front instead of starting Kladde twice.
 
-| Befehl | Wirkung |
+| Command | Effect |
 |---|---|
-| `kladde` | Kladde im eigenen Fenster |
-| `kladde --no-window` | nur den Server, dann `http://127.0.0.1:8765` im Browser öffnen |
-| `kladde --no-math` | ohne Formelmodell, spart etwa 2,5 GB Arbeitsspeicher |
-| `kladde --data ORDNER` | Notizbücher woanders ablegen |
-| `kladde check` | Einrichtung prüfen |
+| `kladde` | Kladde in its own window |
+| `kladde --no-window` | only the server; then open `http://127.0.0.1:8765` in a browser |
+| `kladde --no-math` | without the formula model, saves about 2.5 GB of memory |
+| `kladde --data FOLDER` | keep notebooks somewhere else |
+| `kladde check` | check the setup |
 
-Die Einstellungen liegen in `~/.config/kladde/config.json`, Programm und Modelle in
+Settings live in `~/.config/kladde/config.json`, the program and models in
 `~/.local/share/kladde/`.
 
-## Bedienung
+## Using it
 
-Ein Stift schreibt, ein Finger schiebt das Blatt. Wer mit dem Finger schreiben will, stellt
-das in den Einstellungen um (Zahnrad oben rechts, „Dieser Rechner“).
+A stylus writes, a finger moves the page. If you want to write with your finger, change that in
+the settings (gear icon at the top right, "This computer").
 
-Ein Tipp auf das aktive Werkzeug öffnet alle Farben und Stärken. Rechts daneben zeigt die
-Vorschau, was Kladde gelesen hat; der Knopf mit dem Pfeil blendet sie aus, dann gehört der
-ganze Bildschirm dem Blatt.
+Tap the active tool again to see all its colors, widths and pen types. The preview on the right
+shows what Kladde has read; the button with the TeX icon hides it, and then the whole screen
+belongs to the page.
 
-**Tastatur**
+![The home screen with your notebooks and a cheat sheet](docs/screenshots/home.png)
 
-| Taste | Wirkung |
+**Keyboard**
+
+| Key | Effect |
 |---|---|
-| `P` `M` `B` `E` `L` | Füller, Marker, Bleistift, Radierer, Lasso |
-| `Strg+Z`, `Strg+Y` | rückgängig, wiederholen |
-| `Strg+C`, `Strg+X`, `Strg+V`, `Strg+D` | Auswahl kopieren, ausschneiden, einfügen, duplizieren |
-| `Entf` | Auswahl löschen |
-| `Strg+F` | suchen |
-| `Strg+Plus`, `Strg+Minus`, `Strg+0` | zoomen, Seitenbreite |
-| `Strg+.` | Vorschau ein/aus |
-| `Bild↑`, `Bild↓` | blättern |
-| `Esc` | Auswahl aufheben, Fenster schließen |
+| `P` `M` `B` `E` `L` | pen, highlighter (marker), pencil, eraser, lasso |
+| `Ctrl+Z`, `Ctrl+Y` | undo, redo |
+| `Ctrl+C`, `Ctrl+X`, `Ctrl+V`, `Ctrl+D` | copy, cut, paste, duplicate the selection |
+| `Delete` | delete the selection |
+| `Ctrl+F` | search |
+| `Ctrl+Plus`, `Ctrl+Minus`, `Ctrl+0` | zoom, fit the page width |
+| `Ctrl+.` | preview on/off |
+| `Page Up`, `Page Down` | scroll |
+| `Esc` | clear the selection, close popups |
 
-**So liest Kladde deine Seiten.** Die Startseite zeigt das als Spickzettel. Kurz: Überschriften
-unterstreichen oder größer schreiben, Aufzählungen mit Punkt, Strich, „1.“ oder „a)“,
-Tabellen als Linienraster (mit oder ohne Rahmen), Automaten als Kreise mit Pfeilen
-(Doppelkreis = Endzustand, Pfeil von außen = Start). Code, Formeln und Freihandskizzen
-stellst du am Rand des Absatzes um, wenn Kladde sie falsch einordnet.
+**How Kladde reads your pages.** The home screen has a cheat sheet. In short: underline
+headings or write them larger, start list items with a dot, a dash, "1." or "a)", draw tables
+as a grid of lines (with or without a frame), draw automata as circles with arrows (double
+circle = final state, arrow from outside = start). Code, formulas and freehand sketches can be
+switched in the margin of a paragraph if Kladde gets them wrong.
 
-## Deine Daten
+## Your data
 
-Jedes Notizbuch ist ein Ordner in `~/Kladde`:
+Every notebook is a folder in `~/Kladde`:
 
 ```
-~/Kladde/<name>/notebook.json             Titel, Einstellungen, Reihenfolge der Seiten
-~/Kladde/<name>/pages/<seite>.json        eine Datei pro Seite: alle Striche, Lesungen, Korrekturen
-~/Kladde/<name>/pages/.geloescht/         gelöschte Seiten, zum Wiederherstellen
-~/Kladde/<name>/files/<hash>.pdf          importierte PDFs
-~/Kladde/<name>/<name>.tex, <name>.pdf    LaTeX-Export
-~/Kladde/<name>/<name>-handschrift.pdf    Handschrift-Export
+~/Kladde/<name>/notebook.json             title, settings, order of the pages
+~/Kladde/<name>/pages/<page>.json         one file per page: every stroke, reading and correction
+~/Kladde/<name>/pages/.deleted/           deleted pages, to restore them
+~/Kladde/<name>/files/<hash>.pdf          imported PDFs
+~/Kladde/<name>/<name>.tex, <name>.pdf    LaTeX export
+~/Kladde/<name>/<name>-handschrift.pdf    handwriting export
 ```
 
-Jeder Strich ist eine Liste von Punkten mit Druck und Zeit, im JSON lesbar. Damit kannst du
-deine Seiten später mit einem besseren Modell neu lesen lassen. Sichern heißt: den Ordner
-`~/Kladde` kopieren. Dateien werden atomar geschrieben, ein Absturz mitten im Speichern
-hinterlässt keine halbe Datei.
+Every stroke is a list of points with pressure and time, readable as JSON. So you can have your
+pages read again later by a better model. To back up, copy the `~/Kladde` folder. Files are
+written atomically: a crash in the middle of saving never leaves half a file behind.
 
-## Stift unter Linux
+## Stylus on Linux
 
-Kladde nimmt den Stift über Pointer Events des Browsers. Unter Wayland (niri, GNOME, KDE)
-liefert Chromium Druck und Radier-Ende, wenn der Compositor das Tablet-Protokoll kann; das
-können alle drei. Falls der Stift trotzdem nur wie eine Maus wirkt (kein Druck, Hand löst
-Striche aus), hilft oft X11 über XWayland:
+Kladde takes the stylus through the browser's pointer events. On Wayland (niri, GNOME, KDE),
+Chromium reports pressure and the eraser end as long as the compositor supports the tablet
+protocol, which all three do. If the stylus still acts like a mouse (no pressure, your hand
+draws strokes), running it through XWayland often helps:
 
 ```bash
 KLADDE_BROWSER_ARGS=--ozone-platform=x11 kladde
 ```
 
-Einen bestimmten Browser wählst du mit `KLADDE_BROWSER=brave` (oder einem anderen Namen).
+Pick a specific browser with `KLADDE_BROWSER=brave` (or another name).
 
-## Wenn etwas nicht geht
+## When something doesn't work
 
-- **Es wird nichts erkannt.** `kladde check` sagt, ob `llama-server` und die Modelle gefunden
-  werden. Die Protokolle der Modelle liegen in `~/.local/share/kladde/logs/`.
-- **Die Erkennung ist langsam.** Ohne Grafikkarte braucht die erste Seite eine Weile, danach
-  liest Kladde nur noch, was sich geändert hat. `--klein` oder `--no-math` entlasten
-  schwache Rechner.
-- **Kein PDF aus dem LaTeX.** TeX Live fehlt oder ein Paket fehlt; die Meldung steht im
-  PDF-Reiter. Der LaTeX-Quelltext ist trotzdem da.
-- **Verschlüsselte PDFs** lassen sich importieren und beschreiben. Im Handschrift-PDF werden sie
-  als Bild eingebettet, weil sich verschlüsselte Seiten nicht übernehmen lassen.
+- **Nothing gets recognized.** `kladde check` tells you whether `llama-server` and the models
+  were found. The model logs are in `~/.local/share/kladde/logs/`.
+- **Recognition is slow.** Without a graphics card the first page takes a while; after that,
+  Kladde only reads what changed. `--small` or `--no-math` help on slower machines.
+- **No PDF from the LaTeX.** TeX Live or a package is missing; the message is in the PDF tab.
+  The LaTeX source is there either way.
+- **Encrypted PDFs** can be imported and written on. In the handwriting PDF they are embedded
+  as images, because encrypted pages can't be copied over.
 
-## Entwicklung
+## Development
 
-Kein Build-Schritt: Der Server ist reines Python ohne Abhängigkeiten (`kladde.py`, `server/`),
-die Oberfläche einfaches JavaScript (`static/`).
+No build step: the server is plain Python without dependencies (`kladde.py`, `server/`), the
+interface plain JavaScript (`static/`).
 
 ```bash
 node --test tests/*.test.mjs
@@ -194,14 +203,14 @@ node --test tests/*.test.mjs
 python3 -m unittest discover -s tests -p 'test_*.py'
 ```
 
-`tools/e2e.mjs` fährt die ganze App mit Playwright durch (synthetische Handschrift aus
-Hershey-Schriften, echte Modelle):
+`tools/e2e.mjs` drives the whole app with Playwright (synthetic handwriting from Hershey fonts,
+the real models):
 
 ```bash
 node tools/e2e.mjs http://127.0.0.1:8765 /tmp/kladde-e2e
 ```
 
-## Lizenz
+## License
 
-MIT, siehe [LICENSE](LICENSE). Mitgelieferte Fremdkomponenten und die Modelle haben eigene
-Lizenzen, siehe [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+MIT, see [LICENSE](LICENSE). Bundled third-party components and the models have their own
+licenses, see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

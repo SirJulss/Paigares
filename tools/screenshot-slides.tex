@@ -1,0 +1,40 @@
+\documentclass[aspectratio=43]{beamer}
+\usetheme{default}
+\usecolortheme{beaver}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{footline}[frame number]
+\usepackage{tikz}
+\usetikzlibrary{automata,positioning,arrows.meta}
+\title{Formal Languages and Automata}
+\subtitle{Lecture 4: Deterministic finite automata}
+\date{}
+\begin{document}
+\begin{frame}{Deterministic finite automata}
+A \textbf{DFA} is a 5-tuple $M = (Q, \Sigma, \delta, q_0, F)$ with
+\begin{itemize}
+  \item $Q$ a finite set of states
+  \item $\Sigma$ the input alphabet
+  \item $\delta : Q \times \Sigma \to Q$ the transition function
+  \item $q_0 \in Q$ the start state
+  \item $F \subseteq Q$ the set of final states
+\end{itemize}
+\vspace{4mm}
+\centering
+\begin{tikzpicture}[shorten >=1pt, node distance=2.4cm, on grid, auto, >={Stealth[round]}, every state/.style={minimum size=8mm}]
+  \node[state, initial] (q0) {$q_0$};
+  \node[state, accepting, right=of q0] (q1) {$q_1$};
+  \path[->] (q0) edge[bend left] node {$a$} (q1)
+            (q1) edge[bend left] node {$b$} (q0)
+            (q0) edge[loop above] node {$b$} ()
+            (q1) edge[loop above] node {$a$} ();
+\end{tikzpicture}
+\end{frame}
+\begin{frame}{The language of a DFA}
+The extended transition function $\hat\delta : Q \times \Sigma^* \to Q$:
+\[ \hat\delta(q, \varepsilon) = q, \qquad \hat\delta(q, wa) = \delta(\hat\delta(q, w), a) \]
+\vspace{2mm}
+$M$ \textbf{accepts} $w$ if $\hat\delta(q_0, w) \in F$, and
+\[ L(M) = \{\, w \in \Sigma^* \mid \hat\delta(q_0, w) \in F \,\}. \]
+A language is \textbf{regular} if some DFA accepts it.
+\end{frame}
+\end{document}

@@ -1,12 +1,12 @@
 [Desktop Entry]
 Type=Application
 Name=Kladde
-GenericName=Handschrift zu LaTeX
-Comment=Mit dem Stift schreiben, als LaTeX bekommen – lokal
+GenericName=Handwriting to LaTeX
+Comment=Write with your stylus, get LaTeX, all on your own computer
 Exec=@KLADDE@
 Icon=kladde
 Terminal=false
 Categories=Office;Education;
-Keywords=LaTeX;Notizen;Mitschrift;Stift;Handschrift;Tablet;
+Keywords=LaTeX;notes;stylus;handwriting;tablet;lecture;Notizen;Mitschrift;
 StartupWMClass=Kladde
 StartupNotify=true
