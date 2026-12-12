@@ -1,0 +1,161 @@
+# ADR-0001: Rust server, Tauri app, local-first sync with a home server
+
+**Status:** Accepted
+**Date:** 2026-12-12
+**Deciders:** SirJulss
+
+## Context
+
+Kladde today is a Python server (standard library only) and a browser UI, both on one Linux laptop:
+- The UI is about 6,000 lines of tested JavaScript: pen input, layout analysis, LaTeX builder, KaTeX preview, pdf.js, handwriting PDF.
+- The server stores notebooks as JSON files, runs two llama.cpp models for recognition and compiles LaTeX.
+
+Kladde should become:
+- Written in Rust.
+- An app on Linux, Windows, macOS and Android. There's no iPhone/iPad version, because building one needs a Mac and none is available.
+- Backed by a server the user hosts at home and reaches from every device over the internet.
+- Usable without a connection: in a lecture hall with bad Wi-Fi, writing must not stop.
+
+The constraints that shape the decision:
+- **The models need a real computer.** They take about 5 GB of RAM, and a page takes around a minute on a CPU. Phones can't run them, so recognition belongs on the home server.
+- **Strokes are most of the data.** Strokes are arrays of points with pressure and time, and they dominate the data size. Each edit in the UI is already "remove these strokes, add those" (`{type: 'replace', removed, added}` in `static/js/sheet.js`), and a stroke never changes after it is written.
+- **Stroke ids collide across devices.** They come from one counter per notebook (`nextId`), so two devices that write offline would hand out the same ids.
+- **The data stays readable and keeps working.** The files under `~/Kladde` are plain JSON on purpose, and existing notebooks have to keep working.
+
+## Decision
+
+### 1. One Cargo workspace, three parts
+
+| Part | What it does |
+|---|---|
+| `crates/core` | Data model, file store (same format on disk as now, with the existing migrations), search (port of `server/search.py`), sync merge. No network code. |
+| `crates/server` | The home server (`axum`). It has the **same HTTP API as today**, so the current UI and `tools/e2e.mjs` run against it unchanged. It adds sync endpoints, device pairing and tokens, `llama-server` supervision and recognition (port of `models.py` and `recognize.py`), and LaTeX compile (port of `export.py`). It also serves the web UI. |
+| `app/` | Tauri 2 app around the existing `static/` UI. Its Rust side holds a local replica (`core`) and answers the UI's `/api/...` requests in-process, through a custom URI scheme with the same `axum` router: no TCP port, which also works on Android. A sync client talks to the home server. |
+
+### 2. The UI stays web technology inside the native app
+
+The UI runs in each system's own engine:
+
+| System | Engine |
+|---|---|
+| Windows | WebView2 |
+| macOS | WKWebView |
+| Linux | WebKitGTK |
+| Android | the system WebView |
+
+All four deliver pointer events with pen pressure. The tested pen, analysis and LaTeX code is kept. Phones need their own layout (see `.claude/agents/schoenheitsbewerter.md` and the baseline review).
+
+### 3. Local-first sync, with the home server as the hub
+
+Every device keeps a full copy of its notebooks and works without the server. The server is the hub that devices sync through; devices never talk to each other.
+
+- **Changes are operations.**
+  - A device records what it did: strokes added or removed, a field set.
+  - It pushes everything the server hasn't acknowledged, then pulls everything after its last server sequence number.
+  - The server numbers operations in the order it receives them.
+- **Merge rules, by kind of data:**
+
+  | Data | Rule |
+  |---|---|
+  | Strokes | A set with tombstones. Adding and removing by id, so two devices writing on the same page offline both keep their strokes. |
+  | Stroke ids | `device_number × 2³² + counter`. This stays an integer that JavaScript represents exactly (< 2⁵³). Existing ids are valid as device 0. |
+  | Page and notebook fields (paper, format, title, settings) | Last writer wins, per field, by a hybrid logical clock. |
+  | Corrections (`overrides`, `unitTypes`) | Last writer wins, per unit key. |
+  | Recognition results | Keyed by the hash of their input, so the same input gives the same result. Merged as a union. |
+  | Page order | Last writer wins on the list. Pages missing from the winning list are appended, so no page is lost. |
+  | Deleted pages | Tombstones. The page file still goes to `pages/.deleted/`. |
+
+- **Recognition and LaTeX PDFs come from the server.**
+  - Offline, requests wait in a queue and the preview shows "being read".
+  - The handwriting PDF is made on the device (pdf-lib) and works offline.
+
+### 4. Network: Tailscale, plus device tokens
+
+The home server is reached over Tailscale (WireGuard), so no port is opened on the router.
+- HTTPS comes from `tailscale serve`.
+- On top of that, each device pairs once with a code the server shows and then holds its own token. A lost phone can be revoked without changing the tailnet.
+
+### 5. Builds and server setup
+
+**App builds**
+
+| Platform | Built by | Package and signing |
+|---|---|---|
+| Linux | this repository's CI or locally | .deb, .rpm, AppImage |
+| Windows | GitHub Actions | MSI |
+| macOS | GitHub Actions | .dmg, unsigned: no Apple developer account, so the first start needs "Open" from the context menu |
+| Android | GitHub Actions | APK, signed with the user's own keystore, which is kept as a GitHub secret |
+
+**Home server**
+
+The home server consists of:
+- one binary
+- `llama-server`
+- the models
+- TeX Live
+
+It ships as a Docker Compose file (recommended) and as a systemd unit, with an install script for both.
+
+### 6. Moving over
+
+The Python server stays until the Rust server passes:
+- the existing end-to-end test
+- the Python unit tests, ported to Rust
+
+After that it is removed.
+
+## Options considered
+
+### UI: Tauri 2 with the existing web UI (chosen)
+| Dimension | Assessment |
+|---|---|
+| Complexity | Medium: new shell, existing UI |
+| Platforms | Linux, Windows, macOS, Android from one code base (iOS possible later with a Mac) |
+| Risk | Low: pen, analysis and LaTeX code are tested; WebViews support pen pressure |
+
+### UI: everything in Rust (Dioxus or Slint)
+| Dimension | Assessment |
+|---|---|
+| Complexity | High: drawing, formula preview (no KaTeX equivalent) and PDF display rebuilt |
+| Platforms | Mobile support less mature |
+| Risk | High: months before parity |
+
+Rejected: it delays everything the user needs for a language preference in the UI layer, while all logic that touches files, sync, models and the network is Rust either way.
+
+### Sync: purpose-built operation merge (chosen) vs. Automerge or Yrs vs. online-only
+- **Automerge or Yrs** keep metadata and history per element. With point arrays that multiplies the data, and the JSON files would stop being readable. They fit text editing; Kladde's edits are already add or remove of immutable strokes, which a set with tombstones handles completely.
+- **Online-only** is simpler but fails the lecture-hall requirement.
+
+### Network: Tailscale (chosen) vs. public HTTPS with a domain
+- **Public HTTPS** needs an open port or a tunnel, certificate handling and a login exposed to the internet. Everything else in the server would have to be hardened for it.
+- **Tailscale** keeps the server private and costs one small app per device.
+
+## Consequences
+
+**Easier**
+- Writing on any device, online or not.
+- Notebooks from every device show up everywhere.
+- A lost device can be revoked.
+- Server and app share one Rust core, so search and storage behave the same on both.
+
+**Harder**
+- The UI must work on a 6-inch phone. Today it scrolls sideways there.
+- Recognition is only as available as the home server: a server that is off means "being read" until it is back.
+- Each device needs Tailscale installed and signed in.
+- Releases depend on GitHub Actions for Windows, macOS and Android. The macOS build can't be tested by hand.
+
+**To revisit**
+- iOS and iPadOS, if a Mac becomes available: Tauri supports it, the UI already handles Apple Pencil pointer events.
+- Running recognition on a strong desktop app when no server is reachable: the server crate is a library and can be embedded.
+- Partial replicas (only recent notebooks on the phone), if storage on phones becomes a problem.
+
+## Action items
+
+1. [ ] Workspace, `core`: data model, store compatible with `~/Kladde`, search; tests ported from `tests/test_server.py`.
+2. [ ] `server`: today's API in `axum`, model supervision, recognition, LaTeX compile; `tools/e2e.mjs` passes against it.
+3. [ ] Stroke ids per device, operation log, merge, sync endpoints, pairing and tokens; merge tests for two devices writing the same page offline.
+4. [ ] Tauri app: custom URI scheme into the local router, sync client, settings for server address and pairing; Linux build here.
+5. [ ] Phone layout for the UI, checked with the beauty review on phone, tablet and desktop.
+6. [ ] GitHub Actions: app builds for Windows, macOS and Android, plus server image.
+7. [ ] Server setup: Docker Compose, systemd, Tailscale guide in the README.
+8. [ ] Remove the Python server.
