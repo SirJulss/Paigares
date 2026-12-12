@@ -276,6 +276,13 @@ cd crates/paigares-app && npm ci && npx tauri build
 
 `npx tauri android build --apk` builds the Android app, with the Android SDK and NDK installed.
 
+GitHub Actions builds all apps and the server image: `.github/workflows/apps.yml`, by hand
+(Actions → Apps and server image → Run workflow) or for a tag `v*`, which also makes a draft
+release. Android only installs an update over an older version if both are signed with the same
+key. Make one once with `tools/android-key.sh`, and add the three secrets it names
+(Settings → Secrets and variables → Actions). Without them, every build is signed with a key of its
+own.
+
 ## License
 
 MIT, see [LICENSE](LICENSE). Bundled third-party components and the models have their own
