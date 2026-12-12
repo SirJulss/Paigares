@@ -109,9 +109,15 @@ class Store:
             write_atomic(f, json.dumps(nb, ensure_ascii=False, separators=(",", ":")).encode())
             return nb["rev"]
 
-    def put_tex(self, slug: str, tex: str) -> Path:
-        p = self.dir(slug) / f"{slug}.tex"
+    def put_tex(self, slug: str, tex: str, extra_files: list[Path] | None = None) -> Path:
+        """The exported .tex; extra_files (MinecrafTeX's package and fonts) go next to it once, so the
+        folder compiles on its own."""
+        d = self.dir(slug)
+        p = d / f"{slug}.tex"
         write_atomic(p, tex.encode("utf-8"))
+        for f in extra_files or []:
+            if not (d / f.name).is_file():
+                shutil.copy2(f, d / f.name)
         return p
 
     def trash(self, slug: str) -> None:

@@ -22,7 +22,10 @@ def engine_name(lua: bool = False) -> str | None:
     return None
 
 
-def compile_pdf(tex_path: Path, lua: bool = False, timeout: float = 90) -> dict:
+PIXEL_FILES = Path(__file__).resolve().parent.parent / "static" / "vendor" / "minecraftex"
+
+
+def compile_pdf(tex_path: Path, lua: bool = False, timeout: float = 240) -> dict:
     """Build in a scratch folder (no aux files next to the notes), copy the PDF back on success."""
     name = engine_name(lua)
     if not name:
@@ -30,9 +33,9 @@ def compile_pdf(tex_path: Path, lua: bool = False, timeout: float = 90) -> dict:
     with tempfile.TemporaryDirectory(prefix="kladde-") as tmp:
         src = Path(tmp) / "doc.tex"
         shutil.copy2(tex_path, src)
-        # MinecrafTeX's files, when they are next to the notes or installed with the app
-        for extra in list(tex_path.parent.glob("*.sty")) + list(tex_path.parent.glob("*.otf")):
-            shutil.copy2(extra, tmp)
+        if lua:  # MinecrafTeX: its package and fonts go next to the document (fontpath=./)
+            for extra in list(PIXEL_FILES.glob("*.sty")) + list(PIXEL_FILES.glob("*.ttf")):
+                shutil.copy2(extra, tmp)
         base = ["-interaction=nonstopmode", "-halt-on-error", "-no-shell-escape"]
         cmd = {
             "latexmk": ["latexmk", "-pdf", "-quiet", *[f"-pdflatex=pdflatex {' '.join(base)} %O %S"], "doc.tex"],

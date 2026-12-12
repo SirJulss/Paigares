@@ -24,6 +24,12 @@ mimetypes.add_type("text/javascript", ".mjs")
 mimetypes.add_type("font/woff2", ".woff2")
 
 
+def pixel_files(tex: str) -> list[Path]:
+    if "{minecraftex}" not in tex:
+        return []
+    return sorted(export.PIXEL_FILES.glob("*.sty")) + sorted(export.PIXEL_FILES.glob("*.ttf"))
+
+
 class HttpError(Exception):
     def __init__(self, code: int, msg: str):
         super().__init__(msg)
@@ -163,7 +169,7 @@ def make_handler(app: App):
                 raise HttpError(400, "notebook fehlt")
             rev = app.store.put(slug, b["notebook"], b.get("rev"))
             if isinstance(b.get("tex"), str):
-                app.store.put_tex(slug, b["tex"])
+                app.store.put_tex(slug, b["tex"], pixel_files(b["tex"]))
             self._json(200, {"rev": rev})
 
         @route("DELETE", r"/api/notebooks/([a-z0-9-]+)")
@@ -175,12 +181,12 @@ def make_handler(app: App):
         def api_pdf(self, slug):
             b = self._body()
             if isinstance(b.get("tex"), str):
-                tex = app.store.put_tex(slug, b["tex"])
+                tex = app.store.put_tex(slug, b["tex"], pixel_files(b["tex"]))
             else:
                 tex = app.store.dir(slug) / f"{slug}.tex"
                 if not tex.is_file():
                     raise HttpError(404, "noch kein .tex exportiert")
-            r = export.compile_pdf(tex, lua=bool(b.get("lua")))
+            r = export.compile_pdf(tex, lua="{minecraftex}" in tex.read_text("utf-8"))
             r.pop("pdf", None)
             self._json(200 if r["ok"] else 422, r)
 

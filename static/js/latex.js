@@ -5,6 +5,8 @@
 // result is shown as "being read". The preview is built from the same structure as the LaTeX, not by
 // parsing LaTeX, so the two agree; only text the user typed in by hand goes through a small parser.
 
+import { rdp } from './analysis.js';
+
 export const CM_PER_UNIT = 16 / 1000; // the page (1000 units) is about \textwidth (16 cm) wide
 
 const ENVS = [
@@ -135,7 +137,7 @@ function textHtml(s) {
 // ------------------------------------------------------------------ the builder
 export function buildDocument(units, results = {}, opt = {}) {
   const o = {
-    lang: 'de', tableStyle: 'booktabs', title: '', author: '', date: '', overrides: {},
+    lang: 'de', tableStyle: 'booktabs', title: '', author: '', date: '', overrides: {}, unitTypes: {}, strokes: null,
     math: (m, display) => `<code>${esc(m)}</code>`,
     ...opt,
   };
@@ -149,14 +151,17 @@ export function buildDocument(units, results = {}, opt = {}) {
   for (const u of units) {
     let r;
     const ov = o.overrides[u.key];
+    const as = o.unitTypes[u.key];
     if (ov != null) r = { latex: ov, html: freeHtml(ov, ctx) };
-    else if (u.type === 'text') r = textUnit(u, ctx);
+    else if (as === 'ink' && o.strokes) r = inkUnit(u, ctx);
+    else if (as === 'code' && u.type === 'text') r = codeUnit(u, ctx);
+    else if (u.type === 'text') r = textUnit(u, ctx, as === 'math');
     else if (u.type === 'table') r = tableUnit(u, ctx);
     else if (u.type === 'graph') r = graphUnit(u, ctx);
     else if (u.type === 'sketch') r = sketchUnit(u, ctx);
     else if (u.type === 'rule') r = { latex: '\\noindent\\rule{\\linewidth}{0.4pt}', html: '<hr>' };
     else continue;
-    out.push({ key: u.key, type: u.type, box: u.box, ...r });
+    out.push({ key: u.key, type: u.type, as: as || null, box: u.box, ...r });
   }
   const body = out.map(u => u.latex).join('\n\n');
   return { units: out, body, tex: wrapDocument(body, o) };
@@ -212,11 +217,12 @@ function classifyLine(l, raw, ctx) {
   return { kind: item ? 'item' : 'text', list: item, label, depth: l.indent || 0, t };
 }
 
-function textUnit(u, ctx) {
+function textUnit(u, ctx, asMath = false) {
   const parts = u.lines.map(l => {
     const raw = piece(ctx, l.key);
     if (raw == null) return { kind: 'pending', w: (l.box[2] - l.box[0]) / 10 };
     if (raw === '') return { kind: 'empty' };
+    if (asMath) return { kind: 'display', m: asFormula(raw) };
     return classifyLine(l, raw, ctx);
   }).filter(p => p.kind !== 'empty');
   const tex = [], html = [];
@@ -298,13 +304,13 @@ function textUnit(u, ctx) {
       const run = [p.m];
       while (parts[i + 1] && parts[i + 1].kind === 'display') run.push(parts[++i].m);
       // consecutive formulas that each have an = (a derivation) are aligned at their first =
-      const hasEq = m => /(^|[^<>!\\])=/.test(m);
+      const hasEq = m => topEq(m) >= 0;
       for (let a = 0; a < run.length;) {
         let z = a;
         while (z < run.length && hasEq(run[z])) z++;
         if (z - a >= 2) {
           const rows = run.slice(a, z).map(m => {
-            const k = m.search(/(?<![<>!\\])=/);
+            const k = topEq(m);
             return k === 0 ? `&${m}` : `${m.slice(0, k).trim()} &${m.slice(k)}`;
           });
           tex.push(`\\begin{align*}\n  ${rows.join(' \\\\\n  ')}\n\\end{align*}`);
@@ -367,6 +373,63 @@ function textUnit(u, ctx) {
     h = `<div class="framed">${h}</div>`;
   }
   return { latex, html: h };
+}
+
+// the first = outside braces (not part of <=, >=, != or \=), -1 if none
+function topEq(m) {
+  let d = 0;
+  for (let i = 0; i < m.length; i++) {
+    const c = m[i];
+    if (c === '\\') { i++; continue; }
+    if (c === '{') d++;
+    else if (c === '}') d--;
+    else if (c === '=' && d === 0 && !(i > 0 && '<>!'.includes(m[i - 1]))) return i;
+  }
+  return -1;
+}
+
+// a reading as one formula: math stays, words go into \text{}
+function asFormula(raw) {
+  if (!/\$|\\\(|\\\[/.test(raw)) return cleanMath(raw.trim()); // no $ at all: all of it is the formula
+  return segments(cleanLine(raw)).map(seg => (seg.math ? seg.s : seg.s.trim() ? `\\text{${seg.s}}` : seg.s)).join('').trim();
+}
+
+// ---- program code: the lines as read, indented as written
+function codeUnit(u, ctx) {
+  const x0 = Math.min(...u.lines.map(l => l.box[0]));
+  const lines = u.lines.map(l => {
+    const raw = piece(ctx, l.key);
+    const steps = Math.max(0, Math.round((l.box[0] - x0) / (1.6 * (l.S || 30))));
+    if (raw == null) return { pending: true, s: '' };
+    return { s: ' '.repeat(4 * steps) + raw.replace(/\\end\{lstlisting\}/g, '\\end {lstlisting}').trimEnd() };
+  });
+  ctx.used.add('listings');
+  const latex = `\\begin{lstlisting}\n${lines.map(l => l.s).join('\n')}\n\\end{lstlisting}`;
+  const html = `<pre class="code">${lines.map(l => (l.pending ? pendingHtml(ctx, 40) : esc(l.s))).join('\n')}</pre>`;
+  return { latex, html };
+}
+
+// ---- freehand: the strokes themselves, smoothed (for drawings the other kinds do not capture)
+function inkUnit(u, ctx) {
+  const b = u.box, pad = 0.15;
+  const X = x => pad + (x - b[0]) * CM_PER_UNIT, Y = y => pad + (y - b[1]) * CM_PER_UNIT;
+  const tex = [], svg = [];
+  for (const id of u.ids) {
+    const st = ctx.o.strokes.get(id);
+    if (!st || !st.pts.length) continue;
+    const q = rdp(st.pts.map(p => [p[0], p[1]]), 0.8);
+    if (q.length === 1 || Math.hypot(q[q.length - 1][0] - q[0][0], q[q.length - 1][1] - q[0][1]) < 2 && q.length <= 2) {
+      tex.push(`  \\fill (${f2(X(q[0][0]))}, ${f2(-Y(q[0][1]))}) circle [radius=0.03];`);
+      svg.push(`<circle cx="${f2(X(q[0][0]) * SVG_PX_PER_CM)}" cy="${f2(Y(q[0][1]) * SVG_PX_PER_CM)}" r="1.2" class="dot"/>`);
+      continue;
+    }
+    const pts = q.map(p => `(${f2(X(p[0]))}, ${f2(-Y(p[1]))})`).join(' ');
+    tex.push(q.length > 2 ? `  \\draw plot[smooth, tension=0.5] coordinates {${pts}};` : `  \\draw ${pts.replace(') (', ') -- (')};`);
+    svg.push(`<path d="M${q.map(p => `${f2(X(p[0]) * SVG_PX_PER_CM)},${f2(Y(p[1]) * SVG_PX_PER_CM)}`).join(' L')}"/>`);
+  }
+  const Wcm = (b[2] - b[0]) * CM_PER_UNIT + 2 * pad, Hcm = (b[3] - b[1]) * CM_PER_UNIT + 2 * pad;
+  const latex = `\\begin{center}\n\\begin{tikzpicture}[line width=0.6pt, line cap=round, line join=round]\n${tex.join('\n')}\n\\end{tikzpicture}\n\\end{center}`;
+  return { latex, html: svgWrap(Wcm, Hcm, svg.join(''), '').replace('class="figure"', 'class="figure ink"') };
 }
 
 // ---- tables
@@ -706,19 +769,23 @@ export function wrapDocument(body, o) {
     thm.push(`\\theoremstyle{${style}}`);
     for (const e of list) thm.push(`\\newtheorem{${e}}{${names[e]}}`);
   }
+  const usesCode = /\\begin\{lstlisting\}/.test(body);
+  // Pixel mode: MinecrafTeX (github.com/ChattelionLuo/MinecrafTeX) for text and math; needs LuaLaTeX
+  // and brings unicode-math, so the pdfLaTeX font packages and amssymb stay out.
+  const fonts = o.pixel
+    ? ['% Pixel-Schrift MinecrafTeX: mit lualatex setzen (Kladde legt minecraftex.sty und die Schriften dazu)', '\\usepackage{amsmath,amsthm}', '\\usepackage[scale=1.25,fontpath=./]{minecraftex}']
+    : ['\\usepackage[utf8]{inputenc}', '\\usepackage[T1]{fontenc}', '\\usepackage{lmodern}', '\\usepackage{amsmath,amssymb,amsthm}'];
   const pre = [
     '% Erzeugt mit Kladde aus handschriftlichen Notizen.',
     `\\documentclass[11pt,a4paper]{article}`,
-    '\\usepackage[utf8]{inputenc}',
-    '\\usepackage[T1]{fontenc}',
+    ...fonts.slice(0, o.pixel ? 0 : 2),
     `\\usepackage[${de ? 'ngerman' : 'english'}]{babel}`,
-    '\\usepackage{lmodern}',
+    ...fonts.slice(o.pixel ? 0 : 2),
     '\\usepackage{microtype}',
     '\\usepackage[margin=2.5cm]{geometry}',
-    '\\usepackage{amsmath,amssymb,amsthm}',
     '\\usepackage{booktabs}',
     ...(usesTikz ? ['\\usepackage{tikz}', `\\usetikzlibrary{arrows.meta${usesAutomata ? ',automata' : ''}}`] : []),
-    ...(o.pixel ? ['% Pixel-Schrift (MinecrafTeX, github.com/ChattelionLuo/MinecrafTeX): mit LuaLaTeX setzen', '% \\usepackage[scale=1.4]{minecraftex}'] : []),
+    ...(usesCode ? ['\\usepackage{listings}', String.raw`\lstset{basicstyle=\ttfamily\small, columns=fullflexible, keepspaces=true, breaklines=true, frame=single, framerule=0.4pt, xleftmargin=0.5em, xrightmargin=0.5em, literate={ä}{{\"a}}1 {ö}{{\"o}}1 {ü}{{\"u}}1 {Ä}{{\"A}}1 {Ö}{{\"O}}1 {Ü}{{\"U}}1 {ß}{{\ss}}1}`] : []),
     '\\setlength{\\parindent}{0pt}',
     '\\setlength{\\parskip}{0.6em}',
     ...thm,

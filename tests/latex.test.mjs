@@ -152,7 +152,7 @@ test('the exported document compiles with pdflatex', { skip: !hasPdflatex && 'pd
       // put in some text that needs care, and an environment
       const firstText = units.filter(u => u.type === 'text').flatMap(u => u.lines)[1].key;
       res[firstText] = { latex: 'Def. (DFA): 50% der Fälle & mehr_als → $x ≤ y$ „Zitat“' };
-      fs.writeFileSync(path.join(dir, 'n.tex'), buildDocument(units, res, { title: 'Test #1', pixel: true }).tex);
+      fs.writeFileSync(path.join(dir, 'n.tex'), buildDocument(units, res, { title: 'Test #1' }).tex);
       execFileSync('pdflatex', ['-interaction=nonstopmode', '-halt-on-error', 'n.tex'], { cwd: dir, stdio: 'pipe' });
       assert.ok(fs.statSync(path.join(dir, 'n.pdf')).size > 1000);
     }
@@ -168,4 +168,20 @@ test('in a column of numbers O reads as 0 and l as 1', () => {
   const b = buildDocument(units, res).body;
   assert.match(b, /\n0 & 0 & 0 \\\\\n0 & 1 & 1 \\\\\n1 & 0 & 1 \\\\\n1 & 1 & 0 \\\\/);
   assert.match(b, /\$a\$ & \$b\$ & \$y\$/, 'the header is left alone');
+});
+
+const hasLualatex = (() => { try { execFileSync('lualatex', ['--version'], { stdio: 'ignore' }); return true; } catch { return false; } })();
+test('pixel mode (MinecrafTeX) compiles with lualatex', { skip: !hasLualatex && 'lualatex not installed', timeout: 240000 }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kladde-px-'));
+  try {
+    const vendor = new URL('../static/vendor/minecraftex/', import.meta.url).pathname;
+    for (const f of fs.readdirSync(vendor)) if (/\.(sty|ttf)$/.test(f)) fs.copyFileSync(path.join(vendor, f), path.join(dir, f));
+    const { strokes } = P.fullPage(7);
+    const { units } = analyze(strokes);
+    fs.writeFileSync(path.join(dir, 'n.tex'), buildDocument(units, fill(units, READ), { pixel: true }).tex);
+    execFileSync('lualatex', ['-interaction=nonstopmode', '-halt-on-error', 'n.tex'], { cwd: dir, stdio: 'pipe', timeout: 230000 });
+    assert.ok(fs.statSync(path.join(dir, 'n.pdf')).size > 1000);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
