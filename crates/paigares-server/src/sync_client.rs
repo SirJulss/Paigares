@@ -14,9 +14,9 @@ use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::routing::{get, post};
 use axum::Router;
-use kladde_core::replica::{Entry, Replica, Role};
-use kladde_core::store::{StoreError, dumps, write_atomic};
-use kladde_core::sync::Op;
+use paigares_core::replica::{Entry, Replica, Role};
+use paigares_core::store::{StoreError, dumps, write_atomic};
+use paigares_core::sync::Op;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -411,7 +411,7 @@ pub fn routes() -> Router<Arc<AppState>> {
 }
 
 fn client(st: &AppState) -> Result<&Arc<SyncClient>, ApiError> {
-    st.client.as_ref().ok_or_else(|| ApiError::new(404, "this Kladde does not sync with a server"))
+    st.client.as_ref().ok_or_else(|| ApiError::new(404, "this Paigares does not sync with a server"))
 }
 
 async fn api_state(State(st): State<Arc<AppState>>) -> ApiResult {

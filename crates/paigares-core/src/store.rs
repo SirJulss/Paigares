@@ -1,21 +1,21 @@
 //! Notebooks on disk, one folder each, so the files are easy to find and to back up:
 //!
 //! ```text
-//! ~/Kladde/<slug>/notebook.json           title, settings, nextId, the page order and rev; written last
+//! ~/Paigares/<slug>/notebook.json           title, settings, nextId, the page order and rev; written last
 //!                                         on every save, it is the point where a save counts
-//! ~/Kladde/<slug>/pages/<pageId>.json     one page each, exactly as the client sent it
-//! ~/Kladde/<slug>/pages/.deleted/         pages taken out of the notebook, kept for recovery
-//! ~/Kladde/<slug>/files/<sha256:20>.pdf   imported PDFs, named by their content
-//! ~/Kladde/<slug>/<slug>.tex, <slug>.pdf  the LaTeX export and its PDF
-//! ~/Kladde/<slug>/<slug>-handwriting.pdf  the pages as written, rendered by the client
-//! ~/Kladde/<slug>/notebook.json.bak       a notebook from before one file per page, as it was
+//! ~/Paigares/<slug>/pages/<pageId>.json     one page each, exactly as the client sent it
+//! ~/Paigares/<slug>/pages/.deleted/         pages taken out of the notebook, kept for recovery
+//! ~/Paigares/<slug>/files/<sha256:20>.pdf   imported PDFs, named by their content
+//! ~/Paigares/<slug>/<slug>.tex, <slug>.pdf  the LaTeX export and its PDF
+//! ~/Paigares/<slug>/<slug>-handwriting.pdf  the pages as written, rendered by the client
+//! ~/Paigares/<slug>/notebook.json.bak       a notebook from before one file per page, as it was
 //! ```
 //!
 //! A save rewrites only the pages that changed, so a thick notebook saves as fast as a thin one.
 //!
-//! Kladde started out in German. Folders and files from then get their English names when the store
-//! opens: pages/.geloescht becomes pages/.deleted (also on every save), the trash ~/Kladde/.papierkorb
-//! becomes ~/Kladde/.trash, and <slug>-handschrift.pdf becomes <slug>-handwriting.pdf when it is next
+//! Paigares started out in German. Folders and files from then get their English names when the store
+//! opens: pages/.geloescht becomes pages/.deleted (also on every save), the trash ~/Paigares/.papierkorb
+//! becomes ~/Paigares/.trash, and <slug>-handschrift.pdf becomes <slug>-handwriting.pdf when it is next
 //! asked for.
 //!
 //! Same files, same rules as the Python server (server/store.py) this replaces, so a data folder can
@@ -553,7 +553,7 @@ impl Store {
         Ok(p)
     }
 
-    /// Deleting moves the folder to ~/Kladde/.trash, so nothing is lost by a wrong click.
+    /// Deleting moves the folder to ~/Paigares/.trash, so nothing is lost by a wrong click.
     pub fn trash(&self, slug: &str) -> Result<()> {
         let d = self.dir(slug)?;
         if !d.is_dir() {
@@ -724,7 +724,7 @@ impl Store {
         Ok(nb)
     }
 
-    /// ~/Kladde/.papierkorb (the German version's trash) becomes ~/Kladde/.trash: renamed if there is no
+    /// ~/Paigares/.papierkorb (the German version's trash) becomes ~/Paigares/.trash: renamed if there is no
     /// .trash yet, else its notebooks are moved over; a name taken in .trash stays where it was.
     fn move_old_trash(&self) {
         let (old, new) = (self.root.join(OLD_TRASH), self.root.join(TRASH));
@@ -743,7 +743,7 @@ impl Store {
             fs::remove_dir(&old)
         })();
         if let Err(e) = r {
-            eprintln!("Kladde: could not move {} to {}: {e}", old.display(), new.display());
+            eprintln!("Paigares: could not move {} to {}: {e}", old.display(), new.display());
         }
     }
 }
@@ -783,7 +783,7 @@ fn read_page(d: &Path, pid: &str) -> Option<Value> {
         }
         Ok(_) => None,
         Err(e) => {
-            eprintln!("Kladde: cannot read page {}, left out: {e}", f.display());
+            eprintln!("Paigares: cannot read page {}, left out: {e}", f.display());
             None
         }
     }
@@ -848,7 +848,7 @@ fn move_old_deleted(pdir: &Path) {
         Ok(())
     })();
     if let Err(e) = r {
-        eprintln!("Kladde: could not move {} to {}: {e}", old.display(), new.display());
+        eprintln!("Paigares: could not move {} to {}: {e}", old.display(), new.display());
     }
 }
 
@@ -869,7 +869,7 @@ mod tests {
 
     fn store() -> (tempfile::TempDir, Store) {
         let tmp = tempfile::tempdir().unwrap();
-        let s = Store::open(tmp.path().join("Kladde")).unwrap();
+        let s = Store::open(tmp.path().join("Paigares")).unwrap();
         (tmp, s)
     }
 
@@ -990,7 +990,7 @@ mod tests {
     #[test]
     fn german_names() {
         let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().join("Kladde");
+        let root = tmp.path().join("Paigares");
         // pages/.geloescht renamed on start
         let slug = Store::open(&root).unwrap().create("Old pages", None).unwrap()["slug"].as_str().unwrap().to_owned();
         let (old, new) = (root.join(&slug).join("pages/.geloescht"), root.join(&slug).join("pages/.deleted"));

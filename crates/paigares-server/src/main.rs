@@ -1,10 +1,10 @@
-//! kladde: handwritten notes -> LaTeX.
+//! paigares: handwritten notes -> LaTeX.
 //!
-//!     kladde              starts Kladde in its own window
-//!     kladde setup        downloads the recognition models (once, ~5 GB; --small: ~3 GB)
-//!     kladde check        shows what was found and what is missing
-//!     kladde --hub        runs as the home server other devices sync with
-//!     kladde pair         shows a code to pair a device with the running home server
+//!     paigares            starts Paigares in its own window
+//!     paigares setup      downloads the recognition models (once, ~5 GB; --small: ~3 GB)
+//!     paigares check      shows what was found and what is missing
+//!     paigares --hub      runs as the home server other devices sync with
+//!     paigares pair       shows a code to pair a device with the running home server
 
 use std::io::Write;
 use std::net::SocketAddr;
@@ -13,14 +13,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use clap::{Parser, ValueEnum};
-use kladde_core::replica::{Replica, Role};
-use kladde_core::store::Store;
-use kladde_server::app::{AppState, router};
-use kladde_server::export;
-use kladde_server::models::{self, Model};
-use kladde_server::recognize::Recognizer;
-use kladde_server::sync_api::Devices;
-use kladde_server::sync_client::SyncClient;
+use paigares_core::replica::{Replica, Role};
+use paigares_core::store::Store;
+use paigares_server::app::{AppState, router};
+use paigares_server::export;
+use paigares_server::models::{self, Model};
+use paigares_server::recognize::Recognizer;
+use paigares_server::sync_api::Devices;
+use paigares_server::sync_client::SyncClient;
 use serde_json::{Map, Value, json};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -34,7 +34,7 @@ enum Command {
 }
 
 #[derive(Parser, Debug)]
-#[command(name = "kladde", version, about = "Handwriting → LaTeX, locally.")]
+#[command(name = "paigares", version, about = "Handwriting → LaTeX, locally.")]
 struct Args {
     #[arg(value_enum, default_value = "run")]
     command: Command,
@@ -43,7 +43,7 @@ struct Args {
     /// open no window, only start the server
     #[arg(long)]
     no_window: bool,
-    /// folder for the notebooks (default ~/Kladde)
+    /// folder for the notebooks (default ~/Paigares)
     #[arg(long)]
     data: Option<PathBuf>,
     /// folder for the models
@@ -93,22 +93,48 @@ fn home() -> PathBuf {
     std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_default()
 }
 
+const NAME: &str = "paigares";
+
 fn xdg(var: &str, fallback: &str) -> PathBuf {
-    std::env::var_os(var).filter(|v| !v.is_empty()).map_or_else(|| home().join(fallback), PathBuf::from).join("kladde")
+    std::env::var_os(var).filter(|v| !v.is_empty()).map_or_else(|| home().join(fallback), PathBuf::from)
 }
 
 fn data_home() -> PathBuf {
-    xdg("XDG_DATA_HOME", ".local/share")
+    xdg("XDG_DATA_HOME", ".local/share").join(NAME)
 }
 
 fn config_file() -> PathBuf {
-    xdg("XDG_CONFIG_HOME", ".config").join("config.json")
+    xdg("XDG_CONFIG_HOME", ".config").join(NAME).join("config.json")
+}
+
+/// Paigares used to be called Kladde. Its folders (settings, program data, notebooks) are moved to
+/// the new names once, when the new one does not exist yet. Returns the moves, old -> new, of every
+/// old folder that is gone now, so that saved paths into them can be pointed at the new place.
+fn move_old_folders() -> Vec<(PathBuf, PathBuf)> {
+    let pairs = [
+        (xdg("XDG_CONFIG_HOME", ".config").join("kladde"), config_file().parent().map(Path::to_path_buf).unwrap_or_default()),
+        (xdg("XDG_DATA_HOME", ".local/share").join("kladde"), data_home()),
+        (home().join("Kladde"), home().join("Paigares")),
+    ];
+    let mut gone = Vec::new();
+    for (old, new) in pairs {
+        if old.is_dir() && !new.exists() {
+            match std::fs::rename(&old, &new) {
+                Ok(()) => println!("Moved {} to {}", old.display(), new.display()),
+                Err(e) => eprintln!("Could not move {} to {}: {e}", old.display(), new.display()),
+            }
+        }
+        if !old.exists() && new.exists() {
+            gone.push((old, new));
+        }
+    }
+    gone
 }
 
 fn defaults() -> Map<String, Value> {
     let Value::Object(m) = json!({
         "port": 8765, "text_port": 8781, "math_port": 8782, "size": "standard", "math": true,
-        "data": home().join("Kladde").display().to_string(), "models": data_home().join("models").display().to_string(),
+        "data": home().join("Paigares").display().to_string(), "models": data_home().join("models").display().to_string(),
         "llama_server": null, "gpu": true, "llama_args": [], "hub": false, "listen": null,
     }) else {
         unreachable!()
@@ -137,6 +163,23 @@ impl Config {
         let f = config_file();
         std::fs::create_dir_all(f.parent().unwrap_or(Path::new(".")))?;
         std::fs::write(f, serde_json::to_string_pretty(&keep).unwrap_or_default())
+    }
+
+    /// Saved paths that point into a folder [`move_old_folders`] moved now point to its new place.
+    fn follow_moves(&mut self, moves: &[(PathBuf, PathBuf)]) -> bool {
+        let mut changed = false;
+        for v in self.0.values_mut() {
+            let Value::String(s) = v else { continue };
+            let path = match s.strip_prefix("~/") {
+                Some(rest) => home().join(rest),
+                None => PathBuf::from(&*s),
+            };
+            if let Some(p) = moves.iter().find_map(|(old, new)| path.strip_prefix(old).ok().map(|rest| new.join(rest))) {
+                *s = p.display().to_string();
+                changed = true;
+            }
+        }
+        changed
     }
 
     fn str(&self, k: &str) -> String {
@@ -192,7 +235,7 @@ async fn download(http: &reqwest::Client, url: &str, dest: &Path, size: u64) -> 
     }
     let part = dest.with_file_name(format!("{name}.part"));
     let mut have = part.metadata().map_or(0, |m| m.len());
-    let mut req = http.get(url).header("User-Agent", "kladde-setup");
+    let mut req = http.get(url).header("User-Agent", "paigares-setup");
     if have > 0 {
         req = req.header("Range", format!("bytes={have}-"));
     }
@@ -269,7 +312,7 @@ fn cmd_check(cfg: &Config) {
         good &= there.is_some();
         match there {
             Some((m, _)) => println!("{label}    ✓ {}", m.file_name().unwrap_or_default().to_string_lossy()),
-            None => println!("{label}    ✗ missing: kladde setup"),
+            None => println!("{label}    ✗ missing: paigares setup"),
         }
     }
     println!("LaTeX → PDF:   {}", export::engine_name(false).unwrap_or("– no TeX found (PDF export off; .tex still works)"));
@@ -281,7 +324,7 @@ fn cmd_check(cfg: &Config) {
         if cfg.flag("gpu") { "GPU when possible" } else { "CPU only" }
     );
     if cfg.flag("hub") {
-        println!("Sync:          home server (devices pair with `kladde pair`)");
+        println!("Sync:          home server (devices pair with `paigares pair`)");
     }
     if !good {
         println!("\nSomething is still missing, see above.");
@@ -290,16 +333,16 @@ fn cmd_check(cfg: &Config) {
 
 // ------------------------------------------------------------------ run
 
-/// The UI's files: --static, KLADDE_STATIC, next to the program (static/ or ../share/kladde/static),
+/// The UI's files: --static, PAIGARES_STATIC, next to the program (static/ or ../share/paigares/static),
 /// or this source tree's.
 fn find_static(arg: Option<&Path>) -> PathBuf {
     let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf));
     let mut candidates: Vec<PathBuf> = vec![];
     candidates.extend(arg.map(Path::to_path_buf));
-    candidates.extend(std::env::var_os("KLADDE_STATIC").map(PathBuf::from));
+    candidates.extend(std::env::var_os("PAIGARES_STATIC").map(PathBuf::from));
     if let Some(d) = &exe_dir {
         candidates.push(d.join("static"));
-        candidates.push(d.join("../share/kladde/static"));
+        candidates.push(d.join("../share/paigares/static"));
     }
     candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../static"));
     candidates.into_iter().find(|c| c.join("index.html").is_file()).map_or_else(|| PathBuf::from("static"), |c| std::fs::canonicalize(&c).unwrap_or(c))
@@ -334,18 +377,18 @@ fn window_profile(base: &Path) -> PathBuf {
 }
 
 /// An app window without browser chrome (Chromium family), else a normal browser tab.
-/// KLADDE_BROWSER picks the browser, KLADDE_BROWSER_ARGS adds flags (e.g. --ozone-platform=x11).
+/// PAIGARES_BROWSER picks the browser, PAIGARES_BROWSER_ARGS adds flags (e.g. --ozone-platform=x11).
 fn open_window(url: &str) -> Option<std::process::Child> {
-    let wanted = std::env::var("KLADDE_BROWSER").ok();
+    let wanted = std::env::var("PAIGARES_BROWSER").ok();
     for name in wanted.iter().map(String::as_str).chain(BROWSERS) {
         let Some(exe) = export::which(name) else { continue };
         let profile = window_profile(&data_home());
         let mut cmd = std::process::Command::new(exe);
         cmd.arg(format!("--app={url}"))
             .arg(format!("--user-data-dir={}", profile.display()))
-            .args(["--class=Kladde", "--name=kladde", "--no-first-run", "--no-default-browser-check", "--ozone-platform-hint=auto"])
+            .args(["--class=Paigares", "--name=paigares", "--no-first-run", "--no-default-browser-check", "--ozone-platform-hint=auto"])
             .args(["--enable-features=TouchpadOverscrollHistoryNavigation", "--disable-features=Translate"])
-            .args(std::env::var("KLADDE_BROWSER_ARGS").unwrap_or_default().split_whitespace())
+            .args(std::env::var("PAIGARES_BROWSER_ARGS").unwrap_or_default().split_whitespace())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
         return cmd.spawn().ok();
@@ -361,7 +404,7 @@ fn open_window(url: &str) -> Option<std::process::Child> {
     None
 }
 
-async fn running_kladde(port: u16) -> bool {
+async fn running_paigares(port: u16) -> bool {
     let Ok(http) = reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(1)).build() else { return false };
     match http.get(format!("http://127.0.0.1:{port}/api/status")).send().await {
         Ok(r) => r.json::<Value>().await.is_ok_and(|v| v.get("models").is_some()),
@@ -372,10 +415,10 @@ async fn running_kladde(port: u16) -> bool {
 async fn cmd_run(cfg: &Config, args: &Args) -> Result<(), String> {
     let port = cfg.port("port");
     let hub = cfg.flag("hub");
-    if running_kladde(port).await {
+    if running_paigares(port).await {
         // started a second time: just show the one that runs
         let url = format!("http://127.0.0.1:{port}/");
-        println!("Kladde is already running: {url}");
+        println!("Paigares is already running: {url}");
         if !args.no_window
             && let Some(mut w) = open_window(&url)
         {
@@ -446,9 +489,9 @@ async fn cmd_run(cfg: &Config, args: &Args) -> Result<(), String> {
     };
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let url = format!("http://127.0.0.1:{port}/");
-    println!("Kladde is running: {url}   (notebooks in {})", replica.store.root.display());
+    println!("Paigares is running: {url}   (notebooks in {})", replica.store.root.display());
     if hub {
-        println!("  home server: devices reach it on port {port} (e.g. over Tailscale); pair one with `kladde pair`");
+        println!("  home server: devices reach it on port {port} (e.g. over Tailscale); pair one with `paigares pair`");
     }
     for (role, m) in &list {
         if matches!(m.state(), models::State::Missing | models::State::Error) {
@@ -476,7 +519,7 @@ async fn cmd_run(cfg: &Config, args: &Args) -> Result<(), String> {
         _ = shutdown_signal() => {}
         () = window_closed => {}
     }
-    println!("Stopping Kladde …");
+    println!("Stopping Paigares …");
     let _ = stop_tx.send(());
     let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
     for (_, m) in &list {
@@ -508,7 +551,7 @@ async fn cmd_pair(cfg: &Config) -> Result<(), String> {
         .post(format!("http://127.0.0.1:{port}/api/sync/codes"))
         .send()
         .await
-        .map_err(|_| format!("no Kladde home server is running on port {port}: start it with `kladde --hub`"))?;
+        .map_err(|_| format!("no Paigares home server is running on port {port}: start it with `paigares --hub`"))?;
     let status = r.status();
     let v: Value = r.json().await.unwrap_or(Value::Null);
     if !status.is_success() {
@@ -523,7 +566,13 @@ async fn cmd_pair(cfg: &Config) -> Result<(), String> {
 #[tokio::main]
 async fn main() {
     let args = Args::parse();
+    let moves = move_old_folders();
     let mut cfg = Config::load();
+    if cfg.follow_moves(&moves)
+        && let Err(e) = cfg.save()
+    {
+        eprintln!("Could not update {}: {e}", config_file().display());
+    }
     if let Some(p) = args.port {
         cfg.set("port", json!(p));
     }

@@ -1,16 +1,17 @@
 [package]
-name = "kladde-server"
-description = "Kladde's home server: notebooks, sync, handwriting recognition with llama.cpp, LaTeX to PDF"
+name = "paigares-server"
+description = "Paigares home server: notebooks, sync, handwriting recognition with llama.cpp, LaTeX to PDF"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "kladde"
+name = "paigares"
 path = "src/main.rs"
 
 [dependencies]
-kladde-core.workspace = true
+paigares-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

@@ -1,24 +1,28 @@
 #!/usr/bin/env bash
-# Install Kladde: system packages, llama.cpp (with Vulkan where possible), the models, a menu entry.
+# Install Paigares: system packages, the program (built with Rust), llama.cpp (with Vulkan where
+# possible), the models, a menu entry.
 #
 #   ./install.sh              everything, asks before using sudo
 #   ./install.sh --small      smaller models (~3 GB instead of ~5 GB, for 8 GB of RAM)
 #   ./install.sh --cpu        build llama.cpp without Vulkan
 #   ./install.sh --no-tex     without TeX Live (no PDF export; .tex still works)
 #   ./install.sh --no-packages / --no-models / --yes
-#   ./install.sh --uninstall  remove the launcher and llama.cpp (notebooks and models stay)
+#   ./install.sh --uninstall  remove the program and llama.cpp (notebooks and models stay)
 #
-# For CachyOS/Arch, Fedora and Debian/Ubuntu. Kladde itself stays in this folder.
+# For CachyOS/Arch, Fedora and Debian/Ubuntu.
 set -euo pipefail
 
-# The llama.cpp commit Kladde was tested with. LLAMA_CPP_REF=master ./install.sh takes the newest.
+# The llama.cpp commit Paigares was tested with. LLAMA_CPP_REF=master ./install.sh takes the newest.
 LLAMA_CPP_REF="${LLAMA_CPP_REF:-e73bdeb3436c60a96ed02f8649078298ee5deea1}"
 LLAMA_CPP_REPO="https://github.com/ggml-org/llama.cpp"
+RUST_MIN=1.89
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-DATA="${XDG_DATA_HOME:-$HOME/.local/share}/kladde"
+DATA="${XDG_DATA_HOME:-$HOME/.local/share}/paigares"
 LLAMA_DIR="$DATA/llama.cpp"
 BIN_DIR="$HOME/.local/bin"
+BIN="$BIN_DIR/paigares"
+STATIC_DIR="$HOME/.local/share/paigares/static"  # where the program looks: ../share/paigares/static
 APPS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 ICON_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/scalable/apps"
 
@@ -33,7 +37,7 @@ for a in "$@"; do
     --small|--klein) SIZE=(--small) ;;  # --klein: the German version's name
     --standard) SIZE=(--size standard) ;;
     --uninstall) UNINSTALL=1 ;;
-    -h|--help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Unknown option: $a (see --help)" >&2; exit 2 ;;
   esac
 done
@@ -49,13 +53,22 @@ ask() {
 }
 as_root() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi; }
 
+# The Python version called itself Kladde and put a launcher here; it would start the old program.
+remove_old_launcher() {
+  if [ -f "$BIN_DIR/kladde" ] && grep -q 'kladde\.py' "$BIN_DIR/kladde" 2>/dev/null; then
+    rm -f "$BIN_DIR/kladde" "$APPS_DIR/kladde.desktop" "$ICON_DIR/kladde.svg"
+    note "removed the old Kladde launcher and menu entry"
+  fi
+}
+
 # ------------------------------------------------------------------ uninstall
 if [ "$UNINSTALL" = 1 ]; then
-  say "Removing the launcher, the icon and llama.cpp"
-  rm -fv "$BIN_DIR/kladde" "$APPS_DIR/kladde.desktop" "$ICON_DIR/kladde.svg"
-  rm -rf "$LLAMA_DIR" "$DATA/window" "$DATA/fenster" "$DATA/logs"  # fenster: the window's old name
+  say "Removing the program, the icon and llama.cpp"
+  rm -fv "$BIN" "$APPS_DIR/paigares.desktop" "$ICON_DIR/paigares.svg"
+  rm -rf "$STATIC_DIR" "$LLAMA_DIR" "$DATA/window" "$DATA/fenster" "$DATA/logs"  # fenster: the window's old name
+  remove_old_launcher
   have update-desktop-database && update-desktop-database -q "$APPS_DIR" || true
-  note "Kept: notebooks (~/Kladde), models ($DATA/models), settings (~/.config/kladde)."
+  note "Kept: notebooks (~/Paigares), models ($DATA/models), settings (~/.config/paigares)."
   note "Delete them by hand if you no longer need them."
   exit 0
 fi
@@ -81,19 +94,19 @@ packages() {
   local base=() vk=() tex=() browser=()
   case "$FAMILY" in
     arch)
-      base=(python git cmake base-devel)
+      base=(git curl cmake base-devel)
       vk=(vulkan-headers vulkan-icd-loader shaderc spirv-headers)
       tex=(texlive-basic texlive-latex texlive-latexrecommended texlive-fontsrecommended texlive-pictures
            texlive-langgerman texlive-luatex texlive-binextra)
       browser=(chromium) ;;
     fedora)
-      base=(python3 git cmake gcc-c++ make)
+      base=(git curl cmake gcc gcc-c++ make)
       vk=(vulkan-headers vulkan-loader-devel glslc spirv-headers-devel)
       tex=(texlive-scheme-basic texlive-collection-latexrecommended texlive-collection-fontsrecommended
            texlive-collection-pictures texlive-collection-langgerman texlive-collection-luatex latexmk)
       browser=(chromium) ;;
     debian)
-      base=(python3 git cmake build-essential)
+      base=(git curl cmake build-essential)
       vk=(libvulkan-dev glslc spirv-headers)
       tex=(texlive-latex-recommended texlive-fonts-recommended texlive-pictures texlive-lang-german
            texlive-luatex latexmk lmodern)
@@ -123,6 +136,42 @@ install_packages() {
         as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -q "${pk[@]}"
       fi ;;
   esac
+}
+
+# ------------------------------------------------------------------ Rust and the program
+[ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
+
+rust_ok() {
+  have cargo || return 1
+  local v; v="$(rustc --version 2>/dev/null | awk '{print $2}')"
+  [ "$(printf '%s\n%s\n' "$RUST_MIN" "$v" | sort -V | head -n1)" = "$RUST_MIN" ]
+}
+
+get_rust() {
+  rust_ok && return
+  say "Rust $RUST_MIN or newer"
+  if have cargo; then note "found $(rustc --version), which is too old"; fi
+  if have rustup; then
+    rustup update stable
+  elif ask "Install Rust with rustup (https://rustup.rs, into ~/.cargo, no sudo)?"; then
+    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+    . "$HOME/.cargo/env"
+  fi
+  rust_ok || { warn "Paigares needs Rust $RUST_MIN or newer: see https://rustup.rs"; exit 1; }
+}
+
+build_program() {
+  say "Building Paigares"
+  note "the first build takes a few minutes"
+  (cd "$APP_DIR" && cargo build --release --locked -q) || { warn "The build failed"; exit 1; }
+  remove_old_launcher
+  # moves the folders of the Kladde version over (~/Kladde, ~/.config/kladde, ~/.local/share/kladde)
+  # before anything below creates the new ones
+  "$APP_DIR/target/release/paigares" check >/dev/null 2>&1 || true
+  mkdir -p "$BIN_DIR" "$(dirname "$STATIC_DIR")"
+  install -m 755 "$APP_DIR/target/release/paigares" "$BIN.new" && mv -f "$BIN.new" "$BIN"
+  rm -rf "$STATIC_DIR" && cp -r "$APP_DIR/static" "$STATIC_DIR"
+  note "done: $BIN"
 }
 
 # ------------------------------------------------------------------ llama.cpp
@@ -161,31 +210,29 @@ build_llama() {
   note "done (CPU): $LLAMA_DIR/build/bin/llama-server"
 }
 
-# ------------------------------------------------------------------ starter
-install_starter() {
-  say "Launcher and menu entry"
-  mkdir -p "$BIN_DIR" "$APPS_DIR" "$ICON_DIR"
-  cat >"$BIN_DIR/kladde" <<EOF
-#!/bin/sh
-exec python3 "$APP_DIR/kladde.py" "\$@"
-EOF
-  chmod +x "$BIN_DIR/kladde"
-  cp "$APP_DIR/static/icon.svg" "$ICON_DIR/kladde.svg"
-  sed "s|@KLADDE@|$BIN_DIR/kladde|" "$APP_DIR/kladde.desktop" >"$APPS_DIR/kladde.desktop"
+# ------------------------------------------------------------------ menu entry
+install_menu_entry() {
+  say "Menu entry"
+  mkdir -p "$APPS_DIR" "$ICON_DIR"
+  cp "$APP_DIR/static/icon.svg" "$ICON_DIR/paigares.svg"
+  sed "s|@PAIGARES@|$BIN|" "$APP_DIR/paigares.desktop" >"$APPS_DIR/paigares.desktop"
   have update-desktop-database && update-desktop-database -q "$APPS_DIR" || true
   have gtk-update-icon-cache && gtk-update-icon-cache -q -t "${ICON_DIR%/scalable/apps}" 2>/dev/null || true
-  note "$BIN_DIR/kladde, menu entry “Kladde”"
+  note "“Paigares” in your app menu"
   case ":$PATH:" in *":$BIN_DIR:"*) ;; *) note "($BIN_DIR is not in PATH; the menu entry works anyway)" ;; esac
 }
 
 # ------------------------------------------------------------------ go
-mkdir -p "$DATA"
 if [ "$PACKAGES" = 1 ]; then
   if [ -n "$FAMILY" ]; then install_packages
-  else warn "Unknown distribution (${ID:-?}). Needed: python3, git, cmake, a C++ compiler; for Vulkan glslc and the Vulkan and SPIR-V headers; TeX Live with LuaLaTeX and latexmk; a Chromium-based browser."
+  else warn "Unknown distribution (${ID:-?}). Needed: git, curl, cmake, a C and C++ compiler; for Vulkan glslc and the Vulkan and SPIR-V headers; TeX Live with LuaLaTeX and latexmk; a Chromium-based browser."
   fi
 fi
-for t in python3 git cmake; do have "$t" || { warn "$t is missing"; exit 1; }; done
+for t in git curl cmake cc; do have "$t" || { warn "$t is missing"; exit 1; }; done
+
+get_rust
+build_program
+mkdir -p "$DATA"
 
 if [ -x "$LLAMA_DIR/build/bin/llama-server" ] && ! ask "llama.cpp is already built. Build it again?"; then
   note "keeping $LLAMA_DIR/build/bin/llama-server"
@@ -193,18 +240,16 @@ else
   build_llama
 fi
 
-install_starter
+install_menu_entry
 
+CPU=()
+[ "$GPU" = 0 ] && CPU=(--cpu)
 if [ "$MODELS" = 1 ]; then
   say "Downloading the recognition models"
-  python3 "$APP_DIR/kladde.py" setup --llama-server "$LLAMA_DIR/build/bin/llama-server" "${SIZE[@]}"
+  "$BIN" setup --llama-server "$LLAMA_DIR/build/bin/llama-server" "${SIZE[@]}" "${CPU[@]}"
 else
-  python3 "$APP_DIR/kladde.py" check || true
+  "$BIN" check || true
+  [ "$GPU" = 0 ] && note "With --cpu, download the models with: paigares setup --cpu"
 fi
-[ "$GPU" = 0 ] && python3 - "$APP_DIR" <<'EOF'
-import sys; sys.path.insert(0, sys.argv[1])
-import kladde
-cfg = kladde.load_config(); cfg["gpu"] = False; kladde.save_config(cfg)
-EOF
 
-say "Done. Start Kladde from the menu or with: kladde"
+say "Done. Start Paigares from the menu or with: paigares"

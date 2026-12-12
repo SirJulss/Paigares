@@ -1,7 +1,7 @@
 // Two devices writing in the same notebook, through a home server, in headless Chromium.
 // Both devices draw before they sync; afterwards both windows must show every stroke, without a
 // question to the user, including a stroke drawn while the other device's change arrived.
-//   kladde --hub --port 8800 &  kladde --port 8801 --data A &  kladde --port 8802 --data B &
+//   paigares --hub --port 8800 &  paigares --port 8801 --data A &  paigares --port 8802 --data B &
 //   (pair A and B with the hub)   node tools/sync-e2e.mjs http://127.0.0.1:8801 http://127.0.0.1:8802
 import { createRequire } from 'node:module';
 
@@ -25,12 +25,12 @@ async function open(base, slug) {
   page.on('dialog', d => { fail(`${base} asked: ${d.message()}`); d.dismiss(); });
   page.on('pageerror', e => fail(`${base}: ${e.message}`));
   await page.goto(`${base}/#/n/${slug}`);
-  await page.waitForFunction(() => window.kladde?.S.nb && window.kladde.sheet.w > 0);
+  await page.waitForFunction(() => window.paigares?.S.nb && window.paigares.sheet.w > 0);
   return page;
 }
 // one short pen stroke at (x, y) on page 1
 const draw = (page, x, y) => page.evaluate(([x, y]) => {
-  const { sheet } = window.kladde;
+  const { sheet } = window.paigares;
   const el = sheet.root, r = el.getBoundingClientRect();
   const X = v => r.left + 16 + (v - sheet.view.x) * sheet.s, Y = v => r.top + (sheet.layout[0].top + v - sheet.view.y) * sheet.s;
   const fire = (type, p) => el.dispatchEvent(new PointerEvent(type, {
@@ -42,8 +42,8 @@ const draw = (page, x, y) => page.evaluate(([x, y]) => {
   for (const p of pts.slice(1)) fire('pointermove', p);
   fire('pointerup', pts.at(-1));
 }, [x, y]);
-const ids = page => page.evaluate(() => window.kladde.S.nb.pages[0].strokes.map(s => s.id).sort((a, b) => a - b));
-const saved = page => page.waitForFunction(() => !window.kladde.S.saving && !window.kladde.S.dirtyPages.size && !window.kladde.S.metaDirty, null, { timeout: 15000 });
+const ids = page => page.evaluate(() => window.paigares.S.nb.pages[0].strokes.map(s => s.id).sort((a, b) => a - b));
+const saved = page => page.waitForFunction(() => !window.paigares.S.saving && !window.paigares.S.dirtyPages.size && !window.paigares.S.metaDirty, null, { timeout: 15000 });
 const until = async (what, f, ms = 20000) => {
   const t0 = Date.now();
   while (Date.now() - t0 < ms) { if (await f()) return true; await new Promise(r => setTimeout(r, 250)); }
@@ -78,7 +78,7 @@ await saved(pb);
 await syncNow(B);
 await syncNow(A); // A's files change under the open window
 await draw(pa, 200, 400); // before A's window noticed
-await until('A keeps its stroke and gets B\'s', async () => (await ids(pa)).length === 4 && await pa.evaluate(() => !window.kladde.S.dirtyPages.size));
+await until('A keeps its stroke and gets B\'s', async () => (await ids(pa)).length === 4 && await pa.evaluate(() => !window.paigares.S.dirtyPages.size));
 await syncNow(A);
 await syncNow(B);
 await until('B gets A\'s stroke', async () => (await ids(pb)).length === 4);

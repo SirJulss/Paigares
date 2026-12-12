@@ -526,24 +526,24 @@ mod tests {
     /// By hand, against the real models (one pair needs about 5 GB of memory):
     ///
     ///     node tools/pieces.mjs 7 > /tmp/p.json && python3 tools/render_pieces.py /tmp/p.json /tmp/pieces
-    ///     KLADDE_SMOKE_PIECES=/tmp/pieces cargo test -p kladde-server --lib smoke -- --ignored --nocapture
+    ///     PAIGARES_SMOKE_PIECES=/tmp/pieces cargo test -p paigares-server --lib smoke -- --ignored --nocapture
     ///
-    /// Starts llama-server for both models on ports 8881 and 8882 (KLADDE_SMOKE_PORTS="a b" for others),
+    /// Starts llama-server for both models on ports 8881 and 8882 (PAIGARES_SMOKE_PORTS="a b" for others),
     /// reads the pieces, has server/recognize.py read the same pieces from the same servers, compares
-    /// the two, and stops the servers it started. KLADDE_MODELS, KLADDE_LLAMA_SERVER, KLADDE_SMOKE_N
-    /// (how many pieces, default 10) and KLADDE_SMOKE_LANG (default en) change the rest.
+    /// the two, and stops the servers it started. PAIGARES_MODELS, PAIGARES_LLAMA_SERVER, PAIGARES_SMOKE_N
+    /// (how many pieces, default 10) and PAIGARES_SMOKE_LANG (default en) change the rest.
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "needs the models and llama-server, see the doc comment"]
     async fn smoke_real_models() {
         let env = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.to_string());
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let models = PathBuf::from(env("KLADDE_MODELS", "/home/user/models"));
-        let hint = env("KLADDE_LLAMA_SERVER", "/home/user/tools/llama.cpp/build/bin/llama-server");
+        let models = PathBuf::from(env("PAIGARES_MODELS", "/home/user/models"));
+        let hint = env("PAIGARES_LLAMA_SERVER", "/home/user/tools/llama.cpp/build/bin/llama-server");
         let binary = crate::models::find_llama_server(Some(Path::new(&hint)));
-        let pieces = PathBuf::from(std::env::var("KLADDE_SMOKE_PIECES").expect("KLADDE_SMOKE_PIECES: a folder of rendered pieces"));
-        let n: usize = env("KLADDE_SMOKE_N", "10").parse().unwrap();
-        let lang = env("KLADDE_SMOKE_LANG", "en");
-        let ports: Vec<u16> = env("KLADDE_SMOKE_PORTS", "8881 8882").split(' ').map(|p| p.parse().unwrap()).collect();
+        let pieces = PathBuf::from(std::env::var("PAIGARES_SMOKE_PIECES").expect("PAIGARES_SMOKE_PIECES: a folder of rendered pieces"));
+        let n: usize = env("PAIGARES_SMOKE_N", "10").parse().unwrap();
+        let lang = env("PAIGARES_SMOKE_LANG", "en");
+        let ports: Vec<u16> = env("PAIGARES_SMOKE_PORTS", "8881 8882").split(' ').map(|p| p.parse().unwrap()).collect();
         let logs = tempfile::tempdir().unwrap();
         let mk = |role: Role, port: u16| {
             let f = crate::models::model_files(role, "standard").unwrap();

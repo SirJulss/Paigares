@@ -1,4 +1,4 @@
-//! Kladde's notebooks on disk, full-text search over them, and keeping them the same on several
+//! The notebooks on disk, full-text search over them, and keeping them the same on several
 //! devices. No network code: the home server and the app both build on this.
 
 pub mod replica;

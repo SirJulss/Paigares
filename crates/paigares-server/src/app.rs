@@ -15,8 +15,8 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
-use kladde_core::replica::Replica;
-use kladde_core::store::StoreError;
+use paigares_core::replica::Replica;
+use paigares_core::store::StoreError;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
@@ -79,7 +79,7 @@ impl From<StoreError> for ApiError {
             StoreError::Conflict(rev) => ApiError::Conflict(rev),
             StoreError::Invalid(m) => ApiError::new(400, m),
             StoreError::Io(e) => {
-                eprintln!("Kladde: {e}");
+                eprintln!("Paigares: {e}");
                 ApiError::new(500, format!("OSError: {e}"))
             }
         }
@@ -660,7 +660,7 @@ pub(crate) async fn recognize(st: &AppState, headers: &HeaderMap, body: Body) ->
     let Some(recognizer) = &st.recognizer else {
         return match &st.client {
             Some(c) if c.paired() => ok(c.recognize(&b).await?),
-            _ => Err(ApiError::new(503, "no models on this device: pair it with a Kladde server to read handwriting")),
+            _ => Err(ApiError::new(503, "no models on this device: pair it with a Paigares server to read handwriting")),
         };
     };
     let s = |k: &str, d: &str| -> String {

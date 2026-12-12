@@ -1,6 +1,6 @@
 // End-to-end run of the app in headless Chromium: write synthetic handwriting with a simulated pen,
 // let the real models read it, then try scratch-out, eraser, lasso, undo, saving and the PDF.
-//   python3 kladde.py --no-window --port 8790 &   then   node tools/e2e.mjs [http://127.0.0.1:8790] [outdir]
+//   paigares --no-window --port 8790 &   then   node tools/e2e.mjs [http://127.0.0.1:8790] [outdir]
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import { Pen } from './synth.mjs';
@@ -28,13 +28,13 @@ const slug = await page.evaluate(async () => {
   return (await r.json()).slug;
 });
 await page.goto(`${BASE}/#/n/${slug}`);
-await page.waitForFunction(() => window.kladde?.S.nb && window.kladde.sheet.w > 0);
+await page.waitForFunction(() => window.paigares?.S.nb && window.paigares.sheet.w > 0);
 
 // write with a simulated pen: pointer events with pointerType "pen" and pressure, like a stylus
 // (coordinates in page units of page `pageIx`; the sheet stacks the pages, so the page's top is added)
 async function write(strokes, pageIx = 0) {
   await page.evaluate(async ([strokes, pageIx]) => {
-    const { sheet } = window.kladde;
+    const { sheet } = window.paigares;
     const el = sheet.root, r = el.getBoundingClientRect();
     const X = x => r.left + 16 + (x - sheet.view.x) * sheet.s, Y = y => r.top + (sheet.layout[pageIx].top + y - sheet.view.y) * sheet.s;
     const fire = (type, p, extra = {}) => el.dispatchEvent(new PointerEvent(type, {
@@ -54,13 +54,13 @@ const waitRead = async (ms = 240000) => {
   const t0 = Date.now();
   await page.waitForTimeout(1200);
   await page.waitForFunction(() => {
-    const k = window.kladde;
+    const k = window.paigares;
     return k.reader.busy === 0 && !document.querySelector('.mark.s-reading');
   }, null, { timeout: ms, polling: 500 });
   return ((Date.now() - t0) / 1000).toFixed(1);
 };
-const body = () => page.evaluate(() => window.kladde.S.doc.body);
-const nStrokes = () => page.evaluate(() => window.kladde.S.nb.pages[0].strokes.length);
+const body = () => page.evaluate(() => window.paigares.S.doc.body);
+const nStrokes = () => page.evaluate(() => window.paigares.S.nb.pages[0].strokes.length);
 
 // 1. a page of notes, a truth table and an automaton
 const pen = new Pen(21);
@@ -82,7 +82,7 @@ for (const [what, re] of [['section', /\\section\{/], ['itemize', /\\begin\{item
 // 2. scribble over the fraction: it goes away
 const before = await nStrokes();
 const frac = await page.evaluate(() => {
-  const u = window.kladde.S.doc.units.find(u => /frac/.test(u.latex));
+  const u = window.paigares.S.doc.units.find(u => /frac/.test(u.latex));
   return u && u.box;
 });
 if (!frac) fail('fraction unit not found');
@@ -96,7 +96,7 @@ else {
   const after = await nStrokes();
   if (!(after < before - 4)) fail(`scratch-out removed ${before - after} strokes`);
   else log('ok: scratch-out removed', before - after, 'strokes');
-  await page.evaluate(() => window.kladde.sheet.undo());
+  await page.evaluate(() => window.paigares.sheet.undo());
   await page.waitForTimeout(200);
   if ((await nStrokes()) !== before) fail('undo did not bring them back');
   else log('ok: undo brought them back');
@@ -104,12 +104,12 @@ else {
 
 // 3. the eraser takes one stroke, the lasso moves the table
 await page.click('[data-tool=eraser]');
-const victim = await page.evaluate(() => window.kladde.S.nb.pages[0].strokes.at(-1).pts[0]);
+const victim = await page.evaluate(() => window.paigares.S.nb.pages[0].strokes.at(-1).pts[0]);
 await write([[victim, [victim[0] + 2, victim[1] + 2]]]);
 if ((await nStrokes()) !== before - 1) fail('eraser'); else log('ok: eraser');
-await page.evaluate(() => window.kladde.sheet.undo());
+await page.evaluate(() => window.paigares.sheet.undo());
 await page.click('[data-tool=lasso]');
-const tbl = await page.evaluate(() => window.kladde.S.doc.units.find(u => u.type === 'table').box);
+const tbl = await page.evaluate(() => window.paigares.S.doc.units.find(u => u.type === 'table').box);
 const [a, bb, c, d] = [tbl[0] - 15, tbl[1] - 15, tbl[2] + 15, tbl[3] + 15];
 const loop = [];
 for (let t = 0; t <= 1; t += 0.05) loop.push([a + (c - a) * t, bb]);
@@ -117,20 +117,20 @@ for (let t = 0; t <= 1; t += 0.05) loop.push([c, bb + (d - bb) * t]);
 for (let t = 0; t <= 1; t += 0.05) loop.push([c - (c - a) * t, d]);
 for (let t = 0; t <= 1; t += 0.05) loop.push([a, d - (d - bb) * t]);
 await write([loop]);
-const nsel = await page.evaluate(() => window.kladde.sheet.sel?.ids.size || 0);
+const nsel = await page.evaluate(() => window.paigares.sheet.sel?.ids.size || 0);
 log('lasso selected', nsel);
 const mid = [(tbl[0] + tbl[2]) / 2, (tbl[1] + tbl[3]) / 2];
 await write([[mid, [mid[0] + 100, mid[1]], [mid[0] + 200, mid[1]]]]);
-await page.waitForFunction(x0 => (window.kladde.S.doc.units.find(u => u.type === 'table')?.box[0] ?? x0) !== x0, tbl[0], { timeout: 5000 }).catch(() => {});
-const tbl2 = await page.evaluate(() => window.kladde.S.doc.units.find(u => u.type === 'table')?.box);
+await page.waitForFunction(x0 => (window.paigares.S.doc.units.find(u => u.type === 'table')?.box[0] ?? x0) !== x0, tbl[0], { timeout: 5000 }).catch(() => {});
+const tbl2 = await page.evaluate(() => window.paigares.S.doc.units.find(u => u.type === 'table')?.box);
 if (!tbl2 || Math.abs(tbl2[0] - tbl[0] - 200) > 2) fail(`lasso move: ${tbl} -> ${tbl2}`); else log('ok: lasso moved the table, readings kept:', !/wird gelesen/.test(await body()));
 // scale the selection at its lower right corner: the table grows, the readings stay
 {
-  const r0 = await page.evaluate(() => window.kladde.S.doc.units.find(u => u.type === 'table').box);
-  const scr = await page.evaluate(() => window.kladde.sheet.selRect());
+  const r0 = await page.evaluate(() => window.paigares.S.doc.units.find(u => u.type === 'table').box);
+  const scr = await page.evaluate(() => window.paigares.sheet.selRect());
   // grab the handle in screen space and drag it outwards by 40%
   await page.evaluate(r => {
-    const el = window.kladde.sheet.root, b = el.getBoundingClientRect();
+    const el = window.paigares.sheet.root, b = el.getBoundingClientRect();
     const fire = (type, x, y) => el.dispatchEvent(new PointerEvent(type, { pointerId: 8, pointerType: 'pen', isPrimary: true, bubbles: true, cancelable: true, clientX: b.left + x, clientY: b.top + y, pressure: 0.5, buttons: type === 'pointerup' ? 0 : 1, button: 0 }));
     const w = r[2] - r[0], h = r[3] - r[1];
     fire('pointerdown', r[2], r[3]);
@@ -138,11 +138,11 @@ if (!tbl2 || Math.abs(tbl2[0] - tbl[0] - 200) > 2) fail(`lasso move: ${tbl} -> $
     fire('pointerup', r[2] + w * 0.4, r[3] + h * 0.4);
   }, scr);
   await page.waitForTimeout(400);
-  const r1 = await page.evaluate(() => window.kladde.S.doc.units.find(u => u.type === 'table')?.box);
+  const r1 = await page.evaluate(() => window.paigares.S.doc.units.find(u => u.type === 'table')?.box);
   const k = r1 && (r1[2] - r1[0]) / (r0[2] - r0[0]);
   if (!k || k < 1.25 || k > 1.55) fail(`lasso scale: factor ${k}`); else log('ok: lasso scaled the table by', k.toFixed(2), 'readings kept:', !/wird gelesen/.test(await body()));
-  await page.evaluate(() => window.kladde.sheet.undo());
-  await page.evaluate(() => window.kladde.sheet.clearSelection());
+  await page.evaluate(() => window.paigares.sheet.undo());
+  await page.evaluate(() => window.paigares.sheet.clearSelection());
 }
 await page.click('[data-tool=pen]');
 
@@ -150,11 +150,11 @@ await page.click('[data-tool=pen]');
 {
   const before2 = await body();
   await page.click('[data-tool=marker]');
-  const h = await page.evaluate(() => window.kladde.S.doc.units[0].box);
+  const h = await page.evaluate(() => window.paigares.S.doc.units[0].box);
   const line = []; for (let x = h[0]; x <= h[2]; x += 6) line.push([x, (h[1] + h[3]) / 2]);
   await write([line]);
   await page.waitForTimeout(600);
-  const m = await page.evaluate(() => window.kladde.S.nb.pages[0].strokes.at(-1).tool);
+  const m = await page.evaluate(() => window.paigares.S.nb.pages[0].strokes.at(-1).tool);
   if (m !== 'marker') fail('highlighter stroke not stored as marker');
   else if ((await body()) !== before2) fail('highlighter changed the LaTeX'); else log('ok: highlighter, LaTeX unchanged');
   await page.click('[data-tool=pen]');
@@ -162,37 +162,37 @@ await page.click('[data-tool=pen]');
 
 // the precise eraser cuts a stroke in two
 {
-  await page.evaluate(() => { window.kladde.prefs.eraser.mode = 'precise'; window.kladde.sheet.eraserMode = 'precise'; });
+  await page.evaluate(() => { window.paigares.prefs.eraser.mode = 'precise'; window.paigares.sheet.eraserMode = 'precise'; });
   // in the empty space under the notes on page 1 (an endless page ends 700 units below its content)
-  const y0 = await page.evaluate(() => Math.round(window.kladde.sheet.layout[0].h - 350));
-  await page.evaluate(y0 => { const s = window.kladde.sheet; s.view.y = y0 - s.h / s.s / 2; s.clampView(); s.redraw(); }, y0);
+  const y0 = await page.evaluate(() => Math.round(window.paigares.sheet.layout[0].h - 350));
+  await page.evaluate(y0 => { const s = window.paigares.sheet; s.view.y = y0 - s.h / s.s / 2; s.clampView(); s.redraw(); }, y0);
   const long = []; for (let x = 100; x <= 700; x += 5) long.push([x, y0]);
   await write([long]);
   const n0 = await nStrokes();
   await page.click('[data-tool=eraser]');
   await write([[[400, y0 - 30], [400, y0], [400, y0 + 30]]]);
-  const parts = await page.evaluate(y0 => window.kladde.S.nb.pages[0].strokes.filter(s => Math.abs(s.pts[0][1] - y0) < 1 && s.pts.length > 2).map(s => [s.pts[0][0], s.pts.at(-1)[0]]), y0);
+  const parts = await page.evaluate(y0 => window.paigares.S.nb.pages[0].strokes.filter(s => Math.abs(s.pts[0][1] - y0) < 1 && s.pts.length > 2).map(s => [s.pts[0][0], s.pts.at(-1)[0]]), y0);
   if (parts.length !== 2 || !(parts[0][1] < 400 && parts[1][0] > 400)) fail('precise eraser: ' + JSON.stringify(parts)); else log('ok: precise eraser split the stroke', JSON.stringify(parts));
-  await page.evaluate(() => { const k = window.kladde; k.sheet.undo(); k.sheet.undo(); k.prefs.eraser.mode = 'stroke'; k.sheet.eraserMode = 'stroke'; });
+  await page.evaluate(() => { const k = window.paigares; k.sheet.undo(); k.sheet.undo(); k.prefs.eraser.mode = 'stroke'; k.sheet.eraserMode = 'stroke'; });
   if ((await nStrokes()) !== n0 - 1) fail('undo after precise eraser');
   await page.click('[data-tool=pen]');
 }
 
 // a second page (A4): writing there ends up in the document after page one
 {
-  await page.evaluate(() => { const b = document.querySelector('.addpage'); if (b) b.click(); else window.kladde.sheet.cb.addPage(); });
+  await page.evaluate(() => { const b = document.querySelector('.addpage'); if (b) b.click(); else window.paigares.sheet.cb.addPage(); });
   await page.waitForTimeout(300);
-  const pages = await page.evaluate(() => window.kladde.S.nb.pages.map(p => p.format));
+  const pages = await page.evaluate(() => window.paigares.S.nb.pages.map(p => p.format));
   const pen2 = new Pen(5);
   P.textPage(pen2, 60);
   await write(strokesOf(pen2).slice(0, 40), 1);
   log('page 2 read in', await waitRead(), 's');
-  const cur = await page.evaluate(() => window.kladde.S.nb.pages.indexOf(window.kladde.S.cur));
-  const n2 = await page.evaluate(() => window.kladde.S.nb.pages[1].strokes.length);
+  const cur = await page.evaluate(() => window.paigares.S.nb.pages.indexOf(window.paigares.S.cur));
+  const n2 = await page.evaluate(() => window.paigares.S.nb.pages[1].strokes.length);
   if (pages.length !== 2 || n2 < 30 || cur !== 1) fail(`second page: ${JSON.stringify({ pages, n2, cur })}`); else log('ok: second page', pages[1], n2, 'strokes, current page 2');
 }
 
-await page.evaluate(() => window.kladde.sheet.scrollToPage(0));
+await page.evaluate(() => window.paigares.sheet.scrollToPage(0));
 await page.waitForTimeout(300);
 
 // 4. select a unit, correct a reading, set a type
@@ -206,11 +206,11 @@ if (!/\\section\{Endliche Automaten \(DFA\)\}/.test(await body())) fail('correct
 await page.keyboard.press('Escape');
 
 // 5. saved? reload and compare; PDF
-await page.evaluate(() => window.kladde.save());
+await page.evaluate(() => window.paigares.save());
 await page.waitForTimeout(800);
 const n1 = await nStrokes();
 await page.reload();
-await page.waitForFunction(() => window.kladde?.S.nb);
+await page.waitForFunction(() => window.paigares?.S.nb);
 await page.waitForTimeout(800);
 if ((await nStrokes()) !== n1) fail('strokes not saved'); else log('ok: saved and reloaded,', n1, 'strokes');
 if (/wird gelesen/.test(await body())) fail('readings not saved'); else log('ok: readings saved');
@@ -235,10 +235,10 @@ await page.screenshot({ path: `${OUT}/e2e-3-pdf.png` });
 // 7. a PDF goes in as pages to write on; the handwriting comes out as an A4 PDF with it
 {
   const pdf = await page.evaluate(async slug => { const r = await fetch(`/api/notebooks/${slug}/pdf`); return [...new Uint8Array(await r.arrayBuffer())]; }, slug);
-  const n0 = await page.evaluate(() => window.kladde.S.nb.pages.length);
+  const n0 = await page.evaluate(() => window.paigares.S.nb.pages.length);
   await page.setInputFiles('#pdfInput', { name: 'slides.pdf', mimeType: 'application/pdf', buffer: Buffer.from(pdf) });
-  await page.waitForFunction(n0 => window.kladde.S.nb.pages.length > n0, n0, { timeout: 30000 });
-  const bgp = await page.evaluate(() => window.kladde.S.nb.pages.filter(p => p.bg).map(p => ({ ix: window.kladde.S.nb.pages.indexOf(p), latex: p.latex, lines: (p.bgIndex || []).length })));
+  await page.waitForFunction(n0 => window.paigares.S.nb.pages.length > n0, n0, { timeout: 30000 });
+  const bgp = await page.evaluate(() => window.paigares.S.nb.pages.filter(p => p.bg).map(p => ({ ix: window.paigares.S.nb.pages.indexOf(p), latex: p.latex, lines: (p.bgIndex || []).length })));
   log('imported', bgp.length, 'PDF pages', JSON.stringify(bgp[0]));
   const ixPdf = bgp[0].ix;
   await page.waitForTimeout(1500);
@@ -254,7 +254,7 @@ await page.screenshot({ path: `${OUT}/e2e-3-pdf.png` });
   await page.waitForTimeout(1500);
   await page.screenshot({ path: `${OUT}/e2e-5-inkpdf.png` });
 }
-await page.evaluate(() => window.kladde.save());
+await page.evaluate(() => window.paigares.save());
 await page.waitForTimeout(800);
 
 if (errors.length) fail('console errors:\n' + errors.join('\n'));

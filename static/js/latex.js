@@ -1,4 +1,4 @@
-// Kladde: units (from analysis.js) + what the models read  ->  LaTeX, and an HTML preview of the same.
+// Paigares: units (from analysis.js) + what the models read  ->  LaTeX, and an HTML preview of the same.
 //
 // buildDocument(units, results, opt) returns one entry per unit with its LaTeX and preview HTML, and
 // the whole .tex file. results maps a piece key (a line, a cell, a label) to { latex }; a missing
@@ -776,10 +776,10 @@ export function wrapDocument(body, o) {
   // Pixel mode: MinecrafTeX (github.com/ChattelionLuo/MinecrafTeX) for text and math; needs LuaLaTeX
   // and brings unicode-math, so the pdfLaTeX font packages and amssymb stay out.
   const fonts = o.pixel
-    ? ['% Pixel font MinecrafTeX: typeset with lualatex (Kladde puts minecraftex.sty and the fonts next to this file)', '\\usepackage{amsmath,amsthm}', '\\usepackage[scale=1.25,fontpath=./]{minecraftex}']
+    ? ['% Pixel font MinecrafTeX: typeset with lualatex (Paigares puts minecraftex.sty and the fonts next to this file)', '\\usepackage{amsmath,amsthm}', '\\usepackage[scale=1.25,fontpath=./]{minecraftex}']
     : ['\\usepackage[utf8]{inputenc}', '\\usepackage[T1]{fontenc}', '\\usepackage{lmodern}', '\\usepackage{amsmath,amssymb,amsthm}'];
   const pre = [
-    '% Made with Kladde from handwritten notes.',
+    '% Made with Paigares from handwritten notes.',
     `\\documentclass[11pt,a4paper]{article}`,
     ...fonts.slice(0, o.pixel ? 0 : 2),
     `\\usepackage[${de ? 'ngerman' : 'english'}]{babel}`,

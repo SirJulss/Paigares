@@ -1,8 +1,8 @@
 // Screenshots for the README: a sample notebook (the example page with highlighter, a lecture slide with
 // notes on it), dark mode with the page overview, the pen popover and the home screen.
-// Start Kladde with an empty data folder first, and build the slides once:
+// Start Paigares with an empty data folder first, and build the slides once:
 //   latexmk -pdf tools/screenshot-slides.tex
-//   python3 kladde.py --no-window --data /tmp/kladde-shots &
+//   paigares --no-window --data /tmp/paigares-shots &
 //   node tools/screenshots.mjs http://127.0.0.1:8765 docs/screenshots screenshot-slides.pdf
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
@@ -69,11 +69,11 @@ const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, d
 const page = await ctx.newPage();
 const errors = [];
 page.on('pageerror', e => errors.push(e.message));
-const prefs = p => page.evaluate(p => localStorage.setItem('kladde.prefs', JSON.stringify({ ...JSON.parse(localStorage.getItem('kladde.prefs') || '{}'), ...p })), p);
+const prefs = p => page.evaluate(p => localStorage.setItem('paigares.prefs', JSON.stringify({ ...JSON.parse(localStorage.getItem('paigares.prefs') || '{}'), ...p })), p);
 const open = async () => {
   await page.goto(`${BASE}/#/n/${slug}`);
   await page.reload();
-  await page.waitForFunction(() => window.kladde?.S.nb && window.kladde.sheet.w > 0);
+  await page.waitForFunction(() => window.paigares?.S.nb && window.paigares.sheet.w > 0);
   await page.waitForTimeout(1200);
 };
 const settle = async () => {
@@ -86,7 +86,7 @@ await page.goto(BASE + '/');
 await prefs({ theme: 'light', showPreview: true, drawer: false, tool: 'pen', split: 0.56 });
 await open();
 await page.setInputFiles('#pdfInput', { name: 'lecture-04.pdf', mimeType: 'application/pdf', buffer: fs.readFileSync(PDF) });
-await page.waitForFunction(() => window.kladde.S.nb.pages.filter(p => p.bg).length === 2, null, { timeout: 30000 });
+await page.waitForFunction(() => window.paigares.S.nb.pages.filter(p => p.bg).length === 2, null, { timeout: 30000 });
 await page.waitForTimeout(1500);
 let got = await api('GET', `/api/notebooks/${slug}`);
 const [s1, s2] = got.pages.filter(p => p.bg);
@@ -121,7 +121,7 @@ log('notebook.png');
 await prefs({ showPreview: false });
 await open();
 await page.evaluate(() => {
-  const k = window.kladde, s = k.sheet, L = s.layout.find(l => l.page.bg);
+  const k = window.paigares, s = k.sheet, L = s.layout.find(l => l.page.bg);
   s.zoomBy((s.h - 60) / (L.h * s.s)); // the whole slide on screen
   s.view.y = L.top - 30 / s.s;
   s.clampView();

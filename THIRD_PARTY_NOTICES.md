@@ -1,6 +1,6 @@
 # Third-party notices
 
-Kladde itself is released under the MIT License (see `LICENSE`). The parts below come from other
+Paigares itself is released under the MIT License (see `LICENSE`). The parts below come from other
 projects and keep their own licenses. Each license text sits next to the files it covers.
 
 ## Bundled
@@ -19,7 +19,7 @@ licenses, which pdf.js lists in its repository.
 
 The MinecrafTeX font is a derived font under the SIL Open Font License 1.1, see
 `static/vendor/minecraftex/OFL.txt` and `NOTICE`. "Monocraft" is a Reserved Font Name and is
-not used. Neither MinecrafTeX nor Kladde is affiliated with Mojang or Microsoft.
+not used. Neither MinecrafTeX nor Paigares is affiliated with Mojang or Microsoft.
 
 ## Fetched by the install script
 

@@ -4,7 +4,7 @@
 //! math: Uni-MuMER-Qwen3-VL-2B (Apache-2.0), trained on handwritten formulas, re-reads lines that are
 //!       only a formula.
 //!
-//! Kladde starts the servers itself and stops them when it exits (and when a [`Model`] is dropped).
+//! Paigares starts the servers itself and stops them when it exits (and when a [`Model`] is dropped).
 //! If one is already running on its port with the right model (started by hand, say), it is used as
 //! it is.
 //!
@@ -105,7 +105,7 @@ pub const MODEL_SETS: [(&str, ModelFiles, ModelFiles); 2] = [
     ),
 ];
 
-/// Earlier names of the sets (Kladde started out in German): still accepted on the command line and
+/// Earlier names of the sets (Paigares started out in German): still accepted on the command line and
 /// in the config.
 pub const SIZE_ALIASES: [(&str, &str); 1] = [("klein", "small")];
 
@@ -149,7 +149,7 @@ pub fn flags(role: Role) -> &'static [&'static str] {
 }
 
 pub fn find_llama_server(hint: Option<&Path>) -> Option<PathBuf> {
-    let env = std::env::var_os("KLADDE_LLAMA_SERVER").map(PathBuf::from);
+    let env = std::env::var_os("PAIGARES_LLAMA_SERVER").map(PathBuf::from);
     for c in [hint.map(Path::to_path_buf), env].into_iter().flatten() {
         if c.is_file() && is_executable(&c) {
             return Some(fs::canonicalize(&c).unwrap_or(c));
@@ -162,7 +162,7 @@ pub fn find_llama_server(hint: Option<&Path>) -> Option<PathBuf> {
         .filter(|d| !d.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| home().join(".local/share"));
-    [data.join("kladde/llama.cpp/build/bin"), "/usr/local/bin".into(), "/opt/llama.cpp/bin".into()]
+    [data.join("paigares/llama.cpp/build/bin"), "/usr/local/bin".into(), "/opt/llama.cpp/bin".into()]
         .into_iter()
         .map(|d| d.join("llama-server"))
         .find(|p| p.is_file())
@@ -339,7 +339,7 @@ impl Model {
                 return;
             }
             if !(self.model_path.is_file() && self.mmproj_path.is_file()) {
-                return self.set(State::Missing, "model files missing: kladde setup");
+                return self.set(State::Missing, "model files missing: paigares setup");
             }
             match self.serving_us().await {
                 Some(false) => return self.set(State::Error, format!("port {} is taken by another program", self.port)),
@@ -372,7 +372,7 @@ impl Model {
             let mut cmd = Command::new(binary);
             cmd.args(self.args()).stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log);
             // A session of its own (Python: start_new_session=True), so Ctrl+C in a terminal reaches
-            // only Kladde, which then stops the server itself.
+            // only Paigares, which then stops the server itself.
             // SAFETY: setsid() is async-signal-safe and touches no memory of the parent.
             unsafe {
                 cmd.pre_exec(|| {
@@ -464,7 +464,7 @@ impl Model {
     }
 
     /// {state, detail, model, port} for /api/status. A model in error whose port now serves it (started
-    /// by hand after Kladde gave up, say) counts as ready again.
+    /// by hand after Paigares gave up, say) counts as ready again.
     pub async fn status(&self) -> Value {
         let (state, has_proc) = {
             let g = self.lock();
@@ -846,7 +846,7 @@ mod tests {
         m.start().await;
         assert_eq!(
             m.status().await,
-            json!({"state": "missing", "detail": "model files missing: kladde setup", "model": "nope.gguf", "port": 1})
+            json!({"state": "missing", "detail": "model files missing: paigares setup", "model": "nope.gguf", "port": 1})
         );
         let m = model(dir.path(), closed_port(), None);
         m.start().await;

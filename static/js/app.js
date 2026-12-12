@@ -1,4 +1,4 @@
-// Kladde: write by hand, get LaTeX. Ties the sheet, the analysis, the reader and the preview together.
+// Paigares: write by hand, get LaTeX. Ties the sheet, the analysis, the reader and the preview together.
 import { analyze } from './analysis.js';
 import { buildDocument, esc } from './latex.js';
 import { Sheet } from './sheet.js';
@@ -37,12 +37,13 @@ const defaultLang = () => ((navigator.language || '').toLowerCase().startsWith('
 const defaultSettings = () => ({ lang: defaultLang(), tableStyle: 'booktabs', pixel: false, paper: 'grid', format: 'a4' });
 
 // ------------------------------------------------------------------ preferences (this computer)
-const PREFS_KEY = 'kladde.prefs';
+const PREFS_KEY = 'paigares.prefs';
+const OLD_PREFS_KEY = 'kladde.prefs'; // what they were saved as before the rename
 const prefs = {
   fingerDraws: false, showPreview: true, split: 0.58, tool: 'pen', theme: 'system', drawer: false,
   brush: { pen: { type: 'pen', color: null, width: null }, pencil: { color: null, width: null }, marker: { color: ink.MARKER_COLORS[0].hex, width: null } },
   eraser: { mode: 'stroke', size: 14 }, customColors: [],
-  ...JSON.parse(localStorage.getItem(PREFS_KEY) || '{}'),
+  ...JSON.parse(localStorage.getItem(PREFS_KEY) || localStorage.getItem(OLD_PREFS_KEY) || '{}'),
 };
 const savePrefs = () => localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
 for (const t of ['pen', 'pencil', 'marker']) prefs.brush[t] = { color: t === 'marker' ? ink.MARKER_COLORS[0].hex : null, width: null, ...(prefs.brush[t] || {}) };
@@ -443,7 +444,7 @@ async function openNotebook1(slug) {
   S.cur = nb.pages[0];
   showView('book');
   $('#title').textContent = nb.title;
-  document.title = `${nb.title} – Kladde`;
+  document.title = `${nb.title} – Paigares`;
   applySettings();
   sheet.setPages(nb.pages, false);
   editor.close();
@@ -506,7 +507,7 @@ async function rebase(slug) {
   if (!pages.includes(S.cur)) S.cur = pages.find(p => p.id === S.cur?.id) || pages[0];
   if (S.selPage && !pages.includes(S.selPage)) S.sel = S.selPage = null;
   $('#title').textContent = m.title;
-  document.title = `${m.title} – Kladde`;
+  document.title = `${m.title} – Paigares`;
   applySettings();
   sheet.setPages(pages, true);
   for (const pg of swapped) sheet.pageChanged(pg);
@@ -578,7 +579,7 @@ function updatePageBar() {
 
 $('#title').addEventListener('input', () => {
   S.nb.title = $('#title').textContent.trim() || 'Notes';
-  document.title = `${S.nb.title} – Kladde`;
+  document.title = `${S.nb.title} – Paigares`;
   changed(null);
 });
 $('#title').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } });
@@ -1207,7 +1208,7 @@ async function showHome() {
   if (dirty()) await save();
   S.nb = null;
   S.slug = null;
-  document.title = 'Kladde';
+  document.title = 'Paigares';
   showView('home');
   let list = [];
   try {
@@ -1228,7 +1229,7 @@ async function showHome() {
       <p class="muted">${plural(n.pages, 'page', 'pages')} · ${esc(fmt(n.modified))}</p>
       <div class="acts">
         ${n.hasPdf ? `<a class="ghost small" href="/api/notebooks/${esc(n.slug)}/pdf" target="_blank">PDF</a>` : ''}
-        <button class="ghost small" data-del="${esc(n.slug)}" title="Move to the trash (~/Kladde/.trash)">Delete</button>
+        <button class="ghost small" data-del="${esc(n.slug)}" title="Move to the trash (~/Paigares/.trash)">Delete</button>
       </div>
     </article>`).join('');
 }
@@ -1236,7 +1237,7 @@ $('#booklist').addEventListener('click', async e => {
   const del = e.target.closest('[data-del]');
   if (del) {
     e.stopPropagation();
-    if (!confirm('Move this notebook to the trash? (It is kept in ~/Kladde/.trash.)')) return;
+    if (!confirm('Move this notebook to the trash? (It is kept in ~/Paigares/.trash.)')) return;
     await api('DELETE', `/api/notebooks/${del.dataset.del}`).catch(err => toast(err.message));
     return showHome();
   }
@@ -1332,4 +1333,4 @@ $('#drawerBtn').classList.toggle('on', prefs.drawer);
 applySplit();
 pollStatus();
 route();
-window.kladde = { S, sheet, reader, refresh, save, prefs }; // for debugging and tests
+window.paigares = { S, sheet, reader, refresh, save, prefs }; // for debugging and tests

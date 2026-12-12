@@ -163,7 +163,7 @@ test('environment keywords work in both languages, whatever the notebook languag
 
 const hasPdflatex = (() => { try { execFileSync('pdflatex', ['--version'], { stdio: 'ignore' }); return true; } catch { return false; } })();
 test('the exported document compiles with pdflatex', { skip: !hasPdflatex && 'pdflatex not installed' }, () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kladde-tex-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paigares-tex-'));
   try {
     for (const [seed, lang] of [[7, 'de'], [42, 'en']]) {
       const { strokes } = P.fullPage(seed, lang);
@@ -192,7 +192,7 @@ test('in a column of numbers O reads as 0 and l as 1', () => {
 
 const hasLualatex = (() => { try { execFileSync('lualatex', ['--version'], { stdio: 'ignore' }); return true; } catch { return false; } })();
 test('pixel mode (MinecrafTeX) compiles with lualatex', { skip: !hasLualatex && 'lualatex not installed', timeout: 240000 }, () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kladde-px-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paigares-px-'));
   try {
     const vendor = new URL('../static/vendor/minecraftex/', import.meta.url).pathname;
     for (const f of fs.readdirSync(vendor)) if (/\.(sty|ttf)$/.test(f)) fs.copyFileSync(path.join(vendor, f), path.join(dir, f));

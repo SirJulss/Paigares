@@ -2,7 +2,7 @@
 //!
 //! clean_latex, tidy_spacing and their helpers are from Mathboard by mrcal17
 //! (github.com/mrcal17/mathboard, MIT licence, see THIRD_PARTY_NOTICES.md), lightly trimmed.
-//! The functions below them handle Kladde's text lines: words with $...$ math in between.
+//! The functions below them handle the text lines of a page: words with $...$ math in between.
 //!
 //! Ported from server/cleanup.py, string for string. Python's `re` has look-around and
 //! back-references, the `regex` crate has neither: those few patterns are matched by hand, each next
@@ -333,7 +333,7 @@ pub fn tidy_spacing(text: &str) -> String {
     py_strip(&SPACES.replace_all(&out.concat(), " ")).to_string()
 }
 
-// ------------------------------------------------------------------ Kladde: text with $math$
+// ------------------------------------------------------------------ Paigares: text with $math$
 
 /// Split at $...$ (\( \), \[ \] and $$ $$ count too) into (is_math, text); \$ stays text.
 pub fn segments(t: &str) -> Vec<(bool, String)> {

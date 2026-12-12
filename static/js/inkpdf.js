@@ -57,8 +57,8 @@ async function build(ctx, pages, mode, why) {
   const doc = await P.PDFDocument.create();
   if (title) doc.setTitle(String(title));
   if (author) doc.setAuthor(String(author));
-  doc.setCreator('Kladde');
-  doc.setProducer('Kladde (pdf-lib)');
+  doc.setCreator('Paigares');
+  doc.setProducer('Paigares (pdf-lib)');
 
   const { bgs, fallbacks } = await backgrounds(ctx, doc, pages, mode, why);
   const gstates = new Map(); // ExtGState refs, shared by all pages

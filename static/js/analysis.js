@@ -1,4 +1,4 @@
-// Kladde: from pen strokes to document units, by geometry alone (no model involved).
+// Paigares: from pen strokes to document units, by geometry alone (no model involved).
 //
 // A stroke is { id, pts: [[x, y, pressure], ...] } in page units (the page is PAGE_W wide). analyze()
 // sorts every stroke into one unit:

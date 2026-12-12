@@ -1,15 +1,15 @@
-# Kladde
+# Paigares
 
 A notebook for your stylus that turns your handwriting into LaTeX. You write as you would on
-paper. In the background, Kladde picks out headings, lists, formulas, tables and automata and
+paper. In the background, Paigares picks out headings, lists, formulas, tables and automata and
 sets them as a LaTeX document. Your handwriting is always saved next to the LaTeX.
 
 Everything runs on your own computer. There is no account and no cloud, and once it is set up
-Kladde needs no internet connection.
+Paigares needs no internet connection.
 
 ![A page of notes on the left, the LaTeX it became on the right](docs/screenshots/notebook.png)
 
-## What Kladde does
+## What Paigares does
 
 **Writing**
 - Fountain pen, ballpoint, pencil and highlighter, each with its own color and width.
@@ -58,8 +58,8 @@ Kladde needs no internet connection.
 
 ## Installation
 
-Kladde runs on Linux. You need Python 3.10 or newer and a Chromium-based browser (Chromium,
-Chrome, Brave, Edge or Vivaldi) for the app window. The install script takes care of the rest:
+Paigares runs on Linux. It opens in a Chromium-based browser (Chromium, Chrome, Brave, Edge or
+Vivaldi) as its own window. The install script takes care of the rest:
 
 ```bash
 git clone https://github.com/SirJulss/kladde.git
@@ -71,12 +71,14 @@ cd kladde && ./install.sh
 
 The script recognizes Arch (including CachyOS), Fedora and Debian/Ubuntu, and
 
-1. installs the packages: Python, a compiler, Vulkan headers, TeX Live (with German, TikZ and
+1. installs the packages: a compiler, CMake, Vulkan headers, TeX Live (with German, TikZ and
    LuaLaTeX) and Chromium if no Chromium-based browser is installed,
-2. builds `llama-server` from llama.cpp, with Vulkan if your graphics card supports it,
+2. installs Rust with [rustup](https://rustup.rs) if it is missing or older than 1.89, and builds
+   Paigares,
+3. builds `llama-server` from llama.cpp, with Vulkan if your graphics card supports it,
    otherwise for the CPU only,
-3. downloads the two models (about 5 GB, or about 3 GB with `--small`),
-4. puts `kladde` into `~/.local/bin` and adds an entry to your app menu.
+4. downloads the two models (about 5 GB, or about 3 GB with `--small`),
+5. puts `paigares` into `~/.local/bin` and adds an entry to your app menu.
 
 It asks before every step that installs something. So far the script has been run on Ubuntu;
 the Arch and Fedora paths are written but untested. Options:
@@ -88,36 +90,40 @@ the Arch and Fedora paths are written but untested. Options:
 | `--cpu` | don't use the graphics card |
 | `--no-tex` | no TeX Live (no typeset PDF then, the LaTeX source still works) |
 | `--no-packages` | don't touch system packages |
-| `--no-models` | download the models later with `kladde setup` |
+| `--no-models` | download the models later with `paigares setup` |
 | `--uninstall` | remove the program, models and menu entry; your notebooks stay |
 
 You can also set it up by hand: put `llama-server` somewhere, then
 
 ```bash
-python3 kladde.py setup --llama-server /path/to/llama-server
+cargo build --release
 ```
 
 ```bash
-python3 kladde.py
+target/release/paigares setup --llama-server /path/to/llama-server
 ```
 
-`kladde check` shows what was found and what is missing.
+```bash
+target/release/paigares
+```
+
+`paigares check` shows what was found and what is missing.
 
 ## Starting
 
-Run `kladde` in a terminal or pick "Kladde" in your app menu. It opens in its own window.
-If Kladde is already running, starting it again only opens another window for it.
+Run `paigares` in a terminal or pick "Paigares" in your app menu. It opens in its own window.
+If Paigares is already running, starting it again only opens another window for it.
 
 | Command | Effect |
 |---|---|
-| `kladde` | Kladde in its own window |
-| `kladde --no-window` | only the server; then open `http://127.0.0.1:8765` in a browser |
-| `kladde --no-math` | without the formula model, saves about 2.5 GB of memory |
-| `kladde --data FOLDER` | keep notebooks somewhere else |
-| `kladde check` | check the setup |
+| `paigares` | Paigares in its own window |
+| `paigares --no-window` | only the server; then open `http://127.0.0.1:8765` in a browser |
+| `paigares --no-math` | without the formula model, saves about 2.5 GB of memory |
+| `paigares --data FOLDER` | keep notebooks somewhere else |
+| `paigares check` | check the setup |
 
-Settings live in `~/.config/kladde/config.json`, the program and models in
-`~/.local/share/kladde/`.
+Settings live in `~/.config/paigares/config.json`, the program files and models in
+`~/.local/share/paigares/`.
 
 ## Using it
 
@@ -125,7 +131,7 @@ A stylus writes, a finger moves the page. If you want to write with your finger,
 the settings (gear icon at the top right, "This computer").
 
 Tap the active tool again to see all its colors, widths and pen types. The preview on the right
-shows what Kladde has read; the button with the TeX icon hides it, so the page gets the full
+shows what Paigares has read; the button with the TeX icon hides it, so the page gets the full
 width.
 
 ![The home screen with your notebooks and a cheat sheet](docs/screenshots/home.png)
@@ -144,49 +150,52 @@ width.
 | `Page Up`, `Page Down` | scroll |
 | `Esc` | clear the selection, close popups |
 
-**How Kladde reads your pages.** The home screen has a cheat sheet. In short: underline
+**How Paigares reads your pages.** The home screen has a cheat sheet. In short: underline
 headings or write them larger, start list items with a dot, a dash, "1." or "a)", draw tables
 as a grid of lines (with or without a frame), draw automata as circles with arrows (double
 circle = final state, arrow from outside = start). Code, formulas and freehand sketches can be
-switched in the margin of a paragraph if Kladde gets them wrong.
+switched in the margin of a paragraph if Paigares gets them wrong.
 
 ## Your data
 
-Every notebook is a folder in `~/Kladde`:
+Every notebook is a folder in `~/Paigares`:
 
 ```
-~/Kladde/<name>/notebook.json             title, settings, order of the pages
-~/Kladde/<name>/pages/<page>.json         one file per page: every stroke, reading and correction
-~/Kladde/<name>/pages/.deleted/           deleted pages, to restore them
-~/Kladde/<name>/files/<hash>.pdf          imported PDFs
-~/Kladde/<name>/<name>.tex, <name>.pdf    LaTeX export
-~/Kladde/<name>/<name>-handwriting.pdf   handwriting export
-~/Kladde/.trash/                          deleted notebooks
+~/Paigares/<name>/notebook.json             title, settings, order of the pages
+~/Paigares/<name>/pages/<page>.json         one file per page: every stroke, reading and correction
+~/Paigares/<name>/pages/.deleted/           deleted pages, to restore them
+~/Paigares/<name>/files/<hash>.pdf          imported PDFs
+~/Paigares/<name>/<name>.tex, <name>.pdf    LaTeX export
+~/Paigares/<name>/<name>-handwriting.pdf   handwriting export
+~/Paigares/.trash/                          deleted notebooks
 ```
 
 Every stroke is a list of points with pressure and time, readable as JSON. So you can have your
-pages read again later by a better model. To back up, copy the `~/Kladde` folder. Files are
+pages read again later by a better model. To back up, copy the `~/Paigares` folder. Files are
 written atomically: a crash in the middle of saving never leaves half a file behind.
+
+Paigares used to be called Kladde. On its first start it moves `~/Kladde`, `~/.config/kladde`
+and `~/.local/share/kladde` to the new names, unless those already exist.
 
 ## Stylus on Linux
 
-Kladde takes the stylus through the browser's pointer events. On Wayland, Chromium can report
+Paigares takes the stylus through the browser's pointer events. On Wayland, Chromium can report
 pressure and the eraser end if the compositor supports the tablet protocol; niri, GNOME and KDE
 do. If the stylus still acts like a mouse (no pressure, your hand draws strokes), try running
 it through XWayland:
 
 ```bash
-KLADDE_BROWSER_ARGS=--ozone-platform=x11 kladde
+PAIGARES_BROWSER_ARGS=--ozone-platform=x11 paigares
 ```
 
-Pick a specific browser with `KLADDE_BROWSER=brave` (or another name).
+Pick a specific browser with `PAIGARES_BROWSER=brave` (or another name).
 
 ## Troubleshooting
 
-- **Nothing gets recognized.** `kladde check` tells you whether `llama-server` and the models
-  were found. The model logs are in `~/.local/share/kladde/logs/`.
+- **Nothing gets recognized.** `paigares check` tells you whether `llama-server` and the models
+  were found. The model logs are in `~/.local/share/paigares/logs/`.
 - **Recognition is slow.** Without a graphics card, reading a full page for the first time can
-  take about two minutes; after that, Kladde only reads what changed. `--small` or `--no-math` help on slower machines.
+  take about two minutes; after that, Paigares only reads what changed. `--small` or `--no-math` help on slower machines.
 - **No PDF from the LaTeX.** TeX Live or a package is missing; the message is in the PDF tab.
   The LaTeX source is there either way.
 - **Encrypted PDFs** can be imported and written on. In the handwriting PDF they are embedded
@@ -194,22 +203,28 @@ Pick a specific browser with `KLADDE_BROWSER=brave` (or another name).
 
 ## Development
 
-No build step: the server is plain Python without dependencies (`kladde.py`, `server/`), the
-interface plain JavaScript (`static/`).
+The program is written in Rust (`crates/`): `paigares-core` keeps the notebooks on disk, searches
+them and merges changes from several devices; `paigares-server` has the HTTP API, recognition,
+LaTeX export and the `paigares` command. The interface is plain JavaScript without a build step
+(`static/`).
 
 ```bash
-node --test tests/*.test.mjs
+cargo test --workspace
 ```
 
 ```bash
-python3 -m unittest discover -s tests -p 'test_*.py'
+node --test tests/*.test.mjs
 ```
 
 `tools/e2e.mjs` drives the whole app with Playwright (synthetic handwriting from Hershey fonts,
 the real models):
 
 ```bash
-node tools/e2e.mjs http://127.0.0.1:8765 /tmp/kladde-e2e
+cargo run --release -- --no-window
+```
+
+```bash
+node tools/e2e.mjs http://127.0.0.1:8765 /tmp/paigares-e2e
 ```
 
 ## License

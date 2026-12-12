@@ -1,15 +1,16 @@
 [workspace]
-members = ["crates/kladde-core", "crates/kladde-server"]
+members = ["crates/paigares-core", "crates/paigares-server"]
 resolver = "3"
 
 [workspace.package]
 version = "0.2.0"
 edition = "2024"
+rust-version = "1.89"
 license = "MIT"
 repository = "https://github.com/SirJulss/kladde"
 
 [workspace.dependencies]
-kladde-core = { path = "crates/kladde-core" }
+paigares-core = { path = "crates/paigares-core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 thiserror = "2"

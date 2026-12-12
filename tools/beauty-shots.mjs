@@ -2,7 +2,7 @@
 // pen popover, on a phone, a tablet upright and lying, and a desktop. Next to each PNG it measures what the
 // reviewer should not have to guess: how many controls are visible, which touch targets are smaller than
 // 44 × 44 px, whether the page scrolls sideways, how much text is smaller than 12 px.
-// Run against a Kladde that has a few notebooks (e.g. after tools/screenshots.mjs):
+// Run against a Paigares that has a few notebooks (e.g. after tools/screenshots.mjs):
 //   node tools/beauty-shots.mjs http://127.0.0.1:8790 /tmp/beauty [screen ...]
 import { createRequire } from 'node:module';
 import fs from 'node:fs';

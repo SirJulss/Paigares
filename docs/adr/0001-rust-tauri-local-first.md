@@ -4,13 +4,15 @@
 **Date:** 2026-12-12
 **Deciders:** SirJulss
 
+The project was called Kladde when this was written; it is Paigares now.
+
 ## Context
 
-Kladde today is a Python server (standard library only) and a browser UI, both on one Linux laptop:
+Paigares today is a Python server (standard library only) and a browser UI, both on one Linux laptop:
 - The UI is about 6,000 lines of tested JavaScript: pen input, layout analysis, LaTeX builder, KaTeX preview, pdf.js, handwriting PDF.
 - The server stores notebooks as JSON files, runs two llama.cpp models for recognition and compiles LaTeX.
 
-Kladde should become:
+Paigares should become:
 - Written in Rust.
 - An app on Linux, Windows, macOS and Android. There's no iPhone/iPad version, because building one needs a Mac and none is available.
 - Backed by a server the user hosts at home and reaches from every device over the internet.
@@ -20,7 +22,7 @@ The constraints that shape the decision:
 - **The models need a real computer.** They take about 5 GB of RAM, and a page takes around a minute on a CPU. Phones can't run them, so recognition belongs on the home server.
 - **Strokes are most of the data.** Strokes are arrays of points with pressure and time, and they dominate the data size. Each edit in the UI is already "remove these strokes, add those" (`{type: 'replace', removed, added}` in `static/js/sheet.js`), and a stroke never changes after it is written.
 - **Stroke ids collide across devices.** They come from one counter per notebook (`nextId`), so two devices that write offline would hand out the same ids.
-- **The data stays readable and keeps working.** The files under `~/Kladde` are plain JSON on purpose, and existing notebooks have to keep working.
+- **The data stays readable and keeps working.** The files under `~/Paigares` are plain JSON on purpose, and existing notebooks have to keep working.
 
 ## Decision
 
@@ -64,7 +66,7 @@ Every device keeps a full copy of its notebooks and works without the server. Th
   | Page order | Last writer wins on the list. Pages missing from the winning list are appended by id (ids start with the creation time), so no page is lost. |
   | Deleted pages | A tombstone. A page whose strokes changed after its deletion comes back, so no ink is lost to a deletion made without seeing it. The page file still goes to `pages/.deleted/`. |
 
-  As built (`crates/kladde-core/src/sync.rs`, `replica.rs`): every register is an op `{at, key, v}`, applied in any order and any number of times with the same result. Each device keeps a doc per notebook in `.sync/books/`, diffs every save against it, and logs the ops: the home server logs all it takes, a device its own until the server has them. Pull since 0 gives every notebook whole. An open window polls the notebook's revision; a save that meets a newer version merges the changes made since the last save onto it (`static/js/merge.js`) instead of asking.
+  As built (`crates/paigares-core/src/sync.rs`, `replica.rs`): every register is an op `{at, key, v}`, applied in any order and any number of times with the same result. Each device keeps a doc per notebook in `.sync/books/`, diffs every save against it, and logs the ops: the home server logs all it takes, a device its own until the server has them. Pull since 0 gives every notebook whole. An open window polls the notebook's revision; a save that meets a newer version merges the changes made since the last save onto it (`static/js/merge.js`) instead of asking.
 
 - **Recognition and LaTeX PDFs come from the server.**
   - Offline, requests wait in a queue and the preview shows "being read".
@@ -124,7 +126,7 @@ After that it is removed.
 Rejected: it delays everything the user needs for a language preference in the UI layer, while all logic that touches files, sync, models and the network is Rust either way.
 
 ### Sync: purpose-built operation merge (chosen) vs. Automerge or Yrs vs. online-only
-- **Automerge or Yrs** keep metadata and history per element. With point arrays that multiplies the data, and the JSON files would stop being readable. They fit text editing; Kladde's edits are already add or remove of immutable strokes, which a set with tombstones handles completely.
+- **Automerge or Yrs** keep metadata and history per element. With point arrays that multiplies the data, and the JSON files would stop being readable. They fit text editing; the edits here are already add or remove of immutable strokes, which a set with tombstones handles completely.
 - **Online-only** is simpler but fails the lecture-hall requirement.
 
 ### Network: Tailscale (chosen) vs. public HTTPS with a domain
@@ -152,7 +154,7 @@ Rejected: it delays everything the user needs for a language preference in the U
 
 ## Action items
 
-1. [x] Workspace, `core`: data model, store compatible with `~/Kladde`, search; tests ported from `tests/test_server.py`.
+1. [x] Workspace, `core`: data model, store compatible with `~/Paigares`, search; tests ported from `tests/test_server.py` (removed with the Python server).
 2. [x] `server`: today's API in `axum`, model supervision, recognition, LaTeX compile; `tools/e2e.mjs` passes against it.
 3. [x] Stroke ids per device, operation log, merge, sync endpoints, pairing and tokens; merge tests for two devices writing the same page offline.
 4. [ ] Tauri app: custom URI scheme into the local router, sync client, settings for server address and pairing; Linux build here.

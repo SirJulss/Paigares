@@ -13,7 +13,7 @@ import { paperId } from '../static/js/ink.js';
 // the vendored UMD build; under require() it fills module.exports instead of window.PDFLib
 const P = createRequire(import.meta.url)('../static/vendor/pdf-lib/pdf-lib.min.js');
 
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kladde-inkpdf-'));
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'paigares-inkpdf-'));
 after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
 const A4 = [595.28, 841.89];
@@ -129,16 +129,16 @@ const wide = {
   ],
 };
 
-const plain = inkPdf(P, [a4, endless, wide], { title: 'Kladde Test', author: 'Tester' }).then(b => write('plain.pdf', b));
+const plain = inkPdf(P, [a4, endless, wide], { title: 'Paigares Test', author: 'Tester' }).then(b => write('plain.pdf', b));
 
 test('pages, sizes and metadata', async () => {
   const info = pdfinfo(await plain);
   assert.equal(info.count, 1 + 3 + 1, 'A4 page, endless page in three slices, wide page in one');
   for (const s of info.sizes) assert.ok(sizeIs(s, A4), `A4: ${s}`);
-  assert.equal(info.title, 'Kladde Test');
+  assert.equal(info.title, 'Paigares Test');
   assert.equal(info.author, 'Tester');
-  assert.equal(info.creator, 'Kladde');
-  assert.equal(info.producer, 'Kladde (pdf-lib)');
+  assert.equal(info.creator, 'Paigares');
+  assert.equal(info.producer, 'Paigares (pdf-lib)');
 });
 
 test('A4 page: ink, marker under ink, paper, empty space', async () => {

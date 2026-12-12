@@ -105,7 +105,7 @@ pub async fn compile_pdf(tex_path: &Path, lua: bool, static_dir: &Path, timeout:
 }
 
 async fn build(name: &'static str, tex_path: &Path, lua: bool, static_dir: &Path, timeout: Duration) -> io::Result<Value> {
-    let tmp = tempfile::Builder::new().prefix("kladde-").tempdir()?;
+    let tmp = tempfile::Builder::new().prefix("paigares-").tempdir()?;
     let dir = tmp.path();
     tokio::fs::copy(tex_path, dir.join("doc.tex")).await?;
     if lua {
@@ -231,7 +231,7 @@ mod tests {
     #[test]
     fn finds_programs() {
         assert!(which("sh").is_some_and(|p| p.is_absolute()));
-        assert_eq!(which("no-such-program-kladde"), None);
+        assert_eq!(which("no-such-program-paigares"), None);
         assert_eq!(which("/bin/sh"), Some(PathBuf::from("/bin/sh")));
         assert_eq!(which("/etc/passwd"), None, "not executable");
         let e = engines();

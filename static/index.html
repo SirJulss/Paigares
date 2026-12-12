@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <meta name="color-scheme" content="light dark">
-<title>Kladde</title>
+<title>Paigares</title>
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="vendor/katex/katex.min.css">
 <link rel="stylesheet" href="css/app.css">
 <script>
   // the theme before anything is drawn, so nothing flashes
   try {
-    const t = (JSON.parse(localStorage.getItem('kladde.prefs') || '{}').theme) || 'system';
+    const t = (JSON.parse(localStorage.getItem('paigares.prefs') || localStorage.getItem('kladde.prefs') || '{}').theme) || 'system';
     document.documentElement.dataset.theme = t === 'system' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : t;
   } catch { document.documentElement.dataset.theme = 'light'; }
 </script>
@@ -44,7 +44,7 @@
 <!-- ============================================================ home -->
 <div id="home" class="view" hidden>
   <header class="homehead">
-    <div class="brand"><img src="icon.svg" alt="" width="34" height="34"><span>Kladde</span></div>
+    <div class="brand"><img src="icon.svg" alt="" width="34" height="34"><span>Paigares</span></div>
     <label class="searchbox"><svg><use href="#i-search"/></svg><input id="gq" type="search" placeholder="Search all notebooks" autocomplete="off"></label>
     <span class="grow"></span>
     <span class="status"></span>
@@ -77,8 +77,8 @@
     </section>
 
     <aside class="cheat">
-      <h2>How to write for Kladde</h2>
-      <p class="muted">Kladde finds the structure of your notes in how they are laid out on the page. Two small models on this computer read what you write. Your handwriting is always kept.</p>
+      <h2>How to write for Paigares</h2>
+      <p class="muted">Paigares finds the structure of your notes in how they are laid out on the page. Two small models on this computer read what you write. Your handwriting is always kept.</p>
       <dl>
         <div><dt><svg viewBox="0 0 64 28"><path d="M6 15c5-9 9-9 10 0s5 6 8-2 6-6 8 1 5 4 8-3 7-3 8 2"/><path d="M4 23h56"/></svg></dt>
           <dd><b>Headings:</b> underline them or write them larger. “2.1” in front makes a subsection.</dd></div>

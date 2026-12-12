@@ -1,6 +1,6 @@
 //! Sync over the network, the home server's side.
 //!
-//! A device pairs once with a code the server shows (`kladde pair`, or the server's own window) and
+//! A device pairs once with a code the server shows (`paigares pair`, or the server's own window) and
 //! gets a device number and a token. With the token it sends its changes (`push`), fetches everyone
 //! else's (`pull`), exchanges imported PDFs, and has handwriting read by the server's models. Only
 //! these addresses answer other computers; everything else stays local (see `app::local_only`), and
@@ -17,9 +17,9 @@ use axum::extract::{Path as UrlPath, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::routing::{delete, get, post};
 use axum::Router;
-use kladde_core::replica::{Role, is_book_id};
-use kladde_core::store::{StoreError, dumps, write_atomic};
-use kladde_core::sync::{MAX_DEVICE, Op};
+use paigares_core::replica::{Role, is_book_id};
+use paigares_core::store::{StoreError, dumps, write_atomic};
+use paigares_core::sync::{MAX_DEVICE, Op};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -193,7 +193,7 @@ pub fn remote_routes() -> Router<Arc<AppState>> {
         .route("/api/sync/recognize", post(api_recognize))
 }
 
-/// Addresses for the server's own window and `kladde pair`.
+/// Addresses for the server's own window and `paigares pair`.
 pub fn local_routes() -> Router<Arc<AppState>> {
     Router::new()
         .route("/api/sync/codes", post(api_new_code))
@@ -204,7 +204,7 @@ pub fn local_routes() -> Router<Arc<AppState>> {
 fn devices(st: &AppState) -> Result<&Arc<Devices>, ApiError> {
     match (&st.devices, st.replica.role()) {
         (Some(d), Role::Hub) => Ok(d),
-        _ => Err(ApiError::new(404, "this Kladde is not a sync server (start it with --hub)")),
+        _ => Err(ApiError::new(404, "this Paigares is not a sync server (start it with --hub)")),
     }
 }
 
