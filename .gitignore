@@ -4,3 +4,6 @@ __pycache__/
 debug/
 /models/
 /target
+
+# made by tauri-build
+/crates/paigares-app/gen/schemas

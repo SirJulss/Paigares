@@ -10,6 +10,16 @@ import { ID_STEP, canon, mergeNotebook, nextStrokeId } from './merge.js';
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 
+// Where this page runs: in the app (its own server on this device), or in a browser, on this
+// computer or (a home server's pages) on another one.
+const ENV = {
+  app: !!window.__TAURI__ || new URLSearchParams(location.search).get('shell') === 'app',
+  android: /Android/i.test(navigator.userAgent),
+  remote: !['127.0.0.1', 'localhost', '[::1]', '::1'].includes(location.hostname),
+};
+document.body.classList.toggle('android', ENV.android);
+document.body.classList.toggle('remote', ENV.remote);
+
 async function api(method, path, body, raw = false) {
   const r = await fetch(path, {
     method,
@@ -17,15 +27,30 @@ async function api(method, path, body, raw = false) {
     body: raw ? body : body !== undefined ? JSON.stringify(body) : undefined,
   });
   const data = await r.json().catch(() => ({}));
+  if (r.status === 401 && ENV.remote) showLogin();
   if (!r.ok) throw Object.assign(new Error(data.error || `Error ${r.status}`), { status: r.status, data });
   return data;
 }
-function toast(msg, ms = 3500) {
+// a short message; with an action, a button next to it (e.g. Undo)
+function toast(msg, ms = 3500, action = null) {
   const t = $('#toast');
   t.textContent = msg;
+  if (action) {
+    const b = Object.assign(document.createElement('button'), { className: 'ghost small', textContent: action.label });
+    b.addEventListener('click', () => { t.hidden = true; action.run(); });
+    t.append(' ', b);
+  }
   t.hidden = false;
   clearTimeout(toast.t);
   if (ms) toast.t = setTimeout(() => (t.hidden = true), ms);
+}
+// A PDF or a link outside this page: the app hands it to the system (the browser, a PDF viewer);
+// a browser opens a tab.
+function openOutside(url) {
+  const href = new URL(url, location.href).href;
+  const invoke = window.__TAURI__?.core?.invoke;
+  if (invoke) return invoke('open_external', { url: href }).catch(e => toast('Could not open it: ' + e));
+  window.open(href, '_blank', 'noopener');
 }
 const debounce = (f, ms) => { let t = 0; return (...a) => { clearTimeout(t); t = setTimeout(() => f(...a), ms); }; };
 const newPageId = () => 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -155,7 +180,7 @@ function refresh() {
     }
   }
   showPreview();
-  reader.sync(jobs); // calls back into refreshStatus
+  reader.sync(S.readOnly ? [] : jobs); // calls back into refreshStatus; a read-only server reads nothing
   if (S.tab === 'tex') showTex();
   S.unitInfo.clear();
   sheet.redraw();
@@ -211,7 +236,7 @@ function select(key, pg, from) {
   S.selBox = u ? u.box : null;
   sheet.setSelectedUnit(u ? key : null, pg, from === 'preview');
   preview.setSelected(key, from === 'sheet');
-  if (!key || !u) return editor.close();
+  if (!key || !u || S.readOnly) return editor.close();
   if (S.tab !== 'preview') setTab('preview');
   if (!prefs.showPreview) togglePreview(true);
   editor.open(editorCtx(key));
@@ -284,7 +309,7 @@ function serializePage(pg) {
   return JSON.parse(JSON.stringify({ ...pg, index: searchIndex(pg) }, (k, v) => (k === 'box' || k.startsWith('_') ? undefined : v)));
 }
 async function save() {
-  if (!S.nb) return;
+  if (!S.nb || S.readOnly) return;
   if (S.saving) { S.again = true; return; }
   clearTimeout(S.saveTimer);
   if (!dirty()) return;
@@ -444,6 +469,7 @@ async function openNotebook1(slug) {
   S.cur = nb.pages[0];
   showView('book');
   $('#title').textContent = nb.title;
+  $('#title').contentEditable = S.readOnly ? 'false' : 'plaintext-only';
   document.title = `${nb.title} – Paigares`;
   applySettings();
   sheet.setPages(nb.pages, false);
@@ -572,9 +598,9 @@ function deletePage(pg = curPage()) {
 function updatePageBar() {
   if (!S.nb) return;
   const ix = pageIx(curPage());
-  $('#pglabel').textContent = `${ix + 1} / ${S.nb.pages.length}`;
-  $('#pgprev').disabled = ix <= 0;
-  $('#pgnext').disabled = ix >= S.nb.pages.length - 1;
+  $('#pglabel').textContent = $('#m-pglabel').textContent = `${ix + 1} / ${S.nb.pages.length}`;
+  $('#pgprev').disabled = $('#m-prev').disabled = ix <= 0;
+  $('#pgnext').disabled = $('#m-next').disabled = ix >= S.nb.pages.length - 1;
 }
 
 $('#title').addEventListener('input', () => {
@@ -584,8 +610,8 @@ $('#title').addEventListener('input', () => {
 });
 $('#title').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } });
 $('#back').addEventListener('click', () => (location.hash = '#/'));
-$('#pgprev').addEventListener('click', () => sheet.scrollToPage(pageIx(curPage()) - 1));
-$('#pgnext').addEventListener('click', () => sheet.scrollToPage(pageIx(curPage()) + 1));
+for (const id of ['#pgprev', '#m-prev']) $(id).addEventListener('click', () => sheet.scrollToPage(pageIx(curPage()) - 1));
+for (const id of ['#pgnext', '#m-next']) $(id).addEventListener('click', () => sheet.scrollToPage(pageIx(curPage()) + 1));
 $('#undo').addEventListener('click', () => sheet.undo());
 $('#redo').addEventListener('click', () => sheet.redo());
 
@@ -596,6 +622,7 @@ function setTool(t) {
   savePrefs();
   sheet.setTool(t);
   for (const b of $$('[data-tool]')) b.classList.toggle('on', b.dataset.tool === t);
+  for (const b of $$('[data-tool-menu]')) b.classList.toggle('on', b.dataset.toolMenu === t);
   renderBrushbar();
   $('#brushpop').hidden = true;
 }
@@ -616,13 +643,13 @@ function widthsHtml(tool) {
   const names = ['Fine', 'Medium', 'Thick'];
   return ws.map((w, i) => `<button class="wd${Math.abs(cur - w) < 0.01 || (b.width == null && i === 1) ? ' on' : ''}" data-width="${w}" title="${names[i]}"><i style="height:${tool === 'marker' ? 4 + i * 3 : 1.5 + i * 1.6}px"></i></button>`).join('');
 }
+// The bar shows the active tool's colour and width as two buttons; both open everything about the
+// tool (all colours, a custom one, widths, pen type). The eraser shows its mode.
 function renderBrushbar() {
   const t = prefs.tool, el = $('#brushbar');
   if (t === 'eraser') {
     const e = prefs.eraser;
-    el.innerHTML = `<button class="opt${e.mode === 'stroke' ? ' on' : ''}" data-emode="stroke" title="Remove every stroke the eraser touches">Whole strokes</button>
-      <button class="opt${e.mode === 'precise' ? ' on' : ''}" data-emode="precise" title="Erase only what the eraser touches">Precise</button>
-      ${e.mode === 'precise' ? '<span class="sep"></span>' + [8, 14, 28].map((s, i) => `<button class="wd${e.size === s ? ' on' : ''}" data-esize="${s}" title="${['Small', 'Medium', 'Large'][i]}"><i style="height:${3 + i * 3}px;width:${3 + i * 3}px;border-radius:50%"></i></button>`).join('') : ''}`;
+    el.innerHTML = `<button class="state mode" data-pop title="Eraser: whole strokes or precisely">${e.mode === 'precise' ? 'Precise' : 'Whole strokes'}</button>`;
     return;
   }
   if (t === 'lasso') {
@@ -630,17 +657,13 @@ function renderBrushbar() {
     return;
   }
   const tool = brushTool(), b = prefs.brush[tool];
-  let h = '';
-  if (tool === 'pen') {
-    h += swatches('pen', ink.COLORS.slice(0, 6)) + '<button class="more" data-more title="More colors">⋯</button><span class="sep"></span>';
-    h += widthsHtml('pen') + '<span class="sep"></span>';
-    h += typesHtml(b, true);
-  } else if (tool === 'marker') {
-    h += swatches('marker', ink.MARKER_COLORS) + '<span class="sep"></span>' + widthsHtml('marker');
-  } else {
-    h += widthsHtml('pencil') + '<span class="hint">just for you, stays out of the LaTeX</span>';
-  }
-  el.innerHTML = h;
+  const kind = tool === 'pen' && b.type === 'ball' ? 'ball' : tool;
+  const ws = ink.WIDTHS[kind], w = b.width ?? ink.TOOLS[kind].width;
+  const i = Math.max(0, ws.findIndex(x => Math.abs(x - w) < 0.01));
+  const color = b.color || (tool === 'pencil' ? '#8b8f96' : 'var(--ink)');
+  const names = ['fine', 'medium', 'thick'];
+  el.innerHTML = (tool === 'pencil' ? '' : `<button class="state color" data-pop style="--c:${color}" title="Colour" aria-label="Colour"></button>`)
+    + `<button class="state width" data-pop title="Width: ${names[i] || 'own'}" aria-label="Width"><i style="height:${tool === 'marker' ? 4 + i * 3 : 1.5 + i * 1.6}px"></i></button>`;
 }
 // short: the top bar has little room, the popover has more
 function typesHtml(b, short = false) {
@@ -668,12 +691,15 @@ function brushAction(b) {
 }
 $('#brushbar').addEventListener('click', e => {
   const b = e.target.closest('button');
-  if (!b) return;
-  if ('more' in b.dataset) openBrushPop(b);
-  else brushAction(b);
+  if (b && 'pop' in b.dataset) { e.stopPropagation(); openBrushPop(b); }
 });
 // everything about the active pen in one place: all colors, a custom color, width, pen type
 function brushPopHtml(tool) {
+  if (prefs.tool === 'eraser') {
+    const e = prefs.eraser;
+    return `<div class="prow"><button class="opt${e.mode === 'stroke' ? ' on' : ''}" data-emode="stroke">Whole strokes</button><button class="opt${e.mode === 'precise' ? ' on' : ''}" data-emode="precise">Precisely</button></div>`
+      + (e.mode === 'precise' ? `<div class="prow"><span>Size</span>${[8, 14, 28].map((s, i) => `<button class="wd${e.size === s ? ' on' : ''}" data-esize="${s}" title="${['Small', 'Medium', 'Large'][i]}"><i style="height:${3 + i * 3}px;width:${3 + i * 3}px;border-radius:50%"></i></button>`).join('')}</div>` : '');
+  }
   const b = prefs.brush[tool];
   let h = '';
   if (tool !== 'pencil') {
@@ -686,14 +712,15 @@ function brushPopHtml(tool) {
   return h;
 }
 function openBrushPop(anchor) {
-  const tool = ['pen', 'marker', 'pencil'].includes(prefs.tool) ? brushTool() : null;
+  const tool = ['pen', 'marker', 'pencil', 'eraser'].includes(prefs.tool) ? brushTool() : null;
   const pop = $('#brushpop');
   if (!tool || !pop.hidden) { pop.hidden = true; return; }
+  closePopovers();
   pop.innerHTML = brushPopHtml(tool);
-  const r = anchor.getBoundingClientRect(), br = $('#book').getBoundingClientRect();
-  pop.style.left = Math.max(8, Math.min(r.left - br.left, br.width - 290)) + 'px';
-  pop.style.right = 'auto';
   pop.hidden = false;
+  const r = anchor.getBoundingClientRect(), br = $('#book').getBoundingClientRect();
+  pop.style.left = Math.max(8, Math.min(r.left - br.left, br.width - pop.offsetWidth - 8)) + 'px';
+  pop.style.right = 'auto';
 }
 $('#brushpop').addEventListener('click', e => {
   const b = e.target.closest('button');
@@ -759,20 +786,56 @@ async function makePdf() {
     $('#pdfstate').textContent = 'LaTeX error';
     $('#pdflog').hidden = false;
     $('#pdflog').textContent = e.data?.log || e.message;
-    $('#pdfframe').hidden = true;
+    $('#pdfview').hidden = true;
   } finally {
     $('#makePdf').disabled = false;
   }
 }
+// The PDF is drawn with pdf.js: app windows (WebKitGTK, Android) show no PDF in a frame.
 function showPdf(url, name) {
   if (S.blobUrl && S.blobUrl !== url) { URL.revokeObjectURL(S.blobUrl); S.blobUrl = null; }
-  $('#pdfframe').src = url;
-  $('#pdfframe').hidden = false;
+  S.pdfShown = { url, name };
   const a = $('#pdfDownload');
   a.href = url;
   a.download = name;
   a.hidden = false;
+  return drawPdf();
 }
+async function drawPdf() {
+  const box = $('#pdfview'), shown = S.pdfShown;
+  if (!shown) return;
+  const token = (S.pdfToken = (S.pdfToken || 0) + 1);
+  box.hidden = false;
+  const { openPdf, closePdf } = await import('./pdf.js');
+  let doc;
+  try { doc = await openPdf(shown.url); } catch (e) { box.textContent = 'The PDF cannot be shown here: ' + e.message; return; }
+  try {
+    const dpr = window.devicePixelRatio || 1, css = Math.max(200, box.clientWidth - 28);
+    S.pdfWidth = box.clientWidth;
+    for (let i = 1; i <= doc.numPages; i++) {
+      const page = await doc.getPage(i);
+      if (token !== S.pdfToken) return;
+      const vp1 = page.getViewport({ scale: 1 }), vp = page.getViewport({ scale: css * dpr / vp1.width });
+      const cv = Object.assign(document.createElement('canvas'), { width: Math.round(vp.width), height: Math.round(vp.height) });
+      cv.style.width = css + 'px';
+      await page.render({ canvasContext: cv.getContext('2d', { alpha: false }), canvas: cv, viewport: vp, background: '#ffffff' }).promise;
+      if (token !== S.pdfToken) return;
+      if (i === 1) box.replaceChildren(cv); else box.append(cv);
+    }
+  } finally { closePdf(doc); }
+}
+// wider or narrower side panel: draw the PDF again for the new width
+new ResizeObserver(debounce(() => {
+  const box = $('#pdfview');
+  if (S.pdfShown && !box.hidden && box.clientWidth && Math.abs(box.clientWidth - (S.pdfWidth || 0)) > 40) drawPdf();
+}, 300)).observe($('#pdfview'));
+// In the app the PDF opens outside it (a PDF viewer, the browser), where it can be saved.
+$('#pdfDownload').addEventListener('click', e => {
+  const href = $('#pdfDownload').getAttribute('href') || '';
+  if (!ENV.app || href.startsWith('blob:')) return;
+  e.preventDefault();
+  openOutside(href);
+});
 function loadScript(src) {
   return new Promise((ok, fail) => {
     if (document.querySelector(`script[src="${src}"]`)) return ok();
@@ -806,10 +869,11 @@ async function makeInkPdf() {
       },
     });
     const fb = bytes.fallbacks || [];
-    const r = await api('POST', `/api/notebooks/${S.slug}/export`, bytes, true).catch(() => null);
-    const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+    const r = S.readOnly ? null : await api('POST', `/api/notebooks/${S.slug}/export`, bytes, true).catch(() => null);
+    // saved on the server: downloads and the app take it from there; otherwise from memory
+    const url = r ? `/api/notebooks/${S.slug}/export?t=${Date.now()}` : URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
+    if (!r) S.blobUrl = url;
     showPdf(url, `${S.slug}-handwriting.pdf`);
-    S.blobUrl = url;
     $('#pdfstate').textContent = (r ? `Handwriting PDF ready, ${plural(S.nb.pages.length, 'page', 'pages')}, also saved in the folder` : 'Handwriting PDF ready') + fallbackNote(fb);
   } catch (e) {
     $('#pdfstate').textContent = 'Handwriting PDF failed: ' + e.message;
@@ -836,6 +900,7 @@ function togglePreview(on = !prefs.showPreview) {
   savePrefs();
   document.body.classList.toggle('nopreview', !on);
   $('#togglePreview').classList.toggle('on', on);
+  $('#m-preview').classList.toggle('on', on);
   sheet.resize();
 }
 $('#togglePreview').addEventListener('click', () => togglePreview());
@@ -867,11 +932,7 @@ function applyTheme() {
   thumbsStale();
 }
 darkQuery.addEventListener('change', () => prefs.theme === 'system' && applyTheme());
-for (const b of $$('.themeBtn')) b.addEventListener('click', () => {
-  prefs.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-  savePrefs();
-  applyTheme();
-});
+
 
 // ------------------------------------------------------------------ the page overview
 const thumbVer = new Map(); // page id -> version drawn
@@ -1103,6 +1164,12 @@ $('#ghits').addEventListener('click', e => {
 
 // ------------------------------------------------------------------ settings: page, notebook, computer
 function closePopovers() { for (const p of $$('.popover')) p.hidden = true; }
+$('#m-pages').addEventListener('click', () => { closePopovers(); toggleDrawer(true); });
+$('#m-search').addEventListener('click', e => { e.stopPropagation(); openSearch(); });
+for (const b of $$('[data-tool-menu]')) b.addEventListener('click', () => { closePopovers(); setTool(b.dataset.toolMenu); });
+$('#m-preview').addEventListener('click', () => { closePopovers(); togglePreview(); });
+$('#x-latexpdf').addEventListener('click', () => { closePopovers(); togglePreview(true); setTab('pdf'); makePdf(); });
+$('#x-inkpdf').addEventListener('click', () => { closePopovers(); makeInkPdf(); });
 $('#settingsBtn').addEventListener('click', e => {
   e.stopPropagation();
   const p = $('#settings');
@@ -1111,10 +1178,11 @@ $('#settingsBtn').addEventListener('click', e => {
   if (open) { fillSettings(); p.hidden = false; }
 });
 document.addEventListener('pointerdown', e => {
-  if (!e.target.closest('.popover, #settingsBtn, #searchBtn, [data-tool], .brushbar .more')) closePopovers();
+  if (!e.target.closest('.popover, #settingsBtn, #searchBtn, [data-tool], .brushbar .state, .deviceBtn, #helpBtn, .cardmore, #toast')) closePopovers();
 });
+const COVER_NAMES = ['Teal', 'Blue', 'Red', 'Amber', 'Purple', 'Green', 'Grey', 'Pink'];
 function covers(el, cur, attr) {
-  el.innerHTML = COVERS.map(c => `<button type="button" class="${c === cur ? 'on' : ''}" ${attr}="${c}" style="--c:${c}"></button>`).join('');
+  el.innerHTML = COVERS.map((c, i) => `<button type="button" role="radio" aria-checked="${c === cur}" aria-label="${COVER_NAMES[i]}" title="${COVER_NAMES[i]}" class="${c === cur ? 'on' : ''}" ${attr}="${c}" style="--c:${c}"></button>`).join('');
 }
 function fillSettings() {
   const st = S.nb.settings, pg = curPage();
@@ -1129,8 +1197,7 @@ function fillSettings() {
   $('#set-paper').value = ink.paperId(st.paper);
   $('#set-format').value = st.format || 'a4';
   covers($('#set-color'), st.color || COVERS[0], 'data-cover');
-  $('#set-theme').value = prefs.theme;
-  $('#set-finger').checked = !!prefs.fingerDraws;
+  $('#m-preview').classList.toggle('on', !!prefs.showPreview);
 }
 $('#settings').addEventListener('change', e => {
   const st = S.nb.settings, pg = curPage(), id = e.target.id, v = e.target.value;
@@ -1143,9 +1210,7 @@ $('#settings').addEventListener('change', e => {
     if (e.target.checked) delete pg.latex; else pg.latex = false;
     changed(pg, true);
     sheet.pageChanged(pg);
-  } else if (id === 'set-theme') { prefs.theme = v; savePrefs(); applyTheme(); }
-  else if (id === 'set-finger') { prefs.fingerDraws = e.target.checked; savePrefs(); applySettings(); }
-  else if (id.startsWith('set-')) {
+  } else if (id.startsWith('set-')) {
     if (id === 'set-lang') st.lang = v;
     if (id === 'set-table') st.tableStyle = v;
     if (id === 'set-pixel') st.pixel = e.target.checked;
@@ -1164,44 +1229,202 @@ $('#set-author').addEventListener('input', e => { S.nb.settings.author = e.targe
 $('#pg-del').addEventListener('click', () => { closePopovers(); deletePage(); });
 $('#pg-dup').addEventListener('click', () => { closePopovers(); duplicatePage(); });
 $('#set-import').addEventListener('click', () => pickPdf(false));
-$('#set-inkpdf').addEventListener('click', makeInkPdf);
 function applySettings() {
   sheet.fingerDraws = !!prefs.fingerDraws;
   $('#preview').classList.toggle('pixel', !!S.nb?.settings?.pixel);
   mcache.clear();
 }
 
-// ------------------------------------------------------------------ model status
+// ------------------------------------------------------------------ status: recognition, read only
 async function pollStatus() {
   try {
     S.models = await api('GET', '/api/status');
   } catch {
     S.models = null;
   }
+  const ro = !!S.models?.readOnly;
+  if (ro !== !!S.readOnly) {
+    S.readOnly = ro;
+    document.body.classList.toggle('readonly', ro);
+    sheet.readOnly = ro;
+    if (ro) { editor.close(); setTool('pen'); }
+    $('#title').contentEditable = ro ? 'false' : 'plaintext-only';
+  }
+  for (const el of $$('.rochip')) el.hidden = !ro;
   showModelStatus();
   const ready = S.models && Object.values(S.models.models).every(m => m.state === 'ready');
   setTimeout(pollStatus, ready ? 15000 : 2000);
 }
+// The chip only shows when something needs attention or is being read: starting, missing, errors.
 function showModelStatus() {
   const m = S.models;
   let cls = 'warn', text = 'Server not reachable', title = '';
   if (m) {
     const ms = Object.entries(m.models);
+    const name = k => ({ text: 'Text model', math: 'Formula model', server: 'Home server' })[k] || k;
     const bad = ms.find(([, x]) => x.state === 'missing' || x.state === 'error');
     const starting = ms.some(([, x]) => x.state === 'starting' || x.state === 'stopped');
-    title = ms.map(([k, x]) => `${k === 'text' ? 'Text model' : 'Formula model'}: ${x.state}${x.detail ? ' – ' + x.detail : ''}`).join('\n');
-    if (bad) { cls = 'bad'; text = bad[1].state === 'missing' ? 'Models missing' : 'Recognition error'; }
-    else if (starting) { cls = 'warn pulse'; text = 'Models starting…'; }
+    title = ms.map(([k, x]) => `${name(k)}: ${x.state}${x.detail ? ' – ' + x.detail : ''}`).join('\n');
+    if (bad) { cls = 'bad'; text = m.recognition === 'server' ? 'No recognition on the server' : bad[1].state === 'missing' ? 'No recognition' : 'Recognition error'; }
+    else if (starting) { cls = 'warn pulse'; text = m.recognition === 'server' ? 'Asking the server…' : 'Models starting…'; }
     else { cls = 'ok'; text = 'Recognition ready'; }
     const busy = reader.busy;
     if (busy && cls.startsWith('ok')) { cls = 'ok pulse'; text = `Reading ${busy}…`; }
+    if (m.readOnly) cls = 'ok';
   }
   for (const el of $$('.status')) {
     el.className = 'status ' + cls;
     el.textContent = text;
     el.title = title || text;
+    el.hidden = cls === 'ok';
   }
 }
+
+// ------------------------------------------------------------------ settings and sync (this device)
+const deviceName = () => (ENV.android ? 'Android' : /Win/.test(navigator.platform) ? 'Windows PC' : /Mac/.test(navigator.platform) ? 'Mac' : 'Linux computer');
+const fmtTime = d => { if (!d) return 'never'; try { return new Date(d.replace(/([+-]\d\d)(\d\d)$/, '$1:$2')).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }); } catch { return d; } };
+function placePopover(p, anchor) {
+  if (!anchor || matchMedia('(max-width: 599px)').matches) return;
+  const r = anchor.getBoundingClientRect();
+  p.style.top = Math.round(r.bottom + 6) + 'px';
+  p.style.right = Math.max(8, Math.round(innerWidth - r.right)) + 'px';
+  p.style.left = 'auto';
+}
+async function openDevice(anchor) {
+  const p = $('#device');
+  if (!p.hidden) return closePopovers();
+  closePopovers();
+  $('#set-theme').value = prefs.theme;
+  $('#set-finger').checked = !!prefs.fingerDraws;
+  $('#aboutline').textContent = S.models ? `Paigares ${S.models.version}` + (ENV.remote ? '' : ` · notebooks in ${S.models.data}`) : '';
+  placePopover(p, anchor);
+  p.hidden = false;
+  await renderSync();
+}
+for (const b of $$('.deviceBtn')) b.addEventListener('click', e => { e.stopPropagation(); openDevice(b.closest('.topbar') ? $('#settingsBtn') : b); });
+$('#device').addEventListener('change', e => {
+  const id = e.target.id;
+  if (id === 'set-theme') { prefs.theme = e.target.value; savePrefs(); applyTheme(); }
+  else if (id === 'set-finger') { prefs.fingerDraws = e.target.checked; savePrefs(); applySettings(); }
+  else if (e.target.name === 'place') setPlace(e.target.value);
+});
+async function renderSync(code = null) {
+  const box = $('#syncbox');
+  if (ENV.remote) {
+    box.innerHTML = `<h3>This home server</h3><p class="synced">You are logged in to the pages of this home server${S.readOnly ? ', to look at the notebooks' : ''}.</p><div class="btnrow"><button id="s-logout" class="ghost">Log out</button></div>`;
+    return;
+  }
+  let st;
+  try { st = await api('GET', '/api/sync/state'); } catch { box.innerHTML = ''; return; }
+  const codeHtml = code ? `<div class="code">${esc(code.code)}</div><p class="muted small">Enter it on the new device (or in a browser at this server's address) within ${code.minutes} minutes. It works once.</p>` : '';
+  if (st.role === 'hub') {
+    const list = await api('GET', '/api/sync/devices').catch(() => ({ devices: [], browsers: [] }));
+    const ai = S.models?.recognition === 'device';
+    box.innerHTML = `<h3>Home server</h3>
+      <p class="synced">This is the home server. ${ai ? 'It reads handwriting for the devices, and its pages can be written on.' : 'It keeps the notebooks of all devices and shows them. To read handwriting here as well, start it with <code>--ai</code>.'}</p>
+      <div class="btnrow"><button id="s-code">Pairing code</button></div>${codeHtml}
+      <h3>Paired devices</h3>
+      <div class="devlist">${list.devices.length ? list.devices.map(d => `<div><span class="grow">${esc(d.name)} <span class="muted">· device ${d.device} · seen ${esc(fmtTime(d.seen))}</span></span><button class="ghost small danger" data-rmdev="${d.device}">Remove</button></div>`).join('') : '<div class="muted">None yet.</div>'}</div>
+      ${list.browsers.length ? `<h3>Browsers</h3><div class="devlist">${list.browsers.map(b => `<div><span class="grow">${esc(b.name)} <span class="muted">· seen ${esc(fmtTime(b.seen))}</span></span><button class="ghost small danger" data-rmbrowser="${esc(b.id)}">Remove</button></div>`).join('')}</div>` : ''}`;
+    return;
+  }
+  if (!st.paired) {
+    box.innerHTML = `<h3>Sync</h3>
+      <p class="muted small">Pair this device with your home server, and its notebooks stay the same on all your devices.</p>
+      <form id="pairform">
+        <label>Server <input id="s-url" placeholder="homeserver or 100.101.102.103" autocomplete="off" autocapitalize="off" required></label>
+        <label>Code <input id="s-codein" placeholder="XXXX-XXXX" autocomplete="one-time-code" autocapitalize="characters" required></label>
+        <label>This device <input id="s-name" value="${esc(deviceName())}"></label>
+        <p class="err small" id="s-err" hidden></p>
+        <div class="btnrow"><button>Pair</button></div>
+      </form>
+      <p class="muted small">The code comes from the server (<code>paigares pair</code>) or from a device that is already paired.</p>`;
+    return;
+  }
+  const state = st.busy ? 'Syncing…' : st.error ? `<span class="err">${esc(st.error)}</span>` : `Synced with ${esc(st.server)}`;
+  const place = S.models?.recognition;
+  const choose = S.models?.canChooseRecognition;
+  const noAi = st.serverAi === false;
+  box.innerHTML = `<h3>Sync</h3>
+    <p class="synced">${state}<br><span class="muted small">Last: ${esc(fmtTime(st.lastSync))} · ${plural(st.pending, 'change', 'changes')} waiting · device ${st.device}</span></p>
+    <div class="btnrow"><button id="s-now" class="ghost">Sync now</button><button id="s-invite" class="ghost">Code for another device</button><span class="grow"></span><button id="s-forget" class="ghost danger">Unpair</button></div>${codeHtml}
+    <h3>Handwriting</h3>
+    ${choose ? `<label class="radio"><input type="radio" name="place" value="device"${place === 'device' ? ' checked' : ''}> <span>Read on this device <span class="muted small">uses its memory and processor</span></span></label>
+      <label class="radio"><input type="radio" name="place" value="server"${place === 'server' ? ' checked' : ''}${noAi ? ' disabled' : ''}> <span>Read on the home server <span class="muted small">${noAi ? 'it runs no models: start it with --ai' : 'saves memory and battery here'}</span></span></label>`
+      : `<p class="synced">${place === 'server' ? (noAi ? 'Nobody reads handwriting yet: start the home server with <code>--ai</code>, or install the models on a computer.' : 'The home server reads the handwriting.') : place === 'device' ? 'This device reads the handwriting.' : 'This device has no models.'}</p>`}`;
+}
+async function setPlace(place) {
+  try { await api('POST', '/api/settings/recognition', { place }); } catch (e) { toast(e.message); }
+  try { S.models = await api('GET', '/api/status'); } catch { /* next poll */ }
+  showModelStatus();
+  renderSync();
+}
+$('#syncbox').addEventListener('submit', async e => {
+  e.preventDefault();
+  const err = $('#s-err'), btn = e.target.querySelector('button');
+  btn.disabled = true;
+  err.hidden = true;
+  try {
+    await api('POST', '/api/sync/connect', { url: $('#s-url').value, code: $('#s-codein').value, name: $('#s-name').value });
+    toast('Paired. The notebooks are syncing.');
+    S.models = await api('GET', '/api/status').catch(() => S.models);
+    await renderSync();
+    if (!S.nb) showHome();
+  } catch (x) {
+    err.textContent = x.message;
+    err.hidden = false;
+  } finally { btn.disabled = false; }
+});
+$('#syncbox').addEventListener('click', async e => {
+  const b = e.target.closest('button');
+  if (!b || b.type === 'submit' || b.closest('form')) return;
+  try {
+    if (b.id === 's-now') { b.disabled = true; await api('POST', '/api/sync/now').catch(x => toast(x.message)); await renderSync(); }
+    else if (b.id === 's-invite' || b.id === 's-code') await renderSync(await api('POST', '/api/sync/codes'));
+    else if (b.id === 's-forget') {
+      if (!confirm('Stop syncing with the home server? The notebooks stay on this device.')) return;
+      await api('POST', '/api/sync/forget');
+      await renderSync();
+    } else if (b.id === 's-logout') {
+      await api('POST', '/api/web/logout');
+      location.reload();
+    } else if (b.dataset.rmdev) {
+      if (!confirm('Remove this device? It can no longer sync until it is paired again.')) return;
+      await api('DELETE', `/api/sync/devices/${b.dataset.rmdev}`);
+      await renderSync();
+    } else if (b.dataset.rmbrowser) {
+      await api('DELETE', `/api/sync/browsers/${b.dataset.rmbrowser}`);
+      await renderSync();
+    }
+  } catch (x) { toast(x.message); }
+});
+
+// ------------------------------------------------------------------ help
+$('#helpBtn').addEventListener('click', e => {
+  e.stopPropagation();
+  const p = $('#help'), open = p.hidden;
+  closePopovers();
+  if (open) { placePopover(p, $('#helpBtn')); p.hidden = false; }
+});
+
+// ------------------------------------------------------------------ logging in (a home server's pages, from another computer)
+function showLogin() {
+  if (!$('#login').hidden) return;
+  for (const v of $$('.view')) v.hidden = v.id !== 'login';
+  $('#logincode').focus();
+}
+$('#loginform').addEventListener('submit', async e => {
+  e.preventDefault();
+  const err = $('#loginerr');
+  err.hidden = true;
+  try {
+    await api('POST', '/api/web/login', { code: $('#logincode').value, name: `Browser on ${deviceName()}` });
+    location.reload();
+  } catch (x) {
+    err.textContent = x.status === 403 ? 'This code is wrong or expired. Make a new one.' : x.message;
+    err.hidden = false;
+  }
+});
 
 // ------------------------------------------------------------------ home: the notebooks
 async function showHome() {
@@ -1216,34 +1439,84 @@ async function showHome() {
   } catch (e) {
     toast(e.message);
   }
+  S.books = list;
   const el = $('#booklist');
+  const trash = S.models?.data && !ENV.remote && !S.readOnly;
+  $('#trashline').hidden = !trash || !list.length;
+  if (trash) $('#trashline').textContent = `Deleted notebooks are kept on this device in ${S.models.data.replace(/[\\/]$/, '')}${S.models.data.includes('\\') ? '\\' : '/'}.trash`;
   if (!list.length) {
-    el.innerHTML = `<div class="nobooks"><p>No notebooks yet. Create one (one per lecture works well), import the slides of a lecture as a PDF, or open the example.</p></div>`;
+    el.innerHTML = S.readOnly ? '<div class="nobooks"><p>No notebooks yet. They appear here once a paired device has synced.</p></div>'
+      : '<div class="nobooks"><p>No notebooks yet. Create one (one per lecture works well), or import the slides of a lecture as a PDF. The <b>?</b> at the top shows how to write and opens an example.</p></div>';
     return;
   }
-  const fmt = d => { try { return new Date(d.replace(/([+-]\d\d)(\d\d)$/, '$1:$2')).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }); } catch { return d; } };
+  const fmt = d => { try { return new Date(d.replace(/([+-]\d\d)(\d\d)$/, '$1:$2')).toLocaleDateString(undefined, { dateStyle: 'medium' }); } catch { return d; } };
   el.innerHTML = list.map(n => `
     <article class="book" data-slug="${esc(n.slug)}" style="--c:${esc(n.color || COVERS[0])}">
       <div class="spine"></div>
       <h3>${esc(n.title)}</h3>
-      <p class="muted">${plural(n.pages, 'page', 'pages')} · ${esc(fmt(n.modified))}</p>
-      <div class="acts">
-        ${n.hasPdf ? `<a class="ghost small" href="/api/notebooks/${esc(n.slug)}/pdf" target="_blank">PDF</a>` : ''}
-        <button class="ghost small" data-del="${esc(n.slug)}" title="Move to the trash (~/Paigares/.trash)">Delete</button>
-      </div>
+      <p class="muted meta">${plural(n.pages, 'page', 'pages')} · ${esc(fmt(n.modified))}</p>
+      <button class="ghost icon cardmore" data-more="${esc(n.slug)}" title="More: PDF, delete" aria-label="More for ${esc(n.title)}"><svg><use href="#i-more"/></svg></button>
     </article>`).join('');
 }
-$('#booklist').addEventListener('click', async e => {
-  const del = e.target.closest('[data-del]');
-  if (del) {
+// a card's menu: the ⋯ button, a right click, or holding a finger on it
+function openCardMenu(slug, x, y) {
+  const n = (S.books || []).find(b => b.slug === slug);
+  if (!n) return;
+  closePopovers();
+  const m = $('#cardmenu');
+  m.innerHTML = (n.hasPdf ? '<button class="ghost" data-act="pdf">Open the LaTeX PDF</button>' : '')
+    + `<button class="ghost" data-act="open">Open</button>`
+    + (S.readOnly ? '' : '<button class="ghost danger" data-act="del">Move to the trash</button>');
+  m.dataset.slug = slug;
+  m.style.left = Math.min(x, innerWidth - 230) + 'px';
+  m.style.top = Math.min(y, innerHeight - 160) + 'px';
+  m.hidden = false;
+}
+$('#booklist').addEventListener('click', e => {
+  const more = e.target.closest('[data-more]');
+  if (more) {
     e.stopPropagation();
-    if (!confirm('Move this notebook to the trash? (It is kept in ~/Paigares/.trash.)')) return;
-    await api('DELETE', `/api/notebooks/${del.dataset.del}`).catch(err => toast(err.message));
-    return showHome();
+    const r = more.getBoundingClientRect();
+    return openCardMenu(more.dataset.more, r.left - 180, r.bottom + 4);
   }
-  if (e.target.closest('a')) return;
+  if (S.longPressed) { S.longPressed = false; return; }
   const b = e.target.closest('.book');
   if (b) location.hash = `#/n/${b.dataset.slug}`;
+});
+$('#booklist').addEventListener('contextmenu', e => {
+  const b = e.target.closest('.book');
+  if (!b) return;
+  e.preventDefault();
+  openCardMenu(b.dataset.slug, e.clientX, e.clientY);
+});
+$('#booklist').addEventListener('pointerdown', e => {
+  const b = e.target.closest('.book');
+  if (!b || e.pointerType === 'mouse' || e.target.closest('[data-more]')) return;
+  const x = e.clientX, y = e.clientY;
+  clearTimeout(S.pressTimer);
+  S.pressTimer = setTimeout(() => { S.longPressed = true; openCardMenu(b.dataset.slug, x, y); }, 550);
+});
+for (const t of ['pointerup', 'pointercancel', 'pointermove']) $('#booklist').addEventListener(t, e => { if (t !== 'pointermove' || e.movementX ** 2 + e.movementY ** 2 > 16) clearTimeout(S.pressTimer); });
+$('#cardmenu').addEventListener('click', async e => {
+  const b = e.target.closest('[data-act]'), slug = $('#cardmenu').dataset.slug;
+  if (!b) return;
+  closePopovers();
+  if (b.dataset.act === 'open') location.hash = `#/n/${slug}`;
+  else if (b.dataset.act === 'pdf') openOutside(`/api/notebooks/${slug}/pdf`);
+  else if (b.dataset.act === 'del') {
+    let copy = null;
+    try { copy = await api('GET', `/api/notebooks/${slug}`); } catch { /* deleted without a way back */ }
+    try { await api('DELETE', `/api/notebooks/${slug}`); } catch (x) { return toast(x.message); }
+    await showHome();
+    toast('Moved to the trash', 8000, copy && {
+      label: 'Undo',
+      run: async () => {
+        const { slug: _s, rev: _r, ...nb } = copy;
+        await api('POST', '/api/notebooks', { title: nb.title, notebook: nb }).catch(x => toast(x.message));
+        showHome();
+      },
+    });
+  }
 });
 let newColor = COVERS[0];
 $('#new').addEventListener('click', () => {
@@ -1265,6 +1538,7 @@ $('#newform').addEventListener('submit', async e => {
   if (nb) location.hash = `#/n/${nb.slug}`;
 });
 $('#example').addEventListener('click', async () => {
+  closePopovers();
   const ex = await fetch('example.json').then(r => r.json());
   const nb = await api('POST', '/api/notebooks', { title: ex.title, notebook: ex }).catch(err => toast(err.message));
   if (nb) location.hash = `#/n/${nb.slug}`;
@@ -1272,6 +1546,7 @@ $('#example').addEventListener('click', async () => {
 
 // ------------------------------------------------------------------ routing, keys
 function showView(v) {
+  if (!$('#login').hidden) return; // logging in first
   $('#home').hidden = v !== 'home';
   $('#book').hidden = v !== 'book';
   if (v === 'book') requestAnimationFrame(() => sheet.resize());
@@ -1288,6 +1563,7 @@ window.addEventListener('hashchange', route);
 document.addEventListener('keydown', e => {
   if ($('#book').hidden) {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') { e.preventDefault(); $('#gq').focus(); }
+    if (e.key === 'Escape') closePopovers();
     return;
   }
   if (!S.nb) return;
@@ -1328,6 +1604,7 @@ setTool(prefs.tool === 'eraser' || prefs.tool === 'lasso' ? 'pen' : prefs.tool);
 applyTheme();
 document.body.classList.toggle('nopreview', !prefs.showPreview);
 $('#togglePreview').classList.toggle('on', prefs.showPreview);
+$('#m-preview').classList.toggle('on', prefs.showPreview);
 $('#drawer').hidden = !prefs.drawer;
 $('#drawerBtn').classList.toggle('on', prefs.drawer);
 applySplit();

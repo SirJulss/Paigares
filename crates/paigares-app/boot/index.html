@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Paigares</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; margin: 0; display: grid; place-items: center; min-height: 100vh; background: #f4f2ee; color: #1d2430; }
+  main { max-width: 34rem; padding: 2rem; }
+  pre { white-space: pre-wrap; background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: .75rem; }
+  @media (prefers-color-scheme: dark) { body { background: #16191f; color: #e8e6e1; } pre { background: #20242c; border-color: #333; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Paigares could not start</h1>
+  <pre id="why"></pre>
+</main>
+<script>
+  document.getElementById('why').textContent = window.__WHY__ || 'Unknown error.';
+</script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+{
+  "name": "paigares-app",
+  "private": true,
+  "description": "Only for the Tauri command line, which builds the app (npx tauri build, npx tauri android build).",
+  "scripts": {
+    "tauri": "tauri"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.0"
+  }
+}

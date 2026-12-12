@@ -140,7 +140,8 @@ log('dark.png');
 
 await prefs({ theme: 'light', drawer: false });
 await open();
-await page.click('[data-tool=pen]');
+if (!(await page.$eval('[data-tool=pen]', b => b.classList.contains('on')))) await page.click('[data-tool=pen]');
+await page.click('.brushbar .state.color');
 await page.waitForSelector('#brushpop:not([hidden])');
 await page.waitForTimeout(300);
 const pop = await page.$eval('#brushpop', el => ({ x: 0, y: 0, width: 1280, height: Math.min(800, el.getBoundingClientRect().bottom + 60) }));

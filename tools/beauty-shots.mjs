@@ -1,5 +1,5 @@
-// Screens for the beauty review (.claude/agents/schoenheitsbewerter.md): home, notebook, notebook menu and
-// pen popover, on a phone, a tablet upright and lying, and a desktop. Next to each PNG it measures what the
+// Screens for the beauty review (.claude/agents/schoenheitsbewerter.md): home, notebook, notebook menu,
+// pen popover, settings and help, light and dark, on a phone, a tablet upright and lying, and a desktop. Next to each PNG it measures what the
 // reviewer should not have to guess: how many controls are visible, which touch targets are smaller than
 // 44 × 44 px, whether the page scrolls sideways, how much text is smaller than 12 px.
 // Run against a Paigares that has a few notebooks (e.g. after tools/screenshots.mjs):
@@ -30,17 +30,26 @@ const visible = el => {
     r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth && !el.closest('[hidden]');
 };
 
+const dark = open => async page => {
+  await page.goto(BASE + '/#/');
+  await page.evaluate(() => localStorage.setItem('paigares.prefs', JSON.stringify({ ...JSON.parse(localStorage.getItem('paigares.prefs') || '{}'), theme: 'dark' })));
+  await open(page);
+  await page.evaluate(() => localStorage.setItem('paigares.prefs', JSON.stringify({ ...JSON.parse(localStorage.getItem('paigares.prefs') || '{}'), theme: 'light' })));
+};
 const SCREENS = {
-  home: async page => { await page.goto(BASE + '/#/'); await page.waitForSelector('.card, .book, [data-slug]'); },
-  notebook: async page => { await page.goto(`${BASE}/#/n/${book.slug}`); await page.waitForFunction(() => document.querySelector('#title')?.textContent); },
+  home: async page => { await page.goto(BASE + '/#/'); await page.reload(); await page.waitForSelector('.book, .nobooks'); },
+  notebook: async page => { await page.goto(`${BASE}/#/n/${book.slug}`); await page.reload(); await page.waitForFunction(() => document.querySelector('#title')?.textContent); },
   menu: async page => { await SCREENS.notebook(page); await page.click('#settingsBtn'); await page.waitForSelector('#settings:not([hidden])'); },
   pen: async page => {
     await SCREENS.notebook(page);
-    const more = await page.$('.brushbar .more');
-    if (more && await more.isVisible()) await more.click();
-    else await page.click('[data-tool="pen"]');
+    if (!(await page.$eval('[data-tool="pen"]', b => b.classList.contains('on')))) await page.click('[data-tool="pen"]');
+    await page.click('.brushbar .state');
     await page.waitForSelector('#brushpop:not([hidden])', { timeout: 3000 }).catch(() => {});
   },
+  settings: async page => { await SCREENS.home(page); await page.click('.homehead .deviceBtn'); await page.waitForSelector('#device:not([hidden])'); await page.waitForTimeout(300); },
+  help: async page => { await SCREENS.home(page); await page.click('#helpBtn'); await page.waitForSelector('#help:not([hidden])'); },
+  'home-dark': dark(page => SCREENS.home(page)),
+  'notebook-dark': dark(page => SCREENS.notebook(page)),
 };
 
 const browser = await chromium.launch();
@@ -73,7 +82,9 @@ for (const [vname, vp] of Object.entries(VIEWPORTS)) {
         texts++;
         if (parseFloat(getComputedStyle(n.parentElement).fontSize) < 12) smallText++;
       }
+      const bar = [...document.querySelectorAll('.topbar, .homehead')].find(visible);
       return {
+        barOverflow: bar ? bar.scrollWidth > bar.clientWidth + 1 : false,
         controls: controls.length,
         controlLabels: controls.map(label),
         smallTargets: small,
@@ -83,7 +94,7 @@ for (const [vname, vp] of Object.entries(VIEWPORTS)) {
       };
     }, `(${visible})`);
     report.push({ screen: sname, viewport: `${vname} ${vp.width}×${vp.height}`, file, ...m, errors });
-    console.log(`${file}: ${m.controls} controls, ${m.smallTargets.length} under 44 px${m.overflowX ? ', scrolls sideways' : ''}${errors.length ? ', errors: ' + errors.join('; ') : ''}`);
+    console.log(`${file}: ${m.controls} controls, ${m.smallTargets.length} under 44 px${m.overflowX ? ', scrolls sideways' : ''}${m.barOverflow ? ', the bar overflows' : ''}${errors.length ? ', errors: ' + errors.join('; ') : ''}`);
     await page.close();
   }
   await ctx.close();

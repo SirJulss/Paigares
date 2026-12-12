@@ -1,6 +1,6 @@
 //! Sync over the network, a device's side: pairing with the home server, then sending this device's
-//! changes and fetching everyone else's, every half minute and soon after each change. Also reads
-//! handwriting with the server's models when this device has none.
+//! changes and fetching everyone else's, every half minute and soon after each change. Also has the
+//! server read handwriting (when it runs the models) and typeset LaTeX (when this device has no TeX).
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -76,6 +76,9 @@ struct Status {
     last_sync: Option<String>,
     error: Option<String>,
     busy: bool,
+    /// Does the server run the models? None until it said so.
+    #[serde(rename = "serverAi")]
+    server_ai: Option<bool>,
 }
 
 pub struct SyncClient {
@@ -170,7 +173,39 @@ impl SyncClient {
             "lastSync": st.last_sync,
             "error": st.error,
             "busy": st.busy,
+            "serverAi": st.server_ai,
         })
+    }
+
+    /// Does the home server read handwriting? None: not known yet.
+    pub fn server_ai(&self) -> Option<bool> {
+        lock(&self.status).server_ai
+    }
+
+    pub fn last_error(&self) -> Option<String> {
+        lock(&self.status).error.clone()
+    }
+
+    /// A pairing code from the server, for another device or a browser.
+    pub async fn invite(&self) -> Result<Value, SyncError> {
+        let remote = lock(&self.remote).clone().ok_or(SyncError::NotPaired)?;
+        self.call(&remote, reqwest::Method::POST, "/api/sync/invite", None).await
+    }
+
+    /// Have the server typeset a .tex: Ok(Ok((pdf, engine))), or Ok(Err({ok: false, engine, log}))
+    /// when TeX failed there.
+    pub async fn latex(&self, tex: &str, lua: bool) -> Result<Result<(Vec<u8>, String), Value>, SyncError> {
+        let remote = lock(&self.remote).clone().ok_or(SyncError::NotPaired)?;
+        let r = self.http.post(format!("{}/api/sync/latex", remote.url)).bearer_auth(&remote.token).json(&json!({"tex": tex, "lua": lua})).send().await;
+        let r = r.map_err(|e| SyncError::Net(if e.is_timeout() { "no answer in time".into() } else { e.without_url().to_string() }))?;
+        let pdf = r.headers().get(reqwest::header::CONTENT_TYPE).is_some_and(|v| v.as_bytes().starts_with(b"application/pdf"));
+        if r.status().is_success() && pdf {
+            let engine = r.headers().get("x-engine").and_then(|v| v.to_str().ok()).unwrap_or("TeX").to_owned();
+            let data = r.bytes().await.map_err(|e| SyncError::Net(e.to_string()))?;
+            return Ok(Ok((data.to_vec(), engine)));
+        }
+        let v = answer(Ok(r)).await?;
+        Ok(Err(v))
     }
 
     /// Pair with the server at `url` using a code it showed, then sync.
@@ -255,6 +290,8 @@ impl SyncClient {
 
     async fn sync_inner(&self) -> Result<(), SyncError> {
         let remote = lock(&self.remote).clone().ok_or(SyncError::NotPaired)?;
+        let hello = self.call(&remote, reqwest::Method::GET, "/api/sync/hello", None).await?;
+        lock(&self.status).server_ai = hello.get("ai").and_then(Value::as_bool);
         let mut touched = BTreeSet::new();
         for _round in 0..3 {
             self.push(&remote, &mut touched).await?;

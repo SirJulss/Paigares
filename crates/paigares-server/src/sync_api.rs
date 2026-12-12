@@ -1,10 +1,12 @@
 //! Sync over the network, the home server's side.
 //!
-//! A device pairs once with a code the server shows (`paigares pair`, or the server's own window) and
-//! gets a device number and a token. With the token it sends its changes (`push`), fetches everyone
-//! else's (`pull`), exchanges imported PDFs, and has handwriting read by the server's models. Only
-//! these addresses answer other computers; everything else stays local (see `app::local_only`), and
-//! the codes and the device list are only reachable from the server itself.
+//! A device pairs once with a code the server shows (`paigares pair`, the server's own window, or a
+//! device that is already paired) and gets a device number and a token. With the token it sends its
+//! changes (`push`), fetches everyone else's (`pull`), exchanges imported PDFs, has LaTeX turned
+//! into PDFs, and, if the server runs the models (`--ai`), has handwriting read there.
+//!
+//! A browser logs in with a code the same way and gets a cookie instead (see `app::access`): it may
+//! look at the notebooks, and write in them only when the server runs the models.
 
 use std::fs;
 use std::io;
@@ -15,6 +17,7 @@ use std::time::{Duration, Instant};
 use axum::body::Body;
 use axum::extract::{Path as UrlPath, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::IntoResponse;
 use axum::routing::{delete, get, post};
 use axum::Router;
 use paigares_core::replica::{Role, is_book_id};
@@ -54,6 +57,21 @@ struct Saved {
     devices: Vec<Device>,
     #[serde(default)]
     retired: Vec<u32>,
+    #[serde(default)]
+    browsers: Vec<Browser>,
+}
+
+/// A browser logged in to the server's pages.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Browser {
+    /// the first 8 hex digits of the token's hash, to name it when removing it
+    pub id: String,
+    pub name: String,
+    /// SHA-256 of the cookie's token.
+    pub token: String,
+    pub paired: String,
+    #[serde(default)]
+    pub seen: String,
 }
 
 struct Inner {
@@ -122,10 +140,9 @@ impl Devices {
         format!("{}-{}", &code[..4], &code[4..])
     }
 
-    /// Use a code: the new device's number and its token. Too many wrong codes void all codes.
-    pub fn pair(&self, code: &str, name: &str) -> io::Result<Option<(u32, String)>> {
+    /// Use up a code; false if it is wrong or expired. Too many wrong codes void all codes.
+    fn take_code(g: &mut Inner, code: &str) -> bool {
         let code = normalize_code(code);
-        let mut g = self.lock();
         let now = Instant::now();
         g.codes.retain(|(_, t)| *t > now);
         let Some(i) = g.codes.iter().position(|(c, _)| *c == code) else {
@@ -133,9 +150,18 @@ impl Devices {
             if g.failed >= MAX_FAILED_PAIRINGS {
                 g.codes.clear();
             }
-            return Ok(None);
+            return false;
         };
         g.codes.remove(i);
+        true
+    }
+
+    /// Use a code: the new device's number and its token.
+    pub fn pair(&self, code: &str, name: &str) -> io::Result<Option<(u32, String)>> {
+        let mut g = self.lock();
+        if !Self::take_code(&mut g, code) {
+            return Ok(None);
+        }
         let taken = |d: u32| g.saved.devices.iter().any(|x| x.dev == d) || g.saved.retired.contains(&d);
         let Some(dev) = (1..=MAX_DEVICE).find(|d| !taken(*d)) else {
             return Err(io::Error::other("no device numbers left"));
@@ -162,8 +188,57 @@ impl Devices {
         Some(dev)
     }
 
+    /// Use a code for a browser: the token for its cookie.
+    pub fn pair_browser(&self, code: &str, name: &str) -> io::Result<Option<String>> {
+        let mut g = self.lock();
+        if !Self::take_code(&mut g, code) {
+            return Ok(None);
+        }
+        let token = hex::encode(random_bytes());
+        let hash = sha256_hex(&token);
+        let name: String = name.trim().chars().take(80).collect();
+        let now = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S%z").to_string();
+        let b = Browser { id: hash[..8].to_owned(), name: if name.is_empty() { "Browser".into() } else { name }, token: hash, paired: now.clone(), seen: now };
+        g.saved.browsers.push(b);
+        self.write(&g)?;
+        Ok(Some(token))
+    }
+
+    /// Does this cookie token belong to a logged-in browser?
+    pub fn check_browser(&self, token: &str) -> bool {
+        if token.is_empty() {
+            return false;
+        }
+        let h = sha256_hex(token);
+        let mut g = self.lock();
+        let Some(b) = g.saved.browsers.iter_mut().find(|b| b.token == h) else { return false };
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        if !b.seen.starts_with(&today) {
+            b.seen = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S%z").to_string();
+            let _ = self.write(&g);
+        }
+        true
+    }
+
+    /// Log a browser out (by its token) or remove it (by its id).
+    pub fn remove_browser(&self, token_or_id: &str) -> io::Result<bool> {
+        let h = sha256_hex(token_or_id);
+        let mut g = self.lock();
+        let before = g.saved.browsers.len();
+        g.saved.browsers.retain(|b| b.token != h && b.id != token_or_id);
+        let gone = g.saved.browsers.len() != before;
+        if gone {
+            self.write(&g)?;
+        }
+        Ok(gone)
+    }
+
     pub fn list(&self) -> Vec<Value> {
         self.lock().saved.devices.iter().map(|d| json!({"device": d.dev, "name": d.name, "paired": d.paired, "seen": d.seen})).collect()
+    }
+
+    pub fn browsers(&self) -> Vec<Value> {
+        self.lock().saved.browsers.iter().map(|b| json!({"id": b.id, "name": b.name, "paired": b.paired, "seen": b.seen})).collect()
     }
 
     pub fn remove(&self, dev: u32) -> io::Result<bool> {
@@ -191,6 +266,8 @@ pub fn remote_routes() -> Router<Arc<AppState>> {
         .route("/api/sync/books/{book}/files", get(api_files))
         .route("/api/sync/books/{book}/files/{name}", get(api_file_get).put(api_file_put))
         .route("/api/sync/recognize", post(api_recognize))
+        .route("/api/sync/invite", post(api_invite))
+        .route("/api/sync/latex", post(api_latex))
 }
 
 /// Addresses for the server's own window and `paigares pair`.
@@ -199,9 +276,10 @@ pub fn local_routes() -> Router<Arc<AppState>> {
         .route("/api/sync/codes", post(api_new_code))
         .route("/api/sync/devices", get(api_devices))
         .route("/api/sync/devices/{dev}", delete(api_remove_device))
+        .route("/api/sync/browsers/{id}", delete(api_remove_browser))
 }
 
-fn devices(st: &AppState) -> Result<&Arc<Devices>, ApiError> {
+pub(crate) fn devices(st: &AppState) -> Result<&Arc<Devices>, ApiError> {
     match (&st.devices, st.replica.role()) {
         (Some(d), Role::Hub) => Ok(d),
         _ => Err(ApiError::new(404, "this Paigares is not a sync server (start it with --hub)")),
@@ -218,13 +296,69 @@ fn device(st: &AppState, headers: &HeaderMap) -> Result<u32, ApiError> {
     devs.check(token).ok_or_else(|| ApiError::new(401, "this device is not paired (any more): pair it again"))
 }
 
+/// A pairing code: the server makes one itself; a paired device asks its server for one.
 async fn api_new_code(State(st): St) -> ApiResult {
+    if let Ok(d) = devices(&st) {
+        return ok(json!({"code": d.new_code(), "minutes": CODE_LIFE.as_secs() / 60}));
+    }
+    match st.client.as_ref().filter(|c| c.paired()) {
+        Some(c) => ok(c.invite().await?),
+        None => Err(ApiError::new(409, "pair this device with a home server first")),
+    }
+}
+
+async fn api_devices(State(st): St) -> ApiResult {
+    let d = devices(&st)?;
+    ok(json!({"devices": d.list(), "browsers": d.browsers()}))
+}
+
+async fn api_remove_browser(State(st): St, UrlPath(id): UrlPath<String>) -> ApiResult {
+    let devs = devices(&st)?.clone();
+    if id.len() != 8 || !blocking(move || devs.remove_browser(&id).map_err(StoreError::Io)).await? {
+        return Err(ApiError::new(404, "no such browser"));
+    }
+    ok(json!({"ok": true}))
+}
+
+/// A paired device asks for a code, to pair another device or log in a browser.
+async fn api_invite(State(st): St, headers: HeaderMap) -> ApiResult {
+    device(&st, &headers)?;
     let code = devices(&st)?.new_code();
     ok(json!({"code": code, "minutes": CODE_LIFE.as_secs() / 60}))
 }
 
-async fn api_devices(State(st): St) -> ApiResult {
-    ok(json!({"devices": devices(&st)?.list()}))
+/// {tex, lua} -> the PDF (application/pdf), or {ok: false, engine, log} as JSON. For devices
+/// without TeX.
+async fn api_latex(State(st): St, headers: HeaderMap, body: Body) -> ApiResult {
+    if let Err(e) = device(&st, &headers) {
+        drain(body).await;
+        return Err(e);
+    }
+    let b = json_body(&headers, body, crate::app::MAX_JSON).await?;
+    let Some(tex) = b.get("tex").and_then(Value::as_str) else {
+        return Err(ApiError::new(400, "tex missing"));
+    };
+    let lua = b.get("lua").and_then(Value::as_bool).unwrap_or(false);
+    let tmp = tempfile::Builder::new().prefix("paigares-remote-").tempdir().map_err(|e| ApiError::new(500, e.to_string()))?;
+    let path = tmp.path().join("doc.tex");
+    tokio::fs::write(&path, tex).await.map_err(|e| ApiError::new(500, e.to_string()))?;
+    let r = crate::export::compile_pdf(&path, lua, &st.static_dir, crate::export::TIMEOUT).await;
+    if r.get("ok").and_then(Value::as_bool) != Some(true) {
+        let mut r = r;
+        if let Some(o) = r.as_object_mut() {
+            o.remove("pdf");
+        }
+        return ok(r);
+    }
+    let pdf = tokio::fs::read(tmp.path().join("doc.pdf")).await.map_err(|e| ApiError::new(500, e.to_string()))?;
+    let engine = r.get("engine").and_then(Value::as_str).unwrap_or("").to_owned();
+    let mut resp = (StatusCode::OK, pdf).into_response();
+    let h = resp.headers_mut();
+    h.insert(header::CONTENT_TYPE, header::HeaderValue::from_static("application/pdf"));
+    if let Ok(v) = header::HeaderValue::from_str(&engine) {
+        h.insert("x-engine", v);
+    }
+    Ok(resp)
 }
 
 async fn api_remove_device(State(st): St, UrlPath(dev): UrlPath<u32>) -> ApiResult {
@@ -250,7 +384,8 @@ async fn api_pair(State(st): St, headers: HeaderMap, body: Body) -> ApiResult {
 
 async fn api_hello(State(st): St, headers: HeaderMap) -> ApiResult {
     let dev = device(&st, &headers)?;
-    ok(json!({"server": st.replica.id(), "device": dev, "version": st.version}))
+    let latex = crate::export::engine_name(false).is_some();
+    ok(json!({"server": st.replica.id(), "device": dev, "version": st.version, "ai": st.recognizer.is_some(), "latex": latex}))
 }
 
 #[derive(Deserialize)]
@@ -378,6 +513,10 @@ async fn api_recognize(State(st): St, headers: HeaderMap, body: Body) -> ApiResu
         drain(body).await;
         return Err(e);
     }
+    if st.recognizer.is_none() {
+        drain(body).await;
+        return Err(ApiError::new(503, "the home server reads no handwriting: start it with --ai"));
+    }
     crate::app::recognize(&st, &headers, body).await
 }
 
@@ -414,5 +553,11 @@ mod tests {
         }
         assert!(again.pair(&c, "").unwrap().is_none(), "guessing voids the codes");
         assert!(is_file_name("0123456789abcdef0123.pdf") && !is_file_name("../x.pdf"));
+        let token = again.pair_browser(&again.new_code(), "Laptop").unwrap().unwrap();
+        assert!(again.check_browser(&token) && !again.check_browser("nope") && !again.check_browser(""));
+        assert!(again.pair_browser("AAAA-AAAA", "").unwrap().is_none());
+        let id = again.browsers()[0]["id"].as_str().unwrap().to_owned();
+        assert_eq!(again.list().len(), 2, "a browser is no device");
+        assert!(again.remove_browser(&id).unwrap() && !again.check_browser(&token));
     }
 }

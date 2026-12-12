@@ -4,6 +4,7 @@
 pub mod app;
 pub mod cleanup;
 pub mod export;
+pub mod launch;
 pub mod models;
 pub mod recognize;
 pub mod sync_api;

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <title>Paigares</title>
 <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -30,122 +30,91 @@
   <symbol id="i-redo" viewBox="0 0 24 24"><path d="M15 7h4V3"/><path d="M18.5 7.5A8 8 0 1 0 18 17"/></symbol>
   <symbol id="i-pages" viewBox="0 0 24 24"><rect x="4" y="3" width="7" height="9" rx="1.2"/><rect x="13" y="3" width="7" height="9" rx="1.2"/><rect x="4" y="14.5" width="7" height="6.5" rx="1.2"/><rect x="13" y="14.5" width="7" height="6.5" rx="1.2"/></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="M20 20l-5-5"/></symbol>
-  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z"/></symbol>
-  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/></symbol>
-  <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
   <symbol id="i-menu" viewBox="0 0 24 24"><circle cx="12" cy="5.5" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="12" cy="18.5" r="1.3"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18.5" cy="12" r="1.3"/></symbol>
   <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
   <symbol id="i-prev" viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></symbol>
   <symbol id="i-next" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
   <symbol id="i-tex" viewBox="0 0 24 24"><path d="M3 6h7M6.5 6v11M10 10h5M12.5 10v9M15 6l6 10M21 6l-6 10"/></symbol>
+  <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.6 2.6 0 1 1 3.6 2.4c-.8.4-1.1 1-1.1 1.8v.6"/><circle cx="12" cy="17.2" r=".6"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.2M12 18.8V21M4.2 7.5l1.9 1.1M17.9 15.4l1.9 1.1M4.2 16.5l1.9-1.1M17.9 8.6l1.9-1.1"/><circle cx="12" cy="12" r="6.8"/></symbol>
 </svg>
 
 <!-- ============================================================ home -->
 <div id="home" class="view" hidden>
   <header class="homehead">
     <div class="brand"><img src="icon.svg" alt="" width="34" height="34"><span>Paigares</span></div>
-    <label class="searchbox"><svg><use href="#i-search"/></svg><input id="gq" type="search" placeholder="Search all notebooks" autocomplete="off"></label>
+    <label class="searchbox"><svg><use href="#i-search"/></svg><input id="gq" type="search" placeholder="Search all notebooks" autocomplete="off" aria-label="Search all notebooks"></label>
     <span class="grow"></span>
-    <span class="status"></span>
-    <button class="ghost icon themeBtn" title="Light / dark"><svg class="moon"><use href="#i-moon"/></svg><svg class="sun"><use href="#i-sun"/></svg></button>
+    <span class="status" hidden></span>
+    <span class="rochip" hidden title="This home server keeps the notebooks of all your devices and shows them. You write in the app.">Read only</span>
+    <button id="helpBtn" class="ghost icon" title="How to write for Paigares" aria-label="How to write for Paigares"><svg><use href="#i-help"/></svg></button>
+    <button class="ghost icon deviceBtn" title="Settings: appearance, sync" aria-label="Settings"><svg><use href="#i-gear"/></svg></button>
   </header>
   <main class="homemain">
-    <section class="books">
-      <div id="ghits" class="ghits" hidden></div>
-      <div id="shelf">
-        <div class="bookbar">
-          <h2>Notebooks</h2>
-          <span class="grow"></span>
-          <button id="example" class="ghost">Open the example</button>
-          <button id="importPdf" class="ghost" title="Turns a PDF into a notebook you can write on">Import PDF</button>
-          <button id="new"><svg><use href="#i-plus"/></svg>New notebook</button>
-        </div>
-        <form id="newform" class="newform" hidden>
-          <input id="newtitle" placeholder="Name, e.g. Theoretical computer science" autocomplete="off" required>
-          <div class="row">
-            <label>Pages <select id="newpaper"><option value="grid">Grid</option><option value="lined">Lined</option><option value="dotted">Dotted</option><option value="blank">Blank</option></select></label>
-            <label>Format <select id="newformat"><option value="a4">A4</option><option value="endless">Endless</option></select></label>
-            <span class="covers" id="newcolor"></span>
-            <span class="grow"></span>
-            <button type="button" class="ghost" id="newcancel">Cancel</button>
-            <button>Create</button>
-          </div>
-        </form>
-        <div id="booklist" class="booklist"></div>
+    <div id="ghits" class="ghits" hidden></div>
+    <div id="shelf">
+      <div class="bookbar">
+        <h2>Notebooks</h2>
+        <span class="grow"></span>
+        <button id="importPdf" class="ghost edit" title="Turns a PDF into a notebook you can write on">Import PDF</button>
+        <button id="new" class="edit"><svg><use href="#i-plus"/></svg>New notebook</button>
       </div>
-    </section>
-
-    <aside class="cheat">
-      <h2>How to write for Paigares</h2>
-      <p class="muted">Paigares finds the structure of your notes in how they are laid out on the page. Two small models on this computer read what you write. Your handwriting is always kept.</p>
-      <dl>
-        <div><dt><svg viewBox="0 0 64 28"><path d="M6 15c5-9 9-9 10 0s5 6 8-2 6-6 8 1 5 4 8-3 7-3 8 2"/><path d="M4 23h56"/></svg></dt>
-          <dd><b>Headings:</b> underline them or write them larger. “2.1” in front makes a subsection.</dd></div>
-        <div><dt><svg viewBox="0 0 64 28"><circle cx="8" cy="8" r="2" class="f"/><path d="M16 9c4-4 8-4 12 0s9 3 14-1"/><circle cx="8" cy="20" r="2" class="f"/><path d="M16 21c5-4 9-3 13 0s8 2 12-1"/></svg></dt>
-          <dd><b>Lists</b> with a dot or a dash, numbered with “1.” or “a)”. Indenting nests them.</dd></div>
-        <div><dt><svg viewBox="0 0 64 28"><text x="4" y="18">Def.</text><path d="M30 14c4-4 8-4 12 0s9 3 14-1"/></svg></dt>
-          <dd><b>Definition, Theorem, Lemma, Proof, Example, Note</b> (or <b>Def., Satz, Beweis, Bsp., Merke</b>) as the first word become the matching environment.</dd></div>
-        <div><dt><svg viewBox="0 0 64 28"><path d="M6 4v20M6 4h52M6 11h52M30 4v20M6 24h52M58 4v20"/></svg></dt>
-          <dd><b>Tables:</b> draw the lines, with a frame or just as a cross. They become booktabs.</dd></div>
-        <div><dt><svg viewBox="0 0 64 28"><circle cx="16" cy="14" r="8"/><circle cx="48" cy="14" r="8"/><circle cx="48" cy="14" r="5.5"/><path d="M24 12c7-5 10-5 16 0M37 9.5l3 2.5-4 1"/><path d="M1 14h6M5 12l2 2-2 2"/></svg></dt>
-          <dd><b>Automata and graphs:</b> circles, arrows, a double circle for final states, an arrow from outside for the start. They become TikZ.</dd></div>
-        <div><dt><svg viewBox="0 0 64 28"><rect x="5" y="4" width="54" height="20" rx="2"/><path d="M12 15c4-4 8-4 12 0s9 3 14-1"/></svg></dt>
-          <dd><b>A box</b> around a key sentence or a formula gets a frame.</dd></div>
-        <div><dt><svg viewBox="0 0 64 28"><path d="M8 18c5-9 9-9 10 0s5 6 8-2 6-6 8 1"/><path d="M4 22l6-14 4 14 5-14 4 14 5-14 4 14" class="r"/></svg></dt>
-          <dd><b>Scribbling over</b> something deletes it. <b>Pencil</b> and <b>highlighter</b> are just for you and stay out of the LaTeX.</dd></div>
-        <div><dt><svg viewBox="0 0 64 28"><text x="4" y="18">&lt;/&gt;</text><path d="M30 14c4-4 8-4 12 0"/></svg></dt>
-          <dd><b>Code, formulas, freehand:</b> tap the paragraph in the margin and switch it. Every reading can be corrected there.</dd></div>
-      </dl>
-      <h2 class="gest">Gestures</h2>
-      <ul class="gestures">
-        <li><b>One finger</b> scrolls, <b>two fingers</b> zoom</li>
-        <li><b>Tap with two fingers:</b> undo, <b>with three:</b> redo</li>
-        <li><b>The eraser end or the side button</b> of the stylus erases</li>
-        <li><b>Lasso:</b> move, scale by the corners, recolor</li>
-      </ul>
-    </aside>
+      <form id="newform" class="newform" hidden>
+        <input id="newtitle" placeholder="Name, e.g. Theoretical computer science" autocomplete="off" required aria-label="Name of the notebook">
+        <div class="row">
+          <label>Pages <select id="newpaper"><option value="grid">Grid</option><option value="lined">Lined</option><option value="dotted">Dotted</option><option value="blank">Blank</option></select></label>
+          <label>Format <select id="newformat"><option value="a4">A4</option><option value="endless">Endless</option></select></label>
+          <span class="covers" id="newcolor" role="radiogroup" aria-label="Cover color"></span>
+          <span class="grow"></span>
+          <button type="button" class="ghost" id="newcancel">Cancel</button>
+          <button>Create</button>
+        </div>
+      </form>
+      <div id="booklist" class="booklist"></div>
+      <p id="trashline" class="muted small trashline" hidden></p>
+    </div>
   </main>
 </div>
 
 <!-- ============================================================ a notebook -->
 <div id="book" class="view" hidden>
   <header class="topbar">
-    <button id="back" class="ghost icon" title="All notebooks"><svg><use href="#i-back"/></svg></button>
+    <button id="back" class="ghost icon" title="All notebooks" aria-label="All notebooks"><svg><use href="#i-back"/></svg></button>
     <h1 id="title" contenteditable="plaintext-only" spellcheck="false" title="Edit the title"></h1>
-    <button id="drawerBtn" class="ghost icon" title="Pages"><svg><use href="#i-pages"/></svg></button>
-    <div class="pagebar">
-      <button id="pgprev" class="ghost icon" title="Previous page"><svg><use href="#i-prev"/></svg></button>
+    <button id="drawerBtn" class="ghost icon wide" title="Pages" aria-label="Pages"><svg><use href="#i-pages"/></svg></button>
+    <div class="pagebar wide">
+      <button id="pgprev" class="ghost icon" title="Previous page" aria-label="Previous page"><svg><use href="#i-prev"/></svg></button>
       <span id="pglabel"></span>
-      <button id="pgnext" class="ghost icon" title="Next page"><svg><use href="#i-next"/></svg></button>
+      <button id="pgnext" class="ghost icon" title="Next page" aria-label="Next page"><svg><use href="#i-next"/></svg></button>
     </div>
-    <div class="tools" role="toolbar" aria-label="Tools">
-      <button data-tool="pen" title="Pen (P)"><svg><use href="#i-pen"/></svg></button>
-      <button data-tool="marker" title="Highlighter (M) – stays out of the LaTeX"><svg><use href="#i-marker"/></svg></button>
-      <button data-tool="pencil" title="Pencil (B) – just for you, stays out of the LaTeX"><svg><use href="#i-pencil"/></svg></button>
-      <button data-tool="eraser" title="Eraser (E) – or the eraser end or side button of the stylus"><svg><use href="#i-eraser"/></svg></button>
-      <button data-tool="lasso" title="Lasso (L): select to move, scale, recolor"><svg><use href="#i-lasso"/></svg></button>
+    <div class="tools edit" role="toolbar" aria-label="Tools">
+      <button data-tool="pen" title="Pen (P)" aria-label="Pen"><svg><use href="#i-pen"/></svg></button>
+      <button data-tool="marker" title="Highlighter (M) – stays out of the LaTeX" aria-label="Highlighter"><svg><use href="#i-marker"/></svg></button>
+      <button data-tool="pencil" class="wide" title="Pencil (B) – just for you, stays out of the LaTeX" aria-label="Pencil"><svg><use href="#i-pencil"/></svg></button>
+      <button data-tool="eraser" title="Eraser (E) – or the eraser end or side button of the stylus" aria-label="Eraser"><svg><use href="#i-eraser"/></svg></button>
+      <button data-tool="lasso" class="wide" title="Lasso (L): select to move, scale, recolor" aria-label="Lasso"><svg><use href="#i-lasso"/></svg></button>
       <span class="sep"></span>
-      <button id="undo" title="Undo (Ctrl+Z or tap with two fingers)"><svg><use href="#i-undo"/></svg></button>
-      <button id="redo" title="Redo (Ctrl+Shift+Z or tap with three fingers)"><svg><use href="#i-redo"/></svg></button>
+      <button id="undo" title="Undo (Ctrl+Z or tap with two fingers)" aria-label="Undo"><svg><use href="#i-undo"/></svg></button>
+      <button id="redo" title="Redo (Ctrl+Shift+Z or tap with three fingers)" aria-label="Redo"><svg><use href="#i-redo"/></svg></button>
     </div>
-    <div id="brushbar" class="brushbar"></div>
+    <div id="brushbar" class="brushbar edit"></div>
     <span class="grow"></span>
     <span id="savestate" class="muted small"></span>
-    <span class="status"></span>
-    <button id="searchBtn" class="ghost icon" title="Search (Ctrl+F)"><svg><use href="#i-search"/></svg></button>
-    <button class="ghost icon themeBtn" title="Light / dark"><svg class="moon"><use href="#i-moon"/></svg><svg class="sun"><use href="#i-sun"/></svg></button>
-    <button id="fullBtn" class="ghost icon" title="Full screen (F11)"><svg><use href="#i-full"/></svg></button>
-    <button id="togglePreview" class="ghost" title="Show or hide the LaTeX preview (Ctrl+.)"><svg><use href="#i-tex"/></svg><span>Preview</span></button>
-    <button id="settingsBtn" class="ghost icon" title="Notebook, page, import and export"><svg><use href="#i-menu"/></svg></button>
+    <span class="status" hidden></span>
+    <span class="rochip" hidden title="This home server keeps the notebooks of all your devices and shows them. You write in the app.">Read only</span>
+    <button id="searchBtn" class="ghost icon wide" title="Search (Ctrl+F)" aria-label="Search"><svg><use href="#i-search"/></svg></button>
+    <button id="togglePreview" class="ghost icon wide" title="LaTeX preview on or off (Ctrl+.)" aria-label="LaTeX preview"><svg><use href="#i-tex"/></svg></button>
+    <button id="settingsBtn" class="ghost icon" title="Menu: page, notebook, export" aria-label="Menu"><svg><use href="#i-menu"/></svg></button>
   </header>
 
   <main class="split">
     <aside id="drawer" class="drawer" hidden>
       <div class="drawerhead">
         <b>Pages</b><span class="grow"></span>
-        <button id="drawerAdd" class="ghost small" title="New page after this one"><svg><use href="#i-plus"/></svg>Page</button>
-        <button id="drawerPdf" class="ghost small" title="Insert pages from a PDF after this one">PDF</button>
+        <button id="drawerAdd" class="ghost small edit" title="New page after this one"><svg><use href="#i-plus"/></svg>Page</button>
+        <button id="drawerPdf" class="ghost small edit" title="Insert pages from a PDF after this one">PDF</button>
       </div>
       <div id="thumbs" class="thumbs"></div>
     </aside>
@@ -156,9 +125,6 @@
         <button data-tab="preview" class="on">Preview</button>
         <button data-tab="tex">LaTeX</button>
         <button data-tab="pdf">PDF</button>
-        <span class="grow"></span>
-        <button id="copyTex" class="ghost small" title="Copy the whole document as LaTeX">Copy</button>
-        <button id="openDir" class="ghost small" title="Open the folder with the .tex and .pdf">Folder</button>
       </nav>
       <div class="tab" data-tab="preview"><div id="preview" class="doc"></div></div>
       <div class="tab" data-tab="tex" hidden><pre id="texsrc" class="texsrc"></pre></div>
@@ -171,38 +137,129 @@
           <a id="pdfDownload" class="ghost small" hidden download>Download</a>
         </div>
         <pre id="pdflog" class="pdflog" hidden></pre>
-        <iframe id="pdfframe" title="PDF" hidden></iframe>
+        <div id="pdfview" class="pdfview" hidden></div>
       </div>
       <div id="editor" class="editor" hidden></div>
     </section>
   </main>
 
   <div id="searchPanel" class="popover searchpanel" hidden>
-    <label class="searchbox"><svg><use href="#i-search"/></svg><input id="q" type="search" placeholder="Search this notebook" autocomplete="off"></label>
+    <label class="searchbox"><svg><use href="#i-search"/></svg><input id="q" type="search" placeholder="Search this notebook" autocomplete="off" aria-label="Search this notebook"></label>
     <div id="hits" class="hits"></div>
   </div>
 
   <div id="settings" class="popover settings" hidden>
-    <h3>This page</h3>
-    <label>Paper <select id="pg-paper"><option value="grid">Grid</option><option value="lined">Lined</option><option value="dotted">Dotted</option><option value="blank">Blank</option></select></label>
-    <label>Format <select id="pg-format"><option value="a4">A4</option><option value="endless">Endless</option></select></label>
-    <label class="check"><input type="checkbox" id="pg-latex"> Include the handwriting in the LaTeX <span class="muted">(usually off for PDF pages)</span></label>
-    <div class="btnrow"><button id="pg-dup" class="ghost small">Duplicate</button><button id="pg-del" class="ghost small danger">Delete</button></div>
-    <h3>This notebook</h3>
-    <label>Language of your notes <select id="set-lang"><option value="en">English</option><option value="de">Deutsch</option></select></label>
-    <label>Tables <select id="set-table"><option value="booktabs">Clean (booktabs)</option><option value="lines">With lines as drawn</option></select></label>
-    <label>Author <input id="set-author" placeholder="for \author{…}"></label>
-    <label>New pages <span class="pair"><select id="set-paper"><option value="grid">Grid</option><option value="lined">Lined</option><option value="dotted">Dotted</option><option value="blank">Blank</option></select><select id="set-format"><option value="a4">A4</option><option value="endless">Endless</option></select></span></label>
-    <label>Cover <span class="covers" id="set-color"></span></label>
-    <label class="check"><input type="checkbox" id="set-pixel"> Pixel mode <span class="muted">(MinecrafTeX, PDF with LuaLaTeX)</span></label>
-    <div class="btnrow"><button id="set-import" class="ghost small">Insert PDF…</button><button id="set-inkpdf" class="ghost small">Handwriting PDF</button></div>
-    <h3>This computer</h3>
-    <label>Appearance <select id="set-theme"><option value="system">Same as the system</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
-    <label class="check"><input type="checkbox" id="set-finger"> Write with your finger <span class="muted">(no stylus)</span></label>
+    <section class="narrow navsec">
+      <div class="navrow">
+        <button id="m-prev" class="ghost icon" title="Previous page" aria-label="Previous page"><svg><use href="#i-prev"/></svg></button>
+        <span id="m-pglabel" class="pglabel"></span>
+        <button id="m-next" class="ghost icon" title="Next page" aria-label="Next page"><svg><use href="#i-next"/></svg></button>
+        <span class="grow"></span>
+        <button id="m-pages" class="ghost"><svg><use href="#i-pages"/></svg>Pages</button>
+        <button id="m-search" class="ghost"><svg><use href="#i-search"/></svg>Search</button>
+      </div>
+      <div class="navrow">
+        <button id="m-pencil" class="ghost edit" data-tool-menu="pencil"><svg><use href="#i-pencil"/></svg>Pencil</button>
+        <button id="m-lasso" class="ghost edit" data-tool-menu="lasso"><svg><use href="#i-lasso"/></svg>Lasso</button>
+        <button id="m-preview" class="ghost"><svg><use href="#i-tex"/></svg>Preview</button>
+      </div>
+    </section>
+    <section class="edit">
+      <h3>This page</h3>
+      <label>Paper <select id="pg-paper"><option value="grid">Grid</option><option value="lined">Lined</option><option value="dotted">Dotted</option><option value="blank">Blank</option></select></label>
+      <label>Format <select id="pg-format"><option value="a4">A4</option><option value="endless">Endless</option></select></label>
+      <label class="check"><input type="checkbox" id="pg-latex"> <span>In the LaTeX <span class="muted">usually off for PDF pages</span></span></label>
+      <div class="btnrow"><button id="pg-dup" class="ghost">Duplicate</button><span class="grow"></span><button id="pg-del" class="ghost danger">Delete page</button></div>
+    </section>
+    <section class="edit">
+      <h3>This notebook</h3>
+      <label>Language <select id="set-lang"><option value="en">English</option><option value="de">Deutsch</option></select></label>
+      <label>Tables <select id="set-table"><option value="booktabs">Clean (booktabs)</option><option value="lines">Lines as drawn</option></select></label>
+      <label>Author <input id="set-author" placeholder="for \author{…}"></label>
+      <label>New pages <span class="pair"><select id="set-paper" aria-label="Paper of new pages"><option value="grid">Grid</option><option value="lined">Lined</option><option value="dotted">Dotted</option><option value="blank">Blank</option></select><select id="set-format" aria-label="Format of new pages"><option value="a4">A4</option><option value="endless">Endless</option></select></span></label>
+      <label>Cover <span class="covers" id="set-color" role="radiogroup" aria-label="Cover color"></span></label>
+      <details class="more">
+        <summary>More</summary>
+        <label class="check"><input type="checkbox" id="set-pixel"> <span>Pixel font <span class="muted">MinecrafTeX, the PDF needs LuaLaTeX</span></span></label>
+        <div class="btnrow"><button id="set-import" class="ghost">Insert pages from a PDF</button></div>
+      </details>
+    </section>
+    <section>
+      <h3>Export</h3>
+      <div class="btnrow">
+        <button id="x-latexpdf" class="ghost">LaTeX PDF</button>
+        <button id="x-inkpdf" class="ghost">Handwriting PDF</button>
+        <button id="copyTex" class="ghost" title="Copy the whole document as LaTeX">Copy LaTeX</button>
+        <button id="openDir" class="ghost local" title="Open the folder with the .tex and .pdf">Open the folder</button>
+      </div>
+    </section>
+    <section>
+      <h3>Window</h3>
+      <div class="btnrow">
+        <button id="fullBtn" class="ghost" title="Full screen (F11)">Full screen</button>
+        <button class="ghost deviceBtn">Settings and sync…</button>
+      </div>
+    </section>
   </div>
 
   <div id="brushpop" class="popover brushpop" hidden></div>
 </div>
+
+<!-- ============================================================ logging in to a home server -->
+<div id="login" class="view loginview" hidden>
+  <main class="loginbox">
+    <div class="brand"><img src="icon.svg" alt="" width="34" height="34"><span>Paigares</span></div>
+    <h1>Log in to this home server</h1>
+    <p class="muted">Enter a pairing code. You get one on the server with <code>paigares pair</code>, or in the app on a device that is already paired: Settings, “Code for another device”.</p>
+    <form id="loginform">
+      <label for="logincode">Pairing code</label>
+      <div class="row"><input id="logincode" autocomplete="one-time-code" autocapitalize="characters" placeholder="XXXX-XXXX" required><button>Log in</button></div>
+      <p id="loginerr" class="err" role="alert" hidden></p>
+    </form>
+  </main>
+</div>
+
+<!-- ============================================================ panels for every view -->
+<div id="device" class="popover device" hidden>
+  <h3>Appearance</h3>
+  <label>Theme <select id="set-theme"><option value="system">Same as the system</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+  <label class="check edit"><input type="checkbox" id="set-finger"> <span>Write with your finger <span class="muted">for screens without a stylus</span></span></label>
+  <div id="syncbox"></div>
+  <p id="aboutline" class="muted small about"></p>
+</div>
+
+<div id="help" class="popover help" hidden>
+  <h2>How to write for Paigares</h2>
+  <p class="muted">Paigares finds the structure of your notes in how they are laid out on the page. Your handwriting is always kept.</p>
+  <dl>
+    <div><dt><svg viewBox="0 0 64 28"><path d="M6 15c5-9 9-9 10 0s5 6 8-2 6-6 8 1 5 4 8-3 7-3 8 2"/><path d="M4 23h56"/></svg></dt>
+      <dd><b>Headings:</b> underline them or write them larger. “2.1” in front makes a subsection.</dd></div>
+    <div><dt><svg viewBox="0 0 64 28"><circle cx="8" cy="8" r="2" class="f"/><path d="M16 9c4-4 8-4 12 0s9 3 14-1"/><circle cx="8" cy="20" r="2" class="f"/><path d="M16 21c5-4 9-3 13 0s8 2 12-1"/></svg></dt>
+      <dd><b>Lists</b> with a dot or a dash, numbered with “1.” or “a)”. Indenting nests them.</dd></div>
+    <div><dt><svg viewBox="0 0 64 28"><text x="4" y="18">Def.</text><path d="M30 14c4-4 8-4 12 0s9 3 14-1"/></svg></dt>
+      <dd><b>Definition, Theorem, Lemma, Proof, Example, Note</b> (or <b>Def., Satz, Beweis, Bsp., Merke</b>) as the first word become the matching environment.</dd></div>
+    <div><dt><svg viewBox="0 0 64 28"><path d="M6 4v20M6 4h52M6 11h52M30 4v20M6 24h52M58 4v20"/></svg></dt>
+      <dd><b>Tables:</b> draw the lines, with a frame or just as a cross. They become booktabs.</dd></div>
+    <div><dt><svg viewBox="0 0 64 28"><circle cx="16" cy="14" r="8"/><circle cx="48" cy="14" r="8"/><circle cx="48" cy="14" r="5.5"/><path d="M24 12c7-5 10-5 16 0M37 9.5l3 2.5-4 1"/><path d="M1 14h6M5 12l2 2-2 2"/></svg></dt>
+      <dd><b>Automata and graphs:</b> circles, arrows, a double circle for final states, an arrow from outside for the start. They become TikZ.</dd></div>
+    <div><dt><svg viewBox="0 0 64 28"><rect x="5" y="4" width="54" height="20" rx="2"/><path d="M12 15c4-4 8-4 12 0s9 3 14-1"/></svg></dt>
+      <dd><b>A box</b> around a key sentence or a formula gets a frame.</dd></div>
+    <div><dt><svg viewBox="0 0 64 28"><path d="M8 18c5-9 9-9 10 0s5 6 8-2 6-6 8 1"/><path d="M4 22l6-14 4 14 5-14 4 14 5-14 4 14" class="r"/></svg></dt>
+      <dd><b>Scribbling over</b> something deletes it. <b>Pencil</b> and <b>highlighter</b> are just for you and stay out of the LaTeX.</dd></div>
+    <div><dt><svg viewBox="0 0 64 28"><text x="4" y="18">&lt;/&gt;</text><path d="M30 14c4-4 8-4 12 0"/></svg></dt>
+      <dd><b>Code, formulas, freehand:</b> tap the paragraph in the margin and switch it. Every reading can be corrected there.</dd></div>
+  </dl>
+  <h3>Gestures</h3>
+  <ul class="gestures">
+    <li><b>One finger</b> scrolls, <b>two fingers</b> zoom</li>
+    <li><b>Tap with two fingers:</b> undo, <b>with three:</b> redo</li>
+    <li><b>The eraser end or the side button</b> of the stylus erases</li>
+    <li><b>Lasso:</b> move, scale by the corners, recolor</li>
+  </ul>
+  <div class="btnrow edit"><button id="example">Open the example notebook</button></div>
+</div>
+
+<div id="cardmenu" class="popover cardmenu" hidden></div>
 
 <input id="pdfInput" type="file" accept="application/pdf,.pdf" hidden>
 <div id="toast" hidden></div>

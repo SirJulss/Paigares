@@ -1,5 +1,6 @@
 [workspace]
-members = ["crates/paigares-core", "crates/paigares-server"]
+members = ["crates/paigares-core", "crates/paigares-server", "crates/paigares-app"]
+default-members = ["crates/paigares-core", "crates/paigares-server"]
 resolver = "3"
 
 [workspace.package]
@@ -11,6 +12,7 @@ repository = "https://github.com/SirJulss/Paigares"
 
 [workspace.dependencies]
 paigares-core = { path = "crates/paigares-core" }
+paigares-server = { path = "crates/paigares-server" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 thiserror = "2"

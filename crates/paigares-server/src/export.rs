@@ -4,9 +4,7 @@
 //! Ported from server/export.py.
 
 use std::collections::HashMap;
-use std::ffi::CString;
 use std::io;
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -19,8 +17,9 @@ pub const ENGINES: [&str; 4] = ["latexmk", "pdflatex", "lualatex", "tectonic"];
 pub const TIMEOUT: Duration = Duration::from_secs(240);
 
 /// Python's shutil.which: the first executable `name` on PATH.
+/// On Windows also `name`.exe and the other endings in PATHEXT.
 pub fn which(name: &str) -> Option<PathBuf> {
-    if name.contains('/') {
+    if name.contains('/') || name.contains(std::path::MAIN_SEPARATOR) {
         let p = PathBuf::from(name);
         return is_executable(&p).then_some(p);
     }
@@ -29,14 +28,37 @@ pub fn which(name: &str) -> Option<PathBuf> {
     if path.is_empty() {
         return None;
     }
-    std::env::split_paths(&path).map(|d| d.join(name)).find(|p| is_executable(p))
+    let names = exe_names(name);
+    std::env::split_paths(&path).flat_map(|d| names.iter().map(move |n| d.join(n))).find(|p| is_executable(p))
+}
+
+#[cfg(windows)]
+fn exe_names(name: &str) -> Vec<String> {
+    if Path::new(name).extension().is_some() {
+        return vec![name.to_owned()];
+    }
+    let ext = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
+    ext.split(';').filter(|e| !e.is_empty()).map(|e| format!("{name}{}", e.to_ascii_lowercase())).collect()
+}
+
+#[cfg(not(windows))]
+fn exe_names(name: &str) -> Vec<String> {
+    vec![name.to_owned()]
 }
 
 /// There, not a folder, and executable for us (os.access(p, X_OK)).
+#[cfg(unix)]
 pub(crate) fn is_executable(p: &Path) -> bool {
-    let Ok(c) = CString::new(p.as_os_str().as_bytes()) else { return false };
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(c) = std::ffi::CString::new(p.as_os_str().as_bytes()) else { return false };
     // SAFETY: access() only reads the NUL-terminated path it is given.
     p.exists() && !p.is_dir() && unsafe { libc::access(c.as_ptr(), libc::X_OK) == 0 }
+}
+
+/// There and not a folder (Windows has no executable bit).
+#[cfg(not(unix))]
+pub(crate) fn is_executable(p: &Path) -> bool {
+    p.is_file()
 }
 
 /// Where each TeX program is (None: not installed).
@@ -77,7 +99,7 @@ fn ending_in(dir: &Path, suffix: &str) -> Vec<PathBuf> {
         .into_iter()
         .flatten()
         .flatten()
-        .filter(|e| e.file_name().as_bytes().ends_with(suffix.as_bytes()))
+        .filter(|e| e.file_name().to_string_lossy().ends_with(suffix))
         .map(|e| e.path())
         .filter(|p| p.is_file())
         .collect();
@@ -143,15 +165,16 @@ async fn build(name: &'static str, tex_path: &Path, lua: bool, static_dir: &Path
 /// Then it is killed together with what it started (latexmk runs pdflatex), so nothing keeps
 /// working on a folder that is about to be removed.
 async fn run(cmd: &[String], dir: &Path, timeout: Duration) -> io::Result<Option<(bool, String)>> {
-    let mut child = tokio::process::Command::new(&cmd[0])
+    let mut child = tokio::process::Command::new(&cmd[0]);
+    child
         .args(&cmd[1..])
         .current_dir(dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .process_group(0)
-        .kill_on_drop(true)
-        .spawn()?;
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    child.process_group(0);
+    let mut child = child.kill_on_drop(true).spawn()?;
     let pid = child.id();
     let mut so = child.stdout.take().ok_or_else(|| io::Error::other("no stdout"))?;
     let mut se = child.stderr.take().ok_or_else(|| io::Error::other("no stderr"))?;
@@ -166,12 +189,15 @@ async fn run(cmd: &[String], dir: &Path, timeout: Duration) -> io::Result<Option
     match done {
         Ok(r) => r.map(Some),
         Err(_) => {
+            #[cfg(unix)]
             if let Some(pid) = pid {
                 // SAFETY: killpg() has no memory effects; the group is the one our child leads.
                 unsafe {
                     libc::killpg(pid as libc::pid_t, libc::SIGKILL);
                 }
             }
+            #[cfg(not(unix))]
+            let _ = pid;
             let _ = child.kill().await;
             Ok(None)
         }

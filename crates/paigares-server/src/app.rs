@@ -1,21 +1,21 @@
 //! The web server: the pen UI, the notebook API and recognition.
 //!
-//! Same addresses, status codes and error texts as the Python server it replaces (server/app.py), so
-//! the UI and tests/test_server.py work against either. Every address is for this computer only,
-//! except the sync addresses devices use with their token (sync_api); writes go through the replica,
-//! so other devices get them.
+//! Every address is for this computer only, except the sync addresses devices use with their token
+//! (sync_api) and, on a home server, the pages for browsers that logged in with a pairing code (see
+//! [`access`]). Writes go through the replica, so other devices get them.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use axum::body::{Body, Bytes};
-use axum::extract::{DefaultBodyLimit, Path as UrlPath, Query, Request, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, Path as UrlPath, Query, Request, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::Router;
-use paigares_core::replica::Replica;
+use paigares_core::replica::{Replica, Role};
 use paigares_core::store::StoreError;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -27,7 +27,7 @@ use crate::recognize::Recognizer;
 use crate::sync_api::{self, Devices};
 use crate::sync_client::{self, SyncClient};
 
-const MAX_JSON: usize = 16 << 20; // recognition images, LaTeX
+pub(crate) const MAX_JSON: usize = 16 << 20; // recognition images, LaTeX
 pub(crate) const MAX_NOTEBOOK: usize = 128 << 20; // a whole notebook in one body: old clients saving, imports, sync
 const MAX_PDF: u64 = 300 << 20; // imported PDFs, the handwriting export
 const DRAIN: usize = 1 << 20; // an unread body up to this size is read and dropped before an error
@@ -43,7 +43,16 @@ pub struct AppState {
     pub client: Option<Arc<SyncClient>>,
     pub version: String,
     pub static_dir: PathBuf,
+    /// A home server without models: its notebooks can be looked at, not changed.
+    pub read_only: bool,
+    /// This device has its handwriting read by its home server, though it may have models itself.
+    pub use_server: AtomicBool,
+    /// Where that choice is kept (config.json); None: it is not kept.
+    pub config_file: Option<PathBuf>,
 }
+
+/// The cookie of a browser logged in to a home server's pages.
+const SESSION_COOKIE: &str = "paigares_session";
 
 type St = State<Arc<AppState>>;
 
@@ -319,10 +328,13 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/notebooks/{slug}/open", post(api_open))
         .route("/api/search", get(api_search))
         .route("/api/recognize", post(api_recognize))
+        .route("/api/settings/recognition", post(api_recognition_place))
+        .route("/api/web/login", post(api_web_login))
+        .route("/api/web/logout", post(api_web_logout))
         .merge(sync_api::local_routes())
         .merge(sync_client::routes())
         .fallback(fallback)
-        .layer(middleware::from_fn(local_only));
+        .layer(middleware::from_fn_with_state(state.clone(), access));
     sync_api::remote_routes()
         .layer(middleware::from_fn(no_store))
         .merge(local)
@@ -337,23 +349,78 @@ async fn no_store(req: Request, next: Next) -> Response {
     r
 }
 
-/// Refuse requests for other host names (DNS rebinding) and writes from other web pages; every answer
-/// gets no-store and nosniff unless it says otherwise.
-async fn local_only(req: Request, next: Next) -> Response {
-    let h = req.headers();
-    let host = header_str(h, header::HOST);
+/// Addresses only the computer itself may use, never a browser elsewhere: pairing codes, the device
+/// list, opening a folder, this device's own sync and recognition settings.
+fn server_only(path: &str) -> bool {
+    path.starts_with("/api/sync/") || path.starts_with("/api/settings/") || (path.starts_with("/api/notebooks/") && path.ends_with("/open"))
+}
+
+/// What a read-only home server still lets one do that is not a GET: make pairing codes, remove
+/// devices and browsers, typeset a PDF, open a folder, log in and out.
+fn allowed_read_only(path: &str) -> bool {
+    path == "/api/sync/codes"
+        || path.starts_with("/api/sync/devices/")
+        || path.starts_with("/api/sync/browsers/")
+        || path.starts_with("/api/web/")
+        || (path.starts_with("/api/notebooks/") && (path.ends_with("/pdf") || path.ends_with("/open")))
+}
+
+fn cookie<'a>(h: &'a HeaderMap, name: &str) -> &'a str {
+    h.get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .find_map(|kv| kv.trim().strip_prefix(name)?.strip_prefix('='))
+        .unwrap_or("")
+}
+
+fn is_local_host(host: &str) -> bool {
     let host = host.rsplit_once(':').map_or(host, |(a, p)| if p.bytes().all(|c| c.is_ascii_digit()) { a } else { host });
-    let mut good = matches!(host, "127.0.0.1" | "localhost" | "[::1]");
-    if good && !matches!(*req.method(), Method::GET | Method::HEAD) {
-        let origin = header_str(h, header::ORIGIN);
-        if !origin.is_empty() && !matches!(origin_host(origin).as_deref(), Some("127.0.0.1" | "localhost" | "::1" | "[::1]")) {
-            good = false;
+    matches!(host, "127.0.0.1" | "localhost" | "[::1]")
+}
+
+/// Who may do what.
+/// - This computer (the request comes from a loopback address, with Host 127.0.0.1 or localhost;
+///   other names are refused, against DNS rebinding): everything; writes only from its own pages
+///   (Origin).
+/// - Another computer, only on a home server: the UI's files, logging in with a pairing code, and,
+///   with the login cookie, the notebooks; never the addresses in [`server_only`].
+/// - A home server without models changes nothing, whoever asks ([`allowed_read_only`] aside).
+///
+/// Every answer gets no-store and nosniff unless it says otherwise.
+async fn access(State(st): St, req: Request, next: Next) -> Response {
+    let h = req.headers();
+    let path = req.uri().path().to_owned();
+    let write = !matches!(*req.method(), Method::GET | Method::HEAD);
+    let host = header_str(h, header::HOST).to_owned();
+    let origin = header_str(h, header::ORIGIN).to_owned();
+    // without the peer's address (a router served without connect info, as in tests) the Host decides
+    let from_here = req.extensions().get::<ConnectInfo<std::net::SocketAddr>>().is_none_or(|c| c.0.ip().is_loopback());
+    let refusal = if from_here && is_local_host(&host) {
+        (write && !origin.is_empty() && !matches!(origin_host(&origin).as_deref(), Some("127.0.0.1" | "localhost" | "::1" | "[::1]")))
+            .then(|| ApiError::new(403, "local requests only"))
+    } else {
+        match st.devices.as_ref().filter(|_| st.replica.role() == Role::Hub) {
+            None => Some(ApiError::new(403, "local requests only")),
+            Some(_) if !path.starts_with("/api/") => write.then(|| ApiError::new(404, "unknown address")),
+            Some(_) if server_only(&path) => Some(ApiError::new(403, "only on the server itself")),
+            Some(_) if write && !origin.is_empty() && origin.split_once("://").map(|x| x.1) != Some(host.as_str()) => {
+                Some(ApiError::new(403, "writes only from this server's own pages"))
+            }
+            Some(d) if path != "/api/web/login" && !d.check_browser(cookie(h, SESSION_COOKIE)) => {
+                Some(ApiError::Http(StatusCode::UNAUTHORIZED, "log in with a pairing code".into()))
+            }
+            Some(_) => None,
         }
-    }
-    if !good {
+    };
+    let refusal = refusal.or_else(|| {
+        (write && st.read_only && !allowed_read_only(&path))
+            .then(|| ApiError::new(403, "this home server only shows the notebooks: start it with --ai to write here"))
+    });
+    if let Some(e) = refusal {
         let (_, body) = req.into_parts();
         drain(body).await;
-        let mut r = ApiError::new(403, "local requests only").into_response();
+        let mut r = e.into_response();
         base_headers(&mut r, "no-store");
         return r;
     }
@@ -362,6 +429,36 @@ async fn local_only(req: Request, next: Next) -> Response {
     hs.entry(header::CACHE_CONTROL).or_insert(HeaderValue::from_static("no-store"));
     hs.entry(header::X_CONTENT_TYPE_OPTIONS).or_insert(HeaderValue::from_static("nosniff"));
     r
+}
+
+/// {code, name} -> sets the login cookie of a browser on another computer.
+async fn api_web_login(State(st): St, headers: HeaderMap, body: Body) -> ApiResult {
+    let devs = sync_api::devices(&st)?.clone();
+    let b = json_body(&headers, body, 4096).await?;
+    let code = b.get("code").and_then(Value::as_str).unwrap_or("").to_owned();
+    let name = b.get("name").and_then(Value::as_str).unwrap_or("").to_owned();
+    let token = blocking(move || devs.pair_browser(&code, &name).map_err(StoreError::Io)).await?;
+    let Some(token) = token else {
+        return Err(ApiError::new(403, "wrong or expired code: make a new one"));
+    };
+    let secure = if header_str(&headers, HeaderName::from_static("x-forwarded-proto")) == "https" { "; Secure" } else { "" };
+    let cookie = format!("{SESSION_COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000{secure}");
+    let mut r = json_response(StatusCode::OK, &json!({"ok": true}));
+    if let Ok(v) = HeaderValue::from_str(&cookie) {
+        r.headers_mut().insert(header::SET_COOKIE, v);
+    }
+    Ok(r)
+}
+
+async fn api_web_logout(State(st): St, headers: HeaderMap) -> ApiResult {
+    let token = cookie(&headers, SESSION_COOKIE).to_owned();
+    if let (Ok(devs), false) = (sync_api::devices(&st), token.is_empty()) {
+        let devs = devs.clone();
+        blocking(move || devs.remove_browser(&token).map_err(StoreError::Io)).await?;
+    }
+    let mut r = json_response(StatusCode::OK, &json!({"ok": true}));
+    r.headers_mut().insert(header::SET_COOKIE, HeaderValue::from_static("paigares_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"));
+    Ok(r)
 }
 
 fn origin_host(origin: &str) -> Option<String> {
@@ -429,19 +526,92 @@ fn check_slug(slug: &str) -> Result<(), ApiError> {
 
 // ------------------------------------------------------------------ API
 
+/// Where handwriting is read: "device" (this computer's models), "server" (the home server's) or
+/// "none".
+fn recognition_place(st: &AppState) -> &'static str {
+    let paired = st.client.as_ref().is_some_and(|c| c.paired());
+    if paired && (st.use_server.load(Ordering::Relaxed) || st.recognizer.is_none()) {
+        "server"
+    } else if st.recognizer.is_some() {
+        "device"
+    } else {
+        "none"
+    }
+}
+
 async fn api_status(State(st): St) -> ApiResult {
     let mut models = serde_json::Map::new();
-    for (role, m) in &st.models {
-        models.insert((*role).to_owned(), m.status().await);
+    let place = recognition_place(&st);
+    match place {
+        "device" => {
+            for (role, m) in &st.models {
+                models.insert((*role).to_owned(), m.status().await);
+            }
+        }
+        "server" => {
+            let (state, detail) = match st.client.as_ref().and_then(|c| c.server_ai()) {
+                Some(true) => ("ready", "read by the home server".to_owned()),
+                Some(false) => ("missing", "the home server runs no models: start it with --ai".to_owned()),
+                None => ("starting", st.client.as_ref().and_then(|c| c.last_error()).unwrap_or_else(|| "asking the home server".into())),
+            };
+            models.insert("server".into(), json!({"state": state, "detail": detail}));
+        }
+        _ if !st.read_only => {
+            models.insert("text".into(), json!({"state": "missing", "detail": "no models on this device: pair it with a home server that runs them (Settings, Sync)"}));
+        }
+        _ => {}
     }
     ok(json!({
         "version": st.version,
         "models": models,
+        "recognition": place,
+        "canChooseRecognition": st.recognizer.is_some() && st.client.is_some(),
+        "role": st.replica.role(),
+        "readOnly": st.read_only,
         "latex": export::engine_name(false),
         "lualatex": export::engine_name(true).is_some_and(|e| e == "lualatex"),
         "data": st.replica.store.root.display().to_string(),
         "device": st.replica.device(),
     }))
+}
+
+/// {place: "device" | "server"}: have handwriting read here or by the home server. Models that are
+/// no longer needed stop (freeing their memory) and start again when chosen.
+async fn api_recognition_place(State(st): St, headers: HeaderMap, body: Body) -> ApiResult {
+    let b = json_body(&headers, body, 4096).await?;
+    let server = match b.get("place").and_then(Value::as_str) {
+        Some("server") => true,
+        Some("device") => false,
+        _ => return Err(ApiError::new(400, "place: device or server")),
+    };
+    if st.recognizer.is_none() {
+        return Err(ApiError::new(409, "this device has no models of its own"));
+    }
+    st.use_server.store(server, Ordering::Relaxed);
+    for (_, m) in &st.models {
+        let m = m.clone();
+        if server {
+            tokio::spawn(async move { m.stop().await });
+        } else {
+            tokio::spawn(async move { m.start().await });
+        }
+    }
+    if let Some(f) = st.config_file.clone() {
+        blocking(move || {
+            let mut cfg = match std::fs::read(&f) {
+                Ok(b) => serde_json::from_slice::<serde_json::Map<String, Value>>(&b).unwrap_or_default(),
+                Err(_) => serde_json::Map::new(),
+            };
+            cfg.insert("recognition".into(), json!(if server { "server" } else { "device" }));
+            if let Some(d) = f.parent() {
+                std::fs::create_dir_all(d)?;
+            }
+            std::fs::write(&f, serde_json::to_string_pretty(&cfg).unwrap_or_default())?;
+            Ok(())
+        })
+        .await?;
+    }
+    ok(json!({"recognition": recognition_place(&st)}))
 }
 
 async fn api_list(State(st): St) -> ApiResult {
@@ -528,6 +698,19 @@ async fn api_pdf(State(st): St, UrlPath(slug): UrlPath<String>, headers: HeaderM
         e => e,
     })?;
     let lua = tokio::fs::read_to_string(&tex).await.is_ok_and(|t| t.contains("{minecraftex}"));
+    if export::engine_name(lua).is_none()
+        && let Some(c) = st.client.as_ref().filter(|c| c.paired())
+    {
+        // no TeX here (a phone): the home server typesets it
+        let source = tokio::fs::read_to_string(&tex).await.map_err(|e| ApiError::new(500, e.to_string()))?;
+        return match c.latex(&source, lua).await? {
+            Ok((pdf, engine)) => {
+                tokio::fs::write(tex.with_extension("pdf"), pdf).await.map_err(|e| ApiError::new(500, e.to_string()))?;
+                ok(json!({"ok": true, "engine": format!("{engine} on the home server")}))
+            }
+            Err(r) => Ok(json_response(StatusCode::UNPROCESSABLE_ENTITY, &r)),
+        };
+    }
     let mut r = export::compile_pdf(&tex, lua, &st.static_dir, export::TIMEOUT).await;
     let good = r.get("ok").and_then(Value::as_bool).unwrap_or(false);
     if let Some(o) = r.as_object_mut() {
@@ -657,11 +840,11 @@ async fn api_recognize(State(st): St, headers: HeaderMap, body: Body) -> ApiResu
 /// Read handwriting with this computer's models, or else with the server's.
 pub(crate) async fn recognize(st: &AppState, headers: &HeaderMap, body: Body) -> ApiResult {
     let b = json_body(headers, body, MAX_JSON).await?;
-    let Some(recognizer) = &st.recognizer else {
-        return match &st.client {
-            Some(c) if c.paired() => ok(c.recognize(&b).await?),
-            _ => Err(ApiError::new(503, "no models on this device: pair it with a Paigares server to read handwriting")),
-        };
+    let recognizer = match (recognition_place(st), &st.recognizer, &st.client) {
+        ("server", _, Some(c)) => return ok(c.recognize(&b).await?),
+        ("device", Some(r), _) => r,
+        _ if st.read_only => return Err(ApiError::new(503, "this home server reads no handwriting: start it with --ai")),
+        _ => return Err(ApiError::new(503, "no models on this device: pair it with a home server that runs them")),
     };
     let s = |k: &str, d: &str| -> String {
         match b.get(k) {
@@ -692,5 +875,12 @@ mod tests {
         assert_eq!(origin_host("https://example.com").as_deref(), Some("example.com"));
         assert_eq!(origin_host("http://[::1]:80").as_deref(), Some("::1"));
         assert_eq!(percent_decode("..%2Fnotebook.json"), "../notebook.json");
+        let mut h = HeaderMap::new();
+        h.insert(header::COOKIE, HeaderValue::from_static("a=1; paigares_session=abc; b=2"));
+        assert_eq!(cookie(&h, SESSION_COOKIE), "abc");
+        assert_eq!(cookie(&HeaderMap::new(), SESSION_COOKIE), "");
+        assert!(is_local_host("127.0.0.1:8765") && is_local_host("localhost") && !is_local_host("nas:8765"));
+        assert!(server_only("/api/sync/codes") && server_only("/api/notebooks/x/open") && !server_only("/api/notebooks/x"));
+        assert!(allowed_read_only("/api/notebooks/x/pdf") && !allowed_read_only("/api/notebooks/x"));
     }
 }

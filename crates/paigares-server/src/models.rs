@@ -12,7 +12,6 @@
 
 use std::fmt;
 use std::fs::{self, OpenOptions};
-use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
@@ -373,12 +372,20 @@ impl Model {
             cmd.args(self.args()).stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log);
             // A session of its own (Python: start_new_session=True), so Ctrl+C in a terminal reaches
             // only Paigares, which then stops the server itself.
+            #[cfg(unix)]
             // SAFETY: setsid() is async-signal-safe and touches no memory of the parent.
             unsafe {
+                use std::os::unix::process::CommandExt;
                 cmd.pre_exec(|| {
                     libc::setsid();
                     Ok(())
                 });
+            }
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                cmd.creation_flags(CREATE_NO_WINDOW);
             }
             cmd.spawn()
         };
@@ -528,10 +535,13 @@ fn stop_child(child: &mut Child) {
     if !matches!(child.try_wait(), Ok(None)) {
         return; // ended (and reaped) already
     }
+    #[cfg(unix)]
     // SAFETY: kill() has no memory effects; the pid is our child, not yet reaped, so not reused.
     unsafe {
         libc::kill(child.id() as libc::pid_t, libc::SIGTERM);
     }
+    #[cfg(not(unix))]
+    let _ = child.kill();
     let t0 = Instant::now();
     while matches!(child.try_wait(), Ok(None)) && t0.elapsed() < STOP_GRACE {
         std::thread::sleep(Duration::from_millis(50));
@@ -544,7 +554,13 @@ fn stop_child(child: &mut Child) {
 
 /// Python's Popen.returncode: the exit code, or minus the signal that ended the process.
 fn returncode(status: ExitStatus) -> i32 {
-    status.code().unwrap_or_else(|| -status.signal().unwrap_or(0))
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        status.code().unwrap_or_else(|| -status.signal().unwrap_or(0))
+    }
+    #[cfg(not(unix))]
+    status.code().unwrap_or(-1)
 }
 
 /// Python's str() of a JSON value; a missing key is "".
@@ -672,7 +688,7 @@ pub(crate) mod fake {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::sync::atomic::Ordering;

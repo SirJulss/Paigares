@@ -83,6 +83,7 @@ export class Sheet {
     this.eraserSize = 14; // css px, for the precise eraser
     this.dark = false;
     this.fingerDraws = false;
+    this.readOnly = false; // a home server's pages: look, scroll and zoom, but do not change
     this.tiles = new Map();
     this.pool = [];
     this.rs = 0;
@@ -665,7 +666,7 @@ export class Sheet {
     const pt = e.pointerType;
     if (pt === 'touch') {
       if ((this.act && this.act.pointerType === 'pen') || now() - this.penNear < 500) return; // palm
-      if (this.fingerDraws && !this.penSeen && !this.touches.size && !this.act) return this.begin(e, this.toolAction(e));
+      if (this.fingerDraws && !this.readOnly && !this.penSeen && !this.touches.size && !this.act) return this.begin(e, this.toolAction(e));
       this.touches.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY });
       if (this.act && this.act.pointerType === 'touch') this.abortAct();
       this.startGesture();
@@ -677,7 +678,7 @@ export class Sheet {
       this.gesture = null;
     }
     if (this.act) return;
-    if (pt === 'mouse' && e.button === 1) return this.begin(e, 'pan');
+    if ((pt === 'mouse' && e.button === 1) || this.readOnly) return this.begin(e, 'pan');
     this.begin(e, this.toolAction(e));
   }
   toolAction(e) {

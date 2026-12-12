@@ -1,0 +1,8 @@
+.git
+target
+**/node_modules
+crates/paigares-app/gen
+docs
+tools
+tests
+models
