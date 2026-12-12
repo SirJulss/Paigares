@@ -465,7 +465,7 @@ body.dragging { cursor: col-resize; user-select: none; }
 /* ------------------------------------------------------------ who sees what */
 /* .wide: in the top bar only where there is room; on a phone they are in the menu (.narrow) */
 .narrow, .narrow-i, .popover .navrow.narrow { display: none; }
-body.readonly .edit, body.remote .local, body.android .local { display: none !important; }
+body.readonly .edit, body.remote .local, body.android .local, body.android #fullBtn { display: none !important; }
 body.readonly #title { pointer-events: none; }
 body.readonly .addpage, body.readonly .selmenu { display: none !important; }
 /* nobody reads handwriting on a read-only server: what no device has read yet is marked, not loading */
