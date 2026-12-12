@@ -2,8 +2,7 @@
 
 A notebook for your stylus that turns your handwriting into LaTeX. You write as you would on
 paper. In the background, Kladde picks out headings, lists, formulas, tables and automata and
-sets them as a LaTeX document. Your handwriting is always kept: the recognition is one reading
-of your pages, not a replacement for them.
+sets them as a LaTeX document. Your handwriting is always saved next to the LaTeX.
 
 Everything runs on your own computer. There is no account and no cloud, and once it is set up
 Kladde needs no internet connection.
@@ -19,7 +18,7 @@ Kladde needs no internet connection.
   of the stylus erases directly. Scribbling over something deletes it, too.
 - Lasso: move a selection, scale it by its corners, recolor, copy, cut, duplicate, or drag it
   onto another page.
-- Pinch with two fingers to zoom and scroll. Tap with two fingers to undo, with three to redo.
+- One finger scrolls, two fingers zoom. Tap with two fingers to undo, with three to redo.
   Your hand can rest on the screen.
 - Grid, lined, dotted and blank paper. A4 pages, or endless pages that grow to the right and
   downwards while you write.
@@ -36,8 +35,8 @@ Kladde needs no internet connection.
   stay out of the LaTeX.
 - Search across your handwriting and imported PDFs, in one notebook or all of them. It forgives
   typos and umlauts ("atomata" finds "automata", "Ubergang" finds "Übergang").
-- Export as LaTeX (`.tex` and the typeset PDF) and as a handwriting PDF that looks exactly like
-  your pages.
+- Export as LaTeX (`.tex` and the typeset PDF) and as a handwriting PDF of your pages, paper
+  pattern included.
 
 ![Notes and highlighter on an imported lecture slide](docs/screenshots/pdf.png)
 
@@ -46,7 +45,8 @@ Kladde needs no internet connection.
   locally through llama.cpp, while you keep writing.
 - The structure comes from the layout of the page: underlined lines become headings, grids of
   lines become tables (booktabs), circles with arrows become automata (TikZ), a box around a
-  sentence frames it, and "Definition", "Theorem", "Proof" and friends become environments.
+  sentence frames it, and a paragraph that starts with "Definition", "Theorem" or "Proof"
+  becomes that environment.
 - Notes can be in English or German, set per notebook. German notes get German LaTeX
   (babel `ngerman`, "Satz", "Beweis") and German keywords work as well ("Def.", "Satz", "Bsp.").
 - Tap a paragraph in the margin to correct any reading. The correction stays until you rewrite
@@ -58,8 +58,8 @@ Kladde needs no internet connection.
 
 ## Installation
 
-Tested on Linux. You need Python 3.10 or newer and a Chromium-based browser (Chromium, Chrome,
-Brave, Edge or Vivaldi) for the app window. The install script takes care of the rest:
+Kladde runs on Linux. You need Python 3.10 or newer and a Chromium-based browser (Chromium,
+Chrome, Brave, Edge or Vivaldi) for the app window. The install script takes care of the rest:
 
 ```bash
 git clone https://github.com/SirJulss/kladde.git
@@ -78,7 +78,8 @@ The script recognizes Arch (including CachyOS), Fedora and Debian/Ubuntu, and
 3. downloads the two models (about 5 GB, or about 3 GB with `--small`),
 4. puts `kladde` into `~/.local/bin` and adds an entry to your app menu.
 
-It asks before every step that installs something. Options:
+It asks before every step that installs something. So far the script has been run on Ubuntu;
+the Arch and Fedora paths are written but untested. Options:
 
 | Option | Effect |
 |---|---|
@@ -105,7 +106,7 @@ python3 kladde.py
 ## Starting
 
 Run `kladde` in a terminal or pick "Kladde" in your app menu. It opens in its own window.
-Starting it a second time brings the running window to the front instead of starting Kladde twice.
+If Kladde is already running, starting it again only opens another window for it.
 
 | Command | Effect |
 |---|---|
@@ -124,8 +125,8 @@ A stylus writes, a finger moves the page. If you want to write with your finger,
 the settings (gear icon at the top right, "This computer").
 
 Tap the active tool again to see all its colors, widths and pen types. The preview on the right
-shows what Kladde has read; the button with the TeX icon hides it, and then the whole screen
-belongs to the page.
+shows what Kladde has read; the button with the TeX icon hides it, so the page gets the full
+width.
 
 ![The home screen with your notebooks and a cheat sheet](docs/screenshots/home.png)
 
@@ -168,10 +169,10 @@ written atomically: a crash in the middle of saving never leaves half a file beh
 
 ## Stylus on Linux
 
-Kladde takes the stylus through the browser's pointer events. On Wayland (niri, GNOME, KDE),
-Chromium reports pressure and the eraser end as long as the compositor supports the tablet
-protocol, which all three do. If the stylus still acts like a mouse (no pressure, your hand
-draws strokes), running it through XWayland often helps:
+Kladde takes the stylus through the browser's pointer events. On Wayland, Chromium can report
+pressure and the eraser end if the compositor supports the tablet protocol; niri, GNOME and KDE
+do. If the stylus still acts like a mouse (no pressure, your hand draws strokes), try running
+it through XWayland:
 
 ```bash
 KLADDE_BROWSER_ARGS=--ozone-platform=x11 kladde
@@ -179,12 +180,12 @@ KLADDE_BROWSER_ARGS=--ozone-platform=x11 kladde
 
 Pick a specific browser with `KLADDE_BROWSER=brave` (or another name).
 
-## When something doesn't work
+## Troubleshooting
 
 - **Nothing gets recognized.** `kladde check` tells you whether `llama-server` and the models
   were found. The model logs are in `~/.local/share/kladde/logs/`.
-- **Recognition is slow.** Without a graphics card the first page takes a while; after that,
-  Kladde only reads what changed. `--small` or `--no-math` help on slower machines.
+- **Recognition is slow.** Without a graphics card, reading a full page for the first time can
+  take about two minutes; after that, Kladde only reads what changed. `--small` or `--no-math` help on slower machines.
 - **No PDF from the LaTeX.** TeX Live or a package is missing; the message is in the PDF tab.
   The LaTeX source is there either way.
 - **Encrypted PDFs** can be imported and written on. In the handwriting PDF they are embedded
