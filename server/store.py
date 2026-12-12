@@ -78,7 +78,7 @@ class Store:
             nb = {
                 "version": 1, "title": title.strip() or "Notizen", "created": now(), "modified": now(), "rev": 1,
                 "settings": {"lang": "de", "tableStyle": "booktabs", "pixel": False},
-                "pages": [{"id": "p1", "title": "", "strokes": [], "results": {}, "overrides": {}, "unitTypes": {}}],
+                "pages": [{"id": "p1", "title": "", "strokes": [], "results": {}, "overrides": {}, "unitTypes": []}],
             }
             if notebook:
                 nb.update({k: v for k, v in notebook.items() if k not in ("created", "rev")})

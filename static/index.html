@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="color-scheme" content="light">
+<title>Kladde</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="vendor/katex/katex.min.css">
+<link rel="stylesheet" href="css/app.css">
+<script src="vendor/katex/katex.min.js"></script>
+<script type="module" src="js/app.js"></script>
+</head>
+<body>
+
+<!-- ============================================================ home -->
+<div id="home" class="view" hidden>
+  <header class="homehead">
+    <div class="brand"><img src="icon.svg" alt="" width="34" height="34"><span>Kladde</span></div>
+    <p class="tag">Mit dem Stift schreiben, als LaTeX bekommen. Alles bleibt auf deinem Rechner.</p>
+    <span class="grow"></span>
+    <span class="status"></span>
+  </header>
+  <main class="homemain">
+    <section class="books">
+      <div class="bookbar">
+        <h2>Notizbücher</h2>
+        <span class="grow"></span>
+        <button id="example" class="ghost">Beispiel ansehen</button>
+        <button id="new">+ Neues Notizbuch</button>
+      </div>
+      <form id="newform" class="newform" hidden>
+        <input id="newtitle" placeholder="Name, z. B. Theoretische Informatik" autocomplete="off" required>
+        <button>Anlegen</button>
+        <button type="button" class="ghost" id="newcancel">Abbrechen</button>
+      </form>
+      <div id="booklist" class="booklist"></div>
+    </section>
+
+    <aside class="cheat">
+      <h2>So schreibst du für Kladde</h2>
+      <p class="muted">Kladde erkennt die Form deiner Notizen an der Anordnung auf dem Blatt. Was du schreibst, lesen zwei kleine Modelle, die lokal laufen.</p>
+      <dl>
+        <div><dt><svg viewBox="0 0 64 28"><path d="M6 15c5-9 9-9 10 0s5 6 8-2 6-6 8 1 5 4 8-3 7-3 8 2"/><path d="M4 23h56"/></svg></dt>
+          <dd><b>Überschriften</b> unterstreichen oder größer schreiben. „2.1“ davor macht einen Unterabschnitt.</dd></div>
+        <div><dt><svg viewBox="0 0 64 28"><circle cx="8" cy="8" r="2" class="f"/><path d="M16 9c4-4 8-4 12 0s9 3 14-1"/><circle cx="8" cy="20" r="2" class="f"/><path d="M16 21c5-4 9-3 13 0s8 2 12-1"/></svg></dt>
+          <dd><b>Aufzählungen</b> mit Punkt oder Strich, nummeriert mit „1.“ oder „a)“. Einrücken schachtelt.</dd></div>
+        <div><dt><svg viewBox="0 0 64 28"><text x="4" y="18">Def.</text><path d="M30 14c4-4 8-4 12 0s9 3 14-1"/></svg></dt>
+          <dd><b>Definition, Satz, Lemma, Beweis, Bsp., Merke</b> als erstes Wort: wird zur passenden Umgebung.</dd></div>
+        <div><dt><svg viewBox="0 0 64 28"><path d="M6 4v20M6 4h52M6 11h52M30 4v20M6 24h52M58 4v20"/></svg></dt>
+          <dd><b>Tabellen:</b> Linien ziehen, mit Rahmen oder nur als Kreuz. Wird zu booktabs.</dd></div>
+        <div><dt><svg viewBox="0 0 64 28"><circle cx="16" cy="14" r="8"/><circle cx="48" cy="14" r="8"/><circle cx="48" cy="14" r="5.5"/><path d="M24 12c7-5 10-5 16 0M37 9.5l3 2.5-4 1"/><path d="M1 14h6M5 12l2 2-2 2"/></svg></dt>
+          <dd><b>Automaten und Graphen:</b> Kreise, Pfeile, Doppelkreis für Endzustände, Pfeil von außen für den Start. Wird TikZ.</dd></div>
+        <div><dt><svg viewBox="0 0 64 28"><rect x="5" y="4" width="54" height="20" rx="2"/><path d="M12 15c4-4 8-4 12 0s9 3 14-1"/></svg></dt>
+          <dd><b>Kasten</b> um einen Merksatz oder eine Formel: wird umrahmt.</dd></div>
+        <div><dt><svg viewBox="0 0 64 28"><path d="M8 18c5-9 9-9 10 0s5 6 8-2 6-6 8 1"/><path d="M4 22l6-14 4 14 5-14 4 14 5-14 4 14" class="r"/></svg></dt>
+          <dd><b>Durchkritzeln</b> löscht. Der <b>Bleistift</b> ist nur für dich und landet nicht im LaTeX.</dd></div>
+        <div><dt><svg viewBox="0 0 64 28"><text x="4" y="18">&lt;/&gt;</text><path d="M30 14c4-4 8-4 12 0"/></svg></dt>
+          <dd><b>Code, Formeln, Freihand:</b> den Absatz am Rand antippen und umstellen. Jede Lesung lässt sich dort korrigieren.</dd></div>
+      </dl>
+    </aside>
+  </main>
+</div>
+
+<!-- ============================================================ a notebook -->
+<div id="book" class="view" hidden>
+  <header class="topbar">
+    <button id="back" class="ghost icon" title="Alle Notizbücher">
+      <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>
+    </button>
+    <h1 id="title" contenteditable="plaintext-only" spellcheck="false" title="Titel ändern"></h1>
+    <div class="pagebar">
+      <button id="pgprev" class="ghost icon" title="Vorige Seite"><svg viewBox="0 0 24 24"><path d="M14 6l-6 6 6 6"/></svg></button>
+      <span id="pglabel"></span>
+      <button id="pgnext" class="ghost icon" title="Nächste Seite"><svg viewBox="0 0 24 24"><path d="M10 6l6 6-6 6"/></svg></button>
+      <button id="pgadd" class="ghost icon" title="Neue Seite dahinter"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+    </div>
+    <div class="tools" role="toolbar" aria-label="Werkzeuge">
+      <button data-tool="pen" title="Stift (P)"><svg viewBox="0 0 24 24"><path d="M4 20l1.5-5L16 4.5l3.5 3.5L9 18.5z"/><path d="M14 6.5l3.5 3.5"/></svg></button>
+      <button data-tool="pencil" title="Bleistift (B): nur für dich, kommt nicht ins LaTeX"><svg viewBox="0 0 24 24"><path d="M4 20l1.5-5L16 4.5l3.5 3.5L9 18.5z" stroke-dasharray="3 2"/></svg></button>
+      <button data-tool="eraser" title="Radierer (E) – auch das Radier-Ende des Stifts oder seine Seitentaste"><svg viewBox="0 0 24 24"><path d="M8 20h12M4.5 15.5l9-9a2 2 0 0 1 2.8 0l2.2 2.2a2 2 0 0 1 0 2.8L12 18H7z"/></svg></button>
+      <button data-tool="lasso" title="Auswählen und verschieben (L)"><svg viewBox="0 0 24 24"><path d="M7 16c-3-1.5-4-4-2.5-6.5C6.5 6 12 4.5 16.5 6s4.5 5.5 1 7.5-8 2-10.5 2.5" stroke-dasharray="2.5 2"/><path d="M7 16c-1 1.5-.5 3 1 3.5"/></svg></button>
+      <span class="sep"></span>
+      <button id="undo" title="Rückgängig (Strg+Z oder mit zwei Fingern tippen)"><svg viewBox="0 0 24 24"><path d="M9 7H5V3"/><path d="M5.5 7.5A8 8 0 1 1 6 17"/></svg></button>
+      <button id="redo" title="Wiederholen (Strg+Umschalt+Z oder mit drei Fingern tippen)"><svg viewBox="0 0 24 24"><path d="M15 7h4V3"/><path d="M18.5 7.5A8 8 0 1 0 18 17"/></svg></button>
+    </div>
+    <span class="grow"></span>
+    <span id="savestate" class="muted small"></span>
+    <span class="status"></span>
+    <button id="togglePreview" class="ghost" title="Vorschau ein- und ausblenden">Vorschau</button>
+    <button id="settingsBtn" class="ghost icon" title="Einstellungen"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></svg></button>
+  </header>
+
+  <main class="split">
+    <div id="sheet"></div>
+    <div id="divider" title="Ziehen zum Ändern der Breite"></div>
+    <section id="side">
+      <nav class="tabs">
+        <button data-tab="preview" class="on">Vorschau</button>
+        <button data-tab="tex">LaTeX</button>
+        <button data-tab="pdf">PDF</button>
+        <span class="grow"></span>
+        <button id="copyTex" class="ghost small" title="Ganzes Dokument als LaTeX kopieren">Kopieren</button>
+        <button id="openDir" class="ghost small" title="Ordner mit .tex und .pdf öffnen">Ordner</button>
+      </nav>
+      <div class="tab" data-tab="preview"><div id="preview" class="doc"></div></div>
+      <div class="tab" data-tab="tex" hidden><pre id="texsrc" class="texsrc"></pre></div>
+      <div class="tab pdftab" data-tab="pdf" hidden>
+        <div class="pdfbar"><button id="makePdf">PDF neu erzeugen</button><span id="pdfstate" class="muted"></span></div>
+        <pre id="pdflog" class="pdflog" hidden></pre>
+        <iframe id="pdfframe" title="PDF" hidden></iframe>
+      </div>
+      <div id="editor" class="editor" hidden></div>
+    </section>
+  </main>
+
+  <div id="settings" class="popover" hidden>
+    <h3>Dieses Notizbuch</h3>
+    <label>Sprache <select id="set-lang"><option value="de">Deutsch</option><option value="en">English</option></select></label>
+    <label>Tabellen <select id="set-table"><option value="booktabs">schön (booktabs)</option><option value="lines">mit Linien wie gezeichnet</option></select></label>
+    <label>Autor <input id="set-author" placeholder="für \author{…}"></label>
+    <label class="check"><input type="checkbox" id="set-pixel"> Pixel-Modus <span class="muted">(MinecrafTeX, PDF mit LuaLaTeX)</span></label>
+    <h3>Dieser Rechner</h3>
+    <label>Papier <select id="set-paper"><option value="kaestchen">Kästchen</option><option value="linien">Linien</option><option value="punkte">Punkte</option><option value="blanko">blanko</option></select></label>
+    <label class="check"><input type="checkbox" id="set-finger"> Mit dem Finger schreiben <span class="muted">(ohne Stift)</span></label>
+    <h3>Seite</h3>
+    <button id="set-delpage" class="ghost danger">Diese Seite löschen</button>
+  </div>
+</div>
+
+<div id="toast" hidden></div>
+</body>
+</html>

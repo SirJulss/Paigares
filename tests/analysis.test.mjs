@@ -77,6 +77,17 @@ test('nothing is lost and the band cache is reused', () => {
   }
 });
 
+test('a moved table is analysed again, its cells keep their keys', () => {
+  const { pen } = P.tablePage();
+  const cache = new Map();
+  const [t] = only(analyze(pen.strokes, { cache }).units, 'table');
+  const ids = new Set(t.ids);
+  const moved = pen.strokes.map(s => (ids.has(s.id) ? { ...s, pts: s.pts.map(p => [p[0] + 200, p[1], p[2]]), box: undefined } : s));
+  const [t2] = only(analyze(moved, { cache }).units, 'table');
+  assert.equal(Math.round(t2.box[0] - t.box[0]), 200, 'the box follows the strokes');
+  assert.deepEqual(t2.cells.map(c => c.key), t.cells.map(c => c.key), 'readings stay attached');
+});
+
 test('shapes: circle, rectangle, diamond', () => {
   const pen = new Pen(3);
   const c = pen.circle(100, 100, 40);

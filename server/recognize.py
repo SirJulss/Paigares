@@ -76,26 +76,43 @@ class Recognizer:
         self.cache: OrderedDict[str, dict] = OrderedDict()
         self.cache_size = cache_size
         self.lock = threading.Lock()
+        # one model computes at a time: on a laptop both share the same cores, and two at once take
+        # far longer than one after the other
+        self.run = threading.Lock()
 
-    def read(self, kind: str, text_png: str, math_png: str | None = None, lang: str = "de") -> dict:
+    def read(self, kind: str, text_png: str, math_png: str | None = None, lang: str = "de", fresh: bool = False,
+             mode: str = "auto") -> dict:
+        """fresh: skip the cache. mode: auto (route), text (text model only) or math (math model only:
+        the user says it is a formula)."""
+        if mode not in ("auto", "text", "math"):
+            raise ValueError(f"unbekannter Modus: {mode}")
         if kind not in KINDS:
             raise ValueError(f"unbekannte Art: {kind}")
         text_b64, math_b64 = png_b64(text_png), png_b64(math_png)
         if not text_b64:
             raise ValueError("Bild fehlt")
-        key = hashlib.sha256(f"{kind}|{lang}|{text_b64}|{math_b64 or ''}".encode()).hexdigest()
+        key = hashlib.sha256(f"{kind}|{lang}|{mode}|{text_b64}|{math_b64 or ''}".encode()).hexdigest()
         with self.lock:
-            if key in self.cache:
+            if key in self.cache and not fresh:
                 self.cache.move_to_end(key)
                 return {**self.cache[key], "cached": True}
         t0 = time.time()
-        raw, timing = self.text.chat(text_b64, TASK[kind], system=system_for(lang), max_tokens=320 if kind == "code" else 256)
+        if mode == "math" and self.math is not None and math_b64:
+            with self.run:
+                mraw, mt = self.math.chat(math_b64, UNIMUMER_PROMPT, max_tokens=256)
+            m = clean_latex(tidy_spacing(mraw))
+            out = {"latex": f"${m}$" if m else "", "model": "math", "raw": {"math": mraw}, "timings": {"math": mt},
+                   "ms": round((time.time() - t0) * 1000)}
+            return self._keep(key, out)
+        with self.run:
+            raw, timing = self.text.chat(text_b64, TASK[kind], system=system_for(lang), max_tokens=320 if kind == "code" else 256)
         reading = clean_reading(raw, kind)
         out = {"latex": reading, "model": "text", "raw": {"text": raw}, "timings": {"text": timing}}
-        formula = math_only(reading) if kind != "code" else None
+        formula = math_only(reading) if kind != "code" and mode == "auto" else None
         if formula is not None and math_b64 and self.math is not None and self.math.state in ("ready", "starting"):
             try:
-                mraw, mt = self.math.chat(math_b64, UNIMUMER_PROMPT, max_tokens=256)
+                with self.run:
+                    mraw, mt = self.math.chat(math_b64, UNIMUMER_PROMPT, max_tokens=256)
                 m = clean_latex(tidy_spacing(mraw))
                 out["raw"]["math"] = mraw
                 out["timings"]["math"] = mt
@@ -106,6 +123,9 @@ class Recognizer:
             except ModelError as e:  # the text model's reading stands
                 out["math_error"] = str(e)
         out["ms"] = round((time.time() - t0) * 1000)
+        return self._keep(key, out)
+
+    def _keep(self, key: str, out: dict) -> dict:
         with self.lock:
             self.cache[key] = out
             while len(self.cache) > self.cache_size:

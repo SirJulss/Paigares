@@ -37,9 +37,10 @@ MODEL_SETS = {
     },
 }
 # llama-server flags per model. Uni-MuMER saw 65,536 to 262,144 px images in training (64 to 256 tokens).
+# --poll 0: idle threads sleep instead of spinning, so the two servers do not slow each other down.
 FLAGS = {
-    "text": ["-c", "4096", "--image-max-tokens", "1024"],
-    "math": ["-c", "2048", "--image-min-tokens", "64", "--image-max-tokens", "256"],
+    "text": ["-c", "4096", "--image-max-tokens", "1024", "--poll", "0"],
+    "math": ["-c", "2048", "--image-min-tokens", "64", "--image-max-tokens", "256", "--poll", "0"],
 }
 
 

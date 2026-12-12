@@ -170,6 +170,10 @@ class ServerTest(unittest.TestCase):
         self.assertEqual((r["latex"], r["model"], r.get("cached")), ("$q_1$", "text", None), "q_1 vs q^{1}: the usual reading")
         code, r = self.req("POST", "/api/recognize", {"kind": "label", "text": png, "math": png})
         self.assertTrue(r["cached"])
+        code, r = self.req("POST", "/api/recognize", {"kind": "cell", "text": png, "math": png, "mode": "math"})
+        self.assertEqual((r["model"], r["latex"]), ("math", "$q^{1}$"), "the user said: a formula")
+        code, r = self.req("POST", "/api/recognize", {"kind": "line", "text": png, "math": png, "mode": "text"})
+        self.assertEqual((r["model"], r["latex"]), ("text", "$x ^ 2$"), "the user said: text")
         sys_msg = self.text.calls[-1]["messages"][0]
         self.assertEqual(sys_msg["role"], "system")
         self.assertIn("German", sys_msg["content"])

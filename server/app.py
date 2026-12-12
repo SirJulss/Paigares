@@ -208,7 +208,8 @@ def make_handler(app: App):
         @route("POST", r"/api/recognize")
         def api_recognize(self):
             b = self._body()
-            r = app.recognizer.read(str(b.get("kind") or "line"), b.get("text"), b.get("math"), str(b.get("lang") or "de"))
+            r = app.recognizer.read(str(b.get("kind") or "line"), b.get("text"), b.get("math"), str(b.get("lang") or "de"),
+                                     bool(b.get("fresh")), str(b.get("mode") or "auto"))
             self._json(200, r)
 
     return Handler

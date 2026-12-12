@@ -537,7 +537,9 @@ export function analyze(strokes, opt = {}) {
   const cache = opt.cache || new Map();
   const units = [];
   for (const band of bands(prepared, S)) {
-    const k = S + '|' + hashIds(sortedIds(band.strokes.map(s => s.id)));
+    // ids alone are not enough: a lasso move keeps the ids but changes where the strokes are
+    const sig = [...band.strokes].sort((a, b) => a.id - b.id).flatMap(s => [s.id, Math.round(s.box[0] * 4), Math.round(s.box[1] * 4)]);
+    const k = S + '|' + hashIds(sig);
     let res = cache.get(k);
     if (!res) {
       res = analyzeBand(band.strokes, S);
