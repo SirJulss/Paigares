@@ -62,11 +62,11 @@ Paigares runs on Linux. It opens in a Chromium-based browser (Chromium, Chrome, 
 Vivaldi) as its own window. The install script takes care of the rest:
 
 ```bash
-git clone https://github.com/SirJulss/kladde.git
+git clone https://github.com/SirJulss/paigares.git
 ```
 
 ```bash
-cd kladde && ./install.sh
+cd paigares && ./install.sh
 ```
 
 The script recognizes Arch (including CachyOS), Fedora and Debian/Ubuntu, and
