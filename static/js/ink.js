@@ -18,7 +18,7 @@ export const TOOLS = {
   pen: { label: 'Fountain pen', width: 2.3, base: 0.45, gain: 0.9 },
   ball: { label: 'Ballpoint', width: 2.0, base: 0.85, gain: 0.3 },
   pencil: { label: 'Pencil', width: 1.5, base: 0.45, gain: 0.9, color: '#9aa3ae', darkColor: '#8b939e' },
-  marker: { label: 'Highlighter', width: 16, base: 1, gain: 0, color: '#f5d33f', alpha: 0.4, darkAlpha: 0.5 },
+  marker: { label: 'Highlighter', width: 16, base: 1, gain: 0, color: '#f5d33f', alpha: 0.4, darkAlpha: 0.28 },
 };
 // width choices per tool (fine, medium, thick)
 export const WIDTHS = { pen: [1.4, 2.3, 3.6], ball: [1.3, 2.0, 3.1], pencil: [1.0, 1.5, 2.4], marker: [10, 16, 26] };

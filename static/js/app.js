@@ -663,8 +663,9 @@ function renderBrushbar() {
   const i = Math.max(0, ws.findIndex(x => Math.abs(x - w) < 0.01));
   const color = b.color || (tool === 'pencil' ? '#8b8f96' : 'var(--ink)');
   const names = ['fine', 'medium', 'thick'];
-  el.innerHTML = (tool === 'pencil' ? '' : `<button class="state color" data-pop style="--c:${color}" title="Colour" aria-label="Colour"></button>`)
-    + `<button class="state width" data-pop title="Width: ${names[i] || 'own'}" aria-label="Width"><i style="height:${tool === 'marker' ? 4 + i * 3 : 1.5 + i * 1.6}px"></i></button>`;
+  el.innerHTML = tool === 'pencil'
+    ? `<button class="state width" data-pop title="Width: ${names[i] || 'own'}" aria-label="Pencil width"><i style="height:${1.5 + i * 1.6}px"></i></button>`
+    : `<button class="state color" data-pop style="--c:${color}" title="Color, width${tool === 'pen' ? ', pen type' : ''}" aria-label="Color and width"></button>`;
 }
 // short: the top bar has little room, the popover has more
 function typesHtml(b, short = false) {
@@ -708,8 +709,8 @@ function brushPopHtml(tool) {
     h += `<div class="grid">${swatches(tool, list)}</div>`;
   }
   h += `<div class="prow"><span>Width</span>${widthsHtml(tool)}</div>`;
-  if (tool === 'pen') h += `<div class="prow"><span>Pen</span>${typesHtml(b)}</div>`;
-  if (tool !== 'pencil') h += `<label>Custom color <input type="color" id="customColor" value="${b.color || '#2453b8'}"></label>`;
+  if (tool === 'pen') h += `<div class="prow"><span>Type</span>${typesHtml(b)}</div>`;
+  if (tool !== 'pencil') h += `<label>Custom color <input type="color" id="customColor" aria-label="Custom color" value="${b.color || (tool === 'marker' ? ink.MARKER_COLORS[0].hex : '#1d2433')}"></label>`;
   return h;
 }
 function openBrushPop(anchor) {
@@ -743,6 +744,7 @@ $('#brushpop').addEventListener('change', e => {
 for (const b of $$('.tabs [data-tab]')) b.addEventListener('click', () => setTab(b.dataset.tab));
 function setTab(t) {
   S.tab = t;
+  document.body.classList.toggle('offpreview', t !== 'preview');
   for (const b of $$('.tabs [data-tab]')) b.classList.toggle('on', b.dataset.tab === t);
   for (const d of $$('.tab')) d.hidden = d.dataset.tab !== t;
   if (t !== 'preview') editor.close();
@@ -900,11 +902,9 @@ function togglePreview(on = !prefs.showPreview) {
   prefs.showPreview = on;
   savePrefs();
   document.body.classList.toggle('nopreview', !on);
-  $('#togglePreview').classList.toggle('on', on);
   $('#m-preview').classList.toggle('on', on);
   sheet.resize();
 }
-$('#togglePreview').addEventListener('click', () => togglePreview());
 $('#fullBtn').addEventListener('click', () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {}));
 {
   const dv = $('#divider');
@@ -1124,7 +1124,6 @@ function openSearch() {
   $('#q').focus();
   $('#q').select();
 }
-$('#searchBtn').addEventListener('click', e => { e.stopPropagation(); $('#searchPanel').hidden ? openSearch() : closePopovers(); });
 $('#q').addEventListener('input', runSearch);
 $('#q').addEventListener('keydown', e => {
   const hs = $$('#hits .hit');
@@ -1169,6 +1168,14 @@ $('#m-pages').addEventListener('click', () => { closePopovers(); toggleDrawer(tr
 $('#m-search').addEventListener('click', e => { e.stopPropagation(); openSearch(); });
 for (const b of $$('[data-tool-menu]')) b.addEventListener('click', () => { closePopovers(); setTool(b.dataset.toolMenu); });
 $('#m-preview').addEventListener('click', () => { closePopovers(); togglePreview(); });
+$('#m-latex').addEventListener('click', () => { closePopovers(); togglePreview(true); setTab('tex'); });
+$('#m-pdfview').addEventListener('click', () => { closePopovers(); togglePreview(true); setTab('pdf'); });
+$('#nbBtn').addEventListener('click', e => {
+  e.stopPropagation();
+  closePopovers();
+  fillSettings();
+  $('#nbsettings').hidden = false;
+});
 $('#x-latexpdf').addEventListener('click', () => { closePopovers(); togglePreview(true); setTab('pdf'); makePdf(); });
 $('#x-inkpdf').addEventListener('click', () => { closePopovers(); makeInkPdf(); });
 $('#settingsBtn').addEventListener('click', e => {
@@ -1179,9 +1186,9 @@ $('#settingsBtn').addEventListener('click', e => {
   if (open) { fillSettings(); p.hidden = false; }
 });
 document.addEventListener('pointerdown', e => {
-  if (!e.target.closest('.popover, #settingsBtn, #searchBtn, [data-tool], .brushbar .state, .deviceBtn, #helpBtn, .cardmore, #toast')) closePopovers();
+  if (!e.target.closest('.popover, #settingsBtn, [data-tool], .brushbar .state, .deviceBtn, #helpBtn, .cardmore, #trashBtn, #toast')) closePopovers();
 });
-const COVER_NAMES = ['Teal', 'Blue', 'Red', 'Amber', 'Purple', 'Green', 'Grey', 'Pink'];
+const COVER_NAMES = ['Teal', 'Blue', 'Red', 'Amber', 'Purple', 'Green', 'Gray', 'Pink'];
 function covers(el, cur, attr) {
   el.innerHTML = COVERS.map((c, i) => `<button type="button" role="radio" aria-checked="${c === cur}" aria-label="${COVER_NAMES[i]}" title="${COVER_NAMES[i]}" class="${c === cur ? 'on' : ''}" ${attr}="${c}" style="--c:${c}"></button>`).join('');
 }
@@ -1200,7 +1207,7 @@ function fillSettings() {
   covers($('#set-color'), st.color || COVERS[0], 'data-cover');
   $('#m-preview').classList.toggle('on', !!prefs.showPreview);
 }
-$('#settings').addEventListener('change', e => {
+const onSettingsChange = e => {
   const st = S.nb.settings, pg = curPage(), id = e.target.id, v = e.target.value;
   if (id === 'pg-paper' || id === 'pg-format') {
     pg[id === 'pg-paper' ? 'paper' : 'format'] = v;
@@ -1221,8 +1228,9 @@ $('#settings').addEventListener('change', e => {
     changed(null);
   }
   refresh();
-});
-$('#settings').addEventListener('click', e => {
+};
+for (const p of ['#settings', '#nbsettings']) $(p).addEventListener('change', onSettingsChange);
+$('#nbsettings').addEventListener('click', e => {
   const c = e.target.closest('[data-cover]');
   if (c) { S.nb.settings.color = c.dataset.cover; covers($('#set-color'), c.dataset.cover, 'data-cover'); changed(null); }
 });
@@ -1297,7 +1305,7 @@ async function openDevice(anchor) {
   closePopovers();
   $('#set-theme').value = prefs.theme;
   $('#set-finger').checked = !!prefs.fingerDraws;
-  $('#aboutline').textContent = S.models ? `Paigares ${S.models.version}` + (ENV.remote ? '' : ` · notebooks in ${S.models.data}`) : '';
+  $('#aboutline').textContent = S.models ? `Paigares ${S.models.version}` : '';
   placePopover(p, anchor);
   p.hidden = false;
   await renderSync();
@@ -1442,9 +1450,7 @@ async function showHome() {
   }
   S.books = list;
   const el = $('#booklist');
-  const trash = S.models?.data && !ENV.remote && !S.readOnly;
-  $('#trashline').hidden = !trash || !list.length;
-  if (trash) $('#trashline').textContent = `Deleted notebooks are kept on this device in ${S.models.data.replace(/[\\/]$/, '')}${S.models.data.includes('\\') ? '\\' : '/'}.trash`;
+  showTrashButton();
   if (!list.length) {
     el.innerHTML = S.readOnly ? '<div class="nobooks"><p>No notebooks yet. They appear here once a paired device has synced.</p></div>'
       : '<div class="nobooks"><p>No notebooks yet. Create one (one per lecture works well), or import the slides of a lecture as a PDF. The <b>?</b> at the top shows how to write and opens an example.</p></div>';
@@ -1459,6 +1465,39 @@ async function showHome() {
       <button class="ghost icon cardmore" data-more="${esc(n.slug)}" title="More: PDF, delete" aria-label="More for ${esc(n.title)}"><svg><use href="#i-more"/></svg></button>
     </article>`).join('');
 }
+// ------------------------------------------------------------------ the trash: deleted notebooks, to bring back
+async function showTrashButton() {
+  const b = $('#trashBtn');
+  if (S.readOnly || ENV.remote) { b.hidden = true; return; }
+  const t = await api('GET', '/api/trash').then(r => r.trash).catch(() => []);
+  S.trash = t;
+  b.hidden = !t.length;
+  b.textContent = `Trash (${t.length})`;
+}
+$('#trashBtn').addEventListener('click', e => {
+  e.stopPropagation();
+  const p = $('#trashpop'), open = p.hidden;
+  closePopovers();
+  if (!open) return;
+  const day = d => { try { return new Date(d.replace(/([+-]\d\d)(\d\d)$/, '$1:$2')).toLocaleDateString(undefined, { dateStyle: 'medium' }); } catch { return ''; } };
+  p.innerHTML = '<h3>Trash</h3>' + (S.trash || []).map(t => `<div class="trashrow"><span class="grow">${esc(t.title)} <span class="muted small">· ${plural(t.pages, 'page', 'pages')} · deleted ${esc(day(t.deleted || ''))}</span></span><button class="ghost" data-restore="${esc(t.name)}">Restore</button></div>`).join('')
+    + '<p class="muted small">They stay on this device until you empty the trash folder yourself.</p>';
+  placePopover(p, $('#trashBtn'));
+  p.hidden = false;
+});
+$('#trashpop').addEventListener('click', async e => {
+  const b = e.target.closest('[data-restore]');
+  if (!b) return;
+  b.disabled = true;
+  try {
+    const r = await api('POST', `/api/trash/${encodeURIComponent(b.dataset.restore)}/restore`);
+    closePopovers();
+    toast('Restored');
+    await showHome();
+    return r;
+  } catch (x) { toast(x.message); b.disabled = false; }
+});
+
 // a card's menu: the ⋯ button, a right click, or holding a finger on it
 function openCardMenu(slug, x, y) {
   const n = (S.books || []).find(b => b.slug === slug);
@@ -1505,15 +1544,13 @@ $('#cardmenu').addEventListener('click', async e => {
   if (b.dataset.act === 'open') location.hash = `#/n/${slug}`;
   else if (b.dataset.act === 'pdf') openOutside(`/api/notebooks/${slug}/pdf`);
   else if (b.dataset.act === 'del') {
-    let copy = null;
-    try { copy = await api('GET', `/api/notebooks/${slug}`); } catch { /* deleted without a way back */ }
-    try { await api('DELETE', `/api/notebooks/${slug}`); } catch (x) { return toast(x.message); }
+    let r;
+    try { r = await api('DELETE', `/api/notebooks/${slug}`); } catch (x) { return toast(x.message); }
     await showHome();
-    toast('Moved to the trash', 8000, copy && {
+    toast('Moved to the trash', 8000, r.trashed && {
       label: 'Undo',
       run: async () => {
-        const { slug: _s, rev: _r, ...nb } = copy;
-        await api('POST', '/api/notebooks', { title: nb.title, notebook: nb }).catch(x => toast(x.message));
+        await api('POST', `/api/trash/${encodeURIComponent(r.trashed)}/restore`).catch(x => toast(x.message));
         showHome();
       },
     });
@@ -1604,7 +1641,6 @@ applyBrushes();
 setTool(prefs.tool === 'eraser' || prefs.tool === 'lasso' ? 'pen' : prefs.tool);
 applyTheme();
 document.body.classList.toggle('nopreview', !prefs.showPreview);
-$('#togglePreview').classList.toggle('on', prefs.showPreview);
 $('#m-preview').classList.toggle('on', prefs.showPreview);
 $('#drawer').hidden = !prefs.drawer;
 $('#drawerBtn').classList.toggle('on', prefs.drawer);

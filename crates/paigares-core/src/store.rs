@@ -554,7 +554,8 @@ impl Store {
     }
 
     /// Deleting moves the folder to ~/Paigares/.trash, so nothing is lost by a wrong click.
-    pub fn trash(&self, slug: &str) -> Result<()> {
+    /// -> the name it has in the trash, for [`Store::restore`].
+    pub fn trash(&self, slug: &str) -> Result<String> {
         let d = self.dir(slug)?;
         if !d.is_dir() {
             return Err(StoreError::NotFound);
@@ -562,8 +563,50 @@ impl Store {
         let bin = self.root.join(TRASH);
         fs::create_dir_all(&bin)?;
         let _g = self.guard();
-        fs::rename(&d, bin.join(format!("{slug}-{}", chrono::Local::now().format("%Y%m%d-%H%M%S"))))?;
-        Ok(())
+        let name = format!("{slug}-{}", chrono::Local::now().format("%Y%m%d-%H%M%S"));
+        fs::rename(&d, bin.join(&name))?;
+        Ok(name)
+    }
+
+    /// The notebooks in the trash, newest first: {name, title, pages, deleted}.
+    pub fn trashed(&self) -> Result<Vec<Value>> {
+        let mut out = Vec::new();
+        let Ok(rd) = fs::read_dir(self.root.join(TRASH)) else { return Ok(out) };
+        for entry in rd.flatten() {
+            let Ok(name) = entry.file_name().into_string() else { continue };
+            let Ok(meta) = fs::read(entry.path().join("notebook.json")) else { continue };
+            let Ok(Value::Object(m)) = serde_json::from_slice::<Value>(&meta) else { continue };
+            let deleted = entry.metadata().and_then(|m| m.modified()).ok().map(|t| chrono::DateTime::<chrono::Local>::from(t).format("%Y-%m-%dT%H:%M:%S%z").to_string());
+            let pages = m.get("order").and_then(Value::as_array).map_or(0, Vec::len);
+            out.push(json!({"name": name, "title": m.get("title").cloned().unwrap_or(json!("Notes")), "pages": pages, "deleted": deleted}));
+        }
+        out.sort_by(|a, b| b["deleted"].as_str().cmp(&a["deleted"].as_str()));
+        Ok(out)
+    }
+
+    /// Bring a notebook back from the trash under its old name (or the next free one) -> its slug.
+    pub fn restore(&self, name: &str) -> Result<String> {
+        if name.is_empty() || name.contains(['/', '\\']) || name.starts_with('.') {
+            return Err(StoreError::NotFound);
+        }
+        let from = self.root.join(TRASH).join(name);
+        if !from.join("notebook.json").is_file() {
+            return Err(StoreError::NotFound);
+        }
+        // "lecture-20261212-153000" was "lecture"
+        let base = match name.rsplit_once('-').and_then(|(a, t)| a.rsplit_once('-').map(|(s, d)| (s, d, t))) {
+            Some((s, d, t)) if d.len() == 8 && t.len() == 6 && d.bytes().chain(t.bytes()).all(|b| b.is_ascii_digit()) && is_slug(s) => s.to_owned(),
+            _ if is_slug(name) => name.to_owned(),
+            _ => "notes".to_owned(),
+        };
+        let _g = self.guard();
+        let (mut slug, mut i) = (base.clone(), 2);
+        while self.root.join(&slug).exists() {
+            slug = format!("{base}-{i}");
+            i += 1;
+        }
+        fs::rename(&from, self.root.join(&slug))?;
+        Ok(slug)
     }
 
     // -------------------------------------------------------------- PDFs
@@ -982,7 +1025,8 @@ mod tests {
         assert_eq!((name.as_str(), size, new), ("abababababababababab.pdf", 8, true));
         assert!(s.file(&slug, &name).is_ok());
         assert!(matches!(s.file(&slug, "../notebook.json"), Err(StoreError::NotFound)));
-        s.trash(&slug).unwrap();
+        let name = s.trash(&slug).unwrap();
+        assert_eq!(s.trashed().unwrap()[0]["name"], json!(name));
         assert!(!s.root.join(&slug).exists());
         assert_eq!(fs::read_dir(s.root.join(TRASH)).unwrap().count(), 1);
     }

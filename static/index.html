@@ -58,6 +58,7 @@
       <div class="bookbar">
         <h2>Notebooks</h2>
         <span class="grow"></span>
+        <button id="trashBtn" class="ghost edit local" hidden title="Deleted notebooks, to bring them back">Trash</button>
         <button id="importPdf" class="ghost edit" title="Turns a PDF into a notebook you can write on">Import PDF</button>
         <button id="new" class="edit"><svg><use href="#i-plus"/></svg>New notebook</button>
       </div>
@@ -73,7 +74,6 @@
         </div>
       </form>
       <div id="booklist" class="booklist"></div>
-      <p id="trashline" class="muted small trashline" hidden></p>
     </div>
   </main>
 </div>
@@ -104,8 +104,6 @@
     <span id="savestate" class="muted small"></span>
     <span class="status" hidden></span>
     <span class="rochip" hidden title="This home server keeps the notebooks of all your devices and shows them. You write in the app.">Read only</span>
-    <button id="searchBtn" class="ghost icon wide" title="Search (Ctrl+F)" aria-label="Search"><svg><use href="#i-search"/></svg></button>
-    <button id="togglePreview" class="ghost icon wide" title="LaTeX preview on or off (Ctrl+.)" aria-label="LaTeX preview"><svg><use href="#i-tex"/></svg></button>
     <button id="settingsBtn" class="ghost icon" title="Menu: page, notebook, export" aria-label="Menu"><svg><use href="#i-menu"/></svg></button>
   </header>
 
@@ -149,40 +147,35 @@
   </div>
 
   <div id="settings" class="popover settings" hidden>
-    <section class="narrow navsec">
-      <div class="navrow">
+    <section class="navsec">
+      <div class="navrow narrow">
         <button id="m-prev" class="ghost icon" title="Previous page" aria-label="Previous page"><svg><use href="#i-prev"/></svg></button>
         <span id="m-pglabel" class="pglabel"></span>
         <button id="m-next" class="ghost icon" title="Next page" aria-label="Next page"><svg><use href="#i-next"/></svg></button>
         <span class="grow"></span>
         <button id="m-pages" class="ghost"><svg><use href="#i-pages"/></svg>Pages</button>
-        <button id="m-search" class="ghost"><svg><use href="#i-search"/></svg>Search</button>
       </div>
       <div class="navrow">
-        <button id="m-pencil" class="ghost edit" data-tool-menu="pencil"><svg><use href="#i-pencil"/></svg>Pencil</button>
-        <button id="m-lasso" class="ghost edit" data-tool-menu="lasso"><svg><use href="#i-lasso"/></svg>Lasso</button>
-        <button id="m-preview" class="ghost"><svg><use href="#i-tex"/></svg>Preview</button>
+        <button id="m-search" class="ghost" title="Search (Ctrl+F)"><svg><use href="#i-search"/></svg>Search</button>
+        <button id="m-preview" class="ghost" title="LaTeX preview on or off (Ctrl+.)"><svg><use href="#i-tex"/></svg>Preview</button>
+        <button id="m-latex" class="ghost narrow-i">LaTeX</button>
+        <button id="m-pdfview" class="ghost narrow-i">PDF</button>
+      </div>
+      <div class="navrow narrow edit">
+        <button id="m-pencil" class="ghost" data-tool-menu="pencil"><svg><use href="#i-pencil"/></svg>Pencil</button>
+        <button id="m-lasso" class="ghost" data-tool-menu="lasso"><svg><use href="#i-lasso"/></svg>Lasso</button>
       </div>
     </section>
     <section class="edit">
       <h3>This page</h3>
-      <label>Paper <select id="pg-paper"><option value="grid">Grid</option><option value="lined">Lined</option><option value="dotted">Dotted</option><option value="blank">Blank</option></select></label>
-      <label>Format <select id="pg-format"><option value="a4">A4</option><option value="endless">Endless</option></select></label>
-      <label class="check"><input type="checkbox" id="pg-latex"> <span>In the LaTeX <span class="muted">usually off for PDF pages</span></span></label>
+      <label>Paper <select id="pg-paper" aria-label="Paper of this page"><option value="grid">Grid</option><option value="lined">Lined</option><option value="dotted">Dotted</option><option value="blank">Blank</option></select></label>
+      <label>Format <select id="pg-format" aria-label="Format of this page"><option value="a4">A4</option><option value="endless">Endless</option></select></label>
+      <label class="check"><input type="checkbox" id="pg-latex" aria-label="This page in the LaTeX"> <span>In the LaTeX <span class="muted">usually off for PDF pages</span></span></label>
       <div class="btnrow"><button id="pg-dup" class="ghost">Duplicate</button><span class="grow"></span><button id="pg-del" class="ghost danger">Delete page</button></div>
     </section>
     <section class="edit">
       <h3>This notebook</h3>
-      <label>Language <select id="set-lang"><option value="en">English</option><option value="de">Deutsch</option></select></label>
-      <label>Tables <select id="set-table"><option value="booktabs">Clean (booktabs)</option><option value="lines">Lines as drawn</option></select></label>
-      <label>Author <input id="set-author" placeholder="for \author{…}"></label>
-      <label>New pages <span class="pair"><select id="set-paper" aria-label="Paper of new pages"><option value="grid">Grid</option><option value="lined">Lined</option><option value="dotted">Dotted</option><option value="blank">Blank</option></select><select id="set-format" aria-label="Format of new pages"><option value="a4">A4</option><option value="endless">Endless</option></select></span></label>
-      <label>Cover <span class="covers" id="set-color" role="radiogroup" aria-label="Cover color"></span></label>
-      <details class="more">
-        <summary>More</summary>
-        <label class="check"><input type="checkbox" id="set-pixel"> <span>Pixel font <span class="muted">MinecrafTeX, the PDF needs LuaLaTeX</span></span></label>
-        <div class="btnrow"><button id="set-import" class="ghost">Insert pages from a PDF</button></div>
-      </details>
+      <div class="btnrow"><button id="nbBtn" class="ghost">Notebook settings…</button><button id="set-import" class="ghost">Insert pages from a PDF</button></div>
     </section>
     <section>
       <h3>Export</h3>
@@ -200,6 +193,16 @@
         <button class="ghost deviceBtn">Settings and sync…</button>
       </div>
     </section>
+  </div>
+
+  <div id="nbsettings" class="popover settings" hidden>
+    <h3>This notebook</h3>
+    <label>Language of the notes <select id="set-lang" aria-label="Language of the notes"><option value="en">English</option><option value="de">Deutsch</option></select></label>
+    <label>Tables <select id="set-table" aria-label="Table style"><option value="booktabs">Clean (booktabs)</option><option value="lines">Lines as drawn</option></select></label>
+    <label>Author <input id="set-author" placeholder="for \author{…}" aria-label="Author"></label>
+    <label>New pages <span class="pair"><select id="set-paper" aria-label="Paper of new pages"><option value="grid">Grid</option><option value="lined">Lined</option><option value="dotted">Dotted</option><option value="blank">Blank</option></select><select id="set-format" aria-label="Format of new pages"><option value="a4">A4</option><option value="endless">Endless</option></select></span></label>
+    <label class="coverrow">Cover <span class="covers" id="set-color" role="radiogroup" aria-label="Cover color"></span></label>
+    <label class="check"><input type="checkbox" id="set-pixel" aria-label="Pixel font"> <span>Pixel font <span class="muted">MinecrafTeX, the PDF needs LuaLaTeX</span></span></label>
   </div>
 
   <div id="brushpop" class="popover brushpop" hidden></div>
@@ -222,8 +225,8 @@
 <!-- ============================================================ panels for every view -->
 <div id="device" class="popover device" hidden>
   <h3>Appearance</h3>
-  <label>Theme <select id="set-theme"><option value="system">Same as the system</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
-  <label class="check edit"><input type="checkbox" id="set-finger"> <span>Write with your finger <span class="muted">for screens without a stylus</span></span></label>
+  <label>Theme <select id="set-theme" aria-label="Theme"><option value="system">As the system</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+  <label class="check edit"><input type="checkbox" id="set-finger" aria-label="Write with your finger"> <span>Write with your finger <span class="muted">for screens without a stylus</span></span></label>
   <div id="syncbox"></div>
   <p id="aboutline" class="muted small about"></p>
 </div>
@@ -231,6 +234,7 @@
 <div id="help" class="popover help" hidden>
   <h2>How to write for Paigares</h2>
   <p class="muted">Paigares finds the structure of your notes in how they are laid out on the page. Your handwriting is always kept.</p>
+  <div class="btnrow edit"><button id="example" class="ghost">Open the example notebook</button></div>
   <dl>
     <div><dt><svg viewBox="0 0 64 28"><path d="M6 15c5-9 9-9 10 0s5 6 8-2 6-6 8 1 5 4 8-3 7-3 8 2"/><path d="M4 23h56"/></svg></dt>
       <dd><b>Headings:</b> underline them or write them larger. “2.1” in front makes a subsection.</dd></div>
@@ -256,8 +260,8 @@
     <li><b>The eraser end or the side button</b> of the stylus erases</li>
     <li><b>Lasso:</b> move, scale by the corners, recolor</li>
   </ul>
-  <div class="btnrow edit"><button id="example">Open the example notebook</button></div>
 </div>
+<div id="trashpop" class="popover trashpop" hidden></div>
 
 <div id="cardmenu" class="popover cardmenu" hidden></div>
 

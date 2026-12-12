@@ -39,6 +39,11 @@
 }
 :root[data-theme='dark'] {
   color-scheme: dark;
+  --t-text: #7ea9e6;
+  --t-table: #e0a24a;
+  --t-graph: #5fc08a;
+  --t-sketch: #b98be0;
+  --t-rule: #a3a8b0;
   --desk: #15171b;
   --bg: #181a1e;
   --panel: #1e2025;
@@ -113,21 +118,27 @@ code { font: .92em ui-monospace, Menlo, Consolas, monospace; background: var(--h
 .nohits { color: var(--muted); font-size: 13.5px; padding: 10px; }
 
 /* ------------------------------------------------------------ home */
-.homehead { display: flex; align-items: center; gap: 18px; padding: 14px 28px; border-bottom: 1px solid var(--line); background: var(--panel); }
+/* the header's content lines up with the notebooks below it */
+.homehead { display: flex; align-items: center; gap: 18px; padding: 12px max(28px, calc((100% - 980px) / 2)); border-bottom: 1px solid var(--line); background: var(--panel); }
+.homehead .searchbox input { padding: 11px 0; }
 .homehead .searchbox { width: min(440px, 40vw); }
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 22px; letter-spacing: -.01em; }
 .homemain { flex: 1; overflow: auto; padding: 28px; }
-#shelf, .ghits { max-width: 1180px; margin: 0 auto; }
+#shelf, .ghits { max-width: 980px; margin: 0 auto; }
+.bookbar button { min-height: 44px; }
 .bookbar { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
 .bookbar h2, .cheat h2 { margin: 0; font-size: 18px; }
 .newform { display: grid; gap: 10px; margin-bottom: 18px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; }
 .newform input#newtitle { font-size: 16px; padding: 9px 12px; }
 .newform .row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 14px; }
 .newform label { display: flex; align-items: center; gap: 6px; }
-.covers { display: inline-flex; gap: 5px; }
-.covers button { width: 22px; height: 22px; padding: 0; border-radius: 50%; background: var(--c); border: 2px solid transparent; }
-.covers button.on { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--c); }
-.booklist { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; }
+/* cover colors: each a 44 px target around its dot */
+.covers { display: inline-flex; flex-wrap: wrap; gap: 2px; }
+.covers button { width: 44px; height: 44px; padding: 0; border-radius: 50%; background: transparent; border: 0; display: grid; place-items: center; }
+.covers button::before { content: ''; width: 26px; height: 26px; border-radius: 50%; background: var(--c); }
+.covers button.on::before { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--c); }
+.booklist { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+@media (max-width: 760px) { .booklist { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .book {
   position: relative; background: var(--raised); border: 1px solid var(--line); border-radius: 6px 12px 12px 6px; padding: 16px 16px 12px 26px;
   min-height: 150px; display: flex; flex-direction: column; cursor: pointer; box-shadow: 0 1px 0 rgba(0,0,0,.03), 0 6px 18px -12px rgba(40,30,10,.35);
@@ -139,7 +150,9 @@ code { font: .92em ui-monospace, Menlo, Consolas, monospace; background: var(--h
 .book p { margin: 0; font-size: 13px; }
 .book .meta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .book .cardmore { position: absolute; right: 4px; bottom: 4px; color: var(--muted); }
-.trashline { margin: 22px 2px 0; }
+.trashpop { width: 380px; position: fixed; }
+.trashrow { display: flex; align-items: center; gap: 8px; min-height: 48px; font-size: 14px; }
+.trashrow button { border: 1px solid var(--line2); min-height: 44px; }
 .cardmenu { width: 220px; padding: 6px; }
 .cardmenu button, .cardmenu a { width: 100%; justify-content: flex-start; min-height: 44px; font-size: 14.5px; }
 .nobooks { border: 1.5px dashed var(--line2); border-radius: var(--radius); padding: 28px; color: var(--muted); text-align: center; }
@@ -169,10 +182,11 @@ code { font: .92em ui-monospace, Menlo, Consolas, monospace; background: var(--h
 
 /* ------------------------------------------------------------ notebook: top bar */
 .topbar { display: flex; align-items: center; gap: 6px; padding: 5px 10px; border-bottom: 1px solid var(--line); background: var(--panel); min-height: 56px; }
-.topbar h1 { font-size: 16px; margin: 0 2px 0 0; padding: 3px 6px; border-radius: 6px; outline: none; max-width: 18vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.topbar h1 { font-size: 16px; margin: 0 2px 0 0; padding: 3px 6px; border-radius: 6px; outline: none; max-width: 30vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@media (pointer: coarse) { .topbar h1 { line-height: 38px; } .tabs [data-tab] { min-height: 44px; } }
 .topbar h1:hover, .topbar h1:focus { background: var(--hover); }
 .pagebar { display: flex; align-items: center; font-size: 13px; color: var(--muted); white-space: nowrap; }
-.pagebar button.icon { width: 36px; height: 44px; }
+.pagebar button.icon { width: 44px; height: 44px; }
 .tools { display: flex; align-items: center; gap: 2px; background: var(--raised); border: 1px solid var(--line); border-radius: 11px; padding: 2px; margin-left: 4px; }
 .tools button { background: transparent; color: var(--ink); width: 44px; height: 44px; padding: 0; justify-content: center; border-radius: 9px; }
 .tools button:hover { background: var(--hover); }
@@ -203,14 +217,14 @@ code { font: .92em ui-monospace, Menlo, Consolas, monospace; background: var(--h
 .brushbar .opt.on, .brushpop .opt.on { background: var(--accent-soft); color: var(--accent); }
 .brushbar .hint { font-size: 12.5px; color: var(--muted); padding: 0 6px; white-space: nowrap; }
 .brushpop { width: 300px; padding: 12px; }
-.brushpop .grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; }
+.brushpop .grid { display: grid; grid-template-columns: repeat(4, 44px); gap: 6px 14px; justify-content: start; }
 .brushpop .sw { width: 44px; height: 44px; padding: 0; justify-content: center; background: transparent; border-radius: 8px; }
 .brushpop .sw::before { width: 24px; height: 24px; }
 .brushpop .wd { width: 44px; height: 44px; }
 .brushpop .opt { min-height: 44px; padding: 0 12px; font-size: 13.5px; }
 .brushpop .sw:hover { background: var(--hover); }
 .brushpop label { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; font-size: 13.5px; }
-.brushpop input[type=color] { width: 44px; height: 30px; padding: 2px; }
+.brushpop input[type=color] { width: 52px; height: 44px; padding: 3px; }
 .brushpop .prow { display: flex; align-items: center; gap: 4px; margin-top: 10px; font-size: 13.5px; }
 .brushpop .prow > span { flex: 1; }
 
@@ -385,23 +399,42 @@ body.dragging { cursor: col-resize; user-select: none; }
 
 /* ------------------------------------------------------------ popovers, toast */
 .popover {
-  position: absolute; right: 10px; top: 54px; width: 340px; background: var(--raised); border: 1px solid var(--line2); border-radius: 12px;
-  box-shadow: var(--shadow); padding: 6px 16px 14px; z-index: 20; max-height: calc(100% - 70px); overflow: auto;
+  position: absolute; right: 10px; top: 60px; width: 340px; border: 1px solid var(--line2); border-radius: 12px;
+  box-shadow: var(--shadow); padding: 6px 16px 14px; z-index: 20; max-height: calc(100% - 76px); overflow: auto; overscroll-behavior: contain;
+  /* a shadow at the bottom (and top) edge while there is more to scroll to */
+  background:
+    linear-gradient(var(--raised) 30%, transparent) top / 100% 36px no-repeat local,
+    linear-gradient(transparent, var(--raised) 70%) bottom / 100% 36px no-repeat local,
+    radial-gradient(farthest-side at 50% 0, rgba(0,0,0,.22), transparent) top / 100% 12px no-repeat scroll,
+    radial-gradient(farthest-side at 50% 100%, rgba(0,0,0,.22), transparent) bottom / 100% 12px no-repeat scroll,
+    var(--raised);
 }
 .popover h3 { font-size: 11.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 16px 0 6px; }
-.popover section + section { border-top: 1px solid var(--line); margin-top: 12px; }
+.popover section + section { border-top: 1px solid var(--line); margin-top: 10px; }
+.popover .navsec .navrow { padding: 4px 0; }
 /* one row per setting: the name on the left, the control on the right edge */
 .popover label { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 10px; min-height: 44px; font-size: 14px; }
 .popover label.check { grid-template-columns: auto 1fr; }
-.popover label.check input { width: 22px; height: 22px; margin: 0; accent-color: var(--accent); }
+/* checkboxes and radio buttons: a 22 px mark in a 44 px target */
+.popover label.check input, .device .radio input {
+  appearance: none; -webkit-appearance: none; width: 44px; height: 44px; margin: 0 -8px 0 -11px; padding: 0; border: 0; border-radius: 10px; cursor: pointer;
+  background: var(--muted); -webkit-mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 22'><rect x='1' y='1' width='20' height='20' rx='5' fill='none' stroke='black' stroke-width='2'/></svg>") center / 22px 22px no-repeat; mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 22'><rect x='1' y='1' width='20' height='20' rx='5' fill='none' stroke='black' stroke-width='2'/></svg>") center / 22px 22px no-repeat;
+}
+.popover label.check input:checked { background: var(--accent); -webkit-mask-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 22'><mask id='m'><rect width='22' height='22' rx='5' fill='white'/><path d='M6 11.5l3.5 3.5L16 7.5' stroke='black' stroke-width='2.6' fill='none' stroke-linecap='round' stroke-linejoin='round'/></mask><rect width='22' height='22' rx='5' fill='black' mask='url(%23m)'/></svg>"); mask-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 22'><mask id='m'><rect width='22' height='22' rx='5' fill='white'/><path d='M6 11.5l3.5 3.5L16 7.5' stroke='black' stroke-width='2.6' fill='none' stroke-linecap='round' stroke-linejoin='round'/></mask><rect width='22' height='22' rx='5' fill='black' mask='url(%23m)'/></svg>"); }
+.device .radio input { -webkit-mask-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 22'><circle cx='11' cy='11' r='10' fill='none' stroke='black' stroke-width='2'/></svg>"); mask-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 22'><circle cx='11' cy='11' r='10' fill='none' stroke='black' stroke-width='2'/></svg>"); }
+.device .radio input:checked { background: var(--accent); -webkit-mask-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 22'><circle cx='11' cy='11' r='10' fill='none' stroke='black' stroke-width='2'/><circle cx='11' cy='11' r='5.5' fill='black'/></svg>"); mask-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 22'><circle cx='11' cy='11' r='10' fill='none' stroke='black' stroke-width='2'/><circle cx='11' cy='11' r='5.5' fill='black'/></svg>"); }
+.popover label.check input:focus-visible, .device .radio input:focus-visible { outline: none; background: var(--accent); }
 .popover label.check .muted { display: block; font-size: 12px; }
-.popover select, .popover input:not([type]) { width: 180px; min-height: 38px; }
+.popover select, .popover input:not([type]) { width: 180px; min-height: 44px; }
 .popover .pair { display: inline-flex; gap: 6px; }
 .popover .pair select { width: 87px; }
 .popover .btnrow { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0 2px; align-items: center; }
 .popover .btnrow button { border: 1px solid var(--line2); min-height: 44px; }
 .popover details.more summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-size: 14px; color: var(--muted); }
-.popover .covers button { width: 30px; height: 30px; }
+/* cover colors: four to a row in the control column, each a 44 px target around its dot */
+.popover .covers { display: grid; grid-template-columns: repeat(4, 44px); gap: 2px; }
+.popover .covers button.on::before { box-shadow: 0 0 0 2px var(--raised), 0 0 0 4px var(--c); }
+.popover label.coverrow { align-items: start; padding-top: 6px; }
 .popover .navrow { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .popover .navrow button.ghost:not(.icon) { min-height: 44px; }
 .popover .navrow button.on { background: var(--accent-soft); color: var(--accent); }
@@ -412,10 +445,11 @@ body.dragging { cursor: col-resize; user-select: none; }
 .device .devlist > div { display: flex; align-items: center; gap: 8px; min-height: 44px; font-size: 14px; }
 .device .devlist .muted { font-size: 12.5px; }
 .device .code { font: 600 24px/1.2 ui-monospace, Menlo, monospace; letter-spacing: .12em; margin: 8px 0 2px; }
-.device form label { grid-template-columns: 110px 1fr; }
-.device form input { width: 100%; }
+/* one edge for every field: the name in the first column, the control filling the second */
+.device label:not(.check):not(.radio) { grid-template-columns: 110px 1fr; }
+.device label select, .device label input:not([type]) { width: 100%; }
 .device .radio { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 10px; min-height: 44px; font-size: 14px; }
-.device .radio input { width: 22px; height: 22px; margin: 0; accent-color: var(--accent); }
+
 .device .about { margin: 14px 0 0; }
 .help { position: fixed; top: 62px; right: 10px; }
 .cardmenu { position: fixed; }
@@ -430,7 +464,7 @@ body.dragging { cursor: col-resize; user-select: none; }
 
 /* ------------------------------------------------------------ who sees what */
 /* .wide: in the top bar only where there is room; on a phone they are in the menu (.narrow) */
-.narrow { display: none; }
+.narrow, .narrow-i, .popover .navrow.narrow { display: none; }
 body.readonly .edit, body.remote .local, body.android .local { display: none !important; }
 body.readonly #title { pointer-events: none; }
 body.readonly .addpage, body.readonly .selmenu { display: none !important; }
@@ -440,13 +474,22 @@ body.readonly .doc .pending::after { content: 'not read yet'; font: italic .8em 
 
 /* ------------------------------------------------------------ phones */
 @media (max-width: 599px) {
-  .wide, .homehead .searchbox, .brand span, #savestate, .brushbar .state.width, .brushbar .hint { display: none !important; }
+  .wide, .homehead .searchbox, .brand span, #savestate, .brushbar .hint { display: none !important; }
   .narrow { display: block; }
+  .popover .navrow.narrow { display: flex; }
+  .narrow-i { display: inline-flex; }
+  .booklist { grid-template-columns: 1fr; }
+  /* the preview is what a phone shows below the page; LaTeX and PDF are in the menu */
+  body:not(.offpreview) .tabs { display: none; }
+  /* the things used most often at the bottom of the sheet, near the thumb */
+  #settings:not([hidden]) { display: flex; flex-direction: column; }
+  #settings .navsec { order: 9; border-top: 1px solid var(--line); margin-top: 10px; }
+  #settings section + section { margin-top: 0; }
   .homehead { padding: 8px 12px; gap: 8px; }
   .homehead .brand img { width: 30px; height: 30px; }
   .homemain { padding: 14px 12px 96px; }
   .bookbar h2 { font-size: 17px; }
-  .booklist { grid-template-columns: 1fr; gap: 10px; }
+  .booklist { gap: 10px; }
   .book { min-height: 0; padding: 14px 52px 14px 24px; }
   /* "New notebook" sits where the thumb is */
   #new { position: fixed; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 8; min-height: 52px; padding: 0 20px; border-radius: 16px; box-shadow: var(--shadow); }

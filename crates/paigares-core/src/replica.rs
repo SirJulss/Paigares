@@ -276,13 +276,23 @@ impl Replica {
         Ok(new_rev)
     }
 
-    pub fn trash(&self, slug: &str) -> Result<()> {
+    /// -> the name it has in the trash.
+    pub fn trash(&self, slug: &str) -> Result<String> {
         let mut g = self.lock();
-        self.store.trash(slug)?;
+        let name = self.store.trash(slug)?;
         if let Some(id) = g.slugs.get(slug).cloned() {
             self.gone(&mut g, &id)?;
         }
-        Ok(())
+        Ok(name)
+    }
+
+    /// A notebook back from the trash: a new notebook for the other devices too. -> its slug
+    pub fn restore(&self, name: &str) -> Result<String> {
+        let mut g = self.lock();
+        let slug = self.store.restore(name)?;
+        self.adopt(&mut g, &slug)?;
+        self.write_me(&g)?;
+        Ok(slug)
     }
 
     // -------------------------------------------------------------- sync

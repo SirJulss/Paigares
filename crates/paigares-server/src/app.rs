@@ -327,6 +327,8 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/notebooks/{slug}/export", post(api_export_put).get(api_export_get))
         .route("/api/notebooks/{slug}/open", post(api_open))
         .route("/api/search", get(api_search))
+        .route("/api/trash", get(api_trash))
+        .route("/api/trash/{name}/restore", post(api_restore))
         .route("/api/recognize", post(api_recognize))
         .route("/api/settings/recognition", post(api_recognition_place))
         .route("/api/web/login", post(api_web_login))
@@ -673,8 +675,20 @@ async fn api_put(State(st): St, UrlPath(slug): UrlPath<String>, headers: HeaderM
 async fn api_delete(State(st): St, UrlPath(slug): UrlPath<String>) -> ApiResult {
     check_slug(&slug)?;
     let r = st.replica.clone();
-    blocking(move || r.trash(&slug)).await?;
-    ok(json!({"ok": true}))
+    let name = blocking(move || r.trash(&slug)).await?;
+    ok(json!({"ok": true, "trashed": name}))
+}
+
+/// The notebooks in the trash: {trash: [{name, title, pages, deleted}]}
+async fn api_trash(State(st): St) -> ApiResult {
+    let r = st.replica.clone();
+    ok(json!({"trash": blocking(move || r.store.trashed()).await?}))
+}
+
+/// Bring one back -> {slug}
+async fn api_restore(State(st): St, UrlPath(name): UrlPath<String>) -> ApiResult {
+    let r = st.replica.clone();
+    ok(json!({"slug": blocking(move || r.restore(&name)).await?}))
 }
 
 async fn api_pdf(State(st): St, UrlPath(slug): UrlPath<String>, headers: HeaderMap, body: Body) -> ApiResult {
