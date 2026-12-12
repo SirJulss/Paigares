@@ -3,15 +3,16 @@
 import { esc } from './latex.js';
 import { frame, inkBox, drawPiece, textSize } from './raster.js';
 
-const TYPE_NAME = { text: 'Text', table: 'Tabelle', graph: 'Graph / Automat', sketch: 'Skizze', rule: 'Trennlinie' };
+const TYPE_NAME = { text: 'Text', table: 'Table', graph: 'Graph / automaton', sketch: 'Sketch', rule: 'Divider' };
 const AS_OPTIONS = {
-  text: [['', 'Text (automatisch)'], ['math', 'Formel'], ['code', 'Programmcode'], ['ink', 'Freihand-Zeichnung']],
-  table: [['', 'Tabelle (automatisch)'], ['ink', 'Freihand-Zeichnung']],
-  graph: [['', 'Graph (automatisch)'], ['ink', 'Freihand-Zeichnung']],
-  sketch: [['', 'Skizze (automatisch)'], ['ink', 'Freihand-Zeichnung']],
-  rule: [['', 'Trennlinie']],
+  text: [['', 'Text (automatic)'], ['math', 'Formula'], ['code', 'Code'], ['ink', 'Freehand drawing']],
+  table: [['', 'Table (automatic)'], ['ink', 'Freehand drawing']],
+  graph: [['', 'Graph (automatic)'], ['ink', 'Freehand drawing']],
+  sketch: [['', 'Sketch (automatic)'], ['ink', 'Freehand drawing']],
+  rule: [['', 'Divider']],
 };
-const MODEL_NAME = { text: 'Textmodell', math: 'Formelmodell', hand: 'von Hand' };
+const MODEL_NAME = { text: 'Text model', math: 'Formula model', hand: 'By hand' };
+const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 // ------------------------------------------------------------------ preview
 export class Preview {
@@ -104,25 +105,25 @@ export class Editor {
     const u = ctx.unit;
     this.el.hidden = false;
     const opts = (AS_OPTIONS[u.type] || []).map(([v, t]) => `<option value="${v}"${(ctx.as || '') === v ? ' selected' : ''}>${t}</option>`).join('');
-    const size = u.type === 'table' ? ` ${u.nrow} × ${u.ncol}` : u.type === 'text' ? ` · ${u.lines.length} ${u.lines.length === 1 ? 'Zeile' : 'Zeilen'}` : u.type === 'graph' ? ` · ${u.nodes.length} Knoten, ${u.edges.filter(e => !e.initial).length} Kanten` : '';
+    const size = u.type === 'table' ? ` ${u.nrow} × ${u.ncol}` : u.type === 'text' ? ` · ${count(u.lines.length, 'line', 'lines')}` : u.type === 'graph' ? ` · ${count(u.nodes.length, 'node', 'nodes')}, ${count(u.edges.filter(e => !e.initial).length, 'edge', 'edges')}` : '';
     this.el.innerHTML = `
       <header>
         <span class="dot t-${u.type}"></span>
         <b>${TYPE_NAME[u.type] || u.type}</b><span class="muted">${size}</span>
-        <select class="as" title="Was ist das?">${opts}</select>
+        <select class="as" title="What is this?">${opts}</select>
         <span class="grow"></span>
-        <button class="ghost" data-a="tex" title="LaTeX dieser Einheit selbst schreiben">LaTeX…</button>
-        <button class="ghost icon" data-a="close" title="Schließen (Esc)">✕</button>
+        <button class="ghost" data-a="tex" title="Write the LaTeX for this block yourself">LaTeX…</button>
+        <button class="ghost icon" data-a="close" title="Close (Esc)">✕</button>
       </header>
       <div class="rows"></div>
       <div class="override" ${ctx.override != null ? '' : 'hidden'}>
         <textarea spellcheck="false" rows="6"></textarea>
-        <div class="row"><span class="muted">Eigenes LaTeX ersetzt diese Einheit, solange sich die Handschrift nicht ändert.</span><span class="grow"></span>
-        <button class="ghost" data-a="reset">Zurücksetzen</button><button data-a="apply">Übernehmen</button></div>
+        <div class="row"><span class="muted">Your own LaTeX replaces this block as long as the handwriting stays the same.</span><span class="grow"></span>
+        <button class="ghost" data-a="reset">Reset</button><button data-a="apply">Apply</button></div>
       </div>`;
     const rows = this.el.querySelector('.rows');
     if (u.type === 'table') rows.classList.add('grid'), (rows.style.gridTemplateColumns = `repeat(${u.ncol}, minmax(0, 1fr))`);
-    if (!ctx.pieces.length) rows.innerHTML = `<p class="muted">${u.type === 'rule' ? 'Eine Linie über die ganze Breite.' : 'Hier gibt es nichts zu lesen: die Zeichnung wird als TikZ übernommen.'}</p>`;
+    if (!ctx.pieces.length) rows.innerHTML = `<p class="muted">${u.type === 'rule' ? 'A line across the full width.' : 'Nothing to read here: the drawing goes into the LaTeX as TikZ.'}</p>`;
     for (const p of ctx.pieces) rows.append(this.row(p, u.type === 'table'));
     const ta = this.el.querySelector('textarea');
     ta.value = ctx.override ?? ctx.built.latex;
@@ -152,7 +153,7 @@ export class Editor {
     inp.spellcheck = false;
     inp.dataset.rkey = p.job.rkey;
     inp.value = p.result ? p.result.latex : '';
-    inp.placeholder = p.state === 'error' ? 'konnte nicht gelesen werden' : 'wird gelesen …';
+    inp.placeholder = p.state === 'error' ? 'Could not be read' : 'Reading…';
     inp.title = p.label || '';
     let t = 0;
     inp.addEventListener('input', () => {
@@ -170,10 +171,10 @@ export class Editor {
     return r;
   }
   metaHtml(p) {
-    const st = p.state === 'reading' ? '<span class="spin"></span>' : p.state === 'queued' ? '<span class="muted">wartet</span>' : p.state === 'error' ? `<span class="err" title="${esc(p.error || '')}">Fehler</span>` : '';
+    const st = p.state === 'reading' ? '<span class="spin"></span>' : p.state === 'queued' ? '<span class="muted">waiting</span>' : p.state === 'error' ? `<span class="err" title="${esc(p.error || '')}">Error</span>` : '';
     const who = p.result ? `<span class="badge">${MODEL_NAME[p.result.model] || ''}</span>` : '';
-    const again = p.job.kind === 'code' ? '<button class="ghost small" data-mode="auto" title="Nochmal lesen">↻</button>'
-      : '<button class="ghost small" data-mode="text" title="Als Text lesen">Abc</button><button class="ghost small" data-mode="math" title="Als Formel lesen">∑</button>';
+    const again = p.job.kind === 'code' ? '<button class="ghost small" data-mode="auto" title="Read again">↻</button>'
+      : '<button class="ghost small" data-mode="text" title="Read as text">Abc</button><button class="ghost small" data-mode="math" title="Read as a formula">∑</button>';
     return `${st}${who}${again}`;
   }
   update(ctx) {

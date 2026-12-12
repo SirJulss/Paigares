@@ -8,6 +8,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 import { inkPdf } from '../static/js/inkpdf.js';
+import { paperId } from '../static/js/ink.js';
 
 // the vendored UMD build; under require() it fills module.exports instead of window.PDFLib
 const P = createRequire(import.meta.url)('../static/vendor/pdf-lib/pdf-lib.min.js');
@@ -107,7 +108,7 @@ const sizeIs = (got, want) => Math.abs(got[0] - want[0]) < 0.05 && Math.abs(got[
 // ------------------------------------------------------------------ an A4 page and endless pages
 
 const a4 = {
-  id: 'a4', format: 'a4', paper: 'kaestchen', strokes: [
+  id: 'a4', format: 'a4', paper: 'grid', strokes: [
     { id: 'm', tool: 'marker', pts: line(50, 212, 750, 212, 30) }, // drawn first: under the black stroke
     { id: 'b', tool: 'ball', color: '#000000', width: 20, pts: line(100, 200, 500, 200, 41) },
     { id: 'r', tool: 'pen', color: '#c22f2f', width: 6, pts: line(100, 500, 800, 500, 80, t => 0.5 + 0.5 * Math.sin(t * 9)) },
@@ -116,26 +117,26 @@ const a4 = {
   ],
 };
 const endless = {
-  id: 'e', format: 'endless', paper: 'linien', strokes: [
+  id: 'e', format: 'endless', paper: 'lined', strokes: [
     { id: 'v', tool: 'ball', color: '#000000', width: 10, pts: line(500, 1300, 500, 1500, 30) }, // across the first cut
     { id: 'z', tool: 'ball', color: '#000000', width: 10, pts: line(200, 2990, 260, 3000, 5) },
   ],
 };
 const wide = {
-  id: 'w', format: 'endless', paper: 'punkte', strokes: [
+  id: 'w', format: 'endless', paper: 'dotted', strokes: [
     { id: 'l', tool: 'ball', color: '#000000', width: 10, pts: line(100, 100, 150, 100, 5) },
     { id: 'x', tool: 'ball', color: '#000000', width: 10, pts: line(1380, 900, 1400, 1000, 5) },
   ],
 };
 
-const plain = inkPdf(P, [a4, endless, wide], { title: 'Kladde Test', author: 'Testerin' }).then(b => write('plain.pdf', b));
+const plain = inkPdf(P, [a4, endless, wide], { title: 'Kladde Test', author: 'Tester' }).then(b => write('plain.pdf', b));
 
 test('pages, sizes and metadata', async () => {
   const info = pdfinfo(await plain);
   assert.equal(info.count, 1 + 3 + 1, 'A4 page, endless page in three slices, wide page in one');
   for (const s of info.sizes) assert.ok(sizeIs(s, A4), `A4: ${s}`);
   assert.equal(info.title, 'Kladde Test');
-  assert.equal(info.author, 'Testerin');
+  assert.equal(info.author, 'Tester');
   assert.equal(info.creator, 'Kladde');
   assert.equal(info.producer, 'Kladde (pdf-lib)');
 });
@@ -173,9 +174,21 @@ test('endless page: A4 slices, a stroke across a cut is on both slices', async (
   assert.ok(dark(s2, px(500), px(1450 - sliceH)), 'start of slice 2');
   assert.ok(white(s2, px(500), px(1625 - sliceH)), 'below the stroke on slice 2');
   assert.ok(dark(s3, px(230), px(2995 - 2 * sliceH)), 'last stroke on slice 3');
-  const lined = render(file, 2, 72), mx = Math.floor(px(100, K, 72)), my = Math.floor(px(725, K, 72)); // linien: reddish margin at x = 100
+  const lined = render(file, 2, 72), mx = Math.floor(px(100, K, 72)), my = Math.floor(px(725, K, 72)); // lined: reddish margin at x = 100
   const reddish = x => { const [r, g] = lined.at(x, my); return r - g; };
   assert.ok(Math.max(reddish(mx - 1), reddish(mx), reddish(mx + 1)) > 8 && reddish(mx + 20) < 3, `margin line ${reddish(mx)}`);
+});
+
+test('paper ids of older notebooks (German) still draw their paper', async () => {
+  assert.deepEqual(['kaestchen', 'linien', 'punkte', 'blanko', 'grid', 'lined', undefined].map(p => paperId(p)), ['grid', 'lined', 'dotted', 'blank', 'grid', 'lined', 'grid']);
+  const file = write('old-ids.pdf', await inkPdf(P, [{ id: 'k', format: 'a4', paper: 'kaestchen', strokes: [] }, { id: 'l', format: 'a4', paper: 'linien', strokes: [] }]));
+  const grid = render(file, 1, 100);
+  const gy = Math.floor(px(31.25 * 20, K, 100)), cy = Math.floor(px(31.25 * 20.5, K, 100));
+  const onLine = Math.max(...[gy - 1, gy, gy + 1].map(y => grid.rowInk(y, 300, 500))), inCell = grid.rowInk(cy, 300, 500);
+  assert.ok(onLine > 5 && inCell < 3, `'kaestchen' is the grid: line ${onLine} vs cell ${inCell}`);
+  const lined = render(file, 2, 72), mx = Math.floor(px(100, K, 72)), my = Math.floor(px(725, K, 72));
+  const reddish = x => { const [r, g] = lined.at(x, my); return r - g; };
+  assert.ok(Math.max(reddish(mx - 1), reddish(mx), reddish(mx + 1)) > 8, `'linien' is lined paper with its margin line: ${reddish(mx)}`);
 });
 
 test('endless page wider than 1000 units is scaled down to A4 width', async () => {
@@ -214,13 +227,13 @@ async function sourcePdf() {
 
 // sizes as pdf.js shows the pages (crop box, turned)
 const SHOWN = [[595, 842], [842, 595], [842, 595], [400, 600], [600, 500]];
-const src = sourcePdf().then(b => write('quelle.pdf', b));
+const src = sourcePdf().then(b => write('source.pdf', b));
 let loads = 0, bgFallbacks = null;
-const bgPages = SHOWN.map(([w, h], i) => ({ id: `bg${i}`, format: 'a4', paper: 'kaestchen', bg: { file: 'quelle.pdf', page: i + 1, w, h }, strokes: [] }));
+const bgPages = SHOWN.map(([w, h], i) => ({ id: `bg${i}`, format: 'a4', paper: 'grid', bg: { file: 'source.pdf', page: i + 1, w, h }, strokes: [] }));
 // ink near the top left of the turned page, in page units (1000 wide)
 bgPages[2].strokes.push({ id: 'i', tool: 'ball', color: '#000000', width: 10, pts: line(50, 60, 250, 60, 20) });
 const withBg = src.then(file => inkPdf(P, bgPages, {
-  loadFile: async name => { loads++; assert.equal(name, 'quelle.pdf'); return fs.readFileSync(file); },
+  loadFile: async name => { loads++; assert.equal(name, 'source.pdf'); return fs.readFileSync(file); },
 })).then(b => { bgFallbacks = b.fallbacks; return write('bg.pdf', b); });
 
 test('PDF backgrounds: page sizes as shown, source loaded once', async () => {
@@ -309,7 +322,7 @@ async function encryptPdf(bytes) {
   return doc.save({ useObjectStreams: false });
 }
 
-const locked = src.then(async file => write('geschuetzt.pdf', await encryptPdf(fs.readFileSync(file))));
+const locked = src.then(async file => write('locked.pdf', await encryptPdf(fs.readFileSync(file))));
 
 // pixels of two renders of one page that differ clearly, outside of box [x0, y0, x1, y1]
 function differing(a, b, box = null) {
@@ -342,14 +355,14 @@ test('encrypted PDF: pictures from renderBg, stretched to the page, ink on top',
   };
   const ink = { id: 'i', tool: 'ball', color: '#000000', width: 12, pts: line(40, 168, 300, 168, 20) }; // across the blue square
   const pages = [
-    { id: 1, bg: { file: 'geschuetzt.pdf', page: 1, w: 595, h: 842 }, strokes: [ink] },
-    { id: 2, bg: { file: 'geschuetzt.pdf', page: 3, w: 842, h: 595 }, strokes: [{ ...ink, pts: line(50, 60, 250, 60, 20) }] },
-    { id: 3, bg: { file: 'geschuetzt.pdf', page: 1, w: 595, h: 842 }, strokes: [] },
+    { id: 1, bg: { file: 'locked.pdf', page: 1, w: 595, h: 842 }, strokes: [ink] },
+    { id: 2, bg: { file: 'locked.pdf', page: 3, w: 842, h: 595 }, strokes: [{ ...ink, pts: line(50, 60, 250, 60, 20) }] },
+    { id: 3, bg: { file: 'locked.pdf', page: 1, w: 595, h: 842 }, strokes: [] },
   ];
   const bytes = await inkPdf(P, pages, { loadFile: async () => fs.readFileSync(file), renderBg });
   assert.deepEqual(calls.sort(), [1, 3], 'each page rendered once');
-  assert.deepEqual(bytes.fallbacks.map(f => [f.file, f.page, f.reason, f.image]), [['geschuetzt.pdf', 1, 'encrypted', true], ['geschuetzt.pdf', 3, 'encrypted', true]]);
-  const out = write('aus-geschuetzt.pdf', bytes);
+  assert.deepEqual(bytes.fallbacks.map(f => [f.file, f.page, f.reason, f.image]), [['locked.pdf', 1, 'encrypted', true], ['locked.pdf', 3, 'encrypted', true]]);
+  const out = write('from-locked.pdf', bytes);
   const info = pdfinfo(out);
   assert.equal(info.count, 3);
   [[595, 842], [842, 595], [595, 842]].forEach((want, i) => assert.ok(sizeIs(info.sizes[i], want), `page ${i + 1}: ${info.sizes[i]}`));
@@ -376,34 +389,34 @@ test('broken background pages do not stop the export, and the other pages stay r
   const good = fs.readFileSync(await src);
   const filtered = await P.PDFDocument.create(); // content in a compression pdf-lib cannot read
   filtered.addPage([595, 842]).node.set(P.PDFName.of('Contents'), filtered.context.register(filtered.context.stream(new Uint8Array([1, 2, 3, 4]), { Filter: 'JBIG2Decode' })));
-  const files = { 'quelle.pdf': good, 'kaputt.pdf': new TextEncoder().encode('%PDF-1.7 nonsense'), 'filter.pdf': await filtered.save() };
+  const files = { 'source.pdf': good, 'broken.pdf': new TextEncoder().encode('%PDF-1.7 nonsense'), 'filter.pdf': await filtered.save() };
   const loadFile = async name => {
     if (!files[name]) throw new Error(`404 ${name}`);
     return files[name];
   };
   const renderBg = async bg => {
-    if (bg.file !== 'filter.pdf') throw new Error('pdf.js kann das auch nicht');
+    if (bg.file !== 'filter.pdf') throw new Error('pdf.js cannot read it either');
     return { bytes: picture(await src, 1), type: 'png' };
   };
   const ink = { id: 'i', tool: 'ball', color: '#000000', width: 12, pts: line(300, 300, 700, 300, 20) };
   const pages = [
-    { id: 1, bg: { file: 'quelle.pdf', page: 2, w: 842, h: 595 }, strokes: [] },
-    { id: 2, bg: { file: 'kaputt.pdf', page: 1, w: 595, h: 842 }, strokes: [ink] },
-    { id: 3, bg: { file: 'quelle.pdf', page: 9, w: 595, h: 842 }, strokes: [ink] },
-    { id: 4, bg: { file: 'weg.pdf', page: 1, w: 595, h: 842 }, strokes: [ink] },
+    { id: 1, bg: { file: 'source.pdf', page: 2, w: 842, h: 595 }, strokes: [] },
+    { id: 2, bg: { file: 'broken.pdf', page: 1, w: 595, h: 842 }, strokes: [ink] },
+    { id: 3, bg: { file: 'source.pdf', page: 9, w: 595, h: 842 }, strokes: [ink] },
+    { id: 4, bg: { file: 'gone.pdf', page: 1, w: 595, h: 842 }, strokes: [ink] },
     { id: 5, bg: { file: 'filter.pdf', page: 1, w: 595, h: 842 }, strokes: [ink] },
-    { id: 6, format: 'a4', paper: 'blanko', strokes: [ink] },
+    { id: 6, format: 'a4', paper: 'blank', strokes: [ink] },
   ];
   const bytes = await inkPdf(P, pages, { loadFile, renderBg });
   const fb = Object.fromEntries(bytes.fallbacks.map(f => [`${f.file}:${f.page}`, f]));
-  assert.deepEqual(Object.keys(fb).sort(), ['filter.pdf:1', 'kaputt.pdf:1', 'quelle.pdf:9', 'weg.pdf:1']);
-  assert.deepEqual([fb['kaputt.pdf:1'].reason, fb['kaputt.pdf:1'].image], ['unreadable', false]);
-  assert.deepEqual([fb['quelle.pdf:9'].reason, fb['quelle.pdf:9'].image], ['missing-page', false]);
-  assert.deepEqual([fb['weg.pdf:1'].reason, fb['weg.pdf:1'].image], ['load', false]);
+  assert.deepEqual(Object.keys(fb).sort(), ['broken.pdf:1', 'filter.pdf:1', 'gone.pdf:1', 'source.pdf:9']);
+  assert.deepEqual([fb['broken.pdf:1'].reason, fb['broken.pdf:1'].image], ['unreadable', false]);
+  assert.deepEqual([fb['source.pdf:9'].reason, fb['source.pdf:9'].image], ['missing-page', false]);
+  assert.deepEqual([fb['gone.pdf:1'].reason, fb['gone.pdf:1'].image], ['load', false]);
   assert.deepEqual([fb['filter.pdf:1'].reason, fb['filter.pdf:1'].image], ['embed', true]);
-  assert.match(fb['kaputt.pdf:1'].detail, /renderBg: pdf\.js kann das auch nicht/);
+  assert.match(fb['broken.pdf:1'].detail, /renderBg: pdf\.js cannot read it either/);
 
-  const out = write('teils-kaputt.pdf', bytes);
+  const out = write('partly-broken.pdf', bytes);
   const info = pdfinfo(out);
   assert.equal(info.count, 6);
   pages.forEach((pg, i) => assert.ok(sizeIs(info.sizes[i], pg.bg ? [pg.bg.w, pg.bg.h] : A4), `page ${i + 1}: ${info.sizes[i]}`));
@@ -422,12 +435,12 @@ test('broken background pages do not stop the export, and the other pages stay r
 
 test('without renderBg a broken page keeps its ink, and without loadFile too', async () => {
   const ink = { id: 'i', tool: 'ball', color: '#000000', width: 12, pts: line(300, 300, 700, 300, 20) };
-  const bg = { file: 'kaputt.pdf', page: 1, w: 595, h: 842 };
+  const bg = { file: 'broken.pdf', page: 1, w: 595, h: 842 };
   const a = await inkPdf(P, [{ id: 1, bg, strokes: [ink] }], { loadFile: async () => new Uint8Array([1, 2, 3]) });
   assert.deepEqual(a.fallbacks.map(f => [f.reason, f.image]), [['unreadable', false]]);
   const b = await inkPdf(P, [{ id: 1, bg, strokes: [ink] }]);
   assert.deepEqual(b.fallbacks.map(f => [f.reason, f.image]), [['no-loadFile', false]]);
-  const img = render(write('nur-tinte.pdf', a), 1);
+  const img = render(write('ink-only.pdf', a), 1);
   assert.ok(dark(img, px(500, 0.595), px(300, 0.595)), 'ink');
   assert.deepEqual((await inkPdf(P, [a4])).fallbacks, [], 'pages without PDF: nothing to report');
 });
@@ -441,13 +454,13 @@ test('if writing the PDF fails, the export is made again with pictures of the PD
       load: (...a) => P.PDFDocument.load(...a),
       create: async (...a) => {
         const doc = await P.PDFDocument.create(...a);
-        if (++made === 1) doc.save = async () => { throw new Error('kaputt beim Schreiben'); };
+        if (++made === 1) doc.save = async () => { throw new Error('broke while writing'); };
         return doc;
       },
     },
   };
   const ink = { id: 'i', tool: 'ball', color: '#000000', width: 12, pts: line(40, 168, 300, 168, 20) };
-  const pages = [{ id: 1, bg: { file: 'quelle.pdf', page: 1, w: 595, h: 842 }, strokes: [ink] }, a4];
+  const pages = [{ id: 1, bg: { file: 'source.pdf', page: 1, w: 595, h: 842 }, strokes: [ink] }, a4];
   let pictures = 0;
   const bytes = await inkPdf(flaky, pages, {
     loadFile: async () => fs.readFileSync(file),
@@ -455,8 +468,8 @@ test('if writing the PDF fails, the export is made again with pictures of the PD
   });
   assert.equal(made, 2);
   assert.equal(pictures, 1);
-  assert.deepEqual(bytes.fallbacks.map(f => [f.page, f.reason, f.image, f.detail]), [[1, 'save', true, 'kaputt beim Schreiben']]);
-  const out = write('zweiter-versuch.pdf', bytes);
+  assert.deepEqual(bytes.fallbacks.map(f => [f.page, f.reason, f.image, f.detail]), [[1, 'save', true, 'broke while writing']]);
+  const out = write('second-try.pdf', bytes);
   assert.equal(pdfinfo(out).count, 2);
   const img = render(out, 1);
   assert.ok(dark(img, px(200, 0.595), px(168, 0.595)), 'ink');
@@ -476,7 +489,7 @@ test('2000 strokes of 80 points on one page in under 2 s', async () => {
     strokes.push({ id: `s${s}`, tool: tools[s % tools.length], pts });
   }
   const t0 = performance.now();
-  const bytes = await inkPdf(P, [{ id: 'big', format: 'a4', paper: 'punkte', strokes }]);
+  const bytes = await inkPdf(P, [{ id: 'big', format: 'a4', paper: 'dotted', strokes }]);
   const ms = performance.now() - t0;
   assert.ok(ms < 2000, `${Math.round(ms)} ms`);
   assert.equal(pdfinfo(write('big.pdf', bytes)).count, 1);

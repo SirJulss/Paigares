@@ -165,6 +165,9 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent-soft
 #togglePreview span { font-size: 13.5px; }
 #savestate { white-space: nowrap; }
 .topbar h1 { flex: 0 1 auto; min-width: 40px; }
+/* room for the notebook title: the pen type is in the ⋯ popover too, the pencil hint in the pencil's tooltip,
+   the preview button keeps its icon */
+@media (max-width: 1440px) { .brushbar .opt[data-type], .brushbar .sep:has(+ .opt[data-type]), .brushbar .wd + .hint, #togglePreview span { display: none; } }
 @media (max-width: 1180px) { #togglePreview span, #savestate { display: none; } .topbar .status { font-size: 0; padding: 0; width: 16px; height: 16px; } .topbar .status::before { left: 4px; } }
 @media (max-width: 940px) { .topbar h1, .pagebar #pglabel, #fullBtn { display: none; } }
 /* narrow (a convertible upright): widths and pen type move into the popover of the active tool */

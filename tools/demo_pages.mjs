@@ -1,21 +1,30 @@
 // Sample pages of synthetic handwriting: what a lecture page in a CS course might hold.
 // Used by the tests and to build the example notebook (node tools/make_example.mjs).
+// The writing is German by default (the tests and tools/e2e.mjs read German notes); lang 'en' writes
+// the same page in English, for the example notebook.
 import { Pen, textWidth } from './synth.mjs';
 
 const T = { font: 'scripts', scale: 2.2 };
 const M = { font: 'futural', scale: 1.5 };
 
+// The words of the text page (the Hershey fonts have no umlauts, so German is written with ae, ue).
+const WORDS = {
+  de: { heading: 'Endliche Automaten', lines: ['Ein DFA ist ein 5-Tupel aus', 'Zustaenden und Uebergaengen.'], items: ['endliche Menge Q', 'Alphabet', 'Startzustand'] },
+  en: { heading: 'Finite automata', lines: ['Every DFA is a 5-tuple of', 'states, symbols and transitions.'], items: ['finite set Q', 'alphabet', 'start state q'] },
+};
+
 // Heading with an underline, a paragraph, a bullet list, a formula on its own line, a fraction.
-export function textPage(pen = new Pen(1), y = 40) {
+export function textPage(pen = new Pen(1), y = 40, lang = 'de') {
+  const w = WORDS[lang] || WORDS.de;
   const x = 60;
-  const end = pen.text('Endliche Automaten', x, y, { ...T, scale: 3 });
+  const end = pen.text(w.heading, x, y, { ...T, scale: 3 });
   pen.line(x - 4, y + 70, end + 6, y + 71);
   y += 110;
-  pen.text('Ein DFA ist ein 5-Tupel aus', x, y, T);
+  pen.text(w.lines[0], x, y, T);
   y += 58;
-  pen.text('Zustaenden und Uebergaengen.', x, y, T);
+  pen.text(w.lines[1], x, y, T);
   y += 80;
-  for (const item of ['endliche Menge Q', 'Alphabet', 'Startzustand']) {
+  for (const item of w.items) {
     pen.dot(x + 12, y + 34);
     pen.text(item, x + 40, y, T);
     y += 58;
@@ -87,9 +96,9 @@ export function sketchPage(pen = new Pen(5), y = 40) {
 }
 
 // All of it on one page, one below the other.
-export function fullPage(seed = 7) {
+export function fullPage(seed = 7, lang = 'de') {
   const pen = new Pen(seed);
-  let { y } = textPage(pen, 40);
+  let { y } = textPage(pen, 40, lang);
   ({ y } = tablePage(pen, y + 20));
   ({ y } = automatonPage(pen, y + 20));
   ({ y } = sketchPage(pen, y + 20));

@@ -22,7 +22,8 @@ page.on('console', m => m.type() === 'error' && errors.push(m.text()));
 await page.goto(BASE + '/');
 const slug = await page.evaluate(async () => {
   const title = 'E2E Test ' + Date.now();
-  const notebook = { title, settings: { format: 'endless', paper: 'kaestchen' }, nextId: 1, pages: [{ id: 'p1', format: 'endless', paper: 'kaestchen', strokes: [] }] };
+  // the notes written below are German: the notebook says so, whatever language the browser is set to
+  const notebook = { title, settings: { lang: 'de', format: 'endless', paper: 'grid' }, nextId: 1, pages: [{ id: 'p1', format: 'endless', paper: 'grid', strokes: [] }] };
   const r = await fetch('/api/notebooks', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title, notebook }) });
   return (await r.json()).slug;
 });
@@ -214,9 +215,9 @@ await page.waitForTimeout(800);
 if ((await nStrokes()) !== n1) fail('strokes not saved'); else log('ok: saved and reloaded,', n1, 'strokes');
 if (/wird gelesen/.test(await body())) fail('readings not saved'); else log('ok: readings saved');
 await page.click('[data-tab=pdf]');
-await page.waitForFunction(() => /fertig|Fehler/.test(document.querySelector('#pdfstate').textContent), null, { timeout: 120000 });
+await page.waitForFunction(() => /ready|error/.test(document.querySelector('#pdfstate').textContent), null, { timeout: 120000 });
 const pdfState = await page.textContent('#pdfstate');
-if (!/fertig/.test(pdfState)) fail('PDF: ' + (await page.textContent('#pdflog'))); else log('ok: PDF', pdfState);
+if (!/ready/.test(pdfState)) fail('PDF: ' + (await page.textContent('#pdflog'))); else log('ok: PDF', pdfState);
 await page.waitForTimeout(1500);
 await page.screenshot({ path: `${OUT}/e2e-3-pdf.png` });
 
@@ -235,7 +236,7 @@ await page.screenshot({ path: `${OUT}/e2e-3-pdf.png` });
 {
   const pdf = await page.evaluate(async slug => { const r = await fetch(`/api/notebooks/${slug}/pdf`); return [...new Uint8Array(await r.arrayBuffer())]; }, slug);
   const n0 = await page.evaluate(() => window.kladde.S.nb.pages.length);
-  await page.setInputFiles('#pdfInput', { name: 'folien.pdf', mimeType: 'application/pdf', buffer: Buffer.from(pdf) });
+  await page.setInputFiles('#pdfInput', { name: 'slides.pdf', mimeType: 'application/pdf', buffer: Buffer.from(pdf) });
   await page.waitForFunction(n0 => window.kladde.S.nb.pages.length > n0, n0, { timeout: 30000 });
   const bgp = await page.evaluate(() => window.kladde.S.nb.pages.filter(p => p.bg).map(p => ({ ix: window.kladde.S.nb.pages.indexOf(p), latex: p.latex, lines: (p.bgIndex || []).length })));
   log('imported', bgp.length, 'PDF pages', JSON.stringify(bgp[0]));
@@ -247,9 +248,9 @@ await page.screenshot({ path: `${OUT}/e2e-3-pdf.png` });
   if ((await body()) !== before3) fail('writing on a PDF page changed the LaTeX'); else log('ok: note on the PDF page, LaTeX unchanged');
   await page.screenshot({ path: `${OUT}/e2e-4-pdfpage.png` });
   await page.click('#makeInkPdf');
-  await page.waitForFunction(() => /Handschrift-PDF (fertig|ging nicht)/.test(document.querySelector('#pdfstate').textContent), null, { timeout: 60000 });
+  await page.waitForFunction(() => /Handwriting PDF (ready|failed)/.test(document.querySelector('#pdfstate').textContent), null, { timeout: 60000 });
   const st = await page.textContent('#pdfstate');
-  if (!/fertig/.test(st)) fail(st); else log('ok:', st);
+  if (!/ready/.test(st)) fail(st); else log('ok:', st);
   await page.waitForTimeout(1500);
   await page.screenshot({ path: `${OUT}/e2e-5-inkpdf.png` });
 }

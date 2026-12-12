@@ -63,9 +63,9 @@ export class Sheet {
     this.selMenu.hidden = true;
     const sw = ink.COLORS.slice(0, 6).map(c => `<button class="sw" data-c="${c.hex || ''}" title="${c.name}" style="--c:${c.hex || 'var(--ink)'}"></button>`).join('');
     this.selMenu.innerHTML = `<span class="sws">${sw}</span><span class="sep"></span>
-      <button data-a="copy" title="Kopieren (Strg+C)">Kopieren</button><button data-a="dup" title="Duplizieren (Strg+D)">Duplizieren</button>
-      <button data-a="writing" title="Bleistift wird nicht ins LaTeX übernommen">Bleistift ↔ Stift</button>
-      <button data-a="delete" class="del" title="Löschen (Entf)">Löschen</button>`;
+      <button data-a="copy" title="Copy (Ctrl+C)">Copy</button><button data-a="dup" title="Duplicate (Ctrl+D)">Duplicate</button>
+      <button data-a="writing" title="Pencil stays out of the LaTeX">Pencil ↔ pen</button>
+      <button data-a="delete" class="del" title="Delete (Del)">Delete</button>`;
     root.append(this.main, this.live, this.marks, this.bar, this.selMenu);
     this.mctx = this.main.getContext('2d', { alpha: false });
     this.lctx = this.live.getContext('2d', { desynchronized: true }) || this.live.getContext('2d');
@@ -358,7 +358,7 @@ export class Sheet {
     if (p.bg) {
       const bg = this.bgFor(L);
       if (bg) c.drawImage(bg, XS(0), YS(0), L.w * rs, L.h * rs);
-    } else ink.drawPaper(c, p.paper || 'kaestchen', L.w, y0 - 2, y0 + u + 2, XS, YS, rs, dark);
+    } else ink.drawPaper(c, p.paper || 'grid', L.w, y0 - 2, y0 + u + 2, XS, YS, rs, dark);
     const box = [x0, y0, x0 + u, y0 + u];
     const X = q => (q[0] - x0) * rs, Y = q => (q[1] - y0) * rs;
     const draw = marker => {
@@ -546,7 +546,7 @@ export class Sheet {
     }
     c.restore();
   }
-  // chips in the left margin for what was found on the page, and "+ Seite" after the last page
+  // chips in the left margin for what was found on the page, and "+ Page" after the last page
   placeMarks() {
     const ICON = { text: '¶', table: '▦', graph: '◎', sketch: '✎', rule: '—' };
     const AS = { code: '</>', math: '∑', ink: '✍' };
@@ -563,13 +563,13 @@ export class Sheet {
         const as = info.types?.get(u.key);
         const on = this.selUnit && this.selUnit.key === u.key;
         const left = Math.max(2, this.sx(u.box[0]) - 30);
-        html.push(`<button class="mark t-${u.type}${on ? ' on' : ''} s-${st}" data-key="${u.key}" data-page="${L.page.id}" style="left:${left}px;top:${top}px;height:${Math.max(22, bot - top)}px" title="${st === 'reading' ? 'wird gelesen …' : st === 'error' ? 'Fehler beim Lesen' : 'antippen zum Bearbeiten'}"><span>${as ? AS[as] : ICON[u.type] || '?'}</span></button>`);
+        html.push(`<button class="mark t-${u.type}${on ? ' on' : ''} s-${st}" data-key="${u.key}" data-page="${L.page.id}" style="left:${left}px;top:${top}px;height:${Math.max(22, bot - top)}px" title="${st === 'reading' ? 'Reading…' : st === 'error' ? 'Could not be read' : 'Tap to edit'}"><span>${as ? AS[as] : ICON[u.type] || '?'}</span></button>`);
       }
     }
     const last = this.layout[this.layout.length - 1];
     if (last) {
       const y = this.sy(last.top + last.h) + 14;
-      if (y < this.h && y > -40) html.push(`<button class="addpage" style="left:${this.sx(last.w / 2)}px;top:${y}px" title="Neue Seite am Ende">+ Seite</button>`);
+      if (y < this.h && y > -40) html.push(`<button class="addpage" style="left:${this.sx(last.w / 2)}px;top:${y}px" title="New page at the end">+ Page</button>`);
     }
     const out = html.join('');
     if (out !== this.marksHtml) {

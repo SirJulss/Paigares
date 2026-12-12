@@ -6,12 +6,12 @@ import { analyze } from '../static/js/analysis.js';
 import * as P from './demo_pages.mjs';
 
 const READ = {
-  lines: ['Endliche Automaten', 'Ein DFA ist ein 5-Tupel aus', 'Zuständen und Übergängen.', 'endliche Menge $Q$', 'Alphabet $\\Sigma$', 'Startzustand $q_0 \\in Q$', '$\\delta(q,a) = p$', '$\\frac{n+1}{2n}$'],
+  lines: ['Finite automata', 'Every DFA is a 5-tuple of', 'states, symbols and transitions.', 'finite set $Q$', 'alphabet $\\Sigma$', 'start state $q_0 \\in Q$', '$\\delta(q,a) = p$', '$\\frac{n+1}{2n}$'],
   cells: { 3: ['$a$', '$b$', '$y$', '0', '0', '0', '0', '1', '1', '1', '0', '1', '1', '1', '0'], 2: ['$n$', '$T(n)$', '1', '1', '2', '3', '4', '7'] },
-  labels: ['$q_1$', '$q_0$', '$a$', '$b$', '$b$', '$x$', '$y$'],
+  labels: ['$q_0$', '$q_1$', '$a$', '$b$', '$b$', '$x$', '$y$'],
 };
 
-const { strokes } = P.fullPage(7);
+const { strokes } = P.fullPage(7, 'en');
 const { units } = analyze(strokes);
 const results = {};
 let li = 0, la = 0;
@@ -27,8 +27,8 @@ for (const u of units) {
 const r = v => Math.round(v * 10) / 10;
 const nb = {
   version: 1,
-  title: 'Beispiel: Theoretische Informatik',
-  settings: { lang: 'de', tableStyle: 'booktabs', pixel: false },
+  title: 'Example: theoretical computer science',
+  settings: { lang: 'en', tableStyle: 'booktabs', pixel: false },
   nextId: Math.max(...strokes.map(s => s.id)) + 1,
   pages: [{
     id: 'p1', title: '',

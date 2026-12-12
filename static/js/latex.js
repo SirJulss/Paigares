@@ -9,14 +9,16 @@ import { rdp } from './analysis.js';
 
 export const CM_PER_UNIT = 16 / 1000; // the page (1000 units) is about \textwidth (16 cm) wide
 
+// The first word of a line that makes it an environment, in German and English notes alike (whatever
+// the notebook's language), with the environment's title in each language.
 const ENVS = [
   { re: /^(def(inition)?|def\.)\b/i, env: 'definition', de: 'Definition', en: 'Definition' },
   { re: /^(satz|theorem|thm)\b/i, env: 'theorem', de: 'Satz', en: 'Theorem' },
   { re: /^lemma\b/i, env: 'lemma', de: 'Lemma', en: 'Lemma' },
-  { re: /^(korollar|folgerung|corollary)\b/i, env: 'corollary', de: 'Korollar', en: 'Corollary' },
+  { re: /^(korollar|kor|folgerung|corollary|cor)\b/i, env: 'corollary', de: 'Korollar', en: 'Corollary' },
   { re: /^(bsp|beispiel|example|ex)\b/i, env: 'example', de: 'Beispiel', en: 'Example' },
-  { re: /^(bem|bemerkung|remark|anmerkung)\b/i, env: 'remark', de: 'Bemerkung', en: 'Remark' },
-  { re: /^(merke|wichtig|achtung|note)\b/i, env: 'note', de: 'Merke', en: 'Note' },
+  { re: /^(bem|bemerkung|remark|rem|anmerkung)\b/i, env: 'remark', de: 'Bemerkung', en: 'Remark' },
+  { re: /^(merke|wichtig|achtung|note|important)\b/i, env: 'note', de: 'Merke', en: 'Note' },
   { re: /^(beweis|bew|proof|pf)\b/i, env: 'proof', de: 'Beweis', en: 'Proof' },
 ];
 const THEOREM_STYLE = { theorem: 'plain', lemma: 'plain', corollary: 'plain', definition: 'definition', example: 'definition', remark: 'remark', note: 'remark' };
@@ -137,11 +139,12 @@ function textHtml(s) {
 // ------------------------------------------------------------------ the builder
 export function buildDocument(units, results = {}, opt = {}) {
   const o = {
-    lang: 'de', tableStyle: 'booktabs', title: '', author: '', date: '', overrides: {}, unitTypes: {}, strokes: null,
+    lang: 'en', tableStyle: 'booktabs', title: '', author: '', date: '', overrides: {}, unitTypes: {}, strokes: null,
     math: (m, display) => `<code>${esc(m)}</code>`,
     ...opt,
   };
-  const words = o.lang === 'en' ? { reading: 'reading', pending: 'being read' } : { reading: 'liest', pending: 'wird gelesen' };
+  // the placeholder for a piece not read yet is part of the document, so it is in the notes' language
+  const words = o.lang === 'de' ? { reading: 'liest', pending: 'wird gelesen' } : { reading: 'reading', pending: 'being read' };
   const counters = { section: 0, subsection: 0, subsubsection: 0, env: {} };
   const ctx = { o, results, counters, words, used: new Set() };
   // heading levels: when nothing is marked as a main heading, underlined ones become main headings
@@ -251,7 +254,7 @@ function textUnit(u, ctx, asMath = false) {
     env = p.env;
     const name = p.name ? `[${cleanText(p.name)}]` : '';
     tex.push(`\\begin{${env}}${name}`);
-    const title = ENVS.find(e => e.env === env)[ctx.o.lang === 'en' ? 'en' : 'de'];
+    const title = ENVS.find(e => e.env === env)[ctx.o.lang === 'de' ? 'de' : 'en'];
     let numTxt = '';
     if (env !== 'proof') {
       ctx.counters.env[env] = (ctx.counters.env[env] || 0) + 1;
@@ -757,7 +760,7 @@ function freeHtml(src, ctx) {
 
 // ------------------------------------------------------------------ the whole document
 export function wrapDocument(body, o) {
-  const de = o.lang !== 'en';
+  const de = o.lang === 'de';
   const usesTikz = /\\begin\{tikzpicture\}/.test(body);
   const usesAutomata = /\\node\[[^\]]*\bstate\b/.test(body);
   const env = new Set([...body.matchAll(/\\begin\{(definition|theorem|lemma|corollary|example|remark|note)\}/g)].map(m => m[1]));
@@ -773,10 +776,10 @@ export function wrapDocument(body, o) {
   // Pixel mode: MinecrafTeX (github.com/ChattelionLuo/MinecrafTeX) for text and math; needs LuaLaTeX
   // and brings unicode-math, so the pdfLaTeX font packages and amssymb stay out.
   const fonts = o.pixel
-    ? ['% Pixel-Schrift MinecrafTeX: mit lualatex setzen (Kladde legt minecraftex.sty und die Schriften dazu)', '\\usepackage{amsmath,amsthm}', '\\usepackage[scale=1.25,fontpath=./]{minecraftex}']
+    ? ['% Pixel font MinecrafTeX: typeset with lualatex (Kladde puts minecraftex.sty and the fonts next to this file)', '\\usepackage{amsmath,amsthm}', '\\usepackage[scale=1.25,fontpath=./]{minecraftex}']
     : ['\\usepackage[utf8]{inputenc}', '\\usepackage[T1]{fontenc}', '\\usepackage{lmodern}', '\\usepackage{amsmath,amssymb,amsthm}'];
   const pre = [
-    '% Erzeugt mit Kladde aus handschriftlichen Notizen.',
+    '% Made with Kladde from handwritten notes.',
     `\\documentclass[11pt,a4paper]{article}`,
     ...fonts.slice(0, o.pixel ? 0 : 2),
     `\\usepackage[${de ? 'ngerman' : 'english'}]{babel}`,

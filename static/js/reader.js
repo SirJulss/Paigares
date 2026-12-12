@@ -6,16 +6,16 @@ const SETTLE_MS = 700; // a piece is read once its newest stroke is this old and
 const RETRY_MS = 3000;
 
 export class Reader {
-  constructor({ onResult, onState }) {
+  constructor({ onResult, onState, lang }) {
     this.onResult = onResult; // (rkey, result, job)
     this.onState = onState; // () => void, when what is queued or reading changes
+    this.lang = lang; // () => 'de' | 'en', the language of the notebook's notes, a hint for the text model
     this.jobs = new Map(); // rkey -> job waiting
     this.reading = new Map(); // rkey -> job being read
     this.errors = new Map(); // rkey -> message
     this.max = 2;
     this.hold = false;
     this.timer = 0;
-    this.lang = 'de';
   }
 
   // jobs: [{ rkey, kind, strokes, S, newest }] of every piece that has no reading yet
@@ -73,7 +73,7 @@ export class Reader {
       const res = await fetch('/api/recognize', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ kind: job.kind, text: imgs.text, math: imgs.math, lang: this.lang, fresh: !!job.fresh, mode: job.mode || 'auto' }),
+        body: JSON.stringify({ kind: job.kind, text: imgs.text, math: imgs.math, lang: this.lang?.() || 'en', fresh: !!job.fresh, mode: job.mode || 'auto' }),
       });
       const data = await res.json().catch(() => ({}));
       if (res.status === 503 || res.status === 502) { // the models are still starting
@@ -81,7 +81,7 @@ export class Reader {
         this.reading.delete(job.rkey);
         this.jobs.set(job.rkey, { ...job, notBefore: Date.now() + RETRY_MS });
       } else if (!res.ok) {
-        this.errors.set(job.rkey, data.error || `Fehler ${res.status}`);
+        this.errors.set(job.rkey, data.error || `Error ${res.status}`);
       } else {
         this.onResult(job.rkey, data, job);
       }

@@ -21,14 +21,14 @@
 //   reason: 'no-loadFile' | 'load' | 'encrypted' | 'unreadable' | 'missing-page' | 'embed' | 'save'
 //   image:  true = the picture from renderBg is underneath, false = no background
 
-import { TOOLS, PAPER, PAGE_W, toolOf, widthAt, colorOf, alphaOf, boxOf, contentExtent } from './ink.js';
+import { TOOLS, PAPER, PAGE_W, paperId, toolOf, widthAt, colorOf, alphaOf, boxOf, contentExtent } from './ink.js';
 
 const A4_W_PT = 595.2756; // 210 mm
 const A4_H_PT = 841.8898; // 297 mm
 const MIN_W = 0.25; // thinnest line, pt
 const WIDTH_STEP = 10; // pressure widths are rounded to 1/10 pt; a new path starts only where the width changes
 const PAPER_LINE = 0.35; // pt
-const PAPER_INK = { kaestchen: '#e0e5ec', linien: '#d2d9e4', punkte: '#c3cad4', margin: '#efc1bf' }; // drawPaper, light paper
+const PAPER_INK = { grid: '#e0e5ec', lined: '#d2d9e4', dotted: '#c3cad4', margin: '#efc1bf' }; // drawPaper, light paper
 const FLAT = 0.05; // pt: a curve piece closer than this to a straight line is drawn as one
 const CIRCLE = 0.5523; // control point distance of a Bézier quarter circle
 const CHUNK = 8192; // operators per pushOperators call (spreading huge arrays overflows the stack)
@@ -259,12 +259,13 @@ function drawStroke(s, st, k, oy) {
 
 // drawPaper of ink.js on light paper, for page units [y0, y1], page width w.
 function drawPaperPdf(s, style, w, y0, y1, k, oy) {
+  style = paperId(style, null);
   const step = PAPER[style];
   if (!step) return;
   const P = s.P, X = x => x * k, Y = y => oy - y * k;
-  if (style === 'punkte') {
+  if (style === 'dotted') {
     const r = Math.max(0.5, 1.6 * k);
-    s.fillColor(PAPER_INK.punkte);
+    s.fillColor(PAPER_INK.dotted);
     for (let y = Math.ceil(y0 / step) * step; y <= y1; y += step) {
       for (let x = step; x < w; x += step) s.op(P.rectangle(r2(X(x) - r / 2), r2(Y(y) - r / 2), r2(r), r2(r)));
     }
@@ -278,14 +279,14 @@ function drawPaperPdf(s, style, w, y0, y1, k, oy) {
     s.moveTo(X(0), Y(y));
     s.lineTo(X(w), Y(y));
   }
-  if (style === 'kaestchen') {
+  if (style === 'grid') {
     for (let x = step; x < w; x += step) {
       s.moveTo(X(x), Y(Math.max(0, y0)));
       s.lineTo(X(x), Y(y1));
     }
   }
   s.op(P.stroke());
-  if (style === 'linien') { // the margin line
+  if (style === 'lined') { // the margin line
     s.strokeColor(PAPER_INK.margin);
     s.moveTo(X(100), Y(Math.max(0, y0)));
     s.lineTo(X(100), Y(y1));
@@ -338,7 +339,7 @@ function source(ctx, file) {
   return ctx.files.get(file);
 }
 async function loadSource({ P, opt }, file) {
-  if (!opt.loadFile) throw failure('no-loadFile', 'kein loadFile');
+  if (!opt.loadFile) throw failure('no-loadFile', 'no loadFile');
   let bytes;
   try {
     bytes = await opt.loadFile(file);
@@ -362,7 +363,7 @@ function rendered(ctx, key, bg) {
 
 // Everything is embedded right away (not when saving), so a page that fails fails here, on its own.
 async function embedPdfPage(P, doc, src, num, copier) {
-  if (!(Number.isInteger(num) && num >= 1 && num <= src.getPageCount())) throw failure('missing-page', `keine Seite ${num}`);
+  if (!(Number.isInteger(num) && num >= 1 && num <= src.getPageCount())) throw failure('missing-page', `no page ${num}`);
   const page = src.getPage(num - 1);
   const view = pageView(P, page.node);
   const contents = page.node.Contents();
@@ -371,7 +372,7 @@ async function embedPdfPage(P, doc, src, num, copier) {
   const streams = contents instanceof P.PDFArray ? Array.from({ length: contents.size() }, (_, i) => contents.lookup(i)) : [contents];
   for (const st of streams) {
     if (st instanceof P.PDFRawStream) P.decodePDFRawStream(st).decode();
-    else if (!(st instanceof P.PDFContentStream)) throw new Error('Seiteninhalt ist kein Stream');
+    else if (!(st instanceof P.PDFContentStream)) throw new Error('page content is not a stream');
   }
   const leaf = copier.copy(bareLeaf(P, page.node));
   const [x1, y1, x2, y2] = view.box;
@@ -382,7 +383,7 @@ async function embedPdfPage(P, doc, src, num, copier) {
 async function embedPicture(P, doc, pic) {
   const b = pic?.bytes;
   const bytes = b instanceof Uint8Array ? b : b instanceof ArrayBuffer ? new Uint8Array(b) : null;
-  if (!bytes || !bytes.length) throw new Error('kein Bild');
+  if (!bytes || !bytes.length) throw new Error('no image');
   // what the bytes are wins over what they are called
   const png = bytes[0] === 0x89 && bytes[1] === 0x50 ? true : bytes[0] === 0xff && bytes[1] === 0xd8 ? false : /png/i.test(pic.type || '');
   const embedder = await (png ? P.PngEmbedder : P.JpegEmbedder).for(bytes);

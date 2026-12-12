@@ -40,7 +40,7 @@ const build = (lines, extra, opt) => {
 test('full page: sections, lists, booktabs tables and TikZ drawings', () => {
   const { strokes } = P.fullPage(7);
   const { units } = analyze(strokes);
-  const doc = buildDocument(units, fill(units, READ), { title: 'TI' });
+  const doc = buildDocument(units, fill(units, READ), { title: 'TI', lang: 'de' });
   const b = doc.body;
   assert.match(b, /^\\section\{Endliche Automaten\}/);
   assert.match(b, /Ein DFA ist ein 5-Tupel aus\nZuständen und Übergängen\./);
@@ -70,9 +70,11 @@ test('pieces not read yet are shown as pending, not as text', () => {
   const t = build(['Erste Zeile', 'Zweite']);
   assert.match(t, /Erste Zeile/);
   const u = textUnit([{}, {}]);
-  const half = buildDocument([u], { 'L:0': { latex: 'nur die erste' } });
+  const half = buildDocument([u], { 'L:0': { latex: 'nur die erste' } }, { lang: 'de' });
   assert.match(half.body, /nur die erste\n% \(wird gelesen …\)/);
   assert.match(half.units[0].html, /pending/);
+  const en = buildDocument([u], { 'L:0': { latex: 'only the first' } });
+  assert.match(en.body, /only the first\n% \(being read …\)/, 'English is the default');
 });
 
 test('recognized text is made safe for LaTeX', () => {
@@ -139,20 +141,38 @@ test('English notes get English babel and environment names', () => {
   const doc = buildDocument([u], { 'L:0': { latex: 'Theorem: P = NP?' } }, { lang: 'en' });
   assert.match(doc.tex, /\\usepackage\[english\]\{babel\}/);
   assert.match(doc.tex, /\\newtheorem\{theorem\}\{Theorem\}/);
+  assert.match(buildDocument([u], {}).tex, /\\usepackage\[english\]\{babel\}/, 'English is the default');
+  const de = buildDocument([u], { 'L:0': { latex: 'Satz: P = NP?' } }, { lang: 'de' });
+  assert.match(de.tex, /\\usepackage\[ngerman\]\{babel\}/);
+  assert.match(de.tex, /\\newtheorem\{theorem\}\{Satz\}/);
+  assert.match(de.units[0].html, /Satz 1\./);
+});
+
+test('environment keywords work in both languages, whatever the notebook language', () => {
+  const lines = ['Example: $a^2$', 'Ex. two', 'Note: careful', 'Important: this', 'Cor. three', 'Rem. four', 'Proof. trivial', 'Bsp. fünf', 'Merke: sechs', 'Beweis: klar', 'Kor. sieben'];
+  for (const lang of ['en', 'de']) {
+    const b = build(lines, undefined, { lang });
+    const envs = [...b.matchAll(/\\begin\{(\w+)\}/g)].map(m => m[1]);
+    assert.deepEqual(envs, ['example', 'example', 'note', 'note', 'corollary', 'remark', 'proof', 'example', 'note', 'proof', 'corollary'], lang);
+  }
+  const u = textUnit([{}]);
+  const html = buildDocument([u], { 'L:0': { latex: 'Bsp. fünf' } }, { lang: 'en' }).units[0].html;
+  assert.match(html, /Example 1\./, 'a German keyword in English notes gets the English title');
+  assert.doesNotMatch(build(['Exercise one', 'Notes on graphs'], undefined, { lang: 'en' }), /\\begin\{(example|note)\}/, 'whole words only');
 });
 
 const hasPdflatex = (() => { try { execFileSync('pdflatex', ['--version'], { stdio: 'ignore' }); return true; } catch { return false; } })();
 test('the exported document compiles with pdflatex', { skip: !hasPdflatex && 'pdflatex not installed' }, () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kladde-tex-'));
   try {
-    for (const seed of [7, 42]) {
-      const { strokes } = P.fullPage(seed);
+    for (const [seed, lang] of [[7, 'de'], [42, 'en']]) {
+      const { strokes } = P.fullPage(seed, lang);
       const { units } = analyze(strokes);
       const res = fill(units, READ);
       // put in some text that needs care, and an environment
       const firstText = units.filter(u => u.type === 'text').flatMap(u => u.lines)[1].key;
       res[firstText] = { latex: 'Def. (DFA): 50% der Fälle & mehr_als → $x ≤ y$ „Zitat“' };
-      fs.writeFileSync(path.join(dir, 'n.tex'), buildDocument(units, res, { title: 'Test #1' }).tex);
+      fs.writeFileSync(path.join(dir, 'n.tex'), buildDocument(units, res, { title: 'Test #1', lang }).tex);
       execFileSync('pdflatex', ['-interaction=nonstopmode', '-halt-on-error', 'n.tex'], { cwd: dir, stdio: 'pipe' });
       assert.ok(fs.statSync(path.join(dir, 'n.pdf')).size > 1000);
     }

@@ -16,7 +16,7 @@ async function api(method, path, body, raw = false) {
     body: raw ? body : body !== undefined ? JSON.stringify(body) : undefined,
   });
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw Object.assign(new Error(data.error || `Fehler ${r.status}`), { status: r.status, data });
+  if (!r.ok) throw Object.assign(new Error(data.error || `Error ${r.status}`), { status: r.status, data });
   return data;
 }
 function toast(msg, ms = 3500) {
@@ -29,6 +29,11 @@ function toast(msg, ms = 3500) {
 const debounce = (f, ms) => { let t = 0; return (...a) => { clearTimeout(t); t = setTimeout(() => f(...a), ms); }; };
 const newPageId = () => 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const fileUrl = name => `/api/notebooks/${S.slug}/files/${name}`;
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+// The language of the notes (LaTeX babel and environment names, the hint to the text model), for a
+// notebook that does not say: German if the browser is set to German, else English.
+const defaultLang = () => ((navigator.language || '').toLowerCase().startsWith('de') ? 'de' : 'en');
+const defaultSettings = () => ({ lang: defaultLang(), tableStyle: 'booktabs', pixel: false, paper: 'grid', format: 'a4' });
 
 // ------------------------------------------------------------------ preferences (this computer)
 const PREFS_KEY = 'kladde.prefs';
@@ -148,7 +153,6 @@ function refresh() {
     }
   }
   showPreview();
-  reader.lang = S.nb.settings?.lang || 'de';
   reader.sync(jobs); // calls back into refreshStatus
   if (S.tab === 'tex') showTex();
   S.unitInfo.clear();
@@ -300,12 +304,12 @@ async function save() {
       S.rev = r.rev;
       for (const [id, v] of sent) if (S.dirtyPages.get(id) === v) S.dirtyPages.delete(id);
     }
-    setSaveState(dirty() ? '…' : 'gespeichert');
+    setSaveState(dirty() ? '…' : 'Saved');
   } catch (e) {
     S.metaDirty = true;
     if (e.status === 409) {
-      setSaveState('Konflikt');
-      if (confirm('Dieses Notizbuch wurde in einem anderen Fenster geändert. Die andere Fassung laden? (Abbrechen: diese hier behalten und überschreiben)')) {
+      setSaveState('Conflict');
+      if (confirm('This notebook was changed in another window. Load that version? (Cancel: keep this one and overwrite the other)')) {
         S.saving = false;
         S.dirtyPages.clear();
         S.metaDirty = false;
@@ -314,8 +318,8 @@ async function save() {
       S.rev = e.data.rev;
       for (const pg of S.nb.pages) S.dirtyPages.set(pg.id, pg._v || 0); // overwrite: send everything
     } else {
-      setSaveState('nicht gespeichert');
-      toast('Speichern fehlgeschlagen: ' + e.message);
+      setSaveState('Not saved');
+      toast('Could not save: ' + e.message);
     }
     setTimeout(() => dirty() && save(), 4000);
   } finally {
@@ -348,6 +352,7 @@ const reader = new Reader({
     changed(pg, false);
   },
   onState: refreshStatus,
+  lang: () => S.nb?.settings?.lang,
 });
 const preview = new Preview($('#preview'), { select: key => select(key, S.unitPage.get(key), 'preview') });
 const editor = new Editor($('#editor'), {
@@ -377,22 +382,22 @@ const editor = new Editor($('#editor'), {
 });
 
 const EMPTY_PAGE = `<div class="hint">
-  <p><b>Schreib einfach los.</b> Was du schreibst, erscheint hier als LaTeX, sobald du kurz absetzt.</p>
+  <p><b>Just start writing.</b> What you write shows up here as LaTeX as soon as you lift the pen for a moment.</p>
   <ul>
-    <li><b>Überschrift:</b> unterstreichen oder größer schreiben, „2.1“ davor macht einen Unterabschnitt</li>
-    <li><b>Aufzählung:</b> Punkt oder Strich am Zeilenanfang, „1.“ oder „a)“ für nummeriert</li>
-    <li><b>Definition, Satz, Lemma, Beweis, Bsp.:</b> als erstes Wort der Zeile</li>
-    <li><b>Tabelle:</b> Linien ziehen, mit oder ohne Rahmen</li>
-    <li><b>Automat:</b> Kreise, Pfeile, Doppelkreis für Endzustand, Pfeil von außen für den Start</li>
-    <li><b>Kasten</b> um einen Merksatz, <b>Durchkritzeln</b> löscht, <b>Bleistift</b> und <b>Textmarker</b> werden nicht übernommen</li>
+    <li><b>Heading:</b> underline it or write it larger, “2.1” in front makes a subsection</li>
+    <li><b>List:</b> a dot or a dash at the start of the line, “1.” or “a)” for a numbered list</li>
+    <li><b>Definition, Theorem, Lemma, Proof, Example</b> (or Def., Satz, Beweis, Bsp.): as the first word of the line</li>
+    <li><b>Table:</b> draw the lines, with or without a frame</li>
+    <li><b>Automaton:</b> circles, arrows, a double circle for a final state, an arrow from outside for the start</li>
+    <li><b>A box</b> around a key sentence frames it, <b>scribbling over</b> deletes, <b>pencil</b> and <b>highlighter</b> stay out of the LaTeX</li>
   </ul></div>`;
-const PDF_PAGE = `<div class="hint"><p><b>Eine Seite zum Draufschreiben.</b> Was du hier schreibst, bleibt als Handschrift und kommt nicht ins LaTeX.</p>
-  <p>Soll es doch übernommen werden: Menü <b>⋮</b> → „Handschrift ins LaTeX übernehmen“.</p></div>`;
+const PDF_PAGE = `<div class="hint"><p><b>A page to write on.</b> What you write here stays handwriting and does not go into the LaTeX.</p>
+  <p>To include it after all: menu <b>⋮</b> → “Include the handwriting in the LaTeX”.</p></div>`;
 
 // ------------------------------------------------------------------ the notebook view
 function newPage(over = {}) {
   const st = S.nb.settings;
-  return { id: newPageId(), format: st.format || 'a4', paper: st.paper || 'kaestchen', strokes: [], results: {}, overrides: {}, unitTypes: [], ...over };
+  return { id: newPageId(), format: st.format || 'a4', paper: ink.paperId(st.paper), strokes: [], results: {}, overrides: {}, unitTypes: [], ...over };
 }
 async function openNotebook(slug) {
   if (S.opening === slug) return S.openPromise;
@@ -406,7 +411,7 @@ async function openNotebook1(slug) {
   try {
     nb = await api('GET', `/api/notebooks/${slug}`);
   } catch {
-    toast('Notizbuch nicht gefunden');
+    toast('Notebook not found');
     location.hash = '#/';
     return;
   }
@@ -414,7 +419,11 @@ async function openNotebook1(slug) {
   S.rev = nb.rev;
   delete nb.slug;
   delete nb.rev;
-  nb.settings = { lang: 'de', tableStyle: 'booktabs', pixel: false, paper: 'kaestchen', format: 'a4', ...(nb.settings || {}) };
+  // a notebook that does not say what language its notes are in gets one now, and keeps it
+  const noLang = !nb.settings?.lang;
+  nb.settings = { ...defaultSettings(), ...(nb.settings || {}) };
+  if (noLang) nb.settings.lang = defaultLang();
+  nb.settings.paper = ink.paperId(nb.settings.paper); // older notebooks have German paper ids
   if (!nb.pages?.length) nb.pages = [{ id: newPageId(), format: nb.settings.format, paper: nb.settings.paper, strokes: [] }];
   for (const pg of nb.pages) {
     pg.results ||= {};
@@ -422,7 +431,7 @@ async function openNotebook1(slug) {
     if (!Array.isArray(pg.unitTypes)) pg.unitTypes = [];
     if (!Array.isArray(pg.strokes)) pg.strokes = [];
     pg.format ||= 'endless'; // pages from before there was a choice grew with the writing
-    pg.paper ||= nb.settings.paper;
+    pg.paper = ink.paperId(pg.paper, nb.settings.paper);
   }
   if (!nb.nextId) nb.nextId = 1 + Math.max(0, ...nb.pages.flatMap(p => p.strokes.map(s => s.id)));
   S.nb = nb;
@@ -443,6 +452,7 @@ async function openNotebook1(slug) {
   closePopovers();
   refresh();
   renderThumbs(true);
+  if (noLang) changed(null);
   if (S.jump) {
     const j = S.jump;
     S.jump = null;
@@ -477,8 +487,8 @@ function duplicatePage() {
   renderThumbs();
 }
 function deletePage(pg = curPage()) {
-  if (S.nb.pages.length <= 1) return toast('Die letzte Seite bleibt.');
-  if ((pg.strokes.length || pg.bg) && !confirm('Diese Seite mit allem darauf löschen?')) return;
+  if (S.nb.pages.length <= 1) return toast('The last page cannot be deleted.');
+  if ((pg.strokes.length || pg.bg) && !confirm('Delete this page and everything on it?')) return;
   const ix = pageIx(pg);
   S.nb.pages.splice(ix, 1);
   S.dirtyPages.delete(pg.id);
@@ -498,7 +508,7 @@ function updatePageBar() {
 }
 
 $('#title').addEventListener('input', () => {
-  S.nb.title = $('#title').textContent.trim() || 'Notizen';
+  S.nb.title = $('#title').textContent.trim() || 'Notes';
   document.title = `${S.nb.title} – Kladde`;
   changed(null);
 });
@@ -533,37 +543,38 @@ function widthsHtml(tool) {
   const b = prefs.brush[tool], kind = tool === 'pen' && b.type === 'ball' ? 'ball' : tool;
   const ws = ink.WIDTHS[kind], def = ink.TOOLS[kind].width;
   const cur = b.width ?? def;
-  const names = ['fein', 'mittel', 'dick'];
+  const names = ['Fine', 'Medium', 'Thick'];
   return ws.map((w, i) => `<button class="wd${Math.abs(cur - w) < 0.01 || (b.width == null && i === 1) ? ' on' : ''}" data-width="${w}" title="${names[i]}"><i style="height:${tool === 'marker' ? 4 + i * 3 : 1.5 + i * 1.6}px"></i></button>`).join('');
 }
 function renderBrushbar() {
   const t = prefs.tool, el = $('#brushbar');
   if (t === 'eraser') {
     const e = prefs.eraser;
-    el.innerHTML = `<button class="opt${e.mode === 'stroke' ? ' on' : ''}" data-emode="stroke" title="Berührte Striche ganz entfernen">Ganze Striche</button>
-      <button class="opt${e.mode === 'precise' ? ' on' : ''}" data-emode="precise" title="Nur wegradieren, was der Radierer berührt">Punktgenau</button>
-      ${e.mode === 'precise' ? '<span class="sep"></span>' + [8, 14, 28].map((s, i) => `<button class="wd${e.size === s ? ' on' : ''}" data-esize="${s}" title="${['klein', 'mittel', 'groß'][i]}"><i style="height:${3 + i * 3}px;width:${3 + i * 3}px;border-radius:50%"></i></button>`).join('') : ''}`;
+    el.innerHTML = `<button class="opt${e.mode === 'stroke' ? ' on' : ''}" data-emode="stroke" title="Remove every stroke the eraser touches">Whole strokes</button>
+      <button class="opt${e.mode === 'precise' ? ' on' : ''}" data-emode="precise" title="Erase only what the eraser touches">Precise</button>
+      ${e.mode === 'precise' ? '<span class="sep"></span>' + [8, 14, 28].map((s, i) => `<button class="wd${e.size === s ? ' on' : ''}" data-esize="${s}" title="${['Small', 'Medium', 'Large'][i]}"><i style="height:${3 + i * 3}px;width:${3 + i * 3}px;border-radius:50%"></i></button>`).join('') : ''}`;
     return;
   }
   if (t === 'lasso') {
-    el.innerHTML = '<span class="hint">Umkreisen · ziehen · Ecken skalieren · Strg+C/V</span>';
+    el.innerHTML = '<span class="hint">Circle · drag · scale by the corners · Ctrl+C/V</span>';
     return;
   }
   const tool = brushTool(), b = prefs.brush[tool];
   let h = '';
   if (tool === 'pen') {
-    h += swatches('pen', ink.COLORS.slice(0, 6)) + '<button class="more" data-more title="Mehr Farben">⋯</button><span class="sep"></span>';
+    h += swatches('pen', ink.COLORS.slice(0, 6)) + '<button class="more" data-more title="More colors">⋯</button><span class="sep"></span>';
     h += widthsHtml('pen') + '<span class="sep"></span>';
-    h += typesHtml(b);
+    h += typesHtml(b, true);
   } else if (tool === 'marker') {
     h += swatches('marker', ink.MARKER_COLORS) + '<span class="sep"></span>' + widthsHtml('marker');
   } else {
-    h += widthsHtml('pencil') + '<span class="hint">nur für dich, kommt nicht ins LaTeX</span>';
+    h += widthsHtml('pencil') + '<span class="hint">just for you, stays out of the LaTeX</span>';
   }
   el.innerHTML = h;
 }
-function typesHtml(b) {
-  return `<button class="opt${b.type !== 'ball' ? ' on' : ''}" data-type="pen" title="Füller: Strich folgt dem Druck">Füller</button><button class="opt${b.type === 'ball' ? ' on' : ''}" data-type="ball" title="Kugelschreiber: gleichmäßiger Strich">Kuli</button>`;
+// short: the top bar has little room, the popover has more
+function typesHtml(b, short = false) {
+  return `<button class="opt${b.type !== 'ball' ? ' on' : ''}" data-type="pen" title="Fountain pen: the line follows the pressure">${short ? 'Fountain' : 'Fountain pen'}</button><button class="opt${b.type === 'ball' ? ' on' : ''}" data-type="ball" title="Ballpoint: an even line">Ballpoint</button>`;
 }
 // a button of the brush bar or the brush popover; false if it was none of them
 function brushAction(b) {
@@ -591,7 +602,7 @@ $('#brushbar').addEventListener('click', e => {
   if ('more' in b.dataset) openBrushPop(b);
   else brushAction(b);
 });
-// everything about the active pen in one place: all colours, own colour, width, pen type
+// everything about the active pen in one place: all colors, a custom color, width, pen type
 function brushPopHtml(tool) {
   const b = prefs.brush[tool];
   let h = '';
@@ -599,9 +610,9 @@ function brushPopHtml(tool) {
     const list = tool === 'marker' ? ink.MARKER_COLORS : [...ink.COLORS, ...prefs.customColors.map(h => ({ hex: h, name: h }))];
     h += `<div class="grid">${swatches(tool, list)}</div>`;
   }
-  h += `<div class="prow"><span>Stärke</span>${widthsHtml(tool)}</div>`;
-  if (tool === 'pen') h += `<div class="prow"><span>Stift</span>${typesHtml(b)}</div>`;
-  if (tool !== 'pencil') h += `<label>Eigene Farbe <input type="color" id="customColor" value="${b.color || '#2453b8'}"></label>`;
+  h += `<div class="prow"><span>Width</span>${widthsHtml(tool)}</div>`;
+  if (tool === 'pen') h += `<div class="prow"><span>Pen</span>${typesHtml(b)}</div>`;
+  if (tool !== 'pencil') h += `<label>Custom color <input type="color" id="customColor" value="${b.color || '#2453b8'}"></label>`;
   return h;
 }
 function openBrushPop(anchor) {
@@ -650,32 +661,32 @@ function showTex() {
 $('#copyTex').addEventListener('click', async () => {
   try {
     await navigator.clipboard.writeText(S.doc.tex);
-    toast('LaTeX in die Zwischenablage kopiert');
+    toast('LaTeX copied to the clipboard');
   } catch {
-    toast('Kopieren ging nicht – im Reiter „LaTeX“ markieren und kopieren');
+    toast('Could not copy. Select the text in the “LaTeX” tab and copy it from there.');
   }
 });
 $('#openDir').addEventListener('click', async () => {
   await save();
   const r = await api('POST', `/api/notebooks/${S.slug}/open`, {}).catch(e => toast(e.message));
-  if (r) toast('Ordner: ' + r.path);
+  if (r) toast('Folder: ' + r.path);
 });
 $('#makePdf').addEventListener('click', makePdf);
 async function makePdf() {
   if (!S.nb) return;
   const tex = S.doc.tex;
   S.pdfKind = 'latex';
-  $('#pdfstate').textContent = S.nb.settings.pixel ? 'LuaLaTeX läuft (Pixel-Schrift) …' : 'LaTeX läuft …';
+  $('#pdfstate').textContent = S.nb.settings.pixel ? 'Running LuaLaTeX (pixel font)…' : 'Running LaTeX…';
   $('#makePdf').disabled = true;
   $('#pdflog').hidden = true;
   try {
     await save();
     const r = await api('POST', `/api/notebooks/${S.slug}/pdf`, { tex });
     S.pdfFor = tex;
-    $('#pdfstate').textContent = `LaTeX-PDF fertig (${r.engine})`;
+    $('#pdfstate').textContent = `LaTeX PDF ready (${r.engine})`;
     showPdf(`/api/notebooks/${S.slug}/pdf?t=${Date.now()}`, `${S.slug}.pdf`);
   } catch (e) {
-    $('#pdfstate').textContent = 'LaTeX-Fehler';
+    $('#pdfstate').textContent = 'LaTeX error';
     $('#pdflog').hidden = false;
     $('#pdflog').textContent = e.data?.log || e.message;
     $('#pdfframe').hidden = true;
@@ -699,14 +710,14 @@ function loadScript(src) {
     document.head.append(s);
   });
 }
-// the pages as written, as a printable DIN-A4 PDF (imported PDF pages included)
+// the pages as written, as a printable A4 PDF (imported PDF pages included)
 async function makeInkPdf() {
   if (!S.nb) return;
   closePopovers();
   if (!prefs.showPreview) togglePreview(true);
   S.pdfKind = 'ink';
   setTab('pdf');
-  $('#pdfstate').textContent = 'Handschrift-PDF wird erzeugt …';
+  $('#pdfstate').textContent = 'Making the handwriting PDF…';
   $('#pdflog').hidden = true;
   $('#makeInkPdf').disabled = true;
   try {
@@ -727,11 +738,11 @@ async function makeInkPdf() {
     const fb = bytes.fallbacks || [];
     const r = await api('POST', `/api/notebooks/${S.slug}/export`, bytes, true).catch(() => null);
     const url = URL.createObjectURL(new Blob([bytes], { type: 'application/pdf' }));
-    showPdf(url, `${S.slug}-handschrift.pdf`);
+    showPdf(url, `${S.slug}-handwriting.pdf`);
     S.blobUrl = url;
-    $('#pdfstate').textContent = (r ? `Handschrift-PDF fertig, ${S.nb.pages.length} ${S.nb.pages.length === 1 ? 'Seite' : 'Seiten'} – auch im Ordner` : 'Handschrift-PDF fertig') + fallbackNote(fb);
+    $('#pdfstate').textContent = (r ? `Handwriting PDF ready, ${plural(S.nb.pages.length, 'page', 'pages')}, also saved in the folder` : 'Handwriting PDF ready') + fallbackNote(fb);
   } catch (e) {
-    $('#pdfstate').textContent = 'Handschrift-PDF ging nicht: ' + e.message;
+    $('#pdfstate').textContent = 'Handwriting PDF failed: ' + e.message;
   } finally {
     $('#makeInkPdf').disabled = false;
   }
@@ -741,11 +752,11 @@ $('#makeInkPdf').addEventListener('click', makeInkPdf);
 function fallbackNote(fb) {
   if (!fb.length) return '';
   const pics = fb.filter(f => f.image).length, bare = fb.length - pics;
-  const why = fb.some(f => f.reason === 'encrypted') ? 'PDF verschlüsselt' : 'PDF nicht lesbar';
+  const why = fb.some(f => f.reason === 'encrypted') ? 'PDF encrypted' : 'PDF unreadable';
   const parts = [];
-  if (pics) parts.push(`${pics} PDF-${pics === 1 ? 'Seite' : 'Seiten'} als Bild`);
-  if (bare) parts.push(`${bare} ohne Hintergrund`);
-  for (const f of fb) console.warn('Handschrift-PDF:', f.file, 'Seite', f.page, f.reason, f.detail);
+  if (pics) parts.push(`${plural(pics, 'PDF page', 'PDF pages')} as images`);
+  if (bare) parts.push(`${bare} without a background`);
+  for (const f of fb) console.warn('Handwriting PDF:', f.file, 'page', f.page, f.reason, f.detail);
   return ` (${parts.join(', ')}: ${why})`;
 }
 
@@ -921,19 +932,20 @@ function pickPdf(asNew) {
 $('#pdfInput').addEventListener('change', e => { const f = e.target.files[0]; if (f) importPdf(f, pdfForNew); });
 async function importPdf(file, asNew) {
   const bytes = new Uint8Array(await file.arrayBuffer());
-  if (String.fromCharCode(...bytes.slice(0, 5)) !== '%PDF-') return toast('Das ist kein PDF.');
+  if (String.fromCharCode(...bytes.slice(0, 5)) !== '%PDF-') return toast('This is not a PDF.');
   try {
     if (asNew) {
-      const nb = await api('POST', '/api/notebooks', { title: file.name.replace(/\.pdf$/i, '') || 'PDF' });
+      const title = file.name.replace(/\.pdf$/i, '') || 'PDF';
+      const nb = await api('POST', '/api/notebooks', { title, notebook: { title, settings: defaultSettings(), nextId: 1, pages: [] } });
       location.hash = `#/n/${nb.slug}`;
       await openNotebook(nb.slug);
     }
-    toast('PDF wird gelesen …', 0);
+    toast('Reading the PDF…', 0);
     const { name } = await api('POST', `/api/notebooks/${S.slug}/files`, bytes, true);
     const { openPdf, pageInfos, closePdf } = await import('./pdf.js');
     const doc = await openPdf(bytes.slice());
-    const infos = await pageInfos(doc, (i, n) => { if (n > 3) toast(`PDF wird gelesen … Seite ${i} von ${n}`, 0); }).finally(() => closePdf(doc));
-    const made = infos.map((inf, i) => newPage({ bg: { file: name, page: i + 1, w: inf.w, h: inf.h }, bgIndex: inf.lines, latex: false, paper: 'blanko', format: 'a4' }));
+    const infos = await pageInfos(doc, (i, n) => { if (n > 3) toast(`Reading the PDF… page ${i} of ${n}`, 0); }).finally(() => closePdf(doc));
+    const made = infos.map((inf, i) => newPage({ bg: { file: name, page: i + 1, w: inf.w, h: inf.h }, bgIndex: inf.lines, latex: false, paper: 'blank', format: 'a4' }));
     let at = pageIx(curPage()) + 1;
     const only = S.nb.pages.length === 1 && !S.nb.pages[0].strokes.length && !S.nb.pages[0].bg;
     if (asNew && only) { S.nb.pages.splice(0, 1); at = 0; }
@@ -944,9 +956,9 @@ async function importPdf(file, asNew) {
     sheet.scrollToPage(at);
     renderThumbs();
     await save();
-    toast(`${made.length} ${made.length === 1 ? 'Seite' : 'Seiten'} aus „${file.name}“ eingefügt – schreib einfach drauf.`);
+    toast(`${plural(made.length, 'page', 'pages')} from “${file.name}” added. Just write on them.`);
   } catch (e) {
-    toast('PDF-Import ging nicht: ' + e.message, 6000);
+    toast('PDF import failed: ' + e.message, 6000);
   }
 }
 $('#importPdf').addEventListener('click', () => pickPdf(true));
@@ -958,7 +970,7 @@ function markWords(text, q) {
   if (words.length) h = h.replace(new RegExp(`(${words.join('|')})`, 'gi'), '<mark>$1</mark>');
   return h;
 }
-const KIND = { hand: '', pdf: 'PDF', title: 'Titel' };
+const KIND = { hand: '', pdf: 'PDF', title: 'Title' };
 async function search(q, slug) {
   const p = new URLSearchParams({ q });
   if (slug) p.set('slug', slug);
@@ -971,8 +983,8 @@ const runSearch = debounce(async () => {
   let hits = [];
   try { hits = await search(q, S.slug); } catch (e) { out.innerHTML = `<div class="nohits">${esc(e.message)}</div>`; return; }
   S.hits = hits;
-  out.innerHTML = hits.length ? hits.map((h, i) => `<button class="hit${i ? '' : ' on'}" data-i="${i}"><span class="where">${h.page != null ? 'Seite ' + (h.page + 1) : 'Notizbuch'}${KIND[h.kind] ? `<span class="kind">${KIND[h.kind]}</span>` : ''}</span>${markWords(h.text, q)}</button>`).join('')
-    : '<div class="nohits">Nichts gefunden. Gesucht wird in dem, was die Modelle gelesen haben, und im Text importierter PDFs.</div>';
+  out.innerHTML = hits.length ? hits.map((h, i) => `<button class="hit${i ? '' : ' on'}" data-i="${i}"><span class="where">${h.page != null ? 'Page ' + (h.page + 1) : 'Notebook'}${KIND[h.kind] ? `<span class="kind">${KIND[h.kind]}</span>` : ''}</span>${markWords(h.text, q)}</button>`).join('')
+    : '<div class="nohits">Nothing found. The search looks through what the models have read and the text of imported PDFs.</div>';
 }, 220);
 function openSearch() {
   closePopovers();
@@ -1008,7 +1020,7 @@ const runGlobalSearch = debounce(async () => {
   S.ghits = hits;
   out.hidden = false;
   $('#shelf').hidden = true;
-  out.innerHTML = `<h2>${hits.length ? hits.length + ' Treffer' : 'Nichts gefunden'}</h2>` + hits.map((h, i) => `<button class="hit" data-i="${i}"><span class="where">${esc(h.notebook)}${h.page != null ? ' · Seite ' + (h.page + 1) : ''}${KIND[h.kind] ? `<span class="kind">${KIND[h.kind]}</span>` : ''}</span>${markWords(h.text, q)}</button>`).join('');
+  out.innerHTML = `<h2>${hits.length ? plural(hits.length, 'result', 'results') : 'Nothing found'}</h2>` + hits.map((h, i) => `<button class="hit" data-i="${i}"><span class="where">${esc(h.notebook)}${h.page != null ? ' · Page ' + (h.page + 1) : ''}${KIND[h.kind] ? `<span class="kind">${KIND[h.kind]}</span>` : ''}</span>${markWords(h.text, q)}</button>`).join('');
 }, 220);
 $('#gq').addEventListener('input', runGlobalSearch);
 $('#ghits').addEventListener('click', e => {
@@ -1036,7 +1048,7 @@ function covers(el, cur, attr) {
 }
 function fillSettings() {
   const st = S.nb.settings, pg = curPage();
-  $('#pg-paper').value = pg.paper || 'kaestchen';
+  $('#pg-paper').value = ink.paperId(pg.paper);
   $('#pg-format').value = pg.format || 'a4';
   $('#pg-paper').disabled = $('#pg-format').disabled = !!pg.bg;
   $('#pg-latex').checked = inLatex(pg);
@@ -1044,7 +1056,7 @@ function fillSettings() {
   $('#set-table').value = st.tableStyle;
   $('#set-pixel').checked = !!st.pixel;
   $('#set-author').value = st.author || '';
-  $('#set-paper').value = st.paper || 'kaestchen';
+  $('#set-paper').value = ink.paperId(st.paper);
   $('#set-format').value = st.format || 'a4';
   covers($('#set-color'), st.color || COVERS[0], 'data-cover');
   $('#set-theme').value = prefs.theme;
@@ -1102,17 +1114,17 @@ async function pollStatus() {
 }
 function showModelStatus() {
   const m = S.models;
-  let cls = 'warn', text = 'Server nicht erreichbar', title = '';
+  let cls = 'warn', text = 'Server not reachable', title = '';
   if (m) {
     const ms = Object.entries(m.models);
     const bad = ms.find(([, x]) => x.state === 'missing' || x.state === 'error');
     const starting = ms.some(([, x]) => x.state === 'starting' || x.state === 'stopped');
-    title = ms.map(([k, x]) => `${k === 'text' ? 'Textmodell' : 'Formelmodell'}: ${x.state}${x.detail ? ' – ' + x.detail : ''}`).join('\n');
-    if (bad) { cls = 'bad'; text = bad[1].state === 'missing' ? 'Modelle fehlen' : 'Erkennung: Fehler'; }
-    else if (starting) { cls = 'warn pulse'; text = 'Modelle starten …'; }
-    else { cls = 'ok'; text = 'Erkennung bereit'; }
+    title = ms.map(([k, x]) => `${k === 'text' ? 'Text model' : 'Formula model'}: ${x.state}${x.detail ? ' – ' + x.detail : ''}`).join('\n');
+    if (bad) { cls = 'bad'; text = bad[1].state === 'missing' ? 'Models missing' : 'Recognition error'; }
+    else if (starting) { cls = 'warn pulse'; text = 'Models starting…'; }
+    else { cls = 'ok'; text = 'Recognition ready'; }
     const busy = reader.busy;
-    if (busy && cls.startsWith('ok')) { cls = 'ok pulse'; text = `liest ${busy} …`; }
+    if (busy && cls.startsWith('ok')) { cls = 'ok pulse'; text = `Reading ${busy}…`; }
   }
   for (const el of $$('.status')) {
     el.className = 'status ' + cls;
@@ -1136,18 +1148,18 @@ async function showHome() {
   }
   const el = $('#booklist');
   if (!list.length) {
-    el.innerHTML = `<div class="nobooks"><p>Noch kein Notizbuch. Leg eins an – eins pro Vorlesung bewährt sich –, importier ein Vorlesungs-PDF oder sieh dir das Beispiel an.</p></div>`;
+    el.innerHTML = `<div class="nobooks"><p>No notebooks yet. Create one (one per lecture works well), import the slides of a lecture as a PDF, or open the example.</p></div>`;
     return;
   }
-  const fmt = d => { try { return new Date(d.replace(/([+-]\d\d)(\d\d)$/, '$1:$2')).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' }); } catch { return d; } };
+  const fmt = d => { try { return new Date(d.replace(/([+-]\d\d)(\d\d)$/, '$1:$2')).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }); } catch { return d; } };
   el.innerHTML = list.map(n => `
     <article class="book" data-slug="${esc(n.slug)}" style="--c:${esc(n.color || COVERS[0])}">
       <div class="spine"></div>
       <h3>${esc(n.title)}</h3>
-      <p class="muted">${n.pages} ${n.pages === 1 ? 'Seite' : 'Seiten'} · ${esc(fmt(n.modified))}</p>
+      <p class="muted">${plural(n.pages, 'page', 'pages')} · ${esc(fmt(n.modified))}</p>
       <div class="acts">
         ${n.hasPdf ? `<a class="ghost small" href="/api/notebooks/${esc(n.slug)}/pdf" target="_blank">PDF</a>` : ''}
-        <button class="ghost small" data-del="${esc(n.slug)}" title="In den Papierkorb (~/Kladde/.papierkorb)">Löschen</button>
+        <button class="ghost small" data-del="${esc(n.slug)}" title="Move to the trash (~/Kladde/.trash)">Delete</button>
       </div>
     </article>`).join('');
 }
@@ -1155,7 +1167,7 @@ $('#booklist').addEventListener('click', async e => {
   const del = e.target.closest('[data-del]');
   if (del) {
     e.stopPropagation();
-    if (!confirm('Notizbuch in den Papierkorb legen? (Es bleibt in ~/Kladde/.papierkorb.)')) return;
+    if (!confirm('Move this notebook to the trash? (It is kept in ~/Kladde/.trash.)')) return;
     await api('DELETE', `/api/notebooks/${del.dataset.del}`).catch(err => toast(err.message));
     return showHome();
   }
@@ -1175,7 +1187,7 @@ $('#newform').addEventListener('submit', async e => {
   e.preventDefault();
   const title = $('#newtitle').value.trim();
   if (!title) return;
-  const settings = { lang: 'de', tableStyle: 'booktabs', pixel: false, paper: $('#newpaper').value, format: $('#newformat').value, color: newColor };
+  const settings = { ...defaultSettings(), paper: $('#newpaper').value, format: $('#newformat').value, color: newColor };
   const notebook = { title, settings, nextId: 1, pages: [{ id: newPageId(), format: settings.format, paper: settings.paper, strokes: [], results: {}, overrides: {}, unitTypes: [] }] };
   const nb = await api('POST', '/api/notebooks', { title, notebook }).catch(err => toast(err.message));
   $('#newform').hidden = true;
@@ -1222,7 +1234,7 @@ document.addEventListener('keydown', e => {
   if (typing) return;
   if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? sheet.redo() : sheet.undo(); }
   else if (mod && k === 'y') { e.preventDefault(); sheet.redo(); }
-  else if (mod && k === 'c') { if (sheet.copySelection()) { e.preventDefault(); toast('Kopiert', 1200); } }
+  else if (mod && k === 'c') { if (sheet.copySelection()) { e.preventDefault(); toast('Copied', 1200); } }
   else if (mod && k === 'x') { e.preventDefault(); sheet.cutSelection(); }
   else if (mod && k === 'v') { if (sheet.paste()) e.preventDefault(); }
   else if (mod && k === 'd') { e.preventDefault(); sheet.duplicateSelection(); }

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="de">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
@@ -45,31 +45,31 @@
 <div id="home" class="view" hidden>
   <header class="homehead">
     <div class="brand"><img src="icon.svg" alt="" width="34" height="34"><span>Kladde</span></div>
-    <label class="searchbox"><svg><use href="#i-search"/></svg><input id="gq" type="search" placeholder="In allen Notizbüchern suchen …" autocomplete="off"></label>
+    <label class="searchbox"><svg><use href="#i-search"/></svg><input id="gq" type="search" placeholder="Search all notebooks" autocomplete="off"></label>
     <span class="grow"></span>
     <span class="status"></span>
-    <button class="ghost icon themeBtn" title="Hell / Dunkel"><svg class="moon"><use href="#i-moon"/></svg><svg class="sun"><use href="#i-sun"/></svg></button>
+    <button class="ghost icon themeBtn" title="Light / dark"><svg class="moon"><use href="#i-moon"/></svg><svg class="sun"><use href="#i-sun"/></svg></button>
   </header>
   <main class="homemain">
     <section class="books">
       <div id="ghits" class="ghits" hidden></div>
       <div id="shelf">
         <div class="bookbar">
-          <h2>Notizbücher</h2>
+          <h2>Notebooks</h2>
           <span class="grow"></span>
-          <button id="example" class="ghost">Beispiel ansehen</button>
-          <button id="importPdf" class="ghost" title="Ein PDF wird ein Notizbuch, auf dessen Seiten du schreiben kannst">PDF importieren</button>
-          <button id="new"><svg><use href="#i-plus"/></svg>Neues Notizbuch</button>
+          <button id="example" class="ghost">Open the example</button>
+          <button id="importPdf" class="ghost" title="Turns a PDF into a notebook you can write on">Import PDF</button>
+          <button id="new"><svg><use href="#i-plus"/></svg>New notebook</button>
         </div>
         <form id="newform" class="newform" hidden>
-          <input id="newtitle" placeholder="Name, z. B. Theoretische Informatik" autocomplete="off" required>
+          <input id="newtitle" placeholder="Name, e.g. Theoretical computer science" autocomplete="off" required>
           <div class="row">
-            <label>Seiten <select id="newpaper"><option value="kaestchen">kariert</option><option value="linien">liniert</option><option value="punkte">gepunktet</option><option value="blanko">blanko</option></select></label>
-            <label>Format <select id="newformat"><option value="a4">DIN A4</option><option value="endless">endlos</option></select></label>
+            <label>Pages <select id="newpaper"><option value="grid">Grid</option><option value="lined">Lined</option><option value="dotted">Dotted</option><option value="blank">Blank</option></select></label>
+            <label>Format <select id="newformat"><option value="a4">A4</option><option value="endless">Endless</option></select></label>
             <span class="covers" id="newcolor"></span>
             <span class="grow"></span>
-            <button type="button" class="ghost" id="newcancel">Abbrechen</button>
-            <button>Anlegen</button>
+            <button type="button" class="ghost" id="newcancel">Cancel</button>
+            <button>Create</button>
           </div>
         </form>
         <div id="booklist" class="booklist"></div>
@@ -77,32 +77,32 @@
     </section>
 
     <aside class="cheat">
-      <h2>So schreibst du für Kladde</h2>
-      <p class="muted">Kladde erkennt die Form deiner Notizen an der Anordnung auf dem Blatt. Was du schreibst, lesen zwei kleine Modelle, die lokal laufen. Deine Handschrift bleibt immer erhalten.</p>
+      <h2>How to write for Kladde</h2>
+      <p class="muted">Kladde finds the structure of your notes in how they are laid out on the page. Two small models on this computer read what you write. Your handwriting is always kept.</p>
       <dl>
         <div><dt><svg viewBox="0 0 64 28"><path d="M6 15c5-9 9-9 10 0s5 6 8-2 6-6 8 1 5 4 8-3 7-3 8 2"/><path d="M4 23h56"/></svg></dt>
-          <dd><b>Überschriften</b> unterstreichen oder größer schreiben. „2.1“ davor macht einen Unterabschnitt.</dd></div>
+          <dd><b>Headings:</b> underline them or write them larger. “2.1” in front makes a subsection.</dd></div>
         <div><dt><svg viewBox="0 0 64 28"><circle cx="8" cy="8" r="2" class="f"/><path d="M16 9c4-4 8-4 12 0s9 3 14-1"/><circle cx="8" cy="20" r="2" class="f"/><path d="M16 21c5-4 9-3 13 0s8 2 12-1"/></svg></dt>
-          <dd><b>Aufzählungen</b> mit Punkt oder Strich, nummeriert mit „1.“ oder „a)“. Einrücken schachtelt.</dd></div>
+          <dd><b>Lists</b> with a dot or a dash, numbered with “1.” or “a)”. Indenting nests them.</dd></div>
         <div><dt><svg viewBox="0 0 64 28"><text x="4" y="18">Def.</text><path d="M30 14c4-4 8-4 12 0s9 3 14-1"/></svg></dt>
-          <dd><b>Definition, Satz, Lemma, Beweis, Bsp., Merke</b> als erstes Wort: wird zur passenden Umgebung.</dd></div>
+          <dd><b>Definition, Theorem, Lemma, Proof, Example, Note</b> (or <b>Def., Satz, Beweis, Bsp., Merke</b>) as the first word become the matching environment.</dd></div>
         <div><dt><svg viewBox="0 0 64 28"><path d="M6 4v20M6 4h52M6 11h52M30 4v20M6 24h52M58 4v20"/></svg></dt>
-          <dd><b>Tabellen:</b> Linien ziehen, mit Rahmen oder nur als Kreuz. Wird zu booktabs.</dd></div>
+          <dd><b>Tables:</b> draw the lines, with a frame or just as a cross. They become booktabs.</dd></div>
         <div><dt><svg viewBox="0 0 64 28"><circle cx="16" cy="14" r="8"/><circle cx="48" cy="14" r="8"/><circle cx="48" cy="14" r="5.5"/><path d="M24 12c7-5 10-5 16 0M37 9.5l3 2.5-4 1"/><path d="M1 14h6M5 12l2 2-2 2"/></svg></dt>
-          <dd><b>Automaten und Graphen:</b> Kreise, Pfeile, Doppelkreis für Endzustände, Pfeil von außen für den Start. Wird TikZ.</dd></div>
+          <dd><b>Automata and graphs:</b> circles, arrows, a double circle for final states, an arrow from outside for the start. They become TikZ.</dd></div>
         <div><dt><svg viewBox="0 0 64 28"><rect x="5" y="4" width="54" height="20" rx="2"/><path d="M12 15c4-4 8-4 12 0s9 3 14-1"/></svg></dt>
-          <dd><b>Kasten</b> um einen Merksatz oder eine Formel: wird umrahmt.</dd></div>
+          <dd><b>A box</b> around a key sentence or a formula gets a frame.</dd></div>
         <div><dt><svg viewBox="0 0 64 28"><path d="M8 18c5-9 9-9 10 0s5 6 8-2 6-6 8 1"/><path d="M4 22l6-14 4 14 5-14 4 14 5-14 4 14" class="r"/></svg></dt>
-          <dd><b>Durchkritzeln</b> löscht. <b>Bleistift</b> und <b>Textmarker</b> sind nur für dich und landen nicht im LaTeX.</dd></div>
+          <dd><b>Scribbling over</b> something deletes it. <b>Pencil</b> and <b>highlighter</b> are just for you and stay out of the LaTeX.</dd></div>
         <div><dt><svg viewBox="0 0 64 28"><text x="4" y="18">&lt;/&gt;</text><path d="M30 14c4-4 8-4 12 0"/></svg></dt>
-          <dd><b>Code, Formeln, Freihand:</b> den Absatz am Rand antippen und umstellen. Jede Lesung lässt sich dort korrigieren.</dd></div>
+          <dd><b>Code, formulas, freehand:</b> tap the paragraph in the margin and switch it. Every reading can be corrected there.</dd></div>
       </dl>
-      <h2 class="gest">Gesten</h2>
+      <h2 class="gest">Gestures</h2>
       <ul class="gestures">
-        <li><b>Ein Finger</b> schiebt, <b>zwei Finger</b> zoomen</li>
-        <li><b>Mit zwei Fingern tippen:</b> rückgängig, <b>mit drei:</b> wiederholen</li>
-        <li><b>Radier-Ende oder Seitentaste</b> des Stifts radiert</li>
-        <li><b>Lasso:</b> verschieben, an den Ecken skalieren, umfärben</li>
+        <li><b>One finger</b> scrolls, <b>two fingers</b> zoom</li>
+        <li><b>Tap with two fingers:</b> undo, <b>with three:</b> redo</li>
+        <li><b>The eraser end or the side button</b> of the stylus erases</li>
+        <li><b>Lasso:</b> move, scale by the corners, recolor</li>
       </ul>
     </aside>
   </main>
@@ -111,64 +111,64 @@
 <!-- ============================================================ a notebook -->
 <div id="book" class="view" hidden>
   <header class="topbar">
-    <button id="back" class="ghost icon" title="Alle Notizbücher"><svg><use href="#i-back"/></svg></button>
-    <h1 id="title" contenteditable="plaintext-only" spellcheck="false" title="Titel ändern"></h1>
-    <button id="drawerBtn" class="ghost icon" title="Seitenübersicht"><svg><use href="#i-pages"/></svg></button>
+    <button id="back" class="ghost icon" title="All notebooks"><svg><use href="#i-back"/></svg></button>
+    <h1 id="title" contenteditable="plaintext-only" spellcheck="false" title="Edit the title"></h1>
+    <button id="drawerBtn" class="ghost icon" title="Pages"><svg><use href="#i-pages"/></svg></button>
     <div class="pagebar">
-      <button id="pgprev" class="ghost icon" title="Vorige Seite"><svg><use href="#i-prev"/></svg></button>
+      <button id="pgprev" class="ghost icon" title="Previous page"><svg><use href="#i-prev"/></svg></button>
       <span id="pglabel"></span>
-      <button id="pgnext" class="ghost icon" title="Nächste Seite"><svg><use href="#i-next"/></svg></button>
+      <button id="pgnext" class="ghost icon" title="Next page"><svg><use href="#i-next"/></svg></button>
     </div>
-    <div class="tools" role="toolbar" aria-label="Werkzeuge">
-      <button data-tool="pen" title="Stift (P)"><svg><use href="#i-pen"/></svg></button>
-      <button data-tool="marker" title="Textmarker (M) – kommt nicht ins LaTeX"><svg><use href="#i-marker"/></svg></button>
-      <button data-tool="pencil" title="Bleistift (B) – nur für dich, kommt nicht ins LaTeX"><svg><use href="#i-pencil"/></svg></button>
-      <button data-tool="eraser" title="Radierer (E) – auch das Radier-Ende des Stifts oder seine Seitentaste"><svg><use href="#i-eraser"/></svg></button>
-      <button data-tool="lasso" title="Auswählen (L): verschieben, skalieren, umfärben"><svg><use href="#i-lasso"/></svg></button>
+    <div class="tools" role="toolbar" aria-label="Tools">
+      <button data-tool="pen" title="Pen (P)"><svg><use href="#i-pen"/></svg></button>
+      <button data-tool="marker" title="Highlighter (M) – stays out of the LaTeX"><svg><use href="#i-marker"/></svg></button>
+      <button data-tool="pencil" title="Pencil (B) – just for you, stays out of the LaTeX"><svg><use href="#i-pencil"/></svg></button>
+      <button data-tool="eraser" title="Eraser (E) – or the eraser end or side button of the stylus"><svg><use href="#i-eraser"/></svg></button>
+      <button data-tool="lasso" title="Lasso (L): select to move, scale, recolor"><svg><use href="#i-lasso"/></svg></button>
       <span class="sep"></span>
-      <button id="undo" title="Rückgängig (Strg+Z oder mit zwei Fingern tippen)"><svg><use href="#i-undo"/></svg></button>
-      <button id="redo" title="Wiederholen (Strg+Umschalt+Z oder mit drei Fingern tippen)"><svg><use href="#i-redo"/></svg></button>
+      <button id="undo" title="Undo (Ctrl+Z or tap with two fingers)"><svg><use href="#i-undo"/></svg></button>
+      <button id="redo" title="Redo (Ctrl+Shift+Z or tap with three fingers)"><svg><use href="#i-redo"/></svg></button>
     </div>
     <div id="brushbar" class="brushbar"></div>
     <span class="grow"></span>
     <span id="savestate" class="muted small"></span>
     <span class="status"></span>
-    <button id="searchBtn" class="ghost icon" title="Suchen (Strg+F)"><svg><use href="#i-search"/></svg></button>
-    <button class="ghost icon themeBtn" title="Hell / Dunkel"><svg class="moon"><use href="#i-moon"/></svg><svg class="sun"><use href="#i-sun"/></svg></button>
-    <button id="fullBtn" class="ghost icon" title="Vollbild (F11)"><svg><use href="#i-full"/></svg></button>
-    <button id="togglePreview" class="ghost" title="LaTeX-Vorschau ein- und ausblenden (Strg+.)"><svg><use href="#i-tex"/></svg><span>Vorschau</span></button>
-    <button id="settingsBtn" class="ghost icon" title="Notizbuch, Seite, Import und Export"><svg><use href="#i-menu"/></svg></button>
+    <button id="searchBtn" class="ghost icon" title="Search (Ctrl+F)"><svg><use href="#i-search"/></svg></button>
+    <button class="ghost icon themeBtn" title="Light / dark"><svg class="moon"><use href="#i-moon"/></svg><svg class="sun"><use href="#i-sun"/></svg></button>
+    <button id="fullBtn" class="ghost icon" title="Full screen (F11)"><svg><use href="#i-full"/></svg></button>
+    <button id="togglePreview" class="ghost" title="Show or hide the LaTeX preview (Ctrl+.)"><svg><use href="#i-tex"/></svg><span>Preview</span></button>
+    <button id="settingsBtn" class="ghost icon" title="Notebook, page, import and export"><svg><use href="#i-menu"/></svg></button>
   </header>
 
   <main class="split">
     <aside id="drawer" class="drawer" hidden>
       <div class="drawerhead">
-        <b>Seiten</b><span class="grow"></span>
-        <button id="drawerAdd" class="ghost small" title="Neue Seite nach der aktuellen"><svg><use href="#i-plus"/></svg>Seite</button>
-        <button id="drawerPdf" class="ghost small" title="Seiten aus einem PDF nach der aktuellen einfügen">PDF</button>
+        <b>Pages</b><span class="grow"></span>
+        <button id="drawerAdd" class="ghost small" title="New page after this one"><svg><use href="#i-plus"/></svg>Page</button>
+        <button id="drawerPdf" class="ghost small" title="Insert pages from a PDF after this one">PDF</button>
       </div>
       <div id="thumbs" class="thumbs"></div>
     </aside>
     <div id="sheet"></div>
-    <div id="divider" title="Ziehen zum Ändern der Breite"></div>
+    <div id="divider" title="Drag to resize"></div>
     <section id="side">
       <nav class="tabs">
-        <button data-tab="preview" class="on">Vorschau</button>
+        <button data-tab="preview" class="on">Preview</button>
         <button data-tab="tex">LaTeX</button>
         <button data-tab="pdf">PDF</button>
         <span class="grow"></span>
-        <button id="copyTex" class="ghost small" title="Ganzes Dokument als LaTeX kopieren">Kopieren</button>
-        <button id="openDir" class="ghost small" title="Ordner mit .tex und .pdf öffnen">Ordner</button>
+        <button id="copyTex" class="ghost small" title="Copy the whole document as LaTeX">Copy</button>
+        <button id="openDir" class="ghost small" title="Open the folder with the .tex and .pdf">Folder</button>
       </nav>
       <div class="tab" data-tab="preview"><div id="preview" class="doc"></div></div>
       <div class="tab" data-tab="tex" hidden><pre id="texsrc" class="texsrc"></pre></div>
       <div class="tab pdftab" data-tab="pdf" hidden>
         <div class="pdfbar">
-          <button id="makePdf" title="Das LaTeX-Dokument mit LaTeX setzen">LaTeX-PDF</button>
-          <button id="makeInkPdf" class="ghost" title="Die Seiten so, wie du sie geschrieben hast, als DIN-A4-PDF">Handschrift-PDF</button>
+          <button id="makePdf" title="Typeset the document with LaTeX">LaTeX PDF</button>
+          <button id="makeInkPdf" class="ghost" title="Your pages as you wrote them, as an A4 PDF">Handwriting PDF</button>
           <span id="pdfstate" class="muted small"></span>
           <span class="grow"></span>
-          <a id="pdfDownload" class="ghost small" hidden download>Herunterladen</a>
+          <a id="pdfDownload" class="ghost small" hidden download>Download</a>
         </div>
         <pre id="pdflog" class="pdflog" hidden></pre>
         <iframe id="pdfframe" title="PDF" hidden></iframe>
@@ -178,27 +178,27 @@
   </main>
 
   <div id="searchPanel" class="popover searchpanel" hidden>
-    <label class="searchbox"><svg><use href="#i-search"/></svg><input id="q" type="search" placeholder="In diesem Notizbuch suchen …" autocomplete="off"></label>
+    <label class="searchbox"><svg><use href="#i-search"/></svg><input id="q" type="search" placeholder="Search this notebook" autocomplete="off"></label>
     <div id="hits" class="hits"></div>
   </div>
 
   <div id="settings" class="popover settings" hidden>
-    <h3>Diese Seite</h3>
-    <label>Vorlage <select id="pg-paper"><option value="kaestchen">kariert</option><option value="linien">liniert</option><option value="punkte">gepunktet</option><option value="blanko">blanko</option></select></label>
-    <label>Format <select id="pg-format"><option value="a4">DIN A4</option><option value="endless">endlos</option></select></label>
-    <label class="check"><input type="checkbox" id="pg-latex"> Handschrift ins LaTeX übernehmen <span class="muted">(bei PDF-Seiten meist aus)</span></label>
-    <div class="btnrow"><button id="pg-dup" class="ghost small">Duplizieren</button><button id="pg-del" class="ghost small danger">Löschen</button></div>
-    <h3>Dieses Notizbuch</h3>
-    <label>Sprache <select id="set-lang"><option value="de">Deutsch</option><option value="en">English</option></select></label>
-    <label>Tabellen <select id="set-table"><option value="booktabs">schön (booktabs)</option><option value="lines">mit Linien wie gezeichnet</option></select></label>
-    <label>Autor <input id="set-author" placeholder="für \author{…}"></label>
-    <label>Neue Seiten <span class="pair"><select id="set-paper"><option value="kaestchen">kariert</option><option value="linien">liniert</option><option value="punkte">gepunktet</option><option value="blanko">blanko</option></select><select id="set-format"><option value="a4">A4</option><option value="endless">endlos</option></select></span></label>
-    <label>Umschlag <span class="covers" id="set-color"></span></label>
-    <label class="check"><input type="checkbox" id="set-pixel"> Pixel-Modus <span class="muted">(MinecrafTeX, PDF mit LuaLaTeX)</span></label>
-    <div class="btnrow"><button id="set-import" class="ghost small">PDF einfügen …</button><button id="set-inkpdf" class="ghost small">Handschrift als PDF</button></div>
-    <h3>Dieser Rechner</h3>
-    <label>Erscheinungsbild <select id="set-theme"><option value="system">wie das System</option><option value="light">hell</option><option value="dark">dunkel</option></select></label>
-    <label class="check"><input type="checkbox" id="set-finger"> Mit dem Finger schreiben <span class="muted">(ohne Stift)</span></label>
+    <h3>This page</h3>
+    <label>Paper <select id="pg-paper"><option value="grid">Grid</option><option value="lined">Lined</option><option value="dotted">Dotted</option><option value="blank">Blank</option></select></label>
+    <label>Format <select id="pg-format"><option value="a4">A4</option><option value="endless">Endless</option></select></label>
+    <label class="check"><input type="checkbox" id="pg-latex"> Include the handwriting in the LaTeX <span class="muted">(usually off for PDF pages)</span></label>
+    <div class="btnrow"><button id="pg-dup" class="ghost small">Duplicate</button><button id="pg-del" class="ghost small danger">Delete</button></div>
+    <h3>This notebook</h3>
+    <label>Language of your notes <select id="set-lang"><option value="en">English</option><option value="de">Deutsch</option></select></label>
+    <label>Tables <select id="set-table"><option value="booktabs">Clean (booktabs)</option><option value="lines">With lines as drawn</option></select></label>
+    <label>Author <input id="set-author" placeholder="for \author{…}"></label>
+    <label>New pages <span class="pair"><select id="set-paper"><option value="grid">Grid</option><option value="lined">Lined</option><option value="dotted">Dotted</option><option value="blank">Blank</option></select><select id="set-format"><option value="a4">A4</option><option value="endless">Endless</option></select></span></label>
+    <label>Cover <span class="covers" id="set-color"></span></label>
+    <label class="check"><input type="checkbox" id="set-pixel"> Pixel mode <span class="muted">(MinecrafTeX, PDF with LuaLaTeX)</span></label>
+    <div class="btnrow"><button id="set-import" class="ghost small">Insert PDF…</button><button id="set-inkpdf" class="ghost small">Handwriting PDF</button></div>
+    <h3>This computer</h3>
+    <label>Appearance <select id="set-theme"><option value="system">Same as the system</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+    <label class="check"><input type="checkbox" id="set-finger"> Write with your finger <span class="muted">(no stylus)</span></label>
   </div>
 
   <div id="brushpop" class="popover brushpop" hidden></div>
