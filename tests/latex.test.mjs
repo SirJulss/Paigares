@@ -160,3 +160,12 @@ test('the exported document compiles with pdflatex', { skip: !hasPdflatex && 'pd
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('in a column of numbers O reads as 0 and l as 1', () => {
+  const { pen } = P.tablePage();
+  const { units } = analyze(pen.strokes);
+  const res = fill(units, { cells: { 3: ['$a$', '$b$', '$y$', '$o$', '0', 'O', '0', '1', '1', '1', '$o$', 'l', '1', '1', '0'] } });
+  const b = buildDocument(units, res).body;
+  assert.match(b, /\n0 & 0 & 0 \\\\\n0 & 1 & 1 \\\\\n1 & 0 & 1 \\\\\n1 & 1 & 0 \\\\/);
+  assert.match(b, /\$a\$ & \$b\$ & \$y\$/, 'the header is left alone');
+});

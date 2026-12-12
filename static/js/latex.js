@@ -378,6 +378,15 @@ function tableUnit(u, ctx) {
     if (r == null) pending[c.r][c.c] = true;
     else grid[c.r][c.c] = cleanLine(r);
   }
+  // in a column of numbers, a round O is a 0 and a stroke like l or | is a 1 (as in Mathboard's matrix fix)
+  const ZERO = new Set(['o', 'O', '$o$', '$O$', '$0$', '$\\circ$']), ONE = new Set(['l', 'I', '|', '$l$', '$I$', '$|$', '$1$', '$\\ell$']);
+  for (let j = 0; j < u.ncol; j++) {
+    const col = grid.map(r => r[j]).filter(Boolean);
+    const nums = col.filter(v => /^-?\d+([.,]\d+)?$/.test(v)).length;
+    if (nums && nums >= (col.length - col.filter(v => ZERO.has(v) || ONE.has(v)).length) / 2) {
+      for (const r of grid) r[j] = ZERO.has(r[j]) ? '0' : ONE.has(r[j]) ? '1' : r[j];
+    }
+  }
   const numeric = s => !s || /^\$?[-+\d.,\s/()^_{}\\a-zA-Z]{0,8}\$?$/.test(s) && (isMathOnly(s) || /^[-+\d.,\s]+$/.test(s) || s.length <= 3);
   const align = Array.from({ length: u.ncol }, (_, j) => (grid.slice(1).every(r => numeric(r[j])) ? 'c' : 'l'));
   const booktabs = ctx.o.tableStyle !== 'lines';
