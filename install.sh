@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Kladde installieren: Systempakete, llama.cpp (mit Vulkan, wenn es geht), Modelle, Starter im Menü.
+# Install Kladde: system packages, llama.cpp (with Vulkan where possible), the models, a menu entry.
 #
-#   ./install.sh              alles, fragt vor sudo nach
-#   ./install.sh --klein      kleinere Modelle (~3 GB statt ~5 GB, für 8 GB RAM)
-#   ./install.sh --cpu        llama.cpp ohne Vulkan bauen
-#   ./install.sh --no-tex     ohne TeX Live (kein PDF-Export; .tex geht trotzdem)
+#   ./install.sh              everything, asks before using sudo
+#   ./install.sh --small      smaller models (~3 GB instead of ~5 GB, for 8 GB of RAM)
+#   ./install.sh --cpu        build llama.cpp without Vulkan
+#   ./install.sh --no-tex     without TeX Live (no PDF export; .tex still works)
 #   ./install.sh --no-packages / --no-models / --yes
-#   ./install.sh --uninstall  Starter und llama.cpp entfernen (Notizbücher und Modelle bleiben)
+#   ./install.sh --uninstall  remove the launcher and llama.cpp (notebooks and models stay)
 #
-# Für CachyOS/Arch, Fedora und Debian/Ubuntu. Kladde selbst bleibt in diesem Ordner.
+# For CachyOS/Arch, Fedora and Debian/Ubuntu. Kladde itself stays in this folder.
 set -euo pipefail
 
 # The llama.cpp commit Kladde was tested with. LLAMA_CPP_REF=master ./install.sh takes the newest.
@@ -30,11 +30,11 @@ for a in "$@"; do
     --no-tex) TEX=0 ;;
     --no-packages) PACKAGES=0 ;;
     --no-models) MODELS=0 ;;
-    --klein) SIZE=(--klein) ;;
+    --small|--klein) SIZE=(--small) ;;  # --klein: the German version's name
     --standard) SIZE=(--size standard) ;;
     --uninstall) UNINSTALL=1 ;;
-    -h|--help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-    *) echo "Unbekannte Option: $a (siehe --help)" >&2; exit 2 ;;
+    -h|--help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) echo "Unknown option: $a (see --help)" >&2; exit 2 ;;
   esac
 done
 
@@ -44,19 +44,19 @@ warn() { printf '\033[1;33m  ! %s\033[0m\n' "$*" >&2; }
 have() { command -v "$1" >/dev/null 2>&1; }
 ask() {
   [ "$YES" = 1 ] && return 0
-  local r; read -r -p "    $1 [J/n] " r || true
-  case "${r,,}" in ""|j|ja|y|yes) return 0 ;; *) return 1 ;; esac
+  local r; read -r -p "    $1 [Y/n] " r || true
+  case "${r,,}" in ""|y|yes|j|ja) return 0 ;; *) return 1 ;; esac
 }
 as_root() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi; }
 
 # ------------------------------------------------------------------ uninstall
 if [ "$UNINSTALL" = 1 ]; then
-  say "Entferne Starter, Symbol und llama.cpp"
+  say "Removing the launcher, the icon and llama.cpp"
   rm -fv "$BIN_DIR/kladde" "$APPS_DIR/kladde.desktop" "$ICON_DIR/kladde.svg"
-  rm -rf "$LLAMA_DIR" "$DATA/fenster" "$DATA/logs"
+  rm -rf "$LLAMA_DIR" "$DATA/window" "$DATA/fenster" "$DATA/logs"  # fenster: the window's old name
   have update-desktop-database && update-desktop-database -q "$APPS_DIR" || true
-  note "Behalten: Notizbücher (~/Kladde), Modelle ($DATA/models), Einstellungen (~/.config/kladde)."
-  note "Die löschst du bei Bedarf von Hand."
+  note "Kept: notebooks (~/Kladde), models ($DATA/models), settings (~/.config/kladde)."
+  note "Delete them by hand if you no longer need them."
   exit 0
 fi
 
@@ -108,9 +108,9 @@ packages() {
 
 install_packages() {
   mapfile -t pk < <(packages)
-  say "Systempakete (${FAMILY})"
+  say "System packages (${FAMILY})"
   note "${pk[*]}"
-  if ! ask "Mit sudo installieren?"; then note "übersprungen"; return; fi
+  if ! ask "Install them with sudo?"; then note "skipped"; return; fi
   case "$FAMILY" in
     arch) as_root pacman -S --needed --noconfirm "${pk[@]}" ;;
     fedora) as_root dnf install -y "${pk[@]}" ;;
@@ -118,7 +118,7 @@ install_packages() {
       as_root apt-get update -q
       # chromium is a snap on Ubuntu; leave it out quietly if apt cannot have it
       if ! as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -q "${pk[@]}"; then
-        warn "Nochmal ohne chromium (unter Ubuntu ist das ein Snap: sudo snap install chromium)"
+        warn "Trying again without chromium (on Ubuntu it is a snap: sudo snap install chromium)"
         mapfile -t pk < <(printf '%s\n' "${pk[@]}" | grep -vx chromium)
         as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -q "${pk[@]}"
       fi ;;
@@ -131,7 +131,7 @@ vulkan_ready() {
 }
 
 build_llama() {
-  say "llama.cpp bauen (${LLAMA_CPP_REF:0:12})"
+  say "Building llama.cpp (${LLAMA_CPP_REF:0:12})"
   mkdir -p "$LLAMA_DIR"
   if [ ! -d "$LLAMA_DIR/.git" ]; then
     git -C "$LLAMA_DIR" init -q
@@ -144,26 +144,26 @@ build_llama() {
                -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_CURL=OFF)
   local jobs; jobs="$(nproc 2>/dev/null || echo 4)"
   if [ "$GPU" = 1 ] && vulkan_ready; then
-    note "mit Vulkan (Grafikkarte, auch die im Prozessor). Das Übersetzen der Shader dauert ein paar Minuten."
+    note "with Vulkan (the GPU, also one built into the processor). Compiling the shaders takes a few minutes."
     if cmake -S "$LLAMA_DIR" -B "$LLAMA_DIR/build" "${flags[@]}" -DGGML_VULKAN=ON >"$DATA/build.log" 2>&1 \
        && cmake --build "$LLAMA_DIR/build" --target llama-server -j "$jobs" >>"$DATA/build.log" 2>&1; then
-      note "fertig: $LLAMA_DIR/build/bin/llama-server"
+      note "done: $LLAMA_DIR/build/bin/llama-server"
       return
     fi
-    warn "Vulkan-Build ging nicht (siehe $DATA/build.log), baue für die CPU"
+    warn "The Vulkan build failed (see $DATA/build.log), building for the CPU"
     rm -rf "$LLAMA_DIR/build"
   elif [ "$GPU" = 1 ]; then
-    warn "Vulkan-Entwicklerdateien fehlen (glslc, vulkan.h): baue für die CPU"
+    warn "Vulkan development files missing (glslc, vulkan.h): building for the CPU"
   fi
   cmake -S "$LLAMA_DIR" -B "$LLAMA_DIR/build" "${flags[@]}" -DGGML_VULKAN=OFF >"$DATA/build.log" 2>&1
   cmake --build "$LLAMA_DIR/build" --target llama-server -j "$jobs" >>"$DATA/build.log" 2>&1 \
-    || { warn "Build fehlgeschlagen, siehe $DATA/build.log"; exit 1; }
-  note "fertig (CPU): $LLAMA_DIR/build/bin/llama-server"
+    || { warn "The build failed, see $DATA/build.log"; exit 1; }
+  note "done (CPU): $LLAMA_DIR/build/bin/llama-server"
 }
 
 # ------------------------------------------------------------------ starter
 install_starter() {
-  say "Starter und Menüeintrag"
+  say "Launcher and menu entry"
   mkdir -p "$BIN_DIR" "$APPS_DIR" "$ICON_DIR"
   cat >"$BIN_DIR/kladde" <<EOF
 #!/bin/sh
@@ -174,21 +174,21 @@ EOF
   sed "s|@KLADDE@|$BIN_DIR/kladde|" "$APP_DIR/kladde.desktop" >"$APPS_DIR/kladde.desktop"
   have update-desktop-database && update-desktop-database -q "$APPS_DIR" || true
   have gtk-update-icon-cache && gtk-update-icon-cache -q -t "${ICON_DIR%/scalable/apps}" 2>/dev/null || true
-  note "$BIN_DIR/kladde, Menüeintrag „Kladde“"
-  case ":$PATH:" in *":$BIN_DIR:"*) ;; *) note "($BIN_DIR ist nicht im PATH; der Menüeintrag geht trotzdem)" ;; esac
+  note "$BIN_DIR/kladde, menu entry “Kladde”"
+  case ":$PATH:" in *":$BIN_DIR:"*) ;; *) note "($BIN_DIR is not in PATH; the menu entry works anyway)" ;; esac
 }
 
 # ------------------------------------------------------------------ go
 mkdir -p "$DATA"
 if [ "$PACKAGES" = 1 ]; then
   if [ -n "$FAMILY" ]; then install_packages
-  else warn "Unbekannte Distribution (${ID:-?}). Nötig: python3, git, cmake, C++-Compiler; für Vulkan glslc, Vulkan- und SPIRV-Header; TeX Live mit LuaLaTeX und latexmk; ein Chromium-Browser."
+  else warn "Unknown distribution (${ID:-?}). Needed: python3, git, cmake, a C++ compiler; for Vulkan glslc and the Vulkan and SPIR-V headers; TeX Live with LuaLaTeX and latexmk; a Chromium-based browser."
   fi
 fi
-for t in python3 git cmake; do have "$t" || { warn "$t fehlt"; exit 1; }; done
+for t in python3 git cmake; do have "$t" || { warn "$t is missing"; exit 1; }; done
 
-if [ -x "$LLAMA_DIR/build/bin/llama-server" ] && ! ask "llama.cpp ist schon gebaut. Neu bauen?"; then
-  note "behalte $LLAMA_DIR/build/bin/llama-server"
+if [ -x "$LLAMA_DIR/build/bin/llama-server" ] && ! ask "llama.cpp is already built. Build it again?"; then
+  note "keeping $LLAMA_DIR/build/bin/llama-server"
 else
   build_llama
 fi
@@ -196,7 +196,7 @@ fi
 install_starter
 
 if [ "$MODELS" = 1 ]; then
-  say "Erkennungsmodelle laden"
+  say "Downloading the recognition models"
   python3 "$APP_DIR/kladde.py" setup --llama-server "$LLAMA_DIR/build/bin/llama-server" "${SIZE[@]}"
 else
   python3 "$APP_DIR/kladde.py" check || true
@@ -207,4 +207,4 @@ import kladde
 cfg = kladde.load_config(); cfg["gpu"] = False; kladde.save_config(cfg)
 EOF
 
-say "Fertig. Kladde startet über das Menü oder mit: kladde"
+say "Done. Start Kladde from the menu or with: kladde"

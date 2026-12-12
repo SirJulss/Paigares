@@ -108,7 +108,7 @@ def make_handler(app: App):
             try:
                 fh = open(f, "rb")
             except FileNotFoundError:
-                raise HttpError(404, "nicht gefunden")
+                raise HttpError(404, "not found")
             with fh:
                 size = os.fstat(fh.fileno()).st_size
                 start, end, code = 0, size - 1, 200
@@ -154,30 +154,30 @@ def make_handler(app: App):
 
         def _body(self, limit: int = MAX_JSON) -> dict:
             if self._left > limit:
-                raise HttpError(413, "zu groß")
+                raise HttpError(413, "too large")
             if not (self.headers.get("Content-Type") or "").startswith("application/json"):
-                raise HttpError(415, "JSON erwartet")
+                raise HttpError(415, "expected JSON")
             raw = self.rfile.read(self._left) if self._left else b""
             self._left = 0
             try:
                 body = json.loads(raw or b"{}")
             except ValueError as e:
-                raise HttpError(400, f"kein gültiges JSON: {e}")
+                raise HttpError(400, f"not valid JSON: {e}")
             if not isinstance(body, dict):
-                raise HttpError(400, "JSON-Objekt erwartet")
+                raise HttpError(400, "expected a JSON object")
             return body
 
         def _pdf_body(self, folder: Path) -> tuple[Path, str]:
             """A raw PDF request body, read in pieces into a temporary file in folder (so it can be renamed
             into place) while hashing it. -> (temporary file, sha256 hex)"""
             if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/pdf":
-                raise HttpError(415, "PDF erwartet (Content-Type: application/pdf)")
+                raise HttpError(415, "expected a PDF (Content-Type: application/pdf)")
             if self.headers.get("Content-Length") is None:
-                raise HttpError(411, "Content-Length fehlt")
+                raise HttpError(411, "Content-Length missing")
             if self._left > MAX_PDF:
-                raise HttpError(413, "PDF zu groß (höchstens 300 MB)")
+                raise HttpError(413, "PDF too large (300 MB at most)")
             if self._left < 5:
-                raise HttpError(400, "keine PDF-Datei")
+                raise HttpError(400, "not a PDF file")
             folder.mkdir(parents=True, exist_ok=True)
             fd, tmp = tempfile.mkstemp(dir=folder, prefix=".upload-", suffix=".tmp")
             digest = hashlib.sha256()
@@ -188,10 +188,10 @@ def make_handler(app: App):
                         chunk = self.rfile.read(min(CHUNK, self._left))
                         if not chunk:
                             self._left, self.close_connection = 0, True
-                            raise HttpError(400, "Upload abgebrochen")
+                            raise HttpError(400, "upload cut off")
                         self._left -= len(chunk)
                         if first and not chunk.startswith(b"%PDF-"):
-                            raise HttpError(400, "keine PDF-Datei")
+                            raise HttpError(400, "not a PDF file")
                         first = False
                         digest.update(chunk)
                         f.write(chunk)
@@ -210,20 +210,20 @@ def make_handler(app: App):
             path = unquote(urlsplit(self.path).path)
             try:
                 if not self._host_ok():
-                    raise HttpError(403, "nur lokal")
+                    raise HttpError(403, "local requests only")
                 for method, rx, name in routes:
                     m = rx.match(path)
                     if m and method == self.command.replace("HEAD", "GET"):
                         return getattr(self, name)(*m.groups())
                 if self.command in ("GET", "HEAD"):
                     return self.static(path)
-                raise HttpError(404, "unbekannt")
+                raise HttpError(404, "unknown address")
             except HttpError as e:
                 self._json(e.code, {"error": str(e)})
             except KeyError:
-                self._json(404, {"error": "nicht gefunden"})
+                self._json(404, {"error": "not found"})
             except Conflict as e:
-                self._json(409, {"error": "Das Notizbuch wurde in einem anderen Fenster geändert.", "rev": e.args[0]})
+                self._json(409, {"error": "This notebook was changed in another window.", "rev": e.args[0]})
             except ModelError as e:
                 self._json(503, {"error": str(e)})
             except ValueError as e:
@@ -241,7 +241,7 @@ def make_handler(app: App):
             rel = "index.html" if path in ("/", "") else path.lstrip("/")
             f = (STATIC / rel).resolve()
             if STATIC.resolve() not in f.parents or not f.is_file():
-                raise HttpError(404, "nicht gefunden")
+                raise HttpError(404, "not found")
             ctype = mimetypes.guess_type(f.name)[0] or "application/octet-stream"
             if ctype.startswith("text/") or ctype.endswith("javascript"):
                 ctype += "; charset=utf-8"
@@ -259,7 +259,7 @@ def make_handler(app: App):
         @route("POST", r"/api/notebooks")
         def api_create(self):
             b = self._body(MAX_NOTEBOOK)
-            self._json(201, app.store.create(str(b.get("title") or "Notizen"), b.get("notebook")))
+            self._json(201, app.store.create(str(b.get("title") or "Notes"), b.get("notebook")))
 
         @route("GET", r"/api/notebooks/([a-z0-9-]+)")
         def api_get(self, slug):
@@ -275,7 +275,7 @@ def make_handler(app: App):
             elif any(b.get(k) is not None for k in ("meta", "order", "pages")):
                 rev = app.store.save(slug, b.get("rev"), b.get("meta"), b.get("order"), b.get("pages"))
             else:
-                raise HttpError(400, "notebook fehlt")
+                raise HttpError(400, "notebook missing")
             if isinstance(b.get("tex"), str):
                 app.store.put_tex(slug, b["tex"], pixel_files(b["tex"]))
             self._json(200, {"rev": rev})
@@ -293,7 +293,7 @@ def make_handler(app: App):
             else:
                 tex = app.store.dir(slug) / f"{slug}.tex"
                 if not tex.is_file():
-                    raise HttpError(404, "noch kein .tex exportiert")
+                    raise HttpError(404, "no .tex exported yet")
             r = export.compile_pdf(tex, lua="{minecraftex}" in tex.read_text("utf-8"))
             r.pop("pdf", None)
             self._json(200 if r["ok"] else 422, r)
@@ -302,7 +302,7 @@ def make_handler(app: App):
         def api_file(self, slug, ext):
             f = app.store.dir(slug) / f"{slug}.{ext}"
             if not f.is_file():
-                raise HttpError(404, "noch nicht erzeugt")
+                raise HttpError(404, "not created yet")
             ctype = "application/pdf" if ext == "pdf" else "text/x-tex; charset=utf-8"
             self._send(200, f.read_bytes(), ctype, {"Content-Disposition": f'inline; filename="{slug}.{ext}"'})
 
@@ -320,7 +320,7 @@ def make_handler(app: App):
 
         @route("POST", r"/api/notebooks/([a-z0-9-]+)/export")
         def api_export_put(self, slug):
-            """The handwriting PDF the client rendered, as the raw body: <slug>/<slug>-handschrift.pdf."""
+            """The handwriting PDF the client rendered, as the raw body: <slug>/<slug>-handwriting.pdf."""
             tmp, _ = self._pdf_body(app.store.folder(slug))
             self._json(200, {"path": str(app.store.put_export(slug, tmp).absolute())})
 
@@ -328,8 +328,8 @@ def make_handler(app: App):
         def api_export_get(self, slug):
             f = app.store.export_path(slug)
             if not f.is_file():
-                raise HttpError(404, "noch nicht exportiert")
-            self._send_file(f, "application/pdf", {"Content-Disposition": f'attachment; filename="{slug}-handschrift.pdf"'})
+                raise HttpError(404, "not exported yet")
+            self._send_file(f, "application/pdf", {"Content-Disposition": f'attachment; filename="{slug}-handwriting.pdf"'})
 
         @route("GET", r"/api/search")
         def api_search(self):
@@ -349,7 +349,7 @@ def make_handler(app: App):
         @route("POST", r"/api/recognize")
         def api_recognize(self):
             b = self._body()
-            r = app.recognizer.read(str(b.get("kind") or "line"), b.get("text"), b.get("math"), str(b.get("lang") or "de"),
+            r = app.recognizer.read(str(b.get("kind") or "line"), b.get("text"), b.get("math"), str(b.get("lang") or "en"),
                                      bool(b.get("fresh")), str(b.get("mode") or "auto"))
             self._json(200, r)
 

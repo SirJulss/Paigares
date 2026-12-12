@@ -3,13 +3,17 @@
     ~/Kladde/<slug>/notebook.json           title, settings, nextId, the page order and rev; written last
                                             on every save, it is the point where a save counts
     ~/Kladde/<slug>/pages/<pageId>.json     one page each, exactly as the client sent it
-    ~/Kladde/<slug>/pages/.geloescht/       pages taken out of the notebook, kept for recovery
+    ~/Kladde/<slug>/pages/.deleted/         pages taken out of the notebook, kept for recovery
     ~/Kladde/<slug>/files/<sha256:20>.pdf   imported PDFs, named by their content
     ~/Kladde/<slug>/<slug>.tex, <slug>.pdf  the LaTeX export and its PDF
-    ~/Kladde/<slug>/<slug>-handschrift.pdf  the pages as written, rendered by the client
+    ~/Kladde/<slug>/<slug>-handwriting.pdf  the pages as written, rendered by the client
     ~/Kladde/<slug>/notebook.json.bak       a notebook from before one file per page, as it was
 
-A save rewrites only the pages that changed, so a thick notebook saves as fast as a thin one."""
+A save rewrites only the pages that changed, so a thick notebook saves as fast as a thin one.
+
+Kladde started out in German. Folders and files from then get their English names when Kladde starts:
+pages/.geloescht becomes pages/.deleted (also on every save), the trash ~/Kladde/.papierkorb becomes
+~/Kladde/.trash, and <slug>-handschrift.pdf becomes <slug>-handwriting.pdf when it is next asked for."""
 from __future__ import annotations
 
 import json
@@ -29,6 +33,11 @@ SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 PAGE_ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")  # always fullmatch: $ would let a trailing newline through
 PAGE_FILE_RE = re.compile(r"([A-Za-z0-9_-]{1,64})\.json")
 FILE_RE = re.compile(r"[0-9a-f]{20}\.pdf")
+DELETED = ".deleted"  # in pages/: removed pages, <id>.json, then <id>.2.json, <id>.3.json, ...
+OLD_DELETED = ".geloescht"  # its name in the German version
+TRASH, OLD_TRASH = ".trash", ".papierkorb"  # in the data folder: deleted notebooks
+EXPORT, OLD_EXPORT = "-handwriting.pdf", "-handschrift.pdf"  # <slug> + this: the handwriting PDF
+DELETED_FILE_RE = re.compile(r"([A-Za-z0-9_-]{1,64})(?:\.([0-9]+))?\.json")
 SERVER_KEYS = ("pages", "order", "rev", "created", "modified", "slug")  # the client cannot set these in meta
 UMLAUT = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss", "Ä": "ae", "Ö": "oe", "Ü": "ue"})
 
@@ -40,7 +49,7 @@ class Conflict(Exception):
 def slugify(title: str) -> str:
     s = unicodedata.normalize("NFKD", title.translate(UMLAUT)).encode("ascii", "ignore").decode().lower()
     s = re.sub(r"[^a-z0-9]+", "-", s).strip("-")[:48]
-    return s or "notizen"
+    return s or "notes"
 
 
 def write_atomic(path: Path, data: bytes) -> None:
@@ -73,12 +82,12 @@ def split_pages(pages: list, strict: bool) -> tuple[list[str], dict[str, dict]]:
     for i, p in enumerate(pages):
         if not isinstance(p, dict):
             if strict:
-                raise ValueError(f"Seite {i + 1} ist kein Objekt")
+                raise ValueError(f"page {i + 1} is not an object")
             continue
         pid = p.get("id")
         if not (isinstance(pid, str) and PAGE_ID_RE.fullmatch(pid)) or pid in out:
             if strict:
-                raise ValueError(f"ungültige oder doppelte Seiten-ID: {pid!r}")
+                raise ValueError(f"invalid or duplicate page id: {pid!r}")
             n = i + 1
             while f"p{n}" in taken:
                 n += 1
@@ -104,6 +113,10 @@ class Store:
         self._meta_cache: dict[str, tuple] = {}  # slug -> (file key, (title, modified, order, title index))
         self._page_cache: dict[tuple[str, str], tuple] = {}  # (slug, page id) -> (file key, search.Indexed)
         self._vocab_cache: dict = {}  # see search.merged_vocab
+        for d in self.root.iterdir():
+            if SLUG_RE.match(d.name) and (d / "pages" / OLD_DELETED).is_dir():
+                self._move_old_deleted(d / "pages")
+        self._move_old_trash()
 
     def dir(self, slug: str) -> Path:
         if not SLUG_RE.match(slug):
@@ -140,13 +153,13 @@ class Store:
 
     def create(self, title: str, notebook: dict | None = None) -> dict:
         meta = {
-            "version": 1, "title": title.strip() or "Notizen", "created": now(), "modified": now(), "rev": 1,
-            "settings": {"lang": "de", "tableStyle": "booktabs", "pixel": False},
+            "version": 1, "title": title.strip() or "Notes", "created": now(), "modified": now(), "rev": 1,
+            "settings": {"tableStyle": "booktabs", "pixel": False},  # no lang: the client fills it in
         }
         pages: list = []
         if isinstance(notebook, dict):
             meta.update({k: v for k, v in notebook.items() if k not in SERVER_KEYS})
-            meta["title"] = title.strip() or notebook.get("title") or "Notizen"
+            meta["title"] = title.strip() or notebook.get("title") or "Notes"
             if isinstance(notebook.get("pages"), list):
                 pages = notebook["pages"]
         order, by_id = split_pages(pages, strict=False)
@@ -175,7 +188,7 @@ class Store:
     def put(self, slug: str, nb: dict, rev: int | None) -> int:
         """Save the old way: the whole notebook with all its pages."""
         if not isinstance(nb.get("pages"), list):
-            raise ValueError("pages fehlt")
+            raise ValueError("pages missing")
         order, pages = split_pages(nb["pages"], strict=True)
         return self.save(slug, rev, {k: v for k, v in nb.items() if k != "pages"}, order, pages)
 
@@ -184,24 +197,24 @@ class Store:
         """Save title, settings and page order (meta, order; None keeps them as they are) and the pages
         that changed. rev must be the revision the client loaded, so two windows cannot overwrite each
         other. Pages written first, notebook.json last; pages no longer in the order go to
-        pages/.geloescht. Nothing is written if anything is wrong."""
+        pages/.deleted. Nothing is written if anything is wrong."""
         pages = {} if pages is None else pages
         if not isinstance(pages, dict):
-            raise ValueError("pages muss ein Objekt {id: Seite} sein")
+            raise ValueError("pages must be an object {id: page}")
         if meta is not None and not isinstance(meta, dict):
-            raise ValueError("meta muss ein Objekt sein")
+            raise ValueError("meta must be an object")
         if order is not None:
             if not isinstance(order, list) or not all(isinstance(p, str) and PAGE_ID_RE.fullmatch(p) for p in order):
-                raise ValueError("order muss eine Liste gültiger Seiten-IDs sein")
+                raise ValueError("order must be a list of valid page ids")
             if len(set(order)) != len(order):
-                raise ValueError("order enthält eine Seite doppelt")
+                raise ValueError("order lists a page twice")
         for pid, page in pages.items():
             if not PAGE_ID_RE.fullmatch(pid):
-                raise ValueError(f"ungültige Seiten-ID: {pid!r}")
+                raise ValueError(f"invalid page id: {pid!r}")
             if not isinstance(page, dict):
-                raise ValueError(f"Seite {pid} ist kein Objekt")
+                raise ValueError(f"page {pid} is not an object")
             if page.get("id", pid) != pid:
-                raise ValueError(f"Seite {pid} trägt die ID {page.get('id')!r}")
+                raise ValueError(f"page {pid} has the id {page.get('id')!r}")
         with self.lock:
             cur = self._read_meta(slug)
             if rev is not None and rev != cur.get("rev"):
@@ -212,10 +225,10 @@ class Store:
             listed = set(order)
             stray = [pid for pid in pages if pid not in listed]
             if stray:
-                raise ValueError(f"Seiten nicht in order: {', '.join(stray)}")
+                raise ValueError(f"pages not in order: {', '.join(stray)}")
             missing = [pid for pid in order if pid not in pages and not (pdir / f"{pid}.json").is_file()]
             if missing:
-                raise ValueError(f"Seiten fehlen: {', '.join(missing)}")
+                raise ValueError(f"pages missing: {', '.join(missing)}")
             for pid, page in pages.items():
                 self._write_page(pdir / f"{pid}.json", dumps(page))
             new = {k: v for k, v in (cur if meta is None else meta).items() if k not in SERVER_KEYS}
@@ -237,11 +250,11 @@ class Store:
         return p
 
     def trash(self, slug: str) -> None:
-        """Deleting moves the folder to ~/Kladde/.papierkorb, nothing is lost by a wrong click."""
+        """Deleting moves the folder to ~/Kladde/.trash, so nothing is lost by a wrong click."""
         d = self.dir(slug)
         if not d.is_dir():
             raise KeyError(slug)
-        bin_ = self.root / ".papierkorb"
+        bin_ = self.root / TRASH
         bin_.mkdir(exist_ok=True)
         with self.lock:
             shutil.move(str(d), str(bin_ / f"{slug}-{time.strftime('%Y%m%d-%H%M%S')}"))
@@ -267,12 +280,21 @@ class Store:
         return f
 
     def export_path(self, slug: str) -> Path:
-        return self.dir(slug) / f"{slug}-handschrift.pdf"
+        """<slug>-handwriting.pdf; one exported by the German version (-handschrift.pdf) is renamed first."""
+        d = self.dir(slug)
+        new, old = d / f"{slug}{EXPORT}", d / f"{slug}{OLD_EXPORT}"
+        if not new.exists() and old.is_file() and not old.is_symlink():
+            try:
+                os.rename(old, new)
+            except OSError:
+                return old
+        return new
 
     def put_export(self, slug: str, tmp: Path) -> Path:
         """The handwriting PDF the client rendered, received into tmp next to it; replaces the last one."""
-        p = self.export_path(slug)
+        p = self.dir(slug) / f"{slug}{EXPORT}"
         os.replace(tmp, p)
+        (p.parent / f"{slug}{OLD_EXPORT}").unlink(missing_ok=True)
         return p
 
     # ------------------------------------------------------------------ search
@@ -342,7 +364,7 @@ class Store:
             raise KeyError(slug)
         nb = json.loads(f.read_text("utf-8"))
         if not isinstance(nb, dict):
-            raise ValueError(f"{f} ist kein Notizbuch")
+            raise ValueError(f"{f} is not a notebook")
         if isinstance(nb.get("pages"), list):
             order, pages = split_pages(nb["pages"], strict=False)
             for pid in order:
@@ -359,7 +381,7 @@ class Store:
         try:
             page = json.loads(f.read_text("utf-8"))
         except (OSError, ValueError) as e:
-            print(f"Kladde: Seite {f} nicht lesbar, ausgelassen: {e}", file=sys.stderr)
+            print(f"Kladde: cannot read page {f}, left out: {e}", file=sys.stderr)
             return None
         if not isinstance(page, dict):
             return None
@@ -378,23 +400,73 @@ class Store:
 
     @staticmethod
     def _retire(pdir: Path, keep: set) -> None:
-        """Page files not in the order go to pages/.geloescht; an older copy there is never overwritten."""
+        """Page files not in the order go to pages/.deleted; an older copy there is never overwritten."""
         if not pdir.is_dir():
             return
-        gone = pdir / ".geloescht"
+        Store._move_old_deleted(pdir)
+        gone = pdir / DELETED
         for entry in os.scandir(pdir):
             m = PAGE_FILE_RE.fullmatch(entry.name)
             if not m or m.group(1) in keep or not entry.is_file(follow_symlinks=False):
                 continue
             gone.mkdir(exist_ok=True)
-            target, n = gone / entry.name, 2
-            while target.exists():
-                target, n = gone / f"{m.group(1)}.{n}.json", n + 1
-            os.replace(entry.path, target)
+            os.replace(entry.path, _free_name(gone, m.group(1)))
+
+    def _move_old_trash(self) -> None:
+        """~/Kladde/.papierkorb (the German version's trash) becomes ~/Kladde/.trash: renamed if there is no
+        .trash yet, else its notebooks are moved over; a name taken in .trash stays where it was."""
+        old, new = self.root / OLD_TRASH, self.root / TRASH
+        if old.is_symlink() or not old.is_dir():
+            return
+        try:
+            if not new.exists():
+                os.rename(old, new)
+                return
+            for entry in os.scandir(old):
+                if not (new / entry.name).exists():
+                    os.rename(entry.path, new / entry.name)
+            old.rmdir()
+        except OSError as e:
+            print(f"Kladde: could not move {old} to {new}: {e}", file=sys.stderr)
+
+    @staticmethod
+    def _move_old_deleted(pdir: Path) -> None:
+        """pages/.geloescht (the German version's name) becomes pages/.deleted: renamed if there is no
+        .deleted yet, else its pages are moved over one by one under the next free number, oldest first,
+        so nothing is overwritten. If that fails, what is left stays in the old folder."""
+        old, new = pdir / OLD_DELETED, pdir / DELETED
+        if old.is_symlink() or not old.is_dir():
+            return
+        try:
+            if not new.exists():
+                os.rename(old, new)
+                return
+            found = []
+            for entry in os.scandir(old):
+                m = DELETED_FILE_RE.fullmatch(entry.name)
+                if m and entry.is_file(follow_symlinks=False):
+                    found.append((m.group(1), int(m.group(2) or 1), entry.path))
+            for pid, _, path in sorted(found):
+                os.replace(path, _free_name(new, pid))
+        except OSError as e:
+            print(f"Kladde: could not move {old} to {new}: {e}", file=sys.stderr)
+            return
+        try:
+            old.rmdir()
+        except OSError:
+            pass  # something else is in it: leave it
 
     @staticmethod
     def _assemble(slug: str, meta: dict, pages: list[dict]) -> dict:
         return {"slug": slug, **{k: v for k, v in meta.items() if k not in ("order", "pages", "slug")}, "pages": pages}
+
+
+def _free_name(folder: Path, pid: str) -> Path:
+    """Where a removed page goes in pages/.deleted: <id>.json, or <id>.2.json, <id>.3.json, ... if taken."""
+    target, n = folder / f"{pid}.json", 2
+    while target.exists():
+        target, n = folder / f"{pid}.{n}.json", n + 1
+    return target
 
 
 def _key(f) -> tuple[int, int, int]:

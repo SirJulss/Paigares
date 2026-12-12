@@ -18,10 +18,12 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+import kladde  # noqa: E402
 from server import export  # noqa: E402
 from server.app import App, serve  # noqa: E402
 from server.cleanup import clean_reading, math_only, segments  # noqa: E402
@@ -79,12 +81,13 @@ class FakeLlama:
 
 class CleanupTest(unittest.TestCase):
     def test_readings(self):
-        self.assertEqual(clean_reading("```\nStartzustand $q_0 \\in Q$\n```"), "Startzustand $q_0 \\in Q$")
+        self.assertEqual(clean_reading("```\nStart state $q_0 \\in Q$\n```"), "Start state $q_0 \\in Q$")
         self.assertEqual(clean_reading("NONE"), "")
         self.assertEqual(clean_reading("\\frac{a}{b}"), "$\\frac{a}{b}$")
-        self.assertEqual(clean_reading("Es gilt \\delta(q,a) = p für alle"), "Es gilt $\\delta(q,a) = p$ für alle")
+        self.assertEqual(clean_reading("We have \\delta(q,a) = p for all"), "We have $\\delta(q,a) = p$ for all")
         self.assertEqual(clean_reading("$0$"), "0")
-        self.assertEqual(clean_reading("Transcription: \"Hallo\""), "Hallo")
+        self.assertEqual(clean_reading("Transcription: \"Hello\""), "Hello")
+        self.assertEqual(clean_reading("Transkription: Hallo"), "Hallo", "the German preamble too")
         self.assertEqual(clean_reading("for (int i = 0; i < n; i++) {", "code"), "for (int i = 0; i < n; i++) {")
         self.assertEqual(math_only("$x^2$."), "x^2")
         self.assertIsNone(math_only("a $x$"))
@@ -171,23 +174,23 @@ class ServerTest(unittest.TestCase):
 
     # ---------------------------------------------------------------- storage, one file per page
     def test_migration_of_single_file_notebook(self):
-        d = self.store.root / "altes-heft"
+        d = self.store.root / "old-notebook"
         d.mkdir()
-        old = {"version": 1, "title": "Altes Heft", "created": "2025-01-01T10:00:00+0100", "modified": "2025-01-02T10:00:00+0100",
+        old = {"version": 1, "title": "Old notebook", "created": "2025-01-01T10:00:00+0100", "modified": "2025-01-02T10:00:00+0100",
                "rev": 7, "nextId": 5, "settings": {"lang": "de", "color": "#c33"}, "extra": {"keep": True},
-               "pages": [{"id": "p1", "title": "Eins", "strokes": [{"id": 1}]}, {"title": "ohne ID", "strokes": []},
-                         {"id": "p1", "title": "doppelt", "strokes": []}]}
+               "pages": [{"id": "p1", "title": "One", "strokes": [{"id": 1}]}, {"title": "no id", "strokes": []},
+                         {"id": "p1", "title": "twice", "strokes": []}]}
         raw = json.dumps(old).encode()
         (d / "notebook.json").write_bytes(raw)
         lst = {n["slug"]: n for n in self.req("GET", "/api/notebooks")[1]["notebooks"]}
-        self.assertEqual((lst["altes-heft"]["pages"], lst["altes-heft"]["color"]), (3, "#c33"), "listed before conversion")
-        code, nb = self.req("GET", "/api/notebooks/altes-heft")
+        self.assertEqual((lst["old-notebook"]["pages"], lst["old-notebook"]["color"]), (3, "#c33"), "listed before conversion")
+        code, nb = self.req("GET", "/api/notebooks/old-notebook")
         self.assertEqual(code, 200, nb)
-        self.assertEqual([p["title"] for p in nb["pages"]], ["Eins", "ohne ID", "doppelt"])
+        self.assertEqual([p["title"] for p in nb["pages"]], ["One", "no id", "twice"])
         ids = [p["id"] for p in nb["pages"]]
         self.assertEqual(ids[0], "p1")
         self.assertEqual(len(set(ids)), 3, "pages without or with a taken id get a new one")
-        self.assertEqual((nb["slug"], nb["title"], nb["rev"], nb["nextId"], nb["extra"]), ("altes-heft", "Altes Heft", 7, 5, {"keep": True}))
+        self.assertEqual((nb["slug"], nb["title"], nb["rev"], nb["nextId"], nb["extra"]), ("old-notebook", "Old notebook", 7, 5, {"keep": True}))
         self.assertNotIn("order", nb)
         self.assertEqual((d / "notebook.json.bak").read_bytes(), raw, "the old file is kept")
         meta = json.loads((d / "notebook.json").read_text())
@@ -195,15 +198,15 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(meta["order"], ids)
         for p in nb["pages"]:
             self.assertEqual(json.loads((d / "pages" / f"{p['id']}.json").read_text()), p)
-        code, again = self.req("GET", "/api/notebooks/altes-heft")
+        code, again = self.req("GET", "/api/notebooks/old-notebook")
         self.assertEqual(again, nb, "converted once, same notebook after")
-        code, r = self.req("PUT", "/api/notebooks/altes-heft", {"rev": 7, "meta": {"title": "Altes Heft"}, "order": ids})
+        code, r = self.req("PUT", "/api/notebooks/old-notebook", {"rev": 7, "meta": {"title": "Old notebook"}, "order": ids})
         self.assertEqual((code, r["rev"]), (200, 8))
         self.assertEqual((d / "notebook.json.bak").read_bytes(), raw, "a save does not replace the old file")
 
     def test_put_writes_only_the_pages_sent(self):
-        pages = [{"id": f"p{i}", "title": f"Seite {i}", "strokes": [{"id": i, "pts": [[i, i, 0.5]]}]} for i in (1, 2, 3)]
-        slug, rev = self.make("Nur geänderte Seiten", pages)
+        pages = [{"id": f"p{i}", "title": f"Page {i}", "strokes": [{"id": i, "pts": [[i, i, 0.5]]}]} for i in (1, 2, 3)]
+        slug, rev = self.make("Only changed pages", pages)
         d = self.store.root / slug
         old = 1_600_000_000_000_000_000
         for i in (1, 2, 3):
@@ -211,7 +214,7 @@ class ServerTest(unittest.TestCase):
         before = self.snapshot(slug)
         page2 = {**pages[1], "strokes": [{"id": 9, "pts": [[9, 9, 0.5]]}]}
         code, r = self.req("PUT", f"/api/notebooks/{slug}", {
-            "rev": rev, "meta": {"title": "Umbenannt", "settings": {"color": "#36c"}, "nextId": 10, "pages": "ignored", "own": 1},
+            "rev": rev, "meta": {"title": "Renamed", "settings": {"color": "#36c"}, "nextId": 10, "pages": "ignored", "own": 1},
             "order": ["p1", "p2", "p3"], "pages": {"p2": page2}, "tex": "\\documentclass{article}"})
         self.assertEqual((code, r["rev"]), (200, rev + 1), r)
         after = self.snapshot(slug)
@@ -220,11 +223,11 @@ class ServerTest(unittest.TestCase):
         self.assertNotEqual(after["pages/p2.json"], before["pages/p2.json"])
         self.assertTrue((d / f"{slug}.tex").is_file())
         meta = json.loads((d / "notebook.json").read_text())
-        self.assertEqual((meta["title"], meta["own"], meta["order"], meta["rev"]), ("Umbenannt", 1, ["p1", "p2", "p3"], rev + 1))
+        self.assertEqual((meta["title"], meta["own"], meta["order"], meta["rev"]), ("Renamed", 1, ["p1", "p2", "p3"], rev + 1))
         self.assertNotIn("pages", meta)
         code, nb = self.req("GET", f"/api/notebooks/{slug}")
         self.assertEqual(nb["pages"], [pages[0], page2, pages[2]])
-        self.assertEqual((nb["title"], nb["nextId"], nb["rev"]), ("Umbenannt", 10, rev + 1))
+        self.assertEqual((nb["title"], nb["nextId"], nb["rev"]), ("Renamed", 10, rev + 1))
         # the same page again, unchanged: not rewritten either
         code, r = self.req("PUT", f"/api/notebooks/{slug}", {"rev": rev + 1, "meta": nb, "order": ["p1", "p2", "p3"], "pages": {"p1": pages[0]}})
         self.assertEqual(code, 200, r)
@@ -235,32 +238,32 @@ class ServerTest(unittest.TestCase):
         self.assertEqual((code, r["rev"]), (409, rev + 2))
         self.assertEqual(self.snapshot(slug), before)
         lst = {n["slug"]: n for n in self.req("GET", "/api/notebooks")[1]["notebooks"]}
-        (d / "pages" / "p3.json").write_text("kaputt")  # the list does not read pages
+        (d / "pages" / "p3.json").write_text("broken")  # the list does not read pages
         lst2 = {n["slug"]: n for n in self.req("GET", "/api/notebooks")[1]["notebooks"]}
-        self.assertEqual((lst[slug]["pages"], lst[slug]["color"], lst[slug]["title"]), (3, "#36c", "Umbenannt"))
+        self.assertEqual((lst[slug]["pages"], lst[slug]["color"], lst[slug]["title"]), (3, "#36c", "Renamed"))
         self.assertEqual(lst2[slug]["pages"], 3)
         self.assertIn("hasPdf", lst[slug])
 
     def test_removed_pages_are_kept_aside(self):
         pages = [{"id": i, "strokes": []} for i in ("a", "b", "c")]
-        slug, rev = self.make("Seiten weg", pages)
+        slug, rev = self.make("Pages gone", pages)
         d = self.store.root / slug
         self.assertFalse((d / "pages" / "p1.json").exists(), "the first page of a new notebook, not in the order: put aside")
-        self.assertTrue((d / "pages" / ".geloescht" / "p1.json").is_file())
+        self.assertTrue((d / "pages" / ".deleted" / "p1.json").is_file())
         b = (d / "pages" / "b.json").read_bytes()
         code, r = self.req("PUT", f"/api/notebooks/{slug}", {"rev": rev, "meta": {"title": "x"}, "order": ["a", "c"]})
         self.assertEqual(code, 200, r)
-        self.assertEqual((d / "pages" / ".geloescht" / "b.json").read_bytes(), b)
+        self.assertEqual((d / "pages" / ".deleted" / "b.json").read_bytes(), b)
         self.assertFalse((d / "pages" / "b.json").exists())
         self.assertEqual([p["id"] for p in self.req("GET", f"/api/notebooks/{slug}")[1]["pages"]], ["a", "c"])
         code, r = self.req("PUT", f"/api/notebooks/{slug}", {"rev": r["rev"], "meta": {}, "order": ["b", "a", "c"], "pages": {"b": {"id": "b", "strokes": [1]}}})
         self.assertEqual(code, 200, r)
         code, r = self.req("PUT", f"/api/notebooks/{slug}", {"rev": r["rev"], "meta": {}, "order": ["a", "c"]})
-        self.assertEqual((d / "pages" / ".geloescht" / "b.json").read_bytes(), b, "never overwritten")
-        self.assertEqual(json.loads((d / "pages" / ".geloescht" / "b.2.json").read_text())["strokes"], [1])
+        self.assertEqual((d / "pages" / ".deleted" / "b.json").read_bytes(), b, "never overwritten")
+        self.assertEqual(json.loads((d / "pages" / ".deleted" / "b.2.json").read_text())["strokes"], [1])
 
     def test_bad_saves_change_nothing(self):
-        slug, rev = self.make("Falsche Saves", [{"id": "p1", "strokes": []}, {"id": "p2", "strokes": []}])
+        slug, rev = self.make("Bad saves", [{"id": "p1", "strokes": []}, {"id": "p2", "strokes": []}])
         before = self.snapshot(slug)
         page = {"strokes": [1]}
         for body in (
@@ -268,46 +271,57 @@ class ServerTest(unittest.TestCase):
             {"order": ["p1", "p2", "a b"]},
             {"order": ["p1", "p2", "p3\n"], "pages": {"p3\n": page}},
             {"order": ["p1", "p2", "x" * 65], "pages": {"x" * 65: page}},
-            {"order": ["p1", "p2", "neu"]},  # unknown id: neither on disk nor sent
+            {"order": ["p1", "p2", "new"]},  # unknown id: neither on disk nor sent
             {"order": ["p1"], "pages": {"p2": page}},  # a page not in the order
             {"order": ["p1", "p2", "p1"]},  # twice
             {"order": ["p1", "p2"], "pages": {"p2": {"id": "p1"}}},  # wrong id inside
             {"order": ["p1", "p2"], "pages": {"p2": [1]}},
             {"order": "p1"},
             {"order": ["p1", "p2"], "pages": [page]},
-            {"notebook": {"title": "alt", "pages": [{"id": "p1"}, {"id": "p1"}]}},  # old form, twice
-            {"notebook": {"title": "alt", "pages": [{"strokes": []}]}},  # old form, no id
-            {"notebook": {"title": "alt"}},
+            {"notebook": {"title": "old", "pages": [{"id": "p1"}, {"id": "p1"}]}},  # old form, twice
+            {"notebook": {"title": "old", "pages": [{"strokes": []}]}},  # old form, no id
+            {"notebook": {"title": "old"}},
             {},
         ):
             code, r = self.req("PUT", f"/api/notebooks/{slug}", {"rev": rev, "meta": {"title": "x"}, **body} if body else {"rev": rev})
             self.assertEqual(code, 400, (body, r))
             self.assertEqual(self.snapshot(slug), before, body)
         self.assertEqual(self.req("GET", f"/api/notebooks/{slug}")[1]["rev"], rev)
-        self.assertEqual(self.req("PUT", "/api/notebooks/gibt-es-nicht", {"rev": 1, "order": []})[0], 404)
+        self.assertEqual(self.req("PUT", "/api/notebooks/does-not-exist", {"rev": 1, "order": []})[0], 404)
 
     def test_old_form_put(self):
-        _, nb = self.req("POST", "/api/notebooks", {"title": "Alte Form"})
+        _, nb = self.req("POST", "/api/notebooks", {"title": "Old form"})
         slug = nb["slug"]
-        nb["pages"].append({"id": "p2", "title": "zwei", "strokes": [{"id": 3}]})
+        nb["pages"].append({"id": "p2", "title": "two", "strokes": [{"id": 3}]})
         code, r = self.req("PUT", f"/api/notebooks/{slug}", {"notebook": nb, "rev": nb["rev"]})
         self.assertEqual((code, r["rev"]), (200, 2))
         d = self.store.root / slug
-        self.assertEqual(json.loads((d / "pages" / "p2.json").read_text())["title"], "zwei")
+        self.assertEqual(json.loads((d / "pages" / "p2.json").read_text())["title"], "two")
         nb["pages"] = nb["pages"][::-1][:1]
         code, r = self.req("PUT", f"/api/notebooks/{slug}", {"notebook": nb, "rev": 2})
         self.assertEqual(code, 200, r)
         got = self.req("GET", f"/api/notebooks/{slug}")[1]
         self.assertEqual([p["id"] for p in got["pages"]], ["p2"])
-        self.assertTrue((d / "pages" / ".geloescht" / "p1.json").is_file())
+        self.assertTrue((d / "pages" / ".deleted" / "p1.json").is_file())
         self.assertEqual(json.loads((d / "notebook.json").read_text())["order"], ["p2"])
+
+    def test_create_from_title(self):
+        code, nb = self.req("POST", "/api/notebooks", {"title": "Fresh notebook"})
+        self.assertEqual(code, 201, nb)
+        self.assertEqual(nb["settings"], {"tableStyle": "booktabs", "pixel": False}, "no lang: the client fills it in")
+        self.assertNotIn("lang", json.loads((self.store.root / nb["slug"] / "notebook.json").read_text())["settings"])
+        code, nb = self.req("POST", "/api/notebooks", {})
+        self.assertEqual(code, 201, nb)
+        self.assertEqual(nb["title"], "Notes")
+        self.assertTrue(nb["slug"].startswith("notes"), nb["slug"])
+        self.assertEqual(slugify("数学"), "notes", "a title with nothing to make a folder name of")
 
     def test_create_with_notebook(self):
         ex = {"title": "Import", "nextId": 3, "settings": {"lang": "en"}, "rev": 99, "order": ["zzz"],
-              "pages": [{"id": "x1", "strokes": [{"id": 1}]}, {"strokes": [{"id": 2}]}, "kaputt", {"id": ["p9"]}]}
-        code, nb = self.req("POST", "/api/notebooks", {"title": "Importiert", "notebook": ex})
+              "pages": [{"id": "x1", "strokes": [{"id": 1}]}, {"strokes": [{"id": 2}]}, "broken", {"id": ["p9"]}]}
+        code, nb = self.req("POST", "/api/notebooks", {"title": "Imported", "notebook": ex})
         self.assertEqual(code, 201, nb)
-        self.assertEqual((nb["title"], nb["rev"], nb["nextId"], nb["settings"]), ("Importiert", 1, 3, {"lang": "en"}))
+        self.assertEqual((nb["title"], nb["rev"], nb["nextId"], nb["settings"]), ("Imported", 1, 3, {"lang": "en"}))
         ids = [p["id"] for p in nb["pages"]]
         self.assertEqual(ids[0], "x1")
         self.assertEqual(len(set(ids)), 3, "pages without a usable id get one, non-pages are dropped")
@@ -320,7 +334,7 @@ class ServerTest(unittest.TestCase):
 
     # ---------------------------------------------------------------- imported PDFs
     def test_file_upload_and_download(self):
-        slug, _ = self.make("Mit PDF", [{"id": "p1"}])
+        slug, _ = self.make("With PDF", [{"id": "p1"}])
         name = hashlib.sha256(PDF).hexdigest()[:20] + ".pdf"
         url = f"/api/notebooks/{slug}/files"
         code, _, body = self.raw("POST", url, PDF, {"Content-Type": "application/pdf"})
@@ -334,7 +348,7 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.raw("POST", url, b"GIF89a" + PDF, {"Content-Type": "application/pdf"})[0], 400)
         self.assertEqual(self.raw("POST", url, b"%PD", {"Content-Type": "application/pdf"})[0], 400)
         self.assertEqual(self.raw("POST", url, PDF, {"Content-Type": "application/pdf", "Origin": "https://example.com"})[0], 403)
-        self.assertEqual(self.raw("POST", "/api/notebooks/gibt-es-nicht/files", PDF, {"Content-Type": "application/pdf"})[0], 404)
+        self.assertEqual(self.raw("POST", "/api/notebooks/does-not-exist/files", PDF, {"Content-Type": "application/pdf"})[0], 404)
         self.assertEqual(os.listdir(f.parent), [name], "nothing else stored, no temporary files left")
 
         code, h, body = self.raw("GET", f"{url}/{name}")
@@ -357,7 +371,7 @@ class ServerTest(unittest.TestCase):
             self.assertEqual(self.raw("GET", f"{url}/{bad}")[0], 404, bad)
 
     def test_refused_upload_keeps_connection_usable(self):
-        slug, _ = self.make("Verbindung", [{"id": "p1"}])
+        slug, _ = self.make("Connection", [{"id": "p1"}])
         c = http.client.HTTPConnection("127.0.0.1", self.httpd.server_address[1], timeout=10)
         c.request("POST", f"/api/notebooks/{slug}/files", b"nope" * 100, {"Content-Type": "text/plain"})
         r = c.getresponse()
@@ -373,17 +387,17 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.raw("GET", url)[0], 404)
         code, _, body = self.raw("POST", url, PDF, {"Content-Type": "application/pdf"})
         path = Path(json.loads(body)["path"])
-        self.assertEqual((code, path), (200, (self.store.root / slug / f"{slug}-handschrift.pdf").absolute()))
+        self.assertEqual((code, path), (200, (self.store.root / slug / f"{slug}-handwriting.pdf").absolute()))
         self.assertTrue(path.is_absolute())
         self.assertEqual(path.read_bytes(), PDF)
-        code, _, body = self.raw("POST", url, PDF + b"neu", {"Content-Type": "application/pdf"})
-        self.assertEqual(path.read_bytes(), PDF + b"neu", "replaced")
+        code, _, body = self.raw("POST", url, PDF + b"new", {"Content-Type": "application/pdf"})
+        self.assertEqual(path.read_bytes(), PDF + b"new", "replaced")
         code, h, body = self.raw("GET", url)
-        self.assertEqual((code, body), (200, PDF + b"neu"))
-        self.assertEqual(h["Content-Disposition"], f'attachment; filename="{slug}-handschrift.pdf"')
+        self.assertEqual((code, body), (200, PDF + b"new"))
+        self.assertEqual(h["Content-Disposition"], f'attachment; filename="{slug}-handwriting.pdf"')
         self.assertEqual(self.raw("POST", url, b"<html>", {"Content-Type": "application/pdf"})[0], 400)
         self.assertEqual(self.raw("POST", url, PDF, {"Content-Type": "application/json"})[0], 415)
-        self.assertEqual(path.read_bytes(), PDF + b"neu")
+        self.assertEqual(path.read_bytes(), PDF + b"new")
         self.assertEqual([f.name for f in path.parent.iterdir() if f.name.startswith(".")], [], "no temporary files left")
 
     # ---------------------------------------------------------------- search
@@ -395,7 +409,7 @@ class ServerTest(unittest.TestCase):
             {"id": "p2", "index": [{"t": "Kellerautomaten erkennen kontextfreie Sprachen", "bb": None},
                                    {"t": "Die Straße", "bb": [1, 2, 3]}],
              "bgIndex": [{"t": "Satz 3.1: Jede reguläre Sprache ist kontextfrei.", "bb": [0, 0, 595, 20]}]},
-            {"id": "p3", "index": [{"t": "Atonaten mit Ausgabe", "bb": [5, 5, 50, 15]}, "kaputt", {"t": 5}]},
+            {"id": "p3", "index": [{"t": "Atonaten mit Ausgabe", "bb": [5, 5, 50, 15]}, "broken", {"t": 5}]},
         ])
         la, _ = self.make("Lineare Algebra", [{"id": "q1", "index": [{"t": "Automaten auch hier", "bb": [1, 1, 2, 2]}]}])
 
@@ -443,13 +457,13 @@ class ServerTest(unittest.TestCase):
         self.assertEqual({h["slug"] for h in self.search("Automaten", la)}, {la})
         self.assertEqual({h["slug"] for h in self.search("Automaten")} >= {ti, la}, True)
         self.assertEqual(self.search(""), [])
-        d = self.store.root / "alt-und-gesucht"  # still one file: search converts it first
+        d = self.store.root / "old-and-searched"  # still one file: search converts it first
         d.mkdir()
-        (d / "notebook.json").write_text(json.dumps({"title": "Alt", "rev": 3, "pages": [{"id": "p1", "index": [{"t": "Pumpinglemma"}]}]}))
-        self.assertEqual([(h["slug"], h["pageId"]) for h in self.search("pumping")], [("alt-und-gesucht", "p1")])
+        (d / "notebook.json").write_text(json.dumps({"title": "Old", "rev": 3, "pages": [{"id": "p1", "index": [{"t": "Pumpinglemma"}]}]}))
+        self.assertEqual([(h["slug"], h["pageId"]) for h in self.search("pumping")], [("old-and-searched", "p1")])
         self.assertTrue((d / "pages" / "p1.json").is_file() and (d / "notebook.json.bak").is_file())
         self.assertEqual(self.search("  ,;  "), [])
-        self.assertEqual(self.req("GET", "/api/search?q=x&slug=gibt-es-nicht")[0], 404)
+        self.assertEqual(self.req("GET", "/api/search?q=x&slug=does-not-exist")[0], 404)
 
     def test_search_order_and_freshness(self):
         a, rev_a = self.make("Frisch A", [{"id": "p1", "index": [{"t": "Quarkteilchen eins"}]},
@@ -483,15 +497,16 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(code, 404)
 
     def test_notebook_roundtrip_and_conflict(self):
-        code, nb = self.req("POST", "/api/notebooks", {"title": "Algorithmen & Datenstrukturen"})
+        code, nb = self.req("POST", "/api/notebooks", {"title": "Algorithms & Data Structures"})
         self.assertEqual(code, 201)
         slug = nb["slug"]
-        self.assertEqual(slug, "algorithmen-datenstrukturen")
+        self.assertEqual(slug, "algorithms-data-structures")
         nb["pages"][0]["strokes"].append({"id": 1, "pts": [[1, 2, 0.5], [3, 4, 0.5]]})
         code, r = self.req("PUT", f"/api/notebooks/{slug}", {"notebook": nb, "rev": nb["rev"], "tex": "\\documentclass{article}"})
         self.assertEqual((code, r["rev"]), (200, 2))
         code, r = self.req("PUT", f"/api/notebooks/{slug}", {"notebook": nb, "rev": 1})
         self.assertEqual(code, 409, "an old revision must not overwrite a newer one")
+        self.assertEqual(r["error"], "This notebook was changed in another window.")
         code, got = self.req("GET", f"/api/notebooks/{slug}")
         self.assertEqual(got["pages"][0]["strokes"][0]["id"], 1)
         self.assertTrue((self.store.root / slug / f"{slug}.tex").is_file())
@@ -500,7 +515,7 @@ class ServerTest(unittest.TestCase):
         code, _ = self.req("DELETE", f"/api/notebooks/{slug}")
         self.assertEqual(code, 200)
         self.assertFalse((self.store.root / slug).exists())
-        self.assertTrue(any((self.store.root / ".papierkorb").iterdir()))
+        self.assertTrue(any((self.store.root / ".trash").iterdir()))
 
     def test_bad_requests(self):
         self.assertEqual(self.req("GET", "/api/notebooks/../../etc")[0], 404)
@@ -531,12 +546,15 @@ class ServerTest(unittest.TestCase):
         self.assertEqual((r["model"], r["latex"]), ("text", "$x ^ 2$"), "the user said: text")
         sys_msg = self.text.calls[-1]["messages"][0]
         self.assertEqual(sys_msg["role"], "system")
-        self.assertIn("German", sys_msg["content"])
+        self.assertIn("mostly English", sys_msg["content"], "no lang: English")
+        code, r = self.req("POST", "/api/recognize", {"kind": "line", "text": png, "lang": "de"})
+        self.assertEqual(code, 200, r)
+        self.assertIn("mostly German", self.text.calls[-1]["messages"][0]["content"])
 
     @unittest.skipUnless(export.engine_name(), "no TeX installed")
     def test_pdf(self):
         _, nb = self.req("POST", "/api/notebooks", {"title": "PDF"})
-        tex = "\\documentclass{article}\\begin{document}Hallo $x^2$\\end{document}\n"
+        tex = "\\documentclass{article}\\begin{document}Hello $x^2$\\end{document}\n"
         code, r = self.req("POST", f"/api/notebooks/{nb['slug']}/pdf", {"tex": tex})
         self.assertEqual(code, 200, r)
         code, pdf = self.req("GET", f"/api/notebooks/{nb['slug']}/pdf")
@@ -544,6 +562,106 @@ class ServerTest(unittest.TestCase):
         code, r = self.req("POST", f"/api/notebooks/{nb['slug']}/pdf", {"tex": "\\documentclass{article}\\begin{document}\\undefinedcmd\\end{document}"})
         self.assertEqual(code, 422)
         self.assertIn("Undefined control sequence", r["log"])
+
+
+class GermanNamesTest(unittest.TestCase):
+    """Names from the German version that people may still have on disk, in their config or in their habits."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="kladde-test-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def test_old_deleted_folder_is_renamed_on_start(self):
+        root = self.tmp / "Kladde"
+        slug = Store(root).create("Old pages")["slug"]
+        old, new = root / slug / "pages" / ".geloescht", root / slug / "pages" / ".deleted"
+        old.mkdir()
+        (old / "a.json").write_text('{"id": "a"}')
+        (old / "a.2.json").write_text('{"id": "a", "n": 2}')
+        Store(root)
+        self.assertFalse(old.exists())
+        self.assertEqual(sorted(f.name for f in new.iterdir()), ["a.2.json", "a.json"])
+        self.assertEqual(json.loads((new / "a.2.json").read_text())["n"], 2)
+
+    def test_old_deleted_pages_are_merged_without_overwriting(self):
+        store = Store(self.tmp / "Kladde")
+        nb = store.create("Both folders")
+        pdir = store.root / nb["slug"] / "pages"
+        old, new = pdir / ".geloescht", pdir / ".deleted"
+        old.mkdir()
+        new.mkdir()
+        for name, text in (("a.json", "old 1"), ("a.2.json", "old 2"), ("b.json", "old b"), ("notes.txt", "mine")):
+            (old / name).write_text(text)
+        (new / "a.json").write_text("new 1")
+        store.save(nb["slug"], nb["rev"], {"title": "x"}, ["q1"], {"q1": {"id": "q1"}})  # p1 goes too
+        got = {f.name: f.read_text() for f in new.iterdir()}
+        self.assertEqual({k: v for k, v in got.items() if k != "p1.json"},
+                         {"a.json": "new 1", "a.2.json": "old 1", "a.3.json": "old 2", "b.json": "old b"})
+        self.assertEqual(json.loads(got["p1.json"])["id"], "p1")
+        self.assertEqual([f.name for f in old.iterdir()], ["notes.txt"], "anything else stays where it was")
+
+    def test_old_trash_is_renamed_or_merged(self):
+        root = self.tmp / "Kladde"
+        (root / ".papierkorb" / "old-notes-20260101-120000").mkdir(parents=True)
+        Store(root)
+        self.assertFalse((root / ".papierkorb").exists())
+        self.assertTrue((root / ".trash" / "old-notes-20260101-120000").is_dir())
+        (root / ".papierkorb" / "second-20260102-120000").mkdir(parents=True)
+        (root / ".papierkorb" / "old-notes-20260101-120000").mkdir()
+        Store(root)
+        self.assertEqual(sorted(p.name for p in (root / ".trash").iterdir()), ["old-notes-20260101-120000", "second-20260102-120000"])
+        self.assertEqual([p.name for p in (root / ".papierkorb").iterdir()], ["old-notes-20260101-120000"], "a name already in .trash stays put")
+
+    def test_old_handwriting_export_is_renamed(self):
+        store = Store(self.tmp / "Kladde")
+        slug = store.create("Exported")["slug"]
+        old = store.root / slug / f"{slug}-handschrift.pdf"
+        old.write_bytes(b"%PDF-1.4 old")
+        p = store.export_path(slug)
+        self.assertEqual(p.name, f"{slug}-handwriting.pdf")
+        self.assertEqual(p.read_bytes(), b"%PDF-1.4 old")
+        self.assertFalse(old.exists())
+        old.write_bytes(b"%PDF-1.4 stale")  # both there: a new export replaces the new name and drops the old
+        tmp = store.root / slug / "tmp.pdf"
+        tmp.write_bytes(b"%PDF-1.4 new")
+        self.assertEqual(store.put_export(slug, tmp).read_bytes(), b"%PDF-1.4 new")
+        self.assertFalse(old.exists())
+
+    def test_small_models_old_name(self):
+        ap = kladde.parser()
+        self.assertTrue(ap.parse_args(["--small"]).small)
+        self.assertTrue(ap.parse_args(["--klein", "check"]).small)
+        self.assertEqual(ap.parse_args(["--size", "klein"]).size, "small")
+        self.assertEqual(ap.parse_args(["--size", "small"]).size, "small")
+        self.assertNotIn("klein", ap.format_help(), "the old name works but is not shown")
+        conf = self.tmp / "config"
+        (conf / "config.json").parent.mkdir()
+        (conf / "config.json").write_text(json.dumps({"size": "klein", "port": 9000}))
+        with mock.patch.object(kladde, "XDG_CONFIG", conf), mock.patch.object(kladde, "CONFIG_FILE", conf / "config.json"):
+            cfg = kladde.load_config()
+            self.assertEqual((cfg["size"], cfg["port"]), ("small", 9000))
+            self.assertEqual(kladde.model_paths(cfg, "text")[0].name, "Qwen3VL-2B-Instruct-Q4_K_M.gguf")
+            kladde.save_config(cfg)
+        self.assertEqual(json.loads((conf / "config.json").read_text()), {"size": "small", "port": 9000})
+
+    def test_window_profile_keeps_its_state(self):
+        base = self.tmp / "share"
+        (base / "fenster" / "Default").mkdir(parents=True)
+        (base / "fenster" / "Default" / "Preferences").write_text("{}")
+        self.assertEqual(kladde.window_profile(base), base / "window")
+        self.assertTrue((base / "window" / "Default" / "Preferences").is_file())
+        self.assertFalse((base / "fenster").exists())
+        (base / "fenster").mkdir()
+        self.assertEqual(kladde.window_profile(base), base / "window", "both there: the new one")
+        self.assertTrue((base / "fenster").is_dir())
+        busy = self.tmp / "busy"
+        (busy / "fenster").mkdir(parents=True)
+        os.symlink("host-1234", busy / "fenster" / "SingletonLock")
+        self.assertEqual(kladde.window_profile(busy), busy / "fenster", "still open in a window: used as it is")
+        self.assertFalse((busy / "window").exists())
+        fresh = self.tmp / "fresh"
+        self.assertEqual(kladde.window_profile(fresh), fresh / "window")
+        self.assertTrue((fresh / "window").is_dir())
 
 
 if __name__ == "__main__":

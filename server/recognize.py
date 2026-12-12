@@ -27,6 +27,7 @@ Rules:
 - If the whole image is a formula, output only $...$ with the formula.
 - Copy spelling, capital letters and punctuation exactly as written. Numbers stay as written.
 - If nothing readable is written (a doodle or a shape), output exactly: NONE"""
+# per notebook language; other languages get no hint
 LANG = {
     "de": " The notes are mostly German: keep ä, ö, ü and ß.",
     "en": " The notes are mostly English.",
@@ -60,7 +61,7 @@ def png_b64(data_url: str | None) -> str | None:
     b64 = data_url.split(",", 1)[1] if data_url.startswith("data:") else data_url
     raw = base64.b64decode(b64, validate=False)
     if len(raw) > MAX_PNG or not raw.startswith(b"\x89PNG\r\n\x1a\n"):
-        raise ValueError("kein PNG oder zu groß")
+        raise ValueError("not a PNG, or too large")
     return base64.b64encode(raw).decode()
 
 
@@ -80,17 +81,17 @@ class Recognizer:
         # far longer than one after the other
         self.run = threading.Lock()
 
-    def read(self, kind: str, text_png: str, math_png: str | None = None, lang: str = "de", fresh: bool = False,
+    def read(self, kind: str, text_png: str, math_png: str | None = None, lang: str = "en", fresh: bool = False,
              mode: str = "auto") -> dict:
-        """fresh: skip the cache. mode: auto (route), text (text model only) or math (math model only:
-        the user says it is a formula)."""
+        """lang: the notebook's language ("de", "en"), a hint for the text model. fresh: skip the cache.
+        mode: auto (route), text (text model only) or math (math model only: the user says it is a formula)."""
         if mode not in ("auto", "text", "math"):
-            raise ValueError(f"unbekannter Modus: {mode}")
+            raise ValueError(f"unknown mode: {mode}")
         if kind not in KINDS:
-            raise ValueError(f"unbekannte Art: {kind}")
+            raise ValueError(f"unknown kind: {kind}")
         text_b64, math_b64 = png_b64(text_png), png_b64(math_png)
         if not text_b64:
-            raise ValueError("Bild fehlt")
+            raise ValueError("image missing")
         key = hashlib.sha256(f"{kind}|{lang}|{mode}|{text_b64}|{math_b64 or ''}".encode()).hexdigest()
         with self.lock:
             if key in self.cache and not fresh:

@@ -160,7 +160,8 @@ Every notebook is a folder in `~/Kladde`:
 ~/Kladde/<name>/pages/.deleted/           deleted pages, to restore them
 ~/Kladde/<name>/files/<hash>.pdf          imported PDFs
 ~/Kladde/<name>/<name>.tex, <name>.pdf    LaTeX export
-~/Kladde/<name>/<name>-handschrift.pdf    handwriting export
+~/Kladde/<name>/<name>-handwriting.pdf   handwriting export
+~/Kladde/.trash/                          deleted notebooks
 ```
 
 Every stroke is a list of points with pressure and time, readable as JSON. So you can have your

@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 HF = "https://huggingface.co"
-# Which files make up each size; "standard" reads best, "klein" needs about half the memory.
+# Which files make up each size; "standard" reads best, "small" needs about half the memory.
 MODEL_SETS = {
     "standard": {
         "text": ("Qwen/Qwen3-VL-2B-Instruct-GGUF", "Qwen3VL-2B-Instruct-Q8_0.gguf", 1834427424,
@@ -29,13 +29,15 @@ MODEL_SETS = {
         "math": ("mradermacher/Uni-MuMER-Qwen3-VL-2B-GGUF", "Uni-MuMER-Qwen3-VL-2B.Q8_0.gguf", 1834428608,
                  "Uni-MuMER-Qwen3-VL-2B.mmproj-f16.gguf", 819395616),
     },
-    "klein": {
+    "small": {
         "text": ("Qwen/Qwen3-VL-2B-Instruct-GGUF", "Qwen3VL-2B-Instruct-Q4_K_M.gguf", 1107409952,
                  "mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf", 445053216),
         "math": ("mradermacher/Uni-MuMER-Qwen3-VL-2B-GGUF", "Uni-MuMER-Qwen3-VL-2B.Q4_K_M.gguf", 1107411136,
                  "Uni-MuMER-Qwen3-VL-2B.mmproj-Q8_0.gguf", 445053984),
     },
 }
+# Earlier names of the sets (Kladde started out in German): still accepted on the command line and in the config.
+SIZE_ALIASES = {"klein": "small"}
 # llama-server flags per model. Uni-MuMER saw 65,536 to 262,144 px images in training (64 to 256 tokens).
 # --poll 0: idle threads sleep instead of spinning, so the two servers do not slow each other down.
 FLAGS = {
@@ -108,15 +110,15 @@ class Model:
             if self.state in ("starting", "ready"):
                 return
             if not (self.model_path.is_file() and self.mmproj_path.is_file()):
-                self.state, self.detail = "missing", "Modelldateien fehlen: python3 kladde.py setup"
+                self.state, self.detail = "missing", "model files missing: python3 kladde.py setup"
                 return
             here = self._serving_us()
             if here is False:
-                self.state, self.detail = "error", f"Port {self.port} ist von einem anderen Programm belegt"
+                self.state, self.detail = "error", f"port {self.port} is taken by another program"
                 return
             if here is None:
                 if not self.binary:
-                    self.state, self.detail = "error", "llama-server nicht gefunden (siehe README)"
+                    self.state, self.detail = "error", "llama-server not found (see README)"
                     return
                 self.log_path.parent.mkdir(parents=True, exist_ok=True)
                 cmd = [self.binary, "-m", str(self.model_path), "--mmproj", str(self.mmproj_path),
@@ -133,7 +135,7 @@ class Model:
         while time.time() - t0 < 600:
             if self.proc and self.proc.poll() is not None:
                 self.state = "error"
-                self.detail = f"llama-server beendet (Code {self.proc.returncode}), siehe {self.log_path}"
+                self.detail = f"llama-server exited (code {self.proc.returncode}), see {self.log_path}"
                 return
             try:
                 if self._get("/health").get("status") == "ok":
@@ -142,7 +144,7 @@ class Model:
             except (OSError, ValueError):
                 pass
             time.sleep(0.5)
-        self.state, self.detail = "error", "llama-server startet nicht"
+        self.state, self.detail = "error", "llama-server did not start"
 
     def stop(self) -> None:
         if self.proc and self.proc.poll() is None:
@@ -165,7 +167,7 @@ class Model:
         """One image and a prompt -> the model's reply and llama-server's timings. Image first, as in
         Uni-MuMER's training."""
         if self.state != "ready" and not self.wait_ready(timeout):
-            raise ModelError(f"{self.role}-Modell nicht bereit: {self.state} {self.detail}".strip())
+            raise ModelError(f"{self.role} model not ready: {self.detail or self.state}")
         msgs = [{"role": "system", "content": system}] if system else []
         msgs.append({"role": "user", "content": [
             {"type": "image_url", "image_url": {"url": "data:image/png;base64," + image_png_b64}},

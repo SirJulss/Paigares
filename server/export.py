@@ -29,7 +29,7 @@ def compile_pdf(tex_path: Path, lua: bool = False, timeout: float = 240) -> dict
     """Build in a scratch folder (no aux files next to the notes), copy the PDF back on success."""
     name = engine_name(lua)
     if not name:
-        return {"ok": False, "log": "Kein LaTeX gefunden. Installiere TeX Live (siehe README) oder tectonic."}
+        return {"ok": False, "log": "No LaTeX found. Install TeX Live (see README) or tectonic."}
     with tempfile.TemporaryDirectory(prefix="kladde-") as tmp:
         src = Path(tmp) / "doc.tex"
         shutil.copy2(tex_path, src)
@@ -48,7 +48,7 @@ def compile_pdf(tex_path: Path, lua: bool = False, timeout: float = 240) -> dict
             out = (r.stdout + r.stderr).decode("utf-8", "replace")
             ok = r.returncode == 0 and (Path(tmp) / "doc.pdf").is_file()
         except subprocess.TimeoutExpired:
-            return {"ok": False, "engine": name, "log": f"{name} hat nach {timeout:.0f} s abgebrochen."}
+            return {"ok": False, "engine": name, "log": f"{name} gave up after {timeout:.0f} s."}
         log_file = Path(tmp) / "doc.log"
         log = log_file.read_text("utf-8", "replace") if log_file.is_file() else out
         if not ok:

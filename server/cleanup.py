@@ -156,6 +156,7 @@ def math_only(t: str) -> str | None:
 
 
 LATEX_HINT = re.compile(r"\\[A-Za-z]+|[\^_]\{|[\^_][A-Za-z0-9]")
+# what a model may put before its reading, in English or (for German notes) in German
 PREAMBLE = re.compile(r"^(?:transcription|transkription|output|text|answer|antwort|latex)\s*:\s*", re.I)
 REPEAT = re.compile(r"(.{3,40}?)\1{4,}$", re.S)
 
