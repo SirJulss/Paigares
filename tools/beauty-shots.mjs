@@ -21,6 +21,11 @@ const VIEWPORTS = {
 };
 
 const { notebooks: books } = await (await fetch(BASE + '/api/notebooks')).json();
+// the trash screen needs something in the trash: one notebook made and deleted for it
+if (!(await (await fetch(BASE + '/api/trash')).json()).trash.length) {
+  const nb = await (await fetch(BASE + '/api/notebooks', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: 'Old lecture notes' }) })).json();
+  await fetch(`${BASE}/api/notebooks/${nb.slug}`, { method: 'DELETE' });
+}
 const book = books.find(b => b.slug === 'theoretical-computer-science') || books.find(b => b.pages > 1) || books[0];
 if (!book) throw new Error('no notebook: create one first (tools/screenshots.mjs makes a few)');
 
@@ -46,6 +51,13 @@ const SCREENS = {
     await page.click('.brushbar .state');
     await page.waitForSelector('#brushpop:not([hidden])', { timeout: 3000 }).catch(() => {});
   },
+  'notebook-settings': async page => { await SCREENS.menu(page); await page.click('#nbBtn'); await page.waitForSelector('#nbsettings:not([hidden])'); },
+  pencil: async page => {
+    await SCREENS.notebook(page);
+    await page.evaluate(() => window.paigares && document.querySelector('[data-tool-menu="pencil"]').click());
+    await page.waitForSelector('.brushbar .state.width');
+  },
+  trash: async page => { await SCREENS.home(page); await page.waitForSelector('#trashBtn:not([hidden])'); await page.click('#trashBtn'); await page.waitForSelector('#trashpop:not([hidden])'); },
   settings: async page => { await SCREENS.home(page); await page.click('.homehead .deviceBtn'); await page.waitForSelector('#device:not([hidden])'); await page.waitForTimeout(300); },
   help: async page => { await SCREENS.home(page); await page.click('#helpBtn'); await page.waitForSelector('#help:not([hidden])'); },
   'home-dark': dark(page => SCREENS.home(page)),

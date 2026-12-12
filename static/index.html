@@ -158,8 +158,11 @@
       <div class="navrow">
         <button id="m-search" class="ghost" title="Search (Ctrl+F)"><svg><use href="#i-search"/></svg>Search</button>
         <button id="m-preview" class="ghost" title="LaTeX preview on or off (Ctrl+.)"><svg><use href="#i-tex"/></svg>Preview</button>
-        <button id="m-latex" class="ghost narrow-i">LaTeX</button>
-        <button id="m-pdfview" class="ghost narrow-i">PDF</button>
+      </div>
+      <div class="navrow touch">
+        <span class="muted small rowname">Show</span>
+        <button id="m-latex" class="ghost">LaTeX source</button>
+        <button id="m-pdfview" class="ghost">PDF</button>
       </div>
       <div class="navrow narrow edit">
         <button id="m-pencil" class="ghost" data-tool-menu="pencil"><svg><use href="#i-pencil"/></svg>Pencil</button>
@@ -175,7 +178,7 @@
     </section>
     <section class="edit">
       <h3>This notebook</h3>
-      <div class="btnrow"><button id="nbBtn" class="ghost">Notebook settings…</button><button id="set-import" class="ghost">Insert pages from a PDF</button></div>
+      <div class="btnrow stack"><button id="nbBtn" class="ghost">Notebook settings…</button><button id="set-import" class="ghost">Insert pages from a PDF</button></div>
     </section>
     <section>
       <h3>Export</h3>

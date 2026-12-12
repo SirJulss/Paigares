@@ -1341,9 +1341,9 @@ async function renderSync(code = null) {
     box.innerHTML = `<h3>Sync</h3>
       <p class="muted small">Pair this device with your home server, and its notebooks stay the same on all your devices.</p>
       <form id="pairform">
-        <label>Server <input id="s-url" placeholder="homeserver or 100.101.102.103" autocomplete="off" autocapitalize="off" required></label>
-        <label>Code <input id="s-codein" placeholder="XXXX-XXXX" autocomplete="one-time-code" autocapitalize="characters" required></label>
-        <label>This device <input id="s-name" value="${esc(deviceName())}"></label>
+        <label>Server <input id="s-url" aria-label="Server address" placeholder="homeserver or 100.101.102.103" autocomplete="off" autocapitalize="off" required></label>
+        <label>Code <input id="s-codein" aria-label="Pairing code" placeholder="XXXX-XXXX" autocomplete="one-time-code" autocapitalize="characters" required></label>
+        <label>This device <input id="s-name" aria-label="Name of this device" value="${esc(deviceName())}"></label>
         <p class="err small" id="s-err" hidden></p>
         <div class="btnrow"><button>Pair</button></div>
       </form>
@@ -1461,8 +1461,8 @@ async function showHome() {
     <article class="book" data-slug="${esc(n.slug)}" style="--c:${esc(n.color || COVERS[0])}">
       <div class="spine"></div>
       <h3>${esc(n.title)}</h3>
-      <p class="muted meta">${plural(n.pages, 'page', 'pages')} · ${esc(fmt(n.modified))}</p>
-      <button class="ghost icon cardmore" data-more="${esc(n.slug)}" title="More: PDF, delete" aria-label="More for ${esc(n.title)}"><svg><use href="#i-more"/></svg></button>
+      <div class="metarow"><p class="muted meta">${plural(n.pages, 'page', 'pages')} · ${esc(fmt(n.modified))}</p>
+      <button class="ghost icon cardmore" data-more="${esc(n.slug)}" title="More: PDF, delete" aria-label="More for ${esc(n.title)}"><svg><use href="#i-more"/></svg></button></div>
     </article>`).join('');
 }
 // ------------------------------------------------------------------ the trash: deleted notebooks, to bring back
