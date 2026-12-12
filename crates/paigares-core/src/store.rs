@@ -584,6 +584,20 @@ impl Store {
         Ok(out)
     }
 
+    /// Delete a notebook in the trash for good.
+    pub fn forget(&self, name: &str) -> Result<()> {
+        if name.is_empty() || name.contains(['/', '\\']) || name.starts_with('.') {
+            return Err(StoreError::NotFound);
+        }
+        let d = self.root.join(TRASH).join(name);
+        if !d.join("notebook.json").is_file() {
+            return Err(StoreError::NotFound);
+        }
+        let _g = self.guard();
+        fs::remove_dir_all(d)?;
+        Ok(())
+    }
+
     /// Bring a notebook back from the trash under its old name (or the next free one) -> its slug.
     pub fn restore(&self, name: &str) -> Result<String> {
         if name.is_empty() || name.contains(['/', '\\']) || name.starts_with('.') {
@@ -1027,6 +1041,7 @@ mod tests {
         assert!(matches!(s.file(&slug, "../notebook.json"), Err(StoreError::NotFound)));
         let name = s.trash(&slug).unwrap();
         assert_eq!(s.trashed().unwrap()[0]["name"], json!(name));
+        assert!(s.forget("../x").is_err() && s.forget("").is_err());
         assert!(!s.root.join(&slug).exists());
         assert_eq!(fs::read_dir(s.root.join(TRASH)).unwrap().count(), 1);
     }

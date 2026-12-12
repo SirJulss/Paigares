@@ -329,6 +329,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/search", get(api_search))
         .route("/api/trash", get(api_trash))
         .route("/api/trash/{name}/restore", post(api_restore))
+        .route("/api/trash/{name}", axum::routing::delete(api_forget))
         .route("/api/recognize", post(api_recognize))
         .route("/api/settings/recognition", post(api_recognition_place))
         .route("/api/web/login", post(api_web_login))
@@ -683,6 +684,13 @@ async fn api_delete(State(st): St, UrlPath(slug): UrlPath<String>) -> ApiResult 
 async fn api_trash(State(st): St) -> ApiResult {
     let r = st.replica.clone();
     ok(json!({"trash": blocking(move || r.store.trashed()).await?}))
+}
+
+/// Delete one for good.
+async fn api_forget(State(st): St, UrlPath(name): UrlPath<String>) -> ApiResult {
+    let r = st.replica.clone();
+    blocking(move || r.store.forget(&name)).await?;
+    ok(json!({"ok": true}))
 }
 
 /// Bring one back -> {slug}

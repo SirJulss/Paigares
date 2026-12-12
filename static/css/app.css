@@ -148,12 +148,14 @@ code { font: .92em ui-monospace, Menlo, Consolas, monospace; background: var(--h
 .book .spine { position: absolute; left: 0; top: 0; bottom: 0; width: 10px; background: var(--c, var(--accent)); border-radius: 6px 0 0 6px; }
 .book h3 { margin: 0 0 6px; font-size: 17px; line-height: 1.25; }
 .book p { margin: 0; font-size: 13px; }
-.book .metarow { display: flex; align-items: center; gap: 4px; margin: 2px -8px -6px 0; }
+.book .metarow { display: flex; align-items: center; gap: 4px; margin: auto -8px 0 0; padding-top: 2px; height: 24px; }
 .book .meta { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.book .cardmore { color: var(--muted); flex: none; }
+.book .cardmore { color: var(--muted); flex: none; margin: -10px 0; }
 .trashpop { width: 380px; position: fixed; }
 .trashrow { display: flex; align-items: center; gap: 8px; min-height: 48px; font-size: 14px; }
-.trashrow button { border: 1px solid var(--line2); min-height: 44px; }
+.trashrow button { flex: none; }
+.trashrow button:not(.icon) { border: 1px solid var(--line2); min-height: 44px; }
+.trashrow .when { display: block; white-space: nowrap; }
 .cardmenu { width: 220px; padding: 6px; }
 .cardmenu button, .cardmenu a { width: 100%; justify-content: flex-start; min-height: 44px; font-size: 14.5px; }
 .nobooks { border: 1.5px dashed var(--line2); border-radius: var(--radius); padding: 28px; color: var(--muted); text-align: center; }
@@ -476,6 +478,9 @@ body.readonly .doc .pending::after { content: 'not read yet'; font: italic .8em 
 
 /* ------------------------------------------------------------ touch screens: the preview without its tab row */
 .popover .navrow.touch { display: none; }
+.popover .navrow.seg { gap: 0; background: var(--hover); border-radius: 10px; padding: 3px; margin: 4px 0; }
+.popover .navrow.seg button { flex: 1; justify-content: center; }
+.popover .navrow.seg button.on { background: var(--raised); color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.15); }
 .popover .rowname { min-width: 3.5em; }
 @media (pointer: coarse) {
   body:not(.offpreview) .tabs { display: none; }
@@ -484,7 +489,7 @@ body.readonly .doc .pending::after { content: 'not read yet'; font: italic .8em 
 
 /* ------------------------------------------------------------ phones */
 @media (max-width: 599px) {
-  .wide, .homehead .searchbox, .brand span, #savestate, .brushbar .hint { display: none !important; }
+  .wide:not(.tools .on), .homehead .searchbox, .brand span, #savestate, .brushbar .hint { display: none !important; }
   .narrow { display: block; }
   .popover .navrow.narrow { display: flex; }
   .booklist { grid-template-columns: 1fr; }
@@ -492,7 +497,7 @@ body.readonly .doc .pending::after { content: 'not read yet'; font: italic .8em 
   body:not(.offpreview) .tabs { display: none; }
   /* the things used most often at the bottom of the sheet, near the thumb */
   #settings:not([hidden]) { display: flex; flex-direction: column; }
-  #settings .navsec { order: 9; border-top: 1px solid var(--line); margin-top: 10px; }
+  #settings .navsec { order: 9; border-top: 1px solid var(--line); margin: 10px -16px 0; padding: 4px 16px 0; position: sticky; bottom: calc(-18px - env(safe-area-inset-bottom)); background: var(--raised); padding-bottom: calc(18px + env(safe-area-inset-bottom)); }
   #settings section + section { margin-top: 0; border-top: 0; }
   .homehead { padding: 8px 12px; gap: 8px; }
   .homehead .brand img { width: 30px; height: 30px; }
@@ -519,6 +524,7 @@ body.readonly .doc .pending::after { content: 'not read yet'; font: italic .8em 
   }
   .popover::before { content: ''; display: block; width: 36px; height: 4px; border-radius: 2px; background: var(--line2); margin: 2px auto 6px; }
   .popover select, .popover input:not([type]) { width: 170px; }
+  .popover .pair select { width: 82px; }
   .split { --split: .62; }
   #toast { bottom: calc(76px + env(safe-area-inset-bottom)); }
 }

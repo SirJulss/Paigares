@@ -745,6 +745,7 @@ for (const b of $$('.tabs [data-tab]')) b.addEventListener('click', () => setTab
 function setTab(t) {
   S.tab = t;
   document.body.classList.toggle('offpreview', t !== 'preview');
+  showSideState();
   for (const b of $$('.tabs [data-tab]')) b.classList.toggle('on', b.dataset.tab === t);
   for (const d of $$('.tab')) d.hidden = d.dataset.tab !== t;
   if (t !== 'preview') editor.close();
@@ -902,8 +903,17 @@ function togglePreview(on = !prefs.showPreview) {
   prefs.showPreview = on;
   savePrefs();
   document.body.classList.toggle('nopreview', !on);
-  $('#m-preview').classList.toggle('on', on);
+  showSideState();
   sheet.resize();
+}
+// the menu says what the side with the LaTeX shows, and offers to hide or show it
+function showSideState() {
+  $('#m-preview span').textContent = prefs.showPreview ? 'Hide the LaTeX side' : 'Show the LaTeX side';
+  for (const b of $$('[data-show]')) {
+    const on = prefs.showPreview && S.tab === b.dataset.show;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-checked', on);
+  }
 }
 $('#fullBtn').addEventListener('click', () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {}));
 {
@@ -1168,8 +1178,7 @@ $('#m-pages').addEventListener('click', () => { closePopovers(); toggleDrawer(tr
 $('#m-search').addEventListener('click', e => { e.stopPropagation(); openSearch(); });
 for (const b of $$('[data-tool-menu]')) b.addEventListener('click', () => { closePopovers(); setTool(b.dataset.toolMenu); });
 $('#m-preview').addEventListener('click', () => { closePopovers(); togglePreview(); });
-$('#m-latex').addEventListener('click', () => { closePopovers(); togglePreview(true); setTab('tex'); });
-$('#m-pdfview').addEventListener('click', () => { closePopovers(); togglePreview(true); setTab('pdf'); });
+for (const b of $$('[data-show]')) b.addEventListener('click', () => { closePopovers(); togglePreview(true); setTab(b.dataset.show); showSideState(); });
 $('#nbBtn').addEventListener('click', e => {
   e.stopPropagation();
   closePopovers();
@@ -1205,7 +1214,7 @@ function fillSettings() {
   $('#set-paper').value = ink.paperId(st.paper);
   $('#set-format').value = st.format || 'a4';
   covers($('#set-color'), st.color || COVERS[0], 'data-cover');
-  $('#m-preview').classList.toggle('on', !!prefs.showPreview);
+  showSideState();
 }
 const onSettingsChange = e => {
   const st = S.nb.settings, pg = curPage(), id = e.target.id, v = e.target.value;
@@ -1480,12 +1489,21 @@ $('#trashBtn').addEventListener('click', e => {
   closePopovers();
   if (!open) return;
   const day = d => { try { return new Date(d.replace(/([+-]\d\d)(\d\d)$/, '$1:$2')).toLocaleDateString(undefined, { dateStyle: 'medium' }); } catch { return ''; } };
-  p.innerHTML = '<h3>Trash</h3>' + (S.trash || []).map(t => `<div class="trashrow"><span class="grow">${esc(t.title)} <span class="muted small">· ${plural(t.pages, 'page', 'pages')} · deleted ${esc(day(t.deleted || ''))}</span></span><button class="ghost" data-restore="${esc(t.name)}">Restore</button></div>`).join('')
-    + '<p class="muted small">They stay on this device until you empty the trash folder yourself.</p>';
+  p.innerHTML = '<h3>Trash</h3>' + (S.trash || []).map(t => `<div class="trashrow"><span class="grow">${esc(t.title)}<span class="muted small when">${plural(t.pages, 'page', 'pages')} · deleted ${esc(day(t.deleted || ''))}</span></span><button class="ghost" data-restore="${esc(t.name)}">Restore</button><button class="ghost icon danger" data-forget="${esc(t.name)}" title="Delete forever" aria-label="Delete ${esc(t.title)} forever">✕</button></div>`).join('');
   placePopover(p, $('#trashBtn'));
   p.hidden = false;
 });
 $('#trashpop').addEventListener('click', async e => {
+  const f = e.target.closest('[data-forget]');
+  if (f) {
+    e.stopPropagation();
+    if (!confirm('Delete this notebook forever? It cannot be brought back.')) return;
+    try { await api('DELETE', `/api/trash/${encodeURIComponent(f.dataset.forget)}`); } catch (x) { return toast(x.message); }
+    f.closest('.trashrow').remove();
+    await showTrashButton();
+    if (!(S.trash || []).length) closePopovers();
+    return;
+  }
   const b = e.target.closest('[data-restore]');
   if (!b) return;
   b.disabled = true;
@@ -1641,7 +1659,7 @@ applyBrushes();
 setTool(prefs.tool === 'eraser' || prefs.tool === 'lasso' ? 'pen' : prefs.tool);
 applyTheme();
 document.body.classList.toggle('nopreview', !prefs.showPreview);
-$('#m-preview').classList.toggle('on', prefs.showPreview);
+showSideState();
 $('#drawer').hidden = !prefs.drawer;
 $('#drawerBtn').classList.toggle('on', prefs.drawer);
 applySplit();
