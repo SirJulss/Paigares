@@ -57,13 +57,14 @@ Every device keeps a full copy of its notebooks and works without the server. Th
 
   | Data | Rule |
   |---|---|
-  | Strokes | A set with tombstones. Adding and removing by id, so two devices writing on the same page offline both keep their strokes. |
-  | Stroke ids | `device_number × 2³² + counter`. This stays an integer that JavaScript represents exactly (< 2⁵³). Existing ids are valid as device 0. |
-  | Page and notebook fields (paper, format, title, settings) | Last writer wins, per field, by a hybrid logical clock. |
-  | Corrections (`overrides`, `unitTypes`) | Last writer wins, per unit key. |
-  | Recognition results | Keyed by the hash of their input, so the same input gives the same result. Merged as a union. |
-  | Page order | Last writer wins on the list. Pages missing from the winning list are appended, so no page is lost. |
-  | Deleted pages | Tombstones. The page file still goes to `pages/.deleted/`. |
+  | Strokes | One register per stroke id: last writer wins, erasing writes null (a tombstone). Two devices writing on the same page offline both keep their strokes, because their ids differ. Undo puts back the same id, so it works across devices too. |
+  | Stroke ids | `sequence × 1024 + device number`. A device takes the sequence after the highest in the notebook, so ids follow drawing order across devices (the sheet draws in id order) and stay far below 2⁵³. Existing ids keep working: new sequences start above them. Device 0 is the home server and any device never paired; removed devices' numbers are not given out again. |
+  | Page and notebook fields (paper, format, title, settings) | Last writer wins, per field (settings per key), by a hybrid logical clock. |
+  | Corrections and recognition results (`overrides`, `results`) | Last writer wins, per key. |
+  | Page order | Last writer wins on the list. Pages missing from the winning list are appended by id (ids start with the creation time), so no page is lost. |
+  | Deleted pages | A tombstone. A page whose strokes changed after its deletion comes back, so no ink is lost to a deletion made without seeing it. The page file still goes to `pages/.deleted/`. |
+
+  As built (`crates/kladde-core/src/sync.rs`, `replica.rs`): every register is an op `{at, key, v}`, applied in any order and any number of times with the same result. Each device keeps a doc per notebook in `.sync/books/`, diffs every save against it, and logs the ops: the home server logs all it takes, a device its own until the server has them. Pull since 0 gives every notebook whole. An open window polls the notebook's revision; a save that meets a newer version merges the changes made since the last save onto it (`static/js/merge.js`) instead of asking.
 
 - **Recognition and LaTeX PDFs come from the server.**
   - Offline, requests wait in a queue and the preview shows "being read".
@@ -151,9 +152,9 @@ Rejected: it delays everything the user needs for a language preference in the U
 
 ## Action items
 
-1. [ ] Workspace, `core`: data model, store compatible with `~/Kladde`, search; tests ported from `tests/test_server.py`.
-2. [ ] `server`: today's API in `axum`, model supervision, recognition, LaTeX compile; `tools/e2e.mjs` passes against it.
-3. [ ] Stroke ids per device, operation log, merge, sync endpoints, pairing and tokens; merge tests for two devices writing the same page offline.
+1. [x] Workspace, `core`: data model, store compatible with `~/Kladde`, search; tests ported from `tests/test_server.py`.
+2. [x] `server`: today's API in `axum`, model supervision, recognition, LaTeX compile; `tools/e2e.mjs` passes against it.
+3. [x] Stroke ids per device, operation log, merge, sync endpoints, pairing and tokens; merge tests for two devices writing the same page offline.
 4. [ ] Tauri app: custom URI scheme into the local router, sync client, settings for server address and pairing; Linux build here.
 5. [ ] Phone layout for the UI, checked with the beauty review on phone, tablet and desktop.
 6. [ ] GitHub Actions: app builds for Windows, macOS and Android, plus server image.

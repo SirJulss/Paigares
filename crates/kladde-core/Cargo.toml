@@ -1,0 +1,19 @@
+[package]
+name = "kladde-core"
+description = "Kladde's notebooks on disk, search and sync merge; no network code"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+regex.workspace = true
+tempfile.workspace = true
+chrono.workspace = true
+unicode-normalization.workspace = true
+uuid = { version = "1.29.3", features = ["v4"] }
+
+[dev-dependencies]
+tempfile.workspace = true

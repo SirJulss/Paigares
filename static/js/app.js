@@ -5,6 +5,7 @@ import { Sheet } from './sheet.js';
 import { Reader } from './reader.js';
 import { Preview, Editor } from './preview.js';
 import * as ink from './ink.js';
+import { ID_STEP, canon, mergeNotebook, nextStrokeId } from './merge.js';
 
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
@@ -303,20 +304,24 @@ async function save() {
     if (slug === S.slug) {
       S.rev = r.rev;
       for (const [id, v] of sent) if (S.dirtyPages.get(id) === v) S.dirtyPages.delete(id);
+      S.base.title = body.meta.title;
+      S.base.settings = structuredClone(body.meta.settings);
+      S.base.order = body.order;
+      for (const id in pages) S.base.pages.set(id, pages[id]);
     }
     setSaveState(dirty() ? '…' : 'Saved');
   } catch (e) {
     S.metaDirty = true;
     if (e.status === 409) {
-      setSaveState('Conflict');
-      if (confirm('This notebook was changed in another window. Load that version? (Cancel: keep this one and overwrite the other)')) {
-        S.saving = false;
-        S.dirtyPages.clear();
-        S.metaDirty = false;
-        return openNotebook(slug);
+      // saved elsewhere in the meantime: bring the changes made here onto that version and save again
+      try {
+        if (slug === S.slug) await rebase(slug);
+        S.again = dirty();
+        return;
+      } catch (err) {
+        setSaveState('Not saved');
+        toast('Could not merge with the newer version: ' + err.message);
       }
-      S.rev = e.data.rev;
-      for (const pg of S.nb.pages) S.dirtyPages.set(pg.id, pg._v || 0); // overwrite: send everything
     } else {
       setSaveState('Not saved');
       toast('Could not save: ' + e.message);
@@ -336,8 +341,8 @@ const sheet = new Sheet($('#sheet'), {
   change: pg => changed(pg, true),
   current: pg => { if (S.nb && pg !== S.cur) { S.cur = pg; showPreview(); updatePageBar(); markThumb(); } },
   select: (key, pg) => select(key, pg, 'sheet'),
-  pen: down => reader.setHold(down),
-  nextId: () => (S.nb.nextId = (S.nb.nextId || 1) + 1) - 1,
+  pen: down => { S.penDown = down; reader.setHold(down); },
+  nextId: () => { const id = S.nb.nextId; S.nb.nextId += ID_STEP; return id; },
   units: pg => unitInfo(pg),
   background: (pg, px) => import('./pdf.js').then(m => m.renderPage(fileUrl(pg.bg.file), pg.bg.page, px)),
   history: () => { $('#undo').disabled = !sheet.undoStack.length; $('#redo').disabled = !sheet.redoStack.length; },
@@ -425,16 +430,10 @@ async function openNotebook1(slug) {
   if (noLang) nb.settings.lang = defaultLang();
   nb.settings.paper = ink.paperId(nb.settings.paper); // older notebooks have German paper ids
   if (!nb.pages?.length) nb.pages = [{ id: newPageId(), format: nb.settings.format, paper: nb.settings.paper, strokes: [] }];
-  for (const pg of nb.pages) {
-    pg.results ||= {};
-    pg.overrides ||= {};
-    if (!Array.isArray(pg.unitTypes)) pg.unitTypes = [];
-    if (!Array.isArray(pg.strokes)) pg.strokes = [];
-    pg.format ||= 'endless'; // pages from before there was a choice grew with the writing
-    pg.paper = ink.paperId(pg.paper, nb.settings.paper);
-  }
-  if (!nb.nextId) nb.nextId = 1 + Math.max(0, ...nb.pages.flatMap(p => p.strokes.map(s => s.id)));
+  for (const pg of nb.pages) normalizePage(pg, nb.settings);
+  if (!nb.nextId) nb.nextId = nextStrokeId(nb.pages);
   S.nb = nb;
+  S.base = baseOf(nb);
   S.pageCache.clear();
   S.unitInfo.clear();
   S.dirtyPages.clear();
@@ -459,6 +458,76 @@ async function openNotebook1(slug) {
     requestAnimationFrame(() => jumpTo(j.pageId, j.bb));
   }
 }
+function normalizePage(pg, settings) {
+  pg.results ||= {};
+  pg.overrides ||= {};
+  if (!Array.isArray(pg.unitTypes)) pg.unitTypes = [];
+  if (!Array.isArray(pg.strokes)) pg.strokes = [];
+  pg.format ||= 'endless'; // pages from before there was a choice grew with the writing
+  pg.paper = ink.paperId(pg.paper, settings.paper);
+  return pg;
+}
+// a page as saved: without the boxes and the bookkeeping the app adds
+const plainPage = pg => JSON.parse(JSON.stringify(pg, (k, v) => (k === 'box' || k.startsWith('_') ? undefined : v)));
+// the notebook as the server has it, to tell what changed here since
+const baseOf = nb => ({ title: nb.title, settings: structuredClone(nb.settings), order: nb.pages.map(p => p.id), pages: new Map(nb.pages.map(p => [p.id, plainPage(p)])) });
+
+// Another window or device saved the notebook: take its version and put the changes made here on top.
+async function rebase(slug) {
+  const theirs = await api('GET', `/api/notebooks/${slug}`);
+  if (slug !== S.slug) return;
+  theirs.settings = { ...defaultSettings(), ...(theirs.settings || {}), lang: theirs.settings?.lang || S.nb.settings.lang };
+  theirs.pages = (theirs.pages || []).map(pg => normalizePage(pg, theirs.settings));
+  const mine = { title: S.nb.title, settings: S.nb.settings, order: S.nb.pages.map(p => p.id), pages: new Map() };
+  for (const [id] of S.dirtyPages) {
+    const pg = S.nb.pages.find(p => p.id === id);
+    if (pg) mine.pages.set(id, plainPage(pg));
+  }
+  const m = mergeNotebook(S.base, mine, theirs);
+  if (!m.pages.length) m.pages.push(newPage());
+  const have = new Map(S.nb.pages.map(p => [p.id, p]));
+  const swapped = [];
+  const pages = m.pages.map(p => {
+    const old = have.get(p.id);
+    if (old && canon(plainPage(old)) === canon(p)) return old;
+    const pg = normalizePage(structuredClone(p), m.settings);
+    if (old) { pg._v = (old._v || 0) + 1; pg._ver = (old._ver || 0) + 1; swapped.push(pg); }
+    return pg;
+  });
+  S.rev = theirs.rev;
+  S.base = baseOf(theirs);
+  S.nb.title = m.title;
+  S.nb.settings = { ...defaultSettings(), ...m.settings };
+  S.nb.pages = pages;
+  S.dirtyPages.clear();
+  for (const id of m.changed) { const pg = pages.find(p => p.id === id); if (pg) S.dirtyPages.set(id, (pg._v ||= 0)); }
+  S.metaDirty = m.metaChanged;
+  for (const pg of swapped) { S.pageCache.delete(pg.id); thumbsStale(pg); }
+  if (!pages.includes(S.cur)) S.cur = pages.find(p => p.id === S.cur?.id) || pages[0];
+  if (S.selPage && !pages.includes(S.selPage)) S.sel = S.selPage = null;
+  $('#title').textContent = m.title;
+  document.title = `${m.title} – Kladde`;
+  applySettings();
+  sheet.setPages(pages, true);
+  for (const pg of swapped) sheet.pageChanged(pg);
+  refresh();
+  renderThumbs(true);
+  setSaveState(dirty() ? '…' : 'Saved');
+}
+
+// Changes from other devices (through the sync server) or windows show up while the notebook is open.
+setInterval(async () => {
+  if (!S.nb || document.hidden || S.saving || S.penDown || S.opening || sheet.sel || editor.unit) return;
+  const slug = S.slug;
+  let r;
+  try { r = await api('GET', `/api/notebooks/${slug}/rev`); } catch { return; }
+  if (slug !== S.slug || r.rev === S.rev || S.saving) return;
+  if (dirty()) return save(); // the server says conflict, and save merges
+  S.saving = true;
+  try { await rebase(slug); } catch { /* the next round tries again */ } finally { S.saving = false; }
+  if (dirty()) save();
+}, 4000);
+
 function jumpTo(pageId, bb) {
   if (!S.nb.pages.some(p => p.id === pageId)) return;
   sheet.scrollToBox(pageId, bb || null, !!bb);
