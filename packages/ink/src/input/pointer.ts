@@ -1,0 +1,237 @@
+// The DOM input source: Pointer Events with coalesced and predicted events, for pens, fingers
+// and mice. It is the source on Windows and in browsers, and on Linux whenever the pen helper
+// is off or reports no pen (the helper's source wraps this one for touch and the mouse).
+//
+// The source only translates events into batches (source.ts). What a contact does, palm
+// rejection included, is decided by the InputController.
+
+import type { InputCaps } from '@paigares/api';
+import {
+  Buttons,
+  SAMPLE_STRIDE,
+  SampleField,
+  type InputSink,
+  type InputSource,
+  type SampleBatch,
+  type SampleKind,
+  type SamplePhase,
+} from './source';
+
+/** Options of {@link createPointerSource}. */
+export interface PointerSourceOptions {
+  /**
+   * Take pen samples from `pointerrawupdate` where the browser has it: they arrive at the
+   * device's rate instead of once per frame. Predicted samples are not available then. Off by
+   * default until the latency rig has compared both.
+   */
+  raw?: boolean;
+  /** Ignore pens: the Linux pen helper delivers them. Touch and mouse still come from here. */
+  noPen?: boolean;
+}
+
+const NO_CAPS: InputCaps = {
+  pen: false,
+  pressure: false,
+  tilt: false,
+  eraser: false,
+  barrel: false,
+  touch: false,
+};
+
+function kindOf(e: PointerEvent): SampleKind {
+  if (e.pointerType === 'pen') {
+    // Button 5 and bit 32 are the eraser end (Pointer Events, "Pen eraser").
+    return (e.buttons & Buttons.eraser) !== 0 || e.button === 5 ? 'eraser' : 'pen';
+  }
+  return e.pointerType === 'touch' ? 'touch' : 'mouse';
+}
+
+function coalesced(e: PointerEvent): PointerEvent[] {
+  const list = typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [];
+  return list.length > 0 ? list : [e];
+}
+
+function predicted(e: PointerEvent): PointerEvent[] {
+  return typeof e.getPredictedEvents === 'function' ? e.getPredictedEvents() : [];
+}
+
+class PointerSource implements InputSource {
+  readonly kind = 'pointer' as const;
+  caps: InputCaps = { ...NO_CAPS };
+  readonly #options: PointerSourceOptions;
+
+  constructor(options: PointerSourceOptions) {
+    this.#options = options;
+  }
+
+  attach(target: HTMLElement, sink: InputSink): () => void {
+    /** Pointers that went down on the target, with the kind they went down as. */
+    const down = new Map<number, SampleKind>();
+    const useRaw = this.#options.raw === true && 'onpointerrawupdate' in target;
+    const noPen = this.#options.noPen === true;
+
+    const learn = (change: Partial<InputCaps>) => {
+      let changed = false;
+      for (const key of Object.keys(change) as (keyof InputCaps)[]) {
+        if (change[key] === true && !this.caps[key]) changed = true;
+      }
+      if (!changed) return;
+      this.caps = { ...this.caps, ...change };
+      sink.caps?.(this.caps);
+    };
+
+    const pack = (events: readonly PointerEvent[], kind: SampleKind) => {
+      const pen = kind === 'pen' || kind === 'eraser';
+      const out = new Float64Array(events.length * SAMPLE_STRIDE);
+      let size = false;
+      for (let i = 0; i < events.length; i++) {
+        const e = events[i] as PointerEvent;
+        const o = i * SAMPLE_STRIDE;
+        out[o + SampleField.x] = e.clientX;
+        out[o + SampleField.y] = e.clientY;
+        out[o + SampleField.time] = e.timeStamp;
+        if (pen) {
+          // A pen without pressure reports 0.5 while it touches and 0 while it hovers.
+          if (e.pressure !== 0 && e.pressure !== 0.5) learn({ pressure: true });
+          if (e.tiltX !== 0 || e.tiltY !== 0) learn({ tilt: true });
+        }
+        out[o + SampleField.pressure] = pen && this.caps.pressure ? e.pressure : Number.NaN;
+        out[o + SampleField.tiltX] = pen && this.caps.tilt ? e.tiltX : Number.NaN;
+        out[o + SampleField.tiltY] = pen && this.caps.tilt ? e.tiltY : Number.NaN;
+        // Devices without a contact size report 1 × 1.
+        const real = e.width > 1 || e.height > 1;
+        size ||= real;
+        out[o + SampleField.width] = real ? e.width : Number.NaN;
+        out[o + SampleField.height] = real ? e.height : Number.NaN;
+      }
+      return { samples: out, size };
+    };
+
+    const emit = (
+      e: PointerEvent,
+      kind: SampleKind,
+      phase: SamplePhase,
+      events: readonly PointerEvent[],
+      ahead?: readonly PointerEvent[],
+    ) => {
+      const { samples, size } = pack(events, kind);
+      const pen = kind === 'pen' || kind === 'eraser';
+      const batch: SampleBatch = {
+        pointerId: e.pointerId,
+        kind,
+        phase,
+        buttons: e.buttons,
+        pressure: pen && this.caps.pressure,
+        tilt: pen && this.caps.tilt,
+        contactSize: size,
+        samples,
+      };
+      if (ahead && ahead.length > 0) batch.predicted = pack(ahead, kind).samples;
+      sink.batch(batch);
+    };
+
+    const wanted = (e: PointerEvent) => !(noPen && e.pointerType === 'pen');
+
+    const onDown = (e: PointerEvent) => {
+      if (!wanted(e)) return;
+      const kind = kindOf(e);
+      // The mouse draws with the left button and erases with the right one.
+      if (kind === 'mouse' && e.button !== 0 && e.button !== 2) return;
+      if (down.has(e.pointerId)) return;
+      if (kind === 'touch') learn({ touch: true });
+      else if (kind !== 'mouse') {
+        learn({
+          pen: true,
+          eraser: kind === 'eraser',
+          barrel: (e.buttons & Buttons.barrel) !== 0,
+        });
+      }
+      down.set(e.pointerId, kind);
+      // Keep the contact when it leaves the canvas, and keep the browser from starting a
+      // selection, a drag or compatibility mouse events.
+      try {
+        target.setPointerCapture(e.pointerId);
+      } catch {
+        // The pointer is already gone (synthetic events in tests).
+      }
+      e.preventDefault();
+      emit(e, kind, 'down', [e]);
+    };
+
+    const onMove = (e: PointerEvent) => {
+      if (!wanted(e)) return;
+      const kind = down.get(e.pointerId);
+      if (kind === undefined) return;
+      const pen = kind === 'pen' || kind === 'eraser';
+      if (pen && useRaw) return;
+      emit(e, kind, 'move', coalesced(e), pen ? predicted(e) : undefined);
+    };
+
+    const onRaw = (e: Event) => {
+      const p = e as PointerEvent;
+      const kind = down.get(p.pointerId);
+      if (kind !== 'pen' && kind !== 'eraser') return;
+      emit(p, kind, 'move', coalesced(p));
+    };
+
+    const onUp = (e: PointerEvent) => {
+      const kind = down.get(e.pointerId);
+      if (kind === undefined) return;
+      down.delete(e.pointerId);
+      emit(e, kind, e.type === 'pointercancel' ? 'cancel' : 'up', [e]);
+    };
+
+    // A pen in range, anywhere over the window: palm rejection needs it also over the bars.
+    const onHover = (e: PointerEvent) => {
+      if (e.pointerType !== 'pen' || !wanted(e) || down.has(e.pointerId) || e.buttons !== 0) return;
+      learn({ pen: true });
+      emit(e, kindOf(e), 'hover', [e]);
+    };
+
+    // `pointerout` without a related target: the pen left range or the window.
+    const onOut = (e: PointerEvent) => {
+      if (e.pointerType !== 'pen' || !wanted(e) || e.relatedTarget !== null) return;
+      if (down.has(e.pointerId)) return;
+      emit(e, kindOf(e), 'leave', [e]);
+    };
+
+    // The barrel button is a right click to the browser; the right mouse button erases.
+    const onMenu = (e: Event) => e.preventDefault();
+
+    target.addEventListener('pointerdown', onDown);
+    target.addEventListener('pointermove', onMove);
+    target.addEventListener('pointerup', onUp);
+    target.addEventListener('pointercancel', onUp);
+    target.addEventListener('contextmenu', onMenu);
+    target.addEventListener('auxclick', onMenu);
+    if (useRaw) target.addEventListener('pointerrawupdate', onRaw);
+    const view = target.ownerDocument.defaultView;
+    view?.addEventListener('pointermove', onHover, { capture: true, passive: true });
+    view?.addEventListener('pointerout', onOut, { capture: true, passive: true });
+
+    return () => {
+      target.removeEventListener('pointerdown', onDown);
+      target.removeEventListener('pointermove', onMove);
+      target.removeEventListener('pointerup', onUp);
+      target.removeEventListener('pointercancel', onUp);
+      target.removeEventListener('contextmenu', onMenu);
+      target.removeEventListener('auxclick', onMenu);
+      target.removeEventListener('pointerrawupdate', onRaw);
+      view?.removeEventListener('pointermove', onHover, { capture: true });
+      view?.removeEventListener('pointerout', onOut, { capture: true });
+      for (const id of down.keys()) {
+        try {
+          target.releasePointerCapture(id);
+        } catch {
+          // Already released.
+        }
+      }
+      down.clear();
+    };
+  }
+}
+
+/** The DOM Pointer Events source. */
+export function createPointerSource(options: PointerSourceOptions = {}): InputSource {
+  return new PointerSource(options);
+}
