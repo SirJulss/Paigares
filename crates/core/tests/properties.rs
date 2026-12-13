@@ -764,8 +764,8 @@ enum Facet {
     CourseTrashed(DocId),
     Title(DocId),
     Paper(DocId),
-    SectionExists(SectionId),
-    SectionTrashed(SectionId),
+    SectionExists(DocId, SectionId),
+    SectionTrashed(DocId, SectionId),
     PageExists(DocId),
     PageTrashed(DocId),
     Stroke(DocId, StrokeId),
@@ -779,7 +779,7 @@ impl Facet {
     fn dependent(&self) -> bool {
         !matches!(
             self,
-            Facet::CourseExists(_) | Facet::SectionExists(_) | Facet::PageExists(_) | Facet::Stroke(..)
+            Facet::CourseExists(_) | Facet::SectionExists(..) | Facet::PageExists(_) | Facet::Stroke(..)
         )
     }
 }
@@ -812,8 +812,8 @@ impl Driver {
                 let live = got.sections.iter().any(|s| s.id == *section);
                 let in_trash = trashed(TrashRef::Section { course: *course, section: *section });
                 if live || in_trash {
-                    out.insert(Facet::SectionExists(*section), String::new());
-                    out.insert(Facet::SectionTrashed(*section), in_trash.to_string());
+                    out.insert(Facet::SectionExists(*course, *section), String::new());
+                    out.insert(Facet::SectionTrashed(*course, *section), in_trash.to_string());
                 }
             }
         }
@@ -873,6 +873,15 @@ fn i10_undo_never_touches_another_windows_change() {
                     let (old, new) = (before.get(facet), after.get(facet));
                     if old == new || (facet.dependent() && (old.is_none() || new.is_none())) {
                         continue;
+                    }
+                    // A course in the trash hides its sections: no telling what happened there.
+                    if let Facet::SectionExists(course, _) | Facet::SectionTrashed(course, _) = facet {
+                        let shown = |m: &BTreeMap<Facet, String>| {
+                            m.get(&Facet::CourseTrashed(*course)).is_some_and(|t| t == "false")
+                        };
+                        if !shown(&before) || !shown(&after) {
+                            continue;
+                        }
                     }
                     if undoing {
                         prop_assert_eq!(

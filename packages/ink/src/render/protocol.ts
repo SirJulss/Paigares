@@ -1,0 +1,59 @@
+// Messages between the engine and its renderer. The renderer paints finished ink into tiles:
+// in a worker with OffscreenCanvas, or on the main thread in idle slices where workers cannot
+// draw (render/renderer.ts). Both speak this protocol.
+
+import type { Matrix, Paper } from '@paigares/api';
+import type { Box } from '../wasm/core';
+import type { PageBox } from './paper';
+import type { InkTheme } from './theme';
+
+/** A stroke as the renderer needs it. */
+export interface StrokePut {
+  handle: number;
+  /** The stroke in format v1. Absent when only transform, style or box of a known stroke change. */
+  bytes?: Uint8Array;
+  xf?: Matrix;
+  /** Colour byte overriding the stroke's (`ink_style`). */
+  colour?: number;
+  /** Width in 0.01 units overriding the stroke's. */
+  width?: number;
+  /** The box around the ink in page units. */
+  bounds: Box;
+}
+
+/** A piece of the column to paint. */
+export interface PaintJob {
+  /** Chosen by the engine; a newer job with the same key replaces a waiting one. */
+  key: string;
+  /** Column units of the top-left corner. */
+  x: number;
+  y: number;
+  /** Device px per unit. */
+  scale: number;
+  /** Size in device px. */
+  w: number;
+  h: number;
+  /** Paint only this page (a thumbnail), without the desk between pages. */
+  page?: number;
+}
+
+/** Engine to renderer. Every message that changes what tiles show carries the new `rev`. */
+export type ToRenderer =
+  | { type: 'init'; wasm: Uint8Array }
+  | { type: 'theme'; rev: number; theme: InkTheme }
+  | { type: 'layout'; rev: number; paper: Paper; pages: PageBox[] }
+  | { type: 'strokes'; rev: number; page: number; put: StrokePut[]; remove: number[] }
+  | { type: 'drop'; rev: number; page: number }
+  /** Strokes lifted by the selection: not painted into tiles while they are in the list. */
+  | { type: 'hidden'; rev: number; page: number; handles: number[] }
+  | { type: 'paint'; jobs: PaintJob[] }
+  | { type: 'cancel'; keys: string[] };
+
+/** What a finished job delivers: a bitmap from a worker, a canvas from the main thread. */
+export type Painted = ImageBitmap | HTMLCanvasElement;
+
+/** Renderer to engine. */
+export type FromRenderer =
+  | { type: 'ready' }
+  | { type: 'painted'; key: string; rev: number; image: Painted }
+  | { type: 'failed'; message: string };

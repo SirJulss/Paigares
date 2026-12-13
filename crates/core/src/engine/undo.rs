@@ -9,8 +9,10 @@
 //! 3. a created course, section or page is removed only while it is empty: no ink on the page,
 //!    no page left in the section, no section left in the course.
 //!
-//! Keys that fail a test are skipped and the rest of the step applies, so undo never takes back
-//! another session's change (plan, invariant I10). What was actually written becomes the step
+//! A key on a page or in a course that is gone (purged, or its creation undone by the window that
+//! made it) is skipped as well: ink is never put where nobody can reach it. Keys that fail a
+//! test are skipped and the rest of the step applies, so undo never takes back another
+//! session's change (plan, invariant I10). What was actually written becomes the step
 //! for the opposite direction. A step that changes nothing is dropped and the next one is
 //! tried, so one press always does something while anything is left.
 //!
@@ -91,27 +93,32 @@ impl Engine {
         }
     }
 
-    /// Writes the "before" of every change of `step` that passes the three tests.
+    /// Writes the "before" of every change of `step` that passes the tests.
     fn revert(&mut self, txn: &mut Txn, step: &Step) -> Result<(), ApiError> {
-        // Values come back first; then removals from the inside out (ink, page, section,
-        // course), so each emptiness test sees what this very step already removed.
+        // What comes back, comes back from the outside in (course, section, page, then ink), so
+        // ink never lands on a page that is not there yet. What goes, goes from the inside out
+        // (ink, page, section, course), so each emptiness test sees what this very step already
+        // removed.
         let rank = |c: &Change| -> u8 {
-            if c.before.is_some() {
-                return 0;
-            }
-            match c.slot.map {
-                m if is_ink_map(m) => 1,
-                notebook::PAGE_INDEX => 2,
-                notebook::SECTIONS => 3,
-                library::COURSES => 4,
-                _ => 0,
+            let presence = match c.slot.map {
+                library::COURSES => Some(0),
+                notebook::SECTIONS => Some(1),
+                notebook::PAGE_INDEX => Some(2),
+                m if is_ink_map(m) => Some(4),
+                _ => None,
+            };
+            match (presence, c.before.is_some()) {
+                (Some(depth), true) => depth,
+                (Some(depth), false) => 9 - depth,
+                (None, _) => 3,
             }
         };
         let mut order: Vec<&Change> = step.iter().collect();
         order.sort_by_key(|c| rank(c));
         for c in order {
-            // Purged since: nothing to bring back.
-            if !self.catalogue.contains_key(&c.slot.doc) {
+            // Purged since, or on a page or in a course whose creation another window undid:
+            // there is no place to put it back to.
+            if !self.reachable(txn, c.slot.doc)? {
                 continue;
             }
             let replica = self.replica(txn, c.slot.doc)?;
@@ -127,6 +134,32 @@ impl Engine {
             self.set(txn, c.slot.clone(), c.before.clone())?;
         }
         Ok(())
+    }
+
+    /// Whether a document is part of the library as the transaction sees it: a course the
+    /// library lists, or a page its course lists. Ink restored anywhere else would be out of
+    /// everyone's reach, and deleted at the next start.
+    fn reachable(&mut self, txn: &Txn, doc: DocId) -> Result<bool, ApiError> {
+        if doc == self.library || doc == self.private {
+            return Ok(true);
+        }
+        let Some(meta) = self.catalogue.get(&doc).copied() else {
+            return Ok(false);
+        };
+        let course = match meta.kind {
+            DocKind::Page => match meta.parent {
+                Some(course) => course,
+                None => return Ok(false),
+            },
+            _ => doc,
+        };
+        if !self.catalogue.contains_key(&course) {
+            return Ok(false);
+        }
+        if library::course(&self.view(txn, self.library)?, course).is_none() {
+            return Ok(false);
+        }
+        Ok(meta.kind != DocKind::Page || notebook::page(&self.view(txn, course)?, doc).is_some())
     }
 
     /// Rule 3: whether the thing a key stands for is empty and may go.
