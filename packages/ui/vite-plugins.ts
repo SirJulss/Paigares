@@ -1,0 +1,139 @@
+// Build-time helpers for the UI. They run in Node while Vite builds; nothing here ships.
+
+import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import type { Plugin } from 'vite';
+
+/** The app icon of the Tauri shell (crates/app/icons), the one source of the mark. */
+const APP_ICON = fileURLToPath(new URL('../../crates/app/icons/64x64.png', import.meta.url));
+
+/**
+ * Serves the app icon as `favicon.png` in development and emits it next to index.html in the
+ * build, so browsers show the same mark as the apps without a second copy in the repository.
+ */
+export function appIcon(file = APP_ICON): Plugin {
+  return {
+    name: 'paigares:app-icon',
+    configureServer(server) {
+      server.middlewares.use('/favicon.png', (_req, res, next) => {
+        readFile(file).then((png) => {
+          res.setHeader('Content-Type', 'image/png');
+          res.end(png);
+        }, next);
+      });
+    },
+    async generateBundle() {
+      this.emitFile({ type: 'asset', fileName: 'favicon.png', source: await readFile(file) });
+    },
+  };
+}
+
+/** The virtual module with the theme list: ids, names, tones; no colours (those are in CSS). */
+export const THEME_INDEX = 'virtual:paigares/themes';
+
+interface Variant {
+  id: string;
+  family: string;
+  name: { de: string; en: string };
+  tone: 'light' | 'dark';
+  adjusted: boolean;
+}
+
+/** The house theme alone, used when @paigares/design has not generated its files yet. */
+const FALLBACK = {
+  defaults: { light: 'paigares-light', dark: 'paigares-dark' },
+  variants: [
+    {
+      id: 'paigares-light',
+      family: 'paigares',
+      name: { de: 'Paigares Hell', en: 'Paigares Light' },
+      tone: 'light',
+      adjusted: false,
+    },
+    {
+      id: 'paigares-dark',
+      family: 'paigares',
+      name: { de: 'Paigares Dunkel', en: 'Paigares Dark' },
+      tone: 'dark',
+      adjusted: false,
+    },
+  ] satisfies Variant[],
+};
+
+/** Reduces themes.json (about 100 KB of colours) to what the UI needs at runtime (about 2 KB). */
+export function indexOfThemes(data: {
+  default: { light: string; dark: string };
+  variants: Variant[];
+}) {
+  return {
+    defaults: { light: data.default.light, dark: data.default.dark },
+    variants: data.variants.map(({ id, family, name, tone, adjusted }) => ({
+      id,
+      family,
+      name,
+      tone,
+      adjusted,
+    })),
+  };
+}
+
+/**
+ * Serves `virtual:paigares/themes` from @paigares/design/themes.json, which `cargo xtask themes`
+ * generates. The colours themselves come from themes.css: switching a theme sets one attribute.
+ */
+export function themeIndex(): Plugin {
+  const resolved = `\0${THEME_INDEX}`;
+  return {
+    name: 'paigares:theme-index',
+    resolveId(id) {
+      return id === THEME_INDEX ? resolved : null;
+    },
+    async load(id) {
+      if (id !== resolved) return null;
+      let file: string;
+      try {
+        file = createRequire(import.meta.url).resolve('@paigares/design/themes.json');
+      } catch {
+        this.warn(
+          '@paigares/design/themes.json is missing (run cargo xtask themes); only the house theme is listed',
+        );
+        return `export default ${JSON.stringify(FALLBACK)};`;
+      }
+      this.addWatchFile(file);
+      const data = JSON.parse(await readFile(file, 'utf8'));
+      return `export default ${JSON.stringify(indexOfThemes(data))};`;
+    },
+  };
+}
+
+/**
+ * Preloads the Latin cut of the UI font, so text does not change font after the first paint
+ * (ux-design §8.9: "preloaded"). Latin Extended loads only when a page needs it.
+ */
+export function preloadFonts(
+  pattern = /atkinson-hyperlegible-next-latin-wght-normal-[\w-]+\.woff2$/,
+): Plugin {
+  return {
+    name: 'paigares:preload-fonts',
+    apply: 'build',
+    transformIndexHtml: {
+      order: 'post',
+      handler(_html, ctx) {
+        return Object.keys(ctx.bundle ?? {})
+          .filter((file) => pattern.test(file))
+          .map((file) => ({
+            tag: 'link',
+            attrs: {
+              rel: 'preload',
+              href: `./${file}`,
+              as: 'font',
+              type: 'font/woff2',
+              crossorigin: true,
+            },
+            injectTo: 'head' as const,
+          }));
+      },
+    },
+  };
+}

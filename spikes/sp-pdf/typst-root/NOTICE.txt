@@ -1,0 +1,7 @@
+typst-root/ holds Typst files the spike compiles against.
+- mitex-scope-published/: verbatim copy of specs/ from the Typst package @preview/mitex:0.2.4
+  (typst/packages commit 357bed0ab0088b0812cc056ab2582a767bd959dc, packages/preview/mitex/0.2.4/specs),
+  Apache-2.0 (LICENSE-mitex-Apache-2.0). Imports @preview/xarrow:0.2.0 (GPL-3.0-only).
+- mitex-scope-clean/: the same files with one line changed in latex/standard.typ: the xarrow import
+  points to /xarrow-shim.typ instead of @preview/xarrow:0.2.0.
+- xarrow-shim.typ: written for this spike (MIT).

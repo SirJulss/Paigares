@@ -1,0 +1,17 @@
+[package]
+name = "paigares-recognize"
+description = "Handwriting recognition of Paigares: scheduler, crops, prompts and cleanup, llama-server backend, model manifest"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+paigares-model.workspace = true
+paigares-geom.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

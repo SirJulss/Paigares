@@ -1,0 +1,16 @@
+[package]
+name = "paigares-testkit"
+description = "Test support for Paigares: deterministic randomness, synthetic handwriting, fixtures, later the multi-device simulator and golden harness"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+paigares-ink.workspace = true
+paigares-model.workspace = true
+
+[lints]
+workspace = true

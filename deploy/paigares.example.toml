@@ -1,0 +1,43 @@
+# Configuration of the Paigares server (`paigares serve`).
+#
+# The server reads /data/paigares.toml, or the file given with --config. A missing default file
+# means all defaults, which are the values below. Every key can be overridden with an environment
+# variable PAIGARES_<SECTION>_<KEY>, for example PAIGARES_RECOGNITION_MODE=on; in Docker,
+# deploy/.env sets the common ones. Unknown keys are errors, so a typo never goes unnoticed.
+
+[server]
+# Where the server listens: a unix socket, which the tailscale sidecar proxies to (mode 0660), or
+# a loopback address such as "127.0.0.1:8795". Never 0.0.0.0, and not port 8765, which belongs to
+# Paigares 0.3. In Docker, change it with PAIGARES_SERVER_LISTEN, so the health check follows.
+listen = "unix:/run/paigares/paigares.sock"
+
+# Only for WireGuard without Tailscale: the WireGuard address, for example "10.8.0.1:8443". The
+# server then serves TLS with a self-signed certificate made at the first start; the pairing QR
+# code carries its fingerprint and the apps pin it. Never 0.0.0.0. Not built yet (M2): leave empty.
+tls_listen = ""
+
+# Trust the identity headers that tailscale serve adds. Only allowed with a unix socket that the
+# tailscale sidecar alone can reach; the compose profile tailscale sets it to true.
+trust_tailscale_headers = false
+
+# Where the server keeps its data. It holds the instance id now (created on the first start; it
+# tells the apps that this is still the same server) and the database and blobs later.
+data_dir = "/data"
+
+# The name the apps show when they pair ("Verbinden mit Paigares"). 1 to 64 characters.
+name = "Paigares"
+
+[web]
+# The web UI: "off", "view", "edit", or "auto" (edit when recognition is on, view when it is off).
+mode = "auto"
+
+[recognition]
+# "off" is mode (b): the server only syncs, and devices with models read handwriting.
+# "on" is mode (a): the server also reads, for browsers and devices set to "Home server".
+mode = "off"
+
+# Seconds to wait before the server reads regions that devices left unread.
+grace_s = 120
+
+# Seconds without work before the models are unloaded from memory.
+idle_unload_s = 600

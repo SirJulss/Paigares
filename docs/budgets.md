@@ -1,0 +1,57 @@
+# Performance budgets
+
+The 20 budget rows of the plan (section "Qualität", "Performance-Budgets"), in English, with how each is measured and where it gates. The plan is binding; where this file and the plan differ, the plan wins.
+
+**T** is one frame at the display's refresh rate: 16.7 ms at 60 Hz, 11.1 ms at 90 Hz, 8.3 ms at 120 Hz.
+
+## What a gate does
+
+| Gate | When the budget is missed |
+| --- | --- |
+| PR | The pull request fails (`pr-fast` or `pr-e2e`; rows marked "web" run in the browser). |
+| Nightly | The lab on R7 opens a `perf-regression` issue. While one is open, no release tag `v*` is set. |
+| M1, M4, Release | The milestone exit or the release tag is blocked until the row passes on the named devices. |
+
+No row may regress (plan, milestone rule "keine Budget-Regression"): the last passing value is the reference, and a run that is worse beyond its measurement noise counts as a miss, even inside the budget. A ceiling rises only through an ADR. For row 14, if M1 measures less than the ceiling, the measured value plus 10 % becomes the new ceiling.
+
+Gungraun counts instructions on the Rust hot paths in a separate job that is not required; it comments on a pull request from +3 % on.
+
+## Rows
+
+| # | Metric | Budget | Measured by | Gate | Last measured |
+| --- | --- | --- | --- | --- | --- |
+| 1 | The app's share of each pen event (`event.timeStamp` to the live segment drawn) | p95 ≤ 4 ms, p99 ≤ 8 ms | An in-app ring buffer read by Playwright; pen events through CDP `Input.dispatchMouseEvent` with `pointerType: "pen"` in Chromium, synthetic PointerEvents in WebKit; helper timestamps on Linux. Nightly in the real app under tauri-driver and on the Android emulator | PR (web), nightly (app) | |
+| 2 | First dot: pointerdown to painted | ≤ 2 frames | Event Timing `duration` (Chromium), rAF marks (WebKit) | PR | |
+| 3 | Pen tip to light on screen, 240-fps camera | p50 ≤ 2T + 7 ms, p95 ≤ 3T + 7 ms (40 and 57 ms at 60 Hz); WebKit shells, Linux included, get +1T | `tools/latency` on a fixed rig: ≥ 30 strokes at about 100 mm/s along a ruler; it tracks a marker on the pen tip and the end of the ink in each frame, and counts frames to the first ink pixel for taps. On R1, R3 and R5 | M1, Release | |
+| 4 | Frames while writing and scrolling in a 100-page course | p95 ≤ T; no frame > 50 ms while the pen is down | rAF histogram and Long Animation Frames (Chromium); Perfetto FrameTimeline and `dumpsys gfxinfo` (Android) | PR, nightly | |
+| 5 | UI action (switch tool, open a sheet, jump to a page) | p95 ≤ 100 ms from input to the next paint | Event Timing, `performance.measure` | PR | |
+| 6 | Cold start until the last page accepts ink | Desktop ≤ 1 s; Android TTID ≤ 1 s and TTFD ≤ 2 s on a 4 GB phone; web ≤ 2 s | A tracing span from `main` to JS `ready`; `am start -W`; `reportFullyDrawn`; Playwright navigation timing | Nightly | |
+| 7 | Open a 100-page course | First page writable ≤ 300 ms desktop, ≤ 700 ms Android | Fixed fixtures, `performance.measure` | PR, nightly | |
+| 8 | Memory on a 4 GB Android phone | App plus renderer ≤ 350 MB, core ≤ 150 MB; no low-memory kill, also across a camera round trip | `dumpsys meminfo` on both processes, `ApplicationExitInfo`; emulator R4 nightly, R2 and R4 before a release | Nightly | |
+| 9 | Saving | ≤ 50 ms p95 after pen-up; `kill -9` loses at most the last stroke, a power cut at most one batch | A tracing span; the kill harness (100 runs); power cuts in QEMU (50 runs in M1) | PR, nightly | |
+| 10 | Recognition, from the end of the wait after pen-up to the typeset line | R7: p50 ≤ 2 s, p95 ≤ 4 s; with a GPU ≤ 1 s; R1 as set in ADR-0013 after SP-MODELS (target p50 ≤ 3 s) | Spans per stage (wait, queue, encode, decode, render) while the golden set is replayed in the lab; pull requests that change a model or prompt run it too | Nightly | |
+| 11 | Sync: a change appears on another device | p95 ≤ 2 s direct, ≤ 5 s through a relay | A three-device harness with `tc netem`; turmoil simulation | Nightly | |
+| 12 | Energy | No UI wake-ups (rAF, timers) from 1 s after the last input; 1 h of writing uses ≤ 15 % more than a static page | A wake-up counter in a test build (PR); RAPL on R1 and battery statistics on R2 and R3 (release) | PR, Release | |
+| 13 | Search over 2,000 pages | p95 ≤ 100 ms desktop, ≤ 300 ms phone | criterion benchmark; Playwright | Nightly | |
+| 14 | Size | Editor JS ≤ 150 KB gzipped; APK ≤ 40 MB; installer ≤ 30 MB; server image ≤ 120 MB | size-limit; artifact size check in CI; image size in the lab | PR | |
+| 15 | Study PDF, 30 pages | ≤ 3 s desktop, ≤ 10 s Android | Benchmark on fixed fixtures | Nightly | |
+| 16 | Server | ≤ 300 MB without models; 100 batches/s on a 1-MB page at ≤ 10 % CPU | Soak run in the lab | Nightly | |
+| 17 | Phone reader: tap to Reinschrift | ≤ 500 ms p95 on R2 | A tracing span from the tap to the first painted Reinschrift screen; Playwright on the Android WebView in the lab, and `tools/devicecheck` on R2 | Nightly | |
+| 18 | Start a card session | ≤ 300 ms | `performance.measure` from the tap on "Karten lernen" to the first card painted; Playwright | PR | |
+| 19 | R1 with local recognition running | Camera median at most +1T; a lecture uses ≤ 5 % more battery | The row 3 camera rig with a reading job running; battery over a replayed 90-minute lecture with and without local reading (RAPL) | Release | |
+| 20 | Board photo | Processing ≤ 1.5 s on R2; photo on R1 within ≤ 5 s p95, also with the phone's screen off | A tracing span in the core on R2; the SP-BG-UPLOAD harness: 20 photos, screen off 2 s after each | M4 | |
+
+"Last measured" holds the value, the device and the date of the last passing run. M0 fills it with the baselines (plan, M0 acceptance: `docs/budgets.md`).
+
+## Milestone rows
+
+The plan's milestones name the rows they must pass at their exit:
+
+| Milestone | Rows |
+| --- | --- |
+| M1 | 1 to 9, 12, 14 |
+| M2 | 6, 11, 16 (row 17 moves to M3; until then the phone reader opens in Handschrift) |
+| M3 | 10, 15, 17, 19 |
+| M4 | 13, 20 |
+| M6 | 18 |
+| 1.0 | every row, measured within 7 days before the tag `v1.0.0` |

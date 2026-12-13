@@ -1,0 +1,17 @@
+[package]
+name = "paigares-geom"
+description = "Deterministic segmentation kernel of Paigares: writing size, lines, tables, shapes, diagrams, block types"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+paigares-ink.workspace = true
+paigares-model.workspace = true
+blake3.workspace = true
+
+[lints]
+workspace = true

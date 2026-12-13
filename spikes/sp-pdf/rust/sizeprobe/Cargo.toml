@@ -1,0 +1,27 @@
+[package]
+name = "sizeprobe"
+version = "0.1.0"
+description = "SP-PDF: minimal binary with and without Typst + fonts, to measure binary growth"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# Typst compiler + PDF writer (no fonts inside the binary: they are read from a directory)
+typst = ["dep:typst", "dep:typst-pdf", "dep:typst-layout", "dep:spike-world"]
+# the PDF fonts embedded with include_bytes! (NCM 10 x4, NCM Math, Atkinson Hyperlegible Mono x4)
+fonts = ["typst"]
+ownconv = ["typst", "dep:ownconv"]
+mitex = ["typst", "dep:mitex"]
+svg = ["typst", "dep:typst-svg"]
+
+[dependencies]
+typst = { workspace = true, optional = true }
+typst-pdf = { workspace = true, optional = true }
+typst-layout = { workspace = true, optional = true }
+typst-svg = { workspace = true, optional = true }
+spike-world = { path = "../world", optional = true }
+ownconv = { path = "../ownconv", optional = true }
+mitex = { workspace = true, optional = true }

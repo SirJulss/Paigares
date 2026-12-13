@@ -1,0 +1,24 @@
+{
+  "name": "@paigares/preview",
+  "version": "0.4.0-alpha.0",
+  "private": true,
+  "description": "The Reinschrift preview of Paigares: KaTeX maths, later diagram SVG and lazy CodeMirror",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "check": "tsc -p .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "katex": "0.19.1"
+  },
+  "devDependencies": {
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
+  }
+}

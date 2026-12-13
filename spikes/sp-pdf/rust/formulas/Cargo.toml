@@ -1,0 +1,18 @@
+[package]
+name = "formulas"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+spike-world = { path = "../world" }
+typst.workspace = true
+typst-layout.workspace = true
+typst-svg.workspace = true
+typst-pdf.workspace = true
+mitex.workspace = true
+ownconv = { path = "../ownconv" }
+serde.workspace = true
+serde_json.workspace = true

@@ -1,0 +1,21 @@
+{
+  "name": "@paigares/api",
+  "version": "0.4.0-alpha.0",
+  "private": true,
+  "description": "The typed Backend interface between the Paigares UI and the Rust core, and the shared types",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "check": "tsc -p .",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "typescript": "6.0.3",
+    "vitest": "5.1.2"
+  }
+}

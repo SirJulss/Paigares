@@ -1,0 +1,21 @@
+[package]
+name = "paigares-store"
+description = "Storage of Paigares: SQLite per replica (documents, updates, search, jobs, device settings) and BLAKE3 blobs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+paigares-model.workspace = true
+rusqlite.workspace = true
+blake3.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

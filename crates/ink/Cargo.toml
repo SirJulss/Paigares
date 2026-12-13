@@ -1,0 +1,27 @@
+[package]
+name = "paigares-ink"
+description = "Stroke format v1, quantisation and ink geometry for Paigares (no_std, builds for wasm32)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# Serde derives for the id enums (tools, inks, highlighters, input kinds).
+serde = ["dep:serde"]
+# TypeScript bindings through ts-rs; needs std, so it is only for codegen on the host.
+ts = ["serde", "dep:ts-rs"]
+
+[dependencies]
+libm.workspace = true
+serde = { workspace = true, optional = true }
+ts-rs = { workspace = true, optional = true }
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

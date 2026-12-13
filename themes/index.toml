@@ -1,0 +1,15 @@
+# The theme families of v1 in picker order (plan, Designsystem: 8 families, 19 variants).
+# Each family has a palette in themes/<family>/palette.toml (layer 1, upstream values with source
+# and licence) and a token map in themes/slots/<family>.toml (layers 2 and 3).
+# `cargo xtask themes` resolves them into packages/design/generated/themes.{css,json}.
+
+families = ["paigares", "catppuccin", "gruvbox", "nord", "rosepine", "tokyonight", "dracula", "kanagawa"]
+
+# The variants a new installation uses for "Hell" and "Dunkel".
+default-light = "paigares-light"
+default-dark = "paigares-dark"
+
+# Where the paper set of a course with paper tone Hell or Dunkel comes from (data-paper="light" or
+# "dark"): the house papers, whatever theme is active.
+paper-light = "paigares-light"
+paper-dark = "paigares-dark"

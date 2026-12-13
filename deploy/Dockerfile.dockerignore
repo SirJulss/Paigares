@@ -1,0 +1,11 @@
+# Build context of deploy/Dockerfile (BuildKit reads <Dockerfile>.dockerignore next to it).
+# Only what the server build needs; rust-toolchain.toml stays out on purpose (see the Dockerfile).
+*
+!Cargo.toml
+!Cargo.lock
+!.cargo/config.toml
+!crates/
+!deploy/healthcheck.sh
+crates/app/gen/
+**/target/
+**/node_modules/

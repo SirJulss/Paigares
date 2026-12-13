@@ -1,0 +1,67 @@
+# Layer 2 and 3 for Rosé Pine. The colour names are the role names of the palette spec:
+#   base primary background; surface low-contrast background (inputs, panels); overlay
+#   medium-contrast background; muted low-contrast foreground (comments); subtle medium-contrast
+#   foreground; text; highlightMed selection background; highlightHigh borders;
+#   love errors; gold warnings and strings; foam info; iris links.
+# Syntax roles from the Neovim theme (same organisation): keyword pine, function rose,
+# string and number gold, type foam, operator subtle, comment subtle (muted fails 4.5:1).
+# Accent: iris; Dawn uses pine because iris reaches only 3.5:1 there (plan, Designsystem).
+
+family = "rosepine"
+name = "Rosé Pine"
+palette = "rosepine"
+roles = "https://github.com/rose-pine/palette/blob/7d950f087d1f9be28fae7a4169d108b38256212b/readme.md"
+
+[tokens]
+desk = "base"
+bg = "base"
+surface = "surface"
+surface-raised = "overlay"
+paper = "base"
+paper-edge = ["highlightHigh", "muted"]
+border = "highlightHigh"
+border-strong = ["muted", "subtle"]
+text = "text"
+text-muted = ["subtle"]
+accent = "iris"
+text-on-accent = "base"
+text-on-danger = "base"
+danger = "love"
+warning = "gold"
+success = "foam"
+selection = "highlightMed"
+pv-code-bg = "surface"
+syn-keyword = "pine"
+syn-string = "gold"
+syn-number = "gold"
+syn-comment = ["muted", "subtle"]
+syn-function = "rose"
+syn-type = "foam"
+syn-operator = "subtle"
+
+[[variant]]
+id = "rose-pine"
+set = "main"
+tone = "dark"
+name = { de = "Rosé Pine", en = "Rosé Pine" }
+
+[[variant]]
+id = "rose-pine-moon"
+set = "moon"
+tone = "dark"
+name = { de = "Rosé Pine Moon", en = "Rosé Pine Moon" }
+
+[[variant]]
+id = "rose-pine-dawn"
+set = "dawn"
+tone = "light"
+name = { de = "Rosé Pine Dawn", en = "Rosé Pine Dawn" }
+
+[variant.tokens]
+# In Dawn, surface is lighter than base and overlay darker: overlay is the desk, surface the
+# paper and the raised surfaces, base the background and the code blocks.
+desk = "overlay"
+surface-raised = "surface"
+paper = "surface"
+pv-code-bg = "base"
+accent = ["iris", "pine"]

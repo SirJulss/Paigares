@@ -1,0 +1,152 @@
+# Layer 2 and 3 for Kanagawa. One palette serves three themes; each [variant.slots] table copies the
+# role table of that theme from themes.lua (ui.*, syn.*, diag.*), so the token map below uses the
+# theme's own role names.
+#   ui.bg default background; ui.bg_m1..m3 dimmer backgrounds; ui.bg_p1, ui.bg_p2 lighter
+#   backgrounds (gutter, selected items); ui.fg text; ui.fg_dim dimmed text; ui.nontext line numbers;
+#   ui.special special keys; ui.bg_visual selection; diag.error, diag.warning, diag.ok status.
+# Accent: crystalBlue (plan, Designsystem). Lotus uses its function colour lotusBlue4, the light
+# counterpart of crystalBlue (wave's syn.fun).
+
+family = "kanagawa"
+name = "Kanagawa"
+palette = "kanagawa"
+roles = "https://github.com/rebelot/kanagawa.nvim/blob/bb85e4bfc8d89b0e62c8fa53ccdd13d12e2f77b3/lua/kanagawa/themes.lua"
+
+[tokens]
+desk = "ui.bg_m3"
+bg = "ui.bg"
+surface = "ui.bg_m1"
+surface-raised = "ui.bg_p1"
+paper = "ui.bg"
+paper-edge = ["ui.bg_p2", "ui.nontext"]
+border = "ui.bg_p2"
+border-strong = ["ui.nontext", "ui.special"]
+text = "ui.fg"
+text-muted = ["ui.fg_dim"]
+accent = "crystalBlue"
+text-on-accent = "ui.bg"
+text-on-danger = "ui.bg"
+danger = ["diag.error", "peachRed"]
+warning = "diag.warning"
+success = "diag.ok"
+selection = "ui.bg_visual"
+pv-code-bg = "ui.bg_m1"
+syn-keyword = "syn.keyword"
+syn-string = "syn.string"
+syn-number = "syn.number"
+syn-comment = ["syn.comment"]
+syn-function = "syn.fun"
+syn-type = "syn.type"
+syn-operator = "syn.operator"
+
+[[variant]]
+id = "kanagawa-wave"
+set = "kanagawa"
+tone = "dark"
+name = { de = "Kanagawa Wave", en = "Kanagawa Wave" }
+
+[variant.slots]
+"ui.fg" = "fujiWhite"
+"ui.fg_dim" = "oldWhite"
+"ui.bg_m3" = "sumiInk0"
+"ui.bg_m2" = "sumiInk1"
+"ui.bg_m1" = "sumiInk2"
+"ui.bg" = "sumiInk3"
+"ui.bg_p1" = "sumiInk4"
+"ui.bg_p2" = "sumiInk5"
+"ui.special" = "springViolet1"
+"ui.nontext" = "sumiInk6"
+"ui.bg_visual" = "waveBlue1"
+"ui.bg_search" = "waveBlue2"
+"syn.string" = "springGreen"
+"syn.number" = "sakuraPink"
+"syn.constant" = "surimiOrange"
+"syn.fun" = "crystalBlue"
+"syn.keyword" = "oniViolet"
+"syn.operator" = "boatYellow2"
+"syn.type" = "waveAqua2"
+"syn.comment" = "fujiGray"
+"diag.ok" = "springGreen"
+"diag.error" = "samuraiRed"
+"diag.warning" = "roninYellow"
+"diag.info" = "dragonBlue"
+"diag.hint" = "waveAqua1"
+
+[[variant]]
+id = "kanagawa-dragon"
+set = "kanagawa"
+tone = "dark"
+name = { de = "Kanagawa Dragon", en = "Kanagawa Dragon" }
+
+[variant.slots]
+"ui.fg" = "dragonWhite"
+"ui.fg_dim" = "oldWhite"
+"ui.bg_m3" = "dragonBlack0"
+"ui.bg_m2" = "dragonBlack1"
+"ui.bg_m1" = "dragonBlack2"
+"ui.bg" = "dragonBlack3"
+"ui.bg_p1" = "dragonBlack4"
+"ui.bg_p2" = "dragonBlack5"
+"ui.special" = "dragonGray3"
+"ui.nontext" = "dragonBlack6"
+"ui.bg_visual" = "waveBlue1"
+"ui.bg_search" = "waveBlue2"
+"syn.string" = "dragonGreen2"
+"syn.number" = "dragonPink"
+"syn.constant" = "dragonOrange"
+"syn.fun" = "dragonBlue2"
+"syn.keyword" = "dragonViolet"
+"syn.operator" = "dragonRed"
+"syn.type" = "dragonAqua"
+"syn.comment" = "dragonAsh"
+"diag.ok" = "springGreen"
+"diag.error" = "samuraiRed"
+"diag.warning" = "roninYellow"
+"diag.info" = "dragonBlue"
+"diag.hint" = "waveAqua1"
+
+[[variant]]
+id = "kanagawa-lotus"
+set = "kanagawa"
+tone = "light"
+name = { de = "Kanagawa Lotus", en = "Kanagawa Lotus" }
+
+[variant.slots]
+"ui.fg" = "lotusInk1"
+"ui.fg_dim" = "lotusInk2"
+"ui.bg_m3" = "lotusWhite0"
+"ui.bg_m2" = "lotusWhite1"
+"ui.bg_m1" = "lotusWhite2"
+"ui.bg" = "lotusWhite3"
+"ui.bg_p1" = "lotusWhite4"
+"ui.bg_p2" = "lotusWhite5"
+"ui.special" = "lotusViolet2"
+"ui.nontext" = "lotusViolet1"
+"ui.bg_visual" = "lotusViolet3"
+"ui.bg_search" = "lotusBlue2"
+"ui.float.fg_border" = "lotusGray2"
+"syn.string" = "lotusGreen"
+"syn.number" = "lotusPink"
+"syn.constant" = "lotusOrange"
+"syn.fun" = "lotusBlue4"
+"syn.keyword" = "lotusViolet4"
+"syn.operator" = "lotusYellow2"
+"syn.type" = "lotusAqua"
+"syn.comment" = "lotusGray3"
+"diag.ok" = "lotusGreen"
+"diag.error" = "lotusRed3"
+"diag.warning" = "lotusOrange2"
+"diag.info" = "lotusTeal3"
+"diag.hint" = "lotusAqua2"
+
+[variant.tokens]
+# Light: the default background (lotusWhite3) is the lightest colour, so it also serves the raised
+# surfaces; bg_p1 and bg_p2 are darker here. Lotus' fg_dim (lotusInk2) is darker than its text, so
+# secondary text uses the theme's mid grey lotusGray2 (the float border colour) instead.
+surface-raised = "ui.bg"
+border = "ui.bg_p1"
+text-muted = ["ui.float.fg_border"]
+accent = "syn.fun"
+danger = ["diag.error", "lotusRed"]
+warning = ["diag.warning", "lotusOrange"]
+syn-comment = ["syn.comment", "ui.float.fg_border"]

@@ -1,0 +1,67 @@
+# Layer 1 of the token architecture: the Gruvbox palette, copied unchanged from upstream.
+# Values are the upstream hex codes in upstream order. Do not edit them by hand: a theme
+# that needs another colour gets it from the resolver (cargo xtask themes), which logs the change.
+#
+# Gruvbox has one palette for both modes. Which name serves as bg0..bg4, fg0..fg4 and the accents
+# depends on dark or light mode; themes/slots/gruvbox.toml copies that table from gruvbox.vim.
+# v1 ships the medium contrast only (plan, Designsystem).
+
+[source]
+name = "Gruvbox"
+licence = "MIT"
+licence-file = "LICENSE"
+repository = "https://github.com/morhetz/gruvbox"
+version = "master (palette lines identical to tag v3.0.1-rc.0)"
+commit = "ef8864bb42bf244f0295d1c5a403b27e3d139695"
+retrieved = "2026-12-13"
+
+[[source.file]]
+url = "https://raw.githubusercontent.com/morhetz/gruvbox/ef8864bb42bf244f0295d1c5a403b27e3d139695/colors/gruvbox.vim"
+sha256 = "55116926ba2b625837d9ae89349a5688d60d0b32acdbd8887e1c0d225f079c3d"
+use = "colour values: every `let s:gb.<name> = [hex, cterm]` line; roles: the \"determine relative colors\" block and the highlight groups"
+
+[[source.file]]
+url = "https://raw.githubusercontent.com/morhetz/gruvbox/ef8864bb42bf244f0295d1c5a403b27e3d139695/README.md"
+sha256 = "6e6575904dc53bdfc5745ec3edcf019b3e44b43b9a96570d59a33465ed2b954c"
+use = "licence statement (\"License: MIT/X11\")"
+
+[set.gruvbox]
+dark0_hard = "#1d2021"
+dark0 = "#282828"
+dark0_soft = "#32302f"
+dark1 = "#3c3836"
+dark2 = "#504945"
+dark3 = "#665c54"
+dark4 = "#7c6f64"
+dark4_256 = "#7c6f64"
+gray_245 = "#928374"
+gray_244 = "#928374"
+light0_hard = "#f9f5d7"
+light0 = "#fbf1c7"
+light0_soft = "#f2e5bc"
+light1 = "#ebdbb2"
+light2 = "#d5c4a1"
+light3 = "#bdae93"
+light4 = "#a89984"
+light4_256 = "#a89984"
+bright_red = "#fb4934"
+bright_green = "#b8bb26"
+bright_yellow = "#fabd2f"
+bright_blue = "#83a598"
+bright_purple = "#d3869b"
+bright_aqua = "#8ec07c"
+bright_orange = "#fe8019"
+neutral_red = "#cc241d"
+neutral_green = "#98971a"
+neutral_yellow = "#d79921"
+neutral_blue = "#458588"
+neutral_purple = "#b16286"
+neutral_aqua = "#689d6a"
+neutral_orange = "#d65d0e"
+faded_red = "#9d0006"
+faded_green = "#79740e"
+faded_yellow = "#b57614"
+faded_blue = "#076678"
+faded_purple = "#8f3f71"
+faded_aqua = "#427b58"
+faded_orange = "#af3a03"

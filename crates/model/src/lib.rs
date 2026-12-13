@@ -1,0 +1,43 @@
+//! # paigares-model
+//!
+//! The vocabulary every other part of Paigares shares: ids and hashes, the enums the plan names,
+//! the API types (later: the AST and the `Command`/`Query`/`Event` lists), the capabilities a
+//! core or server reports, and the error envelope of REST and RPC.
+//!
+//! - [`id`]: UUIDv7 ids in 26-character Crockford base32, sortable as text; a monotonic
+//!   generator; deterministic UUIDv8 ids for things created automatically (a lecture in a learned
+//!   slot, a card, the 0.3 import).
+//! - [`Hash`](struct@Hash): BLAKE3-256 content hashes for blobs.
+//! - [`enums`]: tools and inks (re-exported from `paigares-ink`, which stores them by code),
+//!   block types, action frequency, section kinds, paper, marks, roles and server modes.
+//! - [`capabilities`]: what a core (device or hub) can do; served by `/api/v1/capabilities`.
+//! - [`api`]: the `/api/v1/hello` answer and the error envelope.
+//!
+//! Rust returns error codes and parameters, never UI text; the UI translates `msg_key` with
+//! Paraglide. Every type derives serde. With the `ts` feature, ts-rs writes TypeScript bindings
+//! (`cargo test -p paigares-model --features ts`, directory from `TS_RS_EXPORT_DIR`); the
+//! codegen check keeps them equal to these types. The crate builds for wasm32.
+
+pub mod api;
+pub mod cancel;
+pub mod capabilities;
+pub mod enums;
+mod hash;
+pub mod id;
+
+pub use api::{ApiError, AuthMethod, ErrorCode, ErrorEnvelope, ErrorParam, ServerHello};
+pub use cancel::CancelToken;
+pub use capabilities::Capabilities;
+pub use enums::{
+    Accel, BlockType, CoreRole, Feature, Frequency, HighlighterId, InkId, InputKind, MarkKind,
+    PaperFormat, PaperPattern, ReadingRoute, RecognitionMode, Role, SectionKind, Subject, Tool,
+    WebMode,
+};
+pub use hash::{Hash, HashParseError};
+pub use id::{
+    CardId, CorrectionId, DeviceId, DocId, Id, IdGenerator, IdParseError, ItemId, MarkId, ReviewId,
+    SectionId, StrokeId, UserId,
+};
+
+/// The sync and RPC protocol version this build speaks.
+pub const PROTOCOL: u16 = 1;

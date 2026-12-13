@@ -1,0 +1,18 @@
+{
+  "$comment": "Allowed hits per check and file for tools/behave-audit. All zero: a check with no files listed allows none. Counts may only fall; raising one needs a reason in the pull request.",
+  "nativeConfirm": {},
+  "nativeAlert": {},
+  "nativePrompt": {},
+  "areYouSure": {},
+  "okButton": {},
+  "rawHtml": {},
+  "rawHexColour": {},
+  "fontBelow12px": {},
+  "zoomBlocked": {},
+  "titleTooltip": {},
+  "uppercaseLabel": {},
+  "glassOrGradient": {},
+  "rawColourFunction": {},
+  "namedColour": {},
+  "rawPxLength": {}
+}

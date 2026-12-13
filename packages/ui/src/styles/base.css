@@ -1,0 +1,44 @@
+/* Base styles. Every colour and size is a token from @paigares/design (themes.css, tokens.css);
+ * components never use raw values (plan, P4). */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  /* Until data-theme is set, the system colours (meta color-scheme) fill the window. */
+  background: var(--bg, Canvas);
+  color: var(--text, CanvasText);
+  font: var(--type-body);
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+}
+
+h1,
+h2,
+h3,
+h4,
+p {
+  margin: 0;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: var(--focus-width) solid var(--focus);
+  outline-offset: var(--focus-offset);
+}
+
+::selection {
+  background: var(--selection);
+}

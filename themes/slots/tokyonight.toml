@@ -1,0 +1,52 @@
+# Layer 2 and 3 for Tokyo Night (folke/tokyonight.nvim). The colour names are its role names.
+#   bg editor background; bg_dark sidebars, status line, popups; bg_dark1 darkest background;
+#   bg_highlight cursor line; fg text; fg_dark sidebar text; fg_gutter line numbers;
+#   dark5 secondary UI text; comment comments; error = red1, warning = yellow (init.lua);
+#   bg_visual = blue0 blended over bg at 0.4 (init.lua).
+# Syntax roles (groups/treesitter.lua): @keyword purple, @function blue, @string green,
+# @number orange, @type blue1, @operator blue5, @comment comment.
+# Accent: blue (plan, Designsystem).
+
+family = "tokyonight"
+name = "Tokyo Night"
+palette = "tokyonight"
+roles = "https://github.com/folke/tokyonight.nvim/blob/545d72cde6400835d895160ecb5853874fd5156d/lua/tokyonight/colors/init.lua"
+
+[tokens]
+desk = "bg_dark1"
+bg = "bg"
+surface = "bg_dark"
+surface-raised = "bg_highlight"
+paper = ["bg", "bg_dark"]
+paper-edge = ["fg_gutter", "dark3", "terminal_black"]
+border = "fg_gutter"
+border-strong = ["dark5"]
+text = "fg"
+text-muted = ["fg_dark"]
+accent = "blue"
+text-on-accent = "bg"
+text-on-danger = "bg"
+danger = ["red1", "red"]
+warning = "yellow"
+success = "green"
+selection = "mix(@bg, blue0, 0.4, 0.25)"
+pv-code-bg = "bg_dark"
+syn-keyword = "purple"
+syn-string = "green"
+syn-number = "orange"
+syn-comment = ["comment", "dark5", "fg_dark"]
+syn-function = "blue"
+syn-type = "blue1"
+syn-operator = "blue5"
+
+[[variant]]
+id = "tokyo-night"
+set = "night"
+tone = "dark"
+name = { de = "Tokyo Night", en = "Tokyo Night" }
+
+[[variant]]
+id = "tokyo-night-storm"
+set = "storm"
+tone = "dark"
+name = { de = "Tokyo Night Storm", en = "Tokyo Night Storm" }

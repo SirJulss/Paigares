@@ -1,0 +1,29 @@
+[package]
+name = "paigares-core"
+description = "The core of Paigares: one facade for devices and the home server; commands, queries, events, derive pipeline"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+default = ["native"]
+# Apps and the server: SQLite storage, recognition and export.
+native = ["dep:paigares-store", "dep:paigares-recognize", "dep:paigares-export"]
+# The later offline web app: the core in a browser worker (wasm32), storage through OPFS.
+web = []
+
+[dependencies]
+paigares-model.workspace = true
+paigares-geom.workspace = true
+paigares-doc.workspace = true
+paigares-sync.workspace = true
+paigares-store = { workspace = true, optional = true }
+paigares-recognize = { workspace = true, optional = true }
+paigares-export = { workspace = true, optional = true }
+serde_json.workspace = true
+
+[lints]
+workspace = true

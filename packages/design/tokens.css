@@ -1,0 +1,155 @@
+/* Paigares non-colour tokens (ux-design §8.9 to §8.12, §10; plan, Designsystem).
+ * Colours live in themes.css, which `cargo xtask themes` generates. Components use these names
+ * only: no raw sizes, durations or layers in component styles (P4 "Ein System").
+ *
+ * Width classes (media queries cannot read custom properties, so they are written out where used):
+ *   compact   below 600px wide, or below 480px high
+ *   medium    600px to 839px
+ *   expanded  840px and wider
+ * CSS px equal dp in the Android WebView. */
+
+:root {
+  /* Spacing: 4/8 rhythm, 4 to 64 */
+  --space-4: 4px;
+  --space-8: 8px;
+  --space-12: 12px;
+  --space-16: 16px;
+  --space-24: 24px;
+  --space-32: 32px;
+  --space-48: 48px;
+  --space-64: 64px;
+  /* Page margin per width class (compact value; medium and expanded below) */
+  --space-page: 16px;
+  /* Between groups of controls; controls inside a group may touch */
+  --space-group: 8px;
+
+  /* Radii: at most two per surface; fully round only for swatches, switches and avatars */
+  --radius-control: 8px; /* buttons, inputs, chips */
+  --radius-float: 12px; /* menus, popovers, dialogs */
+  --radius-sheet: 16px; /* top corners of bottom sheets */
+  --radius-paper: 2px;
+  --radius-round: 9999px;
+
+  /* Fonts: UI in Atkinson Hyperlegible Next (400/500/600 only), code in Atkinson Hyperlegible
+     Mono, the TeX view in the KaTeX fonts (loaded with the TeX view) */
+  --font-ui: "Atkinson Hyperlegible Next", system-ui, sans-serif;
+  --font-code: "Atkinson Hyperlegible Mono", ui-monospace, monospace;
+  --font-document: "KaTeX_Main", "Latin Modern Roman", serif;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+
+  /* Type scale 12, 14, 16, 18, 20, 23, 26 (Major Second); at most 5 sizes per screen, 2 per bar,
+     nothing below 12px */
+  --type-meta-size: 12px;
+  --type-meta-line: 16px;
+  --type-secondary-size: 14px;
+  --type-secondary-line: 21px;
+  --type-body-size: 16px;
+  --type-body-line: 24px;
+  --type-h4-size: 18px;
+  --type-h4-line: 22px;
+  --type-h3-size: 20px;
+  --type-h3-line: 24px;
+  --type-h2-size: 23px;
+  --type-h2-line: 28px;
+  --type-h1-size: 26px;
+  --type-h1-line: 32px;
+  --type-code-size: 14px;
+  --type-code-line: 21px;
+  /* Shorthands for `font:` */
+  --type-meta: var(--weight-regular) 12px / 16px var(--font-ui);
+  --type-secondary: var(--weight-regular) 14px / 21px var(--font-ui);
+  --type-body: var(--weight-regular) 16px / 24px var(--font-ui);
+  --type-label: var(--weight-medium) 16px / 24px var(--font-ui);
+  --type-h4: var(--weight-medium) 18px / 22px var(--font-ui);
+  --type-h3: var(--weight-semibold) 20px / 24px var(--font-ui);
+  --type-h2: var(--weight-semibold) 23px / 28px var(--font-ui);
+  --type-h1: var(--weight-semibold) 26px / 32px var(--font-ui);
+  --type-code: var(--weight-regular) 14px / 21px var(--font-code);
+  /* TeX view: 17px on phones, 18px from medium width, at most 70 characters per line */
+  --type-document-size: 17px;
+  --type-document-measure: 70ch;
+
+  /* Targets: 40px hit areas with a mouse only; 48dp with touch or pen (below) */
+  --size-target: 40px;
+  --size-chip: 40px; /* visual size of a chip inside its hit area */
+  --size-icon: 24px; /* icons in bars */
+  --size-icon-menu: 20px; /* icons in menus */
+  --icon-stroke: 1.75;
+  --size-handle: 12px; /* selection handle; its hit area is --size-target */
+
+  /* Bars, rows, panes */
+  --bar-top: 56px;
+  --bar-top-two-line: 64px;
+  --bar-bottom: 64px;
+  --bar-bottom-labelled: 72px;
+  --row-one-line: 56px;
+  --row-two-line: 72px;
+  --pane-contents: 280px;
+  --pane-tex-min: 360px;
+  --slideover-min: 400px;
+  --slideover-max: 480px;
+  /* The widest main column, at the expanded breakpoint: lists and forms stay this narrow on wide
+     screens; the editor's page stack is not capped. */
+  --page-max: 840px;
+
+  /* Focus ring: 2px in --focus with a 2px offset in the surface or paper colour */
+  --focus-width: 2px;
+  --focus-offset: 2px;
+
+  /* Motion: only transform and opacity animate; ink, pan and zoom never do */
+  --motion-100: 100ms; /* press feedback, tile fade-in, view-switch cross-fade */
+  --motion-150: 150ms; /* exits, popovers, toasts */
+  --motion-200: 200ms; /* sheets and slide-overs entering */
+  --motion-300: 300ms; /* full-height sheet, compact only */
+  --motion-fade: 150ms; /* the one fade that stays with reduced motion (opacity only) */
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1); /* enter */
+  --ease-in: cubic-bezier(0.7, 0, 0.84, 0); /* exit */
+
+  /* Layers */
+  --z-flow: 0;
+  --z-sticky: 10;
+  --z-menu: 100; /* menus, tooltips */
+  --z-sheet: 200; /* sheets, slide-overs */
+  --z-dialog: 300; /* dialogs, command palette */
+  --z-toast: 400;
+}
+
+/* Touch or pen anywhere on the device: 48dp hit areas (ux-design §10). */
+@media (any-pointer: coarse) {
+  :root {
+    --size-target: 48px;
+  }
+}
+
+@media (min-width: 600px) and (min-height: 480px) {
+  :root {
+    --space-page: 24px;
+    --type-document-size: 18px;
+  }
+}
+
+@media (min-width: 840px) and (min-height: 480px) {
+  :root {
+    --space-page: 32px;
+  }
+}
+
+/* Reduced motion, from the system or the in-app setting (Einstellungen › Barrierefreiheit):
+   changes are instant; only opacity fades of at most --motion-fade remain. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-100: 0ms;
+    --motion-150: 0ms;
+    --motion-200: 0ms;
+    --motion-300: 0ms;
+  }
+}
+
+:root[data-motion="reduced"] {
+  --motion-100: 0ms;
+  --motion-150: 0ms;
+  --motion-200: 0ms;
+  --motion-300: 0ms;
+}

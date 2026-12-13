@@ -1,0 +1,23 @@
+# Text is stored with LF everywhere, also in Windows checkouts.
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary files
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
+*.icns binary
+*.pdf binary
+*.woff2 binary
+*.ttf binary
+*.otf binary
+*.jar binary
+
+# Generated files: collapsed in pull request diffs, still reviewable.
+Cargo.lock linguist-generated=true
+fuzz/Cargo.lock linguist-generated=true
+pnpm-lock.yaml linguist-generated=true
+packages/design/generated/** linguist-generated=true
+crates/app/gen/** linguist-generated=true

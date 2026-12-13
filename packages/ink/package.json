@@ -1,0 +1,22 @@
+{
+  "name": "@paigares/ink",
+  "version": "0.4.0-alpha.0",
+  "private": true,
+  "description": "Pen input and the ink engine of Paigares: input sources, live layer, tiles; framework-free",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "check": "tsc -p ."
+  },
+  "dependencies": {
+    "@paigares/api": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "6.0.3"
+  }
+}

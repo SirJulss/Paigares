@@ -1,0 +1,8 @@
+[alias]
+# `cargo xtask <task>` runs the repository's own build tasks (codegen, themes, licence checks).
+xtask = "run --package xtask --"
+
+[env]
+# ts-rs: our 64-bit integers (ms timestamps, byte counts) stay below 2^53, so the generated
+# TypeScript uses `number` for them instead of `bigint`.
+TS_RS_LARGE_INT = "number"

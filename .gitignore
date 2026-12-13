@@ -1,0 +1,41 @@
+# Rust build output (also fuzz/target and any crate-level target/)
+target/
+
+# JavaScript
+node_modules/
+*.tsbuildinfo
+.vite/
+
+# Build output. Generated files that are committed live elsewhere, for example
+# packages/design/generated/ (cargo xtask themes) and crates/app/icons/.
+dist/
+
+# Playwright
+test-results/
+playwright-report/
+blob-report/
+
+# Secrets and local settings: deploy/.env holds the home server's settings, the auth key included.
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+
+# Models and other large or private data. Only models/manifest.toml is committed; the handwriting
+# golden set lives in the private repository SirJulss/paigares-golden.
+*.gguf
+/models/*
+!/models/manifest.toml
+
+# Coverage and profiles from local runs
+*.profraw
+*.profdata
+lcov.info
+
+# Editors and systems
+.DS_Store
+Thumbs.db
+.idea/
+*.swp
+*~

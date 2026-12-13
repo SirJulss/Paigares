@@ -1,0 +1,31 @@
+# The repository's labels. .github/workflows/labels.yml creates or updates them on main.
+# CI reads ui, no-visual-change, ui-baseline, bug and no-changelog (.github/scripts/pr-checks.sh,
+# regression-proof.sh).
+
+- name: ui
+  color: "1d76db"
+  description: Changes a screen; its passed beauty round is a merge condition
+- name: no-visual-change
+  color: "c5def5"
+  description: Touches UI files, but no screen looks or behaves differently
+- name: ui-baseline
+  color: "5319e7"
+  description: Updates screenshot baselines; attach before and after images
+- name: bug
+  color: "d73a4a"
+  description: Something is broken; the fix brings a test that fails without it
+- name: perf-regression
+  color: "b60205"
+  description: A nightly budget row got worse; no release tag while open
+- name: crash
+  color: "e99695"
+  description: One crash, grouped by stack hash; filed by the lab
+- name: no-changelog
+  color: "ededed"
+  description: Nothing users notice, so no CHANGELOG line
+- name: spike
+  color: "fbca04"
+  description: Time-boxed measurement that ends in an ADR
+- name: adr
+  color: "0e8a16"
+  description: Adds or changes an architecture decision record

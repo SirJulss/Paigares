@@ -1,0 +1,45 @@
+# Layer 2 and 3 for Nord. The role notes next to each colour in nord.css:
+#   nord0 base background; nord1 lighter background for UI elements; nord2 selection and
+#   highlight; nord3 comments, indent and wrap guides; nord4 main text; nord6 brightest text;
+#   nord7 classes and types; nord8 primary UI accent, functions; nord9 keywords and operators;
+#   nord11 errors; nord13 warnings; nord14 strings and success; nord15 numbers.
+# Accent: nord8 (plan, Designsystem). Nord is dark only. Text uses nord6 and secondary text nord4,
+# because nord3 is far too dark for text (research:design §3).
+
+family = "nord"
+name = "Nord"
+palette = "nord"
+roles = "https://github.com/nordtheme/nord/blob/1cef71605416a222e57225b544540ce0fcec18d4/src/nord.css"
+
+[tokens]
+desk = "nord0"
+bg = "nord0"
+surface = "nord1"
+surface-raised = "nord2"
+paper = "nord0"
+paper-edge = ["nord3"]
+border = "nord3"
+border-strong = ["nord3", "nord4"]
+text = "nord6"
+text-muted = ["nord4"]
+accent = "nord8"
+text-on-accent = "nord0"
+text-on-danger = "nord0"
+danger = "nord11"
+warning = "nord13"
+success = "nord14"
+selection = "nord2"
+pv-code-bg = "nord1"
+syn-keyword = "nord9"
+syn-string = "nord14"
+syn-number = "nord15"
+syn-comment = ["nord3", "nord4"]
+syn-function = "nord8"
+syn-type = "nord7"
+syn-operator = "nord9"
+
+[[variant]]
+id = "nord"
+set = "nord"
+tone = "dark"
+name = { de = "Nord", en = "Nord" }

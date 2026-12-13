@@ -1,0 +1,10 @@
+# The JavaScript side of Paigares. Dependencies point the same way as the crates:
+# @paigares/ui -> {api, ink, design, i18n, preview}; nothing below imports ui.
+packages:
+  - packages/*
+  - e2e
+
+# pnpm 10 runs no install scripts unless a package is listed here. None of ours needs one:
+# Vite 8 ships rolldown and lightningcss as prebuilt optional packages, and Playwright's browsers
+# come from the machine (CI image or PLAYWRIGHT_CHROMIUM_EXECUTABLE), never from a postinstall.
+onlyBuiltDependencies: []

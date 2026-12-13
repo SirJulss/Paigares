@@ -1,0 +1,130 @@
+{
+  "$schema": "https://inlang.com/schema/inlang-message-format",
+  "action_accept_reading": "Übernehmen",
+  "action_board_photo": "Tafel fotografieren",
+  "action_cancel": "Abbrechen",
+  "action_check_reading": "Prüfen",
+  "action_colour": "Farbe",
+  "action_contents": "Inhalt",
+  "action_copy": "Kopieren",
+  "action_copy_details": "Details kopieren",
+  "action_course_create": "Kurs anlegen",
+  "action_delete": "Löschen",
+  "action_device_pair": "Gerät koppeln",
+  "action_edit_paste": "Einfügen",
+  "action_edit_redo": "Wiederholen",
+  "action_edit_undo": "Rückgängig",
+  "action_example_open": "Beispiel öffnen",
+  "action_export_pdf": "PDF exportieren",
+  "action_hand_in": "Abgeben",
+  "action_import_v03": "Notizen aus Paigares 0.3 übernehmen",
+  "action_insert": "Hinzufügen",
+  "action_invite": "Einladen",
+  "action_lecture_start": "Vorlesung starten",
+  "action_mark": "Markieren",
+  "action_model_download": "Modell laden",
+  "action_more": "Mehr",
+  "action_move_to_page": "Auf Seite verschieben…",
+  "action_nav_back": "Zurück",
+  "action_own_copy": "Eigene Kopie anlegen",
+  "action_pen": "Stift {number}",
+  "action_photo_another": "Noch ein Foto",
+  "action_photo_save": "Foto speichern",
+  "action_rate_again": "Nochmal",
+  "action_rate_good": "Gewusst",
+  "action_read_as": "Lesen als",
+  "action_retry": "Erneut versuchen",
+  "action_search": "Suchen",
+  "action_server_connect": "Mit Heimserver verbinden",
+  "action_settings": "Einstellungen…",
+  "action_show_answer": "Antwort zeigen",
+  "action_straighten": "Formen glätten",
+  "action_sync_now": "Jetzt synchronisieren",
+  "action_tool_eraser": "Radierer",
+  "action_tool_lasso": "Lasso",
+  "action_trash_purge": "Endgültig löschen",
+  "action_trash_restore": "Wiederherstellen",
+  "action_view": "Ansicht",
+  "action_write": "Schreiben",
+  "action_write_done": "Fertig",
+  "action_zoom_fit": "Seitenbreite",
+  "action_zoom_in": "Vergrößern",
+  "action_zoom_out": "Verkleinern",
+  "board_photo_label": "Tafelfoto {time}",
+  "library_count": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} Kurs",
+        "countPlural=other": "{count} Kurse"
+      }
+    }
+  ],
+  "library_empty_body": "Lege für jede Vorlesungsreihe einen Kurs an.",
+  "library_empty_local": "Die Notizen bleiben auf diesem Gerät.",
+  "library_empty_title": "Noch keine Kurse",
+  "library_title": "Kurse",
+  "mark_important": "Wichtig",
+  "mark_todo": "Zu erledigen",
+  "mark_unclear": "Unklar",
+  "purge_body": [
+    {
+      "declarations": [
+        "input pages",
+        "input photos",
+        "local pagesPlural = pages: plural",
+        "local photosPlural = photos: plural"
+      ],
+      "selectors": ["pagesPlural", "photosPlural"],
+      "match": {
+        "pagesPlural=one, photosPlural=one": "{pages} Seite und {photos} Foto werden gelöscht. Das lässt sich nicht rückgängig machen.",
+        "pagesPlural=one, photosPlural=other": "{pages} Seite und {photos} Fotos werden gelöscht. Das lässt sich nicht rückgängig machen.",
+        "pagesPlural=other, photosPlural=one": "{pages} Seiten und {photos} Foto werden gelöscht. Das lässt sich nicht rückgängig machen.",
+        "pagesPlural=other, photosPlural=other": "{pages} Seiten und {photos} Fotos werden gelöscht. Das lässt sich nicht rückgängig machen."
+      }
+    }
+  ],
+  "purge_title": "„{name}“ endgültig löschen?",
+  "reading_pending": "Wird gelesen …",
+  "reading_unsure": "Lesart unsicher",
+  "review_count": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} Lesart prüfen",
+        "countPlural=other": "{count} Lesarten prüfen"
+      }
+    }
+  ],
+  "review_title": "Zu prüfen",
+  "section_exam": "Klausur",
+  "section_lecture": "Vorlesung {number}",
+  "section_sheet": "Blatt {number}",
+  "section_tutorial": "Übung {number}",
+  "status_at_risk": [
+    {
+      "declarations": ["input days", "local daysPlural = days: plural"],
+      "selectors": ["daysPlural"],
+      "match": {
+        "daysPlural=one": "Änderungen des letzten Tages gibt es nur auf diesem Gerät.",
+        "daysPlural=other": "Änderungen der letzten {days} Tage gibt es nur auf diesem Gerät."
+      }
+    }
+  ],
+  "status_model_missing": "Zum Lesen der Handschrift fehlt ein Modell ({size}).",
+  "status_offline": "Offline. Änderungen werden übertragen, sobald der Heimserver erreichbar ist.",
+  "status_sync_error": "Synchronisieren hat nicht geklappt. Deine Notizen sind auf diesem Gerät sicher.",
+  "status_view_only": "Nur ansehen. {name} hat dir Lesezugriff gegeben.",
+  "tool_ballpoint": "Kugelschreiber",
+  "tool_fountain": "Füller",
+  "tool_highlighter": "Marker",
+  "tool_pencil": "Bleistift",
+  "trash_page_moved": "Seite {number} liegt im Papierkorb.",
+  "view_ink": "Handschrift",
+  "view_show_ink": "Handschrift anzeigen",
+  "view_show_typeset": "Reinschrift anzeigen",
+  "view_split": "Beides",
+  "view_typeset": "Reinschrift"
+}

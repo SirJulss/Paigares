@@ -1,0 +1,79 @@
+# Weekly dependency updates. Security updates come as soon as they are published.
+# A new release waits 7 days before Dependabot proposes it, so a hijacked release is usually
+# yanked before it reaches us. Minor and patch updates arrive grouped, one pull request per
+# ecosystem; CI checks each like any other pull request.
+
+version: 2
+
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    labels: [no-changelog]
+    groups:
+      cargo:
+        update-types: [minor, patch]
+    ignore:
+      # Pinned with "=" and upgraded by hand after the doc-zoo test (plan, "Datenmodell").
+      - dependency-name: loro
+      - dependency-name: loro-*
+
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    labels: [no-changelog]
+    groups:
+      npm:
+        update-types: [minor, patch]
+    ignore:
+      # TypeScript stays on 6.0 until typescript-eslint and svelte-check support newer versions
+      # (architecture §2).
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    labels: [no-changelog]
+    groups:
+      actions:
+        update-types: [minor, patch]
+
+  # Base images of deploy/Dockerfile, pinned by digest.
+  - package-ecosystem: docker
+    directory: /deploy
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    labels: [no-changelog]
+    ignore:
+      # The builder's Rust follows rust-toolchain.toml; pr-fast checks that both agree.
+      - dependency-name: rust
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+
+  # Sidecar images of deploy/compose.yaml, pinned by digest.
+  - package-ecosystem: docker-compose
+    directory: /deploy
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    labels: [no-changelog]
+    ignore:
+      # Moves only together with the model roster and the golden-set gate (plan, "Erkennung").
+      - dependency-name: ggml-org/llama.cpp

@@ -1,0 +1,110 @@
+# Layer 1 of the token architecture: the Dracula and Alucard palette, copied unchanged from upstream.
+# Values are the upstream hex codes in upstream order. Do not edit them by hand: a theme
+# that needs another colour gets it from the resolver (cargo xtask themes), which logs the change.
+#
+# Names are the YAML anchors of dracula/cursor. Its classic.yml keeps the Dracula values under
+# the key `pro`; the values equal the Dracula spec. The spec website has no licence file, so
+# it is used for role names only.
+
+[source]
+name = "Dracula and Alucard"
+licence = "MIT"
+licence-file = "LICENSE"
+repository = "https://github.com/dracula/cursor"
+version = "main (no tags)"
+commit = "21e4edd687bdd5f38e1607c69f19f30cbde22c36"
+retrieved = "2026-12-13"
+
+[[source.file]]
+url = "https://raw.githubusercontent.com/dracula/cursor/21e4edd687bdd5f38e1607c69f19f30cbde22c36/dev/src/classic.yml"
+sha256 = "220835c05b32a61b79a67349840d9fa60f7694084be03ed1c3358c5f9e4ba7ee"
+use = "Dracula colour values: base, ansi and uiElements anchors"
+
+[[source.file]]
+url = "https://raw.githubusercontent.com/dracula/cursor/21e4edd687bdd5f38e1607c69f19f30cbde22c36/dev/src/alucard.yml"
+sha256 = "5d5eb6dcac9e668fb1b29220d858cf839f3c65f67500338ccc771afdeee9ca3a"
+use = "Alucard colour values: base, ansi and uiElements anchors"
+
+[[source.file]]
+url = "https://raw.githubusercontent.com/dracula/spec/ccf5974d14ec06933332673d34f55aebce28b7d4/dracula-spec.md"
+sha256 = "600feb458dd5f94c0f08d370f6d67af903174db6b3c3140bdb8d5d6d5db4cff7"
+use = "Dracula palette as published by the Dracula spec (same values as classic.yml)"
+
+[[source.file]]
+url = "https://github.com/dracula/draculatheme.com/blob/00ee86fe46294646e7b17137c4982b6a835b3e18/content/spec.mdx"
+sha256 = "36c0a451e0106d4a651c8c6796b66128fe4053cc5408bad9d9f81cb78f14839e"
+use = "roles: syntax token classes for Dracula and Alucard, UI background steps"
+
+[set.dracula]
+Background = "#282a36"
+Foreground = "#f8f8f2"
+Selection = "#44475a"
+Comment = "#6272a4"
+Cyan = "#8be9fd"
+Green = "#50fa7b"
+Orange = "#ffb86c"
+Pink = "#ff79c6"
+Purple = "#bd93f9"
+Red = "#ff5555"
+Yellow = "#f1fa8c"
+AnsiColor0 = "#21222c"
+AnsiColor1 = "#ff5555"
+AnsiColor2 = "#50fa7b"
+AnsiColor3 = "#f1fa8c"
+AnsiColor4 = "#bd93f9"
+AnsiColor5 = "#ff79c6"
+AnsiColor6 = "#8be9fd"
+AnsiColor7 = "#f8f8f2"
+AnsiColor8 = "#6272a4"
+AnsiColor9 = "#ff6e6e"
+AnsiColor10 = "#69ff94"
+AnsiColor11 = "#ffffa5"
+AnsiColor12 = "#d6acff"
+AnsiColor13 = "#ff92df"
+AnsiColor14 = "#a4ffff"
+AnsiColor15 = "#ffffff"
+LineHighlightColor = "#353747"
+NonTextCharacterColor = "#3e404a"
+WhiteColor = "#ffffff"
+TabDropBackgroundColor = "#343746"
+BackgroundColorLighter = "#424450"
+BackgroundColorLight = "#343746"
+BackgroundColorDark = "#21222c"
+BackgroundColorDarker = "#191a21"
+
+[set.alucard]
+Background = "#fffbeb"
+Foreground = "#1f1f1f"
+Selection = "#cfcfde"
+Comment = "#6c664b"
+Cyan = "#036a96"
+Green = "#14710a"
+Orange = "#a34d14"
+Pink = "#a3144d"
+Purple = "#644ac9"
+Red = "#cb3a2a"
+Yellow = "#846e15"
+AnsiColor0 = "#fffbeb"
+AnsiColor1 = "#cb3a2a"
+AnsiColor2 = "#14710a"
+AnsiColor3 = "#846e15"
+AnsiColor4 = "#644ac9"
+AnsiColor5 = "#a3144d"
+AnsiColor6 = "#036a96"
+AnsiColor7 = "#1f1f1f"
+AnsiColor8 = "#6c664b"
+AnsiColor9 = "#d74c3d"
+AnsiColor10 = "#198d0c"
+AnsiColor11 = "#9e841a"
+AnsiColor12 = "#7862d0"
+AnsiColor13 = "#bf185a"
+AnsiColor14 = "#047fb4"
+AnsiColor15 = "#2c2b31"
+LineHighlightColor = "#e2deca"
+NonTextCharacterColor = "#dcdeef"
+WhiteColor = "#2c2b31"
+TabDropBackgroundColor = "#efeddc"
+BackgroundColorLighter = "#ece9df"
+BackgroundColorLight = "#dedccf"
+BackgroundColorDark = "#ceccc0"
+BackgroundColorDarker = "#bcbab3"

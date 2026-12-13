@@ -1,0 +1,550 @@
+# Layer 3 of the token architecture: the semantic tokens (ux-design §8.2). Components use only these
+# names; themes.css exposes each one as the CSS custom property --<name>.
+#
+# Every variant gets every token. A slot file (themes/slots/<family>.toml) sets a token for a
+# family or a single variant; otherwise the `default` here applies (or `light` / `dark` for the
+# variant's tone). Tokens without a default must be set by every slot file.
+#
+# Expressions
+#   name               a colour of the variant's palette set, or a role name from its [slots] table
+#   @token             another token of the same variant
+#   mix(a, b, t)       a and b mixed in gamma-encoded sRGB, t = share of b (like b at opacity t over a)
+#   mix(a, b, t, min)  as above; the resolver may lower t down to min to pass the contrast gate
+#   toward(a, b, r)    a mixed toward b in steps of 0.001 until its contrast against a reaches r
+#   alpha(a, x)        a at opacity x, written as rgba(); only for kind = "alpha"
+#   ink(id), hl(id)    the house ink or highlighter colour for the variant's paper tone
+#   #000000, #ffffff   neutral black and white; no other hex literal is allowed outside palettes
+# A list of names is a list of palette steps: the resolver takes the first one that passes the gate
+# and only then shifts lightness (plan, Designsystem: next palette step first, then OKLCH lightness).
+#
+# Keys
+#   group   ux-design §8.2 group
+#   kind    colour (opaque #rrggbb), alpha (rgba) or css (any CSS value, given per tone)
+#   paper   true when the token follows the page's paper tone. Inside an element with
+#           data-paper="light" or "dark" these tokens switch to the house paper set.
+
+schema = 1
+
+# Surfaces ---------------------------------------------------------------------------------------
+
+[token.desk]
+group = "surfaces"
+kind = "colour"
+help = "Area around the paper in the editor"
+
+[token.bg]
+group = "surfaces"
+kind = "colour"
+help = "L0: library and screen background"
+
+[token.surface]
+group = "surfaces"
+kind = "colour"
+help = "L1: bars, lists, panels"
+
+[token.surface-raised]
+group = "surfaces"
+kind = "colour"
+help = "L2 and L3: menus, sheets, dialogs, popovers"
+
+[token.scrim]
+group = "surfaces"
+kind = "alpha"
+help = "Dims the screen behind L3 surfaces"
+light = "alpha(#000000, 0.5)"
+dark = "alpha(#000000, 0.6)"
+
+[token.paper]
+group = "surfaces"
+kind = "colour"
+paper = true
+help = "The page; theme papers need luminance Y >= 0.76 (light) or Y <= 0.035 (dark)"
+
+[token.paper-edge]
+group = "surfaces"
+kind = "colour"
+help = "1 px edge of the page against the theme's desk (required: paper and desk can be 1.2:1); stays with the theme when a course forces a paper tone"
+
+# Lines ------------------------------------------------------------------------------------------
+
+[token.border]
+group = "lines"
+kind = "colour"
+help = "Decorative hairline"
+
+[token.border-strong]
+group = "lines"
+kind = "colour"
+help = "Inputs, toggles, checkboxes; at least 3:1"
+
+[token.rule-minor]
+group = "lines"
+kind = "colour"
+paper = true
+help = "Minor grid lines on paper, 1.15 to 1.35:1"
+default = "toward(@paper, @text, 1.25)"
+
+[token.rule-major]
+group = "lines"
+kind = "colour"
+paper = true
+help = "Major grid and ruled lines on paper, 1.4 to 1.8:1"
+default = "toward(@paper, @text, 1.55)"
+
+[token.rule-margin]
+group = "lines"
+kind = "colour"
+paper = true
+help = "Margin line of ruled paper, at most 2:1"
+default = "toward(@paper, @text, 1.75)"
+
+[token.rule-dot]
+group = "lines"
+kind = "colour"
+paper = true
+help = "Dots of dotted paper, at most 2:1"
+default = "toward(@paper, @text, 1.7)"
+
+# Text -------------------------------------------------------------------------------------------
+
+[token.text]
+group = "text"
+kind = "colour"
+help = "Body text"
+
+[token.text-muted]
+group = "text"
+kind = "colour"
+help = "Secondary text and icons; at least 4.5:1 like text"
+
+[token.text-on-accent]
+group = "text"
+kind = "colour"
+help = "Text and icons on an accent fill"
+
+[token.text-on-danger]
+group = "text"
+kind = "colour"
+help = "Text on a danger fill"
+
+[token.link]
+group = "text"
+kind = "colour"
+help = "Links (always underlined)"
+default = "@accent"
+
+# Interaction ------------------------------------------------------------------------------------
+
+[token.accent]
+group = "interaction"
+kind = "colour"
+help = "The one accent: active tool, primary action, focus"
+
+[token.accent-hover]
+group = "interaction"
+kind = "colour"
+help = "Accent fill under a pointer"
+default = "mix(@accent, @text, 0.12)"
+
+[token.accent-pressed]
+group = "interaction"
+kind = "colour"
+help = "Accent fill while pressed"
+default = "mix(@accent, @text, 0.24)"
+
+[token.accent-soft]
+group = "interaction"
+kind = "colour"
+help = "The one selection style: accent tint over surface (14 %, at least 8 %)"
+default = "mix(@surface, @accent, 0.14, 0.08)"
+
+[token.focus]
+group = "interaction"
+kind = "colour"
+paper = true
+help = "Focus ring, 2 px with a 2 px offset"
+default = "@accent"
+
+[token.selection]
+group = "interaction"
+kind = "colour"
+paper = true
+help = "Text selection background"
+default = "mix(@bg, @accent, 0.25, 0.15)"
+
+[token.hover-overlay]
+group = "interaction"
+kind = "alpha"
+help = "Text colour at 6 % over any surface under a pointer"
+default = "alpha(@text, 0.06)"
+
+[token.pressed-overlay]
+group = "interaction"
+kind = "alpha"
+help = "Text colour at 10 % while pressed"
+default = "alpha(@text, 0.1)"
+
+# Status -----------------------------------------------------------------------------------------
+
+[token.danger]
+group = "status"
+kind = "colour"
+help = "Errors, destructive actions; icon at least 3:1"
+
+[token.warning]
+group = "status"
+kind = "colour"
+help = "Warnings; icon at least 3:1"
+
+[token.success]
+group = "status"
+kind = "colour"
+help = "Success; icon at least 3:1"
+
+[token.danger-soft]
+group = "status"
+kind = "colour"
+help = "Error banner fill; the message stays in text"
+default = "mix(@surface, @danger, 0.14, 0.08)"
+
+[token.warning-soft]
+group = "status"
+kind = "colour"
+help = "Warning banner fill; the message stays in text"
+default = "mix(@surface, @warning, 0.14, 0.08)"
+
+# Page interaction -------------------------------------------------------------------------------
+
+[token.lasso]
+group = "page"
+kind = "colour"
+paper = true
+help = "Lasso outline"
+default = "@accent"
+
+[token.lasso-fill]
+group = "page"
+kind = "alpha"
+paper = true
+help = "Lasso area, accent at 8 %"
+default = "alpha(@accent, 0.08)"
+
+[token.snap-ghost]
+group = "page"
+kind = "alpha"
+paper = true
+help = "Preview of a snapped shape, accent at 50 %"
+default = "alpha(@accent, 0.5)"
+
+[token.search-hit]
+group = "page"
+kind = "colour"
+paper = true
+help = "Background of a search hit in the TeX view"
+default = "mix(@paper, @warning, 0.25, 0.12)"
+
+[token.block-outline]
+group = "page"
+kind = "colour"
+paper = true
+help = "Outline of a block in the TeX view"
+default = "@border-strong"
+
+[token.confidence-low]
+group = "page"
+kind = "colour"
+paper = true
+help = "Dotted underline of an unsure reading"
+default = "@warning"
+
+[token.confidence-bad]
+group = "page"
+kind = "colour"
+paper = true
+help = "Underline of a reading that failed"
+default = "@danger"
+
+[token.presence]
+group = "page"
+kind = "colour"
+help = "Presence chip of another person (with initials, never colour-coded)"
+default = "@accent"
+
+# Ink, per paper tone (stroke format v1 ids 0 to 7) ----------------------------------------------
+
+[token.ink-ink]
+group = "ink"
+kind = "colour"
+paper = true
+help = "Ink id 0 (Tinte)"
+default = "ink(ink)"
+
+[token.ink-blue]
+group = "ink"
+kind = "colour"
+paper = true
+help = "Ink id 1 (Blau)"
+default = "ink(blue)"
+
+[token.ink-red]
+group = "ink"
+kind = "colour"
+paper = true
+help = "Ink id 2 (Rot)"
+default = "ink(red)"
+
+[token.ink-green]
+group = "ink"
+kind = "colour"
+paper = true
+help = "Ink id 3 (Grün)"
+default = "ink(green)"
+
+[token.ink-orange]
+group = "ink"
+kind = "colour"
+paper = true
+help = "Ink id 4 (Orange)"
+default = "ink(orange)"
+
+[token.ink-violet]
+group = "ink"
+kind = "colour"
+paper = true
+help = "Ink id 5 (Violett)"
+default = "ink(violet)"
+
+[token.ink-teal]
+group = "ink"
+kind = "colour"
+paper = true
+help = "Ink id 6 (Türkis): strokes imported from 0.3 only, never offered"
+default = "ink(teal)"
+
+[token.ink-grey]
+group = "ink"
+kind = "colour"
+paper = true
+help = "Ink id 7 (Grau)"
+default = "ink(grey)"
+
+# Highlighter, per paper tone (stroke format v1 ids 16 to 20) -----------------------------------
+
+[token.hl-yellow]
+group = "highlighter"
+kind = "colour"
+paper = true
+help = "Highlighter id 16: base colour (light paper) or opaque tint (dark paper)"
+default = "hl(yellow)"
+
+[token.hl-green]
+group = "highlighter"
+kind = "colour"
+paper = true
+help = "Highlighter id 17"
+default = "hl(green)"
+
+[token.hl-blue]
+group = "highlighter"
+kind = "colour"
+paper = true
+help = "Highlighter id 18"
+default = "hl(blue)"
+
+[token.hl-pink]
+group = "highlighter"
+kind = "colour"
+paper = true
+help = "Highlighter id 19"
+default = "hl(pink)"
+
+[token.hl-orange]
+group = "highlighter"
+kind = "colour"
+paper = true
+help = "Highlighter id 20"
+default = "hl(orange)"
+
+[token.hl-mode]
+group = "highlighter"
+kind = "css"
+paper = true
+help = "multiply: base colour under the ink with the alpha from themes.json; opaque: tint under the ink"
+light = "multiply"
+dark = "opaque"
+
+# TeX view (Reinschrift) -------------------------------------------------------------------------
+
+[token.pv-paper]
+group = "tex"
+kind = "colour"
+paper = true
+help = "TeX view background: the notebook's paper"
+default = "@paper"
+
+[token.pv-text]
+group = "tex"
+kind = "colour"
+paper = true
+help = "TeX view text"
+default = "@text"
+
+[token.pv-muted]
+group = "tex"
+kind = "colour"
+paper = true
+help = "TeX view secondary text"
+default = "@text-muted"
+
+[token.pv-link]
+group = "tex"
+kind = "colour"
+paper = true
+help = "TeX view links"
+default = "@link"
+
+[token.pv-rule]
+group = "tex"
+kind = "colour"
+paper = true
+help = "Table rules and horizontal rules in the TeX view, at least 3:1"
+default = "@border-strong"
+
+[token.pv-code-bg]
+group = "tex"
+kind = "colour"
+paper = true
+help = "Background of code blocks"
+
+# Syntax (code on pv-code-bg, every role at least 4.5:1) ----------------------------------------
+
+[token.syn-keyword]
+group = "syntax"
+kind = "colour"
+paper = true
+help = "Keywords"
+
+[token.syn-string]
+group = "syntax"
+kind = "colour"
+paper = true
+help = "Strings"
+
+[token.syn-number]
+group = "syntax"
+kind = "colour"
+paper = true
+help = "Numbers and constants"
+
+[token.syn-comment]
+group = "syntax"
+kind = "colour"
+paper = true
+help = "Comments (not italic)"
+
+[token.syn-function]
+group = "syntax"
+kind = "colour"
+paper = true
+help = "Function and method names"
+
+[token.syn-type]
+group = "syntax"
+kind = "colour"
+paper = true
+help = "Types, classes"
+
+[token.syn-operator]
+group = "syntax"
+kind = "colour"
+paper = true
+help = "Operators"
+default = "@text"
+
+# Diagrams (typeset diagrams are monochrome; colour only where the student wrote in colour) -------
+
+[token.dg-stroke]
+group = "diagram"
+kind = "colour"
+paper = true
+help = "Diagram lines"
+default = "@pv-text"
+
+[token.dg-fill]
+group = "diagram"
+kind = "colour"
+paper = true
+help = "Diagram node fill"
+default = "@pv-paper"
+
+[token.dg-label]
+group = "diagram"
+kind = "colour"
+paper = true
+help = "Diagram labels"
+default = "@pv-text"
+
+[token.dg-muted]
+group = "diagram"
+kind = "colour"
+paper = true
+help = "Axes, ticks and helper lines, at least 3:1"
+default = "@border-strong"
+
+[token.dg-series-1]
+group = "diagram"
+kind = "colour"
+paper = true
+help = "First plot series: blue ink of the paper tone"
+default = "@ink-blue"
+
+[token.dg-series-2]
+group = "diagram"
+kind = "colour"
+paper = true
+help = "Second plot series: red ink"
+default = "@ink-red"
+
+[token.dg-series-3]
+group = "diagram"
+kind = "colour"
+paper = true
+help = "Third plot series: green ink"
+default = "@ink-green"
+
+[token.dg-series-4]
+group = "diagram"
+kind = "colour"
+paper = true
+help = "Fourth plot series: violet ink"
+default = "@ink-violet"
+
+# Elevation (light themes: shadows at most 0.08 alpha; dark themes: no shadows) -----------------
+
+[token.shadow-1]
+group = "elevation"
+kind = "css"
+help = "L1 is the 1 px border only"
+light = "none"
+dark = "none"
+
+[token.shadow-2]
+group = "elevation"
+kind = "css"
+help = "L2: menus, popovers"
+light = "0 4px 12px rgba(0, 0, 0, 0.06)"
+dark = "none"
+
+[token.shadow-3]
+group = "elevation"
+kind = "css"
+help = "L3: sheets, dialogs (with the scrim)"
+light = "0 8px 24px rgba(0, 0, 0, 0.08)"
+dark = "none"
+
+[token.edge-highlight]
+group = "elevation"
+kind = "css"
+help = "Dark themes mark raised surfaces with a top highlight instead of a shadow"
+light = "none"
+dark = "inset 0 1px 0 rgba(255, 255, 255, 0.06)"

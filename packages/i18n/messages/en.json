@@ -1,0 +1,130 @@
+{
+  "$schema": "https://inlang.com/schema/inlang-message-format",
+  "action_accept_reading": "Accept",
+  "action_board_photo": "Photograph board",
+  "action_cancel": "Cancel",
+  "action_check_reading": "Check",
+  "action_colour": "Colour",
+  "action_contents": "Contents",
+  "action_copy": "Copy",
+  "action_copy_details": "Copy details",
+  "action_course_create": "Create course",
+  "action_delete": "Delete",
+  "action_device_pair": "Pair device",
+  "action_edit_paste": "Paste",
+  "action_edit_redo": "Redo",
+  "action_edit_undo": "Undo",
+  "action_example_open": "Open example",
+  "action_export_pdf": "Export PDF",
+  "action_hand_in": "Hand in",
+  "action_import_v03": "Import notes from Paigares 0.3",
+  "action_insert": "Insert",
+  "action_invite": "Invite",
+  "action_lecture_start": "Start lecture",
+  "action_mark": "Mark",
+  "action_model_download": "Download model",
+  "action_more": "More",
+  "action_move_to_page": "Move to page…",
+  "action_nav_back": "Back",
+  "action_own_copy": "Make your own copy",
+  "action_pen": "Pen {number}",
+  "action_photo_another": "Another photo",
+  "action_photo_save": "Save photo",
+  "action_rate_again": "Again",
+  "action_rate_good": "Got it",
+  "action_read_as": "Read as",
+  "action_retry": "Try again",
+  "action_search": "Search",
+  "action_server_connect": "Connect home server",
+  "action_settings": "Settings…",
+  "action_show_answer": "Show answer",
+  "action_straighten": "Straighten shapes",
+  "action_sync_now": "Sync now",
+  "action_tool_eraser": "Eraser",
+  "action_tool_lasso": "Lasso",
+  "action_trash_purge": "Delete permanently",
+  "action_trash_restore": "Restore",
+  "action_view": "View",
+  "action_write": "Write",
+  "action_write_done": "Done",
+  "action_zoom_fit": "Fit width",
+  "action_zoom_in": "Zoom in",
+  "action_zoom_out": "Zoom out",
+  "board_photo_label": "Board photo {time}",
+  "library_count": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} course",
+        "countPlural=other": "{count} courses"
+      }
+    }
+  ],
+  "library_empty_body": "Create a course for each lecture series.",
+  "library_empty_local": "Your notes stay on this device.",
+  "library_empty_title": "No courses yet",
+  "library_title": "Courses",
+  "mark_important": "Important",
+  "mark_todo": "To do",
+  "mark_unclear": "Unclear",
+  "purge_body": [
+    {
+      "declarations": [
+        "input pages",
+        "input photos",
+        "local pagesPlural = pages: plural",
+        "local photosPlural = photos: plural"
+      ],
+      "selectors": ["pagesPlural", "photosPlural"],
+      "match": {
+        "pagesPlural=one, photosPlural=one": "{pages} page and {photos} photo will be deleted. This can’t be undone.",
+        "pagesPlural=one, photosPlural=other": "{pages} page and {photos} photos will be deleted. This can’t be undone.",
+        "pagesPlural=other, photosPlural=one": "{pages} pages and {photos} photo will be deleted. This can’t be undone.",
+        "pagesPlural=other, photosPlural=other": "{pages} pages and {photos} photos will be deleted. This can’t be undone."
+      }
+    }
+  ],
+  "purge_title": "Delete “{name}” permanently?",
+  "reading_pending": "Reading…",
+  "reading_unsure": "Unsure reading",
+  "review_count": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Check {count} reading",
+        "countPlural=other": "Check {count} readings"
+      }
+    }
+  ],
+  "review_title": "To check",
+  "section_exam": "Exam",
+  "section_lecture": "Lecture {number}",
+  "section_sheet": "Sheet {number}",
+  "section_tutorial": "Tutorial {number}",
+  "status_at_risk": [
+    {
+      "declarations": ["input days", "local daysPlural = days: plural"],
+      "selectors": ["daysPlural"],
+      "match": {
+        "daysPlural=one": "Changes from the last day exist only on this device.",
+        "daysPlural=other": "Changes from the last {days} days exist only on this device."
+      }
+    }
+  ],
+  "status_model_missing": "Reading handwriting needs a model ({size}).",
+  "status_offline": "Offline. Changes sync when the home server is reachable.",
+  "status_sync_error": "Couldn’t sync. Your notes are safe on this device.",
+  "status_view_only": "View only. {name} gave you view access.",
+  "tool_ballpoint": "Ballpoint",
+  "tool_fountain": "Fountain pen",
+  "tool_highlighter": "Highlighter",
+  "tool_pencil": "Pencil",
+  "trash_page_moved": "Page {number} moved to trash.",
+  "view_ink": "Ink",
+  "view_show_ink": "Show ink",
+  "view_show_typeset": "Show typeset",
+  "view_split": "Split",
+  "view_typeset": "Typeset"
+}

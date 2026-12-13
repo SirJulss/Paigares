@@ -1,0 +1,6 @@
+# Paraglide output, compiled from messages/ by scripts/compile.mjs
+/paraglide/
+# The inlang SDK's local cache
+/project.inlang/cache/
+/project.inlang/.gitignore
+/project.inlang/README.md

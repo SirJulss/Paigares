@@ -1,0 +1,11 @@
+[package]
+name = "ownconv"
+version = "0.1.0"
+description = "SP-PDF prototype: LaTeX math (KaTeX-accepted subset) to Typst 0.15 math markup"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+unicode-normalization = "0.1.24"

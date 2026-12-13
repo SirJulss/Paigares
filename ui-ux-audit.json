@@ -1,0 +1,109 @@
+{
+  "$comment": "Behave audit: patterns that break the UI/UX behaves or the plan's design rules. Read by tools/behave-audit (CI, pr-fast) and by the ui-ux-behaves:audit skill. Patterns are JavaScript regular expressions; a leading (?i) means case-insensitive. Counts per check and file may only fall: ui-ux-baseline.json holds the allowed counts, all zero. Raising one needs a reason in the pull request.",
+  "include": [
+    "packages/*/src/**/*.{svelte,ts,js,mjs,css,html}",
+    "packages/*/index.html",
+    "packages/i18n/messages/*.json"
+  ],
+  "exclude": [
+    "**/node_modules/**",
+    "**/dist/**",
+    "**/paraglide/**",
+    "**/*.d.ts",
+    "**/*.test.{ts,js,mjs}",
+    "**/*.spec.{ts,js,mjs}"
+  ],
+  "checks": {
+    "nativeConfirm": {
+      "behave": "dialog.confirm, action.destructive",
+      "pattern": "(?<![\\w$.])confirm\\s*\\(|\\b(?:window|globalThis|self)\\.confirm\\s*\\(",
+      "fix": "Only irreversible actions get a dialog, and it names what goes (Dialog component). Everything else moves to the trash with 10 s undo."
+    },
+    "nativeAlert": {
+      "behave": "feedback.message",
+      "pattern": "(?<![\\w$.])alert\\s*\\(|\\b(?:window|globalThis|self)\\.alert\\s*\\(",
+      "fix": "A Toast or Banner that says what is safe and offers a way out; none while the pen is down."
+    },
+    "nativePrompt": {
+      "behave": "form.input",
+      "pattern": "(?<![\\w$.])prompt\\s*\\(|\\b(?:window|globalThis|self)\\.prompt\\s*\\(",
+      "fix": "An inline field or a sheet with a visible label."
+    },
+    "areYouSure": {
+      "behave": "dialog.confirm",
+      "pattern": "(?i)are you sure|sind sie sicher|bist du sicher",
+      "fix": "The title is the question with its object (\"Kurs ThI endgültig löschen?\"); the text says what happens."
+    },
+    "okButton": {
+      "behave": "action.primary",
+      "pattern": ">\\s*(?:OK|Ok|Okay)\\s*</|:\\s*[\"'](?:OK|Ok|Okay)[\"']",
+      "fix": "Verb plus object (\"PDF exportieren\", \"Kurs anlegen\"); the glossary has no OK."
+    },
+    "rawHtml": {
+      "behave": "security: text through textContent",
+      "pattern": "\\b(?:innerHTML|outerHTML|insertAdjacentHTML)\\b|\\{@html\\b|\\bdocument\\.write\\s*\\(",
+      "fix": "Text bindings or textContent. KaTeX renders into an element with trust: false; SVG comes from our own builder."
+    },
+    "rawHexColour": {
+      "behave": "design system: semantic tokens only",
+      "pattern": "(?<![&\\w.])(?<!href=[\"'])#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})(?![\\w-])",
+      "fix": "A semantic token, var(--...), from @paigares/design. Colours live only in themes/ and packages/design.",
+      "skip": [
+        "packages/design/**",
+        "packages/i18n/messages/**"
+      ]
+    },
+    "fontBelow12px": {
+      "behave": "typography: nothing under 12 px",
+      "pattern": "(?i)font(?:-size|Size)?\\s*[:=]\\s*[\"'`]?(?:[^;\"'`{}\\n]*?\\s)?(?:(?:[0-9]|1[01])(?:\\.\\d+)?px|0?\\.(?:[0-6]\\d*|7(?:[0-4]\\d*)?)rem)\\b",
+      "fix": "A size from the type scale: 12, 14, 16, 18, 20, 23 or 26 px."
+    },
+    "zoomBlocked": {
+      "behave": "accessibility: the page can be zoomed (WCAG 1.4.4)",
+      "pattern": "(?i)user-scalable\\s*=\\s*(?:no|0)\\b|maximum-scale\\s*=\\s*1(?:\\.0+)?(?![\\d.])",
+      "fix": "Let the page zoom; the canvas takes pinch gestures itself through touch-action: none."
+    },
+    "titleTooltip": {
+      "behave": "tooltips (plan: no title attribute as a tooltip)",
+      "pattern": "<(?!title\\b)[a-z][\\w-]*\\b[^>]*\\stitle\\s*=",
+      "fix": "The Tooltip component, with a verb-first aria-label and the shortcut."
+    },
+    "uppercaseLabel": {
+      "behave": "typography: no all-caps labels",
+      "pattern": "text-transform\\s*:\\s*uppercase",
+      "fix": "Sentence case; hierarchy through size and weight."
+    },
+    "glassOrGradient": {
+      "behave": "visual style: no glass, no gradients",
+      "pattern": "\\bbackdrop-filter\\s*:|\\b(?:repeating-)?(?:linear|radial|conic)-gradient\\s*\\(",
+      "fix": "Flat surfaces from the tokens; depth through a border, a shadow of at most 0.08 alpha."
+    },
+    "rawColourFunction": {
+      "behave": "design system: semantic tokens only; no runtime colour maths",
+      "pattern": "(?i)(?<![\\w$.-])(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color-mix)\\s*\\(",
+      "fix": "A semantic token, var(--...), from @paigares/design. cargo xtask themes resolves every colour at build time; the plan forbids color-mix() and oklch() at runtime.",
+      "skip": [
+        "packages/design/**",
+        "packages/i18n/messages/**"
+      ]
+    },
+    "namedColour": {
+      "behave": "design system: semantic tokens only",
+      "pattern": "(?i)(?<![\\w-])(?:color|background(?:-color)?|border(?:-(?:top|right|bottom|left|block|inline)(?:-(?:start|end))?)?(?:-color)?|outline(?:-color)?|fill|stroke|caret-color|accent-color|text-decoration-color|column-rule-color|stop-color|flood-color|lighting-color|box-shadow|text-shadow)\\s*:\\s*[\\\"'`]?(?:[^;{}\\n\\\"'`]*\\s)?(?:lightgoldenrodyellow|mediumspringgreen|mediumaquamarine|mediumslateblue|mediumturquoise|mediumvioletred|blanchedalmond|cornflowerblue|darkolivegreen|lightslategray|lightslategrey|lightsteelblue|mediumseagreen|darkgoldenrod|darkslateblue|darkslategray|darkslategrey|darkturquoise|lavenderblush|lightseagreen|palegoldenrod|paleturquoise|palevioletred|rebeccapurple|antiquewhite|darkseagreen|lemonchiffon|lightskyblue|mediumorchid|mediumpurple|midnightblue|darkmagenta|deepskyblue|floralwhite|forestgreen|greenyellow|lightsalmon|lightyellow|navajowhite|saddlebrown|springgreen|yellowgreen|aquamarine|blueviolet|chartreuse|darkorange|darkorchid|darksalmon|darkviolet|dodgerblue|ghostwhite|lightcoral|lightgreen|mediumblue|papayawhip|powderblue|sandybrown|whitesmoke|aliceblue|burlywood|cadetblue|chocolate|darkgreen|darkkhaki|firebrick|gainsboro|goldenrod|indianred|lawngreen|lightblue|lightcyan|lightgray|lightgrey|lightpink|limegreen|mintcream|mistyrose|olivedrab|orangered|palegreen|peachpuff|rosybrown|royalblue|slateblue|slategray|slategrey|steelblue|turquoise|cornsilk|darkblue|darkcyan|darkgray|darkgrey|deeppink|honeydew|lavender|moccasin|seagreen|seashell|crimson|darkred|dimgray|dimgrey|fuchsia|hotpink|magenta|oldlace|skyblue|thistle|bisque|indigo|maroon|orange|orchid|purple|salmon|sienna|silver|tomato|violet|yellow|azure|beige|black|brown|coral|green|ivory|khaki|linen|olive|wheat|white|aqua|blue|cyan|gold|gray|grey|lime|navy|peru|pink|plum|snow|teal|red|tan)(?![\\w-])",
+      "fix": "A semantic token, var(--...), from @paigares/design; transparent and currentColor are fine.",
+      "skip": [
+        "packages/design/**",
+        "packages/i18n/messages/**"
+      ]
+    },
+    "rawPxLength": {
+      "behave": "design system: sizes from the spacing and size tokens",
+      "pattern": "(?<!(?:@media|@container|matchMedia\\()[^{}\\n]*)(?<![\\w.$])(?!(?:0|1)px\\b)\\d+(?:\\.\\d+)?px\\b",
+      "fix": "A size token, var(--space-...) or var(--size-...), from @paigares/design. Allowed raw: 0px, 1px hairlines and breakpoints in media and container queries, which cannot use custom properties.",
+      "skip": [
+        "packages/design/**",
+        "packages/i18n/messages/**"
+      ]
+    }
+  }
+}

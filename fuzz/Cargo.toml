@@ -1,0 +1,29 @@
+# cargo-fuzz targets. They need a nightly toolchain and run in the lab, not on PRs:
+#   cargo +nightly fuzz run stroke_decode
+# This crate is its own workspace, so the main workspace (stable, pinned) never builds it.
+[package]
+name = "paigares-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4.10"
+paigares-ink = { path = "../crates/ink" }
+
+[[bin]]
+name = "stroke_decode"
+path = "fuzz_targets/stroke_decode.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1

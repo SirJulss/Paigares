@@ -1,0 +1,30 @@
+# SP-PDF licence gate: the owner's allow-list of 13.12.2026, applied strictly (no exceptions), so
+# that `cargo deny check licenses` names every crate outside it. Run per crate with
+# `cargo deny --manifest-path sizeprobe/Cargo.toml --all-features check licenses`.
+[graph]
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+    "aarch64-apple-darwin",
+    "aarch64-linux-android",
+    "armv7-linux-androideabi",
+    "x86_64-linux-android",
+]
+
+[licenses]
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "OFL-1.1",
+    "Unicode-3.0",
+    "CC0-1.0",
+]
+confidence-threshold = 0.93
+
+[licenses.private]
+ignore = true

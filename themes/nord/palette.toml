@@ -1,0 +1,40 @@
+# Layer 1 of the token architecture: the Nord palette, copied unchanged from upstream.
+# Values are the upstream hex codes in upstream order. Do not edit them by hand: a theme
+# that needs another colour gets it from the resolver (cargo xtask themes), which logs the change.
+
+[source]
+name = "Nord"
+licence = "MIT"
+licence-file = "LICENSE"
+repository = "https://github.com/nordtheme/nord"
+version = "develop (latest tag v0.2.0 has no src/nord.css)"
+commit = "1cef71605416a222e57225b544540ce0fcec18d4"
+retrieved = "2026-12-13"
+
+[[source.file]]
+url = "https://raw.githubusercontent.com/nordtheme/nord/1cef71605416a222e57225b544540ce0fcec18d4/src/nord.css"
+sha256 = "b931ac3732582b2066b2d6cadec02d9820ba7081e6e3e404c31cb62d9315a962"
+use = "colour values (--nord0 .. --nord15) and the role notes next to each colour"
+
+[[source.file]]
+url = "https://raw.githubusercontent.com/nordtheme/nord/1cef71605416a222e57225b544540ce0fcec18d4/license"
+sha256 = "25ac8188d670bd2ad2ce2f4f55ab88573010ee9f7a4502543cb1eea1e2274f8a"
+use = "licence (MIT)"
+
+[set.nord]
+nord0 = "#2e3440"
+nord1 = "#3b4252"
+nord2 = "#434c5e"
+nord3 = "#4c566a"
+nord4 = "#d8dee9"
+nord5 = "#e5e9f0"
+nord6 = "#eceff4"
+nord7 = "#8fbcbb"
+nord8 = "#88c0d0"
+nord9 = "#81a1c1"
+nord10 = "#5e81ac"
+nord11 = "#bf616a"
+nord12 = "#d08770"
+nord13 = "#ebcb8b"
+nord14 = "#a3be8c"
+nord15 = "#b48ead"

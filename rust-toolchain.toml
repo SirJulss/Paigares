@@ -1,0 +1,7 @@
+# Pinned toolchain for every lane. The MSRV (rust-version in Cargo.toml) is 1.92;
+# CI builds with this exact release so lints and codegen do not drift between machines.
+[toolchain]
+channel = "1.97.0"
+profile = "minimal"
+components = ["rustfmt", "clippy"]
+targets = ["wasm32-unknown-unknown"]

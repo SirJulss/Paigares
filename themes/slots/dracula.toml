@@ -1,0 +1,66 @@
+# Layer 2 and 3 for Dracula and its light variant Alucard. Colour names are the anchors of
+# dracula/cursor; roles from the Dracula spec and the cursor theme:
+#   Background editor; BackgroundColorDark side bar; BackgroundColorDarker window border;
+#   BackgroundColorLight dropdowns and activity bar; BackgroundColorLighter code blocks (Alucard);
+#   TabDropBackgroundColor floating interactive elements; Selection text selection;
+#   Comment comments and descriptions; Red errors.
+# Syntax (spec, token classification): keywords and storage Pink, functions Green,
+# classes and types Cyan, strings Yellow, numbers and constants Orange, comments Comment.
+# Accent: purple (plan, Designsystem). Secondary text: Comment, which needs a lightness shift in
+# Dracula (plan: Dracula is "angepasst"; ux-design §8.3: comment is only 1.94:1).
+
+family = "dracula"
+name = "Dracula"
+palette = "dracula"
+roles = "https://github.com/dracula/draculatheme.com/blob/00ee86fe46294646e7b17137c4982b6a835b3e18/content/spec.mdx"
+
+[tokens]
+desk = "BackgroundColorDarker"
+bg = "Background"
+surface = "BackgroundColorDark"
+surface-raised = "BackgroundColorLight"
+paper = ["Background", "BackgroundColorDark"]
+paper-edge = ["BackgroundColorLighter", "Selection", "Comment"]
+border = "Selection"
+border-strong = ["Comment"]
+text = "Foreground"
+text-muted = ["Comment"]
+accent = "Purple"
+text-on-accent = "Background"
+text-on-danger = "Background"
+danger = "Red"
+warning = "Orange"
+success = "Green"
+selection = "Selection"
+pv-code-bg = "BackgroundColorDark"
+syn-keyword = "Pink"
+syn-string = "Yellow"
+syn-number = "Orange"
+syn-comment = ["Comment"]
+syn-function = "Green"
+syn-type = "Cyan"
+syn-operator = "Pink"
+
+[[variant]]
+id = "dracula"
+set = "dracula"
+tone = "dark"
+name = { de = "Dracula", en = "Dracula" }
+
+[[variant]]
+id = "alucard"
+set = "alucard"
+tone = "light"
+name = { de = "Alucard", en = "Alucard" }
+
+[variant.tokens]
+# Light: the lightest colour (Background) is the paper and the raised surfaces, the floating
+# element colour the bars, the lighter background step the screen background and the desk.
+desk = "BackgroundColorLighter"
+bg = "BackgroundColorLighter"
+surface = "TabDropBackgroundColor"
+surface-raised = "Background"
+paper = "Background"
+paper-edge = ["BackgroundColorDarker", "Comment"]
+border = "BackgroundColorLight"
+pv-code-bg = "BackgroundColorLighter"

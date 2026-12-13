@@ -1,0 +1,302 @@
+{
+  "$comment": [
+    "UI terms of Paigares: one term per concept, from the plan (Oberfläche, Begriffe and Tonfall) and ux-design §9. Where the two differ, the plan wins: redo is Wiederholen, the views are Handschrift, Beides, Reinschrift, marks are Wichtig, Unklar, Zu erledigen, and the two study buttons are Nochmal and Gewusst.",
+    "scripts/check-i18n.mjs reads this file and fails the build on any finding in messages/{de,en}.json.",
+    "terms[].avoid: words that must not stand in for the term. They are matched as whole words, case-insensitive. A word that is itself a term with 'only' stays allowed in the message keys that 'only' names.",
+    "terms[].only: the term itself may appear only in message keys matching one of these regular expressions.",
+    "rules[]: style rules. 'words' match whole words (case-insensitive), 'text' matches a literal substring, 'pattern' is a regular expression with 'flags', 'exact' matches a whole message (case-insensitive)."
+  ],
+  "terms": [
+    {
+      "id": "course",
+      "de": "Kurs",
+      "en": "Course",
+      "avoid": {
+        "de": ["Fach", "Fächer", "Heft", "Hefte", "Notizbuch", "Notebook"],
+        "en": ["Notebook", "Notebooks", "Subject", "Subjects"]
+      },
+      "note": "Moodle and ILIAS also say Kurs."
+    },
+    {
+      "id": "lecture",
+      "de": "Vorlesung",
+      "en": "Lecture",
+      "avoid": { "de": ["Sitzung", "Session"], "en": ["Session", "Sessions"] },
+      "note": "The UI always names the kind of a section: Vorlesung 9, Übung 3, Blatt 5, Klausur."
+    },
+    {
+      "id": "sheet",
+      "de": "Übungsblatt",
+      "en": "Exercise sheet",
+      "avoid": { "de": ["Vollbild-Blatt", "Block-Blatt", "Plus-Blatt"] },
+      "note": "In the UI, Blatt means only the exercise sheet. The component Sheet is never named."
+    },
+    {
+      "id": "view-ink",
+      "de": "Handschrift",
+      "en": "Ink",
+      "note": "Views: Handschrift, Beides, Reinschrift (Ink, Split, Typeset)."
+    },
+    {
+      "id": "view-split",
+      "de": "Beides",
+      "en": "Split",
+      "avoid": { "de": ["Geteilt", "Geteilte Ansicht"] },
+      "note": "Geteilt also means shared."
+    },
+    {
+      "id": "view-typeset",
+      "de": "Reinschrift",
+      "en": "Typeset",
+      "avoid": { "de": ["TeX", "TeX-Ansicht"], "en": ["TeX", "TeX view"] },
+      "note": "LaTeX stays allowed: LaTeX bearbeiten, LaTeX-Projekt."
+    },
+    {
+      "id": "pen",
+      "de": "Stift",
+      "en": "Pen",
+      "avoid": { "de": ["Werkzeug", "Preset", "Voreinstellung"], "en": ["Preset", "Presets"] }
+    },
+    {
+      "id": "ballpoint",
+      "de": "Kugelschreiber",
+      "en": "Ballpoint",
+      "avoid": { "de": ["Kuli"] }
+    },
+    {
+      "id": "eraser",
+      "de": "Radierer",
+      "en": "Eraser",
+      "avoid": { "de": ["Löschwerkzeug", "Radiergummi"], "en": ["Rubber"] }
+    },
+    {
+      "id": "undo",
+      "de": "Rückgängig",
+      "en": "Undo"
+    },
+    {
+      "id": "redo",
+      "de": "Wiederholen",
+      "en": "Redo",
+      "only": ["redo"],
+      "avoid": { "de": ["Wiederherstellen"] },
+      "note": "Wiederholen means redo only; studying flashcards is Lernen."
+    },
+    {
+      "id": "restore",
+      "de": "Wiederherstellen",
+      "en": "Restore",
+      "only": ["trash", "version", "restore"],
+      "note": "Only for the trash and page versions."
+    },
+    {
+      "id": "insert",
+      "de": "Hinzufügen",
+      "en": "Insert",
+      "avoid": { "de": ["Einfügen"] },
+      "note": "The + button and its sheet."
+    },
+    {
+      "id": "paste",
+      "de": "Einfügen",
+      "en": "Paste",
+      "only": ["paste"],
+      "note": "Only for pasting from the clipboard."
+    },
+    {
+      "id": "reading",
+      "de": "Lesart",
+      "en": "Reading",
+      "avoid": {
+        "de": ["Ergebnis", "Ergebnisse", "Erkennungsergebnis"],
+        "en": ["Result", "Results"]
+      },
+      "note": "The machine's reading of a block; search hits are Treffer."
+    },
+    {
+      "id": "to-check",
+      "de": "Zu prüfen",
+      "en": "To check",
+      "avoid": { "de": ["Prüfliste", "Review"], "en": ["Review", "Checklist"] },
+      "note": "Prüfliste is the plan's name for this screen; the UI says Zu prüfen."
+    },
+    {
+      "id": "marks",
+      "de": "Wichtig, Unklar, Zu erledigen",
+      "en": "Important, Unclear, To do",
+      "avoid": {
+        "de": ["To-do", "Todo", "Favorit", "Favoriten"],
+        "en": ["Favourite", "Favorite", "Starred"]
+      }
+    },
+    {
+      "id": "study",
+      "de": "Lernen",
+      "en": "Study",
+      "avoid": {
+        "de": ["Wiederholen", "Wiederholung", "Abfragen"],
+        "en": ["Review", "Repeat", "Hard", "Easy"]
+      },
+      "note": "Two rating buttons: Nochmal and Gewusst (Again, Got it)."
+    },
+    {
+      "id": "board-photo",
+      "de": "Tafelfoto",
+      "en": "Board photo"
+    },
+    {
+      "id": "home-server",
+      "de": "Heimserver",
+      "en": "Home server",
+      "avoid": { "de": ["Hub", "Server"], "en": ["Hub"] },
+      "note": "English: server only as part of home server (see rules)."
+    },
+    {
+      "id": "pair",
+      "de": "Gerät koppeln",
+      "en": "Pair device"
+    },
+    {
+      "id": "hand-in",
+      "de": "Abgeben",
+      "en": "Hand in",
+      "avoid": { "de": ["Einreichen", "Einreichung"], "en": ["Submit", "Submission"] }
+    },
+    {
+      "id": "roles",
+      "de": "Kann bearbeiten, Kann ansehen",
+      "en": "Can edit, Can view",
+      "avoid": { "de": ["Bearbeiter", "Betrachter"], "en": ["Editor", "Viewer"] }
+    },
+    {
+      "id": "trash",
+      "de": "Papierkorb",
+      "en": "Trash",
+      "avoid": { "de": ["Mülleimer"], "en": ["Bin", "Recycle bin"] }
+    }
+  ],
+  "rules": [
+    {
+      "locales": ["de"],
+      "words": ["Termin", "Termine", "Terminen", "Termins"],
+      "reason": "Termin is only the umbrella term in the plan and the data model; the UI names the kind (Vorlesung 9, Blatt 5)."
+    },
+    {
+      "locales": ["en"],
+      "words": ["Appointment", "Appointments"],
+      "reason": "The UI names the kind of a section (Lecture 9, Sheet 5), never a generic term."
+    },
+    {
+      "locales": ["de"],
+      "words": ["Canvas", "Dokument", "Dokumente", "Sync-Job"],
+      "reason": "Use the words of the users' own work (ux-design §9.7)."
+    },
+    {
+      "locales": ["en"],
+      "words": ["Canvas", "Document", "Documents", "Sync job"],
+      "reason": "Use the words of the users' own work (ux-design §9.7)."
+    },
+    {
+      "locales": ["en"],
+      "pattern": "(?<!home )(?<![\\p{L}\\p{N}])servers?(?![\\p{L}\\p{N}])",
+      "flags": "iu",
+      "reason": "Say home server, never server alone."
+    },
+    {
+      "locales": ["de"],
+      "words": [
+        "nahtlos",
+        "mühelos",
+        "intuitiv",
+        "revolutionär",
+        "Magie",
+        "magisch",
+        "KI-gestützt",
+        "smart"
+      ],
+      "reason": "Banned words (ux-design §9.9, unslop)."
+    },
+    {
+      "locales": ["en"],
+      "words": [
+        "seamless",
+        "seamlessly",
+        "effortless",
+        "effortlessly",
+        "magic",
+        "magical",
+        "AI-powered",
+        "supercharge",
+        "unleash",
+        "smart"
+      ],
+      "reason": "Banned words (ux-design §9.9, unslop)."
+    },
+    {
+      "locales": ["de"],
+      "words": ["Bitte", "leider", "Entschuldigung", "wir", "uns", "unser", "unsere"],
+      "reason": "Plain and factual: no Bitte, no apologies, no wir (ux-design §9.1)."
+    },
+    {
+      "locales": ["en"],
+      "words": ["please", "sorry", "unfortunately", "oops", "we", "our", "us"],
+      "reason": "Plain and factual: no please, no apologies, no we (ux-design §9.1)."
+    },
+    {
+      "locales": ["de"],
+      "pattern": "(?<![.?!]\\s|^)(?<![\\p{L}\\p{N}])(Sie|Ihnen|Ihr|Ihre|Ihrem|Ihren|Ihrer|Ihres)(?![\\p{L}\\p{N}])",
+      "flags": "u",
+      "reason": "German UI text uses du, not Sie."
+    },
+    {
+      "locales": ["de"],
+      "exact": ["OK", "Okay", "Absenden", "Fortfahren", "Ja", "Nein", "Hier klicken"],
+      "reason": "Buttons say what they do (ux-design §9.2)."
+    },
+    {
+      "locales": ["en"],
+      "exact": ["OK", "Okay", "Submit", "Proceed", "Yes", "No", "Click here"],
+      "reason": "Buttons say what they do (ux-design §9.2)."
+    },
+    {
+      "locales": ["de", "en"],
+      "words": ["OK", "Okay"],
+      "reason": "Buttons say what they do (ux-design §9.2)."
+    },
+    {
+      "locales": ["de", "en"],
+      "text": ["!"],
+      "reason": "No exclamation marks (ux-design §9.1)."
+    },
+    {
+      "locales": ["de", "en"],
+      "text": ["·", "•"],
+      "reason": "No middle dots in meta lines: VL 9, Di 10:15–11:45 (plan, Tonfall)."
+    },
+    {
+      "locales": ["de", "en"],
+      "text": ["—", " – "],
+      "reason": "No em dashes and no spaced dashes in UI text; ranges use an unspaced en dash."
+    },
+    {
+      "locales": ["de", "en"],
+      "text": ["→"],
+      "reason": "No arrows appended to labels (ux-design §8.14)."
+    },
+    {
+      "locales": ["de", "en"],
+      "text": ["..."],
+      "reason": "Use the ellipsis character … (ux-design §9.6)."
+    },
+    {
+      "locales": ["de"],
+      "text": ["\"", "”"],
+      "reason": "German quotes are „…“ (ux-design §9.6)."
+    },
+    {
+      "locales": ["en"],
+      "text": ["\"", "„", "'"],
+      "reason": "English uses “…” and the apostrophe ’ (ux-design §9.6)."
+    }
+  ]
+}

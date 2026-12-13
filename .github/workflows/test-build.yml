@@ -1,0 +1,225 @@
+# Test versions for the owner: installable builds of main as CI artefacts (plan, "Releases statt
+# großem Wurf": "Testversionen gibt es als CI-Artefakte"). Not part of ci-ok, never published.
+# Every file stays in its run for 30 days; the artefact names carry the commit.
+#
+#   linux    deb, rpm and an Arch package (PKGBUILD with its tarball, for R1 under CachyOS),
+#            built on ubuntu-22.04, the oldest glibc and WebKitGTK we support
+#   server   the server image for amd64 as a Docker archive, after a smoke test
+#   android  a debug APK (arm64, x86_64), once crates/app/gen/android exists (SP-INK-ANDROID)
+#
+# Test versions install as "Paigares Next" (io.github.sirjulss.paigares.dev) next to 0.3, like
+# every 0.x release. They are for the owner's own devices: unlike a release (release-gates.sh)
+# they may still contain licence exceptions and theme entries that wait for the owner's decision.
+# docs/runbooks/test-1.md says how to install them.
+#
+# No caches on purpose, as in release.yml: these builds go onto real devices.
+# Actions are pinned to a full commit SHA with the release tag in the comment.
+
+name: Test builds
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-build-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: System libraries (WebKitGTK, GTK)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libxdo-dev
+
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install --no-self-update
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - name: JavaScript dependencies
+        run: pnpm install --frozen-lockfile
+
+      # The PKGBUILD takes its tarball from the same folder, so `makepkg -si` works offline.
+      - id: names
+        name: Package names
+        run: |
+          version="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')"
+          slug="$(jq -r .productName crates/app/tauri.conf.json | tr '[:upper:]' '[:lower:]' | tr ' ' '-')"
+          {
+            echo "version=$version"
+            echo "slug=$slug"
+            echo "short=${GITHUB_SHA::12}"
+          } >>"$GITHUB_OUTPUT"
+
+      - name: Build deb, rpm and the Arch package
+        env:
+          TARBALL: ${{ steps.names.outputs.slug }}_${{ steps.names.outputs.version }}_x86_64.tar.gz
+        run: |
+          jq -n --arg repo "https://github.com/$GITHUB_REPOSITORY" --arg tarball "$TARBALL" '
+            { bundle: {
+                homepage: $repo,
+                linux: { pacman: {
+                  maintainer: "SirJulss",
+                  depends: ["webkit2gtk-4.1", "gtk3"],
+                  source: [$tarball] } } } }' >"$RUNNER_TEMP/tauri.test.json"
+          pnpm exec tauri build --bundles deb,rpm,pacman --config "$RUNNER_TEMP/tauri.test.json"
+
+      - name: Collect
+        env:
+          SHORT: ${{ steps.names.outputs.short }}
+          TARBALL: ${{ steps.names.outputs.slug }}_${{ steps.names.outputs.version }}_x86_64.tar.gz
+        run: |
+          bundle=target/release/bundle
+          mkdir -p out/arch
+          clean() { basename "$1" | tr '[:upper:]' '[:lower:]' | tr ' ' '-' | sed 's/[^a-z0-9._+-]/./g'; }
+          for f in "$bundle"/deb/*.deb "$bundle"/rpm/*.rpm; do
+            cp "$f" "out/$(clean "$f")"
+          done
+          tarballs=("$bundle"/pacman/*.tar.gz)
+          [ "${#tarballs[@]}" = 1 ] || { echo "::error::expected one pacman tarball, found ${#tarballs[@]}"; exit 1; }
+          cp "${tarballs[0]}" "out/arch/$TARBALL"
+          cp "$bundle/pacman/PKGBUILD" out/arch/
+          echo "$GITHUB_SHA" >out/COMMIT
+          (cd out && find . -type f -printf '%P\n' | sort | xargs sha256sum -- >"$RUNNER_TEMP/sums")
+          mv "$RUNNER_TEMP/sums" out/SHA256SUMS
+          echo "Test build of $SHORT:"
+          cat out/SHA256SUMS
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: paigares-next-linux-${{ github.sha }}
+          path: out/
+          retention-days: 30
+          if-no-files-found: error
+
+  server:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build the image (amd64) as a Docker archive
+        run: |
+          tag="ghcr.io/sirjulss/paigares:test-${GITHUB_SHA::12}"
+          docker buildx build -f deploy/Dockerfile -t "$tag" \
+            --output "type=docker,dest=paigares-server.tar" .
+          docker load -i paigares-server.tar
+          echo "TAG=$tag" >>"$GITHUB_ENV"
+
+      - name: Smoke test (health check and hello)
+        run: |
+          docker run -d --name smoke "$TAG"
+          for _ in $(seq 1 30); do
+            docker exec smoke paigares-healthcheck >/dev/null 2>&1 && break
+            sleep 1
+          done
+          docker exec smoke paigares-healthcheck
+          docker exec smoke curl -fsS --unix-socket /run/paigares/paigares.sock http://localhost/api/v1/hello |
+            jq -e '.server == "paigares" and (.instance | length) == 26'
+          docker logs smoke
+          docker rm -f smoke
+
+      - name: Collect
+        run: |
+          mkdir -p out
+          mv paigares-server.tar out/
+          echo "$GITHUB_SHA" >out/COMMIT
+          echo "$TAG" >out/IMAGE
+          (cd out && sha256sum -- paigares-server.tar COMMIT IMAGE >SHA256SUMS && cat SHA256SUMS)
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: paigares-server-${{ github.sha }}
+          path: out/
+          retention-days: 30
+          if-no-files-found: error
+
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Everything below needs the Android project, which arrives with the Kotlin plugin
+      # (SP-INK-ANDROID). Until then this job says so and passes.
+      - id: project
+        name: Android project present?
+        run: |
+          if [ -d crates/app/gen/android ]; then echo "exists=true" >>"$GITHUB_OUTPUT"
+          else echo "exists=false" >>"$GITHUB_OUTPUT"; echo "::notice::No crates/app/gen/android yet: this test build has no APK."; fi
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: steps.project.outputs.exists == 'true'
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Rust toolchain with the Android targets
+        if: steps.project.outputs.exists == 'true'
+        run: |
+          rustup toolchain install --no-self-update
+          rustup target add aarch64-linux-android x86_64-linux-android
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: steps.project.outputs.exists == 'true'
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.project.outputs.exists == 'true'
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - name: JavaScript dependencies
+        if: steps.project.outputs.exists == 'true'
+        run: pnpm install --frozen-lockfile
+
+      - name: Debug APK (arm64, x86_64)
+        if: steps.project.outputs.exists == 'true'
+        run: |
+          export NDK_HOME="${ANDROID_NDK_LATEST_HOME:?the runner has no Android NDK}"
+          pnpm exec tauri android build --debug --apk --target aarch64 --target x86_64
+          mkdir -p out
+          find crates/app/gen/android/app/build/outputs/apk -name '*.apk' -exec cp {} out/ \;
+          echo "$GITHUB_SHA" >out/COMMIT
+          (cd out && sha256sum -- * >SHA256SUMS && cat SHA256SUMS)
+          [ -n "$(find out -name '*.apk')" ]
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.project.outputs.exists == 'true'
+        with:
+          name: paigares-next-android-${{ github.sha }}
+          path: out/
+          retention-days: 30
+          if-no-files-found: error

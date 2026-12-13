@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# Tests for pr-checks.sh: each case builds a base commit and a pull request commit in a throwaway
+# repository and checks whether the process rules pass or fail.
+#
+#   bash .github/scripts/pr-checks.test.sh
+set -euo pipefail
+
+script="$(cd "$(dirname "$0")" && pwd)/pr-checks.sh"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+failures=0
+
+# A repository with both changelogs, one screen and its spec.
+base_repo() {
+  rm -rf "$work/repo"
+  mkdir -p "$work/repo"
+  cd "$work/repo"
+  git init -q -b main
+  git config user.name test
+  git config user.email test@example.invalid
+  mkdir -p packages/ui/src/screens packages/ui/src/actions docs/screens docs/reviews
+  printf '# Changelog\n\n## [Unreleased]\n\n### Added\n\n- one\n' >CHANGELOG.md
+  printf '# Änderungen\n\n## [Unreleased]\n\n### Hinzugefügt\n\n- eins\n' >CHANGELOG.de.md
+  echo '<main></main>' >packages/ui/src/screens/Library.svelte
+  echo 'export {};' >packages/ui/src/actions/budget.ts
+  echo '# Screen: Bibliothek' >docs/screens/library.md
+  echo '# Reviews' >docs/reviews/README.md
+  git add -A
+  git commit -qm base
+}
+
+changelogs() {
+  echo '- two' >>CHANGELOG.md
+  echo '- zwei' >>CHANGELOG.de.md
+}
+
+round() { # round <id> <result line> [report to leave out]
+  local dir="docs/reviews/$1/2026-12-13"
+  mkdir -p "$dir"
+  for f in summary.md ux-audit.md walkthrough.md copy-check.md accessibility-review.md ui-review.md anti-slop.md rater-1.md rater-2.md; do
+    [ "$f" = "${3:-}" ] || echo "# $f" >"$dir/$f"
+  done
+  [ "${3:-}" = summary.md ] || echo "$2" >>"$dir/summary.md"
+}
+
+expect() { # expect <pass|fail> <labels json> <case>
+  git add -A
+  git commit -qm change --allow-empty
+  local status=0
+  PR_LABELS="$2" bash "$script" >"$work/out" 2>&1 || status=$?
+  local got=pass
+  [ "$status" = 0 ] || got=fail
+  if [ "$got" != "$1" ]; then
+    echo "FAIL $3: expected $1, got $got" >&2
+    sed 's/^/    /' "$work/out" >&2
+    failures=$((failures + 1))
+  fi
+  cd "$work"
+}
+
+base_repo; changelogs; echo '- logic' >>packages/ui/src/actions/budget.ts
+expect pass '[]' 'logic outside the UI paths needs no label'
+
+base_repo; echo '- two' >>CHANGELOG.md
+expect fail '[]' 'English changelog without German'
+
+base_repo; echo '<p></p>' >>packages/ui/src/screens/Library.svelte
+expect pass '["no-changelog","no-visual-change"]' 'no-changelog and no-visual-change'
+
+base_repo; changelogs; echo '<p></p>' >>packages/ui/src/screens/Library.svelte
+expect fail '[]' 'a screen change without any label'
+
+base_repo; changelogs; echo 'x' >docs/reviews/README.md; echo '<p></p>' >>packages/ui/src/screens/Library.svelte
+expect fail '["ui"]' 'editing docs/reviews/README.md is no round'
+
+base_repo; changelogs; echo '<p></p>' >>packages/ui/src/screens/Library.svelte; round library 'Result: pass (uncalibrated)'
+expect pass '["ui"]' 'a complete passed round'
+
+base_repo; changelogs; echo '<p></p>' >>packages/ui/src/screens/Library.svelte; round library 'Result: fail'
+expect fail '["ui"]' 'a failed round'
+
+base_repo; changelogs; echo '<p></p>' >>packages/ui/src/screens/Library.svelte; round library 'Result: pass' rater-2.md
+expect fail '["ui"]' 'a round without the second rater'
+
+base_repo; changelogs; mkdir -p packages/ui/src/screens; echo '<main></main>' >packages/ui/src/screens/CourseList.svelte; round course-list 'Result: pass'
+expect fail '["ui"]' 'a new screen without its spec'
+
+base_repo; changelogs; echo '<main></main>' >packages/ui/src/screens/CourseList.svelte; echo '# Screen' >docs/screens/course-list.md; round course-list 'Result: pass'
+expect pass '["ui"]' 'a new screen with spec and round'
+
+base_repo; changelogs; mkdir -p packages/ui/src/styles; echo 'a{}' >packages/ui/src/styles/base.css
+expect fail '["ui"]' 'a shared style change without any round'
+
+base_repo; changelogs; mkdir -p packages/design; echo ':root{}' >packages/design/tokens.css; round library 'Result: pass'
+expect pass '["ui"]' 'a token change with a round for an affected screen'
+
+if [ "$failures" -gt 0 ]; then
+  echo "pr-checks: $failures cases failed" >&2
+  exit 1
+fi
+echo "pr-checks: all cases pass"

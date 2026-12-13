@@ -1,0 +1,39 @@
+[package]
+name = "paigares-server"
+description = "The Paigares home server: one binary `paigares` that syncs devices, serves the web UI and optionally reads handwriting"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+name = "paigares_server"
+path = "src/lib.rs"
+
+[[bin]]
+name = "paigares"
+path = "src/main.rs"
+
+[dependencies]
+paigares-model.workspace = true
+paigares-core = { workspace = true, features = ["native"] }
+axum.workspace = true
+getrandom.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "signal", "fs"] }
+clap.workspace = true
+toml.workspace = true
+serde = { workspace = true, features = ["std"] }
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["io-util"] }
+tower = { workspace = true, features = ["util"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,797 @@
+{
+ "source": "Paigares 0.3 (/home/user/kladde), MIT licence, Copyright (c) 2026 Paigares contributors",
+ "entries": [
+  {
+   "latex": "Q",
+   "display": false,
+   "file": "tests/latex.test.mjs",
+   "line": 25,
+   "note": "READ.lines",
+   "derived": false
+  },
+  {
+   "latex": "\\Sigma",
+   "display": false,
+   "file": "tests/latex.test.mjs",
+   "line": 25,
+   "note": "READ.lines",
+   "derived": false
+  },
+  {
+   "latex": "q_0 \\in Q",
+   "display": false,
+   "file": "tests/latex.test.mjs",
+   "line": 25,
+   "note": "READ.lines",
+   "derived": false
+  },
+  {
+   "latex": "\\delta(q,a) = p",
+   "display": false,
+   "file": "tests/latex.test.mjs",
+   "line": 25,
+   "note": "READ.lines",
+   "derived": false
+  },
+  {
+   "latex": "\\frac{n+1}{2n}",
+   "display": false,
+   "file": "tests/latex.test.mjs",
+   "line": 25,
+   "note": "READ.lines",
+   "derived": false
+  },
+  {
+   "latex": "a",
+   "display": false,
+   "file": "tests/latex.test.mjs",
+   "line": 26,
+   "note": "READ.cells",
+   "derived": false
+  },
+  {
+   "latex": "b",
+   "display": false,
+   "file": "tests/latex.test.mjs",
+   "line": 26,
+   "note": "READ.cells",
+   "derived": false
+  },
+  {
+   "latex": "y",
+   "display": false,
+   "file": "tests/latex.test.mjs",
+   "line": 26,
+   "note": "READ.cells",
+   "derived": false
+  },
+  {
+   "latex": "n",
+   "display": false,
+   "file": "tests/latex.test.mjs",
+   "line": 26,
+   "note": "READ.cells",
+   "derived": false
+  },
+  {
+   "latex": "T(n)",
+   "display": false,
+   "file": "tests/latex.test.mjs",
+   "line": 26,
+   "note": "READ.cells",
+   "derived": false
+  },
+  {
+   "latex": "q_0",
+   "display": false,
+   "file": "tests/latex.test.mjs",
+   "line": 27,
+   "note": "READ.labels",
+   "derived": false
+  },
+  {
+   "latex": "q_1",
+   "display": false,
+   "file": "tests/latex.test.mjs",
+   "line": 27,
+   "note": "READ.labels",
+   "derived": false
+  },
+  {
+   "latex": "x",
+   "display": false,
+   "file": "tests/latex.test.mjs",
+   "line": 27,
+   "note": "READ.labels",
+   "derived": false
+  },
+  {
+   "latex": "O(n²)",
+   "display": false,
+   "file": "tests/latex.test.mjs",
+   "line": 82,
+   "note": "raw reading with a superscript-two character",
+   "derived": false
+  },
+  {
+   "latex": "O(n^{2})",
+   "display": false,
+   "file": "tests/latex.test.mjs",
+   "line": 82,
+   "note": "cleaned",
+   "derived": false
+  },
+  {
+   "latex": "\\rightarrow",
+   "display": false,
+   "file": "tests/latex.test.mjs",
+   "line": 82,
+   "note": "cleaned arrow",
+   "derived": false
+  },
+  {
+   "latex": "x ≤ y",
+   "display": false,
+   "file": "tests/latex.test.mjs",
+   "line": 84,
+   "note": "raw reading with Unicode <=",
+   "derived": false
+  },
+  {
+   "latex": "x \\leq y",
+   "display": false,
+   "file": "tests/latex.test.mjs",
+   "line": 84,
+   "note": "cleaned",
+   "derived": false
+  },
+  {
+   "latex": "\\frac{a}{b",
+   "display": false,
+   "file": "tests/latex.test.mjs",
+   "line": 85,
+   "note": "unbalanced raw reading",
+   "derived": false
+  },
+  {
+   "latex": "\\frac{a}{b}",
+   "display": false,
+   "file": "tests/latex.test.mjs",
+   "line": 85,
+   "note": "cleaned",
+   "derived": false
+  },
+  {
+   "latex": "M = (Q, \\Sigma, \\delta, q_0, F)",
+   "display": true,
+   "file": "tests/latex.test.mjs",
+   "line": 97,
+   "note": "",
+   "derived": false
+  },
+  {
+   "latex": "f(n) = 3n^2 + 2n",
+   "display": true,
+   "file": "tests/latex.test.mjs",
+   "line": 114,
+   "note": "",
+   "derived": false
+  },
+  {
+   "latex": "= O(n^2)",
+   "display": true,
+   "file": "tests/latex.test.mjs",
+   "line": 114,
+   "note": "",
+   "derived": false
+  },
+  {
+   "latex": "x \\leq y",
+   "display": true,
+   "file": "tests/latex.test.mjs",
+   "line": 114,
+   "note": "",
+   "derived": false
+  },
+  {
+   "latex": "\\begin{aligned}f(n) &= 3n^2 + 2n\\\\&= O(n^2)\\end{aligned}",
+   "display": true,
+   "file": "static/js/latex.js",
+   "line": 320,
+   "note": "preview form of the align run expected at tests/latex.test.mjs:115 (built by latex.js:320)",
+   "derived": true
+  },
+  {
+   "latex": "\\begin{align*}\n  f(n) &= 3n^2 + 2n \\\\\n  &= O(n^2)\n\\end{align*}",
+   "display": true,
+   "file": "tests/latex.test.mjs",
+   "line": 115,
+   "note": "export form that the regex at this line expects",
+   "derived": true
+  },
+  {
+   "latex": "a = b",
+   "display": true,
+   "file": "tests/latex.test.mjs",
+   "line": 116,
+   "note": "",
+   "derived": false
+  },
+  {
+   "latex": "b = c",
+   "display": true,
+   "file": "tests/latex.test.mjs",
+   "line": 116,
+   "note": "",
+   "derived": false
+  },
+  {
+   "latex": "\\begin{aligned}a &= b\\\\b &= c\\end{aligned}",
+   "display": true,
+   "file": "tests/latex.test.mjs",
+   "line": 117,
+   "note": "preview form of the align* that the regex at this line expects",
+   "derived": true
+  },
+  {
+   "latex": "E = mc^2",
+   "display": true,
+   "file": "tests/latex.test.mjs",
+   "line": 118,
+   "note": "",
+   "derived": false
+  },
+  {
+   "latex": "\\boxed{E = mc^2}",
+   "display": true,
+   "file": "tests/latex.test.mjs",
+   "line": 119,
+   "note": "the regex at this line expects it",
+   "derived": true
+  },
+  {
+   "latex": "a^2 + b^2 = c^2",
+   "display": true,
+   "file": "tests/latex.test.mjs",
+   "line": 134,
+   "note": "",
+   "derived": false
+  },
+  {
+   "latex": "a^2",
+   "display": false,
+   "file": "tests/latex.test.mjs",
+   "line": 152,
+   "note": "",
+   "derived": false
+  },
+  {
+   "latex": "\\alpha",
+   "display": false,
+   "file": "crates/paigares-server/src/recognize.rs",
+   "line": 343,
+   "note": "",
+   "derived": false
+  },
+  {
+   "latex": "x ^ 2",
+   "display": false,
+   "file": "crates/paigares-server/src/recognize.rs",
+   "line": 343,
+   "note": "raw token-spaced reading",
+   "derived": false
+  },
+  {
+   "latex": "x^2",
+   "display": false,
+   "file": "crates/paigares-server/src/export.rs",
+   "line": 316,
+   "note": "",
+   "derived": false
+  },
+  {
+   "latex": "\\alpha + \\beta",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 572,
+   "note": "clean_reading want",
+   "derived": false
+  },
+  {
+   "latex": "a_1, a_2",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 573,
+   "note": "clean_reading want",
+   "derived": false
+  },
+  {
+   "latex": "\\{1,2,3\\}",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 581,
+   "note": "clean_reading want",
+   "derived": false
+  },
+  {
+   "latex": "x \\in A",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 582,
+   "note": "clean_reading want",
+   "derived": false
+  },
+  {
+   "latex": "\\sum_{i=1}^n i",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 583,
+   "note": "clean_reading want",
+   "derived": false
+  },
+  {
+   "latex": "x^2 + y^2 = z^2",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 587,
+   "note": "clean_reading want",
+   "derived": false
+  },
+  {
+   "latex": "\\to",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 588,
+   "note": "clean_reading want",
+   "derived": false
+  },
+  {
+   "latex": "x_1 + 3",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 589,
+   "note": "clean_reading want",
+   "derived": false
+  },
+  {
+   "latex": "a_1 < a_2 <= a_3",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 590,
+   "note": "clean_reading want",
+   "derived": false
+  },
+  {
+   "latex": "\\lambda",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 591,
+   "note": "clean_reading want",
+   "derived": false
+  },
+  {
+   "latex": "\\begin{pmatrix} 1 & 0 \\\\ 0 & 1 \\end{pmatrix}",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 592,
+   "note": "clean_reading want",
+   "derived": false
+  },
+  {
+   "latex": "\\begin{pmatrix} 1 & 0 \\\\ 1 & 0 \\end{pmatrix}",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 593,
+   "note": "clean_reading want",
+   "derived": false
+  },
+  {
+   "latex": "x+1",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 595,
+   "note": "clean_reading want",
+   "derived": false
+  },
+  {
+   "latex": "\\begin{pmatrix} a \\end{pmatrix}",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 596,
+   "note": "clean_reading want",
+   "derived": false
+  },
+  {
+   "latex": "-",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 597,
+   "note": "clean_reading want",
+   "derived": false
+  },
+  {
+   "latex": "F \\subseteq Q",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 605,
+   "note": "clean_reading want",
+   "derived": false
+  },
+  {
+   "latex": "\\frac{1}{2}",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 607,
+   "note": "clean_reading want",
+   "derived": false
+  },
+  {
+   "latex": "x_{1}",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 614,
+   "note": "clean_reading want",
+   "derived": false
+  },
+  {
+   "latex": "x^{2}",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 614,
+   "note": "clean_reading want",
+   "derived": false
+  },
+  {
+   "latex": "\\int_0^1",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 615,
+   "note": "clean_reading want",
+   "derived": false
+  },
+  {
+   "latex": "a\\\\b",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 619,
+   "note": "clean_reading want",
+   "derived": false
+  },
+  {
+   "latex": "z_1",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 622,
+   "note": "clean_reading want",
+   "derived": false
+  },
+  {
+   "latex": "E = mc^2",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 631,
+   "note": "clean_latex want",
+   "derived": false
+  },
+  {
+   "latex": "x+y",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 634,
+   "note": "clean_latex want",
+   "derived": false
+  },
+  {
+   "latex": "\\sqrt{2}",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 635,
+   "note": "clean_latex want",
+   "derived": false
+  },
+  {
+   "latex": "\\begin{aligned} a &= b \\\\ c &= d \\end{aligned}",
+   "display": true,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 636,
+   "note": "clean_latex want",
+   "derived": false
+  },
+  {
+   "latex": "\\begin{gathered} a = b \\\\ c \\end{gathered}",
+   "display": true,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 637,
+   "note": "clean_latex want",
+   "derived": false
+  },
+  {
+   "latex": "\\begin{aligned} a & b \\\\ c \\end{aligned}",
+   "display": true,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 638,
+   "note": "clean_latex want",
+   "derived": false
+  },
+  {
+   "latex": "\\begin{gathered} x \\\\ y \\end{gathered}",
+   "display": true,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 639,
+   "note": "clean_latex want",
+   "derived": false
+  },
+  {
+   "latex": "\\begin{gathered} a \\\\ b \\end{gathered}",
+   "display": true,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 640,
+   "note": "clean_latex want",
+   "derived": false
+  },
+  {
+   "latex": "\\begin{cases} a\nb \\end{cases}",
+   "display": true,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 642,
+   "note": "clean_latex want",
+   "derived": false
+  },
+  {
+   "latex": "{a\nb}",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 643,
+   "note": "clean_latex want",
+   "derived": false
+  },
+  {
+   "latex": "\\begin{aligned} x &= 1 \\\\  &= 2 \\end{aligned}",
+   "display": true,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 644,
+   "note": "clean_latex want",
+   "derived": false
+  },
+  {
+   "latex": "\\begin{pmatrix} 1 & 2 \\\\ 3 & 4 \\end{pmatrix}",
+   "display": true,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 645,
+   "note": "clean_latex want",
+   "derived": false
+  },
+  {
+   "latex": "\\begin{Bmatrix} 0 & 0 \\end{Bmatrix}",
+   "display": true,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 646,
+   "note": "clean_latex want",
+   "derived": false
+  },
+  {
+   "latex": "\\begin{matrix} a & b \\end{matrix}",
+   "display": true,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 649,
+   "note": "clean_latex want",
+   "derived": false
+  },
+  {
+   "latex": "0",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 650,
+   "note": "clean_latex want",
+   "derived": false
+  },
+  {
+   "latex": "\\begin{matrix} a \\\\ b \\end{matrix}",
+   "display": true,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 651,
+   "note": "clean_latex want",
+   "derived": false
+  },
+  {
+   "latex": "\\,x",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 655,
+   "note": "clean_latex want",
+   "derived": false
+  },
+  {
+   "latex": "x \\\\ y",
+   "display": true,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 659,
+   "note": "clean_latex want",
+   "derived": false
+  },
+  {
+   "latex": "a\\\\begin{pmatrix} 1 \\end{pmatrix}",
+   "display": true,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 660,
+   "note": "clean_latex want",
+   "derived": false
+  },
+  {
+   "latex": "\\begin{matrix} x \\end{matrix} + \\begin{bmatrix} y \\end{bmatrix}",
+   "display": true,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 661,
+   "note": "clean_latex want",
+   "derived": false
+  },
+  {
+   "latex": "\\begin{matrix}\\begin{matrix} x \\end{matrix}\\end{matrix}",
+   "display": true,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 670,
+   "note": "clean_latex want",
+   "derived": false
+  },
+  {
+   "latex": "x　=　y",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 664,
+   "note": "clean_latex want",
+   "derived": false
+  },
+  {
+   "latex": "x ^ { 2 }",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 673,
+   "note": "tidy_spacing input (raw reader output)",
+   "derived": false
+  },
+  {
+   "latex": "\\frac { a } { b }",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 674,
+   "note": "tidy_spacing input (raw reader output)",
+   "derived": false
+  },
+  {
+   "latex": "\\alpha \\beta",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 676,
+   "note": "tidy_spacing input (raw reader output)",
+   "derived": false
+  },
+  {
+   "latex": "\\sum _ { i = 1 } ^ { n } i",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 678,
+   "note": "tidy_spacing input (raw reader output)",
+   "derived": false
+  },
+  {
+   "latex": "\\mathrm { d } x",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 679,
+   "note": "tidy_spacing input (raw reader output)",
+   "derived": false
+  },
+  {
+   "latex": "\\cdot ä",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 680,
+   "note": "tidy_spacing input (raw reader output)",
+   "derived": false
+  },
+  {
+   "latex": "\\cdot 1",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 681,
+   "note": "tidy_spacing input (raw reader output)",
+   "derived": false
+  },
+  {
+   "latex": "\\ \\ x",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 682,
+   "note": "tidy_spacing input (raw reader output)",
+   "derived": false
+  },
+  {
+   "latex": "q _ 0",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 683,
+   "note": "tidy_spacing input (raw reader output)",
+   "derived": false
+  },
+  {
+   "latex": "\\left ( x \\right )",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 684,
+   "note": "tidy_spacing input (raw reader output)",
+   "derived": false
+  },
+  {
+   "latex": "\\alpha x",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 675,
+   "note": "tidy_spacing want",
+   "derived": false
+  },
+  {
+   "latex": "\\alpha\\beta",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 676,
+   "note": "tidy_spacing want",
+   "derived": false
+  },
+  {
+   "latex": "a & b \\\\ c & d",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 677,
+   "note": "tidy_spacing want",
+   "derived": false
+  },
+  {
+   "latex": "\\sum_{i=1}^{n}i",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 678,
+   "note": "tidy_spacing want",
+   "derived": false
+  },
+  {
+   "latex": "\\mathrm{d}x",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 679,
+   "note": "tidy_spacing want",
+   "derived": false
+  },
+  {
+   "latex": "\\cdot1",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 681,
+   "note": "tidy_spacing want",
+   "derived": false
+  },
+  {
+   "latex": "\\left(x\\right)",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 684,
+   "note": "tidy_spacing want",
+   "derived": false
+  },
+  {
+   "latex": "ab",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 685,
+   "note": "tidy_spacing want",
+   "derived": false
+  },
+  {
+   "latex": "\\$",
+   "display": false,
+   "file": "crates/paigares-server/src/cleanup.rs",
+   "line": 699,
+   "note": "math_only want",
+   "derived": false
+  }
+ ]
+}

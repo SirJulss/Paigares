@@ -1,0 +1,3 @@
+# The owner of every path. GitHub asks them for a review; merging needs only the ci-ok check
+# (plan, "Arbeitsweise": pull requests need no approval).
+* @SirJulss

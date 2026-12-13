@@ -1,0 +1,11 @@
+# Starts the nightly lab at 02:00; a run missed while R7 was off starts after the next boot.
+[Unit]
+Description=Paigares nightly lab at 02:00
+
+[Timer]
+OnCalendar=*-*-* 02:00:00
+Persistent=true
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

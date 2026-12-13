@@ -1,0 +1,53 @@
+# Layer 2 and 3 for the house theme: its own palette names mapped to the semantic tokens.
+# Values: docs/plan.md (Designsystem) and ux-design §8.4 (house theme), §8.7 (syntax roles).
+
+family = "paigares"
+name = "Paigares"
+palette = "paigares"
+roles = "ux-design §8.4 and §8.7"
+
+[tokens]
+desk = "desk"
+bg = "bg"
+surface = "surface"
+surface-raised = "raised"
+paper = "paper"
+paper-edge = "paper-edge"
+border = "border"
+border-strong = "border-strong"
+rule-minor = "rule-minor"
+rule-major = "rule-major"
+rule-margin = "rule-margin"
+text = "text"
+text-muted = "muted"
+text-on-accent = "on-accent"
+accent = "accent"
+danger = "danger"
+warning = "warning"
+success = "success"
+pv-code-bg = "code-bg"
+# Syntax roles reuse the inks and the accent of the paper tone (ux-design §8.7).
+syn-keyword = "@ink-violet"
+syn-string = "@ink-green"
+syn-number = "@ink-orange"
+syn-comment = "@text-muted"
+syn-function = "@ink-blue"
+syn-type = "@accent"
+
+[[variant]]
+id = "paigares-light"
+set = "light"
+tone = "light"
+name = { de = "Paigares Hell", en = "Paigares Light" }
+
+[variant.tokens]
+text-on-danger = "raised"
+
+[[variant]]
+id = "paigares-dark"
+set = "dark"
+tone = "dark"
+name = { de = "Paigares Dunkel", en = "Paigares Dark" }
+
+[variant.tokens]
+text-on-danger = "bg"

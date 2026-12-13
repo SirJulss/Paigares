@@ -1,0 +1,485 @@
+# CI for every pull request, every push to main and every merge queue.
+#
+# Lanes and limits (plan, "Tests und CI"; process §3.7): pr-fast 12 min, pr-e2e 15 min,
+# desktop 20 min, android 25 min. The only required check is ci-ok. The Tauri app builds in the
+# desktop lane on Linux, Windows and macOS, which keeps WebKitGTK and the Tauri compile out of
+# the 12 minutes of pr-fast. Installable test versions come from test-build.yml, not from here.
+#
+# Every lane starts on every event and asks .github/scripts/changed.sh whether its paths changed.
+# If not, its remaining steps are skipped and the lane passes: ci-ok never waits for a lane that
+# was not started, which workflow-level path filters would cause.
+#
+# Pull requests restore the caches that pushes to main save; they never save their own. Pushes to
+# main get a longer limit because they warm those caches from scratch.
+#
+# Actions are pinned to a full commit SHA with the release tag in the comment; Dependabot updates
+# both. GITHUB_TOKEN is read-only.
+
+name: CI
+
+on:
+  pull_request:
+    # Labels change what the process checks demand (no-changelog, ui, ui-baseline, bug).
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  push:
+    branches: [main]
+  merge_group:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_NET_RETRY: "10"
+  RUST_BACKTRACE: short
+  # 256 property-test cases per pull request; the lab runs 100k nightly and 1M weekly.
+  PROPTEST_CASES: "256"
+
+jobs:
+  pr-fast:
+    name: pr-fast
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 12 || 30 }}
+    outputs:
+      ran: ${{ steps.gate.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - id: gate
+        name: Paths
+        run: bash .github/scripts/changed.sh pr-fast
+
+      - name: Process rules (changelog, review reports, screenshot baselines)
+        if: github.event_name == 'pull_request'
+        env:
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: bash .github/scripts/pr-checks.sh
+
+      - name: Rust toolchain (rust-toolchain.toml)
+        if: steps.gate.outputs.run == 'true'
+        run: rustup toolchain install --no-self-update && rustc --version
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: steps.gate.outputs.run == 'true'
+        with:
+          prefix-key: v1-rust
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        if: steps.gate.outputs.run == 'true'
+        with:
+          tool: cargo-nextest@0.9.152,cargo-deny@0.22.3,zizmor@1.33.1,shellcheck@0.12.0,actionlint@1.7.12
+          fallback: none
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: steps.gate.outputs.run == 'true'
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.gate.outputs.run == 'true'
+        with:
+          node-version: 22
+          cache: pnpm
+
+      # Fast checks first, so a typo fails within a minute.
+      - name: Format (rustfmt)
+        if: steps.gate.outputs.run == 'true'
+        run: cargo fmt --all --check
+
+      - name: Behave audit (ratchet against ui-ux-baseline.json)
+        if: steps.gate.outputs.run == 'true'
+        run: node tools/behave-audit/index.mjs
+
+      - name: Repository scripts (shellcheck, tool tests, process checks, release versions)
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          git ls-files -z '*.sh' ':!:spikes/' | xargs -0 -r shellcheck -x
+          node --test 'tools/**/*.test.mjs'
+          bash .github/scripts/pr-checks.test.sh
+          bash .github/scripts/release-version.sh --self-test
+
+      # actionlint checks that every workflow is valid (expressions, outputs, the job graph, the
+      # shell in run steps); zizmor checks their security. release.yml and test-build.yml run
+      # rarely, so this is where a mistake in them shows first.
+      - name: Workflows (actionlint, zizmor)
+        if: steps.gate.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          actionlint
+          zizmor --min-severity medium .github/workflows
+
+      - name: Deployment files (compose config, Rust version of the image)
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          docker compose --env-file deploy/.env.example -f deploy/compose.yaml \
+            --profile ai --profile latex --profile tailscale config --quiet
+          channel="$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)"
+          if ! grep -q "rust:$channel-" deploy/Dockerfile; then
+            echo "::error file=deploy/Dockerfile::The builder image must use Rust $channel, as rust-toolchain.toml does."
+            exit 1
+          fi
+
+      - name: Lints (clippy)
+        if: steps.gate.outputs.run == 'true'
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Tests (nextest, property tests with 256 cases)
+        if: steps.gate.outputs.run == 'true'
+        run: cargo nextest run --locked --no-fail-fast
+
+      - name: Doc tests
+        if: steps.gate.outputs.run == 'true'
+        run: cargo test --locked --doc
+
+      - name: WebAssembly builds (ink, model, geom, doc; core with the web feature)
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          cargo build --locked --target wasm32-unknown-unknown \
+            -p paigares-ink -p paigares-model -p paigares-geom -p paigares-doc
+          cargo build --locked --target wasm32-unknown-unknown \
+            -p paigares-core --no-default-features --features web
+
+      - name: Themes and contrast gate
+        if: steps.gate.outputs.run == 'true'
+        run: cargo xtask themes --check
+
+      - name: Licences, advisories, bans, sources (cargo-deny)
+        if: steps.gate.outputs.run == 'true'
+        run: cargo deny --locked check
+
+      - name: JavaScript dependencies
+        if: steps.gate.outputs.run == 'true'
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the JavaScript packages
+        if: steps.gate.outputs.run == 'true'
+        run: pnpm run build
+
+      - name: Unit tests (Vitest)
+        if: steps.gate.outputs.run == 'true'
+        run: pnpm run test
+
+      - name: Types (svelte-check, tsc)
+        if: steps.gate.outputs.run == 'true'
+        run: pnpm run check
+
+      - name: Lints (ESLint, Prettier)
+        if: steps.gate.outputs.run == 'true'
+        run: pnpm run lint
+
+      - name: German and English messages (key parity, glossary)
+        if: steps.gate.outputs.run == 'true'
+        run: pnpm run i18n:check
+
+      - name: Regression test fails without the fix (label bug)
+        if: >-
+          steps.gate.outputs.run == 'true' && github.event_name == 'pull_request' &&
+          contains(github.event.pull_request.labels.*.name, 'bug')
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: bash .github/scripts/regression-proof.sh
+
+  pr-e2e:
+    name: pr-e2e
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 15 || 30 }}
+    outputs:
+      ran: ${{ steps.gate.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - id: gate
+        name: Paths
+        run: bash .github/scripts/changed.sh pr-e2e
+
+      - id: image
+        name: Paths of the server image
+        run: bash .github/scripts/changed.sh image
+
+      - name: Rust toolchain (for WebAssembly in the UI build)
+        if: steps.gate.outputs.run == 'true'
+        run: rustup toolchain install --no-self-update
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: steps.gate.outputs.run == 'true'
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.gate.outputs.run == 'true'
+        with:
+          node-version: 22
+          cache: pnpm
+
+      # The Playwright config builds the UI and serves it with `vite preview`.
+      - name: JavaScript dependencies
+        if: steps.gate.outputs.run == 'true'
+        run: pnpm install --frozen-lockfile
+
+      - name: Playwright version
+        id: playwright
+        if: steps.gate.outputs.run == 'true'
+        run: echo "version=$(pnpm --filter @paigares/e2e exec playwright --version | awk '{print $2}')" >>"$GITHUB_OUTPUT"
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.gate.outputs.run == 'true'
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+
+      - name: Browsers (Chromium, WebKit)
+        if: steps.gate.outputs.run == 'true'
+        run: pnpm --filter @paigares/e2e exec playwright install --with-deps chromium webkit
+
+      - name: End-to-end tests (Chromium, WebKit)
+        if: steps.gate.outputs.run == 'true'
+        run: pnpm run e2e
+
+      - name: Keep the Playwright report
+        if: failure() && steps.gate.outputs.run == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-report
+          path: |
+            e2e/playwright-report/
+            e2e/test-results/
+          retention-days: 14
+          if-no-files-found: ignore
+
+      # Only when deploy/Dockerfile or its helpers change; the lab builds the image every night.
+      - name: Server image builds and reports healthy
+        if: steps.image.outputs.run == 'true'
+        run: |
+          docker build -f deploy/Dockerfile -t paigares:ci .
+          docker run -d --name paigares-ci paigares:ci
+          for _ in $(seq 1 30); do
+            docker exec paigares-ci paigares-healthcheck >/dev/null 2>&1 && break
+            sleep 1
+          done
+          docker exec paigares-ci paigares-healthcheck
+          docker exec paigares-ci curl -fsS --unix-socket /run/paigares/paigares.sock \
+            http://localhost/api/v1/hello | jq -e '.server == "paigares"'
+          docker image ls paigares:ci --format 'Image size: {{.Size}}'
+
+      - name: Server log
+        if: failure() && steps.image.outputs.run == 'true'
+        run: docker logs paigares-ci || true
+
+  desktop:
+    name: desktop (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 20 || 45 }}
+    outputs:
+      ran: ${{ steps.gate.outputs.run }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - id: gate
+        name: Paths
+        run: bash .github/scripts/changed.sh desktop
+
+      - name: Rust toolchain (rust-toolchain.toml)
+        if: steps.gate.outputs.run == 'true'
+        run: rustup toolchain install --no-self-update && rustc --version
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: steps.gate.outputs.run == 'true'
+        with:
+          prefix-key: v1-rust
+          key: ${{ matrix.os }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        if: steps.gate.outputs.run == 'true'
+        with:
+          tool: cargo-nextest@0.9.152
+          fallback: none
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: steps.gate.outputs.run == 'true'
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.gate.outputs.run == 'true'
+        with:
+          node-version: 22
+          cache: pnpm
+
+      # Linux: the Tauri shell and the GTK pen plugin compile against WebKitGTK. pr-fast already
+      # builds the UI and runs the workspace tests on Linux, so this leg lints and tests the app.
+      - name: System libraries for the Linux app (WebKitGTK)
+        if: steps.gate.outputs.run == 'true' && runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libxdo-dev
+
+      - name: Lints for the Linux app and its plugins
+        if: steps.gate.outputs.run == 'true' && runner.os == 'Linux'
+        run: >-
+          cargo clippy --locked --all-targets
+          -p paigares-app -p tauri-plugin-paigares-pen -p tauri-plugin-paigares-android
+          -- -D warnings
+
+      - name: Tests for the Linux app and its plugins
+        if: steps.gate.outputs.run == 'true' && runner.os == 'Linux'
+        run: >-
+          cargo nextest run --locked --no-fail-fast
+          -p paigares-app -p tauri-plugin-paigares-pen -p tauri-plugin-paigares-android
+
+      # Release builds embed packages/ui/dist (tauri.conf.json, frontendDist); building it here
+      # also checks the UI build on this system.
+      - name: Build the UI
+        if: steps.gate.outputs.run == 'true' && runner.os != 'Linux'
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run build
+
+      - name: Build the app
+        if: steps.gate.outputs.run == 'true' && runner.os != 'Linux'
+        run: cargo build --locked -p paigares-app
+
+      # The server and xtask only run on Linux (Docker, CI), so their tests stay on pr-fast.
+      - name: Unit tests
+        if: steps.gate.outputs.run == 'true' && runner.os != 'Linux'
+        run: cargo nextest run --locked --workspace --exclude paigares-server --exclude xtask --no-fail-fast
+
+      # App smoke test (M1): start the built app under tauri-driver on Windows and WebdriverIO on
+      # macOS and wait for the library screen. Added with the first screen.
+
+  android:
+    name: android
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 25 || 45 }}
+    outputs:
+      ran: ${{ steps.gate.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - id: gate
+        name: Paths
+        run: bash .github/scripts/changed.sh android
+
+      - name: Rust toolchain with the Android targets
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          rustup toolchain install --no-self-update
+          rustup target add aarch64-linux-android x86_64-linux-android
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: steps.gate.outputs.run == 'true'
+        with:
+          prefix-key: v1-rust
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: steps.gate.outputs.run == 'true'
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.gate.outputs.run == 'true'
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Build the UI
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run build
+
+      # The runner image ships the Android NDK; point cargo and the cc crate at its clang for the
+      # app's minimum API level (tauri.conf.json, bundle > android > minSdkVersion).
+      - name: NDK compilers
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          ndk="${ANDROID_NDK_LATEST_HOME:?the runner has no Android NDK}"
+          bin="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          api="$(jq -r '.bundle.android.minSdkVersion // 29' crates/app/tauri.conf.json)"
+          for target in aarch64-linux-android x86_64-linux-android; do
+            env_target="${target//-/_}"
+            upper="$(tr '[:lower:]' '[:upper:]' <<<"$env_target")"
+            {
+              echo "CC_${env_target}=$bin/${target}${api}-clang"
+              echo "CXX_${env_target}=$bin/${target}${api}-clang++"
+              echo "AR_${env_target}=$bin/llvm-ar"
+              echo "CARGO_TARGET_${upper}_LINKER=$bin/${target}${api}-clang"
+            } >>"$GITHUB_ENV"
+          done
+
+      - name: Build the app library (arm64, x86_64)
+        if: steps.gate.outputs.run == 'true'
+        run: >-
+          cargo build --locked -p paigares-app --lib
+          --target aarch64-linux-android --target x86_64-linux-android
+
+      # Steps below need the Android project (crates/app/gen/android), which arrives with the
+      # Kotlin plugin in M0/M1 (SP-INK-ANDROID). Until then they are skipped.
+      - id: project
+        name: Android project present?
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          if [ -d crates/app/gen/android ]; then echo "exists=true" >>"$GITHUB_OUTPUT"
+          else echo "exists=false" >>"$GITHUB_OUTPUT"; echo "No crates/app/gen/android yet: no APK and no Kotlin tests."; fi
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: steps.project.outputs.exists == 'true'
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Kotlin unit tests
+        if: steps.project.outputs.exists == 'true'
+        working-directory: crates/app/gen/android
+        run: ./gradlew --no-daemon testDebugUnitTest
+
+      - name: Debug APK (arm64, x86_64)
+        if: steps.project.outputs.exists == 'true'
+        run: pnpm exec tauri android build --debug --apk --target aarch64 --target x86_64
+
+  ci-ok:
+    name: ci-ok
+    if: always()
+    needs: [pr-fast, pr-e2e, desktop, android]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # A lane that left early because its paths did not change reports success with ran=false:
+      # that is a skip on purpose. Failed, cancelled or runner-skipped lanes fail this check.
+      - name: Every lane passed or had nothing to do
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          {
+            echo "| Lane | Result | Ran |"
+            echo "| --- | --- | --- |"
+            jq -r 'to_entries[] | "| \(.key) | \(.value.result) | \(.value.outputs.ran // "-") |"' <<<"$NEEDS"
+          } >>"$GITHUB_STEP_SUMMARY"
+          bad="$(jq -r 'to_entries[] | select(.value.result != "success") | "\(.key): \(.value.result)"' <<<"$NEEDS")"
+          if [ -n "$bad" ]; then
+            echo "::error::Not every lane passed:"
+            echo "$bad"
+            exit 1
+          fi
+          echo "Every lane passed or had nothing to do."

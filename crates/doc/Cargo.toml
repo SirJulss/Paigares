@@ -1,0 +1,19 @@
+[package]
+name = "paigares-doc"
+description = "Typed Loro documents of Paigares: library, notebook, page, private; schemas, migrations, validators"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+paigares-ink.workspace = true
+paigares-model.workspace = true
+paigares-geom.workspace = true
+loro.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

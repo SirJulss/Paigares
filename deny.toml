@@ -1,0 +1,139 @@
+# cargo-deny configuration: licence gate, advisories, bans and sources.
+# Run with `cargo deny check`. Fonts embedded with include_bytes! and the model manifest are invisible
+# to cargo-deny; `cargo xtask` checks those.
+
+[graph]
+# Only the platforms we ship: desktop, the server image (amd64, arm64), Android and wasm.
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+    "aarch64-linux-android",
+    "armv7-linux-androideabi",
+    "x86_64-linux-android",
+    "i686-linux-android",
+    "wasm32-unknown-unknown",
+]
+all-features = true
+
+[advisories]
+yanked = "deny"
+# Unmaintained crates are reported for our direct dependencies only. Tauri's Linux backend still
+# depends on the unmaintained GTK3 bindings, which is not ours to change.
+unmaintained = "workspace"
+ignore = []
+
+[licenses]
+# The licence gate of the plan (Architektur, Lizenz-Gate). The app is MIT; every crate must be
+# satisfiable with these licences alone. An expression with OR passes when one side does, so a
+# licence that is only acceptable as an alternative (CC0-1.0, MIT-0, Unlicense, BSL-1.0 next to
+# Apache-2.0 or MIT) needs no entry here.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "OFL-1.1",
+]
+confidence-threshold = 0.93
+# ISC and OFL-1.1 cover npm packages and fonts; no crate uses them yet.
+unused-allowed-license = "allow"
+# Everything else is a named exception for one crate, so a new dependency with such a licence
+# fails the gate until someone decides on it.
+exceptions = [
+    # Allowed by the owner on 13.12.2026 (plan, Lizenz-Gate):
+    # - Unicode-3.0 for Unicode data only: the identifier tables in unicode-ident and the
+    #   normalisation and property data of ICU4X.
+    { allow = ["Unicode-3.0"], crate = "unicode-ident" },
+    { allow = ["Unicode-3.0"], crate = "icu_normalizer_data" },
+    { allow = ["Unicode-3.0"], crate = "icu_properties_data" },
+    # - the SQLite public-domain dedication ("blessing") for the amalgamation that rusqlite
+    #   `bundled` compiles in, see the clarification below.
+    { allow = ["blessing"], crate = "libsqlite3-sys" },
+    # - MPL-2.0 as named, unmodified exceptions, all through Tauri: option-ext through dirs, the
+    #   other three through the html-manipulation feature of tauri-utils.
+    { allow = ["MPL-2.0"], crate = "option-ext" },
+    { allow = ["MPL-2.0"], crate = "cssparser" },
+    { allow = ["MPL-2.0"], crate = "selectors" },
+    { allow = ["MPL-2.0"], crate = "dtoa-short" },
+
+    # BEGIN pending owner decision
+    # NOT IN THE PLAN, awaiting the owner's decision (plan, "Entscheidungen beim Bau", 13.12.2026;
+    # docs/status/m0-scaffold.md lists them). cargo-deny 0.22.3 found these on 13.12.2026; without
+    # them the gate fails on the first build, and none can be avoided without replacing Loro or
+    # Tauri. Pull requests pass with them; a release does not: .github/scripts/release-gates.sh
+    # checks the licences with this block cut out, so no release ships an undecided licence.
+    # When the owner decides, move each approved entry above this block and delete the rest
+    # (with the dependency that needs it). Keep both marker lines, even when the block is empty.
+    # - MPL-2.0, unmodified: cssparser-macros 0.7, the proc-macro half of cssparser (build time
+    #   only); imbl 7 and imbl-sized-chunks 0.2 (MPL-2.0 or later), required by loro-internal
+    #   1.20.0, so every crate from `doc` up links them.
+    { allow = ["MPL-2.0"], crate = "cssparser-macros" },
+    { allow = ["MPL-2.0"], crate = "imbl" },
+    { allow = ["MPL-2.0"], crate = "imbl-sized-chunks" },
+    # - BSL-1.0 (Boost; permissive, no notice needed in binaries): xxhash-rust through
+    #   loro-internal and loro-kv-store; clipboard-win and error-code through arboard and
+    #   tauri-plugin-clipboard-manager, on Windows only.
+    { allow = ["BSL-1.0"], crate = "xxhash-rust" },
+    { allow = ["BSL-1.0"], crate = "clipboard-win" },
+    { allow = ["BSL-1.0"], crate = "error-code" },
+    # - Unicode-3.0 for code, not data: ICU4X, which url (through idna) brings into Tauri, its
+    #   plugins and reqwest. The derive crates run at build time only.
+    { allow = ["Unicode-3.0"], crate = "icu_collections" },
+    { allow = ["Unicode-3.0"], crate = "icu_locale_core" },
+    { allow = ["Unicode-3.0"], crate = "icu_normalizer" },
+    { allow = ["Unicode-3.0"], crate = "icu_properties" },
+    { allow = ["Unicode-3.0"], crate = "icu_provider" },
+    { allow = ["Unicode-3.0"], crate = "litemap" },
+    { allow = ["Unicode-3.0"], crate = "potential_utf" },
+    { allow = ["Unicode-3.0"], crate = "tinystr" },
+    { allow = ["Unicode-3.0"], crate = "writeable" },
+    { allow = ["Unicode-3.0"], crate = "yoke" },
+    { allow = ["Unicode-3.0"], crate = "yoke-derive" },
+    { allow = ["Unicode-3.0"], crate = "zerofrom" },
+    { allow = ["Unicode-3.0"], crate = "zerofrom-derive" },
+    { allow = ["Unicode-3.0"], crate = "zerotrie" },
+    { allow = ["Unicode-3.0"], crate = "zerovec" },
+    { allow = ["Unicode-3.0"], crate = "zerovec-derive" },
+    # - CC0-1.0 as the only licence, not as an alternative: tiny-keccak, which const-random-macro
+    #   runs at build time (dlv-list, ordered-multimap, rust-ini, tauri-plugin-deep-link on Linux).
+    #   Nothing of it ends up in a binary.
+    { allow = ["CC0-1.0"], crate = "tiny-keccak" },
+    # - Apache-2.0 WITH LLVM-exception as the only licence: target-lexicon, a build-time
+    #   dependency of the GTK and WebKitGTK sys crates (through system-deps and cfg-expr). The
+    #   exception only adds permissions to Apache-2.0.
+    { allow = ["Apache-2.0 WITH LLVM-exception"], crate = "target-lexicon" },
+    # END pending owner decision
+]
+
+# libsqlite3-sys declares MIT for its Rust code; the SQLite amalgamation it bundles (rusqlite
+# `bundled`) is in the public domain under the SQLite blessing. State both, so the gate sees it.
+[[licenses.clarify]]
+crate = "libsqlite3-sys"
+expression = "MIT AND blessing"
+license-files = []
+
+[licenses.private]
+ignore = false
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# Our own crates depend on each other by path and are never published.
+allow-wildcard-paths = true
+deny = [
+    { crate = "tauri-plugin-shell", reason = "the app has no shell access (plan, Sicherheit)" },
+    { crate = "tauri-plugin-localhost", reason = "no HTTP server inside the apps (ADR-0017)" },
+    { crate = "tauri-plugin-barcode-scanner", reason = "pulls proprietary ML Kit on Android; QR codes use rqrr (ADR-0031)" },
+    { crate = "webpki-roots", reason = "CDLA-Permissive-2.0; rustls uses rustls-platform-verifier instead" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

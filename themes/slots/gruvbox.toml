@@ -1,0 +1,105 @@
+# Layer 2 and 3 for Gruvbox, medium contrast only (plan, Designsystem).
+# [slots] copies the "determine relative colors" block of gruvbox.vim: in dark mode bg0..bg4 are
+# dark0..dark4, fg0..fg4 are light0..light4 and the accents are the bright colours; in light mode it
+# is the other way round with the faded accents. bg0_h and bg0_s are the hard and soft
+# backgrounds; they serve as desk and bar colours, never as the theme background.
+# Roles from gruvbox.vim: Normal = fg1 on bg0, Visual = bg3, Pmenu = bg2, Comment = gray,
+# Keyword and Statement = red, String = green, Number = purple, Function = green (bold),
+# Type = yellow, Operator = Normal.
+# Accent: yellow in dark mode, faded blue in light mode (plan, Designsystem).
+
+family = "gruvbox"
+name = "Gruvbox"
+palette = "gruvbox"
+roles = "https://github.com/morhetz/gruvbox/blob/ef8864bb42bf244f0295d1c5a403b27e3d139695/colors/gruvbox.vim"
+
+[tokens]
+desk = "bg0_h"
+bg = "bg0"
+paper = "bg0"
+paper-edge = ["bg2", "bg3", "bg4"]
+border = "bg2"
+border-strong = ["gray", "fg4"]
+text = "fg1"
+text-muted = ["fg4", "fg3"]
+text-on-accent = "bg0"
+text-on-danger = "bg0"
+danger = "red"
+warning = "orange"
+success = "green"
+selection = "bg3"
+syn-keyword = "red"
+syn-string = "green"
+syn-number = "purple"
+syn-comment = ["gray", "fg4", "fg3"]
+syn-function = "green"
+syn-type = "yellow"
+
+[[variant]]
+id = "gruvbox-light"
+set = "gruvbox"
+tone = "light"
+name = { de = "Gruvbox Light", en = "Gruvbox Light" }
+
+[variant.slots]
+bg0 = "light0"
+bg0_h = "light0_hard"
+bg0_s = "light0_soft"
+bg1 = "light1"
+bg2 = "light2"
+bg3 = "light3"
+bg4 = "light4"
+gray = "gray_244"
+fg0 = "dark0"
+fg1 = "dark1"
+fg2 = "dark2"
+fg3 = "dark3"
+fg4 = "dark4"
+red = "faded_red"
+green = "faded_green"
+yellow = "faded_yellow"
+blue = "faded_blue"
+purple = "faded_purple"
+aqua = "faded_aqua"
+orange = "faded_orange"
+
+[variant.tokens]
+desk = "bg1"
+surface = "bg0_s"
+surface-raised = "bg0_h"
+accent = "blue"
+pv-code-bg = "bg0_h"
+
+[[variant]]
+id = "gruvbox-dark"
+set = "gruvbox"
+tone = "dark"
+name = { de = "Gruvbox Dark", en = "Gruvbox Dark" }
+
+[variant.slots]
+bg0 = "dark0"
+bg0_h = "dark0_hard"
+bg0_s = "dark0_soft"
+bg1 = "dark1"
+bg2 = "dark2"
+bg3 = "dark3"
+bg4 = "dark4"
+gray = "gray_245"
+fg0 = "light0"
+fg1 = "light1"
+fg2 = "light2"
+fg3 = "light3"
+fg4 = "light4"
+red = "bright_red"
+green = "bright_green"
+yellow = "bright_yellow"
+blue = "bright_blue"
+purple = "bright_purple"
+aqua = "bright_aqua"
+orange = "bright_orange"
+
+[variant.tokens]
+surface = "bg0_h"
+surface-raised = "bg1"
+accent = "yellow"
+pv-code-bg = "bg0_h"

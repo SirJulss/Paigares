@@ -1,0 +1,200 @@
+//! # paigares-store
+//!
+//! Where a replica keeps its data (plan "Datenmodell und Speicher", architecture §5):
+//! - **SQLite**, one file per replica (`library.sqlite` on devices, `paigares.sqlite` on the
+//!   server): Loro snapshots and update tails per document, the sync state, blob bookkeeping,
+//!   the FTS5 trigram index with the typo-tolerant vocabulary (port of 0.3 `search.rs`), derived
+//!   caches, recognition jobs and device-local settings. WAL with `synchronous=FULL` and group
+//!   commits within 50 ms: a stroke is on disk 50 ms after pen-up, and `kill -9` loses at most
+//!   the last one. The server adds users, devices, invitations, access control and peers.
+//! - **Blobs** under their BLAKE3 hash, checked while streaming in ([`FsBlobStore`]).
+//! - Later: compaction (snapshot after 500 updates or 1 MiB), trash purge, and the server's
+//!   `backup` (`VACUUM INTO`, blobs, manifest), `restore` and `verify`.
+//!
+//! The seams other crates use are the traits [`Store`], [`BlobStore`], [`SearchIndex`] and
+//! [`DeviceKv`]. Schema changes go through `PRAGMA user_version` and forward migrations;
+//! derived tables are dropped and rebuilt instead of migrated.
+
+mod blob;
+mod db;
+
+use std::io::{Read, Seek};
+
+use paigares_model::{DocId, Hash, UserId};
+
+pub use blob::FsBlobStore;
+pub use db::Db;
+
+/// Position of an update in a document's local log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct Seq(pub u64);
+
+/// The server's global change counter; clients page through changes by it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct HubSeq(pub u64);
+
+/// A stored document: the latest snapshot and the updates after it.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct Stored {
+    /// The Loro snapshot, if one was taken.
+    pub snapshot: Option<Vec<u8>>,
+    /// The last update the snapshot contains.
+    pub snap_seq: Seq,
+    /// Updates after the snapshot, in order.
+    pub updates: Vec<(Seq, Vec<u8>)>,
+}
+
+/// Bookkeeping for an appended update.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UpdateMeta {
+    /// The Loro peer that produced it.
+    pub peer: u64,
+    /// When it was stored, in ms since the Unix epoch.
+    pub at_ms: u64,
+}
+
+/// One page of a cursor-paginated list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PageOf<T> {
+    /// The items.
+    pub items: Vec<T>,
+    /// The cursor for the next page, if there is one.
+    pub next: Option<HubSeq>,
+}
+
+/// A document changed on the server.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DocChange {
+    /// The document.
+    pub doc: DocId,
+    /// The change counter after the change.
+    pub hub_seq: HubSeq,
+}
+
+/// A stored blob.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BlobMeta {
+    /// Its BLAKE3 hash.
+    pub hash: Hash,
+    /// Its size in bytes.
+    pub size: u64,
+}
+
+/// Where a blob is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlobState {
+    /// Complete and verified.
+    Present,
+    /// Partly downloaded or uploaded, up to this offset.
+    Partial(u64),
+    /// Known, but only on the server.
+    Remote,
+    /// Unknown.
+    Missing,
+}
+
+/// A readable, seekable blob.
+pub trait ReadSeek: Read + Seek + Send {}
+
+impl<T: Read + Seek + Send> ReadSeek for T {}
+
+/// A search hit.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SearchHit {
+    /// The course.
+    pub notebook: DocId,
+    /// The page, if the hit is on one.
+    pub page: Option<DocId>,
+    /// A short text around the match.
+    pub snippet: String,
+    /// BM25 with title bonus and recency; higher is better.
+    pub score: f32,
+}
+
+/// Errors of the storage layer.
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    /// SQLite failed.
+    #[error("sqlite: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+    /// The file system failed.
+    #[error("i/o: {0}")]
+    Io(#[from] std::io::Error),
+    /// A blob's bytes do not match the hash it was announced with.
+    #[error("blob hash mismatch: expected {expected}, got {actual}")]
+    HashMismatch {
+        /// The announced hash.
+        expected: Hash,
+        /// The hash of the received bytes.
+        actual: Hash,
+    },
+    /// SQLite could not switch the database to WAL (for example on a network file system), so
+    /// a crash could lose more than the last stroke.
+    #[error("the database cannot use WAL journaling (journal mode {0})")]
+    NoWal(String),
+    /// The database was written by a newer version of Paigares.
+    #[error("database schema {found} is newer than this build ({known})")]
+    TooNew {
+        /// `user_version` found.
+        found: u32,
+        /// The newest version this build knows.
+        known: u32,
+    },
+}
+
+/// The storage of one replica.
+pub trait Store: Send + Sync + 'static {
+    /// The snapshot and update tail of a document.
+    fn load(&self, doc: DocId) -> Result<Option<Stored>, StoreError>;
+    /// Appends an update; it is durable when this returns (group commit within 50 ms).
+    fn append(&self, doc: DocId, update: &[u8], meta: UpdateMeta) -> Result<Seq, StoreError>;
+    /// Replaces updates up to `through` by a snapshot (`shallow` on phones: 30 days of history).
+    fn compact(
+        &self,
+        doc: DocId,
+        snapshot: &[u8],
+        shallow: bool,
+        through: Seq,
+    ) -> Result<(), StoreError>;
+    /// Documents readable by `user` that changed after `cursor` (server).
+    fn changed_since(
+        &self,
+        user: UserId,
+        cursor: HubSeq,
+        limit: u32,
+    ) -> Result<PageOf<DocChange>, StoreError>;
+    /// The blob store.
+    fn blobs(&self) -> &dyn BlobStore;
+    /// The search index.
+    fn search(&self) -> &dyn SearchIndex;
+    /// Device-local settings.
+    fn kv(&self) -> &dyn DeviceKv;
+}
+
+/// Content-addressed file storage.
+pub trait BlobStore: Send + Sync {
+    /// Stores the bytes of `src`, hashing while it streams. With `expect`, a different hash is an
+    /// error and nothing is stored.
+    fn put(&self, expect: Option<Hash>, src: &mut dyn Read) -> Result<BlobMeta, StoreError>;
+    /// Opens a blob for reading.
+    fn open(&self, hash: &Hash) -> Result<Option<Box<dyn ReadSeek>>, StoreError>;
+    /// Where the blob is.
+    fn state(&self, hash: &Hash) -> BlobState;
+}
+
+/// Full-text search over readings, typed text, PDF text, titles and cards (FTS5 trigram).
+pub trait SearchIndex: Send + Sync {
+    /// The best hits for `query`, at most `limit`.
+    fn query(&self, query: &str, limit: u32) -> Result<Vec<SearchHit>, StoreError>;
+}
+
+/// Settings that belong to this device and never sync: UI language, where handwriting is read,
+/// installed models, pressure calibration, server URL and token, cache caps.
+pub trait DeviceKv: Send + Sync {
+    /// The value for `key`.
+    fn get(&self, key: &str) -> Result<Option<Vec<u8>>, StoreError>;
+    /// Sets `key`.
+    fn put(&self, key: &str, value: &[u8]) -> Result<(), StoreError>;
+    /// Removes `key`.
+    fn delete(&self, key: &str) -> Result<(), StoreError>;
+}

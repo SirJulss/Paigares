@@ -1,0 +1,662 @@
+# Release: builds every package for a tag v* that the owner pushes, and promotes the server image
+# when the owner publishes the draft release (process §7).
+#
+# Tag pushed (vX.Y.Z or vX.Y.Z-{alpha|beta|rc}.N, created only by the owner):
+#   meta      checks the tag against Cargo.toml, both changelogs, tauri.conf.json and main
+#   gates     what the owner still has to decide blocks the release: licences without the pending
+#             exceptions of deny.toml, themes with --strict, complete third-party notices
+#             (.github/scripts/release-gates.sh)
+#   linux     deb, rpm and an AUR PKGBUILD (no AppImage: it would bundle LGPL libraries)
+#   windows   MSI and NSIS
+#   macos     universal DMG, unsigned (ad-hoc signed app; open it with right-click, Open)
+#   android   APKs (universal, arm64, x86_64), unsigned; skipped until crates/app/gen/android exists
+#   sign-android  signs them with the keystore of the `release` environment (owner approves)
+#   image     multi-arch server image, pushed by digest only, signed with cosign (keyless),
+#             CycloneDX SBOM attached, build provenance attested
+#   publish   SHA256SUMS, CycloneDX SBOM of the sources (syft), provenance for every file,
+#             and a draft release
+# Draft published by the owner:
+#   promote-image  verifies the signature and tags the image: X.Y.Z, and for releases from 1.0 on
+#                  also X.Y, X and latest (0.x keeps its exact tags, so latest stays off the
+#                  rebuild until 1.0). Until then no tag points at it, so a draft never reaches
+#                  servers.
+# Dry runs build everything and publish nothing: on demand (workflow_dispatch), every Monday, and
+# for pull requests that change this workflow or its scripts, so a broken release workflow shows
+# long before the first tag. Test versions for the owner come from test-build.yml, not from here.
+#
+# No caches on purpose: release builds start clean, so no cache entry can poison them.
+# Actions are pinned to a full commit SHA with the release tag in the comment.
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  release:
+    types: [published]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - .github/scripts/release-version.sh
+      - .github/scripts/release-gates.sh
+  schedule:
+    - cron: "17 3 * * 1" # Mondays 03:17 UTC: the dry run, and a reminder of pending decisions
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  meta:
+    if: github.event_name != 'release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+      version: ${{ steps.v.outputs.version }}
+      prerelease: ${{ steps.v.outputs.prerelease }}
+      version_code: ${{ steps.v.outputs.version_code }}
+      msi_version: ${{ steps.v.outputs.msi_version }}
+      slug: ${{ steps.v.outputs.slug }}
+      image: ${{ steps.v.outputs.image }}
+      publish: ${{ steps.v.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+
+      - id: v
+        name: Versions
+        run: |
+          workspace="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')"
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            tag="$GITHUB_REF_NAME"
+            publish=true
+          else
+            tag="v$workspace"
+            publish=false
+            echo "::notice::Dry run of $tag: builds everything, publishes nothing."
+          fi
+          bash .github/scripts/release-version.sh "$tag" | tee -a "$GITHUB_OUTPUT"
+          version="${tag#v}"
+          {
+            echo "tag=$tag"
+            echo "publish=$publish"
+            # Asset names: the product name in lower case with dashes ("Paigares Next" -> paigares-next).
+            echo "slug=$(jq -r .productName crates/app/tauri.conf.json | tr '[:upper:]' '[:lower:]' | tr ' ' '-')"
+            echo "image=ghcr.io/${GITHUB_REPOSITORY,,}"
+          } >>"$GITHUB_OUTPUT"
+
+          [ "$workspace" = "$version" ] || {
+            echo "::error file=Cargo.toml::[workspace.package] version is $workspace, the tag says $version. Bump it in the release pull request."
+            exit 1
+          }
+          # 0.x and every pre-release install as "Paigares Next" (io.github.sirjulss.paigares.dev)
+          # next to 0.3, which stays the fallback; from 1.0.0 on the app takes over the 0.3 id.
+          identifier="$(jq -r .identifier crates/app/tauri.conf.json)"
+          major="${version%%.*}"
+          if [ "$major" = 0 ] || [[ "$version" == *-* ]]; then
+            [[ "$identifier" == *.dev ]] || { echo "::error file=crates/app/tauri.conf.json::$version installs as io.github.sirjulss.paigares.dev next to 0.3; the identifier is $identifier."; exit 1; }
+          else
+            [[ "$identifier" != *.dev ]] || { echo "::error file=crates/app/tauri.conf.json::Release $version must use the app id io.github.sirjulss.paigares, not $identifier."; exit 1; }
+          fi
+          if [ "$publish" = true ]; then
+            for changelog in CHANGELOG.md CHANGELOG.de.md; do
+              grep -Fq "## [$version]" "$changelog" || {
+                echo "::error file=$changelog::No section '## [$version]'. The release pull request turns Unreleased into it, in English and German."
+                exit 1
+              }
+            done
+            git merge-base --is-ancestor "$GITHUB_SHA" origin/main || {
+              echo "::error::The tag $tag does not point at a commit on main."
+              exit 1
+            }
+          fi
+
+  gates:
+    if: github.event_name != 'release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install --no-self-update
+
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-deny@0.22.3
+          fallback: none
+
+      - name: Owner decisions are made (licences, themes, notices)
+        run: bash .github/scripts/release-gates.sh
+
+  linux:
+    needs: meta
+    runs-on: ubuntu-22.04 # the oldest glibc and WebKitGTK we support; move on when the image retires
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: System libraries (WebKitGTK, GTK)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libxdo-dev
+
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install --no-self-update
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - name: JavaScript dependencies
+        run: pnpm install --frozen-lockfile
+
+      # The PKGBUILD downloads the archive from this release; its name must match the asset below.
+      - name: Package settings for this release
+        env:
+          TAG: ${{ needs.meta.outputs.tag }}
+          VERSION: ${{ needs.meta.outputs.version }}
+          SLUG: ${{ needs.meta.outputs.slug }}
+        run: |
+          jq -n --arg repo "https://github.com/$GITHUB_REPOSITORY" \
+                --arg source "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/${SLUG}_${VERSION}_x86_64.tar.gz" '
+            { bundle: {
+                homepage: $repo,
+                linux: { pacman: {
+                  maintainer: "SirJulss",
+                  depends: ["webkit2gtk-4.1", "gtk3"],
+                  source: [$source] } } } }' >"$RUNNER_TEMP/tauri.release.json"
+          cat "$RUNNER_TEMP/tauri.release.json"
+
+      - name: Build deb, rpm and PKGBUILD
+        run: pnpm exec tauri build --bundles deb,rpm,pacman --config "$RUNNER_TEMP/tauri.release.json"
+
+      - name: Collect
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+          SLUG: ${{ needs.meta.outputs.slug }}
+        run: |
+          mkdir -p out
+          bundle=target/release/bundle
+          clean() { basename "$1" | tr '[:upper:]' '[:lower:]' | tr ' ' '-' | sed 's/[^a-z0-9._+-]/./g'; }
+          for f in "$bundle"/deb/*.deb "$bundle"/rpm/*.rpm "$bundle"/pacman/*.tar.gz; do
+            cp "$f" "out/$(clean "$f")"
+          done
+          tar -czf "out/${SLUG}_${VERSION}_pkgbuild.tar.gz" -C "$bundle/pacman" PKGBUILD .SRCINFO
+          ls -l out
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-linux
+          path: out/*
+          if-no-files-found: error
+
+  windows:
+    needs: meta
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rust toolchain (rust-toolchain.toml)
+        run: rustup toolchain install --no-self-update
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - name: JavaScript dependencies
+        run: pnpm install --frozen-lockfile
+
+      # MSI versions are numeric only: X.Y.Z.V, with V from the versionCode formula.
+      - name: Build MSI and NSIS
+        env:
+          MSI_VERSION: ${{ needs.meta.outputs.msi_version }}
+        run: |
+          jq -n --arg v "$MSI_VERSION" '{ bundle: { windows: { wix: { version: $v } } } }' >"$RUNNER_TEMP/tauri.release.json"
+          pnpm exec tauri build --bundles msi,nsis --config "$RUNNER_TEMP/tauri.release.json"
+
+      - name: Collect
+        run: |
+          mkdir -p out
+          clean() { basename "$1" | tr '[:upper:]' '[:lower:]' | tr ' ' '-' | sed 's/[^a-z0-9._+-]/./g'; }
+          for f in target/release/bundle/msi/*.msi target/release/bundle/nsis/*.exe; do
+            cp "$f" "out/$(clean "$f")"
+          done
+          ls -l out
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-windows
+          path: out/*
+          if-no-files-found: error
+
+  macos:
+    needs: meta
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rust toolchain with both Mac targets
+        run: |
+          rustup toolchain install --no-self-update
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - name: JavaScript dependencies
+        run: pnpm install --frozen-lockfile
+
+      # No Apple Developer ID: the app is signed ad hoc ("-"), as macOS on Apple silicon requires,
+      # and the DMG stays unsigned. CFBundleVersion takes the Android versionCode.
+      - name: Build the universal DMG
+        env:
+          VERSION_CODE: ${{ needs.meta.outputs.version_code }}
+        run: |
+          jq -n --arg v "$VERSION_CODE" '{ bundle: { macOS: { bundleVersion: $v, signingIdentity: "-" } } }' >"$RUNNER_TEMP/tauri.release.json"
+          pnpm exec tauri build --target universal-apple-darwin --bundles dmg --config "$RUNNER_TEMP/tauri.release.json"
+
+      - name: Collect
+        run: |
+          mkdir -p out
+          clean() { basename "$1" | tr '[:upper:]' '[:lower:]' | tr ' ' '-' | sed 's/[^a-z0-9._+-]/./g'; }
+          for f in target/universal-apple-darwin/release/bundle/dmg/*.dmg; do
+            cp "$f" "out/$(clean "$f")"
+          done
+          ls -l out
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-macos
+          path: out/*
+          if-no-files-found: error
+
+  android:
+    needs: meta
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    outputs:
+      built: ${{ steps.project.outputs.exists }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Everything below needs the Android project, which arrives with the Kotlin plugin
+      # (SP-INK-ANDROID). Until then the release has no APK and says so.
+      - id: project
+        name: Android project present?
+        run: |
+          if [ -d crates/app/gen/android ]; then echo "exists=true" >>"$GITHUB_OUTPUT"
+          else echo "exists=false" >>"$GITHUB_OUTPUT"; echo "::warning::No crates/app/gen/android yet: this release has no APK."; fi
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: steps.project.outputs.exists == 'true'
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Rust toolchain with the Android targets
+        if: steps.project.outputs.exists == 'true'
+        run: |
+          rustup toolchain install --no-self-update
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: steps.project.outputs.exists == 'true'
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.project.outputs.exists == 'true'
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - name: JavaScript dependencies
+        if: steps.project.outputs.exists == 'true'
+        run: pnpm install --frozen-lockfile
+
+      # Unsigned here: the keystore only ever reaches the sign-android job, which runs no build code.
+      - name: Build the APKs (universal, then one per ABI)
+        if: steps.project.outputs.exists == 'true'
+        env:
+          VERSION_CODE: ${{ needs.meta.outputs.version_code }}
+        run: |
+          export NDK_HOME="${ANDROID_NDK_LATEST_HOME:?the runner has no Android NDK}"
+          jq -n --argjson c "$VERSION_CODE" '{ bundle: { android: { versionCode: $c } } }' >"$RUNNER_TEMP/tauri.release.json"
+          pnpm exec tauri android build --apk --config "$RUNNER_TEMP/tauri.release.json" \
+            --target aarch64 --target armv7 --target x86_64
+          pnpm exec tauri android build --apk --split-per-abi --config "$RUNNER_TEMP/tauri.release.json" \
+            --target aarch64 --target x86_64
+
+      - name: Collect
+        if: steps.project.outputs.exists == 'true'
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+          SLUG: ${{ needs.meta.outputs.slug }}
+        run: |
+          mkdir -p out
+          # app/build/outputs/apk/<universal|arm64|x86_64>/release/*.apk
+          find crates/app/gen/android/app/build/outputs/apk -path '*/release/*.apk' -print0 |
+            while IFS= read -r -d '' f; do
+              abi="$(basename "$(dirname "$(dirname "$f")")")"
+              cp "$f" "out/${SLUG}_${VERSION}_android-${abi}-unsigned.apk"
+            done
+          ls -l out
+          [ -n "$(ls out)" ]
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.project.outputs.exists == 'true'
+        with:
+          name: android-unsigned
+          path: out/*.apk
+          if-no-files-found: error
+
+  sign-android:
+    needs: [meta, android]
+    if: needs.android.outputs.built == 'true' && needs.meta.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # Owner approval; the secrets exist only here (gh secret set NAME --env release).
+    environment: release
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android-unsigned
+          path: unsigned
+
+      - name: Sign and verify (zipalign, apksigner)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          for s in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS; do
+            [ -n "${!s}" ] || { echo "::error::Secret $s is missing in the release environment."; exit 1; }
+          done
+          keystore="$RUNNER_TEMP/release.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d >"$keystore"
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          mkdir -p out
+          for apk in unsigned/*.apk; do
+            name="$(basename "$apk" -unsigned.apk).apk"
+            "$tools/zipalign" -P 16 -f 4 "$apk" "$RUNNER_TEMP/aligned.apk"
+            "$tools/apksigner" sign --ks "$keystore" --ks-key-alias "$ANDROID_KEY_ALIAS" \
+              --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEYSTORE_PASSWORD \
+              --out "out/$name" "$RUNNER_TEMP/aligned.apk"
+            "$tools/apksigner" verify --print-certs "out/$name" | grep -E 'SHA-256|Signer'
+          done
+          rm -f "$keystore" "$RUNNER_TEMP/aligned.apk"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-android
+          path: out/*.apk
+          if-no-files-found: error
+
+  image:
+    needs: meta
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write # push the image to GHCR
+      id-token: write # cosign keyless signing and the provenance attestation
+      attestations: write # store the attestation
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Rust cross-compiles in the builder stage; QEMU only runs the arm64 runtime stage's apt-get.
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        with:
+          platforms: arm64
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Smoke test (amd64)
+        run: |
+          docker buildx build --load -f deploy/Dockerfile -t paigares:smoke .
+          docker run -d --name smoke paigares:smoke
+          for _ in $(seq 1 30); do
+            docker exec smoke paigares-healthcheck >/dev/null 2>&1 && break
+            sleep 1
+          done
+          docker exec smoke paigares-healthcheck
+          docker exec smoke curl -fsS --unix-socket /run/paigares/paigares.sock http://localhost/api/v1/hello |
+            jq -e '.server == "paigares"'
+          docker logs smoke
+          docker rm -f smoke
+
+      - id: labels
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ needs.meta.outputs.image }}
+          labels: |
+            org.opencontainers.image.title=Paigares server
+            org.opencontainers.image.description=Home server for Paigares: syncs devices, serves the web UI, optionally reads handwriting
+            org.opencontainers.image.version=${{ needs.meta.outputs.version }}
+            org.opencontainers.image.licenses=MIT
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: needs.meta.outputs.publish == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      # Pushed by digest only: no tag points at it until promote-image runs on publish.
+      - id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          labels: ${{ steps.labels.outputs.labels }}
+          provenance: false
+          outputs: >-
+            type=image,name=${{ needs.meta.outputs.image }},push-by-digest=true,name-canonical=true,push=${{ needs.meta.outputs.publish }}
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        if: needs.meta.outputs.publish == 'true'
+
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        if: needs.meta.outputs.publish == 'true'
+        with:
+          tool: syft@1.57.2
+          fallback: none
+
+      - name: Sign, SBOM (CycloneDX) and its attestation
+        if: needs.meta.outputs.publish == 'true'
+        env:
+          IMAGE: ${{ needs.meta.outputs.image }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          ref="$IMAGE@$DIGEST"
+          cosign sign --yes "$ref"
+          mkdir -p out
+          syft scan "registry:$ref" -o "cyclonedx-json=out/paigares-server_${VERSION}_sbom.cdx.json"
+          cosign attest --yes --type cyclonedx --predicate "out/paigares-server_${VERSION}_sbom.cdx.json" "$ref"
+          echo "$ref" >out/paigares-server-image.txt
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        if: needs.meta.outputs.publish == 'true'
+        with:
+          subject-name: ${{ needs.meta.outputs.image }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: needs.meta.outputs.publish == 'true'
+        with:
+          name: release-image
+          path: out/*
+          if-no-files-found: error
+
+  publish:
+    needs: [meta, gates, linux, windows, macos, android, sign-android, image]
+    # sign-android is skipped while there is no Android project; everything else must pass.
+    if: >-
+      !cancelled() && needs.meta.outputs.publish == 'true' && needs.gates.result == 'success' &&
+      needs.linux.result == 'success' && needs.windows.result == 'success' &&
+      needs.macos.result == 'success' && needs.android.result == 'success' &&
+      needs.image.result == 'success' &&
+      (needs.sign-android.result == 'success' || needs.sign-android.result == 'skipped')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write # create the draft release and upload its files
+      id-token: write # sign the provenance attestation
+      attestations: write # store it
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: syft@1.57.2
+          fallback: none
+
+      - name: Home server files, SBOM of the sources, checksums
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          # The compose file in the tarball starts this exact version by default.
+          stage="$RUNNER_TEMP/deploy"
+          mkdir -p "$stage/tailscale"
+          sed "s/\${PAIGARES_VERSION:?[^}]*}/\${PAIGARES_VERSION:-$VERSION}/" deploy/compose.yaml >"$stage/compose.yaml"
+          grep -Fq "\${PAIGARES_VERSION:-$VERSION}" "$stage/compose.yaml"
+          cp deploy/.env.example deploy/paigares.example.toml "$stage/"
+          cp deploy/tailscale/serve.json "$stage/tailscale/"
+          tar -czf "dist/paigares-server-deploy_${VERSION}.tar.gz" -C "$stage" .
+          syft scan dir:. --exclude './dist/**' --source-name paigares --source-version "$VERSION" \
+            -o "cyclonedx-json=dist/paigares_${VERSION}_sbom.cdx.json"
+          (cd dist && sha256sum -- * >SHA256SUMS && cat SHA256SUMS)
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: dist/SHA256SUMS
+
+      - name: Draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.meta.outputs.tag }}
+          VERSION: ${{ needs.meta.outputs.version }}
+          PRERELEASE: ${{ needs.meta.outputs.prerelease }}
+        run: |
+          notes="$RUNNER_TEMP/notes.md"
+          section() { awk -v v="## [$VERSION]" 'index($0, v) == 1 { inside = 1; next } /^## \[/ { if (inside) exit } inside' "$1"; }
+          {
+            section CHANGELOG.md
+            echo
+            echo "## Deutsch"
+            echo
+            section CHANGELOG.de.md
+            echo
+            echo "### Check the downloads"
+            echo
+            echo '```sh'
+            echo 'sha256sum --check --ignore-missing SHA256SUMS'
+            echo "gh attestation verify <file> --repo $GH_REPO"
+            echo '```'
+          } >>"$notes"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            flags=(--draft --verify-tag --title "Paigares $VERSION" --notes-file "$notes")
+            if [ "$PRERELEASE" = true ]; then flags+=(--prerelease); fi
+            gh release create "$TAG" "${flags[@]}" dist/*
+          fi
+
+  promote-image:
+    if: github.event_name == 'release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read # download paigares-server-image.txt from the release
+      packages: write # add the version tags to the image
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Verify the signature and tag the image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          versions="$(bash .github/scripts/release-version.sh "$TAG")"
+          eval "$(grep -E '^(version|prerelease)=' <<<"$versions")"
+          gh release download "$TAG" --pattern paigares-server-image.txt --dir "$RUNNER_TEMP"
+          ref="$(cat "$RUNNER_TEMP/paigares-server-image.txt")"
+          image="${ref%@*}"
+          [ "$image" = "ghcr.io/${GITHUB_REPOSITORY,,}" ] || { echo "::error::Unexpected image $ref"; exit 1; }
+          cosign verify "$ref" --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@refs/tags/$TAG" >/dev/null
+          tags=("$image:$version")
+          IFS=. read -r major minor _ <<<"$version"
+          # 0.x releases keep only their exact tag: latest stays where it is until 1.0.
+          if [ "$prerelease" = false ] && [ "$major" -ge 1 ]; then
+            tags+=("$image:$major.$minor" "$image:$major" "$image:latest")
+          fi
+          args=()
+          for t in "${tags[@]}"; do args+=(--tag "$t"); done
+          docker buildx imagetools create "${args[@]}" "$ref"
+          printf 'Tagged %s\n' "${tags[@]}"

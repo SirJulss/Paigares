@@ -1,0 +1,27 @@
+[package]
+name = "paigares-model"
+description = "Ids, hashes, enums, API types and capabilities shared by every Paigares component"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# TypeScript bindings through ts-rs (`cargo xtask codegen`); host only.
+ts = ["dep:ts-rs", "paigares-ink/ts"]
+
+[dependencies]
+paigares-ink = { workspace = true, features = ["serde"] }
+serde = { workspace = true, features = ["std"] }
+blake3.workspace = true
+ts-rs = { workspace = true, optional = true }
+
+[dev-dependencies]
+serde_json.workspace = true
+proptest.workspace = true
+
+[lints]
+workspace = true

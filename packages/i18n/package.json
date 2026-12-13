@@ -1,0 +1,33 @@
+{
+  "name": "@paigares/i18n",
+  "version": "0.4.0-alpha.0",
+  "private": true,
+  "description": "UI messages of Paigares in German and English, compiled by Paraglide JS, with the glossary check",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    "./messages": {
+      "types": "./paraglide/messages.d.ts",
+      "default": "./paraglide/messages.js"
+    },
+    "./runtime": {
+      "types": "./paraglide/runtime.d.ts",
+      "default": "./paraglide/runtime.js"
+    },
+    "./glossary.json": "./glossary.json",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "prepare": "node scripts/compile.mjs",
+    "build": "node scripts/compile.mjs",
+    "dev": "node scripts/compile.mjs --watch",
+    "check": "node scripts/check-i18n.mjs",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@inlang/paraglide-js": "3.5.1",
+    "@inlang/plugin-message-format": "4.6.4",
+    "vitest": "5.1.2"
+  }
+}

@@ -1,0 +1,47 @@
+[package]
+name = "paigares-app"
+description = "Paigares as an app: the Tauri 2 shell around the core and the Svelte UI, for Linux, Windows, macOS and Android"
+version.workspace = true
+edition.workspace = true
+# tauri-plugin-dialog 2.9.0 and tauri-plugin-fs 2.8.0 declare rust-version 1.94, above the
+# workspace MSRV of 1.92.
+rust-version = "1.94"
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+name = "paigares_app_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "paigares-app"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build.workspace = true
+
+[dependencies]
+paigares-core = { workspace = true, features = ["native"] }
+paigares-model.workspace = true
+serde_json.workspace = true
+tauri.workspace = true
+tauri-plugin-dialog.workspace = true
+tauri-plugin-fs.workspace = true
+tauri-plugin-clipboard-manager.workspace = true
+tauri-plugin-deep-link.workspace = true
+tauri-plugin-opener.workspace = true
+
+# Each of our plugins is compiled only where `run` registers it, so a change to the GTK pen helper
+# cannot break the Android build (and the android lane's path filter can leave it out).
+[target.'cfg(target_os = "linux")'.dependencies]
+tauri-plugin-paigares-pen.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+tauri-plugin-paigares-android.workspace = true
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-single-instance = { workspace = true, features = ["deep-link"] }
+
+[lints]
+workspace = true

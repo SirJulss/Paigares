@@ -1,0 +1,82 @@
+name: Bug report
+description: Something does not work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please leave out anything from your notes: no note content, no exports, no screenshots of private pages. Du kannst auch auf Deutsch schreiben.
+
+        A security problem? Do not open an issue; report it privately as SECURITY.md describes.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open a lecture
+        2. Write with the pen while ...
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Settings › About in the app, or `paigares --version` on the home server.
+      placeholder: 1.0.0-alpha.1
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where
+      multiple: true
+      options:
+        - Linux app
+        - Windows app
+        - macOS app
+        - Android phone
+        - Android tablet
+        - Web UI in a browser
+        - Home server
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device and system
+      description: Model, system version, pen (for example S Pen, USI, Wacom), and for Linux the desktop (niri, GNOME, KDE, ...).
+  - type: dropdown
+    id: server
+    attributes:
+      label: Home server
+      options:
+        - No home server
+        - "Mode (a): the server does everything"
+        - "Mode (b): the server only syncs"
+        - Not sure
+  - type: textarea
+    id: crash
+    attributes:
+      label: Crash file
+      description: |
+        If the app crashed, attach the newest `crash-<time>.json` from its `crashes` folder. It holds the version, the system and the last 200 log events, never note content. You find the folder under Settings › About › Diagnostics, or here (Paigares 1.0 drops the `.dev`):
+        - Linux: `~/.local/share/io.github.sirjulss.paigares.dev/crashes`
+        - Windows: `%APPDATA%\io.github.sirjulss.paigares.dev\crashes`
+        - macOS: `~/Library/Application Support/io.github.sirjulss.paigares.dev/crashes`
+        - Android: only through Settings › About › Diagnostics
+        For the home server, add the output of `docker compose logs --tail 200 paigares`.
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy
+      options:
+        - label: Nothing I attached contains note content.
+          required: true

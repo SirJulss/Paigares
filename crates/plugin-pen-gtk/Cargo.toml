@@ -1,0 +1,24 @@
+[package]
+name = "tauri-plugin-paigares-pen"
+description = "Linux pen input for Paigares: a GTK helper next to the WebKitGTK view that reads pressure, tilt and the eraser end"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+links = "tauri-plugin-paigares-pen"
+
+[build-dependencies]
+tauri-plugin = { workspace = true, features = ["build"] }
+
+[dependencies]
+tauri.workspace = true
+
+# GDK and libinput access goes through FFI later; items that need it opt in with
+# #[allow(unsafe_code)] next to a SAFETY comment.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

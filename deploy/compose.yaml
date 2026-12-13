@@ -1,0 +1,178 @@
+# The Paigares home server (plan: "Sync, Server und Zusammenarbeit"; architecture §7, §12).
+#
+#   cp deploy/.env.example deploy/.env          then adjust it
+#   docker compose -f deploy/compose.yaml up -d
+#
+# paigares is the server. It listens only on a unix socket (mode 0660) in a volume that nothing
+# but the tailscale sidecar mounts; no port is published. Profiles add the optional parts, turned
+# on with COMPOSE_PROFILES in deploy/.env:
+#   tailscale  `tailscale serve` gives the server an HTTPS name in your tailnet
+#   ai         llama.cpp reads handwriting on the server, which is mode (a) (from M3)
+#   latex      latexd compiles LaTeX PDFs in a sandbox (placeholder until M3)
+# Without the tailscale profile nothing outside these containers reaches the server; the
+# WireGuard listener (server.tls_listen) arrives in M2.
+#
+# The sidecar images are pinned by digest, our own images by version tag. Nothing updates itself.
+
+name: paigares-server
+
+services:
+  paigares:
+    # Name the exact version in deploy/.env. Releases from 1.0 on are also tagged X.Y, X and
+    # latest; 0.x releases and pre-releases only carry their full version (0.4.0, 0.4.1-rc.1).
+    image: ghcr.io/sirjulss/paigares:${PAIGARES_VERSION:?set PAIGARES_VERSION in deploy/.env}
+    restart: unless-stopped
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs:
+      - /tmp:size=64m,mode=1777
+    environment:
+      # off: mode (b), the server only syncs. on: mode (a), it also reads handwriting (needs ai).
+      PAIGARES_RECOGNITION_MODE: ${PAIGARES_RECOGNITION_MODE:-off}
+      PAIGARES_WEB_MODE: ${PAIGARES_WEB_MODE:-auto}
+      # true only together with the tailscale profile (deploy/.env.example explains why).
+      PAIGARES_SERVER_TRUST_TAILSCALE_HEADERS: ${PAIGARES_TRUST_TAILSCALE_HEADERS:-false}
+      RUST_LOG: ${RUST_LOG:-info}
+    volumes:
+      - data:/data
+      - models:/models
+      - socket:/run/paigares
+      - llm-socket:/run/llm
+      - latex-socket:/run/latex
+    healthcheck:
+      test: ["CMD", "paigares-healthcheck"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    stop_grace_period: 30s
+
+  tailscale:
+    profiles: [tailscale]
+    image: ghcr.io/tailscale/tailscale:v1.104.7@sha256:72c1e19e0aedca96b8533bbb0b4368564410ff20b17e53b804eb6c1f04a31be4
+    restart: unless-stopped
+    depends_on:
+      paigares:
+        condition: service_healthy
+    hostname: ${TS_HOSTNAME:-paigares-next}
+    # Userspace networking needs no capabilities. The socket belongs to group 10001, so the
+    # sidecar joins that group and mounts the socket volume read-only.
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    group_add: ["10001"]
+    networks: [edge]
+    environment:
+      TS_HOSTNAME: ${TS_HOSTNAME:-paigares-next}
+      # Empty: log in once with the link `docker compose logs tailscale` prints. Or a one-off key.
+      TS_AUTHKEY: ${TS_AUTHKEY:-}
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: "true"
+      # HTTPS on :443 of https://<TS_HOSTNAME>.<tailnet>.ts.net, proxied to the unix socket.
+      # tailscale serve replaces identity headers that clients send with its own.
+      TS_SERVE_CONFIG: /config/serve.json
+    volumes:
+      - tailscale-state:/var/lib/tailscale
+      - ./tailscale/serve.json:/config/serve.json:ro
+      - socket:/run/paigares:ro
+
+  llm:
+    profiles: [ai]
+    # The official llama.cpp server image: build b13235, the first one with commit e73bdeb, which
+    # the plan pins. For a GPU take the server-vulkan or server-cuda image of the same build.
+    image: ghcr.io/ggml-org/llama.cpp:server-b13235@sha256:5fc51507788384a3ff965ce5a9e970a26e6d2d8a869c10447834c320018f5f2a
+    restart: unless-stopped
+    depends_on:
+      paigares:
+        condition: service_healthy
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    # No route out: models arrive read-only through the models volume, which the server fills.
+    networks: [ai]
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    environment:
+      HOME: /tmp
+      # Only the unix socket, no TCP port (the image's default is 0.0.0.0:8080).
+      LLAMA_ARG_HOST: /run/llm/llm.sock
+    # Router mode: models load on demand and unload after 600 s idle. nice 10, --prio -1 and
+    # --poll 0 keep it from competing with the server. A remote GPU box would also need
+    # --api-key-file; here only the server can reach the socket.
+    entrypoint: ["nice", "-n", "10", "/app/llama-server"]
+    command:
+      - --models-dir
+      - /models
+      # Written by `paigares models presets` from models/manifest.toml (M3).
+      - --models-preset
+      - /models/presets.ini
+      - --models-max
+      - "2"
+      - --models-memory-margin
+      - "1024"
+      - --sleep-idle-seconds
+      - "600"
+      - --poll
+      - "0"
+      - --prio
+      - "-1"
+    volumes:
+      - models:/models:ro
+      - llm-socket:/run/llm
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--unix-socket", "/run/llm/llm.sock", "http://localhost/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+
+  latexd:
+    profiles: [latex]
+    # Placeholder until M3: TeX Live 2026 (scheme-medium plus the packages the exporter uses) with
+    # a small compile daemon on /run/latex/latexd.sock. The image is not published yet. It compiles
+    # only .tex that the server generated: no shell escape, 60 s per run, one run at a time.
+    image: ghcr.io/sirjulss/paigares-latex:2026.1
+    restart: unless-stopped
+    network_mode: none
+    user: "10001:10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    cpus: 1
+    mem_limit: 1g
+    memswap_limit: 1g
+    pids_limit: 64
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+      - /work:size=256m,uid=10001,gid=10001,mode=0700
+    environment:
+      # kpathsea reads these over texmf.cnf: no shell escape, and \input or \openout take no
+      # absolute paths, no .. and no dot files.
+      shell_escape: "f"
+      openin_any: "p"
+      openout_any: "p"
+    volumes:
+      - latex-socket:/run/latex
+
+volumes:
+  data:
+  models:
+  tailscale-state:
+  # The sockets live in memory, owned by uid and gid 10001 and closed to everyone else.
+  socket:
+    driver_opts: {type: tmpfs, device: tmpfs, o: "uid=10001,gid=10001,mode=0770"}
+  llm-socket:
+    driver_opts: {type: tmpfs, device: tmpfs, o: "uid=10001,gid=10001,mode=0770"}
+  latex-socket:
+    driver_opts: {type: tmpfs, device: tmpfs, o: "uid=10001,gid=10001,mode=0770"}
+
+networks:
+  # The server: out to GitHub (update check) and Hugging Face (model downloads).
+  default:
+  # The sidecar: out to the Tailscale control plane and relays.
+  edge:
+  # llama.cpp: internal, no route out.
+  ai:
+    internal: true

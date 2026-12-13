@@ -1,0 +1,14 @@
+# The nightly lab run (lab/README.md). A systemd user unit of the lab account on R7:
+#   install -D -m 0644 lab/systemd/paigares-lab-nightly.* -t ~/.config/systemd/user/
+[Unit]
+Description=Paigares nightly lab
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=-%h/.config/paigares-lab/env
+ExecStart=%h/.local/bin/paigares-lab-nightly
+# The plan's limit for the nightly lab.
+TimeoutStartSec=4h
+Nice=5

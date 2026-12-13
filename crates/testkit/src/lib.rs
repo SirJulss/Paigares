@@ -1,0 +1,66 @@
+//! # paigares-testkit
+//!
+//! Shared test support, used only as a dev-dependency (plan "Tests und CI"):
+//! - [`Rng`]: a small deterministic PRNG, so fixtures and property tests replay from a seed;
+//! - [`synth`]: synthetic handwriting as valid format v1 strokes (later: Hershey glyphs, ported
+//!   from 0.3 `tools/synth.mjs`);
+//! - later: fixture courses for `paigares serve --demo`, the multi-device simulator for the sync
+//!   properties I1-I17 (2-5 devices, 1-3 people, drop, duplicate, reorder, partition, restart,
+//!   clock skew), and the golden harness for exports and the handwriting set.
+
+pub mod synth;
+
+/// SplitMix64: tiny, fast and good enough for test data. Not for anything secret.
+#[derive(Clone, Debug)]
+pub struct Rng(u64);
+
+impl Rng {
+    /// A generator from a seed; the same seed gives the same sequence on every platform.
+    pub const fn new(seed: u64) -> Rng {
+        Rng(seed)
+    }
+
+    /// The next 64 random bits.
+    pub fn next_u64(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    /// Uniform in [0, 1).
+    pub fn unit(&mut self) -> f64 {
+        (self.next_u64() >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    /// Uniform in [lo, hi).
+    pub fn range(&mut self, lo: f64, hi: f64) -> f64 {
+        lo + (hi - lo) * self.unit()
+    }
+
+    /// Ten random bytes, as UUIDv7 ids need.
+    pub fn id_bytes(&mut self) -> [u8; 10] {
+        let a = self.next_u64().to_le_bytes();
+        let b = self.next_u64().to_le_bytes();
+        [a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], b[0], b[1]]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn same_seed_same_sequence() {
+        let mut a = Rng::new(42);
+        let mut b = Rng::new(42);
+        for _ in 0..100 {
+            assert_eq!(a.next_u64(), b.next_u64());
+        }
+        // Reference value of SplitMix64 for seed 0.
+        assert_eq!(Rng::new(0).next_u64(), 0xe220_a839_7b1d_cdaf);
+        let u = Rng::new(7).unit();
+        assert!((0.0..1.0).contains(&u));
+    }
+}

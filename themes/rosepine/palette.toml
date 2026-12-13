@@ -1,0 +1,81 @@
+# Layer 1 of the token architecture: the Rosé Pine palette, copied unchanged from upstream.
+# Values are the upstream hex codes in upstream order. Do not edit them by hand: a theme
+# that needs another colour gets it from the resolver (cargo xtask themes), which logs the change.
+#
+# highlightLow, highlightMed and highlightHigh are the opaque hex values; upstream also lists
+# alpha versions, which Paigares does not use.
+
+[source]
+name = "Rosé Pine"
+licence = "MIT"
+licence-file = "LICENSE"
+repository = "https://github.com/rose-pine/palette"
+version = "v4.0.1 (npm @rose-pine/palette 4.0.1)"
+commit = "7d950f087d1f9be28fae7a4169d108b38256212b"
+retrieved = "2026-12-13"
+
+[[source.file]]
+url = "https://raw.githubusercontent.com/rose-pine/palette/7d950f087d1f9be28fae7a4169d108b38256212b/dist/index.js"
+sha256 = "3b3a540d0ea3d50af7866a7eb74cd2e204673971e6af04e9c66ad134ea5e2526"
+use = "colour values: the hex field of every colour in main, moon and dawn"
+
+[[source.file]]
+url = "https://raw.githubusercontent.com/rose-pine/palette/7d950f087d1f9be28fae7a4169d108b38256212b/readme.md"
+sha256 = "4742de64a91fa9016d18ecd7cb7b3506c529bc41bfb71b6c84569fec0a01d71b"
+use = "role names (Specification, Roles)"
+
+[[source.file]]
+url = "https://raw.githubusercontent.com/rose-pine/neovim/ff483051a47e27d84bdef47703538df1ed9f4a47/lua/rose-pine.lua"
+sha256 = "23cfa01e567c37fcc369c111888fe2ceae830e0278fd1c55e3886a0c4496dfbd"
+use = "syntax roles (keyword, function, string, number, type, operator, comment)"
+
+[set.main]
+base = "#191724"
+surface = "#1f1d2e"
+overlay = "#26233a"
+muted = "#6e6a86"
+subtle = "#908caa"
+text = "#e0def4"
+love = "#eb6f92"
+gold = "#f6c177"
+rose = "#ebbcba"
+pine = "#31748f"
+foam = "#9ccfd8"
+iris = "#c4a7e7"
+highlightLow = "#21202e"
+highlightMed = "#403d52"
+highlightHigh = "#524f67"
+
+[set.moon]
+base = "#232136"
+surface = "#2a273f"
+overlay = "#393552"
+muted = "#6e6a86"
+subtle = "#908caa"
+text = "#e0def4"
+love = "#eb6f92"
+gold = "#f6c177"
+rose = "#ea9a97"
+pine = "#3e8fb0"
+foam = "#9ccfd8"
+iris = "#c4a7e7"
+highlightLow = "#2a283e"
+highlightMed = "#44415a"
+highlightHigh = "#56526e"
+
+[set.dawn]
+base = "#faf4ed"
+surface = "#fffaf3"
+overlay = "#f2e9e1"
+muted = "#9893a5"
+subtle = "#797593"
+text = "#575279"
+love = "#b4637a"
+gold = "#ea9d34"
+rose = "#d7827e"
+pine = "#286983"
+foam = "#56949f"
+iris = "#907aa9"
+highlightLow = "#f4ede8"
+highlightMed = "#dfdad9"
+highlightHigh = "#cecacd"

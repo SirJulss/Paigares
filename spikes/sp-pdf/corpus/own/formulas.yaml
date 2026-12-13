@@ -1,0 +1,675 @@
+# SP-PDF own formula corpus, part (c). Written for this spike on 2026-12-13; licence CC0-1.0.
+# Each entry: m = module, d = display (true) or inline (false), t = LaTeX as a handwriting reader
+# would emit it (the KaTeX-accepted dialect). Modules:
+#   TI   Theoretische Informatik (sets, logic, automata, grammars, complexity)
+#   DT   Digitaltechnik (Boolean algebra, number systems, K-map minterms, circuits)
+#   LA   Lineare Algebra (matrices, determinants, Gauss steps, augmented matrices, vectors)
+#   BWL  Betriebswirtschaftslehre (cost, break-even, interest, investment, ratios)
+#   PM   Projektmanagement (PERT, earned value, network plans)
+#   PRG  Programmieren (big-O, sums, recurrences, hashing)
+#   WEB  Webengineering
+#   IKK  Interkulturelle Kommunikation
+#   MA   general maths that appears in all of them, align chains and cases
+# YAML single-quoted scalars keep backslashes literally; a quote inside is written ''.
+
+# ---------------------------------------------------------------- TI
+- {m: TI, d: true, t: 'A \cup B = \{x \mid x \in A \lor x \in B\}'}
+- {m: TI, d: true, t: 'A \cap B = \{ x \mid x \in A \land x \in B \}'}
+- {m: TI, d: true, t: 'A \setminus B = \{x \in A \mid x \notin B\}'}
+- {m: TI, d: false, t: '\overline{A} = U \setminus A'}
+- {m: TI, d: true, t: '\mathcal{P}(A) = \{ B \mid B \subseteq A \}'}
+- {m: TI, d: false, t: '|\mathcal{P}(A)| = 2^{|A|}'}
+- {m: TI, d: true, t: 'A \times B = \{(a, b) \mid a \in A, b \in B\}'}
+- {m: TI, d: false, t: '\emptyset \subseteq A'}
+- {m: TI, d: true, t: 'A = B \iff A \subseteq B \land B \subseteq A'}
+- {m: TI, d: true, t: '\overline{A \cup B} = \overline{A} \cap \overline{B}'}
+- {m: TI, d: true, t: '\neg (p \land q) \equiv \neg p \lor \neg q'}
+- {m: TI, d: false, t: 'p \rightarrow q \equiv \neg p \lor q'}
+- {m: TI, d: true, t: '\forall x \in \mathbb{N}\colon \exists y \in \mathbb{N}\colon y > x'}
+- {m: TI, d: true, t: '\neg \forall x\, P(x) \equiv \exists x\, \neg P(x)'}
+- {m: TI, d: true, t: '(p \rightarrow q) \land (q \rightarrow r) \models p \rightarrow r'}
+- {m: TI, d: false, t: 'R \subseteq A \times A'}
+- {m: TI, d: true, t: 'R^{-1} = \{(b, a) \mid (a, b) \in R\}'}
+- {m: TI, d: true, t: 'R \circ S = \{ (a, c) \mid \exists b\colon (a,b) \in R \land (b,c) \in S \}'}
+- {m: TI, d: true, t: '[a]_{\sim} = \{ b \in A \mid a \sim b \}'}
+- {m: TI, d: false, t: 'f\colon A \to B,\; x \mapsto x^2'}
+- {m: TI, d: true, t: 'f^{-1}(\{b\}) = \{a \in A \mid f(a) = b\}'}
+- {m: TI, d: true, t: 'M = (Q, \Sigma, \delta, q_0, F)'}
+- {m: TI, d: false, t: '\delta\colon Q \times \Sigma \to Q'}
+- {m: TI, d: false, t: '\delta(q_0, a) = q_1'}
+- {m: TI, d: true, t: '\hat{\delta}(q, wa) = \delta(\hat{\delta}(q, w), a)'}
+- {m: TI, d: false, t: '\hat{\delta}(q, \varepsilon) = q'}
+- {m: TI, d: true, t: 'L(M) = \{ w \in \Sigma^* \mid \hat{\delta}(q_0, w) \in F \}'}
+- {m: TI, d: true, t: '\delta\colon Q \times (\Sigma \cup \{\varepsilon\}) \to \mathcal{P}(Q)'}
+- {m: TI, d: false, t: '\delta(q_0, 0) = \{q_0, q_1\}'}
+- {m: TI, d: true, t: 'Q'' = \mathcal{P}(Q), \quad F'' = \{ S \subseteq Q \mid S \cap F \neq \emptyset \}'}
+- {m: TI, d: true, t: '\Sigma^* = \bigcup_{n \geq 0} \Sigma^n'}
+- {m: TI, d: false, t: '\Sigma^+ = \Sigma^* \setminus \{\varepsilon\}'}
+- {m: TI, d: false, t: '|w| = n, \quad w = a_1 a_2 \cdots a_n'}
+- {m: TI, d: true, t: 'L_1 \cdot L_2 = \{ uv \mid u \in L_1, v \in L_2 \}'}
+- {m: TI, d: true, t: 'L^* = \bigcup_{k \in \mathbb{N}_0} L^k'}
+- {m: TI, d: false, t: 'L = \{ a^n b^n \mid n \geq 1 \}'}
+- {m: TI, d: true, t: 'L = \{ w \in \{a, b\}^* \mid |w|_a = |w|_b \}'}
+- {m: TI, d: false, t: 'G = (V, \Sigma, P, S)'}
+- {m: TI, d: true, t: 'S \to aSb \mid \varepsilon'}
+- {m: TI, d: true, t: 'S \rightarrow AB, \quad A \rightarrow aA \mid a, \quad B \rightarrow bB \mid b'}
+- {m: TI, d: true, t: 'S \Rightarrow aSb \Rightarrow aaSbb \Rightarrow aabb'}
+- {m: TI, d: false, t: 'S \Rightarrow^* w'}
+- {m: TI, d: true, t: 'L(G) = \{ w \in \Sigma^* \mid S \Rightarrow_G^* w \}'}
+- {m: TI, d: true, t: 'E \to E + T \mid T, \quad T \to T \cdot F \mid F, \quad F \to (E) \mid a'}
+- {m: TI, d: true, t: '\exists n \in \mathbb{N}\; \forall z \in L, |z| \geq n\; \exists u, v, w\colon z = uvw'}
+- {m: TI, d: true, t: '|uv| \leq n, \quad |v| \geq 1, \quad \forall i \geq 0\colon uv^iw \in L'}
+- {m: TI, d: true, t: 'z = a^n b^n = \underbrace{a^{n-k}}_{u}\,\underbrace{a^{k}}_{v}\,\underbrace{b^{n}}_{w}'}
+- {m: TI, d: true, t: 'uv^2w = a^{n+k}b^n \notin L'}
+- m: TI
+  d: true
+  t: |-
+    \begin{array}{c|cc}
+    \delta & a & b \\ \hline
+    \rightarrow q_0 & q_1 & q_0 \\
+    q_1 & q_1 & q_2 \\
+    * q_2 & q_2 & q_2
+    \end{array}
+- {m: TI, d: false, t: '\delta(q, a, Z) = \{(q, AZ)\}'}
+- {m: TI, d: false, t: '\delta(q_0, 0) = (q_1, 1, R)'}
+- {m: TI, d: true, t: 'M = (Q, \Sigma, \Gamma, \delta, q_0, \square, F)'}
+- {m: TI, d: false, t: '\mathrm{P} \subseteq \mathrm{NP}'}
+- {m: TI, d: true, t: 'A \leq_p B \land B \in \mathrm{P} \implies A \in \mathrm{P}'}
+- {m: TI, d: true, t: '\mathrm{SAT} = \{ \langle F \rangle \mid F \text{ ist erfüllbar} \}'}
+- {m: TI, d: true, t: 'H = \{ \langle M, w \rangle \mid M \text{ hält auf } w \}'}
+- {m: TI, d: true, t: '\chi_A(x) = \begin{cases} 1 & x \in A \\ 0 & \text{sonst} \end{cases}'}
+- {m: TI, d: false, t: '(a \mid b)^* abb'}
+- {m: TI, d: false, t: 'r = (0 + 1)^* 0 1'}
+- {m: TI, d: true, t: 'L(r_1 + r_2) = L(r_1) \cup L(r_2)'}
+- {m: TI, d: true, t: '\varphi = (x_1 \lor \neg x_2) \land (\neg x_1 \lor x_3)'}
+- {m: TI, d: true, t: '\mathrm{TIME}(f(n)) \subseteq \mathrm{SPACE}(f(n))'}
+- {m: TI, d: true, t: '\{ 0^n 1^n 2^n \mid n \geq 0 \} \notin \mathrm{CFL}'}
+- {m: TI, d: true, t: '(q_0, aab, Z_0) \vdash (q_0, ab, AZ_0) \vdash^* (q_f, \varepsilon, \varepsilon)'}
+- {m: TI, d: false, t: '\Sigma = \{0, 1\}, \quad \Gamma = \{0, 1, \square\}'}
+- {m: TI, d: false, t: '\mathbb{N} = \{0, 1, 2, \dots\}'}
+- {m: TI, d: false, t: 'P(n) \Rightarrow P(n+1)'}
+- {m: TI, d: true, t: '\lvert A \cup B \rvert = \lvert A \rvert + \lvert B \rvert - \lvert A \cap B \rvert'}
+- {m: TI, d: true, t: '\bigcap_{i \in I} A_i \subseteq \bigcup_{i=1}^{n} A_i'}
+- {m: TI, d: true, t: 'x \equiv_L y \iff \forall z \in \Sigma^*\colon (xz \in L \iff yz \in L)'}
+- {m: TI, d: false, t: '\mathrm{index}(\equiv_L) < \infty'}
+- {m: TI, d: false, t: 'A \to BC \mid a'}
+- m: TI
+  d: true
+  t: |-
+    \begin{aligned}
+    S &\Rightarrow aSb \\
+      &\Rightarrow aaSbb \\
+      &\Rightarrow aabb
+    \end{aligned}
+- m: TI
+  d: true
+  t: |-
+    \begin{array}{cc|c}
+    p & q & p \rightarrow q \\ \hline
+    0 & 0 & 1 \\
+    0 & 1 & 1 \\
+    1 & 0 & 0 \\
+    1 & 1 & 1
+    \end{array}
+- {m: TI, d: true, t: 'L_{\text{regulär}} \subsetneq L_{\text{kontextfrei}} \subsetneq L_{\text{entscheidbar}}'}
+- {m: TI, d: true, t: '\delta(\{q_0, q_1\}, a) = \delta(q_0, a) \cup \delta(q_1, a)'}
+- {m: TI, d: false, t: 'q_0 \xrightarrow{a} q_1'}
+- {m: TI, d: true, t: 'E(q) = \{ p \in Q \mid q \xrightarrow{\varepsilon^*} p \}'}
+- {m: TI, d: false, t: 'n \in \mathbb{N} \setminus \{0\}'}
+- {m: TI, d: true, t: '\mathrm{NP} = \bigcup_{k \in \mathbb{N}} \mathrm{NTIME}(n^k)'}
+
+# ---------------------------------------------------------------- DT
+- {m: DT, d: true, t: '(1011)_2 = 1 \cdot 2^3 + 0 \cdot 2^2 + 1 \cdot 2^1 + 1 \cdot 2^0 = 11_{10}'}
+- {m: DT, d: true, t: '(2\mathrm{F})_{16} = 2 \cdot 16 + 15 = 47'}
+- {m: DT, d: false, t: '47_{10} = 101111_2'}
+- {m: DT, d: false, t: '(0.625)_{10} = (0.101)_2'}
+- {m: DT, d: true, t: 'Z = \sum_{i=0}^{n-1} b_i \cdot 2^i'}
+- {m: DT, d: false, t: '-x = \overline{x} + 1'}
+- {m: DT, d: false, t: '-5 \mapsto 1011_2'}
+- {m: DT, d: true, t: 'x_{\text{min}} = -2^{n-1}, \quad x_{\text{max}} = 2^{n-1} - 1'}
+- {m: DT, d: true, t: 'A \cdot (B + C) = A \cdot B + A \cdot C'}
+- {m: DT, d: false, t: 'A + \overline{A} = 1'}
+- {m: DT, d: false, t: 'A \cdot \overline{A} = 0'}
+- {m: DT, d: true, t: '\overline{A + B} = \overline{A} \cdot \overline{B}'}
+- {m: DT, d: true, t: '\overline{A \cdot B} = \overline{A} + \overline{B}'}
+- {m: DT, d: false, t: 'A + A \cdot B = A'}
+- {m: DT, d: true, t: 'A \oplus B = A \overline{B} + \overline{A} B'}
+- {m: DT, d: true, t: 'Y = \overline{\overline{A} \cdot \overline{B}}'}
+- {m: DT, d: true, t: 'f(x_1, x_2, x_3) = \sum m(1, 3, 5, 7)'}
+- {m: DT, d: true, t: 'f = \prod M(0, 2, 4, 6)'}
+- {m: DT, d: true, t: 'f(a,b,c,d) = \sum m(0, 2, 5, 7, 8, 10, 13, 15)'}
+- {m: DT, d: true, t: 'f = \overline{b}\,\overline{d} + b d'}
+- {m: DT, d: false, t: 'm_5 = x_1 \overline{x_2} x_3'}
+- {m: DT, d: false, t: 'M_2 = x_1 + \overline{x_2} + x_3'}
+- {m: DT, d: true, t: 'f = \overline{x_1}\,\overline{x_2} x_3 + \overline{x_1} x_2 x_3 + x_1 \overline{x_2} x_3'}
+- {m: DT, d: true, t: 'f = \overline{x_1} x_3 + \overline{x_2} x_3'}
+- {m: DT, d: false, t: 'f = x_3 (\overline{x_1} + \overline{x_2})'}
+- m: DT
+  d: true
+  t: |-
+    \begin{array}{c|cccc}
+     & \overline{C}\,\overline{D} & \overline{C}D & CD & C\overline{D} \\ \hline
+    \overline{A}\,\overline{B} & 1 & 0 & 0 & 1 \\
+    \overline{A}B & 0 & 1 & 1 & 0 \\
+    AB & 0 & 1 & 1 & 0 \\
+    A\overline{B} & 1 & 0 & 0 & 1
+    \end{array}
+- m: DT
+  d: true
+  t: |-
+    \begin{array}{cc|c}
+    A & B & A \oplus B \\ \hline
+    0 & 0 & 0 \\
+    0 & 1 & 1 \\
+    1 & 0 & 1 \\
+    1 & 1 & 0
+    \end{array}
+- {m: DT, d: true, t: 'S = A \oplus B, \quad C_{\text{out}} = A \cdot B'}
+- {m: DT, d: false, t: 'S = A \oplus B \oplus C_{\text{in}}'}
+- {m: DT, d: true, t: 'C_{\text{out}} = A B + C_{\text{in}} (A \oplus B)'}
+- {m: DT, d: true, t: 'Q_{n+1} = S + \overline{R} \cdot Q_n'}
+- {m: DT, d: false, t: 'Q^{+} = D'}
+- {m: DT, d: true, t: 'Q^{+} = J \overline{Q} + \overline{K} Q'}
+- {m: DT, d: false, t: 'Q^{+} = T \oplus Q'}
+- {m: DT, d: false, t: 'f_{\max} = \frac{1}{t_{pd}}'}
+- {m: DT, d: true, t: 't_{\text{pd}} = \max(t_{pHL}, t_{pLH})'}
+- {m: DT, d: false, t: 'N = 2^n'}
+- {m: DT, d: false, t: '\log_2 256 = 8'}
+- {m: DT, d: true, t: 'd(x, y) = \sum_{i=1}^{n} x_i \oplus y_i'}
+- {m: DT, d: false, t: 'd_{\min} \geq 2t + 1'}
+- {m: DT, d: false, t: '9_{10} = 1001_{\text{BCD}}'}
+- {m: DT, d: false, t: 'g_i = b_i \oplus b_{i+1}'}
+- {m: DT, d: true, t: '(A + B)(A + C) = A + BC'}
+- {m: DT, d: true, t: '\overline{x} \cdot y + x \cdot \overline{y} = x \oplus y'}
+- {m: DT, d: true, t: 'Y = \overline{S} \cdot I_0 + S \cdot I_1'}
+- {m: DT, d: false, t: 'P = C_L \cdot V_{DD}^2 \cdot f'}
+- {m: DT, d: false, t: 'U = R \cdot I'}
+- {m: DT, d: false, t: 'R_{\text{ges}} = R_1 + R_2 + R_3'}
+- {m: DT, d: true, t: '\frac{1}{R_{\text{ges}}} = \frac{1}{R_1} + \frac{1}{R_2}'}
+- {m: DT, d: true, t: 'U_2 = U \cdot \frac{R_2}{R_1 + R_2}'}
+- {m: DT, d: false, t: '1\,\mathrm{KiB} = 2^{10}\,\mathrm{B} = 1024\,\mathrm{B}'}
+- m: DT
+  d: true
+  t: |-
+    \begin{array}{r}
+      0110 \\
+    + 0111 \\ \hline
+      1101
+    \end{array}
+- {m: DT, d: false, t: '\text{NAND}(A, B) = \overline{A \wedge B}'}
+- {m: DT, d: false, t: 'x \vee y = \neg(\neg x \wedge \neg y)'}
+- m: DT
+  d: true
+  t: |-
+    \begin{aligned}
+    f &= \overline{A}BC + A\overline{B}C + ABC \\
+      &= BC(\overline{A} + A) + A\overline{B}C \\
+      &= BC + A\overline{B}C \\
+      &= C(B + A\overline{B}) = C(A + B)
+    \end{aligned}
+- {m: DT, d: false, t: '0{,}1_{10} = 0{,}0\overline{0011}_2'}
+- {m: DT, d: true, t: '(255)_{10} = (\mathrm{FF})_{16} = (377)_8'}
+- {m: DT, d: true, t: '1011_2 = ((1 \cdot 2 + 0) \cdot 2 + 1) \cdot 2 + 1'}
+- {m: DT, d: false, t: '\text{Wertebereich: } [-128, 127]'}
+- {m: DT, d: true, t: 'f(A,B,C) = \overline{A}\,\overline{B} + \overline{A}C + BC'}
+- {m: DT, d: true, t: 'f = \sum m(1, 2, 6) + \sum d(0, 7)'}
+- {m: DT, d: false, t: 'A \uparrow B = \overline{A \cdot B}'}
+- {m: DT, d: false, t: 'A \downarrow B = \overline{A + B}'}
+- {m: DT, d: true, t: 'Q_A Q_B Q_C\colon 000 \to 001 \to 011 \to 111 \to 110 \to 100 \to 000'}
+
+# ---------------------------------------------------------------- LA
+- {m: LA, d: true, t: 'A = \begin{pmatrix} 1 & 2 \\ 3 & 4 \end{pmatrix}'}
+- {m: LA, d: true, t: 'A^T = \begin{pmatrix} 1 & 3 \\ 2 & 4 \end{pmatrix}'}
+- {m: LA, d: true, t: '\det(A) = \begin{vmatrix} a & b \\ c & d \end{vmatrix} = ad - bc'}
+- {m: LA, d: true, t: '\det\begin{pmatrix} 2 & 1 \\ 1 & 3 \end{pmatrix} = 2 \cdot 3 - 1 \cdot 1 = 5'}
+- {m: LA, d: true, t: '\det(A) = a_{11}a_{22}a_{33} + a_{12}a_{23}a_{31} + a_{13}a_{21}a_{32} - a_{13}a_{22}a_{31} - a_{11}a_{23}a_{32} - a_{12}a_{21}a_{33}'}
+- {m: LA, d: true, t: '\det(A) = \sum_{j=1}^{n} (-1)^{i+j} a_{ij} \det(A_{ij})'}
+- {m: LA, d: false, t: '\det(AB) = \det(A) \cdot \det(B)'}
+- {m: LA, d: true, t: 'A^{-1} = \frac{1}{ad - bc} \begin{pmatrix} d & -b \\ -c & a \end{pmatrix}'}
+- {m: LA, d: false, t: 'A A^{-1} = A^{-1} A = E_n'}
+- {m: LA, d: true, t: 'E_3 = \begin{pmatrix} 1 & 0 & 0 \\ 0 & 1 & 0 \\ 0 & 0 & 1 \end{pmatrix}'}
+- m: LA
+  d: true
+  t: |-
+    \left(\begin{array}{ccc|c}
+    1 & 2 & -1 & 3 \\
+    2 & 1 & 1 & 4 \\
+    3 & -1 & 2 & 1
+    \end{array}\right)
+- m: LA
+  d: true
+  t: |-
+    \left(\begin{array}{cc|c} 1 & 2 & 3 \\ 2 & 5 & 8 \end{array}\right)
+    \xrightarrow{II - 2 \cdot I}
+    \left(\begin{array}{cc|c} 1 & 2 & 3 \\ 0 & 1 & 2 \end{array}\right)
+- m: LA
+  d: true
+  t: |-
+    \begin{array}{rrr|r|l}
+    1 & 1 & 1 & 6 & \\
+    2 & -1 & 1 & 3 & II - 2 \cdot I \\
+    1 & 2 & -1 & 2 & III - I
+    \end{array}
+- {m: LA, d: true, t: 'A \overset{II - 2I}{\longrightarrow} A'''}
+- {m: LA, d: true, t: '\begin{pmatrix} 1 & 2 \\ 2 & 4 \end{pmatrix} \sim \begin{pmatrix} 1 & 2 \\ 0 & 0 \end{pmatrix}'}
+- {m: LA, d: false, t: '\operatorname{rang}(A) = 2'}
+- {m: LA, d: true, t: '\operatorname{rang}(A) = \operatorname{rang}(A \mid b) = n'}
+- {m: LA, d: true, t: '\ker(A) = \{ x \in \mathbb{R}^n \mid Ax = 0 \}'}
+- {m: LA, d: true, t: '\operatorname{Bild}(A) = \{ Ax \mid x \in \mathbb{R}^n \}'}
+- {m: LA, d: true, t: '\dim \ker(A) + \operatorname{rang}(A) = n'}
+- {m: LA, d: true, t: '\vec{v} = \begin{pmatrix} 1 \\ -2 \\ 3 \end{pmatrix}'}
+- {m: LA, d: true, t: '\vec{a} \cdot \vec{b} = a_1 b_1 + a_2 b_2 + a_3 b_3'}
+- {m: LA, d: true, t: '\|\vec{v}\| = \sqrt{v_1^2 + v_2^2 + v_3^2}'}
+- {m: LA, d: true, t: '\cos \varphi = \frac{\vec{a} \cdot \vec{b}}{\|\vec{a}\| \, \|\vec{b}\|}'}
+- {m: LA, d: true, t: '\vec{a} \times \vec{b} = \begin{pmatrix} a_2 b_3 - a_3 b_2 \\ a_3 b_1 - a_1 b_3 \\ a_1 b_2 - a_2 b_1 \end{pmatrix}'}
+- {m: LA, d: true, t: '\lambda_1 \vec{v}_1 + \lambda_2 \vec{v}_2 + \dots + \lambda_k \vec{v}_k = \vec{0}'}
+- {m: LA, d: true, t: '\operatorname{span}(v_1, \ldots, v_k) = \left\{ \sum_{i=1}^{k} \lambda_i v_i \;\middle|\; \lambda_i \in \mathbb{R} \right\}'}
+- {m: LA, d: false, t: '\det(A - \lambda E) = 0'}
+- {m: LA, d: true, t: 'A\vec{x} = \lambda \vec{x}, \quad \vec{x} \neq \vec{0}'}
+- {m: LA, d: true, t: '\chi_A(\lambda) = \lambda^2 - 5\lambda + 6 = (\lambda - 2)(\lambda - 3)'}
+- {m: LA, d: true, t: '\begin{vmatrix} 2-\lambda & 1 \\ 1 & 2-\lambda \end{vmatrix} = (2-\lambda)^2 - 1'}
+- {m: LA, d: true, t: '(AB)_{ij} = \sum_{k=1}^{n} a_{ik} b_{kj}'}
+- {m: LA, d: true, t: '\begin{pmatrix} 1 & 2 \\ 3 & 4 \end{pmatrix} \begin{pmatrix} 5 \\ 6 \end{pmatrix} = \begin{pmatrix} 17 \\ 39 \end{pmatrix}'}
+- {m: LA, d: true, t: 'A = \begin{pmatrix} a_{11} & \cdots & a_{1n} \\ \vdots & \ddots & \vdots \\ a_{m1} & \cdots & a_{mn} \end{pmatrix}'}
+- {m: LA, d: false, t: 'A \in \mathbb{R}^{m \times n}'}
+- m: LA
+  d: true
+  t: |-
+    \begin{aligned}
+    x_1 + 2x_2 - x_3 &= 3 \\
+    2x_1 + x_2 + x_3 &= 4 \\
+    3x_1 - x_2 + 2x_3 &= 1
+    \end{aligned}
+- {m: LA, d: true, t: '\left\{ \begin{array}{l} x + y = 2 \\ x - y = 0 \end{array} \right.'}
+- {m: LA, d: true, t: '\mathbb{L} = \left\{ \begin{pmatrix} 1 \\ 1 \\ 0 \end{pmatrix} + t \begin{pmatrix} -1 \\ 1 \\ 1 \end{pmatrix} \;\middle|\; t \in \mathbb{R} \right\}'}
+- {m: LA, d: true, t: 'x_i = \frac{\det(A_i)}{\det(A)}'}
+- {m: LA, d: false, t: '(AB)^T = B^T A^T'}
+- {m: LA, d: false, t: '(AB)^{-1} = B^{-1} A^{-1}'}
+- {m: LA, d: true, t: 'B = \begin{bmatrix} 0 & 1 \\ -1 & 0 \end{bmatrix}'}
+- {m: LA, d: true, t: 'R_\varphi = \begin{pmatrix} \cos\varphi & -\sin\varphi \\ \sin\varphi & \cos\varphi \end{pmatrix}'}
+- {m: LA, d: false, t: 'B = \{ \vec{e}_1, \vec{e}_2, \vec{e}_3 \}'}
+- {m: LA, d: true, t: 'f(\lambda x + \mu y) = \lambda f(x) + \mu f(y)'}
+- {m: LA, d: true, t: 'D = \operatorname{diag}(\lambda_1, \ldots, \lambda_n), \quad A = S D S^{-1}'}
+- m: LA
+  d: true
+  t: |-
+    \begin{pmatrix} 2 & 4 & 2 \\ 1 & 3 & 2 \end{pmatrix}
+    \xrightarrow{\frac{1}{2} I}
+    \begin{pmatrix} 1 & 2 & 1 \\ 1 & 3 & 2 \end{pmatrix}
+    \xrightarrow{II - I}
+    \begin{pmatrix} 1 & 2 & 1 \\ 0 & 1 & 1 \end{pmatrix}
+- {m: LA, d: true, t: '\begin{pmatrix} 0 & 1 \\ 1 & 2 \end{pmatrix} \xrightarrow{I \leftrightarrow II} \begin{pmatrix} 1 & 2 \\ 0 & 1 \end{pmatrix}'}
+- {m: LA, d: true, t: 'A \overset{\text{III} + 2\,\text{II}}{\leadsto} A'''}
+- {m: LA, d: false, t: '\det(A) = \prod_{i=1}^{n} a_{ii}'}
+- {m: LA, d: false, t: '\langle x, y \rangle = x^T y'}
+- {m: LA, d: false, t: '\langle u, v \rangle = 0 \iff u \perp v'}
+- {m: LA, d: true, t: '\vec{b}_2 = \vec{a}_2 - \frac{\langle \vec{a}_2, \vec{b}_1 \rangle}{\langle \vec{b}_1, \vec{b}_1 \rangle} \vec{b}_1'}
+- {m: LA, d: true, t: '\operatorname{proj}_{\vec{b}}(\vec{a}) = \frac{\vec{a} \cdot \vec{b}}{\vec{b} \cdot \vec{b}} \vec{b}'}
+- {m: LA, d: true, t: '\begin{vmatrix} 1 & 2 & 3 \\ 0 & 1 & 4 \\ 5 & 6 & 0 \end{vmatrix} = 1'}
+- {m: LA, d: true, t: '\begin{pmatrix} A & 0 \\ 0 & B \end{pmatrix}'}
+- {m: LA, d: false, t: '\left(\begin{smallmatrix} 1 & 0 \\ 0 & 1 \end{smallmatrix}\right)'}
+- {m: LA, d: false, t: '\mathbb{R}^n \to \mathbb{R}^m,\; x \mapsto Ax'}
+- {m: LA, d: true, t: '\operatorname{Spur}(A) = \sum_{i=1}^{n} a_{ii}'}
+- {m: LA, d: true, t: '\lambda_{1,2} = \frac{\operatorname{Spur}(A)}{2} \pm \sqrt{\frac{\operatorname{Spur}(A)^2}{4} - \det(A)}'}
+- {m: LA, d: true, t: 'g\colon \vec{x} = \vec{p} + t \cdot \vec{u}, \; t \in \mathbb{R}'}
+- {m: LA, d: true, t: 'E\colon \vec{n} \cdot (\vec{x} - \vec{p}) = 0'}
+- {m: LA, d: false, t: 'E\colon 2x_1 - x_2 + 3x_3 = 5'}
+- {m: LA, d: true, t: 'd = \frac{|\vec{n} \cdot \vec{q} - b|}{\|\vec{n}\|}'}
+- {m: LA, d: true, t: '\left(\begin{array}{ccc|c} 1 & 2 & 3 & 4 \\ 0 & 1 & 2 & 3 \\ 0 & 0 & 0 & 1 \end{array}\right) \Rightarrow \mathbb{L} = \emptyset'}
+- m: LA
+  d: true
+  t: |-
+    \left(\begin{array}{ccc|c}
+    1 & 0 & 0 & 2 \\
+    0 & 1 & 0 & -1 \\
+    0 & 0 & 1 & 3
+    \end{array}\right)
+- {m: LA, d: true, t: '\left(A \mid E\right) \rightsquigarrow \left(E \mid A^{-1}\right)'}
+- {m: LA, d: false, t: '\det(\lambda A) = \lambda^n \det(A)'}
+- {m: LA, d: false, t: '\vec{x} = x_1 \vec{e}_1 + x_2 \vec{e}_2'}
+- {m: LA, d: true, t: '\begin{bmatrix} 1 & 2 & 3 \\ 4 & 5 & 6 \end{bmatrix}^T = \begin{bmatrix} 1 & 4 \\ 2 & 5 \\ 3 & 6 \end{bmatrix}'}
+- {m: LA, d: true, t: '\dim(U + W) = \dim U + \dim W - \dim(U \cap W)'}
+- m: LA
+  d: true
+  t: |-
+    \left(\begin{array}{ccc|c}
+    1 & 1 & 1 & 6 \\
+    2 & -1 & 1 & 3 \\
+    1 & 2 & -1 & 2
+    \end{array}\right)
+    \begin{array}{l}
+    \\
+    II - 2I \\
+    III - I
+    \end{array}
+- m: LA
+  d: true
+  t: |-
+    \left(\begin{array}{ccc|c}
+    1 & 1 & 1 & 6 \\
+    0 & -3 & -1 & -9 \\
+    0 & 1 & -2 & -4
+    \end{array}\right)
+    \xrightarrow{3 \cdot III + II}
+    \left(\begin{array}{ccc|c}
+    1 & 1 & 1 & 6 \\
+    0 & -3 & -1 & -9 \\
+    0 & 0 & -7 & -21
+    \end{array}\right)
+- {m: LA, d: true, t: '\Rightarrow x_3 = 3, \quad x_2 = 2, \quad x_1 = 1'}
+- {m: LA, d: true, t: 'A^{-1} = \begin{pmatrix} 1 & 2 \\ 3 & 4 \end{pmatrix}^{-1} = \begin{pmatrix} -2 & 1 \\ \frac{3}{2} & -\frac{1}{2} \end{pmatrix}'}
+- {m: LA, d: true, t: '\det \begin{pmatrix} 1 & 2 & 0 \\ 3 & 1 & 4 \\ 0 & 2 & 1 \end{pmatrix} = 1 \cdot \begin{vmatrix} 1 & 4 \\ 2 & 1 \end{vmatrix} - 2 \cdot \begin{vmatrix} 3 & 4 \\ 0 & 1 \end{vmatrix} + 0'}
+- {m: LA, d: false, t: 'U \leq V'}
+- {m: LA, d: true, t: 'V = U \oplus W \iff V = U + W \land U \cap W = \{0\}'}
+- {m: LA, d: true, t: '\Phi_B\colon V \to K^n,\; v \mapsto (\lambda_1, \ldots, \lambda_n)^T'}
+- {m: LA, d: true, t: 'M_{B''}^{B}(f) = T_{B''}^{B} \cdot M_{B}^{B}(f) \cdot T_{B}^{B''}'}
+
+# ---------------------------------------------------------------- BWL
+- {m: BWL, d: true, t: 'K(x) = K_f + k_v \cdot x'}
+- {m: BWL, d: false, t: 'E(x) = p \cdot x'}
+- {m: BWL, d: true, t: 'G(x) = E(x) - K(x) = (p - k_v) \cdot x - K_f'}
+- {m: BWL, d: true, t: 'x_{BE} = \frac{K_f}{p - k_v}'}
+- {m: BWL, d: true, t: 'x_{BE} = \frac{12\,000\,\text{€}}{50\,\text{€} - 30\,\text{€}} = 600 \text{ Stück}'}
+- {m: BWL, d: false, t: 'db = p - k_v'}
+- {m: BWL, d: false, t: 'DB = (p - k_v) \cdot x'}
+- {m: BWL, d: true, t: 'k(x) = \frac{K(x)}{x} = \frac{K_f}{x} + k_v'}
+- {m: BWL, d: false, t: 'K''(x) = k_v'}
+- {m: BWL, d: true, t: 'K_n = K_0 \cdot (1 + i)^n'}
+- {m: BWL, d: true, t: 'K_n = K_0 \cdot \left(1 + \frac{p}{100}\right)^n'}
+- {m: BWL, d: true, t: 'Z = \frac{K \cdot p \cdot t}{100 \cdot 360}'}
+- {m: BWL, d: true, t: 'K_0 = \frac{K_n}{(1 + i)^n}'}
+- {m: BWL, d: true, t: 'C_0 = -I_0 + \sum_{t=1}^{n} \frac{CF_t}{(1 + i)^t}'}
+- {m: BWL, d: true, t: 'A = K_0 \cdot \frac{i (1+i)^n}{(1+i)^n - 1}'}
+- {m: BWL, d: true, t: 'RBF = \frac{(1 + i)^n - 1}{i (1 + i)^n}'}
+- {m: BWL, d: true, t: '0 = -I_0 + \sum_{t=1}^{n} \frac{CF_t}{(1 + r)^t}'}
+- {m: BWL, d: true, t: '\text{ROI} = \frac{\text{Gewinn}}{\text{Kapital}} \cdot 100\,\%'}
+- {m: BWL, d: true, t: '\text{Umsatzrendite} = \frac{\text{Gewinn}}{\text{Umsatz}} \cdot 100\,\%'}
+- {m: BWL, d: true, t: '\text{ROI} = \text{Umsatzrendite} \cdot \text{Kapitalumschlag}'}
+- {m: BWL, d: true, t: '\text{EK-Rentabilität} = \frac{\text{Jahresüberschuss}}{\text{Eigenkapital}}'}
+- {m: BWL, d: true, t: 'r_{EK} = r_{GK} + (r_{GK} - i) \cdot \frac{FK}{EK}'}
+- {m: BWL, d: true, t: 'x_{\text{opt}} = \sqrt{\frac{2 \cdot M \cdot K_B}{p \cdot l}}'}
+- {m: BWL, d: true, t: 'K_{\text{ges}} = \frac{M}{x} K_B + \frac{x}{2} \cdot p \cdot l'}
+- {m: BWL, d: true, t: '\text{Liquidität 1. Grades} = \frac{\text{flüssige Mittel}}{\text{kurzfr. Verbindlichkeiten}} \cdot 100\,\%'}
+- {m: BWL, d: true, t: 'a = \frac{AW - RW}{n}'}
+- {m: BWL, d: false, t: 'R_t = AW \cdot (1 - q)^t'}
+- {m: BWL, d: true, t: '\varepsilon = \frac{\Delta x / x}{\Delta p / p}'}
+- {m: BWL, d: true, t: '\varepsilon = \frac{dx}{dp} \cdot \frac{p}{x}'}
+- {m: BWL, d: true, t: 'G''(x) = 0 \iff E''(x) = K''(x)'}
+- {m: BWL, d: false, t: 'p(x) = a - b \cdot x'}
+- {m: BWL, d: true, t: 'E(x) = p(x) \cdot x = a x - b x^2'}
+- {m: BWL, d: true, t: 'x_C = \frac{a - k_v}{2b}'}
+- {m: BWL, d: true, t: '\text{Produktivität} = \frac{\text{Output}}{\text{Input}}'}
+- {m: BWL, d: true, t: '\text{Wirtschaftlichkeit} = \frac{\text{Ertrag}}{\text{Aufwand}}'}
+- {m: BWL, d: true, t: 'C_0 = -100\,000 + \frac{40\,000}{1{,}08} + \frac{50\,000}{1{,}08^2} + \frac{30\,000}{1{,}08^3}'}
+- {m: BWL, d: false, t: '\text{Bilanzsumme} = EK + FK'}
+- {m: BWL, d: true, t: '\text{Eigenkapitalquote} = \frac{EK}{EK + FK} \cdot 100\,\%'}
+- {m: BWL, d: false, t: 'K''(x) = \frac{dK}{dx}'}
+- m: BWL
+  d: true
+  t: |-
+    \begin{aligned}
+    K_3 &= 5000 \cdot 1{,}04^3 \\
+        &= 5000 \cdot 1{,}124864 \\
+        &\approx 5624{,}32
+    \end{aligned}
+- m: BWL
+  d: true
+  t: |-
+    \begin{aligned}
+    E(x) &= K(x) \\
+    50x &= 12\,000 + 30x \\
+    20x &= 12\,000 \\
+    x &= 600
+    \end{aligned}
+- {m: BWL, d: false, t: '\text{MwSt} = 0{,}19 \cdot \text{Netto}'}
+- {m: BWL, d: false, t: '\text{Brutto} = \text{Netto} \cdot 1{,}19'}
+- {m: BWL, d: true, t: '\text{Umschlagshäufigkeit} = \frac{\text{Wareneinsatz}}{\varnothing \text{ Lagerbestand}}'}
+- {m: BWL, d: true, t: '\varnothing\,\text{Lagerdauer} = \frac{360}{\text{Umschlagshäufigkeit}}'}
+- m: BWL
+  d: true
+  t: |-
+    \begin{array}{lr}
+    \text{Materialeinzelkosten} & 100{,}00 \\
+    + \text{ MGK } 10\,\% & 10{,}00 \\ \hline
+    = \text{Materialkosten} & 110{,}00
+    \end{array}
+- {m: BWL, d: true, t: 'K(x) = 0{,}01x^3 - 0{,}6x^2 + 13x + 100'}
+- {m: BWL, d: true, t: 'x_{BE} = \frac{12\,000\,€}{50\,€ - 30\,€} = 600 \text{ Stück}'}
+- {m: BWL, d: true, t: 'i_{\text{eff}} = \left(1 + \frac{i_{\text{nom}}}{m}\right)^m - 1'}
+- {m: BWL, d: true, t: 'R_n = r \cdot \frac{q^n - 1}{q - 1}, \quad q = 1 + i'}
+- {m: BWL, d: true, t: '\text{Cashflow} = \text{Jahresüberschuss} + \text{Abschreibungen} + \Delta \text{Rückstellungen}'}
+- {m: BWL, d: true, t: 'p_{\min}^{\text{kurz}} = k_v, \quad p_{\min}^{\text{lang}} = k_v + \frac{K_f}{x}'}
+- {m: BWL, d: true, t: 'U = \sum_{j=1}^{m} p_j \cdot x_j'}
+
+# ---------------------------------------------------------------- PM
+- {m: PM, d: true, t: 't_e = \frac{a + 4m + b}{6}'}
+- {m: PM, d: false, t: '\sigma = \frac{b - a}{6}'}
+- {m: PM, d: true, t: '\sigma^2 = \left(\frac{b - a}{6}\right)^2'}
+- {m: PM, d: true, t: '\sigma_{\text{Pfad}} = \sqrt{\sum_{i} \sigma_i^2}'}
+- {m: PM, d: true, t: 'z = \frac{T - T_E}{\sigma_{T_E}}'}
+- {m: PM, d: false, t: 'SV = EV - PV'}
+- {m: PM, d: false, t: 'CV = EV - AC'}
+- {m: PM, d: true, t: 'SPI = \frac{EV}{PV}'}
+- {m: PM, d: true, t: 'CPI = \frac{EV}{AC}'}
+- {m: PM, d: true, t: 'EAC = \frac{BAC}{CPI}'}
+- {m: PM, d: false, t: 'ETC = EAC - AC'}
+- {m: PM, d: false, t: 'VAC = BAC - EAC'}
+- {m: PM, d: true, t: 'TCPI = \frac{BAC - EV}{BAC - AC}'}
+- {m: PM, d: false, t: 'FEZ_i = FAZ_i + D_i'}
+- {m: PM, d: true, t: 'FAZ_j = \max_{i \in V(j)} FEZ_i'}
+- {m: PM, d: false, t: 'SAZ_i = SEZ_i - D_i'}
+- {m: PM, d: true, t: 'SEZ_i = \min_{j \in N(i)} SAZ_j'}
+- {m: PM, d: true, t: 'GP_i = SAZ_i - FAZ_i = SEZ_i - FEZ_i'}
+- {m: PM, d: true, t: 'FP_i = \min_{j \in N(i)} FAZ_j - FEZ_i'}
+- {m: PM, d: true, t: 'GP_i = 0 \;\forall i \in \text{kritischer Pfad}'}
+- {m: PM, d: true, t: 'FGR = \frac{\text{Ist-Aufwand}}{\text{Ist-Aufwand} + \text{Restaufwand}}'}
+- {m: PM, d: true, t: 'N_j = \sum_{i=1}^{n} g_i \cdot e_{ij}, \quad \sum_{i=1}^{n} g_i = 1'}
+- {m: PM, d: true, t: 'K = \frac{n(n-1)}{2}'}
+- {m: PM, d: true, t: '\text{Risiko} = \text{Eintrittswahrscheinlichkeit} \cdot \text{Schadenshöhe}'}
+- {m: PM, d: true, t: 'FP = UFP \cdot \left(0{,}65 + 0{,}01 \cdot \sum_{i=1}^{14} F_i\right)'}
+- {m: PM, d: true, t: 'PM = 2{,}4 \cdot \text{KLOC}^{1{,}05}'}
+- {m: PM, d: true, t: 'T_{\text{dev}} = 2{,}5 \cdot PM^{0{,}38}'}
+- {m: PM, d: true, t: '\text{Kosten} = \sum_{k} h_k \cdot s_k'}
+- m: PM
+  d: true
+  t: |-
+    \begin{aligned}
+    FAZ_A &= 0, & FEZ_A &= 0 + 3 = 3 \\
+    FAZ_B &= 3, & FEZ_B &= 3 + 5 = 8
+    \end{aligned}
+- {m: PM, d: true, t: 'SPI = \frac{40\,000\,\text{€}}{50\,000\,\text{€}} = 0{,}8'}
+- {m: PM, d: true, t: 'EV = \text{PFG} \cdot BAC'}
+- {m: PM, d: true, t: 'P(T \leq 30) = \Phi\left(\frac{30 - 27}{2}\right) = \Phi(1{,}5) \approx 0{,}933'}
+- {m: PM, d: false, t: 'D_{\text{krit}} = \sum_{i \in \text{KP}} D_i'}
+- {m: PM, d: true, t: 'T_E = \sum_{i \in \text{KP}} t_{e,i} = 4 + 6 + 3 = 13'}
+
+# ---------------------------------------------------------------- PRG
+- {m: PRG, d: false, t: 'f(n) \in \mathcal{O}(g(n))'}
+- {m: PRG, d: true, t: '\mathcal{O}(g) = \{ f \mid \exists c > 0, n_0 \in \mathbb{N}\; \forall n \geq n_0\colon f(n) \leq c \cdot g(n) \}'}
+- {m: PRG, d: false, t: '3n^2 + 5n + 7 \in \mathcal{O}(n^2)'}
+- {m: PRG, d: true, t: 'T(n) = 2T\left(\frac{n}{2}\right) + n'}
+- {m: PRG, d: true, t: 'T(n) = 2T(n/2) + \Theta(n) \Rightarrow T(n) \in \Theta(n \log n)'}
+- m: PRG
+  d: true
+  t: |-
+    T(n) = \begin{cases}
+    \Theta(n^{\log_b a}) & \text{falls } f(n) \in \mathcal{O}(n^{\log_b a - \varepsilon}) \\
+    \Theta(n^{\log_b a} \log n) & \text{falls } f(n) \in \Theta(n^{\log_b a}) \\
+    \Theta(f(n)) & \text{falls } f(n) \in \Omega(n^{\log_b a + \varepsilon})
+    \end{cases}
+- {m: PRG, d: true, t: '\sum_{i=0}^{n-1} i = \frac{n(n-1)}{2}'}
+- {m: PRG, d: true, t: '\sum_{i=1}^{n} i^2 = \frac{n(n+1)(2n+1)}{6}'}
+- {m: PRG, d: true, t: '\sum_{k=0}^{n} 2^k = 2^{n+1} - 1'}
+- {m: PRG, d: true, t: '\sum_{k=0}^{\infty} q^k = \frac{1}{1 - q}, \quad |q| < 1'}
+- {m: PRG, d: false, t: '\log_2(n!) \in \Theta(n \log n)'}
+- {m: PRG, d: true, t: '\lim_{n \to \infty} \frac{f(n)}{g(n)} = 0 \Rightarrow f \in o(g)'}
+- {m: PRG, d: false, t: '\Omega(n \log n)'}
+- {m: PRG, d: true, t: '\mathcal{O}(1) \subset \mathcal{O}(\log n) \subset \mathcal{O}(n) \subset \mathcal{O}(n \log n) \subset \mathcal{O}(n^2) \subset \mathcal{O}(2^n)'}
+- {m: PRG, d: true, t: '\sum_{i=1}^{n} \sum_{j=i}^{n} 1 = \frac{n(n+1)}{2}'}
+- {m: PRG, d: true, t: 'T(n) = T(n-1) + n, \quad T(1) = 1'}
+- {m: PRG, d: true, t: 'F_n = F_{n-1} + F_{n-2}, \quad F_0 = 0, F_1 = 1'}
+- {m: PRG, d: true, t: 'F_n = \frac{1}{\sqrt{5}} \left( \left(\frac{1 + \sqrt{5}}{2}\right)^n - \left(\frac{1 - \sqrt{5}}{2}\right)^n \right)'}
+- {m: PRG, d: false, t: '\lfloor \log_2 n \rfloor + 1'}
+- {m: PRG, d: false, t: '\lceil n / 2 \rceil'}
+- {m: PRG, d: false, t: 'a \equiv b \pmod{n}'}
+- {m: PRG, d: false, t: 'h(k) = k \bmod m'}
+- {m: PRG, d: true, t: 'h(k, i) = (h''(k) + i) \bmod m'}
+- {m: PRG, d: false, t: '\alpha = \frac{n}{m}'}
+- {m: PRG, d: true, t: 'q = \left\lfloor \frac{a}{b} \right\rfloor, \quad r = a - q \cdot b'}
+- {m: PRG, d: false, t: '\gcd(a, b) = \gcd(b, a \bmod b)'}
+- {m: PRG, d: true, t: 'n! = \begin{cases} 1 & n = 0 \\ n \cdot (n-1)! & n > 0 \end{cases}'}
+- {m: PRG, d: false, t: '\{ P \}\; S\; \{ Q \}'}
+- {m: PRG, d: true, t: '\text{wp}(x := x + 1, x > 0) = (x + 1 > 0)'}
+- m: PRG
+  d: true
+  t: |-
+    \begin{aligned}
+    3n^2 + 5n &\leq 3n^2 + 5n^2 \\
+              &= 8n^2 \quad \text{für } n \geq 1
+    \end{aligned}
+- {m: PRG, d: true, t: 'x = (-1)^s \cdot 1{,}m \cdot 2^{e - 127}'}
+- {m: PRG, d: false, t: '\text{int}\colon [-2^{31}, 2^{31} - 1]'}
+- {m: PRG, d: true, t: '\text{mid} = \left\lfloor \frac{lo + hi}{2} \right\rfloor'}
+- {m: PRG, d: false, t: '\mathbb{E}[T(n)] = \mathcal{O}(n \log n)'}
+- {m: PRG, d: true, t: '\sum_{i=1}^{n} \frac{1}{i} = H_n \approx \ln n + \gamma'}
+- {m: PRG, d: true, t: '\log_b n = \frac{\log_a n}{\log_a b}'}
+- {m: PRG, d: false, t: 'n^{\log_b a}'}
+- {m: PRG, d: false, t: '\Theta(g) = \mathcal{O}(g) \cap \Omega(g)'}
+- {m: PRG, d: true, t: '\hat{c}_i = c_i + \Phi(D_i) - \Phi(D_{i-1})'}
+- {m: PRG, d: true, t: '|E| \leq \frac{|V|(|V| - 1)}{2}'}
+- {m: PRG, d: true, t: 'd(v) = \min_{(u,v) \in E} \{ d(u) + w(u, v) \}'}
+- {m: PRG, d: false, t: '\mathcal{O}((|V| + |E|) \log |V|)'}
+- {m: PRG, d: true, t: 'C(n) = \sum_{i=1}^{n-1} (n - i) = \frac{n(n-1)}{2} \in \Theta(n^2)'}
+- {m: PRG, d: false, t: 'i \gets i + 1'}
+- {m: PRG, d: true, t: '\text{fib}(n) = \text{fib}(n-1) + \text{fib}(n-2)'}
+- {m: PRG, d: false, t: '2^{10} = 1024'}
+
+# ---------------------------------------------------------------- WEB
+- {m: WEB, d: true, t: '\text{Ladezeit} = \frac{\text{Dateigröße}}{\text{Bandbreite}}'}
+- {m: WEB, d: true, t: 't = \frac{2\,\text{MB} \cdot 8}{50\,\text{Mbit/s}} = 0{,}32\,\text{s}'}
+- {m: WEB, d: true, t: '\text{CR} = \frac{L_1 + 0{,}05}{L_2 + 0{,}05}'}
+- {m: WEB, d: true, t: 'L = 0{,}2126 R + 0{,}7152 G + 0{,}0722 B'}
+- {m: WEB, d: false, t: '1\,\text{rem} = 16\,\text{px}'}
+- {m: WEB, d: false, t: '(a, b, c) = (0, 1, 2)'}
+- {m: WEB, d: false, t: '\text{RTT} = 2 \cdot t_{\text{prop}}'}
+- {m: WEB, d: true, t: '\text{Durchsatz} = \frac{\text{Anfragen}}{\text{Zeit}}'}
+- {m: WEB, d: true, t: 'A = \frac{MTBF}{MTBF + MTTR}'}
+- {m: WEB, d: false, t: 'L = \lambda \cdot W'}
+- {m: WEB, d: true, t: '\text{Hit-Rate} = \frac{\text{Hits}}{\text{Hits} + \text{Misses}}'}
+- {m: WEB, d: false, t: '2^{32} \approx 4{,}3 \cdot 10^9'}
+- {m: WEB, d: true, t: 'w_{\text{Spalte}} = \frac{1200\,\text{px} - 11 \cdot 20\,\text{px}}{12}'}
+- {m: WEB, d: true, t: '\text{font-size} = \text{clamp}(1\,\text{rem}, 2{,}5\,\text{vw}, 2\,\text{rem})'}
+
+# ---------------------------------------------------------------- IKK
+- {m: IKK, d: true, t: 'PDI = 35(m_{07} - m_{02}) + 25(m_{20} - m_{23}) + C_{pd}'}
+- {m: IKK, d: true, t: 'IDV = 35(m_{04} - m_{01}) + 35(m_{09} - m_{06}) + C_{ic}'}
+- {m: IKK, d: true, t: '\Delta_{\text{Kultur}} = \sqrt{\sum_{k=1}^{6} (I_{k,A} - I_{k,B})^2}'}
+
+# ---------------------------------------------------------------- MA (general, align chains, cases)
+- {m: MA, d: true, t: '\int_0^1 x^2 \, dx = \frac{1}{3}'}
+- {m: MA, d: true, t: '\lim_{x \to 0} \frac{\sin x}{x} = 1'}
+- {m: MA, d: false, t: 'e^{i\pi} + 1 = 0'}
+- {m: MA, d: false, t: '\sqrt[3]{8} = 2'}
+- {m: MA, d: true, t: 'x_{1,2} = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}'}
+- {m: MA, d: true, t: 'x_{1,2} = -\frac{p}{2} \pm \sqrt{\left(\frac{p}{2}\right)^2 - q}'}
+- {m: MA, d: true, t: '(a + b)^n = \sum_{k=0}^{n} \binom{n}{k} a^{n-k} b^k'}
+- {m: MA, d: true, t: '\binom{n}{k} = \frac{n!}{k!\,(n-k)!}'}
+- {m: MA, d: true, t: '\sum_{i=1}^{n} i = \frac{n(n+1)}{2}'}
+- {m: MA, d: true, t: 'f''(x) = \lim_{h \to 0} \frac{f(x + h) - f(x)}{h}'}
+- {m: MA, d: false, t: '\frac{d}{dx} e^{x} = e^{x}'}
+- {m: MA, d: true, t: '|x| = \begin{cases} x & x \geq 0 \\ -x & x < 0 \end{cases}'}
+- {m: MA, d: true, t: 'f(x) = \begin{cases} x^2, & x < 0 \\ 2x + 1, & 0 \leq x \leq 1 \\ 3, & x > 1 \end{cases}'}
+- {m: MA, d: true, t: '\operatorname{sgn}(x) = \begin{cases} -1 & \text{für } x < 0 \\ 0 & \text{für } x = 0 \\ 1 & \text{für } x > 0 \end{cases}'}
+- m: MA
+  d: true
+  t: |-
+    \begin{align*}
+    (a + b)^2 &= (a + b)(a + b) \\
+              &= a^2 + ab + ba + b^2 \\
+              &= a^2 + 2ab + b^2
+    \end{align*}
+- m: MA
+  d: true
+  t: |-
+    \begin{align*}
+    f(x) &= 3x^2 - 12x + 9 \\
+         &= 3(x^2 - 4x + 3) \\
+         &= 3(x - 1)(x - 3)
+    \end{align*}
+- m: MA
+  d: true
+  t: |-
+    \begin{aligned}
+    \sum_{i=1}^{n+1} i &= \sum_{i=1}^{n} i + (n + 1) \\
+                       &= \frac{n(n+1)}{2} + (n + 1) \\
+                       &= \frac{(n+1)(n+2)}{2}
+    \end{aligned}
+- m: MA
+  d: true
+  t: |-
+    \begin{align}
+    a &= b + c \\
+    d &= e - f
+    \end{align}
+- m: MA
+  d: true
+  t: |-
+    \begin{alignat*}{2}
+    x + y &= 5 &\quad &(1) \\
+    x - y &= 1 &\quad &(2)
+    \end{alignat*}
+- m: MA
+  d: true
+  t: |-
+    \begin{gathered}
+    x^2 + y^2 = r^2 \\
+    (x - x_0)^2 + (y - y_0)^2 = r^2
+    \end{gathered}
+- m: MA
+  d: true
+  t: |-
+    \begin{aligned}
+    2x + 3 &> 7 \\
+    2x &> 4 \\
+    x &> 2
+    \end{aligned}
+- {m: MA, d: true, t: 'x = \frac{a}{b} \tag{1}'}
+- {m: MA, d: true, t: 'f(x) = \begin{dcases} \frac{1}{x} & x \neq 0 \\ 0 & x = 0 \end{dcases}'}
+- {m: MA, d: true, t: '\begin{rcases} a = 1 \\ b = 2 \end{rcases} \Rightarrow a + b = 3'}
+- {m: MA, d: false, t: '\log_a(xy) = \log_a x + \log_a y'}
+- {m: MA, d: false, t: 'a^m \cdot a^n = a^{m+n}'}
+- {m: MA, d: true, t: '\frac{a}{b} + \frac{c}{d} = \frac{ad + bc}{bd}'}
+- {m: MA, d: false, t: 'x \in [0, 1)'}
+- {m: MA, d: false, t: '\pi \approx 3{,}14159'}
+- {m: MA, d: true, t: '\boxed{E = mc^2}'}
+- {m: MA, d: true, t: 'a^2 + b^2 = c^2 \quad \Rightarrow \quad c = \sqrt{a^2 + b^2}'}
+- {m: MA, d: false, t: '\cancel{x} + y'}
+- {m: MA, d: true, t: '\frac{\partial f}{\partial x} = 2xy, \quad \frac{\partial f}{\partial y} = x^2'}
+- {m: MA, d: true, t: '\int_a^b f(x)\,\mathrm{d}x = F(b) - F(a)'}
+- {m: MA, d: false, t: '\sin^2 x + \cos^2 x = 1'}
+- {m: MA, d: true, t: 'P(A \mid B) = \frac{P(B \mid A) \cdot P(A)}{P(B)}'}
+- {m: MA, d: true, t: 'E(X) = \sum_{i=1}^{n} x_i \cdot P(X = x_i)'}
+- {m: MA, d: true, t: '\sigma = \sqrt{\frac{1}{n} \sum_{i=1}^{n} (x_i - \bar{x})^2}'}
+- {m: MA, d: false, t: '\bar{x} = \frac{1}{n} \sum_{i=1}^{n} x_i'}
+- {m: MA, d: true, t: 'P(X = k) = \binom{n}{k} p^k (1 - p)^{n-k}'}
+- {m: MA, d: false, t: 'x \leq y \leq z'}
+- {m: MA, d: false, t: 'a \neq b'}
+- {m: MA, d: false, t: 'x \approx 2{,}5'}
+- {m: MA, d: true, t: '\left. \frac{x^3}{3} \right|_0^1 = \frac{1}{3}'}
+- {m: MA, d: true, t: '\overbrace{1 + 1 + \cdots + 1}^{n \text{ mal}} = n'}
+- {m: MA, d: true, t: '\prod_{i=1}^{n} i = n!'}
+- {m: MA, d: true, t: '\exp(x) = \sum_{k=0}^{\infty} \frac{x^k}{k!}'}
+- {m: MA, d: false, t: '\mathbb{Z} \subset \mathbb{Q} \subset \mathbb{R} \subset \mathbb{C}'}
+- {m: MA, d: false, t: '\sqrt{2} \notin \mathbb{Q}'}
+- {m: MA, d: true, t: 'z = a + bi = r(\cos\varphi + i \sin\varphi) = r e^{i\varphi}'}
+- {m: MA, d: true, t: '\underset{x \in \mathbb{R}}{\arg\min}\, f(x)'}
+- {m: MA, d: false, t: '\stackrel{!}{=} 0'}
+- {m: MA, d: true, t: 'f(x) \stackrel{!}{=} 0 \iff x = 2'}
+- {m: MA, d: true, t: '\left[ \frac{1}{2} x^2 \right]_0^2 = 2'}
+- {m: MA, d: true, t: 'a_n = a_1 + (n - 1) \cdot d'}
+- {m: MA, d: true, t: 's_n = a_1 \cdot \frac{q^n - 1}{q - 1}'}
+- {m: MA, d: false, t: 'x^{-1} = \frac{1}{x}'}
+- {m: MA, d: false, t: '\left| a \cdot b \right| = |a| \cdot |b|'}
+- {m: MA, d: true, t: '\frac{\frac{a}{b}}{\frac{c}{d}} = \frac{ad}{bc}'}
+- {m: MA, d: false, t: '\% \text{ und } \permil'}
+- {m: MA, d: false, t: '100\,\% = 1'}

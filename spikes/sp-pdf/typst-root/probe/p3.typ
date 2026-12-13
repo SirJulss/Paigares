@@ -1,0 +1,2 @@
+#set page(width: auto, height: auto)
+$ class("opening", lr(↑, size: #1.2em)) class("opening", lr(↓, size: #1.8em)) class("opening", lr(↕, size: #2.4em)) class("opening", lr(⇑, size: #3em)) class("closing", lr(⇓, size: #3em)) class("closing", lr(\⟨, size: #2.4em)) class("closing", lr(\}, size: #1.8em)) class("closing", lr(\⌋, size: #1.2em)) #h(0.2778em) lr(\{ x mid(|) x < frac(1, 2) \}) \ mat(delim: "(", a, b, c; a, b, c; a, b, c;) #h(0.2778em) mat(delim: "[", a, b, c; a, b, c; a, b, c;) \ lr(\{ ϕ mid(|) frac(∂^(2), ∂ t^(2)) mid(|) ψ \}) \ $

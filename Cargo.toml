@@ -1,0 +1,117 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/ink",
+    "crates/model",
+    "crates/geom",
+    "crates/doc",
+    "crates/store",
+    "crates/sync",
+    "crates/recognize",
+    "crates/export",
+    "crates/core",
+    "crates/server",
+    "crates/app",
+    "crates/plugin-pen-gtk",
+    "crates/plugin-android",
+    "crates/import-v03",
+    "crates/testkit",
+    "crates/xtask",
+]
+# The Tauri shell and its plugins need the desktop toolchain (WebKitGTK, the Android NDK), so a
+# plain `cargo build` or `cargo test` leaves them out. The desktop lane builds them with `-p`.
+default-members = [
+    "crates/ink",
+    "crates/model",
+    "crates/geom",
+    "crates/doc",
+    "crates/store",
+    "crates/sync",
+    "crates/recognize",
+    "crates/export",
+    "crates/core",
+    "crates/server",
+    "crates/import-v03",
+    "crates/testkit",
+    "crates/xtask",
+]
+# cargo-fuzz targets need nightly and live in their own workspace.
+exclude = ["fuzz"]
+
+[workspace.package]
+version = "0.4.0-alpha.0"
+edition = "2024"
+rust-version = "1.92"
+license = "MIT"
+repository = "https://github.com/SirJulss/paigares"
+publish = false
+
+[workspace.dependencies]
+# Our crates. Dependencies only point downwards:
+# ink -> model -> geom -> doc -> {store, sync, recognize, export} -> core -> {server, app}
+paigares-ink = { path = "crates/ink" }
+paigares-model = { path = "crates/model" }
+paigares-geom = { path = "crates/geom" }
+paigares-doc = { path = "crates/doc" }
+paigares-store = { path = "crates/store" }
+paigares-sync = { path = "crates/sync" }
+paigares-recognize = { path = "crates/recognize" }
+paigares-export = { path = "crates/export" }
+paigares-core = { path = "crates/core", default-features = false }
+paigares-import-v03 = { path = "crates/import-v03" }
+paigares-testkit = { path = "crates/testkit" }
+tauri-plugin-paigares-pen = { path = "crates/plugin-pen-gtk" }
+tauri-plugin-paigares-android = { path = "crates/plugin-android" }
+
+# Data and maths
+serde = { version = "1.0.228", default-features = false, features = ["derive"] }
+serde_json = "1.0.145"
+thiserror = "2.0.17"
+libm = "0.2.15"
+blake3 = "1.8.9"
+loro = "=1.20.0"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+# ts-rs ignores `serde(transparent)` and `serde(other)` with a warning per type; the generated
+# TypeScript is right for both (ids carry an explicit `ts(type = "string")`).
+ts-rs = { version = "12.0.1", features = ["no-serde-warnings"] }
+
+# Server
+axum = "0.8.9"
+# OS randomness for the server's instance id; already in the tree through Loro.
+getrandom = "0.4.4"
+tokio = "1.54.2"
+tower = "0.5.3"
+clap = { version = "4.6.0", features = ["derive"] }
+toml = "1.2.0"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.22", features = ["env-filter"] }
+
+# App shell (desktop lane)
+tauri = "2.13.1"
+tauri-build = "2.8.1"
+tauri-plugin = "2.8.1"
+tauri-plugin-dialog = "2.9.0"
+tauri-plugin-fs = "2.8.0"
+tauri-plugin-clipboard-manager = "2.5.0"
+tauri-plugin-single-instance = "2.5.5"
+tauri-plugin-deep-link = "2.6.3"
+tauri-plugin-opener = "2.7.3"
+
+# Repository tasks (xtask): colour spaces for the theme resolver. Only std; the named colours,
+# approx and random features are not needed.
+palette = { version = "0.7.7", default-features = false, features = ["std"] }
+
+# Tests
+proptest = "1.12.0"
+tempfile = "3.24.0"
+
+[workspace.lints.rust]
+# Crates that need unsafe (FFI in the Tauri shell and plugins) set their own [lints] with `deny`,
+# so single items can allow it next to a SAFETY comment.
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+lto = "thin"

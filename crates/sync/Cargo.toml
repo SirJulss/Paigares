@@ -1,0 +1,19 @@
+[package]
+name = "paigares-sync"
+description = "Sync protocol of Paigares: frames, sans-IO client and hub state machines, clock offset"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+paigares-model.workspace = true
+serde = { workspace = true, features = ["std"] }
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

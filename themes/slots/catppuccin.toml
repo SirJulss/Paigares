@@ -1,0 +1,76 @@
+# Layer 2 and 3 for Catppuccin. Catppuccin's colour names are its role names, so there is no
+# [slots] table. Roles from the style guide (palette.toml lists the exact file and commit):
+#   background pane = base; secondary panes = crust, mantle; surface elements = surface0-2;
+#   body copy = text; sub-headlines and labels = subtext0-1; on accent = base;
+#   success = green; warnings = yellow (editors: yellow or peach); errors = red;
+#   selection background = overlay2 at 20-30 % opacity;
+#   syntax: keyword mauve, strings green, numbers peach, comments overlay2, functions blue,
+#   types yellow, operators sky.
+# Accent: mauve (plan, Designsystem).
+
+family = "catppuccin"
+name = "Catppuccin"
+palette = "catppuccin"
+roles = "https://github.com/catppuccin/catppuccin/blob/d09787dd98ca6fba08af5ef2ae94a7e09f17daca/docs/style-guide.md"
+
+[tokens]
+desk = "crust"
+bg = "base"
+surface = "mantle"
+surface-raised = "surface0"
+# Base is the theme paper; a dark paper needs Y <= 0.035, so the next step down is mantle.
+paper = ["base", "mantle"]
+paper-edge = ["surface1", "surface2", "overlay0"]
+border = "surface0"
+border-strong = ["overlay1", "overlay2"]
+text = "text"
+text-muted = ["subtext0", "subtext1"]
+accent = "mauve"
+text-on-accent = "base"
+text-on-danger = "base"
+danger = "red"
+warning = ["yellow", "peach"]
+success = "green"
+selection = "mix(@bg, overlay2, 0.25, 0.2)"
+pv-code-bg = "mantle"
+syn-keyword = "mauve"
+syn-string = "green"
+syn-number = "peach"
+syn-comment = ["overlay2", "subtext0", "subtext1"]
+syn-function = "blue"
+syn-type = "yellow"
+syn-operator = "sky"
+
+[[variant]]
+id = "catppuccin-latte"
+set = "latte"
+tone = "light"
+name = { de = "Catppuccin Latte", en = "Catppuccin Latte" }
+
+[variant.tokens]
+# In the light flavour surface0 is darker than base; raised surfaces stay the lightest colour.
+surface-raised = "base"
+paper-edge = ["surface2", "overlay0", "overlay1"]
+
+[[variant]]
+id = "catppuccin-frappe"
+set = "frappe"
+tone = "dark"
+name = { de = "Catppuccin Frappé", en = "Catppuccin Frappé" }
+
+[variant.tokens]
+# Frappé's base (Y 0.0353) is just above the dark-paper limit, so its paper is mantle and code
+# blocks move one step down to crust.
+pv-code-bg = "crust"
+
+[[variant]]
+id = "catppuccin-macchiato"
+set = "macchiato"
+tone = "dark"
+name = { de = "Catppuccin Macchiato", en = "Catppuccin Macchiato" }
+
+[[variant]]
+id = "catppuccin-mocha"
+set = "mocha"
+tone = "dark"
+name = { de = "Catppuccin Mocha", en = "Catppuccin Mocha" }

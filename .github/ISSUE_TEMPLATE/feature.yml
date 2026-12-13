@@ -1,0 +1,43 @@
+name: Feature request
+description: Something Paigares should do for your lectures
+labels: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Paigares stays minimal on purpose: every control has to earn its place on the screen. The scope table in docs/plan.md ("Umfang") lists what comes in 1.0, in 1.1, later, or never. Du kannst auch auf Deutsch schreiben.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you want to do?
+      description: The situation, not the solution. For example "In Lineare Algebra I write Gauss steps and want to check each line".
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+      description: How you imagine it, and what you do today instead.
+  - type: dropdown
+    id: frequency
+    attributes:
+      label: How often would you use it?
+      description: This decides where it goes. Only what you use every minute or every lecture gets a permanent place.
+      options:
+        - Several times a minute
+        - In every lecture
+        - About once a week
+        - Rarely
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where
+      multiple: true
+      options:
+        - Phone
+        - Tablet or convertible with a pen
+        - Laptop without a pen
+        - Web UI in a browser
+        - Home server

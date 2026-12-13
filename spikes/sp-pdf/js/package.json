@@ -1,0 +1,12 @@
+{
+  "name": "sp-pdf-js",
+  "private": true,
+  "type": "module",
+  "description": "SP-PDF spike: corpus validation with KaTeX, contact sheet, coarse visual check",
+  "license": "MIT",
+  "dependencies": {
+    "katex": "0.19.1",
+    "playwright-core": "1.63.0",
+    "yaml": "2.9.1"
+  }
+}

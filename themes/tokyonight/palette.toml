@@ -1,0 +1,105 @@
+# Layer 1 of the token architecture: the Tokyo Night (tokyonight.nvim) palette, copied unchanged from upstream.
+# Values are the upstream hex codes in upstream order. Do not edit them by hand: a theme
+# that needs another colour gets it from the resolver (cargo xtask themes), which logs the change.
+#
+# The plan lists Tokyo Night as MIT, which is the licence of the original VS Code theme. The
+# values here come from folke/tokyonight.nvim, which is Apache-2.0; see LICENSE.
+# Nested tables of storm.lua (git.add, git.change, git.delete) are left out; Paigares uses none of them.
+
+[source]
+name = "Tokyo Night (tokyonight.nvim)"
+licence = "Apache-2.0"
+licence-file = "LICENSE"
+repository = "https://github.com/folke/tokyonight.nvim"
+version = "v4.14.1"
+commit = "545d72cde6400835d895160ecb5853874fd5156d"
+retrieved = "2026-12-13"
+
+[[source.file]]
+url = "https://raw.githubusercontent.com/folke/tokyonight.nvim/545d72cde6400835d895160ecb5853874fd5156d/lua/tokyonight/colors/storm.lua"
+sha256 = "a96775b3b2bae3da751322806f7daaf2f8c9242cf4b52493732c62dc45c8894c"
+use = "colour values of the storm style"
+
+[[source.file]]
+url = "https://raw.githubusercontent.com/folke/tokyonight.nvim/545d72cde6400835d895160ecb5853874fd5156d/lua/tokyonight/colors/night.lua"
+sha256 = "a8d87bf7aeb44617de4168d26fd9c1167bf3e7278acb0e155855caf6267b9c2d"
+use = "night = storm with bg, bg_dark and bg_dark1 replaced"
+
+[[source.file]]
+url = "https://raw.githubusercontent.com/folke/tokyonight.nvim/545d72cde6400835d895160ecb5853874fd5156d/lua/tokyonight/colors/init.lua"
+sha256 = "1b47ec0b2ff532c4d1e653bddb3e95c106586522e392c03e05e13bb5c597c619"
+use = "derived roles: bg_visual = blue0 blended over bg at 0.4, error = red1, warning = yellow"
+
+[[source.file]]
+url = "https://raw.githubusercontent.com/folke/tokyonight.nvim/545d72cde6400835d895160ecb5853874fd5156d/lua/tokyonight/groups/treesitter.lua"
+sha256 = "0e22c0c99718f9d6145c705ba7ede62f312e07f1d58befed1abf29254fa575f8"
+use = "syntax roles (@keyword purple, @operator blue5, @type blue1)"
+
+[[source.file]]
+url = "https://raw.githubusercontent.com/folke/tokyonight.nvim/545d72cde6400835d895160ecb5853874fd5156d/lua/tokyonight/groups/base.lua"
+sha256 = "ae1877f1781cfaeed95746d4b4e121d82ba21c3fd661506b8b9ce3e8e5ea8f13"
+use = "syntax roles (Comment, Constant, Function, String, Type)"
+
+[set.night]
+bg = "#1a1b26"
+bg_dark = "#16161e"
+bg_dark1 = "#0c0e14"
+bg_highlight = "#292e42"
+blue = "#7aa2f7"
+blue0 = "#3d59a1"
+blue1 = "#2ac3de"
+blue2 = "#0db9d7"
+blue5 = "#89ddff"
+blue6 = "#b4f9f8"
+blue7 = "#394b70"
+comment = "#565f89"
+cyan = "#7dcfff"
+dark3 = "#545c7e"
+dark5 = "#737aa2"
+fg = "#c0caf5"
+fg_dark = "#a9b1d6"
+fg_gutter = "#3b4261"
+green = "#9ece6a"
+green1 = "#73daca"
+green2 = "#41a6b5"
+magenta = "#bb9af7"
+magenta2 = "#ff007c"
+orange = "#ff9e64"
+purple = "#9d7cd8"
+red = "#f7768e"
+red1 = "#db4b4b"
+teal = "#1abc9c"
+terminal_black = "#414868"
+yellow = "#e0af68"
+
+[set.storm]
+bg = "#24283b"
+bg_dark = "#1f2335"
+bg_dark1 = "#1b1e2d"
+bg_highlight = "#292e42"
+blue = "#7aa2f7"
+blue0 = "#3d59a1"
+blue1 = "#2ac3de"
+blue2 = "#0db9d7"
+blue5 = "#89ddff"
+blue6 = "#b4f9f8"
+blue7 = "#394b70"
+comment = "#565f89"
+cyan = "#7dcfff"
+dark3 = "#545c7e"
+dark5 = "#737aa2"
+fg = "#c0caf5"
+fg_dark = "#a9b1d6"
+fg_gutter = "#3b4261"
+green = "#9ece6a"
+green1 = "#73daca"
+green2 = "#41a6b5"
+magenta = "#bb9af7"
+magenta2 = "#ff007c"
+orange = "#ff9e64"
+purple = "#9d7cd8"
+red = "#f7768e"
+red1 = "#db4b4b"
+teal = "#1abc9c"
+terminal_black = "#414868"
+yellow = "#e0af68"

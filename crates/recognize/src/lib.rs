@@ -1,0 +1,182 @@
+//! # paigares-recognize
+//!
+//! Reading handwriting (plan "Erkennen und Korrigieren" and "Erkennung, Satz und Export",
+//! architecture §8):
+//! 1. A region is ready when the pen starts outside its band or after 1.5 s of quiet. Its key is
+//!    the region hash plus the model; a reading that already exists is never requested again.
+//! 2. **Crops** are rendered with tiny-skia from the same outline as the screen, black on white:
+//!    text at an x-height of 32-40 px, formulas at 64-256 image tokens, labels at 64, never 1,024.
+//! 3. **Reading** goes to `llama-server` (llama.cpp, a child process on a unix socket, `--poll 0
+//!    --prio -1`, nice 10) with `n_probs: 5`, no thinking, streamed; dropping the stream cancels.
+//! 4. **Cleanup** (port of 0.3 `cleanup.rs` without the `py_*` helpers), then a `ReadingV1` goes
+//!    into the page document and syncs.
+//!
+//! One scheduler per machine: visible pages first, aging, round-robin over people, one job on a
+//! CPU and two to four on a GPU, nothing while the pen is down and 300 ms after, two retries and
+//! then "Nicht lesbar". Models come from the compiled-in manifest, pinned by Hugging Face revision
+//! and SHA-256; downloads resume.
+
+mod job;
+
+use std::future::Future;
+use std::pin::Pin;
+
+use paigares_geom::{Lang, RegionHash, RegionKind};
+use paigares_model::{Accel, CancelToken};
+
+pub use job::{
+    CPU_SLOTS, JobPriority, MAX_RETRIES, PEN_SETTLE_MS, QUIET_BEFORE_READING_MS, timeout_ms,
+    token_cap,
+};
+
+/// A boxed future, so [`Recognizer`] can be used as a trait object.
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// A crop to read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CropJob {
+    /// The region input hash; with the model it keys the reading.
+    pub region: RegionHash,
+    /// Line, formula, label or code.
+    pub kind: RegionKind,
+    /// The language to read in.
+    pub lang: Lang,
+    /// Model id from the manifest.
+    pub model: String,
+    /// Version of the prompt set.
+    pub prompt: u16,
+    /// The crop, PNG encoded, black on white.
+    pub png: Vec<u8>,
+}
+
+/// One alternative reading.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Alternative {
+    /// The text (LaTeX for formulas).
+    pub text: String,
+    /// Confidence 0-100.
+    pub conf: u8,
+}
+
+/// What a model read, before it is stored as `ReadingV1`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reading {
+    /// The text (LaTeX for formulas), after cleanup.
+    pub text: String,
+    /// Mean token probability times 100.
+    pub conf: u8,
+    /// Confidence per token, for the dotted underline of unsure parts.
+    pub token_conf: Vec<u8>,
+    /// Up to three alternatives.
+    pub alts: Vec<Alternative>,
+    /// Time the model took, in ms.
+    pub ms: u32,
+}
+
+/// A recognition backend as reported in the capabilities.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecognizerInfo {
+    /// For example `llama-server`.
+    pub backend: String,
+    /// Hardware.
+    pub accel: Accel,
+    /// Parallel jobs.
+    pub slots: u16,
+    /// Loaded models.
+    pub models: Vec<String>,
+}
+
+/// Why a read failed.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RecError {
+    /// The strokes changed or the job was dropped.
+    #[error("the job was cancelled")]
+    Cancelled,
+    /// The model took longer than the timeout of the job's kind.
+    #[error("the model did not answer in time")]
+    Timeout,
+    /// The backend is down; the circuit breaker opens after 5 failures in 60 s.
+    #[error("recognition backend failed: {0}")]
+    Backend(String),
+    /// The output could not be cleaned up into a reading.
+    #[error("the model output is not usable")]
+    Unusable,
+}
+
+/// Something that reads crops: `llama-server` over a unix socket or TCP, a replay of recorded
+/// readings for golden tests, or (Android fallback) an in-process runtime.
+pub trait Recognizer: Send + Sync {
+    /// Backend, hardware, slots and models.
+    fn info(&self) -> RecognizerInfo;
+    /// Reads one crop. Cancelling `cancel` ends the job with [`RecError::Cancelled`].
+    fn read(&self, job: CropJob, cancel: CancelToken) -> BoxFuture<'_, Result<Reading, RecError>>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::task::{Context, Poll, Waker};
+
+    /// Answers every crop with a fixed text, like the golden-test replay backend.
+    struct Fixed;
+
+    impl Recognizer for Fixed {
+        fn info(&self) -> RecognizerInfo {
+            RecognizerInfo {
+                backend: "fixed".into(),
+                accel: Accel::Cpu,
+                slots: CPU_SLOTS,
+                models: vec!["test".into()],
+            }
+        }
+
+        fn read(
+            &self,
+            job: CropJob,
+            cancel: CancelToken,
+        ) -> BoxFuture<'_, Result<Reading, RecError>> {
+            Box::pin(async move {
+                if cancel.is_cancelled() {
+                    return Err(RecError::Cancelled);
+                }
+                Ok(Reading {
+                    text: format!("{:?} read by {}", job.kind, job.model),
+                    conf: 90,
+                    token_conf: vec![90],
+                    alts: Vec::new(),
+                    ms: 1,
+                })
+            })
+        }
+    }
+
+    fn run<T>(mut fut: BoxFuture<'_, T>) -> T {
+        let mut cx = Context::from_waker(Waker::noop());
+        match fut.as_mut().poll(&mut cx) {
+            Poll::Ready(v) => v,
+            Poll::Pending => panic!("the test recognizer answers at once"),
+        }
+    }
+
+    fn job() -> CropJob {
+        CropJob {
+            region: RegionHash([0; 16]),
+            kind: RegionKind::Math,
+            lang: Lang::De,
+            model: "test".into(),
+            prompt: 1,
+            png: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_recognizer_works_as_a_trait_object() {
+        let backend: Box<dyn Recognizer> = Box::new(Fixed);
+        assert_eq!(backend.info().slots, 1);
+        let reading = run(backend.read(job(), CancelToken::new())).unwrap();
+        assert_eq!(reading.text, "Math read by test");
+        let cancel = CancelToken::new();
+        cancel.cancel();
+        assert_eq!(run(backend.read(job(), cancel)), Err(RecError::Cancelled));
+    }
+}

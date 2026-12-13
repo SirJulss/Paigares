@@ -1,0 +1,23 @@
+[package]
+name = "tauri-plugin-paigares-android"
+description = "Android integration of Paigares: S Pen button, gesture exclusion, renderer recovery, share sheet, background uploads, llama-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+links = "tauri-plugin-paigares-android"
+
+[build-dependencies]
+tauri-plugin = { workspace = true, features = ["build"] }
+
+[dependencies]
+tauri.workspace = true
+
+# JNI calls into the Kotlin side opt in with #[allow(unsafe_code)] next to a SAFETY comment.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

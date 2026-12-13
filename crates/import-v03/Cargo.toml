@@ -1,0 +1,17 @@
+[package]
+name = "paigares-import-v03"
+description = "Importer from Paigares 0.3 notebooks: deterministic ids, strokes to format v1, readings as hints"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+paigares-ink.workspace = true
+paigares-model.workspace = true
+paigares-doc.workspace = true
+
+[lints]
+workspace = true
