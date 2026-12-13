@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/ink",
+    "crates/ink/wasm",
     "crates/model",
     "crates/geom",
     "crates/doc",
@@ -22,6 +23,7 @@ members = [
 # plain `cargo build` or `cargo test` leaves them out. The desktop lane builds them with `-p`.
 default-members = [
     "crates/ink",
+    "crates/ink/wasm",
     "crates/model",
     "crates/geom",
     "crates/doc",

@@ -1,0 +1,295 @@
+//! Where the core keeps its documents: the seam between the engine and the storage.
+//!
+//! The engine talks to a [`Backing`]: SQLite on devices and the server (`native`), memory for
+//! tests and, until OPFS storage exists, for the browser build. Everything one group of commands
+//! changes arrives in one [`Backing::apply`] call, which must be atomic: after a crash either
+//! all of it is there or none.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
+use paigares_doc::DocKind;
+use paigares_model::DocId;
+
+/// A document in the catalogue: everything the lists need without loading the document.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DocMeta {
+    /// The document.
+    pub id: DocId,
+    /// Its kind.
+    pub kind: DocKind,
+    /// A page's course.
+    pub parent: Option<DocId>,
+    /// Updates stored after the last snapshot.
+    pub tail_n: u32,
+    /// Their size in bytes.
+    pub tail_bytes: u64,
+    /// A page's change counter.
+    pub rev: u64,
+    /// Strokes on a page.
+    pub strokes: u32,
+    /// The lowest ink point of a page, in page units.
+    pub ink_bottom: f32,
+    /// Last change, in ms since the Unix epoch.
+    pub updated: u64,
+}
+
+/// A stored document: the latest snapshot and the updates after it, in order.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StoredDoc {
+    /// The Loro snapshot, if one was taken.
+    pub snapshot: Option<Vec<u8>>,
+    /// The updates after it.
+    pub updates: Vec<Vec<u8>>,
+}
+
+/// One write of a group.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Write {
+    /// Adds a document to the catalogue.
+    Create {
+        /// The document.
+        doc: DocId,
+        /// Its kind.
+        kind: DocKind,
+        /// A page's course.
+        parent: Option<DocId>,
+        /// Now, in ms since the Unix epoch.
+        at: u64,
+    },
+    /// Appends an update.
+    Append {
+        /// The document.
+        doc: DocId,
+        /// The Loro update.
+        data: Vec<u8>,
+        /// The peer that produced it.
+        peer: u64,
+        /// Now, in ms since the Unix epoch.
+        at: u64,
+    },
+    /// Sets the summary of a document.
+    Summary {
+        /// The document.
+        doc: DocId,
+        /// The change counter.
+        rev: u64,
+        /// Strokes on the page.
+        strokes: u32,
+        /// The lowest ink point.
+        ink_bottom: f32,
+        /// Last change, in ms since the Unix epoch.
+        updated: u64,
+    },
+    /// Deletes a document for good.
+    Delete {
+        /// The document.
+        doc: DocId,
+    },
+    /// Sets a device setting.
+    KvPut {
+        /// The key.
+        key: String,
+        /// The value.
+        value: Vec<u8>,
+    },
+}
+
+/// Why the storage failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BackingError {
+    /// The disk is full.
+    Full(String),
+    /// Anything else.
+    Other(String),
+}
+
+impl std::fmt::Display for BackingError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            BackingError::Full(m) => write!(f, "storage full: {m}"),
+            BackingError::Other(m) => write!(f, "storage: {m}"),
+        }
+    }
+}
+
+impl std::error::Error for BackingError {}
+
+/// The storage of a core.
+pub trait Backing: Send {
+    /// Every document without its content.
+    fn catalogue(&mut self) -> Result<Vec<DocMeta>, BackingError>;
+    /// A document's snapshot and updates; `None` when it is not in the catalogue.
+    fn load(&mut self, doc: DocId) -> Result<Option<StoredDoc>, BackingError>;
+    /// Runs a group of writes atomically and durably: when this returns `Ok` they survive a
+    /// crash, on an error none of them happened.
+    fn apply(&mut self, writes: Vec<Write>) -> Result<(), BackingError>;
+    /// Replaces every stored update of `doc` by `snapshot`, which contains all of them.
+    fn compact(&mut self, doc: DocId, snapshot: &[u8]) -> Result<(), BackingError>;
+    /// A device setting.
+    fn kv_get(&mut self, key: &str) -> Result<Option<Vec<u8>>, BackingError>;
+}
+
+#[derive(Debug, Default)]
+struct MemDoc {
+    meta: Option<DocMeta>,
+    stored: StoredDoc,
+}
+
+#[derive(Debug, Default)]
+struct MemState {
+    docs: BTreeMap<DocId, MemDoc>,
+    kv: BTreeMap<String, Vec<u8>>,
+    applies: u64,
+    fail_at: Option<(u64, BackingError)>,
+}
+
+/// Storage in memory. Clones share the same data, so a test "restarts" by opening a new core
+/// on a clone, and can make a chosen write fail.
+#[derive(Clone, Debug, Default)]
+pub struct MemoryBacking(Arc<Mutex<MemState>>);
+
+impl MemoryBacking {
+    /// Empty storage.
+    pub fn new() -> MemoryBacking {
+        MemoryBacking::default()
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, MemState> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Makes the `n`-th [`Backing::apply`] from now fail with `error` (1 = the next one), once.
+    pub fn fail_apply(&self, n: u64, error: BackingError) {
+        let mut s = self.state();
+        s.fail_at = Some((s.applies + n, error));
+    }
+
+    /// How many groups were applied (failed ones included).
+    pub fn applies(&self) -> u64 {
+        self.state().applies
+    }
+
+    /// The number of stored updates of a document after its snapshot.
+    pub fn tail_len(&self, doc: DocId) -> usize {
+        self.state()
+            .docs
+            .get(&doc)
+            .map_or(0, |d| d.stored.updates.len())
+    }
+}
+
+impl Backing for MemoryBacking {
+    fn catalogue(&mut self) -> Result<Vec<DocMeta>, BackingError> {
+        Ok(self.state().docs.values().filter_map(|d| d.meta).collect())
+    }
+
+    fn load(&mut self, doc: DocId) -> Result<Option<StoredDoc>, BackingError> {
+        Ok(self.state().docs.get(&doc).map(|d| d.stored.clone()))
+    }
+
+    fn apply(&mut self, writes: Vec<Write>) -> Result<(), BackingError> {
+        let mut s = self.state();
+        s.applies += 1;
+        if let Some((at, error)) = s.fail_at.clone() {
+            if at == s.applies {
+                s.fail_at = None;
+                return Err(error);
+            }
+        }
+        // Check first, so a group is applied in full or not at all.
+        let mut known: std::collections::BTreeSet<DocId> = s.docs.keys().copied().collect();
+        for w in &writes {
+            match w {
+                Write::Create { doc, .. } => {
+                    known.insert(*doc);
+                }
+                Write::Delete { doc } => {
+                    known.remove(doc);
+                }
+                Write::Append { doc, .. } | Write::Summary { doc, .. } => {
+                    if !known.contains(doc) {
+                        return Err(BackingError::Other(format!("unknown document {doc}")));
+                    }
+                }
+                Write::KvPut { .. } => {}
+            }
+        }
+        for w in writes {
+            match w {
+                Write::Create {
+                    doc,
+                    kind,
+                    parent,
+                    at,
+                } => {
+                    s.docs.entry(doc).or_insert_with(|| MemDoc {
+                        meta: Some(DocMeta {
+                            id: doc,
+                            kind,
+                            parent,
+                            tail_n: 0,
+                            tail_bytes: 0,
+                            rev: 0,
+                            strokes: 0,
+                            ink_bottom: 0.0,
+                            updated: at,
+                        }),
+                        stored: StoredDoc::default(),
+                    });
+                }
+                Write::Append { doc, data, .. } => {
+                    if let Some(d) = s.docs.get_mut(&doc) {
+                        if let Some(m) = d.meta.as_mut() {
+                            m.tail_n += 1;
+                            m.tail_bytes += data.len() as u64;
+                        }
+                        d.stored.updates.push(data);
+                    }
+                }
+                Write::Summary {
+                    doc,
+                    rev,
+                    strokes,
+                    ink_bottom,
+                    updated,
+                } => {
+                    if let Some(m) = s.docs.get_mut(&doc).and_then(|d| d.meta.as_mut()) {
+                        m.rev = rev;
+                        m.strokes = strokes;
+                        m.ink_bottom = ink_bottom;
+                        m.updated = updated;
+                    }
+                }
+                Write::Delete { doc } => {
+                    s.docs.remove(&doc);
+                }
+                Write::KvPut { key, value } => {
+                    s.kv.insert(key, value);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn compact(&mut self, doc: DocId, snapshot: &[u8]) -> Result<(), BackingError> {
+        let mut s = self.state();
+        let d = s
+            .docs
+            .get_mut(&doc)
+            .ok_or_else(|| BackingError::Other(format!("unknown document {doc}")))?;
+        d.stored = StoredDoc {
+            snapshot: Some(snapshot.to_vec()),
+            updates: Vec::new(),
+        };
+        if let Some(m) = d.meta.as_mut() {
+            m.tail_n = 0;
+            m.tail_bytes = 0;
+        }
+        Ok(())
+    }
+
+    fn kv_get(&mut self, key: &str) -> Result<Option<Vec<u8>>, BackingError> {
+        Ok(self.state().kv.get(key).cloned())
+    }
+}

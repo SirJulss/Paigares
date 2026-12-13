@@ -1,0 +1,161 @@
+//! The private document: what belongs to one person and is never shared.
+//!
+//! ```text
+//! meta       kind, schema, created, user
+//! prefs      appearance, theme_light, theme_dark, handedness, presets [{tool, colour, width}],
+//!            eraser {mode, size}, gestures {two_finger_undo, barrel_erase}
+//! positions  NotebookId → {page, y, at}
+//! ```
+//!
+//! Each preference is its own key, so two devices that change different settings offline both
+//! keep theirs. Language, finger mode, pen helper and "pen seen" belong to the device and live
+//! in the store's `device_kv`, not here.
+
+use loro::LoroDoc;
+use paigares_model::ops::{Appearance, EraserPrefs, Gestures, Handedness, PenPreset, Prefs};
+use paigares_model::{DocId, UserId};
+use serde::{Deserialize, Serialize};
+
+use crate::value::{from_value, id_key, map_entries, map_get, map_set, parse_id_key, to_value};
+use crate::{DocError, DocKind, key, new_doc};
+
+/// Root map: the person's preferences.
+pub const PREFS: &str = "prefs";
+/// Root map: the reading position per course.
+pub const POSITIONS: &str = "positions";
+/// `meta.user`: the person.
+pub const USER: &str = "user";
+
+/// Where a person was reading in a course.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PositionEntry {
+    /// The page at the top of the view.
+    pub page: DocId,
+    /// The top of the view on that page, in page units.
+    pub y: f32,
+    /// Recorded, in ms since the Unix epoch.
+    pub at: u64,
+}
+
+/// A new private document of `user`.
+pub fn new_private(user: UserId, created: u64) -> Result<LoroDoc, DocError> {
+    let doc = new_doc(DocKind::Private)?;
+    let meta = doc.get_map(key::META);
+    meta.insert(key::CREATED, created as i64)?;
+    meta.insert(USER, user.to_string())?;
+    doc.commit();
+    Ok(doc)
+}
+
+/// Overlays the person's stored preferences on `prefs`; keys that are missing or do not parse
+/// keep the value `prefs` came with.
+pub fn read_prefs(doc: &LoroDoc, prefs: &mut Prefs) {
+    fn get<T: serde::de::DeserializeOwned>(doc: &LoroDoc, k: &str) -> Option<T> {
+        map_get(doc, PREFS, k).and_then(|v| from_value(&v))
+    }
+    if let Some(v) = get::<Appearance>(doc, "appearance") {
+        prefs.appearance = v;
+    }
+    if let Some(v) = get::<String>(doc, "theme_light") {
+        prefs.theme_light = v;
+    }
+    if let Some(v) = get::<String>(doc, "theme_dark") {
+        prefs.theme_dark = v;
+    }
+    if let Some(v) = get::<Handedness>(doc, "handedness") {
+        prefs.handedness = v;
+    }
+    if let Some(v) = get::<[PenPreset; 4]>(doc, "presets") {
+        prefs.pens = v;
+    }
+    if let Some(v) = get::<EraserPrefs>(doc, "eraser") {
+        prefs.eraser = v;
+    }
+    if let Some(v) = get::<Gestures>(doc, "gestures") {
+        prefs.gestures = v;
+    }
+}
+
+/// Stores the person's part of `prefs`. Keys that already hold the value record no operation.
+/// The caller commits.
+pub fn write_prefs(doc: &LoroDoc, prefs: &Prefs) -> Result<(), DocError> {
+    let set = |k: &str, v: loro::LoroValue| map_set(doc, PREFS, k, Some(&v));
+    set("appearance", to_value(&prefs.appearance)?)?;
+    set("theme_light", to_value(&prefs.theme_light)?)?;
+    set("theme_dark", to_value(&prefs.theme_dark)?)?;
+    set("handedness", to_value(&prefs.handedness)?)?;
+    set("presets", to_value(&prefs.pens)?)?;
+    set("eraser", to_value(&prefs.eraser)?)?;
+    set("gestures", to_value(&prefs.gestures)?)?;
+    Ok(())
+}
+
+/// The reading position in one course.
+pub fn position(doc: &LoroDoc, course: DocId) -> Option<PositionEntry> {
+    map_get(doc, POSITIONS, &id_key(course.0)).and_then(|v| from_value(&v))
+}
+
+/// Every stored reading position.
+pub fn positions(doc: &LoroDoc) -> Vec<(DocId, PositionEntry)> {
+    map_entries(doc, POSITIONS)
+        .into_iter()
+        .filter_map(|(k, v)| Some((DocId(parse_id_key(&k)?), from_value(&v)?)))
+        .collect()
+}
+
+/// Stores or removes the reading position of a course. The caller commits.
+pub fn set_position(
+    doc: &LoroDoc,
+    course: DocId,
+    position: Option<PositionEntry>,
+) -> Result<(), DocError> {
+    let value = position.as_ref().map(to_value).transpose()?;
+    map_set(doc, POSITIONS, &id_key(course.0), value.as_ref())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use paigares_model::Id;
+    use paigares_model::ops::{EraserMode, EraserSize};
+
+    #[test]
+    fn preferences_round_trip_and_keep_defaults() {
+        let doc = new_private(UserId(Id::from_u128(1)), 1).unwrap();
+        let mut read = Prefs::default();
+        read_prefs(&doc, &mut read);
+        assert_eq!(read, Prefs::default(), "an empty document changes nothing");
+
+        let mut prefs = Prefs::default();
+        prefs.appearance = Appearance::Dark;
+        prefs.handedness = Handedness::Left;
+        prefs.eraser = EraserPrefs {
+            mode: EraserMode::Precise,
+            size: EraserSize::Large,
+        };
+        prefs.pens[3].width = 90;
+        prefs.gestures.two_finger_undo = false;
+        write_prefs(&doc, &prefs).unwrap();
+        doc.commit();
+        let mut read = Prefs::default();
+        read_prefs(&doc, &mut read);
+        assert_eq!(read, prefs);
+    }
+
+    #[test]
+    fn positions_round_trip() {
+        let doc = new_private(UserId(Id::from_u128(1)), 1).unwrap();
+        let course = DocId(Id::from_u128(2));
+        let entry = PositionEntry {
+            page: DocId(Id::from_u128(3)),
+            y: 412.5,
+            at: 99,
+        };
+        set_position(&doc, course, Some(entry)).unwrap();
+        doc.commit();
+        assert_eq!(position(&doc, course), Some(entry));
+        assert_eq!(positions(&doc), vec![(course, entry)]);
+        set_position(&doc, course, None).unwrap();
+        assert_eq!(position(&doc, course), None);
+    }
+}

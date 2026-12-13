@@ -1,5 +1,6 @@
 //! The SQLite database of a replica: connection setup, migrations and device settings.
 
+use std::fs::File;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -9,11 +10,27 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, 
 use crate::{DeviceKv, StoreError};
 
 /// Forward migrations; entry `i` moves `user_version` from `i` to `i + 1`. Later milestones add
-/// the document, update, blob, search, derived and job tables of architecture §5.1.
+/// the blob, search, derived and job tables of architecture §5.1.
 const MIGRATIONS: &[&str] = &[
     // 1: replica metadata (schema, instance id, device id) and device-local settings.
     "CREATE TABLE meta(k TEXT PRIMARY KEY, v BLOB);
      CREATE TABLE device_kv(k TEXT PRIMARY KEY, v BLOB);",
+    // 2: documents and their update tails (architecture §5.1). `seq` is the last sequence
+    // number handed out, `tail_n` and `tail_bytes` count the updates after the snapshot, and
+    // `rev`, `strokes` and `ink_bottom` are the page summary the lists show without loading
+    // the page. The snapshot is the last column, so listing the catalogue never reads it.
+    "CREATE TABLE docs(
+       id BLOB PRIMARY KEY, kind INT NOT NULL, parent BLOB, owner BLOB,
+       schema INT NOT NULL DEFAULT 1, snap_seq INT NOT NULL DEFAULT 0,
+       shallow INT NOT NULL DEFAULT 0, bytes INT NOT NULL DEFAULT 0,
+       hub_seq INT NOT NULL DEFAULT 0, state INT NOT NULL DEFAULT 0,
+       updated INT NOT NULL DEFAULT 0, seq INT NOT NULL DEFAULT 0,
+       tail_n INT NOT NULL DEFAULT 0, tail_bytes INT NOT NULL DEFAULT 0,
+       rev INT NOT NULL DEFAULT 0, strokes INT NOT NULL DEFAULT 0,
+       ink_bottom REAL NOT NULL DEFAULT 0, snapshot BLOB) WITHOUT ROWID;
+     CREATE INDEX docs_parent ON docs(parent);
+     CREATE TABLE updates(doc BLOB NOT NULL, seq INT NOT NULL, data BLOB NOT NULL,
+       peer INT NOT NULL, at INT NOT NULL, PRIMARY KEY(doc, seq)) WITHOUT ROWID;",
 ];
 
 /// The newest schema version this build knows.
@@ -23,37 +40,53 @@ pub const SCHEMA_VERSION: u32 = MIGRATIONS.len() as u32;
 #[derive(Debug)]
 pub struct Db {
     conn: Mutex<Connection>,
+    /// Holds the lock on `<file>.lock` while the database is open.
+    _lock: Option<File>,
 }
 
 impl Db {
-    /// Opens or creates the database file and migrates it to the current schema.
+    /// Opens or creates the database file and migrates it to the current schema. One process
+    /// at a time: a second open of the same file fails with [`StoreError::Locked`], because
+    /// the core keeps the document catalogue in memory and two writers would lose updates.
     pub fn open(path: &Path) -> Result<Db, StoreError> {
+        let mut lock_path = path.as_os_str().to_owned();
+        lock_path.push(".lock");
+        let lock = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(&lock_path)?;
+        if lock.try_lock().is_err() {
+            return Err(StoreError::Locked);
+        }
         let conn = Connection::open(path)?;
         // WAL survives kill -9; FULL also survives power loss (plan: synchronous=FULL).
         let mode: String = conn.query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0))?;
         if !mode.eq_ignore_ascii_case("wal") {
             return Err(StoreError::NoWal(mode));
         }
-        Db::init(conn)
+        Db::init(conn, Some(lock))
     }
 
     /// An in-memory database, for tests and throwaway replicas.
     pub fn open_in_memory() -> Result<Db, StoreError> {
-        Db::init(Connection::open_in_memory()?)
+        Db::init(Connection::open_in_memory()?, None)
     }
 
-    fn init(conn: Connection) -> Result<Db, StoreError> {
+    fn init(conn: Connection, lock: Option<File>) -> Result<Db, StoreError> {
         conn.busy_timeout(Duration::from_secs(5))?;
         conn.execute_batch("PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;")?;
         migrate(&conn)?;
+        conn.set_prepared_statement_cache_capacity(32);
         Ok(Db {
             conn: Mutex::new(conn),
+            _lock: lock,
         })
     }
 
     /// The connection. A panic while it was held cannot leave a half-applied transaction behind
     /// (SQLite rolls back), so a poisoned lock is safe to reuse.
-    fn conn(&self) -> MutexGuard<'_, Connection> {
+    pub(crate) fn conn(&self) -> MutexGuard<'_, Connection> {
         self.conn.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -150,6 +183,16 @@ mod tests {
         let again = Db::open(&path).unwrap();
         assert_eq!(again.schema_version().unwrap(), SCHEMA_VERSION);
         assert_eq!(again.get("k").unwrap().as_deref(), Some(&b"v"[..]));
+    }
+
+    #[test]
+    fn one_process_per_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.sqlite");
+        let first = Db::open(&path).unwrap();
+        assert!(matches!(Db::open(&path), Err(StoreError::Locked)));
+        drop(first);
+        assert!(Db::open(&path).is_ok());
     }
 
     #[test]

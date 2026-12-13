@@ -1,0 +1,5 @@
+# seed rounds digest: paigares_ink::selftest::digest, the same on every platform
+1 40 ff1dbc90779f36fc
+2 40 83a84f3c7d19549b
+20261213 80 4bcb1c73624af28b
+4294967295 40 4c5a00247ef1ae5e

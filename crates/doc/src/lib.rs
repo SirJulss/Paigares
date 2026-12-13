@@ -1,26 +1,37 @@
 //! # paigares-doc
 //!
 //! The four kinds of Loro document and everything that guards their shape (plan "Datenmodell und
-//! Speicher", architecture §4.2 and §4.9):
+//! Speicher"; `docs/core/data-model.md` lists every field this build writes):
 //!
 //! ```text
-//! LIBRARY   one per person: courses, inbox (photos without a lecture)
-//! NOTEBOOK  one per course, shared: meta (title, language, subject profile, code language, paper,
-//!           learned slots), sections, page_index, tray, cards
-//! PAGE      belongs to one course for life: meta (paper, background), ink, ink_author, ink_xf,
-//!           ink_style, items, readings, corrections
-//! PRIVATE   one per person, never shared: prefs, identity, groups, marks, cards_state, reviews
-//! all       meta {kind, schema}, peers (peer -> {user, device})
+//! LIBRARY   one per person: courses, trash                          [`library`]
+//! NOTEBOOK  one per course, shared: meta (title, paper), sections,
+//!           page_index, trash                                       [`notebook`]
+//! PAGE      belongs to one course for life: meta (notebook), ink,
+//!           ink_author, ink_xf, ink_style                           [`page`]
+//! PRIVATE   one per person, never shared: prefs, positions          [`private`]
+//! all       meta {kind, schema, created}, peers (peer -> {user, device})
 //! ```
 //!
-//! Later milestones add typed accessors, the validators the server runs on a fork of every batch
-//! (sizes, schema, decodable strokes, peer binding, `ink_author`, no marks in pages), and
-//! migrations. Schema rules: additive fields do not change the version; a breaking change bumps
-//! it and ships a pure, idempotent migration; a document with a newer schema than this build knows
-//! opens read-only. Loro is pinned to `=1.20.0`, and every upgrade passes the doc-zoo test first.
+//! - **Fields are plain values in root maps** ([`value`]): last-writer-wins by Lamport clock, and
+//!   two replicas that create the same key offline converge on one value.
+//! - **Validators** ([`validate`]): [`validate::check_doc`] for a whole document and
+//!   [`validate::check_update`] for an update on a fork (sizes, schema, decodable strokes,
+//!   authors, no private data in shared documents).
+//! - **Schema rules:** additive fields do not change the version; a breaking change bumps it and
+//!   ships a pure, idempotent migration; a document with a newer schema than this build knows
+//!   opens read-only. Loro is pinned to `=1.20.0`, and every upgrade passes the doc-zoo test
+//!   first.
 //!
 //! Loro peers are random 64-bit values per replica and process start and are never stored, which
 //! is what [`LoroDoc::new`] does.
+
+pub mod library;
+pub mod notebook;
+pub mod page;
+pub mod private;
+pub mod validate;
+pub mod value;
 
 use loro::{LoroDoc, LoroValue, ValueOrContainer};
 use paigares_model::DocId;
@@ -39,6 +50,12 @@ pub mod key {
     pub const SCHEMA: &str = "schema";
     /// `meta.notebook` of a page: the course it belongs to, never changed.
     pub const NOTEBOOK: &str = "notebook";
+    /// `meta.created`: when the document was created, in ms since the Unix epoch.
+    pub const CREATED: &str = "created";
+    /// `peers[peer].user`: the person behind a peer.
+    pub const USER: &str = "user";
+    /// `peers[peer].device`: the device behind a peer.
+    pub const DEVICE: &str = "device";
 }
 
 /// Schema version this build writes for library documents.
@@ -100,8 +117,8 @@ impl DocKind {
     /// The root containers of this kind besides `meta` and `peers`.
     pub const fn containers(self) -> &'static [&'static str] {
         match self {
-            DocKind::Library => &["courses", "inbox"],
-            DocKind::Notebook => &["sections", "page_index", "tray", "cards"],
+            DocKind::Library => &["courses", "trash", "inbox"],
+            DocKind::Notebook => &["sections", "page_index", "trash", "tray", "cards"],
             DocKind::Page => &[
                 "ink",
                 "ink_author",
@@ -113,6 +130,7 @@ impl DocKind {
             ],
             DocKind::Private => &[
                 "prefs",
+                "positions",
                 "identity",
                 "groups",
                 "marks",
@@ -165,6 +183,9 @@ pub enum DocError {
     /// `meta.kind` names no known kind.
     #[error("unknown document kind {0:?}")]
     UnknownKind(String),
+    /// A value could not be turned into a Loro value.
+    #[error("encode: {0}")]
+    Encode(String),
 }
 
 /// A new, empty document of `kind` with `meta.kind` and `meta.schema` set and committed.
@@ -186,6 +207,55 @@ pub fn new_page(notebook: DocId) -> Result<LoroDoc, DocError> {
         .insert(key::NOTEBOOK, notebook.to_string())?;
     doc.commit();
     Ok(doc)
+}
+
+/// A new page of the course `notebook`, created at `created` (ms since the Unix epoch).
+pub fn new_page_at(notebook: DocId, created: u64) -> Result<LoroDoc, DocError> {
+    let doc = new_page(notebook)?;
+    doc.get_map(key::META)
+        .insert(key::CREATED, created as i64)?;
+    doc.commit();
+    Ok(doc)
+}
+
+/// Records who is behind this replica's peer, once: `peers[peer] = {user, device}`. Returns
+/// whether it wrote; the caller commits. "Who wrote this" is then the last editor of a key,
+/// looked up here.
+pub fn ensure_peer(
+    doc: &LoroDoc,
+    user: paigares_model::UserId,
+    device: paigares_model::Id,
+) -> Result<bool, DocError> {
+    let peers = doc.get_map(key::PEERS);
+    let me = doc.peer_id().to_string();
+    if peers.get(&me).is_some() {
+        return Ok(false);
+    }
+    let entry: std::collections::HashMap<String, LoroValue> = [
+        (key::USER.to_owned(), LoroValue::from(user.to_string())),
+        (key::DEVICE.to_owned(), LoroValue::from(device.to_string())),
+    ]
+    .into();
+    peers.insert(&me, LoroValue::from(entry))?;
+    Ok(true)
+}
+
+/// `meta.created` of a document, 0 when it is missing.
+pub fn created(doc: &LoroDoc) -> u64 {
+    match doc.get_map(key::META).get(key::CREATED) {
+        Some(ValueOrContainer::Value(LoroValue::I64(v))) => u64::try_from(v).unwrap_or(0),
+        _ => 0,
+    }
+}
+
+/// The course a page belongs to.
+pub fn page_notebook(doc: &LoroDoc) -> Option<DocId> {
+    match doc.get_map(key::META).get(key::NOTEBOOK) {
+        Some(ValueOrContainer::Value(LoroValue::String(s))) => {
+            value::parse_id_key(s.as_ref()).map(DocId)
+        }
+        _ => None,
+    }
 }
 
 /// Reads `meta.kind` and `meta.schema`.

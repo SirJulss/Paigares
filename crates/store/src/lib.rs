@@ -7,9 +7,12 @@
 //!   caches, recognition jobs and device-local settings. WAL with `synchronous=FULL` and group
 //!   commits within 50 ms: a stroke is on disk 50 ms after pen-up, and `kill -9` loses at most
 //!   the last one. The server adds users, devices, invitations, access control and peers.
+//! - **Documents** ([`Db::docs`], [`Db::load_doc`], [`Db::apply`], [`Db::compact`]): updates are
+//!   only ever appended; [`Db::apply`] writes everything one group of commands changed in one
+//!   transaction, and [`Db::compact`] replaces a document's tail by a snapshot (the core asks
+//!   for it after 500 updates or 1 MiB).
 //! - **Blobs** under their BLAKE3 hash, checked while streaming in ([`FsBlobStore`]).
-//! - Later: compaction (snapshot after 500 updates or 1 MiB), trash purge, and the server's
-//!   `backup` (`VACUUM INTO`, blobs, manifest), `restore` and `verify`.
+//! - Later: the server's `backup` (`VACUUM INTO`, blobs, manifest), `restore` and `verify`.
 //!
 //! The seams other crates use are the traits [`Store`], [`BlobStore`], [`SearchIndex`] and
 //! [`DeviceKv`]. Schema changes go through `PRAGMA user_version` and forward migrations;
@@ -17,6 +20,7 @@
 
 mod blob;
 mod db;
+mod docs;
 
 use std::io::{Read, Seek};
 
@@ -24,6 +28,7 @@ use paigares_model::{DocId, Hash, UserId};
 
 pub use blob::FsBlobStore;
 pub use db::Db;
+pub use docs::{DocRow, Op};
 
 /// Position of an update in a document's local log.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
@@ -132,6 +137,12 @@ pub enum StoreError {
     /// a crash could lose more than the last stroke.
     #[error("the database cannot use WAL journaling (journal mode {0})")]
     NoWal(String),
+    /// Another process has the database open.
+    #[error("the database is open in another process")]
+    Locked,
+    /// An update or summary names a document that was never created.
+    #[error("unknown document {0}")]
+    UnknownDoc(DocId),
     /// The database was written by a newer version of Paigares.
     #[error("database schema {found} is newer than this build ({known})")]
     TooNew {
@@ -140,6 +151,20 @@ pub enum StoreError {
         /// The newest version this build knows.
         known: u32,
     },
+}
+
+impl StoreError {
+    /// Whether the disk (or the database's size limit) is full: the UI then says so instead of
+    /// "something went wrong".
+    pub fn is_full(&self) -> bool {
+        match self {
+            StoreError::Sqlite(e) => {
+                e.sqlite_error_code() == Some(rusqlite::ffi::ErrorCode::DiskFull)
+            }
+            StoreError::Io(e) => e.kind() == std::io::ErrorKind::StorageFull,
+            _ => false,
+        }
+    }
 }
 
 /// The storage of one replica.

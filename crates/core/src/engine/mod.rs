@@ -1,0 +1,1076 @@
+//! The engine: main replicas, session replicas, the group of commands being saved, and events.
+//!
+//! - **Main replicas.** One Loro document per open document, loaded from the backing on first
+//!   use and checked by the validators. The catalogue (kind, course, page summary, last change
+//!   of every document) is always in memory, so lists never load pages.
+//! - **Session replicas.** A session (a window) edits its own copy of a document under its own
+//!   Loro peer. A command writes there, commits once, and the main replica imports that update;
+//!   the same update bytes go to the backing. Other sessions pick it up from the main replica
+//!   before their next write.
+//! - **Groups.** [`Engine::begin`], any number of [`Engine::exec`], [`Engine::end`]: all writes
+//!   of the group go to the backing in one atomic call, and nothing leaves the engine (answers,
+//!   events) before that call returned. If it fails, the documents the group touched are
+//!   dropped from memory and read again from the backing, the journals are put back, and every
+//!   command of the group fails: memory never runs ahead of the disk.
+
+mod ink;
+mod read;
+mod undo;
+mod write;
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
+
+use paigares_doc::loro::{ExportMode, LoroDoc, LoroValue, VersionVector};
+use paigares_doc::validate::check_doc;
+use paigares_doc::value::{map_get, map_set};
+use paigares_doc::{DocKind, ensure_peer, library, notebook, page, private};
+use paigares_model::ops::{
+    Call, Event, FingerMode, InkDelta, Language, PenHelper, Prefs, Topic, UndoState,
+};
+use paigares_model::wire::{Binary, CallFrame};
+use paigares_model::{ApiError, DocId, ErrorCode, Id, IdGenerator, SessionId, StrokeId, UserId};
+use serde::{Deserialize, Serialize};
+
+use crate::backing::{Backing, BackingError, DocMeta, Write};
+use crate::bounds::Bounds;
+use crate::env::Env;
+use crate::journal::{Change, Journal, Slot, Step};
+use crate::{EventSink, Options, Reply, Request};
+
+const IDENTITY_KEY: &str = "core.identity";
+const DEVICE_PREFS_KEY: &str = "prefs.device";
+
+/// Who this installation is: generated on the first start and kept with the data.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+struct Identity {
+    user: UserId,
+    device: Id,
+    library: DocId,
+    private: DocId,
+}
+
+/// The preferences that belong to the device (`device_kv`), not to the person.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+struct DevicePrefs {
+    language: Language,
+    finger_mode: FingerMode,
+    pen_helper: PenHelper,
+    pen_seen: bool,
+}
+
+/// A main replica in memory.
+struct Loaded {
+    doc: LoroDoc,
+    /// When it was last used, for evicting pages.
+    used: u64,
+    /// Pages: the box of each stroke's points, so a summary never decodes a stroke twice.
+    bounds: HashMap<StrokeId, Bounds>,
+}
+
+/// An editing session: one window.
+struct Session {
+    /// Its Loro peer in every document it edits; random, never stored.
+    peer: u64,
+    journal: Journal,
+    /// Its copy of each document it wrote to.
+    replicas: HashMap<DocId, LoroDoc>,
+    /// The window that opened it, so the shell can close everything a window left behind.
+    owner: Option<String>,
+}
+
+struct Sub {
+    id: u32,
+    topics: HashSet<Topic>,
+    owner: Option<String>,
+    sink: EventSink,
+}
+
+/// What the commands since [`Engine::begin`] did and how to take it back.
+#[derive(Default)]
+struct Batch {
+    writes: Vec<Write>,
+    /// Documents changed in memory: dropped from memory if the save fails.
+    touched: HashSet<DocId>,
+    /// Documents whose summary row is written at the end.
+    summaries: BTreeSet<DocId>,
+    /// Journals as they were before the group, for every session a command changed.
+    journals: HashMap<SessionId, Journal>,
+    opened: Vec<SessionId>,
+    closed: Vec<(SessionId, Session)>,
+    device_prefs: Option<DevicePrefs>,
+    events: Vec<Event>,
+    compact: BTreeSet<DocId>,
+    /// Counts changes to memory, so `exec` can tell a command that failed half-way.
+    mutations: u64,
+    /// A command failed after it had changed memory: the whole group is taken back.
+    failed: Option<ApiError>,
+}
+
+/// The writes of one journalled command, made on the session's replicas.
+pub(crate) struct Txn {
+    session: SessionId,
+    peer: u64,
+    changes: Vec<Change>,
+    index: HashMap<Slot, usize>,
+    docs: Vec<DocId>,
+    created: HashMap<DocId, (DocKind, Option<DocId>)>,
+}
+
+pub(crate) struct Engine {
+    backing: Box<dyn Backing>,
+    env: Arc<dyn Env>,
+    opts: Options,
+    ids: IdGenerator,
+    user: UserId,
+    device: Id,
+    library: DocId,
+    private: DocId,
+    device_prefs: DevicePrefs,
+    catalogue: HashMap<DocId, DocMeta>,
+    docs: HashMap<DocId, Loaded>,
+    /// Courses whose leftovers were cleared and whose due trash was purged in this run.
+    swept: HashSet<DocId>,
+    sessions: HashMap<SessionId, Session>,
+    subs: Vec<Sub>,
+    next_sub: u32,
+    batch: Batch,
+    tick: u64,
+    save_failed: bool,
+}
+
+pub(crate) fn fail(code: ErrorCode, key: &str) -> ApiError {
+    ApiError::new(code).with_key(key)
+}
+
+/// An unexpected failure inside the core. The text names keys and ids, never note content.
+pub(crate) fn internal(e: impl std::fmt::Display) -> ApiError {
+    ApiError::new(ErrorCode::Internal).with_param("reason", e.to_string())
+}
+
+fn storage(e: BackingError) -> ApiError {
+    match e {
+        BackingError::Full(_) => ApiError::new(ErrorCode::StorageFull),
+        BackingError::Other(m) => internal(m),
+    }
+}
+
+pub(crate) fn json<T: Serialize>(value: &T) -> Result<Reply, ApiError> {
+    serde_json::to_value(value).map(Reply::Json).map_err(internal)
+}
+
+fn is_ink_map(map: &str) -> bool {
+    matches!(map, page::INK | page::INK_AUTHOR | page::INK_XF | page::INK_STYLE)
+}
+
+impl Engine {
+    /// Opens the core on its storage. On the first start it creates the person's library and
+    /// private document; on every start it clears what an undone creation left behind and
+    /// purges courses whose 30 days in the trash are over.
+    pub fn open(
+        mut backing: Box<dyn Backing>,
+        env: Arc<dyn Env>,
+        opts: Options,
+    ) -> Result<Engine, ApiError> {
+        let rows = backing.catalogue().map_err(storage)?;
+        let identity: Option<Identity> = backing
+            .kv_get(IDENTITY_KEY)
+            .map_err(storage)?
+            .map(|b| serde_json::from_slice(&b).map_err(internal))
+            .transpose()?;
+        let device_prefs = backing
+            .kv_get(DEVICE_PREFS_KEY)
+            .map_err(storage)?
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        let mut engine = Engine {
+            backing,
+            env,
+            opts,
+            ids: IdGenerator::new(),
+            user: UserId::default(),
+            device: Id::NIL,
+            library: DocId::default(),
+            private: DocId::default(),
+            device_prefs,
+            catalogue: rows.into_iter().map(|m| (m.id, m)).collect(),
+            docs: HashMap::new(),
+            swept: HashSet::new(),
+            sessions: HashMap::new(),
+            subs: Vec::new(),
+            next_sub: 1,
+            batch: Batch::default(),
+            tick: 0,
+            save_failed: false,
+        };
+        match identity {
+            Some(i) => {
+                (engine.user, engine.device) = (i.user, i.device);
+                (engine.library, engine.private) = (i.library, i.private);
+            }
+            None => engine.first_start()?,
+        }
+        // Both documents must load and pass their checks, or the core does not start.
+        engine.doc(engine.library)?;
+        engine.doc(engine.private)?;
+        // Housekeeping; if it cannot be saved now it runs again at the next start.
+        engine.begin();
+        if let Err(e) = engine.sweep_library() {
+            engine.batch.failed = Some(e);
+        }
+        let _ = engine.end();
+        Ok(engine)
+    }
+
+    fn new_id(&mut self) -> Id {
+        let mut random = [0u8; 10];
+        self.env.random(&mut random);
+        self.ids.next(self.env.now_ms(), random)
+    }
+
+    fn first_start(&mut self) -> Result<(), ApiError> {
+        let now = self.env.now_ms();
+        let identity = Identity {
+            user: UserId(self.new_id()),
+            device: self.new_id(),
+            library: DocId(self.new_id()),
+            private: DocId(self.new_id()),
+        };
+        let lib = library::new_library(identity.user, now).map_err(internal)?;
+        let private = private::new_private(identity.user, now).map_err(internal)?;
+        let mut writes = Vec::new();
+        for (id, kind, doc) in [
+            (identity.library, DocKind::Library, &lib),
+            (identity.private, DocKind::Private, &private),
+        ] {
+            ensure_peer(doc, identity.user, identity.device).map_err(internal)?;
+            doc.commit();
+            let data = doc.export(ExportMode::all_updates()).map_err(internal)?;
+            writes.push(Write::Create {
+                doc: id,
+                kind,
+                parent: None,
+                at: now,
+            });
+            writes.push(Write::Append {
+                doc: id,
+                data,
+                peer: doc.peer_id(),
+                at: now,
+            });
+        }
+        writes.push(Write::KvPut {
+            key: IDENTITY_KEY.to_owned(),
+            value: serde_json::to_vec(&identity).map_err(internal)?,
+        });
+        self.backing.apply(writes).map_err(storage)?;
+        self.catalogue = self
+            .backing
+            .catalogue()
+            .map_err(storage)?
+            .into_iter()
+            .map(|m| (m.id, m))
+            .collect();
+        (self.user, self.device) = (identity.user, identity.device);
+        (self.library, self.private) = (identity.library, identity.private);
+        Ok(())
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Groups
+    // -----------------------------------------------------------------------------------------
+
+    /// Starts a group of commands.
+    pub fn begin(&mut self) {
+        self.batch = Batch::default();
+    }
+
+    /// Runs one command or query of the group. Its answer may be handed out only after
+    /// [`Engine::end`] succeeded.
+    pub fn exec(&mut self, request: &Request) -> Result<Reply, ApiError> {
+        if let Some(e) = &self.batch.failed {
+            return Err(e.clone());
+        }
+        let call = Call::decode(&request.name, &request.args)
+            .map_err(|e| e.into_api_error(&request.name))?;
+        let mark = self.batch.mutations;
+        let result = self.dispatch(call, &request.payload, request.owner.as_deref());
+        if let Err(e) = &result {
+            if mark != self.batch.mutations {
+                // The command changed memory before it failed. Rather than guess what to keep,
+                // the whole group is taken back and read again from the backing.
+                self.batch.failed = Some(internal(format!("{} failed half-way: {e}", request.name)));
+            }
+        }
+        result
+    }
+
+    /// Saves the group. `Ok`: every change is durable and the events are out. `Err`: nothing
+    /// of the group happened; every command of it must answer this error.
+    pub fn end(&mut self) -> Result<(), ApiError> {
+        let mut batch = std::mem::take(&mut self.batch);
+        if let Some(e) = batch.failed.take() {
+            self.rollback(batch);
+            return Err(e);
+        }
+        for doc in &batch.summaries {
+            if let Some(m) = self.catalogue.get(doc) {
+                batch.writes.push(Write::Summary {
+                    doc: *doc,
+                    rev: m.rev,
+                    strokes: m.strokes,
+                    ink_bottom: m.ink_bottom,
+                    updated: m.updated,
+                });
+            }
+        }
+        if !batch.writes.is_empty() {
+            if let Err(e) = self.backing.apply(std::mem::take(&mut batch.writes)) {
+                self.rollback(batch);
+                return Err(storage(e));
+            }
+        }
+        let compact = std::mem::take(&mut batch.compact);
+        let mut events = std::mem::take(&mut batch.events);
+        self.compact(compact, &mut events);
+        self.deliver(&events);
+        self.evict();
+        Ok(())
+    }
+
+    /// Takes a failed group back: memory returns to what the backing holds.
+    fn rollback(&mut self, batch: Batch) {
+        for doc in &batch.touched {
+            self.docs.remove(doc);
+            for s in self.sessions.values_mut() {
+                s.replicas.remove(doc);
+            }
+        }
+        for (id, journal) in batch.journals {
+            if let Some(s) = self.sessions.get_mut(&id) {
+                s.journal = journal;
+            }
+        }
+        for id in batch.opened {
+            self.sessions.remove(&id);
+        }
+        for (id, session) in batch.closed {
+            self.sessions.insert(id, session);
+        }
+        if let Some(p) = batch.device_prefs {
+            self.device_prefs = p;
+        }
+        if let Ok(rows) = self.backing.catalogue() {
+            self.catalogue = rows.into_iter().map(|m| (m.id, m)).collect();
+        }
+    }
+
+    /// Replaces long update tails by snapshots (plan: after 500 updates or 1 MiB). Runs after
+    /// the group is saved, so it never delays an answer; a failure is reported as an event and
+    /// tried again after the document's next change.
+    fn compact(&mut self, docs: BTreeSet<DocId>, events: &mut Vec<Event>) {
+        for id in docs {
+            let Some(loaded) = self.docs.get(&id) else {
+                continue;
+            };
+            let result = loaded
+                .doc
+                .export(ExportMode::Snapshot)
+                .map_err(internal)
+                .and_then(|snapshot| self.backing.compact(id, &snapshot).map_err(storage));
+            match result {
+                Ok(()) => {
+                    if let Some(m) = self.catalogue.get_mut(&id) {
+                        (m.tail_n, m.tail_bytes) = (0, 0);
+                    }
+                    if std::mem::take(&mut self.save_failed) {
+                        events.push(Event::Saved);
+                    }
+                }
+                Err(error) => {
+                    if !std::mem::replace(&mut self.save_failed, true) {
+                        events.push(Event::SaveFailed { error });
+                    }
+                }
+            }
+        }
+    }
+
+    /// Keeps at most `max_loaded_pages` pages in memory; the least recently used go first.
+    fn evict(&mut self) {
+        let mut pages: Vec<(u64, DocId)> = self
+            .docs
+            .iter()
+            .filter(|(id, _)| self.catalogue.get(id).is_some_and(|m| m.kind == DocKind::Page))
+            .map(|(id, l)| (l.used, *id))
+            .collect();
+        if pages.len() <= self.opts.max_loaded_pages {
+            return;
+        }
+        pages.sort_unstable();
+        let excess = pages.len() - self.opts.max_loaded_pages;
+        for (_, id) in pages.into_iter().take(excess) {
+            self.docs.remove(&id);
+            for s in self.sessions.values_mut() {
+                s.replicas.remove(&id);
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Documents
+    // -----------------------------------------------------------------------------------------
+
+    /// The main replica of a document, loaded and checked on first use.
+    pub(crate) fn doc(&mut self, id: DocId) -> Result<LoroDoc, ApiError> {
+        self.tick += 1;
+        if let Some(l) = self.docs.get_mut(&id) {
+            l.used = self.tick;
+            return Ok(l.doc.clone());
+        }
+        let kind = self
+            .catalogue
+            .get(&id)
+            .map(|m| m.kind)
+            .ok_or_else(|| internal(format!("document {id} is not in the catalogue")))?;
+        let stored = self
+            .backing
+            .load(id)
+            .map_err(storage)?
+            .ok_or_else(|| internal(format!("document {id} has no data")))?;
+        let doc = LoroDoc::new();
+        if let Some(snapshot) = &stored.snapshot {
+            doc.import(snapshot).map_err(internal)?;
+        }
+        if !stored.updates.is_empty() {
+            let status = doc.import_batch(&stored.updates).map_err(internal)?;
+            if status.pending.is_some() {
+                return Err(internal(format!("document {id} misses updates")));
+            }
+        }
+        check_doc(&doc, Some(kind)).map_err(|e| internal(format!("document {id}: {e}")))?;
+        self.docs.insert(
+            id,
+            Loaded {
+                doc: doc.clone(),
+                used: self.tick,
+                bounds: HashMap::new(),
+            },
+        );
+        Ok(doc)
+    }
+
+    pub(crate) fn library(&mut self) -> Result<LoroDoc, ApiError> {
+        self.doc(self.library)
+    }
+
+    /// A course's document. On its first use in a run, pages left behind by an undone creation
+    /// are deleted and items whose 30 days in the trash are over are purged.
+    pub(crate) fn notebook(&mut self, course: DocId) -> Result<LoroDoc, ApiError> {
+        let doc = self.doc(course)?;
+        if self.swept.insert(course) {
+            // The sweep is complete in itself: if the command that happened to load the course
+            // fails later for its own reasons, the sweep still stands.
+            let mark = self.batch.mutations;
+            self.sweep_course(course, &doc)?;
+            self.batch.mutations = mark;
+        }
+        Ok(doc)
+    }
+
+    /// The page's summary from its main replica: strokes and the lowest ink point.
+    fn summarize(&mut self, page_id: DocId) -> Result<(u32, f32), ApiError> {
+        let doc = self.doc(page_id)?;
+        let ink = paigares_doc::value::map_entries(&doc, page::INK);
+        let Some(loaded) = self.docs.get_mut(&page_id) else {
+            return Ok((0, 0.0));
+        };
+        let mut bottom = 0f32;
+        let mut seen = HashSet::with_capacity(ink.len());
+        for (key, value) in &ink {
+            let Some(id) = paigares_doc::value::parse_id_key(key).map(StrokeId) else {
+                continue;
+            };
+            seen.insert(id);
+            let raw = match loaded.bounds.get(&id) {
+                Some(b) => Some(*b),
+                None => {
+                    let b = paigares_doc::value::as_bytes(value).and_then(Bounds::of_stroke);
+                    if let Some(b) = b {
+                        loaded.bounds.insert(id, b);
+                    }
+                    b
+                }
+            };
+            if let Some(b) = raw {
+                let xf = map_get(&doc, page::INK_XF, key).and_then(|v| page::decode_xf(&v));
+                bottom = bottom.max(b.transformed(xf).max_y);
+            }
+        }
+        loaded.bounds.retain(|id, _| seen.contains(id));
+        Ok((ink.len() as u32, bottom))
+    }
+
+    /// Notes that `data` was applied to the main replica of `doc` and must be saved.
+    fn appended(&mut self, doc: DocId, data: Vec<u8>, peer: u64, now: u64) {
+        if let Some(m) = self.catalogue.get_mut(&doc) {
+            m.tail_n += 1;
+            m.tail_bytes += data.len() as u64;
+            m.updated = now;
+            if m.tail_n >= self.opts.snapshot_updates || m.tail_bytes >= self.opts.snapshot_bytes {
+                self.batch.compact.insert(doc);
+            }
+        }
+        self.batch.touched.insert(doc);
+        self.batch.mutations += 1;
+        self.batch.summaries.insert(doc);
+        self.batch.writes.push(Write::Append {
+            doc,
+            data,
+            peer,
+            at: now,
+        });
+    }
+
+    /// Raises a page's change counter and refreshes its summary after its ink changed.
+    fn bump_page(&mut self, page_id: DocId) -> Result<(), ApiError> {
+        let (strokes, ink_bottom) = self.summarize(page_id)?;
+        if let Some(m) = self.catalogue.get_mut(&page_id) {
+            m.rev += 1;
+            m.strokes = strokes;
+            m.ink_bottom = ink_bottom;
+        }
+        self.batch.summaries.insert(page_id);
+        Ok(())
+    }
+
+    /// Changes a main replica directly, outside any journal (preferences, reading positions,
+    /// purging). Returns whether anything changed.
+    pub(crate) fn direct(
+        &mut self,
+        id: DocId,
+        edit: impl FnOnce(&LoroDoc) -> Result<(), paigares_doc::DocError>,
+    ) -> Result<bool, ApiError> {
+        let doc = self.doc(id)?;
+        let from = doc.oplog_vv();
+        // From here on a failure leaves the replica half-changed; counting it makes `exec` take
+        // the group back.
+        self.batch.touched.insert(id);
+        self.batch.mutations += 1;
+        edit(&doc).map_err(internal)?;
+        doc.commit();
+        if doc.oplog_vv() == from {
+            return Ok(false);
+        }
+        ensure_peer(&doc, self.user, self.device).map_err(internal)?;
+        doc.commit();
+        let data = doc.export(ExportMode::updates(&from)).map_err(internal)?;
+        let now = self.env.now_ms();
+        self.appended(id, data, doc.peer_id(), now);
+        Ok(true)
+    }
+
+    /// Deletes a document for good.
+    fn delete_doc(&mut self, id: DocId) {
+        self.catalogue.remove(&id);
+        self.docs.remove(&id);
+        for s in self.sessions.values_mut() {
+            s.replicas.remove(&id);
+        }
+        self.batch.touched.insert(id);
+        self.batch.mutations += 1;
+        self.batch.summaries.remove(&id);
+        self.batch.compact.remove(&id);
+        self.batch.writes.push(Write::Delete { doc: id });
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Sessions and transactions
+    // -----------------------------------------------------------------------------------------
+
+    fn session(&self, id: SessionId) -> Result<&Session, ApiError> {
+        self.sessions
+            .get(&id)
+            .ok_or_else(|| fail(ErrorCode::NotFound, "error.session_unknown"))
+    }
+
+    pub(crate) fn undo_state(&self, id: SessionId) -> UndoState {
+        self.sessions
+            .get(&id)
+            .map(|s| s.journal.state())
+            .unwrap_or_default()
+    }
+
+    /// The session's journal, for changing; the group remembers how it was.
+    fn journal_mut(&mut self, id: SessionId) -> Result<&mut Journal, ApiError> {
+        let s = self
+            .sessions
+            .get_mut(&id)
+            .ok_or_else(|| fail(ErrorCode::NotFound, "error.session_unknown"))?;
+        self.batch
+            .journals
+            .entry(id)
+            .or_insert_with(|| s.journal.clone());
+        Ok(&mut s.journal)
+    }
+
+    /// Starts the writes of one journalled command of `session`.
+    pub(crate) fn txn(&mut self, session: SessionId) -> Result<Txn, ApiError> {
+        let peer = self.session(session)?.peer;
+        Ok(Txn {
+            session,
+            peer,
+            changes: Vec::new(),
+            index: HashMap::new(),
+            docs: Vec::new(),
+            created: HashMap::new(),
+        })
+    }
+
+    /// The session's replica of `doc`, brought up to the main replica on its first use in this
+    /// transaction.
+    fn replica(&mut self, txn: &mut Txn, doc: DocId) -> Result<LoroDoc, ApiError> {
+        if !txn.docs.contains(&doc) {
+            let main = self.doc(doc)?;
+            let session = self
+                .sessions
+                .get_mut(&txn.session)
+                .ok_or_else(|| fail(ErrorCode::NotFound, "error.session_unknown"))?;
+            match session.replicas.get(&doc) {
+                Some(r) => {
+                    let have = r.oplog_vv();
+                    if have != main.oplog_vv() {
+                        let news = main.export(ExportMode::updates(&have)).map_err(internal)?;
+                        r.import(&news).map_err(internal)?;
+                    }
+                }
+                None => {
+                    let r = main.fork();
+                    r.set_peer_id(txn.peer).map_err(internal)?;
+                    session.replicas.insert(doc, r);
+                }
+            }
+            txn.docs.push(doc);
+        }
+        self.sessions
+            .get(&txn.session)
+            .and_then(|s| s.replicas.get(&doc))
+            .cloned()
+            .ok_or_else(|| internal("the session replica is gone"))
+    }
+
+    /// What the transaction sees of `doc`: its own replica where it wrote, else the main one.
+    pub(crate) fn view(&mut self, txn: &Txn, doc: DocId) -> Result<LoroDoc, ApiError> {
+        if txn.docs.contains(&doc) {
+            if let Some(r) = self.sessions.get(&txn.session).and_then(|s| s.replicas.get(&doc)) {
+                return Ok(r.clone());
+            }
+        }
+        self.doc(doc)
+    }
+
+    /// Writes one slot on the session's replica and notes the change. Writing the value the
+    /// slot already holds does nothing.
+    pub(crate) fn set(
+        &mut self,
+        txn: &mut Txn,
+        slot: Slot,
+        value: Option<LoroValue>,
+    ) -> Result<(), ApiError> {
+        let replica = self.replica(txn, slot.doc)?;
+        let current = map_get(&replica, slot.map, &slot.key);
+        if current == value {
+            return Ok(());
+        }
+        map_set(&replica, slot.map, &slot.key, value.as_ref()).map_err(internal)?;
+        match txn.index.get(&slot) {
+            Some(&i) => txn.changes[i].after = value,
+            None => {
+                txn.index.insert(slot.clone(), txn.changes.len());
+                txn.changes.push(Change {
+                    slot,
+                    before: current,
+                    after: value,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Adds a new document, created by the session, to the transaction.
+    pub(crate) fn create(
+        &mut self,
+        txn: &mut Txn,
+        id: DocId,
+        kind: DocKind,
+        parent: Option<DocId>,
+        doc: LoroDoc,
+    ) -> Result<(), ApiError> {
+        doc.set_peer_id(txn.peer).map_err(internal)?;
+        let session = self
+            .sessions
+            .get_mut(&txn.session)
+            .ok_or_else(|| fail(ErrorCode::NotFound, "error.session_unknown"))?;
+        session.replicas.insert(id, doc);
+        txn.docs.push(id);
+        txn.created.insert(id, (kind, parent));
+        Ok(())
+    }
+
+    /// Drops what a transaction wrote; the main replicas never saw it.
+    pub(crate) fn abort(&mut self, txn: Txn) {
+        if let Some(s) = self.sessions.get_mut(&txn.session) {
+            for doc in &txn.docs {
+                s.replicas.remove(doc);
+            }
+        }
+    }
+
+    /// Commits the transaction: one commit per session replica, imported into the main
+    /// replicas and queued for the backing. Answers what changed.
+    pub(crate) fn finish(&mut self, txn: Txn) -> Result<Vec<Change>, ApiError> {
+        let changes: Vec<Change> = txn
+            .changes
+            .into_iter()
+            .filter(|c| c.before != c.after)
+            .collect();
+        let now = self.env.now_ms();
+        // From here on the replicas and the main documents may differ until the end; if anything
+        // fails, the group is taken back and all of them are read again.
+        self.batch.mutations += 1;
+        self.batch.touched.extend(txn.docs.iter().copied());
+        for doc in &txn.docs {
+            let replica = self
+                .sessions
+                .get(&txn.session)
+                .and_then(|s| s.replicas.get(doc))
+                .cloned()
+                .ok_or_else(|| internal("the session replica is gone"))?;
+            let created = txn.created.get(doc).copied();
+            if created.is_some() || changes.iter().any(|c| c.slot.doc == *doc) {
+                ensure_peer(&replica, self.user, self.device).map_err(internal)?;
+            }
+            replica.commit();
+            let (main, from) = match created {
+                Some((kind, parent)) => {
+                    let main = LoroDoc::new();
+                    self.tick += 1;
+                    self.catalogue.insert(
+                        *doc,
+                        DocMeta {
+                            id: *doc,
+                            kind,
+                            parent,
+                            tail_n: 0,
+                            tail_bytes: 0,
+                            rev: 0,
+                            strokes: 0,
+                            ink_bottom: 0.0,
+                            updated: now,
+                        },
+                    );
+                    self.docs.insert(
+                        *doc,
+                        Loaded {
+                            doc: main.clone(),
+                            used: self.tick,
+                            bounds: HashMap::new(),
+                        },
+                    );
+                    self.batch.touched.insert(*doc);
+                    self.batch.writes.push(Write::Create {
+                        doc: *doc,
+                        kind,
+                        parent,
+                        at: now,
+                    });
+                    (main, VersionVector::default())
+                }
+                None => {
+                    let main = self.doc(*doc)?;
+                    let from = main.oplog_vv();
+                    (main, from)
+                }
+            };
+            if replica.oplog_vv() == from {
+                continue;
+            }
+            let data = replica.export(ExportMode::updates(&from)).map_err(internal)?;
+            self.batch.touched.insert(*doc);
+            main.import(&data).map_err(internal)?;
+            self.appended(*doc, data, txn.peer, now);
+        }
+        let mut pages: Vec<DocId> = Vec::new();
+        for c in changes.iter().filter(|c| is_ink_map(c.slot.map)) {
+            if !pages.contains(&c.slot.doc) {
+                pages.push(c.slot.doc);
+            }
+        }
+        for p in pages {
+            self.bump_page(p)?;
+        }
+        Ok(changes)
+    }
+
+    /// Finishes a journalled command: commits, adds the step to the session's journal (unless
+    /// nothing changed) and queues the events. Answers the step's changes.
+    pub(crate) fn commit_step(
+        &mut self,
+        txn: Txn,
+    ) -> Result<(Vec<Change>, Vec<InkDelta>), ApiError> {
+        let session = txn.session;
+        let changes = self.finish(txn)?;
+        if changes.is_empty() {
+            return Ok((changes, Vec::new()));
+        }
+        self.journal_mut(session)?.push(Step::new(changes.clone()));
+        let deltas = self.announce(Some(session), &changes)?;
+        let undo = self.undo_state(session);
+        self.emit(Event::UndoChanged { session, undo });
+        Ok((changes, deltas))
+    }
+
+    /// Runs the writes of one journalled command; an error drops them.
+    pub(crate) fn step(
+        &mut self,
+        session: SessionId,
+        body: impl FnOnce(&mut Engine, &mut Txn) -> Result<(), ApiError>,
+    ) -> Result<(Vec<Change>, Vec<InkDelta>), ApiError> {
+        let mut txn = self.txn(session)?;
+        if let Err(e) = body(self, &mut txn) {
+            self.abort(txn);
+            return Err(e);
+        }
+        self.commit_step(txn)
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Events
+    // -----------------------------------------------------------------------------------------
+
+    pub(crate) fn emit(&mut self, event: Event) {
+        // The latest undo state of a session replaces an earlier one of the same group.
+        if let Event::UndoChanged { session, .. } = &event {
+            self.batch
+                .events
+                .retain(|e| !matches!(e, Event::UndoChanged { session: s, .. } if s == session));
+        }
+        if !self.batch.events.contains(&event) {
+            self.batch.events.push(event);
+        }
+    }
+
+    /// The ink that changed, per page, after the changes reached the main replicas.
+    pub(crate) fn ink_deltas(&mut self, changes: &[Change]) -> Result<Vec<InkDelta>, ApiError> {
+        // true: on the page now; false: gone.
+        let mut pages: Vec<(DocId, Vec<(StrokeId, bool)>)> = Vec::new();
+        for c in changes.iter().filter(|c| is_ink_map(c.slot.map)) {
+            let Some(id) = paigares_doc::value::parse_id_key(&c.slot.key).map(StrokeId) else {
+                continue;
+            };
+            let doc = self.doc(c.slot.doc)?;
+            let present = page::has_stroke(&doc, id);
+            // A transform or style without its stroke is a leftover nobody sees.
+            if !present && c.slot.map != page::INK {
+                continue;
+            }
+            let entry = match pages.iter_mut().find(|(p, _)| *p == c.slot.doc) {
+                Some(e) => e,
+                None => {
+                    pages.push((c.slot.doc, Vec::new()));
+                    pages.last_mut().ok_or_else(|| internal("no page"))?
+                }
+            };
+            if !entry.1.iter().any(|(s, _)| *s == id) {
+                entry.1.push((id, present));
+            }
+        }
+        Ok(pages
+            .into_iter()
+            .map(|(page_id, strokes)| InkDelta {
+                page: page_id,
+                rev: self.catalogue.get(&page_id).map_or(0, |m| m.rev),
+                upserted: strokes.iter().filter(|(_, on)| *on).map(|(s, _)| *s).collect(),
+                removed: strokes.iter().filter(|(_, on)| !*on).map(|(s, _)| *s).collect(),
+            })
+            .collect())
+    }
+
+    /// Queues the events of a set of changes: reload hints for the library, the course and the
+    /// trash, and the ink deltas of each page.
+    pub(crate) fn announce(
+        &mut self,
+        session: Option<SessionId>,
+        changes: &[Change],
+    ) -> Result<Vec<InkDelta>, ApiError> {
+        for c in changes {
+            let doc = c.slot.doc;
+            let trash_map = c.slot.map == library::TRASH || c.slot.map == notebook::TRASH;
+            if doc == self.library {
+                self.emit(Event::LibraryChanged);
+                if let Some(course) = paigares_doc::value::parse_id_key(&c.slot.key) {
+                    self.emit(Event::CourseChanged {
+                        course: DocId(course),
+                    });
+                }
+            } else if let Some(meta) = self.catalogue.get(&doc).copied() {
+                let course = if meta.kind == DocKind::Page {
+                    meta.parent.unwrap_or(doc)
+                } else {
+                    doc
+                };
+                self.emit(Event::LibraryChanged);
+                self.emit(Event::CourseChanged { course });
+            }
+            if trash_map {
+                self.emit(Event::TrashChanged);
+            }
+        }
+        let deltas = self.ink_deltas(changes)?;
+        for delta in &deltas {
+            self.emit(Event::InkChanged {
+                session,
+                delta: delta.clone(),
+            });
+        }
+        Ok(deltas)
+    }
+
+    fn deliver(&self, events: &[Event]) {
+        for event in events {
+            let topic = event.topic();
+            for sub in self.subs.iter().filter(|s| s.topics.contains(&topic)) {
+                (sub.sink)(event);
+            }
+        }
+    }
+
+    /// Subscribes `sink` to the events of `topics`.
+    pub fn subscribe(&mut self, topics: Vec<Topic>, owner: Option<String>, sink: EventSink) -> u32 {
+        let id = self.next_sub;
+        self.next_sub = self.next_sub.wrapping_add(1).max(1);
+        self.subs.push(Sub {
+            id,
+            topics: topics.into_iter().collect(),
+            owner,
+            sink,
+        });
+        id
+    }
+
+    /// Ends a subscription; unknown ids are ignored.
+    pub fn unsubscribe(&mut self, id: u32) {
+        self.subs.retain(|s| s.id != id);
+    }
+
+    /// Closes every session and subscription a window opened (it closed or reloaded).
+    pub fn release(&mut self, owner: &str) {
+        self.subs.retain(|s| s.owner.as_deref() != Some(owner));
+        self.sessions.retain(|_, s| s.owner.as_deref() != Some(owner));
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Dispatch
+    // -----------------------------------------------------------------------------------------
+
+    fn dispatch(
+        &mut self,
+        call: Call,
+        payload: &[u8],
+        owner: Option<&str>,
+    ) -> Result<Reply, ApiError> {
+        match call {
+            Call::SessionOpen(_) => json(&self.session_open(owner)),
+            Call::SessionClose(a) => {
+                if let Some(s) = self.sessions.remove(&a.session) {
+                    self.batch.closed.push((a.session, s));
+                }
+                json(&())
+            }
+            Call::LibraryList(_) => json(&self.library_list()?),
+            Call::CourseCreate(a) => json(&self.course_create(a)?),
+            Call::CourseGet(a) => json(&self.course_get(a.course)?),
+            Call::CourseRename(a) => json(&self.course_rename(a)?),
+            Call::CourseSetPaper(a) => json(&self.course_set_paper(a)?),
+            Call::CourseTrash(a) => json(&self.course_trash(a)?),
+            Call::SectionCreate(a) => json(&self.section_create(a)?),
+            Call::SectionTrash(a) => json(&self.section_trash(a)?),
+            Call::PageList(a) => json(&self.page_list(a.course, a.section)?),
+            Call::PageTrash(a) => json(&self.page_trash(a)?),
+            Call::InkPage(a) => self.ink_page(a.page, None).map(|Binary(b)| Reply::Bytes(b)),
+            Call::InkStrokes(a) => self
+                .ink_page(a.page, Some(&a.ids))
+                .map(|Binary(b)| Reply::Bytes(b)),
+            Call::InkAdd(a) => json(&self.ink_add(a, payload)?),
+            Call::InkErase(a) => json(&self.ink_erase(a, payload)?),
+            Call::InkTransform(a) => json(&self.ink_transform(a)?),
+            Call::InkRestyle(a) => json(&self.ink_restyle(a)?),
+            Call::InkMoveToPage(a) => json(&self.ink_move_to_page(a)?),
+            Call::Undo(a) => json(&self.undo_redo(a.session, true)?),
+            Call::Redo(a) => json(&self.undo_redo(a.session, false)?),
+            Call::PrefsGet(_) => json(&self.prefs()?),
+            Call::PrefsSet(a) => json(&self.prefs_set(a)?),
+            Call::PositionSet(a) => {
+                self.position_set(a)?;
+                json(&())
+            }
+            Call::PositionLast(_) => json(&self.position_last()?),
+            Call::TrashList(_) => json(&self.trash_list()?),
+            Call::TrashRestore(a) => json(&self.trash_restore(a)?),
+            Call::TrashPurge(a) => json(&self.trash_purge(a)?),
+            Call::TrashEmpty(a) => json(&self.trash_empty(a)?),
+        }
+    }
+
+    fn session_open(&mut self, owner: Option<&str>) -> paigares_model::ops::SessionOpened {
+        let session = SessionId(self.new_id());
+        let mut peer = [0u8; 8];
+        self.env.random(&mut peer);
+        // Loro reserves the highest peer id.
+        let peer = u64::from_le_bytes(peer) >> 1;
+        self.sessions.insert(
+            session,
+            Session {
+                peer,
+                journal: Journal::default(),
+                replicas: HashMap::new(),
+                owner: owner.map(str::to_owned),
+            },
+        );
+        self.batch.opened.push(session);
+        paigares_model::ops::SessionOpened {
+            session,
+            user: self.user,
+            undo_limit: paigares_model::ops::UNDO_LIMIT,
+        }
+    }
+
+    fn prefs(&mut self) -> Result<Prefs, ApiError> {
+        let mut prefs = Prefs::default();
+        private::read_prefs(&self.doc(self.private)?, &mut prefs);
+        let d = self.device_prefs;
+        prefs.language = d.language;
+        prefs.finger_mode = d.finger_mode;
+        prefs.pen_helper = d.pen_helper;
+        prefs.pen_seen = d.pen_seen;
+        Ok(prefs)
+    }
+}
+
+/// Turns a call frame (`docs/api/test1.md`, "Call frame") into a request.
+pub(crate) fn request_from_frame(owner: Option<String>, frame: &[u8]) -> Result<Request, ApiError> {
+    let frame = CallFrame::decode(frame).map_err(|e| e.into_frame_error())?;
+    let args = serde_json::from_slice(frame.args).map_err(|e| {
+        ApiError::new(ErrorCode::BadRequest)
+            .with_key("error.bad_arguments")
+            .with_param("command", frame.name)
+            .with_param("reason", e.to_string())
+    })?;
+    Ok(Request {
+        owner,
+        name: frame.name.to_owned(),
+        args,
+        payload: frame.payload.to_vec(),
+    })
+}

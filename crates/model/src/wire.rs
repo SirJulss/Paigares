@@ -160,6 +160,20 @@ pub struct StyleOverride {
     pub width: Option<u16>,
 }
 
+impl StyleOverride {
+    /// The 8 bytes of a style override as the ink batch carries them. The page's `ink_style`
+    /// entry is `[1]` followed by these bytes.
+    pub fn to_bytes(self) -> [u8; STYLE_LEN] {
+        encode_style(self)
+    }
+
+    /// Reads the 8 bytes of a style override; `None` for unknown flags, an unknown colour,
+    /// width 0 or set padding.
+    pub fn from_bytes(bytes: &[u8; STYLE_LEN]) -> Option<StyleOverride> {
+        decode_style(bytes)
+    }
+}
+
 impl InkBatch {
     /// Encodes the batch.
     pub fn encode(&self) -> Vec<u8> {

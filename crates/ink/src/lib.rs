@@ -10,9 +10,13 @@
 //!   is documented in this crate's `README.md`.
 //! - **Quantisation** ([`quant`]): page units to quanta (1 q = 0.05 units, about 0.0105 mm on A4),
 //!   pressure to 10 bits, tilt to whole degrees, times to 0.5 ms.
-//! - Later milestones add the render pipeline shared by screen, PDF and crops (1€ filter, pressure
-//!   curve, perfect-freehand outline), the uniform grid index, hit tests, lasso and the exact
-//!   partial-erase split.
+//! - **The render pipeline** ([`pipeline`]) shared by the live layer, tiles, thumbnails, PDFs and
+//!   model crops (ADR-0003): quanta, the 1€ filter on the position ([`filter`]), the transform, the
+//!   pressure curve and the outline ([`outline`], a port of perfect-freehand), under the render
+//!   profile of byte 3 ([`profile`]). Outlines leave the crate as path commands ([`path`]).
+//! - **The page index** ([`scene`]): a uniform grid ([`grid`]), the stroke eraser's hit test, the
+//!   precise eraser that splits strokes into new strokes ([`erase`]) and the lasso.
+//! - **A self test** ([`selftest`]) whose digest must be the same on every platform.
 //!
 //! The crate is `no_std` with `alloc` and uses only `libm` for maths, so native and wasm32 builds
 //! produce the same numbers. The `serde` feature adds serde derives to the id enums; the `ts`
@@ -22,8 +26,18 @@
 extern crate alloc;
 
 mod codec;
+pub mod erase;
 mod error;
+pub mod filter;
+pub mod geom;
+pub mod grid;
+pub mod outline;
+pub mod path;
+pub mod pipeline;
+pub mod profile;
 pub mod quant;
+pub mod scene;
+pub mod selftest;
 mod stroke;
 mod varint;
 
