@@ -1106,6 +1106,11 @@ pub enum Event {
     CourseChanged {
         /// The course.
         course: DocId,
+        /// The session whose command changed it; absent when no session did (the purge of
+        /// what was 30 days in the trash; later: sync). The editor of that session skips the
+        /// event: the answer to its command already told it what changed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<SessionId>,
     },
     /// Ink of a page changed. Topic `page`.
     InkChanged {
@@ -1145,7 +1150,7 @@ impl Event {
     pub fn topic(&self) -> Topic {
         match self {
             Event::LibraryChanged => Topic::Library,
-            Event::CourseChanged { course } => Topic::Course { course: *course },
+            Event::CourseChanged { course, .. } => Topic::Course { course: *course },
             Event::InkChanged { delta, .. } => Topic::Page { page: delta.page },
             Event::UndoChanged { session, .. } => Topic::Session { session: *session },
             Event::PrefsChanged { .. } => Topic::Prefs,
@@ -1569,6 +1574,23 @@ mod tests {
         );
         let back: Event = serde_json::from_value(v).unwrap();
         assert_eq!(back, ev);
+        // A course change names the session that caused it, or nobody.
+        let own = Event::CourseChanged {
+            course: doc(3),
+            session: Some(sid()),
+        };
+        let v = serde_json::to_value(&own).unwrap();
+        assert_eq!(v["type"], "course_changed");
+        assert_eq!(v["session"], serde_json::to_value(sid()).unwrap());
+        assert_eq!(own.topic(), Topic::Course { course: doc(3) });
+        assert_eq!(serde_json::from_value::<Event>(v).unwrap(), own);
+        let nobody = Event::CourseChanged {
+            course: doc(3),
+            session: None,
+        };
+        let v = serde_json::to_value(&nobody).unwrap();
+        assert!(v.get("session").is_none());
+        assert_eq!(serde_json::from_value::<Event>(v).unwrap(), nobody);
     }
 
     #[test]

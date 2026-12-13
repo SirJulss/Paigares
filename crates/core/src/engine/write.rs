@@ -411,7 +411,7 @@ impl Engine {
                 return Err(not_in_trash());
             }
         }
-        self.purge(&a.targets)?;
+        self.purge(Some(a.session), &a.targets)?;
         Ok(Purged {
             items: a.targets.len() as u32,
         })
@@ -420,15 +420,16 @@ impl Engine {
     pub(crate) fn trash_empty(&mut self, a: TrashEmpty) -> Result<Purged, ApiError> {
         self.session(a.session)?;
         let targets: Vec<TrashRef> = self.trash_items()?.into_iter().map(|i| i.target).collect();
-        self.purge(&targets)?;
+        self.purge(Some(a.session), &targets)?;
         Ok(Purged {
             items: targets.len() as u32,
         })
     }
 
     /// Deletes items for good: their documents, their entries, and every journal step that
-    /// touches them, in every session.
-    fn purge(&mut self, targets: &[TrashRef]) -> Result<(), ApiError> {
+    /// touches them, in every session. `session` is the one that asked, or nobody when the 30
+    /// days of the trash are over; the events name it.
+    fn purge(&mut self, session: Option<SessionId>, targets: &[TrashRef]) -> Result<(), ApiError> {
         if targets.is_empty() {
             return Ok(());
         }
@@ -458,7 +459,7 @@ impl Engine {
                     })?;
                     self.direct(self.private, |d| private::set_position(d, course, None))?;
                     dead_keys.insert(k);
-                    self.emit(Event::CourseChanged { course });
+                    self.emit(Event::CourseChanged { course, session });
                 }
                 TrashRef::Section { course, section } => {
                     if !self.catalogue.contains_key(&course) {
@@ -525,7 +526,7 @@ impl Engine {
         self.emit(Event::LibraryChanged);
         for course in courses {
             if self.catalogue.contains_key(&course) {
-                self.emit(Event::CourseChanged { course });
+                self.emit(Event::CourseChanged { course, session });
             }
         }
         Ok(())
@@ -540,7 +541,7 @@ impl Engine {
             .filter(|i| i.purge_at <= now)
             .map(|i| i.target)
             .collect();
-        self.purge(&due)
+        self.purge(None, &due)
     }
 
     /// At the start: deletes documents no course of the library owns (an undone creation, with
@@ -568,7 +569,7 @@ impl Engine {
             })
             .map(|(course, _)| TrashRef::Course { course })
             .collect();
-        self.purge(&due)
+        self.purge(None, &due)
     }
 
     /// On a course's first use in a run: deletes page documents its index does not list and
@@ -602,7 +603,7 @@ impl Engine {
                 }
             })
             .collect();
-        self.purge(&due)
+        self.purge(None, &due)
     }
 
     // -----------------------------------------------------------------------------------------

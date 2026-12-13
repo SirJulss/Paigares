@@ -980,6 +980,7 @@ impl Engine {
                 if let Some(course) = paigares_doc::value::parse_id_key(&c.slot.key) {
                     self.emit(Event::CourseChanged {
                         course: DocId(course),
+                        session,
                     });
                 }
             } else if let Some(meta) = self.catalogue.get(&doc).copied() {
@@ -989,7 +990,7 @@ impl Engine {
                     doc
                 };
                 self.emit(Event::LibraryChanged);
-                self.emit(Event::CourseChanged { course });
+                self.emit(Event::CourseChanged { course, session });
             }
             if trash_map {
                 self.emit(Event::TrashChanged);

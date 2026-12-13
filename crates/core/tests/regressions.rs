@@ -576,3 +576,72 @@ fn the_data_directory_is_private() {
         0
     );
 }
+
+/// Review finding 9: `course_changed` names the session whose command caused it. A window
+/// that wrote a stroke skips the reload its own answer already covered; every other window
+/// still reloads.
+#[test]
+fn a_course_change_names_the_session_that_caused_it() {
+    let w = World::new();
+    let (a, b) = (w.session(), w.session());
+    let c = w.course(a, "Analysis");
+    let seen: Arc<Mutex<Vec<Event>>> = Arc::default();
+    let sink: paigares_core::EventSink = {
+        let seen = seen.clone();
+        Box::new(move |e| seen.lock().unwrap().push(e.clone()))
+    };
+    w.core
+        .subscribe(vec![Topic::Course { course: c.course }], None, sink)
+        .unwrap();
+    let take = || std::mem::take(&mut *seen.lock().unwrap());
+    let by = |session: SessionId| Event::CourseChanged {
+        course: c.course,
+        session: Some(session),
+    };
+
+    // A stroke, and another window's stroke that makes a page.
+    w.write(a, c.page);
+    assert_eq!(take(), vec![by(a)]);
+    let page2 = DocId(w.id());
+    w.add_to(
+        b,
+        page2,
+        Some(NewPage {
+            course: c.course,
+            section: c.section,
+        }),
+        vec![w.stroke(1.0, 1.0)],
+    )
+    .unwrap();
+    assert_eq!(take(), vec![by(b)]);
+
+    // Undo and redo are the session's own changes too.
+    assert!(w.undo(a).applied);
+    assert_eq!(take(), vec![by(a)]);
+    assert!(w.redo(a).applied);
+    assert_eq!(take(), vec![by(a)]);
+
+    // So are the trash and the purge.
+    let _: Applied = w
+        .core
+        .run(
+            &PageTrash {
+                session: b,
+                page: page2,
+            },
+            None,
+        )
+        .unwrap();
+    assert_eq!(take(), vec![by(b)]);
+    let _: Purged = w
+        .core
+        .run(
+            &TrashPurge {
+                session: a,
+                targets: vec![TrashRef::Page { page: page2 }],
+            },
+            None,
+        )
+        .unwrap();
+    assert_eq!(take(), vec![by(a)]);
+}
