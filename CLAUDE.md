@@ -12,8 +12,9 @@ Rules for agents working in this repository. Paigares 1.0 is a pen-first, offlin
   - `product-spec.md`: flows.
 
   Record every such decision as one line in `docs/plan.md`, in the same pull request.
-- **Decisions live in `docs/adr/`** (ADR-0001 to ADR-0035, index in its README). An Accepted ADR changes only through a new ADR that supersedes it. A Proposed ADR waits for its spike (`docs/spikes.md`); do not build on a fallback before the spike has decided.
+- **Decisions live in `docs/adr/`** (ADR-0001 to ADR-0036, index in its README). An Accepted ADR changes only through a new ADR that supersedes it. A Proposed ADR waits for its spike (`docs/spikes.md`); do not build on a fallback before the spike has decided.
 - **Scope:** the plan's scope table ("Umfang") is the only source for what ships when (v1, v1.1, später, nie). Build nothing marked v1.1, später or nie, and add nothing the table does not list; ask the owner instead.
+- **Collaboration with other people** (more accounts, roles, presence, writing together) comes after v1.0 (decided 13 December 2026). v1.0 syncs only the owner's own devices. Author per stroke, peer binding and access checks stay in the data model, so nothing has to migrate later.
 - **Paigares 0.3** lives on the branch `v0.3`. Port its behaviour and proven code where the plan's section "Übernahme aus 0.3" says so, never its architecture. Never change 0.3.
 
 ## 2. Where things live
@@ -54,7 +55,13 @@ Rules for agents working in this repository. Paigares 1.0 is a pen-first, offlin
 
 ## 4. Process rules
 
-- **No screen without a spec and a passed beauty round.** A pull request that adds or changes a screen needs `docs/screens/<id>.md` first and merges only after the round passed: the lower score of two raters is at least 9 in Minimalismus, Gesamtwirkung (light and dark) and Praktikabilität, and "Ist zu viel auf dem Bildschirm?" is Nein. Run the skill `schoenheit`; the evidence goes to a new `docs/reviews/<id>/<date>/` whose `summary.md` says `Result: pass`. Label the pull request `ui`. CI (`.github/scripts/pr-checks.sh`) fails a pull request that touches `packages/ui/src/{screens,components,styles}/`, `packages/ui/index.html` or `packages/design/` without the label `ui` or `no-visual-change`, and a `ui` pull request without that round. After three failed loops the screen is blocked until the owner decides.
+- **No screen without a spec and a passed beauty round.** A pull request that adds or changes a screen needs `docs/screens/<id>.md` first and merges only after the round passed: the lower score of two raters is at least the tier's bar in Minimalismus, Gesamtwirkung (light and dark) and Praktikabilität, and "Ist zu viel auf dem Bildschirm?" is Nein. Run the skill `schoenheit`; the evidence goes to a new `docs/reviews/<id>/<date>/` whose `summary.md` says `Result: pass`. Label the pull request `ui`. CI (`.github/scripts/pr-checks.sh`) fails a pull request that touches `packages/ui/src/{screens,components,styles}/`, `packages/ui/index.html` or `packages/design/` without the label `ui` or `no-visual-change`, and a `ui` pull request without that round. After three failed loops a frequent screen is blocked until the owner decides.
+- **The beauty gate has two tiers** (ADR-0036). Screens with actions of frequency M or L (Editor, Bibliothek, Kurs, the reader, "Zu prüfen", card study) need 9. Rare screens with only W and R actions (Einstellungen, Papierkorb, Export, Koppeln) pass with 8, never block a release, and their open findings become issues.
+- **Use before build.** Every version survives one of the owner's real lectures before the next feature block starts. The owner's verdict after it outweighs any rating round.
+- **No infrastructure in advance.** The lab, `tools/devicecheck`, the camera rig and nightly runs come only when a release needs them.
+- **Models are interchangeable.** Recognition goes only through the `Recognizer` interface; prompts and models live in `models/manifest.toml`. Switching a model changes no product code.
+- **Uncertain readings export as ink** until the owner confirms them.
+- **Notation:** versions always with v (v0.4, v1.0); dates written out ("1 January 2027").
 - **A regression test before every fix.** A `bug` pull request contains a test that fails on the base and passes with the fix; the `regression-proof` job checks it. Bugs only Playwright can show link the failing run. Minimised crash inputs join the fuzz corpus.
 - **Budgets are gates.** The rows in `docs/budgets.md` never get worse. A PR row that is missed fails the pull request; a nightly row opens a `perf-regression` issue, and no `v*` tag is set while it is open. A new hot path brings its measurement.
 - **The only required check is `ci-ok`.** It passes when every lane (`pr-fast`, `pr-e2e`, `desktop`, `android`) passed or had nothing to do.

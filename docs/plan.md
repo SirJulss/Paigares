@@ -90,7 +90,8 @@ v1 ist Release 1.0 und enthält nur, was in den ersten Semesterwochen gebraucht 
 | Text in Tafelfotos suchen, „Teilen an Paigares“ | v1.1 | 1.024 Bild-Tokens pro Foto |
 | Karteikarten: Vorschläge, Lasso → Karte, FSRS, 2 Knöpfe | v1 | deine Wahl |
 | Bildverdeckung, Anki-Export, eigene FSRS-Parameter, Lernzettel, Markdown, Typst-Quelle | v1.1 | stabile Karten-IDs ab v1 |
-| Konten, Rollen, mehrere Schreibende pro Seite, Präsenz, Rückgängig pro Person, gemeinsames Blatt | v1 | deine Wahl |
+| Dein Konto am Heimserver, Geräte koppeln | v1 | Sync deiner eigenen Geräte |
+| Weitere Konten, Rollen, mehrere Schreibende pro Seite, Präsenz, Rückgängig pro Person, gemeinsames Blatt | v1.1 | am 13.12.2026 hinter v1.0 verschoben: zuerst ein zuverlässiger Editor; das Datenmodell bleibt vorbereitet |
 | Live-Striche beim Zeichnen, Folgen-Modus, „Eigene Kopie anlegen“ | v1.1 | Grundlagen liegen ab v1 |
 | Offline-first, Sync, Koppeln, Servermodi (a) und (b), Web-UI, LaTeX-PDF im Container, Papierkorb, Backups, Archiv | v1 | feste Vorgabe |
 | Lern-PDF, Handschrift-PDF, LaTeX-Projekt, Abgabe-PDF, Formel kopieren | v1 | erste Wochen |
@@ -230,7 +231,7 @@ Deine vier Beispiele:
   Gleiche Fehllesungen im Kurs korrigiert ein Tipp auf einmal.
 - **Diagramm prüfen:** ein Vollbild-Blatt (kompakt) oder Popover. Der Graph erscheint mindestens 1,5-fach, mit 48 dp pro Knoten, Kantenende und Beschriftung. Liegen zwei Treffer näher als 24 dp, fragt eine Auswahl. 2 Tipps plus 1 pro Änderung.
 - **Regeln:**
-  - Ungelesenes exportiert als Vektortinte.
+  - Ungelesenes exportiert als Vektortinte, ebenso jede unsichere Lesart, bis du sie bestätigst. Eine falsche, aber plausible Formel ist schlimmer als keine.
   - Keine Maschine überschreibt deine Korrektur. Neulesungen stehen in der Prüfliste und lassen sich zurücknehmen.
   - Korrekturen hängen an Fläche (≥ 50 %) und Strich-IDs. Ändert sich die Tinte, bleiben sie mit Hinweis erhalten.
   - Korrigieren zwei Personen gleichzeitig, gewinnt die neuere; die andere wird Alternative.
@@ -311,6 +312,8 @@ Deine vier Beispiele:
 - **Lernen am Handy:** „Antwort zeigen“ über die volle Breite, dann „Nochmal“ (FSRS 1) oder „Gewusst“ (FSRS 3), je ≥ 56 px. Usability-Test 2 in M8 prüft die zwei Knöpfe, weil es Karten erst ab M6 gibt; „Schwer“ und „Einfach“ kämen frühestens in v1.1 als Einstellung.
 
 ### Zusammenarbeit
+
+Nach v1.0 (entschieden am 13.12.2026). Bis dahin synchronisiert der Heimserver nur deine eigenen Geräte; Autor pro Strich, Peer-Bindung und Rechteprüfung bleiben im Datenmodell, damit später nichts migriert werden muss.
 
 - **Konten:** Das erste Konto ist Admin. Einladungen sind 128-Bit-Tokens als Link oder QR: 7 Tage gültig, einmalig, widerrufbar, gelistet unter Einstellungen › Heimserver › Personen. Geräte koppeln per 8-Zeichen-Code (10 min).
 - **Rollen pro Kurs:** Besitzer, Kann bearbeiten, Kann ansehen. Geteiltes steht unter „Mit mir geteilt“.
@@ -787,14 +790,15 @@ App-CSP: `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 's
      - Will ich es hier auf dem Screen haben?
    - Dann Noten für Minimalismus, Gesamtwirkung (hell und dunkel getrennt) und Praktikabilität. 9 heißt: alles bestanden, höchstens ein kosmetischer Befund.
 6. **Bestehen:**
-   - Die niedrigere Note beider Bewerter ist überall ≥ 9, „zu viel“ ist Nein, kein Deckel greift.
+   - Die niedrigere Note beider Bewerter ist überall ≥ 9, „zu viel“ ist Nein, kein Deckel greift. Das gilt für Screens mit Aktionen der Frequenz M oder L, also Editor, Bibliothek, Kurs, Lesen, Zu prüfen und Karten lernen.
+   - Seltene Screens (nur W und R, etwa Einstellungen, Papierkorb, Export, Koppeln) bestehen mit ≥ 8. Sie halten nie ein Release auf; ihre offenen Befunde werden Issues (entschieden am 13.12.2026).
    - Weichen die Bewerter um mehr als 2 ab, bewertet ein dritter.
    - Die 17 übrigen Themes brauchen auf Bibliothek und Schreiben eine Gesamtwirkung ≥ 9.
 7. **Kalibrierung:**
    - Die Anker wählst du in M1: einen fertigen Screen, den du mit 9 bewertest, und einen mit 5. Jede Runde bewertet zuerst die Anker. Wer dem 9er unter 8,5 oder dem 5er über 6 gibt, wird ersetzt.
    - Monatlich bewertest du 10 zufällige Screens blind. Weichst du auf ≥ 3 Screens um ≥ 2 ab, werden Rubrik oder Anker überarbeitet.
 8. **Schleife:** `ui-design-review:ui-polish` setzt die 5 Änderungen mit der meisten Wirkung pro Aufwand um, dann folgen neue Aufnahmen und eine neue Bewertung, höchstens 3 Schleifen.
-9. **Blockiert:** Liegt ein Screen nach der dritten Schleife unter 9, sind er und alle darauf aufbauenden blockiert. Du entscheidest binnen 48 h: annehmen mit Ausnahme, streichen oder neu entwerfen. Das wird in `docs/reviews/` festgehalten.
+9. **Blockiert:** Liegt ein häufiger Screen nach der dritten Schleife unter 9, sind er und alle darauf aufbauenden blockiert. Du entscheidest binnen 48 h: annehmen mit Ausnahme, streichen oder neu entwerfen. Das wird in `docs/reviews/` festgehalten.
 10. **Nachweis:** `docs/reviews/<id>/<datum>/` enthält die Berichte von `ux-audit`, `walkthrough`, `copy-check`, `accessibility-review`, `ui-review`, `anti-slop` und beiden Bewertern. Ein CI-Check lässt einen UI-PR ohne aktuelle Berichte scheitern.
 11. **Hand-Checkliste:** Am Meilensteinende prüfst du an R1–R3 und R5 Latenzgefühl, Handballen, Stifttasten, Fingermodus, Drehen, offline, Sync und Kamera. Ein Fehlschlag blockiert wie eine Note unter 9.
 
@@ -921,13 +925,13 @@ Paigares wächst in Releases. Am 1.1.2027 erscheint eine zuverlässige Basis (0.
 | Release | Ziel | Inhalt | Abnahme |
 |---|---|---|---|
 | Test 1 | 20.12.2026 | Schreiben und Speichern auf R1: Bibliothek, Kurs mit Vorlesungen, Editor mit 4 Stiften, Radierer, Lasso, Rückgängig über alle Seiten, Papierarten, Seitenübersicht, Papierkorb, Einstellungen, Hausthema hell und dunkel, Deutsch und Englisch; Linux-Stifthelfer mit Rückfall auf Pointer Events | 100 `kill -9` verlieren höchstens den letzten Strich; Runde ≥ 9 für jeden Screen; Zeilen 1, 2, 5, 9, 12; dein Test an R1 |
-| Test 2 | 27.12.2026 | Heimserver mit Konto, Koppeln, Sync und Backups; Android-App (Handy liest, Tablet schreibt); PDF-Folien mit Schreibplatz; Suche; alle 19 Themes; Import deiner 0.3-Notizen | 2 Geräte konvergieren nach einer Offline-Phase ohne Verlust (Property-Tests I1–I5, I12, I14); Backup, Restore, `verify`; Import mit gleichen Zahlen; dein Test an R1 und R2 |
+| Test 2 | 27.12.2026 | Heimserver mit Konto, Koppeln, Sync und Backups; Android-App (Handy liest, Tablet schreibt); PDF-Folien mit Schreibplatz; Suche; alle 19 Themes; Import deiner 0.3-Notizen | 2 Geräte konvergieren nach einer Offline-Phase ohne Verlust (Property-Tests I1–I5, I12, I14); Backup, Restore, `verify`; Import deiner echten 0.3-Daten mit gleichen Zahlen; eine kleine Korrektur und eine kurze Notiz am Handy gehen bequem; dein Test an R1 und R2 |
 | Test 3 | 31.12.2026 | Lesen mit dem Modell aus 0.3 (Qwen3-VL-2B) am Heimserver oder auf R1; Ansichten Handschrift, Beides, Reinschrift; Prüfliste; Lern-PDF mit Typst und dem eigenen Formelkonverter aus SP-PDF; Handschrift-PDF; LaTeX-Projekt | Zeile 10; ≥ 99 % der Formeln wandeln; Korrektur ≤ 2 Tipps, Export ≤ 3; dein Test |
 | 0.4 Basis | 01.01.2027 | Test 1–3 | keine offenen P0- und P1-Fehler, deine Freigabe |
 | 0.5 | ~15.01. | Karteikarten (Block M6), Markierungen ★ ? ☐, Lernen-Tab | Abnahme M6 |
 | 0.6 | ~29.01. | Tafelfoto, Übungsblätter mit Abgabe, Gliederung, Versionen, „+“-Blatt (Block M4); Termine, gelernte Zeiten, Jetzt-Karte (Rest von M2) | Abnahme M4 |
-| 0.7 | Februar | Informatik-Inhalte (Block M5), Formel kopieren | Abnahme M5 |
-| 0.8 | Anfang März | Zusammenarbeit, Web-UI zum Bearbeiten, Barrierefreiheit (Block M7, Rest von M2) | Abnahme M7 |
+| 0.7 | Februar | Informatik-Inhalte (Block M5) in dieser Reihenfolge: Tabellen, Wahrheitstabellen und KV-Diagramme; Code; Automaten; Flussdiagramme; Funktionsgraphen; UML-Klassen. Dazu Formel kopieren | Abnahme M5 für die gelieferten Arten |
+| 0.8 | Anfang März | Web-UI zum Bearbeiten, Tastatur und Screenreader (Rest von M2 und M7 ohne Zusammenarbeit) | axe ohne ernste Befunde; Browser-Outbox verliert nichts |
 | 0.9 | Mitte März | Härtung (Block M8): 48 h Fuzz, Soaks, volle `/security-review`, Windows, macOS und iPad auf echter Hardware, Usability-Test 2 | Abnahme M8 |
 | 1.0 | Ende März | Vision v1 | „Abnahme von 1.0“ unter Verifikation |
 
@@ -938,6 +942,11 @@ Paigares wächst in Releases. Am 1.1.2027 erscheint eine zuverlässige Basis (0.
   - „Drei grüne Nächte“ gelten, sobald das Lab auf R7 läuft; bis dahin reicht ein grünes `ci-ok` auf `main` samt lokalen Property- und Absturztests.
   - Interviews, UX-Studien und Usability-Test 1 folgen nach 0.4, sobald du Zeit hast. Usability-Test 2 bleibt Teil der 1.0-Abnahme.
   - Testversionen gibt es als CI-Artefakte; Release-Tags `v0.x.0` setzt du.
+  - **Benutzen vor Bauen:** Jede Version übersteht eine echte Vorlesung bei dir, bevor der nächste Funktionsblock beginnt. Dein Urteil danach zählt mehr als jede Bewertungsrunde.
+  - **Keine Infrastruktur auf Vorrat:** Lab, `tools/devicecheck`, Kamera-Rig und Nachtläufe entstehen erst, wenn ein Release sie braucht.
+  - **Inhaltsarten nach Nutzen:** 0.7 baut sie in der Reihenfolge der Tabelle oben; jede kommt erst, wenn die vorige in deinen Vorlesungen funktioniert. Was bis v1.0 nicht drankommt, bleibt eine Skizze mit gelesenen Beschriftungen und wandert nach v1.1.
+  - **Modelle austauschbar:** Erkennung nur über die `Recognizer`-Schnittstelle; Prompts und Modelle stehen in `models/manifest.toml`; ein Modellwechsel ändert keinen Produktcode.
+  - **Schreibweise:** Versionen immer mit v (v0.4, v1.0), Daten ausgeschrieben („1. Januar“).
 - **Versionen und App-ID:** 0.x installiert sich als „Paigares Next“ (`io.github.sirjulss.paigares.dev`) neben 0.3, damit 0.3 der Rückfall bleibt. 1.0 übernimmt `io.github.sirjulss.paigares`. Die versionCode-Formel gilt auch für 0.x.
 - **Deine Zeit bis 0.4:** drei Tests zu je etwa einer Stunde (um den 20.12., 27.12. und 31.12.), für Test 2 dazu ein Update des Heimservers.
 
@@ -1156,3 +1165,6 @@ Entscheidungen, die beim Bau fielen, wo der Plan schweigt oder die Entwürfe abw
 - **13.12.2026, Regionen-Hash:** Anders als Architektur §4.5 gehen die Zahl der Striche und pro Strich ein Byte „Transformation vorhanden“ in den Hash ein, damit verschiedene Strichlisten nie dieselben Bytes ergeben.
 - **13.12.2026, 0.3-Importer:** Ein 0.3-Strich mit mehr als 65.535 Punkten wird zu mehreren Strichen; jeder Teil bekommt seine eigene ID.
 - **13.12.2026, Hinweise fremder Projekte:** Die Namensregel schützt deine Identität und die anderer privater Personen. Copyright- und Lizenzhinweise fremder Projekte (etwa Nord, Kanagawa, Hershey) stehen wörtlich in ihren Lizenzdateien und in `THIRD_PARTY_NOTICES.md`, weil ihre Lizenzen das verlangen.
+- **13.12.2026, Zusammenarbeit:** Konten für weitere Personen, Rollen, Präsenz und gemeinsames Schreiben kommen nach v1.0; v1.0 synchronisiert nur deine Geräte.
+- **13.12.2026, Schönheitsrunde gestaffelt:** Häufige Screens (Frequenz M oder L) brauchen ≥ 9, seltene ≥ 8 und blockieren nie ein Release.
+- **13.12.2026, Unsichere Lesarten:** Sie exportieren als Handschrift, bis du sie bestätigst.

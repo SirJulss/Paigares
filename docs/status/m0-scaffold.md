@@ -10,7 +10,7 @@ Since the owner's decision of 13.12.2026 the rebuild ships in releases (plan, "R
 
 | File | SHA-256 |
 | --- | --- |
-| `docs/plan.md` | `0b995e53d942159dfe531ff6b333c85d3dacd2ef4f91f17a4416261337f58cc2` |
+| `docs/plan.md` | `d2a5903240ce664f53bc4a756e5cd61a00a6cfd5baed26edd5ccd89d19b6f7cd` |
 
 An integration check compares `sha256sum docs/plan.md` with this value and with the approved plan. Decisions that this pass needs in the plan are listed under "Decision lines owed to the plan"; they go into the approved plan first and reach `docs/plan.md` with the next copy, so the two never differ.
 

@@ -1,6 +1,6 @@
 # Architecture decision records
 
-ADR-0001 to ADR-0033 follow the ADR list in [architecture §14](../design/architecture.md); ADR-0034 and ADR-0035 come from the plan (section "Architektur": "ADR-Index"). Each record uses the ADR format of the `engineering:architecture` skill, kept short: status, date, deciders, context, decision, spike, options, consequences, action items and links.
+ADR-0001 to ADR-0033 follow the ADR list in [architecture §14](../design/architecture.md); ADR-0034, ADR-0035 and ADR-0036 come from the plan (section "Architektur": "ADR-Index"; ADR-0036 from the decisions of 13 December 2026). Each record uses the ADR format of the `engineering:architecture` skill, kept short: status, date, deciders, context, decision, spike, options, consequences, action items and links.
 
 ## Status
 
@@ -44,8 +44,9 @@ ADR-0001 to ADR-0033 follow the ADR list in [architecture §14](../design/archit
 | [0031](0031-qr-scanning.md) | QR scanning | Accepted | |
 | [0032](0032-text-co-editing.md) | Text co-editing | Proposed | SP-LORO |
 | [0033](0033-offline-web.md) | Offline web (later) | Accepted (built in v1.1) | |
-| [0034](0034-quality-process.md) | Quality process | Accepted | |
+| [0034](0034-quality-process.md) | Quality process | Accepted; partly superseded by ADR-0036 (pass rule) | |
 | [0035](0035-release.md) | Release (0.4 to 0.9, then 1.0; test builds as CI artefacts) | Accepted; distribution channels Proposed | the owner, by the end of M0 |
+| [0036](0036-tiered-beauty-gate.md) | Tiered beauty gate | Accepted | |
 
 Every spike of the plan settles at least one ADR; [`docs/spikes.md`](../spikes.md) has the exit criteria, fallbacks and what each spike needs from the owner.
 
@@ -58,7 +59,7 @@ Every spike of the plan settles at least one ADR; [`docs/spikes.md`](../spikes.m
 
 ## Writing a new ADR
 
-- Take the next free number (ADR-0036), name the file `NNNN-short-title.md`, use the format of the existing records and add it to the index above.
+- Take the next free number (ADR-0037), name the file `NNNN-short-title.md`, use the format of the existing records and add it to the index above.
 - Label the pull request `adr`.
 - A spike result is recorded in the existing ADR, not in a new one.
 - Raising a performance ceiling in [`docs/budgets.md`](../budgets.md) needs an ADR (process §2).
