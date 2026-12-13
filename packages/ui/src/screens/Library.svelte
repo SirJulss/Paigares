@@ -101,7 +101,7 @@
           <h2 id="library-error">{m.library_error_title()}</h2>
           <p>{m.library_load_error()}</p>
         </div>
-        <div class="foot">
+        <div class="foot" data-bottom-bar>
           <Button variant="primary" onclick={() => void library.load()}>
             {m.action_retry()}
           </Button>
@@ -141,7 +141,7 @@
             </p>
           </div>
           {#if placeOf(create, ctx) === 'content'}
-            <div class="foot">
+            <div class="foot" data-bottom-bar>
               <Button
                 bind:ref={createButton}
                 variant="primary"

@@ -1,23 +1,21 @@
 <!--
   The one toast (plan, Designsystem; ui-ux-passive): a polite live region that exists before the
   text, never takes focus, holds while hovered or focused, and has its action and a close button.
-  Compact (by CSS, whatever the host asks): above the bottom bar. Medium and expanded: top
-  centre below the editor's bar; on every other screen at the bottom, because their header's
-  meta line sits where a top toast would land and is often what the toast is about. Errors
-  stay.
+  It sits at the bottom centre on every width and every screen (plan, "Hinweise unten"): above
+  the bottom bar where a phone screen has one (the editor's bar, the course's Mitschreiben and
+  the library's main action carry `data-bottom-bar`), else above the window's bottom edge and
+  its safe area. A toast at the top covered the first lines of handwriting. The region is
+  fixed, so nothing moves when a toast appears. Errors stay.
 -->
 <script lang="ts">
   import { m } from '@paigares/i18n/messages';
-  import { router } from '../lib/router.svelte';
   import { toasts } from '../lib/toast.svelte';
   import Icon from './Icon.svelte';
 
-  let { position = 'top' }: { position?: 'top' | 'bottom' } = $props();
   const toast = $derived(toasts.current);
-  const place = $derived(router.route.name === 'editor' ? position : 'bottom');
 </script>
 
-<div class={['region', place]} role="status" aria-live="polite">
+<div class="region" role="status" aria-live="polite">
   {#if toast}
     {#key toast.id}
       <div
@@ -50,6 +48,7 @@
 <style>
   .region {
     position: fixed;
+    bottom: calc(var(--space-16) + env(safe-area-inset-bottom));
     left: 50%;
     z-index: var(--z-toast);
     display: flex;
@@ -59,19 +58,10 @@
     transform: translateX(-50%);
   }
 
-  .top {
-    top: calc(var(--bar-top) + var(--space-8));
-  }
-
-  .bottom {
-    bottom: calc(var(--bar-bottom) + var(--space-8) + env(safe-area-inset-bottom));
-  }
-
-  /* Compact widths always take the bottom (ux-design §8.13, Toast: "compact: above the bottom
-     bar"), in thumb reach and off the header's title and meta line. */
+  /* Phones, where a screen pins a bar or its main action to the foot: just above it, in thumb
+     reach, so the toast covers neither. Wider screens have nothing pinned there. */
   @media (max-width: 599px), (max-height: 479px) {
-    .top {
-      top: auto;
+    :global(body:has([data-bottom-bar])) .region {
       bottom: calc(var(--bar-bottom) + var(--space-8) + env(safe-area-inset-bottom));
     }
   }

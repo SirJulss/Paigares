@@ -983,8 +983,11 @@
     return [
       ...(compact ? [tools, ...view] : [...view, tools]),
       inMenu(['input.finger']),
-      inMenu(['page.trash', 'lecture.trash']),
+      inMenu(['page.trash']),
       inMenu(['app.settings']),
+      // The lecture goes last, behind its own separator, away from Seite in den Papierkorb: one
+      // mis-tap there would take the whole lecture away (round of 13 December 2026).
+      inMenu(['lecture.trash']),
     ];
   });
 
@@ -1017,7 +1020,14 @@
         : (course?.title ?? m.editor_title_fallback())}
     </h1>
   {/if}
-  <div class="bar" role="toolbar" aria-label={m.editor_tools_label()} bind:this={toolBar}>
+  <!-- On phones the bar sits at the bottom; the toast host reads data-bottom-bar to sit above it. -->
+  <div
+    class="bar"
+    role="toolbar"
+    aria-label={m.editor_tools_label()}
+    data-bottom-bar={compact || undefined}
+    bind:this={toolBar}
+  >
     {#each bar as { action } (action.id)}
       {#if GROUP_START.has(action.id)}<span class="group-gap" aria-hidden="true"></span>{/if}
       {#if action.id === 'more.open'}<span class="spacer" aria-hidden="true"></span>{/if}

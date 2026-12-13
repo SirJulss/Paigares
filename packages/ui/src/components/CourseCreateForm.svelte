@@ -92,7 +92,7 @@
       {error ?? m.course_name_hint()}
     </p>
   </div>
-  <div class="buttons">
+  <div class="buttons" data-bottom-bar>
     <Button variant="primary" type="submit" aria-busy={busy} data-action="course.create">
       {m.action_course_create()}
     </Button>

@@ -68,4 +68,4 @@
   {/if}
 {/key}
 
-<ToastHost position={route.name === 'editor' && width === 'compact' ? 'bottom' : 'top'} />
+<ToastHost />

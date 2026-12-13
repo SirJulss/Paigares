@@ -404,7 +404,7 @@
     <!-- Phones: the foot bar sits in the header's DOM between the name and ⋮, so Tab reaches
          Mitschreiben before ⋮ and the rows (spec AC6); CSS pins it to the foot. -->
     {#if placeOf(start, ctx) === 'content' && ctx.width === 'compact' && !course.failed}
-      <div class={['thumb', { waiting: !course.data }]} bind:this={footBar}>
+      <div class={['thumb', { waiting: !course.data }]} data-bottom-bar bind:this={footBar}>
         <Button
           variant="primary"
           data-action={start.id}

@@ -4,7 +4,8 @@
   hairlines (scope groups of ⋮). A checkbox item (Mit dem Finger schreiben) keeps its icon and shows
   its state as a box at the trailing edge, on and off. A group whose items all set `row` sits in one
   row (the editor's zoom: Verkleinern, Seitenbreite, Vergrößern, ux-design §8.13 "Zoom row"): an
-  `icon` item shows its icon with a tooltip on hover and focus, a `label` item its label.
+  `icon` item shows its icon with a tooltip (name and shortcut) on hover and focus, a `label` item
+  its label in the text column of the other rows and its shortcut at its end.
 -->
 <script lang="ts" module>
   import type { IconName } from '../actions/icons';
@@ -113,6 +114,7 @@
               </span>
             {:else}
               <span class="text">{item.label}</span>
+              {#if item.shortcut}<span class="kbd"><Kbd shortcut={item.shortcut} /></span>{/if}
             {/if}
           </button>
         {/each}
@@ -151,7 +153,11 @@
     background: var(--border);
   }
 
+  /* The icon column: the icon, widened where a row's first icon target (48 on touch) would
+     reach past 12 + icon + 12, so a row's label starts where every other row's text starts. */
   .item {
+    --menu-lead: max(var(--size-icon-menu), calc(var(--size-target) - var(--space-12) * 2));
+
     display: flex;
     align-items: center;
     gap: var(--space-12);
@@ -210,13 +216,13 @@
     border-radius: var(--radius-control);
   }
 
+  /* The label starts in the list's text column (12 + lead + 12) and shows its shortcut at its
+     end, like the other rows; the icons show theirs in their names. */
   .in-row:not(.icon-only) {
     flex: 1;
-    /* Into the list's text column (12 + icon + 12) where the first icon's target is narrower. */
-    padding-inline-start: max(
-      0px,
-      calc(var(--space-12) * 2 + var(--size-icon-menu) - var(--size-target))
-    );
+    gap: var(--space-12);
+    padding-inline: max(0px, calc(var(--space-12) * 2 + var(--menu-lead) - var(--size-target)))
+      var(--space-8);
   }
 
   .icon-only:first-child {
@@ -263,7 +269,8 @@
 
   .lead {
     display: inline-flex;
-    width: var(--size-icon-menu);
+    flex: none;
+    width: var(--menu-lead);
     color: var(--text-muted);
   }
 
