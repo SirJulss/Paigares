@@ -93,19 +93,28 @@ async function createCourse(app: App, name: string): Promise<Place> {
 }
 
 /**
- * Opens lecture 1 of the course again after a restart, as a person does: Bibliothek → the
- * course → Vorlesung 1. Where the app already reopened the page (plan, "Start": closed less
- * than 2 h ago), there is nothing to click.
+ * Opens lecture 1 of the course again after a restart. The app reopens the page by itself
+ * (plan, "Start": closed less than 2 h ago, and opening a lecture records where the person
+ * reads). Where it did not within 2 s, the test goes there as a person does: Bibliothek → the
+ * course → Vorlesung 1, by the links' addresses, which stay when the screens rename them.
  */
 async function openLecture(app: App, at: Place): Promise<void> {
-  if ((await app.route()) === '/' || (await app.route()) === '') {
-    await app.pressLink(COURSE);
+  const lecture = `/course/${at.course}/lecture/${at.section}`;
+  try {
+    await waitFor(
+      'the reopened lecture',
+      () => app.route(),
+      (r) => r.startsWith(lecture),
+      2_000,
+    );
+  } catch {
+    await app.pressHref(`/course/${at.course}`);
     await waitFor(
       'the course screen',
       () => app.route(),
       (r) => r === `/course/${at.course}`,
     );
-    await app.pressLink('Lecture 1');
+    await app.pressHref(`/lecture/${at.section}`);
   }
   assert.deepEqual(await place(app), at);
   await app.editorReady();

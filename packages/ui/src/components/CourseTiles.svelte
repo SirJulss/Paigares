@@ -12,19 +12,25 @@
   Keyboard: the grid is one tab stop (roving tabindex); arrows, Home and End move, Enter opens.
 -->
 <script lang="ts" module>
-  import type { DocId } from '@paigares/api';
+  import type { DocId, PageSummary } from '@paigares/api';
 
   /** Where the grid was left for the editor, per course: the item that opened it and the scroll. */
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never rendered
   const left = new Map<DocId, { key: string; scroll: number }>();
+  /**
+   * The page lists of the last visit per course: the way back from the editor paints cached
+   * previews in its first frame; each list is loaded again and a changed rev repaints.
+   */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never rendered
+  const seen = new Map<DocId, Record<string, readonly PageSummary[]>>();
 </script>
 
 <script lang="ts">
-  import type { Course, PageSummary, Position, SectionId, SectionSummary } from '@paigares/api';
+  import type { Course, Position, SectionId, SectionSummary } from '@paigares/api';
   import { themeFromCss, type InkTheme } from '@paigares/ink';
   import { m } from '@paigares/i18n/messages';
   import themeIndex from 'virtual:paigares/themes';
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { app } from '../lib/app.svelte';
   import { formatDate } from '../lib/format';
   import type { Locale } from '../lib/locale';
@@ -62,7 +68,12 @@
   let tone: PaperTone = $state('light');
   let themeKey = $state('');
   /** `page.list` per lecture, loaded when the lecture comes near the viewport. */
-  let pageLists: Record<SectionId, readonly PageSummary[]> = $state({});
+  let pageLists: Record<SectionId, readonly PageSummary[]> = $state(
+    untrack(() => seen.get(courseId) ?? {}),
+  );
+  /** Lectures whose page list was loaded since this screen mounted. */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never rendered
+  const fresh = new Set<SectionId>();
   let position: Position | undefined = $state.raw();
   /** The item that holds the grid's one tab stop. */
   let active: string | undefined = $state();
@@ -137,7 +148,7 @@
   function loadPages(section: SectionId, force = false): Promise<void> {
     const running = loading.get(section);
     if (running && !force) return running;
-    if (pageLists[section] && !force) return Promise.resolve();
+    if (fresh.has(section) && !force) return Promise.resolve();
     const run = app.core.call('page.list', { course: courseId, section }).then(
       (list) => {
         const old = pageLists[section];
@@ -145,6 +156,8 @@
           stale.has(p.id) ? (old?.find((o) => o.id === p.id) ?? p) : p,
         );
         pageLists = { ...pageLists, [section]: pages };
+        fresh.add(section);
+        seen.set(courseId, pageLists);
         subscribe(section);
       },
       // thumb.failed: the sheets stay pending; the lecture still opens.

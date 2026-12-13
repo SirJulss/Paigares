@@ -176,6 +176,18 @@ try {
   const library = await app.core<{ courses: { id: string; title: string }[] }>('library.list');
   const course = library.courses[0];
   if (!course) throw new Error('the data directory has no course');
+  // The lectures by number. The tests press links by their addresses: the course screen draws
+  // its lectures as tiles and sheets whose labels change, the addresses stay.
+  const { sections } = await app.core<{ sections: { id: string; number: number }[] }>(
+    'course.get',
+    { course: course.id },
+  );
+  const lectureOf = (number: number) => {
+    const id = sections.find((s) => s.number === number)?.id;
+    if (!id) throw new Error(`the course has no lecture ${number}`);
+    return `/lecture/${id}`;
+  };
+  const courseLink = `/course/${course.id}`;
 
   // ----- row 12 on the library, before anything was touched -----
   const idleLibrary = await bench.idle();
@@ -185,12 +197,12 @@ try {
   const toLecture: number[] = [];
   const lectureLinks = `document.querySelectorAll('a[href*="/lecture/"]').length`;
   for (let round = 0; round < 3; round++) {
-    toCourse.push(await bench.timed(`${lectureLinks} >= 10`, () => app.pressLink(course.title)));
+    toCourse.push(await bench.timed(`${lectureLinks} >= 10`, () => app.pressHref(courseLink)));
     for (let lecture = 1; lecture <= 10; lecture++) {
       toLecture.push(
         await bench.timed(
           `document.querySelector('.stage')?.getAttribute('aria-busy') === 'false'`,
-          () => app.pressLink(`Lecture ${lecture}`),
+          () => app.pressHref(lectureOf(lecture)),
         ),
       );
       await app.act('nav.back');
@@ -227,8 +239,8 @@ try {
   );
 
   // ----- the editor of lecture 1 for rows 5, 9 and 12 -----
-  await app.pressLink(course.title);
-  await app.pressLink('Lecture 1');
+  await app.pressHref(courseLink);
+  await app.pressHref(lectureOf(1));
   await app.editorReady();
   const [, , , , section = '', , page = ''] = (await app.route()).split('/');
 

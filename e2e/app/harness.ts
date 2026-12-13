@@ -229,10 +229,13 @@ export class App {
     if (element) await this.session.click(element);
   }
 
-  /** Clicks the first link whose text contains `text`. */
-  async pressLink(text: string): Promise<void> {
-    const xpath = `//a[contains(normalize-space(.), ${JSON.stringify(text)})]`;
-    const element = await waitFor(`the link "${text}"`, () => this.session.findXPath(xpath));
+  /**
+   * Clicks the first link whose address contains `part`, for example `/lecture/<id>`. The
+   * screens rename and redraw their links; the addresses stay.
+   */
+  async pressHref(part: string): Promise<void> {
+    const css = `a[href*=${JSON.stringify(part)}]`;
+    const element = await waitFor(`a link to ${part}`, () => this.session.find(css));
     if (element) await this.session.click(element);
   }
 
