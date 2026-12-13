@@ -153,6 +153,7 @@ Rows 1, 2 (pen path) belong to the ink engine and its bench; the editor adds no 
 | 13 December 2026 | 3 | 9 | 8 | 8 | 8 | Nein | blocked (uncalibrated; Gesamtwirkung and Praktikabilität stay at 8, bar 9) | [docs/reviews/editor/2026-12-13/](../reviews/editor/2026-12-13/summary.md) |
 | 13 December 2026 (fresh round after the owner's decision) | 3 | 9 | 9 | 9 | 8 | Nein | pass with the owner's written exception ([decision](../reviews/editor/2026-12-13-2/decision.md)), uncalibrated; counts on 412x915; Minimalismus 8 on 800x1280 and 1280x800, R1 8 in all four, Praktikabilität 8 everywhere | [docs/reviews/editor/2026-12-13-2/](../reviews/editor/2026-12-13-2/summary.md) |
 | 13 December 2026 (confirming round after Ansicht left the bar) | 1 | 9 | 9 | 9 | 8 | Nein | blocked (uncalibrated; Praktikabilität 8 everywhere, R1 Gesamtwirkung 8 in both themes; bar 9; Test 1 runs under the owner's written exception, [decision](../reviews/editor/2026-12-13-2/decision.md)) | [docs/reviews/editor/2026-12-13-3/](../reviews/editor/2026-12-13-3/summary.md) |
+| 13 December 2026 (confirming round after the toast and menu fixes) | 1 | 9 | 9 | 9 | 8 | Nein | pass under the owner's written exception (uncalibrated; no new defect, the toast defect of the round before fixed; Praktikabilität 8 everywhere, R1 Gesamtwirkung 8 in both themes; [decision](../reviews/editor/2026-12-13-2/decision.md)) | [docs/reviews/editor/2026-12-13-4/](../reviews/editor/2026-12-13-4/summary.md) |
 
 ## Open questions
 
