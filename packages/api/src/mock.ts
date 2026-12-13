@@ -965,16 +965,16 @@ export class MockBackend implements Backend {
     }
     const before = c.before as unknown as Record<string, unknown>;
     const after = c.after as unknown as Record<string, unknown>;
-    const next = { ...(current as unknown as Record<string, unknown>) };
+    const next = new Map(Object.entries(current as unknown as Record<string, unknown>));
     let changed = false;
     for (const field of new Set([...Object.keys(before), ...Object.keys(after)])) {
       if (sameValue(before[field], after[field])) continue;
-      if (!sameValue(next[field], after[field])) continue;
-      if (before[field] === undefined) delete next[field];
-      else next[field] = before[field];
+      if (!sameValue(next.get(field), after[field])) continue;
+      if (before[field] === undefined) next.delete(field);
+      else next.set(field, before[field]);
       changed = true;
     }
-    return changed ? (next as unknown as Rows[Table]) : SKIP;
+    return changed ? (Object.fromEntries(next) as unknown as Rows[Table]) : SKIP;
   }
 
   /**

@@ -315,7 +315,10 @@ impl InkBatch {
     /// core copies both from the parent (reason `piece`). Errors are `error.stroke_invalid`.
     pub fn check_pieces(&self, remove: &[StrokeId], parents: &[StrokeId]) -> Result<(), ApiError> {
         if parents.len() != self.records.len() {
-            return Err(stroke_invalid(parents.len().min(self.records.len()), "parent"));
+            return Err(stroke_invalid(
+                parents.len().min(self.records.len()),
+                "parent",
+            ));
         }
         for (index, (r, parent)) in self.records.iter().zip(parents).enumerate() {
             if !remove.contains(parent) {
@@ -706,7 +709,10 @@ mod tests {
         let mut b = InkBatch {
             page,
             rev: 0,
-            records: vec![InkRecord::new(v7(1), vec![1]), InkRecord::new(v7(2), vec![1])],
+            records: vec![
+                InkRecord::new(v7(1), vec![1]),
+                InkRecord::new(v7(2), vec![1]),
+            ],
         };
         assert!(b.check_request(page).is_ok());
         let other = b.check_request(DocId(Id::from_u128(1))).unwrap_err();
