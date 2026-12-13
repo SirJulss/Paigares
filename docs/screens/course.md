@@ -114,7 +114,7 @@ Row 5: every action is one call. Row 7 (open a 100-page course, first page writa
 
 | Date | Loop | Minimalismus | Gesamtwirkung hell | Gesamtwirkung dunkel | Praktikabilität | Zu viel? | Result | Evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| | 1 | | | | | | not run | none yet |
+| 13 December 2026 | 4 (0 to 3) | 8 | 8 | 8 | 5 | Nein | blocked, uncalibrated, frequent tier, bar 9 | [docs/reviews/course/2026-12-13/](../reviews/course/2026-12-13/summary.md) |
 
 ## Open questions
 

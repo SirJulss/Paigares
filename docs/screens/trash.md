@@ -16,12 +16,12 @@ Rarely, the student brings back a course, lecture or page they moved to the tras
 
 - **Pattern:** List (Pattern 1) with E3 (count line, no pagination below 50 rows).
 - **Anatomy:** header: ‹ Zurück, H1 "Papierkorb", ⋮ with the tooltip "Mehr zum Papierkorb" (Papierkorb leeren; only with items), on the same vertical axis as the row ⋮. Count line "3 Einträge". L1 frame, newest first; 72 dp rows: name ("Seite 4, Vorlesung 3", "Vorlesung 9" or the course name), meta ("Programmieren, wird am 12. Januar 2027 gelöscht"; the day written out, never 12/01/2027), trailing Wiederherstellen (text button) and a row ⋮ with Endgültig löschen; the row ⋮ has a tooltip like every icon button.
-- **Endgültig löschen** and **Papierkorb leeren** are irreversible: a confirmation dialog (`alertdialog`) that names the item ("„Vorlesung 9“ endgültig löschen?"), says it cannot be undone, Abbrechen focused, the danger button "Endgültig löschen".
+- **Endgültig löschen** and **Papierkorb leeren** are irreversible: a confirmation dialog (`alertdialog`) that names the item ("„Vorlesung 9“ endgültig löschen?"), says it cannot be undone, Abbrechen focused, the danger button "Endgültig löschen". From 600 px up the dialog is centred; below, it is a bottom sheet, so both buttons sit within thumb reach, with Abbrechen lowest.
 - **Wiederherstellen** is reversible: the row goes, a toast "„Vorlesung 9“ ist wiederhergestellt." with Rückgängig; focus moves to the next row.
-- **Narrow line:** name, Wiederherstellen and ⋮ share the first line; on compact widths the meta goes under both and wraps.
+- **Row layout:** name and meta stacked tightly on the left, Wiederherstellen and ⋮ centred on the right across both lines; the meta wraps in its column, and long words break. Only when the list is narrower than 360 px does the meta go under the actions too, so it keeps a readable measure.
 - **Empty and error:** a heading in the row name's style and a line of text on the background, no frame, on the left edge of the count line and the list frame; the error adds Erneut versuchen.
 - **Loading:** after 100 ms a count line placeholder and three skeleton rows with the ready rows' height and action column, so the list does not move when it arrives.
-- **Figures:** dates in the meta line use proportional figures, like the text around them.
+- **Figures:** dates in the meta line and the count line use proportional figures, like the text around them.
 - **Focus after a dialog:** Abbrechen or Esc returns focus to the ⋮ that opened it; after a purge, to the row in its place, or the heading.
 
 ## Behaves
