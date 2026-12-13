@@ -29,7 +29,11 @@ use crate::bounds::Bounds;
 use crate::journal::{Change, Slot, Step};
 
 impl Engine {
-    pub(crate) fn undo_redo(&mut self, session: SessionId, undo: bool) -> Result<UndoResult, ApiError> {
+    pub(crate) fn undo_redo(
+        &mut self,
+        session: SessionId,
+        undo: bool,
+    ) -> Result<UndoResult, ApiError> {
         self.session(session)?;
         let mut dropped = false;
         loop {
@@ -131,6 +135,16 @@ impl Engine {
             if c.before.is_none() && !self.may_remove(txn, &c.slot)? {
                 continue;
             }
+            // A page comes back only into a section that is still there (it may have been
+            // purged while the page's creation was undone).
+            if c.slot.map == notebook::PAGE_INDEX {
+                let entry: Option<notebook::PageEntry> =
+                    c.before.as_ref().and_then(paigares_doc::value::from_value);
+                let nb = self.view(txn, c.slot.doc)?;
+                if entry.is_some_and(|e| notebook::section(&nb, e.section).is_none()) {
+                    continue;
+                }
+            }
             self.set(txn, c.slot.clone(), c.before.clone())?;
         }
         Ok(())
@@ -199,9 +213,9 @@ impl Engine {
             let is_section = c.slot.map == notebook::SECTIONS
                 || (c.slot.map == notebook::TRASH
                     && parse_id_key(&c.slot.key).is_some_and(|id| {
-                        self.docs.get(&c.slot.doc).is_some_and(|l| {
-                            notebook::section(&l.doc, SectionId(id)).is_some()
-                        })
+                        self.docs
+                            .get(&c.slot.doc)
+                            .is_some_and(|l| notebook::section(&l.doc, SectionId(id)).is_some())
                     }));
             if is_section {
                 return Ok(Some(Location::Course { course: c.slot.doc }));
@@ -222,10 +236,10 @@ impl Engine {
             if kind(self, c) != Some(DocKind::Notebook) {
                 continue;
             }
-            if c.slot.map == notebook::PAGE_INDEX || c.slot.map == notebook::TRASH {
-                if let Some(id) = parse_id_key(&c.slot.key) {
-                    return self.page_location(c.slot.doc, DocId(id), changes).map(Some);
-                }
+            if (c.slot.map == notebook::PAGE_INDEX || c.slot.map == notebook::TRASH)
+                && let Some(id) = parse_id_key(&c.slot.key)
+            {
+                return self.page_location(c.slot.doc, DocId(id), changes).map(Some);
             }
         }
         Ok(changes
@@ -313,9 +327,9 @@ impl Engine {
                     .and_then(|v| page::decode_xf(&v));
                 Some((as_bytes(&bytes)?.to_vec(), xf))
             });
-            if let Some(b) = stroke.and_then(|(bytes, xf)| {
-                Bounds::of_stroke(&bytes).map(|b| b.transformed(xf))
-            }) {
+            if let Some(b) =
+                stroke.and_then(|(bytes, xf)| Bounds::of_stroke(&bytes).map(|b| b.transformed(xf)))
+            {
                 rect = Some(rect.map_or(b, |r| r.union(b)));
             }
         }
@@ -325,10 +339,9 @@ impl Engine {
             rect: r,
             ..
         } = &mut location
+            && *found == page_id
         {
-            if *found == page_id {
-                *r = rect.map(Bounds::rect);
-            }
+            *r = rect.map(Bounds::rect);
         }
         Ok(location)
     }

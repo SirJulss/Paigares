@@ -157,11 +157,16 @@ fn storage(e: BackingError) -> ApiError {
 }
 
 pub(crate) fn json<T: Serialize>(value: &T) -> Result<Reply, ApiError> {
-    serde_json::to_value(value).map(Reply::Json).map_err(internal)
+    serde_json::to_value(value)
+        .map(Reply::Json)
+        .map_err(internal)
 }
 
 fn is_ink_map(map: &str) -> bool {
-    matches!(map, page::INK | page::INK_AUTHOR | page::INK_XF | page::INK_STYLE)
+    matches!(
+        map,
+        page::INK | page::INK_AUTHOR | page::INK_XF | page::INK_STYLE
+    )
 }
 
 impl Engine {
@@ -296,12 +301,12 @@ impl Engine {
             .map_err(|e| e.into_api_error(&request.name))?;
         let mark = self.batch.mutations;
         let result = self.dispatch(call, &request.payload, request.owner.as_deref());
-        if let Err(e) = &result {
-            if mark != self.batch.mutations {
-                // The command changed memory before it failed. Rather than guess what to keep,
-                // the whole group is taken back and read again from the backing.
-                self.batch.failed = Some(internal(format!("{} failed half-way: {e}", request.name)));
-            }
+        if let Err(e) = &result
+            && mark != self.batch.mutations
+        {
+            // The command changed memory before it failed. Rather than guess what to keep, the
+            // whole group is taken back and read again from the backing.
+            self.batch.failed = Some(internal(format!("{} failed half-way: {e}", request.name)));
         }
         result
     }
@@ -325,11 +330,11 @@ impl Engine {
                 });
             }
         }
-        if !batch.writes.is_empty() {
-            if let Err(e) = self.backing.apply(std::mem::take(&mut batch.writes)) {
-                self.rollback(batch);
-                return Err(storage(e));
-            }
+        if !batch.writes.is_empty()
+            && let Err(e) = self.backing.apply(std::mem::take(&mut batch.writes))
+        {
+            self.rollback(batch);
+            return Err(storage(e));
         }
         let compact = std::mem::take(&mut batch.compact);
         let mut events = std::mem::take(&mut batch.events);
@@ -402,7 +407,11 @@ impl Engine {
         let mut pages: Vec<(u64, DocId)> = self
             .docs
             .iter()
-            .filter(|(id, _)| self.catalogue.get(id).is_some_and(|m| m.kind == DocKind::Page))
+            .filter(|(id, _)| {
+                self.catalogue
+                    .get(id)
+                    .is_some_and(|m| m.kind == DocKind::Page)
+            })
             .map(|(id, l)| (l.used, *id))
             .collect();
         if pages.len() <= self.opts.max_loaded_pages {
@@ -662,10 +671,13 @@ impl Engine {
 
     /// What the transaction sees of `doc`: its own replica where it wrote, else the main one.
     pub(crate) fn view(&mut self, txn: &Txn, doc: DocId) -> Result<LoroDoc, ApiError> {
-        if txn.docs.contains(&doc) {
-            if let Some(r) = self.sessions.get(&txn.session).and_then(|s| s.replicas.get(&doc)) {
-                return Ok(r.clone());
-            }
+        if txn.docs.contains(&doc)
+            && let Some(r) = self
+                .sessions
+                .get(&txn.session)
+                .and_then(|s| s.replicas.get(&doc))
+        {
+            return Ok(r.clone());
         }
         self.doc(doc)
     }
@@ -796,7 +808,9 @@ impl Engine {
             if replica.oplog_vv() == from {
                 continue;
             }
-            let data = replica.export(ExportMode::updates(&from)).map_err(internal)?;
+            let data = replica
+                .export(ExportMode::updates(&from))
+                .map_err(internal)?;
             self.batch.touched.insert(*doc);
             main.import(&data).map_err(internal)?;
             self.appended(*doc, data, txn.peer, now);
@@ -891,8 +905,16 @@ impl Engine {
             .map(|(page_id, strokes)| InkDelta {
                 page: page_id,
                 rev: self.catalogue.get(&page_id).map_or(0, |m| m.rev),
-                upserted: strokes.iter().filter(|(_, on)| *on).map(|(s, _)| *s).collect(),
-                removed: strokes.iter().filter(|(_, on)| !*on).map(|(s, _)| *s).collect(),
+                upserted: strokes
+                    .iter()
+                    .filter(|(_, on)| *on)
+                    .map(|(s, _)| *s)
+                    .collect(),
+                removed: strokes
+                    .iter()
+                    .filter(|(_, on)| !*on)
+                    .map(|(s, _)| *s)
+                    .collect(),
             })
             .collect())
     }
@@ -967,7 +989,8 @@ impl Engine {
     /// Closes every session and subscription a window opened (it closed or reloaded).
     pub fn release(&mut self, owner: &str) {
         self.subs.retain(|s| s.owner.as_deref() != Some(owner));
-        self.sessions.retain(|_, s| s.owner.as_deref() != Some(owner));
+        self.sessions
+            .retain(|_, s| s.owner.as_deref() != Some(owner));
     }
 
     // -----------------------------------------------------------------------------------------

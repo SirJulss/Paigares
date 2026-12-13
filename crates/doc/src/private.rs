@@ -126,12 +126,14 @@ mod tests {
         read_prefs(&doc, &mut read);
         assert_eq!(read, Prefs::default(), "an empty document changes nothing");
 
-        let mut prefs = Prefs::default();
-        prefs.appearance = Appearance::Dark;
-        prefs.handedness = Handedness::Left;
-        prefs.eraser = EraserPrefs {
-            mode: EraserMode::Precise,
-            size: EraserSize::Large,
+        let mut prefs = Prefs {
+            appearance: Appearance::Dark,
+            handedness: Handedness::Left,
+            eraser: EraserPrefs {
+                mode: EraserMode::Precise,
+                size: EraserSize::Large,
+            },
+            ..Prefs::default()
         };
         prefs.pens[3].width = 90;
         prefs.gestures.two_finger_undo = false;

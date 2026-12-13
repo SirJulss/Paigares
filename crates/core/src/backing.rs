@@ -191,11 +191,11 @@ impl Backing for MemoryBacking {
     fn apply(&mut self, writes: Vec<Write>) -> Result<(), BackingError> {
         let mut s = self.state();
         s.applies += 1;
-        if let Some((at, error)) = s.fail_at.clone() {
-            if at == s.applies {
-                s.fail_at = None;
-                return Err(error);
-            }
+        if let Some((at, error)) = s.fail_at.clone()
+            && at == s.applies
+        {
+            s.fail_at = None;
+            return Err(error);
         }
         // Check first, so a group is applied in full or not at all.
         let mut known: std::collections::BTreeSet<DocId> = s.docs.keys().copied().collect();

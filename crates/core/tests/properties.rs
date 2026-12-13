@@ -52,25 +52,82 @@ fn runner() -> TestRunner {
 enum Op {
     Course(u8),
     Section(u8, u8),
-    Add { s: u8, page: u8, n: u8, xf: bool },
-    AddPage { s: u8, section: u8 },
+    Add {
+        s: u8,
+        page: u8,
+        n: u8,
+        xf: bool,
+    },
+    AddPage {
+        s: u8,
+        section: u8,
+    },
     Retry(u8),
-    Collide { s: u8, page: u8 },
-    Erase { s: u8, page: u8, pick: u8, pieces: bool },
-    Transform { s: u8, page: u8, pick: u8, m: u8 },
-    Restyle { s: u8, page: u8, pick: u8, colour: u8 },
-    Move { s: u8, from: u8, to: u8, pick: u8 },
-    Rename { s: u8, course: u8, title: u8 },
-    Paper { s: u8, course: u8, paper: u8 },
-    TrashCourse { s: u8, course: u8 },
-    TrashSection { s: u8, section: u8 },
-    TrashPage { s: u8, page: u8 },
-    Restore { s: u8, item: u8 },
-    Purge { s: u8, item: u8 },
+    Collide {
+        s: u8,
+        page: u8,
+    },
+    Erase {
+        s: u8,
+        page: u8,
+        pick: u8,
+        pieces: bool,
+    },
+    Transform {
+        s: u8,
+        page: u8,
+        pick: u8,
+        m: u8,
+    },
+    Restyle {
+        s: u8,
+        page: u8,
+        pick: u8,
+        colour: u8,
+    },
+    Move {
+        s: u8,
+        from: u8,
+        to: u8,
+        pick: u8,
+    },
+    Rename {
+        s: u8,
+        course: u8,
+        title: u8,
+    },
+    Paper {
+        s: u8,
+        course: u8,
+        paper: u8,
+    },
+    TrashCourse {
+        s: u8,
+        course: u8,
+    },
+    TrashSection {
+        s: u8,
+        section: u8,
+    },
+    TrashPage {
+        s: u8,
+        page: u8,
+    },
+    Restore {
+        s: u8,
+        item: u8,
+    },
+    Purge {
+        s: u8,
+        item: u8,
+    },
     Undo(u8),
     Redo(u8),
     Prefs(u8),
-    Position { s: u8, page: u8 },
+    Position {
+        s: u8,
+        page: u8,
+    },
     Wait(u8),
     Restart,
     FailNext(bool),
@@ -91,20 +148,38 @@ fn op(flavour: Flavour) -> impl Strategy<Value = Op> {
     let byte = || any::<u8>();
     let mut ops = vec![
         (2, s().prop_map(Op::Course).boxed()),
-        (3, (s(), byte()).prop_map(|(s, c)| Op::Section(s, c)).boxed()),
+        (
+            3,
+            (s(), byte()).prop_map(|(s, c)| Op::Section(s, c)).boxed(),
+        ),
         (
             14,
             (s(), byte(), 1u8..4, any::<bool>())
                 .prop_map(|(s, page, n, xf)| Op::Add { s, page, n, xf })
                 .boxed(),
         ),
-        (4, (s(), byte()).prop_map(|(s, section)| Op::AddPage { s, section }).boxed()),
+        (
+            4,
+            (s(), byte())
+                .prop_map(|(s, section)| Op::AddPage { s, section })
+                .boxed(),
+        ),
         (2, s().prop_map(Op::Retry).boxed()),
-        (2, (s(), byte()).prop_map(|(s, page)| Op::Collide { s, page }).boxed()),
+        (
+            2,
+            (s(), byte())
+                .prop_map(|(s, page)| Op::Collide { s, page })
+                .boxed(),
+        ),
         (
             6,
             (s(), byte(), byte(), any::<bool>())
-                .prop_map(|(s, page, pick, pieces)| Op::Erase { s, page, pick, pieces })
+                .prop_map(|(s, page, pick, pieces)| Op::Erase {
+                    s,
+                    page,
+                    pick,
+                    pieces,
+                })
                 .boxed(),
         ),
         (
@@ -116,7 +191,12 @@ fn op(flavour: Flavour) -> impl Strategy<Value = Op> {
         (
             4,
             (s(), byte(), byte(), 0u8..3)
-                .prop_map(|(s, page, pick, colour)| Op::Restyle { s, page, pick, colour })
+                .prop_map(|(s, page, pick, colour)| Op::Restyle {
+                    s,
+                    page,
+                    pick,
+                    colour,
+                })
                 .boxed(),
         ),
         (
@@ -125,20 +205,60 @@ fn op(flavour: Flavour) -> impl Strategy<Value = Op> {
                 .prop_map(|(s, from, to, pick)| Op::Move { s, from, to, pick })
                 .boxed(),
         ),
-        (2, (s(), byte(), 0u8..3).prop_map(|(s, course, title)| Op::Rename { s, course, title }).boxed()),
-        (2, (s(), byte(), 0u8..3).prop_map(|(s, course, paper)| Op::Paper { s, course, paper }).boxed()),
-        (1, (s(), byte()).prop_map(|(s, course)| Op::TrashCourse { s, course }).boxed()),
-        (2, (s(), byte()).prop_map(|(s, section)| Op::TrashSection { s, section }).boxed()),
-        (3, (s(), byte()).prop_map(|(s, page)| Op::TrashPage { s, page }).boxed()),
-        (4, (s(), byte()).prop_map(|(s, item)| Op::Restore { s, item }).boxed()),
+        (
+            2,
+            (s(), byte(), 0u8..3)
+                .prop_map(|(s, course, title)| Op::Rename { s, course, title })
+                .boxed(),
+        ),
+        (
+            2,
+            (s(), byte(), 0u8..3)
+                .prop_map(|(s, course, paper)| Op::Paper { s, course, paper })
+                .boxed(),
+        ),
+        (
+            1,
+            (s(), byte())
+                .prop_map(|(s, course)| Op::TrashCourse { s, course })
+                .boxed(),
+        ),
+        (
+            2,
+            (s(), byte())
+                .prop_map(|(s, section)| Op::TrashSection { s, section })
+                .boxed(),
+        ),
+        (
+            3,
+            (s(), byte())
+                .prop_map(|(s, page)| Op::TrashPage { s, page })
+                .boxed(),
+        ),
+        (
+            4,
+            (s(), byte())
+                .prop_map(|(s, item)| Op::Restore { s, item })
+                .boxed(),
+        ),
         (14, s().prop_map(Op::Undo).boxed()),
         (7, s().prop_map(Op::Redo).boxed()),
         (1, (0u8..4).prop_map(Op::Prefs).boxed()),
-        (1, (s(), byte()).prop_map(|(s, page)| Op::Position { s, page }).boxed()),
+        (
+            1,
+            (s(), byte())
+                .prop_map(|(s, page)| Op::Position { s, page })
+                .boxed(),
+        ),
         (1, (1u8..12).prop_map(Op::Wait).boxed()),
     ];
     if flavour != Flavour::Undo {
-        ops.push((2, (s(), byte()).prop_map(|(s, item)| Op::Purge { s, item }).boxed()));
+        ops.push((
+            2,
+            (s(), byte())
+                .prop_map(|(s, item)| Op::Purge { s, item })
+                .boxed(),
+        ));
         ops.push((4, Just(Op::Restart).boxed()));
     }
     if flavour == Flavour::Crashes {
@@ -160,6 +280,8 @@ const COLOURS: [InkId; 3] = [InkId::Red, InkId::Blue, InkId::Green];
 const TITLES: [&str; 3] = ["Analysis", "Lineare Algebra", "Theoretische Informatik"];
 
 type Events = Arc<Mutex<Vec<Event>>>;
+/// An `ink.add` as it was sent: the page, `new_page` and the strokes.
+type AddCall = (DocId, Option<NewPage>, Vec<InkRecord>);
 
 /// Runs a sequence against a core and keeps two pictures of the ink beside it: what the
 /// answers said (`model`) and what the events said (`seen`).
@@ -175,7 +297,7 @@ struct Driver {
     seen: BTreeMap<DocId, BTreeSet<StrokeId>>,
     purged: HashSet<DocId>,
     bytes: HashMap<StrokeId, Vec<u8>>,
-    last_add: Vec<Option<(DocId, Option<NewPage>, Vec<InkRecord>)>>,
+    last_add: Vec<Option<AddCall>>,
     events: Events,
     trace: Vec<String>,
 }
@@ -230,12 +352,23 @@ impl Driver {
 
     /// Up to two strokes the model says are on the page, starting at `pick`.
     fn strokes(&self, page: DocId, pick: u8) -> Vec<StrokeId> {
-        let on: Vec<StrokeId> = self.model.get(&page).into_iter().flatten().copied().collect();
+        let on: Vec<StrokeId> = self
+            .model
+            .get(&page)
+            .into_iter()
+            .flatten()
+            .copied()
+            .collect();
         if on.is_empty() {
             return Vec::new();
         }
         let at = usize::from(pick) % on.len();
-        on.iter().cycle().skip(at).take(2.min(on.len())).copied().collect()
+        on.iter()
+            .cycle()
+            .skip(at)
+            .take(2.min(on.len()))
+            .copied()
+            .collect()
     }
 
     fn note<T: std::fmt::Debug>(&mut self, r: &Result<T, ApiError>) {
@@ -290,12 +423,16 @@ impl Driver {
                 };
                 let records: Vec<InkRecord> = (0..n)
                     .map(|i| {
-                        let mut r = self.w.stroke(60.0 + 40.0 * f64::from(i), 90.0 * f64::from(n));
+                        let mut r = self
+                            .w
+                            .stroke(60.0 + 40.0 * f64::from(i), 90.0 * f64::from(n));
                         r.xf = xf.then_some(MATRICES[0]);
                         r
                     })
                     .collect();
-                let r = self.w.add(self.sessions[usize::from(s)], page, records.clone());
+                let r = self
+                    .w
+                    .add(self.sessions[usize::from(s)], page, records.clone());
                 self.note(&r);
                 if r.is_ok() {
                     self.added(page, &records);
@@ -311,7 +448,12 @@ impl Driver {
                 let records = vec![self.w.stroke(120.0, 150.0)];
                 // A window knows the id of the page it is about to create and listens first.
                 self.watch(page);
-                let r = self.w.add_to(self.sessions[usize::from(s)], page, new_page, records.clone());
+                let r = self.w.add_to(
+                    self.sessions[usize::from(s)],
+                    page,
+                    new_page,
+                    records.clone(),
+                );
                 self.note(&r);
                 if r.is_ok() {
                     self.pages.push((course, section, page));
@@ -329,7 +471,12 @@ impl Driver {
                 if self.w.core.ink(&InkPage { page }).is_err() {
                     return;
                 }
-                let r = self.w.add_to(self.sessions[usize::from(s)], page, new_page, records.clone());
+                let r = self.w.add_to(
+                    self.sessions[usize::from(s)],
+                    page,
+                    new_page,
+                    records.clone(),
+                );
                 self.note(&r);
                 if r.is_ok() {
                     self.added(page, &records);
@@ -355,7 +502,12 @@ impl Driver {
                     "a taken id must never be overwritten"
                 );
             }
-            Op::Erase { s, page, pick, pieces } => {
+            Op::Erase {
+                s,
+                page,
+                pick,
+                pieces,
+            } => {
                 let Some((_, _, page)) = Self::pick(&self.pages, page) else {
                     return;
                 };
@@ -365,7 +517,12 @@ impl Driver {
                     .filter(|_| pieces)
                     .map(|parent| (*parent, self.w.stroke(80.0, 80.0)))
                     .collect();
-                let r = self.w.erase(self.sessions[usize::from(s)], page, remove.clone(), cut.clone());
+                let r = self.w.erase(
+                    self.sessions[usize::from(s)],
+                    page,
+                    remove.clone(),
+                    cut.clone(),
+                );
                 self.note(&r);
                 if r.is_ok() {
                     let on = self.model.entry(page).or_default();
@@ -389,7 +546,12 @@ impl Driver {
                 let r = self.w.core.run(&req, None);
                 self.note(&r);
             }
-            Op::Restyle { s, page, pick, colour } => {
+            Op::Restyle {
+                s,
+                page,
+                pick,
+                colour,
+            } => {
                 let Some((_, _, page)) = Self::pick(&self.pages, page) else {
                     return;
                 };
@@ -443,11 +605,24 @@ impl Driver {
                     return;
                 };
                 let paper = [
-                    Paper { pattern: PaperPattern::Lined, format: PaperFormat::A4 },
-                    Paper { pattern: PaperPattern::Grid, format: PaperFormat::Endless },
-                    Paper { pattern: PaperPattern::Blank, format: PaperFormat::A4 },
+                    Paper {
+                        pattern: PaperPattern::Lined,
+                        format: PaperFormat::A4,
+                    },
+                    Paper {
+                        pattern: PaperPattern::Grid,
+                        format: PaperFormat::Endless,
+                    },
+                    Paper {
+                        pattern: PaperPattern::Blank,
+                        format: PaperFormat::A4,
+                    },
                 ][usize::from(paper)];
-                let req = CourseSetPaper { session: self.sessions[usize::from(s)], course, paper };
+                let req = CourseSetPaper {
+                    session: self.sessions[usize::from(s)],
+                    course,
+                    paper,
+                };
                 let r = self.w.core.run(&req, None);
                 self.note(&r);
             }
@@ -455,17 +630,24 @@ impl Driver {
                 let Some(course) = Self::pick(&self.courses, course) else {
                     return;
                 };
-                let r = self
-                    .w
-                    .core
-                    .run(&CourseTrash { session: self.sessions[usize::from(s)], course }, None);
+                let r = self.w.core.run(
+                    &CourseTrash {
+                        session: self.sessions[usize::from(s)],
+                        course,
+                    },
+                    None,
+                );
                 self.note(&r);
             }
             Op::TrashSection { s, section } => {
                 let Some((course, section)) = Self::pick(&self.sections, section) else {
                     return;
                 };
-                let req = SectionTrash { session: self.sessions[usize::from(s)], course, section };
+                let req = SectionTrash {
+                    session: self.sessions[usize::from(s)],
+                    course,
+                    section,
+                };
                 let r = self.w.core.run(&req, None);
                 self.note(&r);
             }
@@ -473,10 +655,13 @@ impl Driver {
                 let Some((_, _, page)) = Self::pick(&self.pages, page) else {
                     return;
                 };
-                let r = self
-                    .w
-                    .core
-                    .run(&PageTrash { session: self.sessions[usize::from(s)], page }, None);
+                let r = self.w.core.run(
+                    &PageTrash {
+                        session: self.sessions[usize::from(s)],
+                        page,
+                    },
+                    None,
+                );
                 self.note(&r);
             }
             Op::Restore { s, item } => {
@@ -485,7 +670,10 @@ impl Driver {
                 let Some(target) = Self::pick(&items, item) else {
                     return;
                 };
-                let req = TrashRestore { session: self.sessions[usize::from(s)], target };
+                let req = TrashRestore {
+                    session: self.sessions[usize::from(s)],
+                    target,
+                };
                 let r = self.w.core.run(&req, None);
                 self.note(&r);
             }
@@ -495,7 +683,10 @@ impl Driver {
                 let Some(target) = Self::pick(&items, item) else {
                     return;
                 };
-                let req = TrashPurge { session: self.sessions[usize::from(s)], targets: vec![target] };
+                let req = TrashPurge {
+                    session: self.sessions[usize::from(s)],
+                    targets: vec![target],
+                };
                 let r = self.w.core.run(&req, None);
                 self.note(&r);
                 if r.is_ok() {
@@ -561,7 +752,10 @@ impl Driver {
                     }
                 } else {
                     for s in &self.sessions {
-                        self.w.core.run(&SessionClose { session: *s }, None).unwrap();
+                        self.w
+                            .core
+                            .run(&SessionClose { session: *s }, None)
+                            .unwrap();
                     }
                 }
                 self.sessions = vec![self.w.session(), self.w.session()];
@@ -596,7 +790,13 @@ impl Driver {
     fn check_ink(&self) -> Result<(), TestCaseError> {
         let mut summaries: HashMap<DocId, PageSummary> = HashMap::new();
         for (course, section) in &self.sections {
-            if let Ok(list) = self.w.core.run(&PageList { course: *course, section: *section }, None) {
+            if let Ok(list) = self.w.core.run(
+                &PageList {
+                    course: *course,
+                    section: *section,
+                },
+                None,
+            ) {
                 summaries.extend(list.pages.into_iter().map(|p| (p.id, p)));
             }
         }
@@ -616,15 +816,34 @@ impl Driver {
                     continue;
                 }
             };
-            prop_assert!(!self.purged.contains(page), "page {} came back after a purge", page);
+            prop_assert!(
+                !self.purged.contains(page),
+                "page {} came back after a purge",
+                page
+            );
             let ids: BTreeSet<StrokeId> = batch.records.iter().map(|r| r.id).collect();
-            prop_assert_eq!(ids.len(), batch.records.len(), "an id twice on page {}", page);
+            prop_assert_eq!(
+                ids.len(),
+                batch.records.len(),
+                "an id twice on page {}",
+                page
+            );
             prop_assert_eq!(&ids, expected, "answers and ink differ on page {}", page);
-            prop_assert_eq!(&ids, &self.seen[page], "events and ink differ on page {}", page);
+            prop_assert_eq!(
+                &ids,
+                &self.seen[page],
+                "events and ink differ on page {}",
+                page
+            );
             let mut bottom = 0f32;
             for r in &batch.records {
                 prop_assert!(r.author.is_some(), "stroke {} has no author", r.id);
-                prop_assert_eq!(Some(&r.stroke), self.bytes.get(&r.id), "bytes of {} changed", r.id);
+                prop_assert_eq!(
+                    Some(&r.stroke),
+                    self.bytes.get(&r.id),
+                    "bytes of {} changed",
+                    r.id
+                );
                 let stroke = paigares_ink::decode(&r.stroke);
                 prop_assert!(stroke.is_ok(), "stroke {} does not decode", r.id);
                 let m = r.xf.unwrap_or(Matrix::IDENTITY).0;
@@ -634,8 +853,14 @@ impl Driver {
                     .iter()
                     .map(|p| (p.x as f32 * 0.05, p.y as f32 * 0.05))
                     .unzip();
-                let (x0, x1) = (xs.iter().copied().fold(f32::MAX, f32::min), xs.iter().copied().fold(f32::MIN, f32::max));
-                let (y0, y1) = (ys.iter().copied().fold(f32::MAX, f32::min), ys.iter().copied().fold(f32::MIN, f32::max));
+                let (x0, x1) = (
+                    xs.iter().copied().fold(f32::MAX, f32::min),
+                    xs.iter().copied().fold(f32::MIN, f32::max),
+                );
+                let (y0, y1) = (
+                    ys.iter().copied().fold(f32::MAX, f32::min),
+                    ys.iter().copied().fold(f32::MIN, f32::max),
+                );
                 for (x, y) in [(x0, y0), (x1, y0), (x0, y1), (x1, y1)] {
                     bottom = bottom.max(m[1] * x + m[3] * y + m[5]);
                 }
@@ -667,7 +892,13 @@ impl Driver {
             out.push(short(&core.run(&CourseGet { course: *course }, None)));
         }
         for (course, section) in &self.sections {
-            out.push(short(&core.run(&PageList { course: *course, section: *section }, None)));
+            out.push(short(&core.run(
+                &PageList {
+                    course: *course,
+                    section: *section,
+                },
+                None,
+            )));
         }
         for (_, _, page) in &self.pages {
             out.push(short(&core.ink(&InkPage { page: *page })));
@@ -684,7 +915,13 @@ impl Driver {
             };
             self.w
                 .core
-                .run(&TrashRestore { session, target: item.target }, None)
+                .run(
+                    &TrashRestore {
+                        session,
+                        target: item.target,
+                    },
+                    None,
+                )
                 .unwrap();
         }
     }
@@ -749,7 +986,8 @@ fn i12_no_half_stroke_after_failed_saves_and_restarts() {
                 d.check_ink()?;
             }
             // Drop an armed failure, then "crash": start again and look at what is on disk.
-            d.w.backing.fail_apply(u64::MAX / 2, BackingError::Other("unused".into()));
+            d.w.backing
+                .fail_apply(u64::MAX / 2, BackingError::Other("unused".into()));
             d.run(&Op::Restart);
             d.check_ink()?;
             Ok(())
@@ -779,7 +1017,10 @@ impl Facet {
     fn dependent(&self) -> bool {
         !matches!(
             self,
-            Facet::CourseExists(_) | Facet::SectionExists(..) | Facet::PageExists(_) | Facet::Stroke(..)
+            Facet::CourseExists(_)
+                | Facet::SectionExists(..)
+                | Facet::PageExists(_)
+                | Facet::Stroke(..)
         )
     }
 }
@@ -810,10 +1051,16 @@ impl Driver {
             };
             for (_, section) in self.sections.iter().filter(|(c, _)| c == course) {
                 let live = got.sections.iter().any(|s| s.id == *section);
-                let in_trash = trashed(TrashRef::Section { course: *course, section: *section });
+                let in_trash = trashed(TrashRef::Section {
+                    course: *course,
+                    section: *section,
+                });
                 if live || in_trash {
                     out.insert(Facet::SectionExists(*course, *section), String::new());
-                    out.insert(Facet::SectionTrashed(*course, *section), in_trash.to_string());
+                    out.insert(
+                        Facet::SectionTrashed(*course, *section),
+                        in_trash.to_string(),
+                    );
                 }
             }
         }
@@ -846,7 +1093,11 @@ fn i10_undo_never_touches_another_windows_change() {
                 d.run(op);
                 let after = d.facets();
                 let window = match *op {
-                    Op::Course(s) | Op::Section(s, _) | Op::Retry(s) | Op::Undo(s) | Op::Redo(s) => s,
+                    Op::Course(s)
+                    | Op::Section(s, _)
+                    | Op::Retry(s)
+                    | Op::Undo(s)
+                    | Op::Redo(s) => s,
                     Op::Add { s, .. }
                     | Op::AddPage { s, .. }
                     | Op::Collide { s, .. }
@@ -875,11 +1126,14 @@ fn i10_undo_never_touches_another_windows_change() {
                         continue;
                     }
                     // A course in the trash hides its sections: no telling what happened there.
-                    if let Facet::SectionExists(course, _) | Facet::SectionTrashed(course, _) = facet {
-                        let shown = |m: &BTreeMap<Facet, String>| {
-                            m.get(&Facet::CourseTrashed(*course)).is_some_and(|t| t == "false")
+                    if let Facet::SectionExists(course, _) | Facet::SectionTrashed(course, _) =
+                        facet
+                    {
+                        let hidden = |m: &BTreeMap<Facet, String>| {
+                            m.get(&Facet::CourseTrashed(*course))
+                                .is_some_and(|t| t == "true")
                         };
-                        if !shown(&before) || !shown(&after) {
+                        if hidden(&before) || hidden(&after) {
                             continue;
                         }
                     }

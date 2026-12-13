@@ -170,7 +170,12 @@ impl Core {
     pub fn open(role: CoreRole, dir: &std::path::Path) -> Result<Core, ApiError> {
         std::fs::create_dir_all(dir).map_err(engine::internal)?;
         let backing = SqliteBacking::open(&dir.join(DATABASE_FILE)).map_err(engine::internal)?;
-        Core::with(role, Box::new(backing), Arc::new(SystemEnv), Options::default())
+        Core::with(
+            role,
+            Box::new(backing),
+            Arc::new(SystemEnv),
+            Options::default(),
+        )
     }
 
     /// A core on the given storage, clock and randomness.

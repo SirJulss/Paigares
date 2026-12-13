@@ -84,11 +84,8 @@ function handle(message: ToRenderer): void {
       render.setHidden(message.page, message.handles);
       break;
     case 'paint':
-      for (const job of message.jobs) {
-        // Re-inserting moves the job to the back; a visible tile asked again keeps its turn.
-        if (!jobs.has(job.key)) jobs.set(job.key, job);
-        else jobs.set(job.key, job);
-      }
+      // A key that is already waiting keeps its turn and takes the newer job.
+      for (const job of message.jobs) jobs.set(job.key, job);
       void run();
       break;
     case 'cancel':

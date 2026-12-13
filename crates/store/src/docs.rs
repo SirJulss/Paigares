@@ -420,7 +420,13 @@ mod tests {
         // Sequence numbers go on after a snapshot.
         db.apply(&[append(doc(1), b"d")]).unwrap();
         assert_eq!(
-            db.load_doc(doc(1)).unwrap().unwrap().updates.last().unwrap().0,
+            db.load_doc(doc(1))
+                .unwrap()
+                .unwrap()
+                .updates
+                .last()
+                .unwrap()
+                .0,
             Seq(4)
         );
         assert!(matches!(

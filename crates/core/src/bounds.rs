@@ -89,13 +89,37 @@ mod tests {
         let mut s = Stroke::new(Tool::Ballpoint, Colour::Ink(InkId::Ink), 160);
         // Quanta: 20 per page unit.
         s.points = vec![
-            Point { x: 200, y: 400, ..Point::default() },
-            Point { x: 600, y: 300, ..Point::default() },
+            Point {
+                x: 200,
+                y: 400,
+                ..Point::default()
+            },
+            Point {
+                x: 600,
+                y: 300,
+                ..Point::default()
+            },
         ];
         let b = Bounds::of_stroke(&paigares_ink::encode(&s).unwrap()).unwrap();
-        assert_eq!(b.rect(), PageRect { x: 10.0, y: 15.0, w: 20.0, h: 5.0 });
+        assert_eq!(
+            b.rect(),
+            PageRect {
+                x: 10.0,
+                y: 15.0,
+                w: 20.0,
+                h: 5.0
+            }
+        );
         let moved = b.transformed(Some(Matrix([2.0, 0.0, 0.0, 2.0, 100.0, 0.0])));
-        assert_eq!(moved.rect(), PageRect { x: 120.0, y: 30.0, w: 40.0, h: 10.0 });
+        assert_eq!(
+            moved.rect(),
+            PageRect {
+                x: 120.0,
+                y: 30.0,
+                w: 40.0,
+                h: 10.0
+            }
+        );
         assert_eq!(b.transformed(None), b);
         assert_eq!(b.union(moved).max_x, 160.0);
         assert!(Bounds::of_stroke(&[1, 2, 3]).is_none());

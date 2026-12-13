@@ -186,7 +186,10 @@ fn check_notebook(doc: &LoroDoc) -> Result<(), Invalid> {
     if let Some(v) = map_get(doc, key::META, notebook::TITLE) {
         let title = as_str(&v).ok_or_else(|| meta(notebook::TITLE, "not text"))?;
         if check_title(title) != Ok(title) {
-            return Err(meta(notebook::TITLE, "not a trimmed title of 1 to 120 characters"));
+            return Err(meta(
+                notebook::TITLE,
+                "not a trimmed title of 1 to 120 characters",
+            ));
         }
     }
     if let Some(v) = map_get(doc, key::META, notebook::PAPER) {
@@ -248,7 +251,9 @@ pub fn check_doc(doc: &LoroDoc, expect: Option<DocKind>) -> Result<Header, Inval
     }
     each(doc, key::META, |_, _| Ok(()))?;
     each(doc, key::PEERS, |k, _| {
-        k.parse::<u64>().map(|_| ()).map_err(|_| "the key is not a peer id")
+        k.parse::<u64>()
+            .map(|_| ())
+            .map_err(|_| "the key is not a peer id")
     })?;
     match head.kind {
         DocKind::Library => check_library(doc)?,
@@ -310,7 +315,14 @@ mod tests {
 
     fn stroke_bytes() -> Vec<u8> {
         let mut s = Stroke::new(Tool::Ballpoint, Colour::Ink(InkId::Ink), 160);
-        s.points = vec![Point::default(), Point { x: 40, y: 20, ..Point::default() }];
+        s.points = vec![
+            Point::default(),
+            Point {
+                x: 40,
+                y: 20,
+                ..Point::default()
+            },
+        ];
         paigares_ink::encode(&s).unwrap()
     }
 
@@ -352,10 +364,9 @@ mod tests {
         let base = new_page(course()).unwrap();
         let id = StrokeId(Id::v7(1_797_400_000_001, [2; 10]));
         let k = id_key(id.0);
-        let entry = |map: &'static str| {
-            move |e: Invalid| matches!(e, Invalid::Entry { map: m, .. } if m == map)
-        };
-        let cases: Vec<(&str, Vec<u8>, Box<dyn Fn(Invalid) -> bool>)> = vec![
+        let entry = |map: &'static str| move |e: Invalid| matches!(e, Invalid::Entry { map: m, .. } if m == map);
+        type Expected = Box<dyn Fn(Invalid) -> bool>;
+        let cases: Vec<(&str, Vec<u8>, Expected)> = vec![
             (
                 "a stroke that does not decode",
                 update_from(&base, |d| {
@@ -374,8 +385,13 @@ mod tests {
             (
                 "a stroke under a key that is no id",
                 update_from(&base, |d| {
-                    map_set(d, page::INK, "first", Some(&LoroValue::from(stroke_bytes())))
-                        .unwrap();
+                    map_set(
+                        d,
+                        page::INK,
+                        "first",
+                        Some(&LoroValue::from(stroke_bytes())),
+                    )
+                    .unwrap();
                 }),
                 Box::new(entry(page::INK)),
             ),
@@ -476,7 +492,10 @@ mod tests {
         add_stroke(&other, StrokeId(Id::v7(2, [2; 10])));
         other.commit();
         let tail = other.export(ExportMode::updates(&middle)).unwrap();
-        assert_eq!(check_update(&base, &tail, MAX).err(), Some(Invalid::Pending));
+        assert_eq!(
+            check_update(&base, &tail, MAX).err(),
+            Some(Invalid::Pending)
+        );
     }
 
     #[test]
@@ -523,7 +542,10 @@ mod tests {
             .unwrap();
             map_set(d, notebook::SECTIONS, &id_key(Id::from_u128(3)), Some(&v)).unwrap();
         });
-        assert!(check_update(&nb, &newer_field, MAX).is_ok(), "additive fields pass");
+        assert!(
+            check_update(&nb, &newer_field, MAX).is_ok(),
+            "additive fields pass"
+        );
 
         let lib = library::new_library(UserId(Id::from_u128(1)), 1).unwrap();
         let bad_course = update_from(&lib, |d| {

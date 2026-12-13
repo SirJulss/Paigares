@@ -10,8 +10,7 @@ use paigares_doc::value::{id_key, map_get};
 use paigares_doc::{notebook, page};
 use paigares_ink::Colour;
 use paigares_model::ops::{
-    Applied, IDS_MAX, InkAdd, InkErase, InkMoveToPage, InkRestyle, InkTransform, Matrix,
-    PenColour,
+    Applied, IDS_MAX, InkAdd, InkErase, InkMoveToPage, InkRestyle, InkTransform, Matrix, PenColour,
 };
 use paigares_model::wire::{InkBatch, StyleOverride};
 use paigares_model::{ApiError, DocId, ErrorCode, StrokeId};
@@ -60,7 +59,12 @@ fn request_batch(page_id: DocId, payload: &[u8]) -> Result<InkBatch, ApiError> {
 
 impl Engine {
     /// Removes a stroke with everything stored next to it.
-    fn remove_stroke(&mut self, txn: &mut Txn, page_id: DocId, id: StrokeId) -> Result<(), ApiError> {
+    fn remove_stroke(
+        &mut self,
+        txn: &mut Txn,
+        page_id: DocId,
+        id: StrokeId,
+    ) -> Result<(), ApiError> {
         for map in FACETS {
             self.set(txn, slot(page_id, map, id), None)?;
         }
@@ -111,7 +115,8 @@ impl Engine {
         };
         let (course, in_trash, new_page) = match (&existing, a.new_page) {
             (Some(ctx), new_page) => {
-                if new_page.is_some_and(|n| n.section != ctx.entry.section || n.course != ctx.course)
+                if new_page
+                    .is_some_and(|n| n.section != ctx.entry.section || n.course != ctx.course)
                 {
                     return Err(fail(ErrorCode::Conflict, "error.page_elsewhere"));
                 }
@@ -229,7 +234,11 @@ impl Engine {
         }
         let (_, deltas) = self.step(a.session, |e, txn| {
             for (id, m) in moves {
-                e.set(txn, slot(a.page, page::INK_XF, id), Some(page::encode_xf(m)))?;
+                e.set(
+                    txn,
+                    slot(a.page, page::INK_XF, id),
+                    Some(page::encode_xf(m)),
+                )?;
             }
             Ok(())
         })?;

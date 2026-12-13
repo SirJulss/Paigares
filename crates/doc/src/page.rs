@@ -188,7 +188,10 @@ mod tests {
         let mut zero = vec![0u8; 25];
         zero[0] = 1;
         assert_eq!(decode_xf(&LoroValue::from(zero)), None);
-        assert_eq!(decode_style(&LoroValue::from(vec![1u8, 0x80, 0, 0, 0, 0, 0, 0, 0])), None);
+        assert_eq!(
+            decode_style(&LoroValue::from(vec![1u8, 0x80, 0, 0, 0, 0, 0, 0, 0])),
+            None
+        );
         assert_eq!(decode_author(&LoroValue::from("nobody")), None);
     }
 }

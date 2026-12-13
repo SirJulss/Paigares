@@ -12,6 +12,7 @@ interface Stroke {
   bytes: Uint8Array;
   xf: StrokePut['xf'];
   colour: number | undefined;
+  colourCustom: [number, number, number, number] | undefined;
   width: number | undefined;
   bounds: Box;
   /** The outline, built at the first paint. */
@@ -68,6 +69,7 @@ export class RenderCore {
         bytes,
         xf: p.xf,
         colour: p.colour,
+        colourCustom: p.custom,
         width: p.width,
         bounds: p.bounds,
         path: sameShape ? old.path : undefined,
@@ -153,7 +155,13 @@ export class RenderCore {
           const size = Math.max(s.bounds.x1 - s.bounds.x0, s.bounds.y1 - s.bounds.y0);
           if (size * job.scale < MIN_VISIBLE_PX) continue;
           const path = this.#outline(s);
-          const fill = fillOf(theme, s.tool, s.colour ?? s.ownColour, s.custom, s.opacity);
+          const fill = fillOf(
+            theme,
+            s.tool,
+            s.colour ?? s.ownColour,
+            s.colourCustom ?? s.custom,
+            s.opacity,
+          );
           if (fill.under !== under) continue;
           ctx.globalAlpha = fill.alpha;
           ctx.globalCompositeOperation = fill.blend;

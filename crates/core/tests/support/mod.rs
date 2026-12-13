@@ -6,9 +6,7 @@ use std::sync::{Arc, Mutex};
 use paigares_core::{Core, ManualEnv, MemoryBacking, Options};
 use paigares_model::ops::*;
 use paigares_model::wire::{InkBatch, InkRecord};
-use paigares_model::{
-    ApiError, CoreRole, DocId, Id, IdGenerator, SectionId, SessionId, StrokeId,
-};
+use paigares_model::{ApiError, CoreRole, DocId, Id, IdGenerator, SectionId, SessionId, StrokeId};
 use paigares_testkit::{Rng, synth};
 
 pub const START_MS: u64 = 1_797_400_000_000;
@@ -117,7 +115,7 @@ impl World {
                 session,
                 page,
                 new_page,
-                },
+            },
             Some(&batch),
         )
     }

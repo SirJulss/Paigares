@@ -160,14 +160,26 @@ mod tests {
             number: 3,
             created: 5,
         };
-        map_set(&doc, SECTIONS, &id_key(s.0), Some(&to_value(&entry).unwrap())).unwrap();
+        map_set(
+            &doc,
+            SECTIONS,
+            &id_key(s.0),
+            Some(&to_value(&entry).unwrap()),
+        )
+        .unwrap();
         let p = DocId(Id::from_u128(9));
         let page_entry = PageEntry {
             section: s,
             order: 1,
             created: 6,
         };
-        map_set(&doc, PAGE_INDEX, &id_key(p.0), Some(&to_value(&page_entry).unwrap())).unwrap();
+        map_set(
+            &doc,
+            PAGE_INDEX,
+            &id_key(p.0),
+            Some(&to_value(&page_entry).unwrap()),
+        )
+        .unwrap();
         map_set(
             &doc,
             TRASH,

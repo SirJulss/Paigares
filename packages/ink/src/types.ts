@@ -1,0 +1,155 @@
+// The public types of the ink engine: what the editor passes in and what it gets back.
+
+import type {
+  DocId,
+  EraserPrefs,
+  FingerMode,
+  Gestures,
+  Handedness,
+  InkRecord,
+  InputCaps,
+  Matrix,
+  PageRect,
+  Paper,
+  PenColour,
+  PenPreset,
+  StrokeId,
+} from '@paigares/api';
+import type { InputSource } from './input/source';
+import type { InkTheme } from './render/theme';
+
+/** Page units: a page is 1000 units wide, an A4 page 1414.29 units tall. */
+export type Units = number;
+
+/** Where a page sits in the scrolling column. Every page is 1000 units wide. */
+export interface PageLayout {
+  id: DocId;
+  /** Top edge in units from the start of the column. */
+  top: Units;
+  /** Height in units: {@link A4_HEIGHT} on A4 paper; on endless paper whatever the ink needs. */
+  height: Units;
+}
+
+/** The tool a pen, a writing finger or the left mouse button uses. */
+export type Tool =
+  | { kind: 'pen'; pen: PenPreset }
+  | { kind: 'eraser' }
+  | { kind: 'lasso' };
+
+/** What is on screen. */
+export interface Viewport {
+  /** The page at the top of the screen; undefined before a layout is set. */
+  page: DocId | undefined;
+  /** How far the top of the screen is below that page's top edge, in units. */
+  y: Units;
+  /** 0.25 to 6; 1 shows the page at its physical size. */
+  zoom: number;
+  /** The screen's top-left corner in column units. */
+  column: { x: Units; y: Units };
+}
+
+/** The current selection of the lasso. */
+export interface Selection {
+  page: DocId;
+  ids: StrokeId[];
+  /** The box around the selected ink in page units. */
+  bounds: PageRect;
+  /** The same box in CSS px relative to the host element: where to put the selection toolbar. */
+  rect: { x: number; y: number; width: number; height: number };
+}
+
+/**
+ * A change the person made, ready for the core. The engine already shows it; the editor sends
+ * it when it arrives (the pen is up by then):
+ *
+ * | Operation | Call |
+ * | --- | --- |
+ * | `add` | `ink.add` with the records as the ink batch |
+ * | `erase` | `ink.erase` with `remove`, `parents` and the pieces as the ink batch |
+ * | `transform` | `ink.transform` |
+ * | `restyle` | `ink.restyle` |
+ * | `move` | `ink.move_to_page` |
+ */
+export type InkOp =
+  | { type: 'add'; page: DocId; records: InkRecord[] }
+  | {
+      type: 'erase';
+      page: DocId;
+      /** Strokes that are gone: erased whole, cut by the precise eraser, or deleted. */
+      remove: StrokeId[];
+      /** What the precise eraser left over, with new ids. */
+      pieces: InkRecord[];
+      /** For every piece, in order, the stroke it was cut from. */
+      parents: StrokeId[];
+    }
+  | { type: 'transform'; page: DocId; ids: StrokeId[]; matrix: Matrix }
+  | { type: 'restyle'; page: DocId; ids: StrokeId[]; colour: PenColour }
+  | { type: 'move'; from: DocId; to: DocId; ids: StrokeId[]; matrix: Matrix };
+
+/** Events of the engine. `op`, `selection` and `viewport` never fire while the pen is down. */
+export interface InkEvents {
+  /** A change for the core. */
+  op: InkOp;
+  /** The pen (or a writing finger, or the mouse) touched down or lifted. */
+  pen: { down: boolean };
+  /** The first pen contact or hover on this device: store `pen_seen`. */
+  penSeen: Record<string, never>;
+  /** A two-finger tap (undo) or three-finger tap (redo). */
+  gesture: { action: 'undo' | 'redo' };
+  /** The visible area changed. */
+  viewport: Viewport;
+  /** The selection changed or moved on screen; `null` when nothing is selected. */
+  selection: Selection | null;
+  /** The input source learned about the hardware. */
+  caps: InputCaps;
+  /** Tiles cannot be painted in a worker; the main thread paints them. */
+  fallback: { reason: string };
+}
+
+/** Settings of one mounted engine. Everything but `theme` has a default. */
+export interface EngineOptions {
+  /** Colours from the theme tokens ({@link themeFromCss}). */
+  theme: InkTheme;
+  /** The paper of the course. Default: Kariert 5 mm on A4. */
+  paper?: Paper;
+  /** Bytes the tiles may use. Default 48 MiB (desktop); pass 24 MiB on phones. */
+  tileBudget?: number;
+  /** `handedness` of the preferences. Default right. */
+  handedness?: Handedness;
+  /** `finger_mode` of the preferences. Default auto: a finger writes until a pen is seen. */
+  fingerMode?: FingerMode;
+  /** `pen_seen` of the preferences. */
+  penSeen?: boolean;
+  /** `gestures` of the preferences. Default: both on. */
+  gestures?: Gestures;
+  /** `eraser` of the preferences. Default: whole strokes, medium. */
+  eraser?: EraserPrefs;
+  /** The first tool. Default: the lasso is never the default; a black fountain pen. */
+  tool?: Tool;
+  /** Where input comes from. Default: DOM Pointer Events. */
+  source?: InputSource;
+  /** Hands out stroke ids; pass the session's `IdGenerator` so ids rise across the app. */
+  ids?: { next(): StrokeId };
+  /**
+   * `worker` paints tiles in a worker and falls back to the main thread when that fails;
+   * `main` always paints on the main thread. Default `worker`.
+   */
+  renderer?: 'worker' | 'main';
+  /**
+   * Predicted samples drawn ahead of the pen (never stored), capped at 3 mm. `source` uses
+   * what the input source predicts; `linear` extrapolates the last two samples by
+   * `predictMs`; `off` draws none. Default: `source`, and `linear` for the Linux pen helper.
+   */
+  prediction?: 'source' | 'linear' | 'off';
+  /** How far `linear` looks ahead, in ms. Default 12. */
+  predictMs?: number;
+}
+
+/** How long the app took per pen event, in ms (budget row 1: p95 ≤ 4, p99 ≤ 8). */
+export interface PenStats {
+  events: number;
+  p50: number;
+  p95: number;
+  p99: number;
+  max: number;
+}

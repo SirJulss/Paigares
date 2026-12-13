@@ -212,7 +212,11 @@ impl Engine {
         })
     }
 
-    pub(crate) fn page_list(&mut self, course: DocId, section: SectionId) -> Result<Pages, ApiError> {
+    pub(crate) fn page_list(
+        &mut self,
+        course: DocId,
+        section: SectionId,
+    ) -> Result<Pages, ApiError> {
         let (nb, entry) = self.live_section(course, section)?;
         let pages = Self::live_pages(&nb, section)
             .into_iter()

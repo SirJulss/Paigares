@@ -15,6 +15,8 @@ export interface StrokePut {
   xf?: Matrix;
   /** Colour byte overriding the stroke's (`ink_style`). */
   colour?: number;
+  /** r, g, b and tone when the overriding colour byte is 255. */
+  custom?: [number, number, number, number];
   /** Width in 0.01 units overriding the stroke's. */
   width?: number;
   /** The box around the ink in page units. */

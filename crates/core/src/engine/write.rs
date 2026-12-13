@@ -8,9 +8,9 @@ use paigares_doc::value::{id_key, map_set, to_value};
 use paigares_doc::{DocKind, key, library, new_page_at, notebook, private};
 use paigares_model::ops::{
     Applied, CourseCreate, CourseCreated, CourseRename, CourseSetPaper, CourseTrash, Event,
-    InkDelta, Location, PageRev, PageTrash, Paper, PositionSet, Prefs, PrefsSet, Purged,
-    Restored, SectionCreate, SectionCreated, SectionRef, SectionTrash, TITLE_MAX, TRASH_DAYS,
-    TrashEmpty, TrashPurge, TrashRef, TrashRestore, check_title, first_page_id,
+    InkDelta, Location, PageRev, PageTrash, Paper, PositionSet, Prefs, PrefsSet, Purged, Restored,
+    SectionCreate, SectionCreated, SectionRef, SectionTrash, TITLE_MAX, TRASH_DAYS, TrashEmpty,
+    TrashPurge, TrashRef, TrashRestore, check_title, first_page_id,
 };
 use paigares_model::{ApiError, DocId, ErrorCode, SectionId, SectionKind, SessionId};
 use serde::Serialize;
@@ -51,7 +51,12 @@ fn not_in_trash() -> ApiError {
 }
 
 impl Engine {
-    pub(crate) fn applied(&self, session: SessionId, deltas: &[InkDelta], in_trash: bool) -> Applied {
+    pub(crate) fn applied(
+        &self,
+        session: SessionId,
+        deltas: &[InkDelta],
+        in_trash: bool,
+    ) -> Applied {
         Applied {
             undo: self.undo_state(session),
             pages: deltas
@@ -117,8 +122,8 @@ impl Engine {
                     let v = LoroValue::from(title.as_str());
                     e.set(txn, slot(a.id, key::META, notebook::TITLE), Some(v))?;
                 } else {
-                    let nb = notebook::new_notebook(&title, Paper::default(), now)
-                        .map_err(internal)?;
+                    let nb =
+                        notebook::new_notebook(&title, Paper::default(), now).map_err(internal)?;
                     e.swept.insert(a.id);
                     e.create(txn, a.id, DocKind::Notebook, None, nb)?;
                 }
@@ -544,9 +549,7 @@ impl Engine {
             .values()
             .filter(|m| match m.kind {
                 DocKind::Notebook => library::course(&lib, m.id).is_none(),
-                DocKind::Page => m
-                    .parent
-                    .is_none_or(|p| library::course(&lib, p).is_none()),
+                DocKind::Page => m.parent.is_none_or(|p| library::course(&lib, p).is_none()),
                 _ => false,
             })
             .map(|m| m.id)
