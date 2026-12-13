@@ -8,7 +8,7 @@ Rubric hash: ea3574be2877
 Anchors: none (uncalibrated)
 Viewports and themes: 412x915, 800x1280, 1280x800 and R1 (1920x1080), light and dark; 11 states, 88 shots in the final loop.
 Screenshots: /tmp/claude-0/s/148651424614/scratchpad/fresh/course/loop-3/shots (not in the repository)
-Result: blocked
+Result: pass (uncalibrated; written exception by the owner on 13 December 2026 after three loops, see [decision.md](decision.md); the open points become issues)
 
 ## Counted scores of the final loop (loop 3)
 

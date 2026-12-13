@@ -116,7 +116,7 @@ Budget row 5 (UI action p95 ≤ 100 ms): opening a course is one `course.get`. R
 | Date | Loop | Minimalismus | Gesamtwirkung hell | Gesamtwirkung dunkel | Praktikabilität | Zu viel? | Result | Evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 13 December 2026 | 3 | 8 (412x915) | 8 (412x915) | 8 (412x915) | 8 (1280x800) | Nein | blocked (frequent tier, bar 9, uncalibrated) | [docs/reviews/library/2026-12-13/](../reviews/library/2026-12-13/summary.md) |
-| 13 December 2026 (fresh round) | 3 | 8 (all viewports) | 8 (800x1280), 9 (others) | 8 (800x1280), 9 (others) | 8 (all viewports) | Nein | blocked (frequent tier, bar 9, uncalibrated) | [docs/reviews/library/2026-12-13-2/](../reviews/library/2026-12-13-2/summary.md) |
+| 13 December 2026 (fresh round) | 3 | 8 (all viewports) | 8 (800x1280), 9 (others) | 8 (800x1280), 9 (others) | 8 (all viewports) | Nein | pass with the owner's written exception ([decision](../reviews/library/2026-12-13-2/decision.md)), frequent tier, uncalibrated | [docs/reviews/library/2026-12-13-2/](../reviews/library/2026-12-13-2/summary.md) |
 
 ## Open questions
 

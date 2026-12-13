@@ -8,7 +8,7 @@ Tier: frequent, bar 9 (ADR-0036). The registry actions are more.open (frequency 
 Rubric hash: ea3574be2877
 Anchors: none (uncalibrated)
 Viewports and themes: 412x915, 800x1280, 1280x800 and R1 (1920x1080), light and dark; states ready, empty, loading, error, menu, create, create-menu and create-keyboard
-Result: blocked
+Result: pass (uncalibrated; written exception by the owner on 13 December 2026 after three loops, see [decision.md](decision.md); the open points become issues)
 
 ## Counted scores of the final loop (loop 3)
 

@@ -12,7 +12,7 @@
 - Note for the raters: the round captures 1280x800 with a mouse, so the smallest target there reads 40; the e2e proves 48 px with touch at that size.
 - Screenshots: `/tmp/claude-0/s/148651424614/scratchpad/fresh/editor/loop-<n>/shots` (English shots in `loop-<n>/shots-en`); they stay out of the repository.
 
-Result: blocked
+Result: pass (uncalibrated; written exception by the owner on 13 December 2026 after three loops, see [decision.md](decision.md); the open points become issues)
 
 ## Scores of the final loop (loop 3)
 

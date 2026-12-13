@@ -149,7 +149,7 @@ Rows 1, 2 (pen path) belong to the ink engine and its bench; the editor adds no 
 | Date | Loop | Minimalismus | Gesamtwirkung hell | Gesamtwirkung dunkel | Praktikabilität | Zu viel? | Result | Evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 13 December 2026 | 3 | 9 | 8 | 8 | 8 | Nein | blocked (uncalibrated; Gesamtwirkung and Praktikabilität stay at 8, bar 9) | [docs/reviews/editor/2026-12-13/](../reviews/editor/2026-12-13/summary.md) |
-| 13 December 2026 (fresh round after the owner's decision) | 3 | 9 | 9 | 9 | 8 | Nein | blocked (uncalibrated; counts on 412x915; Minimalismus 8 on 800x1280 and 1280x800, R1 8 in all four, Praktikabilität 8 everywhere, bar 9) | [docs/reviews/editor/2026-12-13-2/](../reviews/editor/2026-12-13-2/summary.md) |
+| 13 December 2026 (fresh round after the owner's decision) | 3 | 9 | 9 | 9 | 8 | Nein | pass with the owner's written exception ([decision](../reviews/editor/2026-12-13-2/decision.md)), uncalibrated; counts on 412x915; Minimalismus 8 on 800x1280 and 1280x800, R1 8 in all four, Praktikabilität 8 everywhere | [docs/reviews/editor/2026-12-13-2/](../reviews/editor/2026-12-13-2/summary.md) |
 
 ## Open questions
 
