@@ -486,11 +486,7 @@ mod tests {
             assert!(bytes.len() <= LIVE_BYTES, "{} bytes", bytes.len());
             // The limit is not far from what the bytes really are: nothing is split early.
             if taken < rest.len() {
-                assert!(
-                    bytes.len() > MAX_STROKE_BYTES - 128,
-                    "{} bytes",
-                    bytes.len()
-                );
+                assert!(bytes.len() > LIVE_BYTES - 128, "{} bytes", bytes.len());
             }
             assert_eq!(decode(&bytes).unwrap(), stroke);
             rest = &rest[taken..];

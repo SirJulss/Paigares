@@ -3,6 +3,8 @@ import { IdGenerator } from './id';
 import { encodeSyntheticStroke, strokeBounds } from './stroke';
 import {
   BATCH_HEADER_LEN,
+  FRAME_ARGS_MAX,
+  FRAME_MAX,
   decodeCallFrame,
   decodeInkBatch,
   encodeCallFrame,
@@ -129,6 +131,14 @@ describe('call frame', () => {
     const frame = { name: 'ink.add', args: '{"session":"x","title":"Übung ä"}', payload };
     const bytes = encodeCallFrame(frame);
     expect(decodeCallFrame(bytes)).toEqual(frame);
+    // Sizes are checked before anything is read, as in the core (crates/model/src/wire.rs).
+    const wide = ' '.repeat(FRAME_ARGS_MAX + 1);
+    expect(() => decodeCallFrame(encodeCallFrame({ ...frame, args: wide }))).toThrow(/too_large/);
+    expect(decodeCallFrame(encodeCallFrame({ ...frame, args: wide.slice(1) })).args).toHaveLength(
+      FRAME_ARGS_MAX,
+    );
+    expect(() => decodeCallFrame(new Uint8Array(FRAME_MAX + 1))).toThrow(/too_large/);
+    expect(FRAME_MAX).toBe(4 + 2 + 64 + 4 + 1024 * 1024 + 4 * 1024 * 1024);
     expect(() => decodeCallFrame(encodeCallFrame({ ...frame, name: 'Ink.Add' }))).toThrow(
       WireError,
     );

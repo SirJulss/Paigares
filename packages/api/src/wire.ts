@@ -15,6 +15,14 @@ export const BATCH_VERSION = 1;
 export const BATCH_HEADER_LEN = 36;
 /** Most records in a batch (`LIMITS.idsMax`). */
 export const BATCH_RECORDS_MAX = 10_000;
+/** Longest operation name in a call frame. */
+export const FRAME_NAME_MAX = 64;
+/** Most bytes of JSON arguments in a call frame: 1 MiB (`ARGS_MAX` in the core). */
+export const FRAME_ARGS_MAX = 1024 * 1024;
+/** Most bytes after the arguments: an ink batch stays under 4 MiB (`PAYLOAD_MAX`). */
+export const FRAME_PAYLOAD_MAX = 4 * 1024 * 1024;
+/** Most bytes of a whole call frame (`FRAME_MAX`); the core refuses a longer one unread. */
+export const FRAME_MAX = 4 + 2 + FRAME_NAME_MAX + 4 + FRAME_ARGS_MAX + FRAME_PAYLOAD_MAX;
 
 const REC_XF = 1;
 const REC_STYLE = 2;
@@ -241,12 +249,15 @@ export function encodeCallFrame(frame: CallFrame): Uint8Array {
 /** Decodes a call frame (the mock and the tests use it; the core has its own). */
 export function decodeCallFrame(bytes: Uint8Array): CallFrame {
   const r = new Reader(bytes);
+  if (bytes.length > FRAME_MAX) throw r.error('too_large', 0);
   if (r.text(4) !== FRAME_MAGIC) throw r.error('magic', 0);
   const nameLen = r.u16();
-  if (nameLen === 0 || nameLen > 64) throw r.error('name', 0);
+  if (nameLen === 0 || nameLen > FRAME_NAME_MAX) throw r.error('name', 0);
   const name = r.text(nameLen);
   if (!/^[a-z._]+$/.test(name)) throw r.error('name', 0);
-  const args = new TextDecoder('utf-8', { fatal: true }).decode(r.take(r.u32()));
+  const argsLen = r.u32();
+  if (argsLen > FRAME_ARGS_MAX) throw r.error('too_large', 0);
+  const args = new TextDecoder('utf-8', { fatal: true }).decode(r.take(argsLen));
   return { name, args, payload: bytes.slice(r.pos) };
 }
 

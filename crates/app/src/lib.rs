@@ -507,10 +507,11 @@ mod tests {
             dev.file_name().unwrap(),
             "io.github.sirjulss.paigares.dev-dev-build"
         );
-        // This test binary is such a build (no `custom-protocol`): what `start_core` would open
-        // without `PAIGARES_DATA_DIR` is not the platform's directory.
-        assert!(cfg!(dev), "tests build without tauri/custom-protocol");
-        assert_ne!(library_dir(platform.clone(), cfg!(dev)), platform);
+        // What `start_core` opens in this very build without `PAIGARES_DATA_DIR`: the
+        // platform's directory only if the UI is embedded (`tauri/custom-protocol`). A plain
+        // `cargo test` is a dev build.
+        let here = library_dir(platform.clone(), cfg!(dev));
+        assert_eq!(here == platform, !cfg!(dev));
     }
 
     #[test]

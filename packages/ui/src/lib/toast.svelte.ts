@@ -2,6 +2,10 @@
 // aufliegt und bis 2 s danach. Fehler bleiben stehen."). One at a time; a new one replaces the
 // old. A timer runs only while a toast is shown (it pauses on hover and focus) or while one
 // waits for the quiet time after the pen to end: a stroke alone starts none (budget row 12).
+//
+// Nothing changes on screen while the pen is down (CLAUDE.md §3): a toast neither appears nor
+// goes then. One whose 10 s end during a stroke, or that is closed during one (a save that
+// went through at last), goes when the quiet time after the lift is over.
 
 export const TOAST_MS = 10_000;
 export const PEN_QUIET_MS = 2_000;
@@ -29,6 +33,8 @@ class Toaster {
   #liftedAt = Number.NEGATIVE_INFINITY;
   #penTimer: ReturnType<typeof setTimeout> | undefined;
   #paused = false;
+  /** The shown toast that is to go once the pen has been up for the quiet time. */
+  #leaving: number | undefined;
 
   show(toast: Omit<Toast, 'id'>) {
     const quiet = this.#liftedAt + PEN_QUIET_MS - performance.now();
@@ -38,13 +44,23 @@ class Toaster {
       return;
     }
     this.#clear();
+    this.#leaving = undefined;
     this.current = { ...toast, id: this.#next++ };
     this.#arm();
   }
 
+  /** Closes the toast with this id, or whatever is shown or still waiting to be shown. */
   dismiss(id?: number) {
     if (id !== undefined && this.current?.id !== id) return;
+    // Closed before it ever showed: it does not show later either.
+    if (id === undefined) this.#pending = undefined;
     this.#clear();
+    if (this.#penDown) {
+      // The pen is on the page: the toast stays where it is until the pen has been up.
+      this.#leaving = this.current?.id;
+      return;
+    }
+    this.#leaving = undefined;
     this.current = undefined;
   }
 
@@ -58,16 +74,20 @@ class Toaster {
     this.#penTimer = undefined;
     if (down) return;
     this.#liftedAt = performance.now();
-    if (this.#pending) this.#showPendingIn(PEN_QUIET_MS);
+    if (this.#pending || this.#leaving !== undefined) this.#showPendingIn(PEN_QUIET_MS);
   }
 
+  /** After the quiet time: the waiting toast appears, or the one that was to go goes. */
   #showPendingIn(ms: number) {
     if (this.#penTimer !== undefined) clearTimeout(this.#penTimer);
     this.#penTimer = setTimeout(() => {
       this.#penTimer = undefined;
       const pending = this.#pending;
       this.#pending = undefined;
+      const leaving = this.#leaving;
+      this.#leaving = undefined;
       if (pending) this.show(pending);
+      else if (leaving !== undefined) this.dismiss(leaving);
     }, ms);
   }
 

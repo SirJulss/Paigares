@@ -108,7 +108,8 @@ The engine calls `getComputedStyle` only inside `themeFromCss`, never on its own
   through) and add the extra empty page after the last one; it becomes real with its first
   stroke, which arrives as an `add` with that page's id. On endless paper lay the pages out
   without gaps and give the last page the height the ink needs plus room to write
-  (`inkBounds(page)`). A page that is no longer listed is forgotten with its ink.
+  (`inkBounds(page)`). A page that is no longer listed is forgotten with its ink. Setting the
+  layout the engine already has does nothing: no message to the renderer, no tile painted again.
 - `engine.setPaper(paper)` after `course.set_paper`.
 - Patterns: Kariert 5 mm (`GRID_STEP`), Liniert 8 mm with a margin line at 25 mm, Punkte 5 mm,
   Blanko. On A4 a pattern starts at each page's top edge; on endless paper it runs through.
@@ -126,6 +127,10 @@ The engine calls `getComputedStyle` only inside `themeFromCss`, never on its own
 Records are `InkRecord` of `@paigares/api` (`decodeInkBatch`). A stroke that does not decode is
 skipped. The engine does not apply its own operations twice: skip `ink_changed` events of your own
 session, as the contract says.
+
+A page counts as known to the core once its ink was set (`setPageInk`, `applyInk`) or the engine
+emitted an `add` for it. The extra empty page of the layout is not known until then; the
+selection commands below treat it differently.
 
 ## Tools and pens
 
@@ -152,7 +157,11 @@ engine.setInput({ fingerMode, handedness, gestures, penSeen });
 
 While something is selected the engine shows it with a frame and four corner handles. Dragging
 inside moves it, dragging a handle scales it around the opposite corner (0.1 to 10 times). A drag
-that ends with the selection's centre on another page moves the strokes to that page.
+that ends with the selection's centre on another page moves the strokes to that page: one `move`
+when the core knows the page. Onto a page it does not know yet (the extra empty page) the
+strokes go as copies with new ids, an `add` that makes the page, followed by an `erase` on the
+page they came from: `ink.move_to_page` cannot make a page. Those are two undo steps, and the
+`add` comes first, so a failure between the two leaves the ink twice, never lost.
 
 | Call                                   | Operation emitted                                                       |
 | -------------------------------------- | ----------------------------------------------------------------------- |
@@ -185,6 +194,12 @@ One pen stroke is one `add`. One eraser contact is one `erase`, however many str
 the pieces of a precise erase carry no transform or style, the core copies both from the parent.
 If a call fails with a retryable error, send the same operation again: its ids are the
 idempotency key.
+
+Operations are never dropped. The engine takes the pen from the moment it is mounted; an `op`
+(and `penSeen`) emitted while nobody listens waits and goes to the first listener, oldest first.
+Until then `setPageInk` leaves the strokes those waiting operations touched as the engine shows
+them, because the core cannot know them yet. Listen right after `mount`, before the first
+`ink.page` call, so nothing has to wait.
 
 ## View
 
@@ -246,16 +261,17 @@ rest of the UI under the same rule and returns the function that removes it.
 - `engine.penStats()` returns `{ events, p50, p95, p99, max }`: milliseconds the engine spent per
   pen event (budget row 1). `resetPenStats()` starts over.
 - `engine.info()` returns the renderer in use (`worker` or `main`), whether the browser granted a
-  `desynchronized` canvas, the input source, and the tiles and bytes held.
+  `desynchronized` canvas, the input source, the tiles and bytes held, and `rev`, which counts
+  what the engine sent to the renderer.
 
 ## Build, tests, bench
 
-| Command (in `packages/ink`) | What it does                                                                                                                                                                                                                                                      |
-| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pnpm run build`            | `scripts/build-wasm.mjs`: `cargo build -p paigares-ink-wasm --target wasm32-unknown-unknown --release`, then writes `wasm/paigares_ink.wasm` and `wasm/paigares_ink.wasm.js` (the same bytes as base64 in a module)                                               |
-| `pnpm run check`            | `tsc` for the browser code and for tests, bench and configs                                                                                                                                                                                                       |
-| `pnpm run test`             | Builds the module, then Vitest: the input state machine, the pointer source, the view maths, the WASM core, and the digest that must equal the native build's                                                                                                     |
-| `pnpm run bench`            | Builds the module and the bench page, then Playwright in Chromium (`PLAYWRIGHT_CHROMIUM_EXECUTABLE` for a local browser): budget rows 1, 2 and 12, the walk through every tool with both renderers, and the check that no DOM write happens while the pen is down |
+| Command (in `packages/ink`) | What it does                                                                                                                                                                                                                                                                                                                                                                                   |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm run build`            | `scripts/build-wasm.mjs`: `cargo build -p paigares-ink-wasm --target wasm32-unknown-unknown --release`, then writes `wasm/paigares_ink.wasm` and `wasm/paigares_ink.wasm.js` (the same bytes as base64 in a module)                                                                                                                                                                            |
+| `pnpm run check`            | `tsc` for the browser code and for tests, bench and configs                                                                                                                                                                                                                                                                                                                                    |
+| `pnpm run test`             | Builds the module, then Vitest: the input state machine, the pointer source, the view maths, the WASM core, and the digest that must equal the native build's                                                                                                                                                                                                                                  |
+| `pnpm run bench`            | Builds the module and the bench page, then Playwright in Chromium (`PLAYWRIGHT_CHROMIUM_EXECUTABLE` for a local browser): budget rows 1, 2 and 12, the walk through every tool with both renderers, the check that no DOM write happens while the pen is down, and `regressions.spec.ts` (operations that wait for a listener, a drag onto a page the core does not know, an unchanged layout) |
 
 The two files in `wasm/` are build products and are not committed. The engine loads the module
 from the `.js` file with a dynamic `import()`: the app's CSP has no `connect-src 'self'`, so a
