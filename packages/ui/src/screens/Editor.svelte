@@ -26,7 +26,15 @@
     type Prefs,
     type UndoResult,
   } from '@paigares/api';
-  import { A4_HEIGHT, InkEngine, themeFromCss, type InkOp, type Selection } from '@paigares/ink';
+  import {
+    A4_HEIGHT,
+    InkEngine,
+    scaleOf,
+    themeFromCss,
+    type InkOp,
+    type LinuxHelperSource,
+    type Selection,
+  } from '@paigares/ink';
   import { m } from '@paigares/i18n/messages';
   import { onMount } from 'svelte';
   import themeIndex from 'virtual:paigares/themes';
@@ -46,11 +54,13 @@
   import { errorText } from '../lib/errors';
   import type { ThemeIndex } from '../lib/theme';
   import type { Locale } from '../lib/locale';
+  import { penHelper } from '../lib/pen-source';
   import { colourName, colourToken, HIGHLIGHTERS, INKS, penSummary, toolIcon } from '../lib/pens';
   import { placeNear } from '../lib/position';
   import { router } from '../lib/router.svelte';
   import { screen } from '../lib/screen.svelte';
   import { toasts } from '../lib/toast.svelte';
+  import { pageTarget, type PageTarget } from '../lib/undo-target';
 
   interface Props {
     ctx: ActionContext;
@@ -77,6 +87,8 @@
 
   let host: HTMLDivElement | undefined = $state();
   let engine: InkEngine | undefined = $state.raw();
+  /** The Linux pen helper's source while this editor uses it (lib/pen-source.ts). */
+  let helper: LinuxHelperSource | undefined;
   let course: Course | undefined = $state.raw();
   let pages: Pages | undefined = $state.raw();
   /** The empty page after the last one on A4 paper; it becomes real with its first stroke. */
@@ -434,14 +446,35 @@
     if (at && at.at !== 'page') return false;
     if (at && at.section !== section) return false;
     // Pages may have come or gone (a new page, page trash), then the ink.
-    await loadPages();
+    const next = await loadPages();
     for (const delta of result.ink) {
+      // A page that went took its ink along: the layout forgot both.
+      if (!next.pages.some((p) => p.id === delta.page)) continue;
       const upsert = await fetchStrokes(delta.page, delta.upserted).catch(() => []);
       engine.applyInk(delta.page, { upsert, remove: delta.removed });
     }
     applyLayout();
-    if (at) engine.reveal(at.page, at.rect ?? undefined);
+    const target = pageTarget(result);
+    if (target) showTarget(target);
     return true;
+  }
+
+  /**
+   * Shows the page an undo or redo leads to. When the step's own page is gone again (the stroke
+   * that made it was undone), the core names the last page of the lecture and the empty page
+   * after it stands for the one that went: the view stays if that page is on screen and goes to
+   * its top otherwise (docs/api/test1.md §6.6).
+   */
+  function showTarget(target: PageTarget) {
+    if (!engine || !host) return;
+    if (!target.gone || endless) {
+      engine.reveal(target.page, target.rect ?? undefined);
+      return;
+    }
+    const standIn = layoutPages(realPages).find((p) => p.id === extraPage);
+    const view = engine.viewport();
+    const bottom = view.column.y + host.clientHeight / scaleOf(view.zoom);
+    if (standIn && standIn.top >= bottom) engine.reveal(extraPage);
   }
 
   // ----- mount -----
@@ -464,10 +497,16 @@
           (v) => v.id === document.documentElement.dataset['theme'],
         );
         const p = app.prefs;
+        // Inside the Linux app the pen comes from the GTK helper; elsewhere, and when the
+        // helper is off or has failed, the engine reads Pointer Events itself.
+        const source = await penHelper.source(p?.pen_helper ?? 'auto');
+        if (!alive || !host) return;
+        helper = source;
         engine = await InkEngine.mount(host, {
           theme: themeFromCss(host, variant?.highlighterAlpha ?? {}),
           paper: loadedPages.paper,
           ids: app.ids,
+          ...(source ? { source } : {}),
           ...(p
             ? {
                 penSeen: p.pen_seen,
@@ -493,7 +532,7 @@
         const first = reveal?.page ?? startPage ?? loadedPages.pages[0]?.id;
         if (first && loadedPages.pages.some((pg) => pg.id === first)) await loadInk(first);
         if (!alive) return;
-        if (reveal) engine.reveal(reveal.page, reveal.rect ?? undefined);
+        if (reveal) showTarget(reveal);
         else if (first) engine.scrollTo(first);
         ready = true;
         for (const pg of loadedPages.pages) {
@@ -643,6 +682,7 @@
       handlers.forEach((release) => release());
       engine?.destroy();
       engine = undefined;
+      helper = undefined;
       screen.extras = {};
     };
   });
@@ -658,6 +698,7 @@
       penSeen: p.pen_seen,
     });
     engine.setEraser(p.eraser);
+    helper?.setMode(p.pen_helper);
     applyTool();
   });
 
