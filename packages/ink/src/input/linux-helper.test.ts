@@ -4,6 +4,7 @@ import type { InputCaps } from '@paigares/api';
 import {
   ACTIVE_TAIL_MS,
   HELPER_POINTER_BASE,
+  LATE_DOM_MS,
   MAX_DEGRADED,
   WATCHDOG_MS,
   createLinuxHelperSource,
@@ -378,6 +379,67 @@ describe('linux helper source', () => {
     s.send(3);
     expect(s.batches.map((b) => `${b.kind} ${b.phase}`)).toEqual(['pen down', 'pen up']);
     expect(s.source.state().degraded).toBe(0);
+  });
+
+  it('a tap the helper finished before its DOM contact arrived is drawn once', async () => {
+    // A busy page: both helper messages of a short tap are evaluated before WebKit delivers
+    // the emulated mouse of the same tap.
+    const s = setup();
+    await tick();
+    s.send(5, 0, 0);
+    s.send(1);
+    s.send(3);
+    s.dom.sink?.batch(domBatch('down'));
+    s.dom.sink?.batch(domBatch('move'));
+    s.dom.sink?.batch(domBatch('up'));
+    s.advance(WATCHDOG_MS);
+    expect(s.batches.map((b) => `${b.kind} ${b.phase}`)).toEqual(['pen down', 'pen up']);
+    expect(s.source.state().degraded).toBe(0);
+    expect(s.timers).toHaveLength(0);
+  });
+
+  it('a finished helper contact takes one late DOM contact, and only for a moment', async () => {
+    const s = setup();
+    await tick();
+    s.send(5, 0, 0);
+    s.send(1);
+    s.send(3);
+    s.dom.sink?.batch(domBatch('down', 'mouse', 1));
+    s.dom.sink?.batch(domBatch('up', 'mouse', 1));
+    // A second DOM contact has no helper contact left to belong to: the watchdog draws it.
+    s.dom.sink?.batch(domBatch('down', 'mouse', 2));
+    s.advance(WATCHDOG_MS);
+    s.dom.sink?.batch(domBatch('up', 'mouse', 2));
+    expect(s.batches.map((b) => `${b.kind} ${b.phase} ${b.pointerId}`).slice(2)).toEqual([
+      'mouse down 2',
+      'mouse up 2',
+    ]);
+    expect(s.source.state().degraded).toBe(1);
+
+    // A helper contact whose DOM contact was matched while it was down takes no second one.
+    s.send(1);
+    s.dom.sink?.batch(domBatch('down', 'mouse', 3));
+    s.send(3);
+    s.dom.sink?.batch(domBatch('up', 'mouse', 3));
+    s.dom.sink?.batch(domBatch('down', 'mouse', 4));
+    s.advance(WATCHDOG_MS);
+    expect(s.batches.at(-1)).toMatchObject({ kind: 'mouse', phase: 'down', pointerId: 4 });
+    s.dom.sink?.batch(domBatch('up', 'mouse', 4));
+
+    // Long after a helper contact ended, a DOM contact is one the helper missed.
+    const other = setup();
+    await tick();
+    other.send(5, 0, 0);
+    other.send(1);
+    other.send(3);
+    other.advance(LATE_DOM_MS + 1);
+    other.dom.sink?.batch(domBatch('down'));
+    other.advance(WATCHDOG_MS);
+    expect(other.batches.map((b) => `${b.kind} ${b.phase}`)).toEqual([
+      'pen down',
+      'pen up',
+      'mouse down',
+    ]);
   });
 
   it(`turns the helper off after ${MAX_DEGRADED} missed contacts`, async () => {

@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The app's own window: core calls, file dialogs, files the person picked, clipboard text, https links and deep links. No core:default (menus, tray, events, paths), no shell, no remote origins; tests/capabilities.rs keeps this list.",
+  "description": "The app's own window: the core's calls and events, nothing else. Test 1 calls no plugin, so none is granted; a plugin permission (file dialogs, picked files, clipboard text, https links, deep links: architecture §12) is added with the feature that calls it. No core:default (menus, tray, events, paths), no shell, no remote origins; tests/capabilities.rs keeps this list.",
   "windows": [
     "main"
   ],
@@ -9,20 +9,6 @@
     "allow-call",
     "allow-call-bin",
     "allow-subscribe",
-    "allow-unsubscribe",
-    "dialog:allow-open",
-    "dialog:allow-save",
-    "fs:allow-read-file",
-    "fs:allow-write-file",
-    "clipboard-manager:allow-write-text",
-    {
-      "identifier": "opener:allow-open-url",
-      "allow": [
-        {
-          "url": "https://*"
-        }
-      ]
-    },
-    "deep-link:default"
+    "allow-unsubscribe"
   ]
 }

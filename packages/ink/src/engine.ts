@@ -121,6 +121,12 @@ interface PageState {
   height: number;
   /** Whether the page is part of the current layout. */
   placed: boolean;
+  /**
+   * Whether the core has the page, or will have it by the time a later operation arrives: its
+   * ink came from the core ({@link InkEngine.setPageInk}, {@link InkEngine.applyInk}), or the
+   * engine emitted an `add` for it. The editor's stand-in for the next empty page is not known.
+   */
+  known: boolean;
   strokes: Map<StrokeId, StrokeState>;
   byHandle: Map<number, StrokeState>;
   /** The paper under the tiles: visible at once, before any tile is painted. */
@@ -278,6 +284,13 @@ export class InkEngine {
   #lifted: { page: PageState; area: Box } | undefined;
   /** Events that wait for pen-up. */
   #queue: (() => void)[] = [];
+  /**
+   * Operations and the first pen contact that nobody listened to yet. The engine takes the pen
+   * from the moment it is mounted, while the editor may still be loading: what is written then
+   * waits here for the first listener instead of being drawn and never saved.
+   */
+  #heldOps: InkOp[] = [];
+  #heldPenSeen = false;
   /** Thumbnails being painted: the job, to ask again after a renderer change, and who waits. */
   #thumbs = new Map<
     string,
@@ -483,7 +496,11 @@ export class InkEngine {
 
   // ----- events -----
 
-  /** Listens to an event; the returned function stops listening. */
+  /**
+   * Listens to an event; the returned function stops listening. `op` and `penSeen` are never
+   * lost: what the engine emitted while nobody listened goes to the first listener, in order
+   * (after pen-up, like every `op`).
+   */
   on<E extends keyof InkEvents>(event: E, listener: (value: InkEvents[E]) => void): () => void {
     let set = this.#listeners.get(event);
     if (!set) {
@@ -491,13 +508,72 @@ export class InkEngine {
       this.#listeners.set(event, set);
     }
     set.add(listener as (value: never) => void);
+    if (event === 'op' && this.#heldOps.length > 0) this.#later(() => this.#releaseHeld());
+    if (event === 'penSeen' && this.#heldPenSeen) {
+      this.#later(() => {
+        if (!this.#heldPenSeen) return;
+        this.#heldPenSeen = false;
+        this.#emit('penSeen', {});
+      });
+    }
     return () => set.delete(listener as (value: never) => void);
   }
 
   #emit<E extends keyof InkEvents>(event: E, value: InkEvents[E]): void {
+    if (event === 'op') this.#noteOp(value as InkOp);
     const set = this.#listeners.get(event);
-    if (!set) return;
+    if (!set || set.size === 0) {
+      // An operation is the person's ink on its way to the core: it is never dropped.
+      if (event === 'op') this.#heldOps.push(value as InkOp);
+      if (event === 'penSeen') this.#heldPenSeen = true;
+      return;
+    }
+    // Operations arrive in the order they were made: the waiting ones first.
+    if (event === 'op') this.#releaseHeld();
     for (const listener of [...set]) (listener as (value: InkEvents[E]) => void)(value);
+  }
+
+  /** Hands the operations that waited for a listener to the listeners, oldest first. */
+  #releaseHeld(): void {
+    const set = this.#listeners.get('op');
+    if (!set || set.size === 0) return;
+    for (const op of this.#heldOps.splice(0)) {
+      for (const listener of [...set]) (listener as (value: InkOp) => void)(op);
+    }
+  }
+
+  /** The pages an operation makes known to the core once it is sent. */
+  #noteOp(op: InkOp): void {
+    if (op.type === 'add') {
+      const page = this.#pages.get(op.page);
+      if (page) page.known = true;
+    }
+  }
+
+  /** The strokes of a page that operations nobody has taken yet added, removed or changed. */
+  #heldStrokes(page: DocId): Set<StrokeId> {
+    const ids = new Set<StrokeId>();
+    for (const op of this.#heldOps) {
+      switch (op.type) {
+        case 'add':
+          if (op.page === page) for (const r of op.records) ids.add(r.id);
+          break;
+        case 'erase':
+          if (op.page === page) {
+            for (const id of op.remove) ids.add(id);
+            for (const r of op.pieces) ids.add(r.id);
+          }
+          break;
+        case 'transform':
+        case 'restyle':
+          if (op.page === page) for (const id of op.ids) ids.add(id);
+          break;
+        case 'move':
+          if (op.from === page || op.to === page) for (const id of op.ids) ids.add(id);
+          break;
+      }
+    }
+    return ids;
   }
 
   /** Runs `send` now, or at pen-up when the pen is down: listeners may write to the DOM. */
@@ -658,6 +734,15 @@ export class InkEngine {
       this.#queue.push(() => this.setLayout(pages));
       return;
     }
+    // The same pages in the same places: nothing to lay out, and no tile to paint again. The
+    // editor sets the layout whenever the page list may have changed, which is often.
+    const same =
+      pages.length === this.#column.length &&
+      pages.every((p, i) => {
+        const now = this.#column[i];
+        return now?.id === p.id && now.top === p.top && now.height === p.height;
+      });
+    if (same && pages.length > 0) return;
     for (const page of this.#pages.values()) page.placed = false;
     this.#column = pages.map((p) => {
       const page = this.#page(p.id);
@@ -712,6 +797,7 @@ export class InkEngine {
         top: 0,
         height: 0,
         placed: false,
+        known: false,
         strokes: new Map(),
         byHandle: new Map(),
         sheet: undefined,
@@ -723,12 +809,19 @@ export class InkEngine {
 
   // ----- ink from the core -----
 
-  /** Replaces the ink of a page with the records of `ink.page`. */
+  /**
+   * Replaces the ink of a page with the records of `ink.page`. Strokes that an operation
+   * touched which no listener has taken yet keep the state the engine shows: the core cannot
+   * know them, and the operation reaches it later (see {@link InkEngine.on}).
+   */
   setPageInk(page: DocId, records: readonly InkRecord[]): void {
     const state = this.#page(page);
+    const held = this.#heldStrokes(page);
     const keep = new Set(records.map((r) => r.id));
-    const remove = [...state.strokes.keys()].filter((id) => !keep.has(id));
-    this.applyInk(page, { upsert: records, remove });
+    const remove = [...state.strokes.keys()].filter((id) => !keep.has(id) && !held.has(id));
+    const upsert = held.size > 0 ? records.filter((r) => !held.has(r.id)) : records;
+    state.known = true;
+    this.applyInk(page, { upsert, remove });
   }
 
   /**
@@ -745,6 +838,7 @@ export class InkEngine {
       return;
     }
     const state = this.#page(page);
+    state.known = true;
     let area = EMPTY_BOX;
     const removed: number[] = [];
     for (const id of change.remove ?? []) {
@@ -1757,6 +1851,11 @@ export class InkEngine {
       return;
     }
     const ids = sel.strokes.map((s) => s.id);
+    // A page the core does not have (the editor's stand-in for the next empty page) cannot be
+    // the target of `ink.move_to_page`. The strokes go there as copies with new ids, which
+    // makes the page, and are erased here: two operations, add first, so a failure between
+    // them leaves the ink twice and never lost.
+    const copy = to !== from && !to.known;
     let area = EMPTY_BOX;
     const put: StrokePut[] = [];
     sel.strokes.forEach((s, i) => {
@@ -1764,6 +1863,7 @@ export class InkEngine {
       s.xf = next[i];
       if (to !== from) {
         this.#forget(from, s);
+        if (copy) s.id = this.#ids.next();
         this.#index(to, s);
       } else {
         s.bounds = this.#core.sceneTransform(from.handle, s.handle, s.xf);
@@ -1786,12 +1886,25 @@ export class InkEngine {
     this.#sendHidden();
     this.#renderSprite();
     this.#drawSelection();
-    const op: InkOp =
-      to === from
-        ? { type: 'transform', page: from.id, ids, matrix: full }
-        : { type: 'move', from: from.id, to: to.id, ids, matrix: full };
+    let ops: InkOp[];
+    if (to === from) {
+      ops = [{ type: 'transform', page: from.id, ids, matrix: full }];
+    } else if (copy) {
+      const records = sel.strokes.map((s) => {
+        const record: InkRecord = { id: s.id, stroke: s.bytes };
+        if (s.xf) record.xf = [...s.xf];
+        if (s.style) record.style = { ...s.style };
+        return record;
+      });
+      ops = [
+        { type: 'add', page: to.id, records },
+        { type: 'erase', page: from.id, remove: ids, pieces: [], parents: [] },
+      ];
+    } else {
+      ops = [{ type: 'move', from: from.id, to: to.id, ids, matrix: full }];
+    }
     this.#later(() => {
-      this.#emit('op', op);
+      for (const op of ops) this.#emit('op', op);
       this.#emit('selection', this.selection());
     });
   }
@@ -1974,6 +2087,8 @@ export class InkEngine {
     tiles: number;
     tileBytes: number;
     parked: number;
+    /** Counts what the engine sent to the renderer: unchanged while nothing has to be painted. */
+    rev: number;
   } {
     const tiles = this.#tiles.stats();
     return {
@@ -1983,6 +2098,7 @@ export class InkEngine {
       tiles: tiles.tiles,
       tileBytes: tiles.bytes,
       parked: this.#live.parked.length,
+      rev: this.#rev,
     };
   }
 
@@ -1997,6 +2113,7 @@ export class InkEngine {
     for (const page of this.#pages.values()) this.#core.sceneDrop(page.handle);
     this.#listeners.clear();
     this.#queue = [];
+    this.#heldOps = [];
     this.#stage.remove();
     for (const canvas of this.#layers) canvas.remove();
   }

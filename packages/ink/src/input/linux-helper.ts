@@ -38,6 +38,12 @@ export const HELPER_POINTER_BASE = 2 ** 30;
 export const ACTIVE_TAIL_MS = 150;
 /** A DOM contact the helper did not announce within this many ms is drawn from the DOM. */
 export const WATCHDOG_MS = 50;
+/**
+ * A DOM contact that starts within this many ms after the helper finished a contact no DOM
+ * contact was matched to is that contact's emulated mouse, arriving late: on a busy page both
+ * helper messages of a short tap can be evaluated before WebKit delivers the tap's mouse-down.
+ */
+export const LATE_DOM_MS = 100;
 /** After this many missed contacts the helper is off for the session. */
 export const MAX_DEGRADED = 3;
 /** The clock offset is renewed at the next proximity after this many ms. */
@@ -408,6 +414,10 @@ class GtkSource implements LinuxHelperSource {
     let waiting: { id: number; batches: SampleBatch[]; timer: unknown } | undefined;
     /** A DOM contact drawn from the DOM because the helper missed it. */
     let degradedId: number | undefined;
+    /** Whether the helper's current contact has its DOM contact already. */
+    let matched = false;
+    /** When the helper finished a contact that no DOM contact was matched to. */
+    let unmatchedEnd = Number.NEGATIVE_INFINITY;
 
     const withHelperPressure = (b: SampleBatch): SampleBatch => {
       // Plan fallback 1: positions from the DOM, pressure from the helper while it has some.
@@ -464,6 +474,12 @@ class GtkSource implements LinuxHelperSource {
         if (b.phase === 'down') {
           if (this.#stroke) {
             dropped.add(id);
+            matched = true;
+          } else if (this.#clock.now() - unmatchedEnd <= LATE_DOM_MS) {
+            // The helper drew this tap already and its up came before this down. One helper
+            // contact takes one DOM contact: the next one waits for its own.
+            dropped.add(id);
+            unmatchedEnd = Number.NEGATIVE_INFINITY;
           } else {
             waiting = {
               id,
@@ -479,6 +495,8 @@ class GtkSource implements LinuxHelperSource {
 
     /** The helper announced a contact: a DOM contact waiting for it is the same one. */
     const helperDown = () => {
+      matched = waiting !== undefined;
+      unmatchedEnd = Number.NEGATIVE_INFINITY;
       if (!waiting) return;
       this.#clock.clearTimeout(waiting.timer);
       const ended = waiting.batches.some((b) => isEnd(b.phase));
@@ -535,6 +553,11 @@ class GtkSource implements LinuxHelperSource {
       const ends = msg.phase === WirePhase.up || msg.phase === WirePhase.cancel;
       // A contact the watchdog gave to the DOM stays with the DOM.
       const skip = degradedId !== undefined && (msg.phase !== WirePhase.hover || this.#stroke);
+      if (ends && this.#stroke) {
+        // Drawn by the helper with no DOM contact seen so far: it may still be on its way.
+        if (!matched && !skip) unmatchedEnd = now;
+        matched = false;
+      }
       if (ends) this.#stroke = false;
       const batch = toBatch(msg, this.#offset, vvOf(), this.#last);
       if (!batch) return;

@@ -11,12 +11,16 @@
 //! - the core on its own thread ([`CoreHandle`]): a command queues its call and awaits the
 //!   answer, so neither the main thread nor the WebView ever waits for the disk;
 //! - the data in the platform's data directory under the app id (`library.sqlite`), or in the
-//!   directory [`DATA_DIR_ENV`] names (tests, support);
+//!   directory [`DATA_DIR_ENV`] names (tests, support). A build that loads its UI from the dev
+//!   server never opens that library: it keeps its own next to it ([`library_dir`]);
 //! - a window's sessions and subscriptions end when the window closes or reloads;
+//! - the window shows the app's own pages only: every other navigation is refused
+//!   ([`own_page`]), because the CSP does not cover `location.href`;
 //! - `pg://`: a GET-only scheme for blobs and thumbnails, served to this app's own WebView only;
-//! - plugin wiring: dialog, fs (only files the person picked in a dialog), clipboard-manager
-//!   (write text), single-instance (desktop), deep-link (fills the pairing screen, never connects
-//!   on its own) and opener (https only), plus our pen helper on Linux and the Android plugin.
+//! - plugin wiring: dialog, fs, clipboard-manager, single-instance (desktop), deep-link and
+//!   opener, plus our pen helper on Linux and the Android plugin. The plugins are registered,
+//!   but a capability grants a plugin command only once a feature of the UI calls it
+//!   (`capabilities/`, `tests/capabilities.rs`); for Test 1 none of them is granted.
 //!   No shell plugin, no localhost plugin, no HTTP server: other local programs cannot reach the
 //!   notes (0.3 trusted any loopback client).
 //!
@@ -33,6 +37,7 @@ use std::path::PathBuf;
 
 use paigares_core::{Core, CoreHandle, Reply, Request as CoreRequest};
 use paigares_model::ops::{Event, Topic};
+use paigares_model::wire::FRAME_MAX;
 use paigares_model::{ApiError, CoreRole, ErrorCode};
 use tauri::http::{Method, Request, Response, StatusCode, header};
 use tauri::ipc::{Channel, InvokeBody};
@@ -89,19 +94,30 @@ async fn call_bin<R: Runtime>(
             .with_param("reason", "magic")
             .with_param("offset", 0usize)
     };
-    let frame: Vec<u8> = match request.body() {
-        InvokeBody::Raw(bytes) => bytes.clone(),
+    let owner = Some(webview.label().to_owned());
+    let call = match request.body() {
+        // Decoded straight from the body: a frame above `FRAME_MAX` is refused before a byte
+        // of it is copied.
+        InvokeBody::Raw(bytes) => CoreRequest::from_frame(owner, bytes)?,
         // Where the WebView cannot send a request body (the custom protocol is blocked, or
         // WebKitGTK is older than 2.40), Tauri falls back to postMessage and the bytes arrive
         // as a JSON array of numbers.
-        InvokeBody::Json(serde_json::Value::Array(items)) => items
-            .iter()
-            .map(|v| v.as_u64().and_then(|n| u8::try_from(n).ok()))
-            .collect::<Option<Vec<u8>>>()
-            .ok_or_else(malformed)?,
+        InvokeBody::Json(serde_json::Value::Array(items)) => {
+            if items.len() > FRAME_MAX {
+                return Err(ApiError::new(ErrorCode::PayloadTooLarge)
+                    .with_key("error.frame_invalid")
+                    .with_param("reason", "too_large")
+                    .with_param("offset", 0usize));
+            }
+            let frame = items
+                .iter()
+                .map(|v| v.as_u64().and_then(|n| u8::try_from(n).ok()))
+                .collect::<Option<Vec<u8>>>()
+                .ok_or_else(malformed)?;
+            CoreRequest::from_frame(owner, &frame)?
+        }
         InvokeBody::Json(_) => return Err(malformed()),
     };
-    let call = CoreRequest::from_frame(Some(webview.label().to_owned()), &frame)?;
     match core
         .call(call)
         .await
@@ -127,7 +143,7 @@ async fn subscribe<R: Runtime>(
     });
     core.subscribe(topics, owner, sink)
         .await
-        .ok_or_else(unavailable)
+        .ok_or_else(unavailable)?
 }
 
 /// Ends a subscription; unknown ids are ignored.
@@ -142,6 +158,20 @@ fn data_dir_override(value: Option<std::ffi::OsString>) -> Option<PathBuf> {
     value.filter(|v| !v.is_empty()).map(PathBuf::from)
 }
 
+/// Where the library lives when [`DATA_DIR_ENV`] names nothing: the platform's data directory
+/// of the app, except in a dev build. A build without Tauri's `custom-protocol` feature (a
+/// plain `cargo build -p paigares-app`, `tauri dev`) loads its UI from the dev server's address
+/// and gives whatever answers there the app's IPC. Such a build has the same app id, so it
+/// would open the real notes; it gets a directory of its own next to them instead.
+fn library_dir(platform: PathBuf, dev_build: bool) -> PathBuf {
+    if !dev_build {
+        return platform;
+    }
+    let mut name = platform.file_name().unwrap_or_default().to_owned();
+    name.push("-dev-build");
+    platform.with_file_name(name)
+}
+
 /// Opens the core on `data_dir` (tests, [`DATA_DIR_ENV`]) or the platform's data directory and
 /// hands it to the app, on its own thread. Opening recovers after a crash. If it fails (the disk
 /// is gone, another process holds the database), the app does not start rather than show an
@@ -152,16 +182,46 @@ fn start_core<R: Runtime>(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let dir = match data_dir {
         Some(dir) => dir,
-        None => app.path().app_data_dir()?,
+        None => library_dir(app.path().app_data_dir()?, cfg!(dev)),
     };
     let core = Core::open(CoreRole::Device, &dir)?;
     app.manage(core.spawn());
     Ok(())
 }
 
+/// Whether the window may go to `url`: the app's own pages only. Those are `tauri://localhost`
+/// (Linux, macOS, iOS), `http(s)://tauri.localhost` (Windows, Android), the empty page a
+/// WebView starts from, and in a dev build the dev server (`dev_url`). Everything else is
+/// refused: the CSP confines what a page fetches, not where the window navigates, and a page
+/// from elsewhere would sit in the app's window with no way back.
+fn own_page(url: &tauri::Url, dev_url: Option<&tauri::Url>) -> bool {
+    let host = url.host_str().unwrap_or_default();
+    match url.scheme() {
+        "tauri" => host == "localhost",
+        "http" | "https" if host == "tauri.localhost" => true,
+        "about" => url.path() == "blank",
+        _ => dev_url.is_some_and(|dev| {
+            (url.scheme(), url.host_str(), url.port_or_known_default())
+                == (dev.scheme(), dev.host_str(), dev.port_or_known_default())
+        }),
+    }
+}
+
+/// The navigation rule of [`own_page`] as a plugin, the one place Tauri asks before a window
+/// created from `tauri.conf.json` navigates.
+fn navigation<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    tauri::plugin::Builder::new("paigares-navigation")
+        .on_navigation(|webview, url| {
+            let dev_url = webview.config().build.dev_url.as_ref();
+            own_page(url, dev_url.filter(|_| cfg!(dev)))
+        })
+        .build()
+}
+
 /// Adds the app's commands and the clean-up of closed and reloaded windows to a builder.
 fn with_commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
     builder
+        .plugin(navigation())
         // A reload starts the page afresh: what the old page opened must not linger.
         .on_page_load(|webview, payload| {
             if payload.event() == PageLoadEvent::Started
@@ -395,6 +455,25 @@ mod tests {
         assert_eq!(e["code"], "bad_request");
         let e = invoke(&webview, "call_bin", InvokeBody::Raw(b"junk".to_vec())).unwrap_err();
         assert_eq!(e["msg_key"], "error.frame_invalid");
+        // A body above the largest frame is refused, as raw bytes and as the fallback's array.
+        let args = serde_json::json!({"session": session, "page": page}).to_string();
+        let huge = CallFrame {
+            name: "ink.add",
+            args: args.as_bytes(),
+            payload: &vec![0u8; FRAME_MAX],
+        }
+        .encode();
+        for body in [
+            InvokeBody::Json(serde_json::Value::Array(vec![0.into(); huge.len()])),
+            InvokeBody::Raw(huge),
+        ] {
+            let e = invoke(&webview, "call_bin", body).unwrap_err();
+            assert_eq!(
+                (e["code"].as_str(), e["msg_key"].as_str()),
+                (Some("payload_too_large"), Some("error.frame_invalid"))
+            );
+            assert_eq!(e["params"]["reason"], "too_large");
+        }
         let body = serde_json::json!({"id": 77});
         assert!(invoke(&webview, "unsubscribe", InvokeBody::Json(body)).is_ok());
 
@@ -416,6 +495,60 @@ mod tests {
             data_dir_override(Some("/tmp/paigares-test".into())),
             Some(PathBuf::from("/tmp/paigares-test"))
         );
+    }
+
+    #[test]
+    fn a_dev_build_never_opens_the_real_library() {
+        let platform = PathBuf::from("/home/p/.local/share/io.github.sirjulss.paigares.dev");
+        assert_eq!(library_dir(platform.clone(), false), platform);
+        let dev = library_dir(platform.clone(), true);
+        assert_eq!(dev.parent(), platform.parent());
+        assert_eq!(
+            dev.file_name().unwrap(),
+            "io.github.sirjulss.paigares.dev-dev-build"
+        );
+        // This test binary is such a build (no `custom-protocol`): what `start_core` would open
+        // without `PAIGARES_DATA_DIR` is not the platform's directory.
+        assert!(cfg!(dev), "tests build without tauri/custom-protocol");
+        assert_ne!(library_dir(platform.clone(), cfg!(dev)), platform);
+    }
+
+    #[test]
+    fn the_window_stays_on_the_apps_own_pages() {
+        let url = |s: &str| s.parse::<tauri::Url>().unwrap();
+        let dev = url("http://localhost:5173");
+        for own in [
+            "tauri://localhost",
+            "tauri://localhost/index.html#/course/01JF8ZQ3M5V0D6Y4B2T9K7R1HC",
+            "http://tauri.localhost/",
+            "https://tauri.localhost/#/settings",
+            "about:blank",
+        ] {
+            assert!(own_page(&url(own), None), "{own}");
+        }
+        for foreign in [
+            "https://example.org/?d=notes",
+            "http://localhost:5173/",
+            "http://127.0.0.1:5173/",
+            "tauri://example.org/",
+            "https://tauri.localhost.example.org/",
+            "http://localhost/",
+            "file:///etc/passwd",
+            "data:text/html,x",
+            "about:srcdoc",
+            "pg://localhost/blob/x",
+            "paigares://pair?x=1",
+        ] {
+            assert!(!own_page(&url(foreign), None), "{foreign}");
+        }
+        // A dev build may load the dev server, and only that origin.
+        assert!(own_page(
+            &url("http://localhost:5173/src/main.ts"),
+            Some(&dev)
+        ));
+        assert!(!own_page(&url("http://localhost:5174/"), Some(&dev)));
+        assert!(!own_page(&url("https://localhost:5173/"), Some(&dev)));
+        assert!(!own_page(&url("https://example.org/"), Some(&dev)));
     }
 
     /// Memory storage whose compaction fails on demand: the one thing that makes the core send

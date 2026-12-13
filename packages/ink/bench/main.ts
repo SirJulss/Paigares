@@ -1,6 +1,8 @@
-// The bench page: one engine on three A4 pages, driven by bench/budget.spec.ts with synthetic
-// pen events. `?renderer=main` paints tiles on the main thread, `?strokes=N` fills the first
-// page with N strokes before the test starts.
+// The bench page: one engine on three A4 pages, driven by bench/*.spec.ts with synthetic pen
+// events. `?renderer=main` paints tiles on the main thread, `?strokes=N` fills the first page
+// with N strokes before the test starts, `?listen=late` leaves the engine without listeners
+// until the test calls `bench.listen()` (an editor that is still loading), and `?penSeen=0`
+// starts as on a device that has not seen a pen yet.
 
 import { IdGenerator, type InkRecord } from '@paigares/api';
 import { A4_HEIGHT, InkEngine, type InkOp, type InkTheme } from '../src/index';
@@ -41,6 +43,8 @@ export interface Bench {
   pages: string[];
   ops: InkOp[];
   events: string[];
+  /** Starts listening to the engine (`?listen=late`); does nothing the second time. */
+  listen: () => void;
 }
 
 declare global {
@@ -60,7 +64,7 @@ async function start(): Promise<void> {
     theme,
     ids,
     renderer: params.get('renderer') === 'main' ? 'main' : 'worker',
-    penSeen: true,
+    penSeen: params.get('penSeen') !== '0',
   });
   const pages = [ids.next(), ids.next(), ids.next()];
   const gap = 24;
@@ -69,12 +73,19 @@ async function start(): Promise<void> {
 
   const ops: InkOp[] = [];
   const events: string[] = [];
-  engine.on('op', (op) => ops.push(op));
-  engine.on('pen', (pen) => events.push(pen.down ? 'down' : 'up'));
-  engine.on('gesture', (g) => events.push(g.action));
-  engine.on('selection', (s) => events.push(s ? `selection ${s.ids.length}` : 'selection none'));
-  engine.on('fallback', (f) => events.push(`fallback ${f.reason}`));
-  window.bench = { engine, pages, ops, events };
+  let listening = false;
+  const listen = () => {
+    if (listening) return;
+    listening = true;
+    engine.on('op', (op) => ops.push(op));
+    engine.on('pen', (pen) => events.push(pen.down ? 'down' : 'up'));
+    engine.on('penSeen', () => events.push('penSeen'));
+    engine.on('gesture', (g) => events.push(g.action));
+    engine.on('selection', (s) => events.push(s ? `selection ${s.ids.length}` : 'selection none'));
+    engine.on('fallback', (f) => events.push(`fallback ${f.reason}`));
+  };
+  if (params.get('listen') !== 'late') listen();
+  window.bench = { engine, pages, ops, events, listen };
 
   // A page of handwriting: N strokes written through the engine itself, then handed back as
   // if they came from the core.

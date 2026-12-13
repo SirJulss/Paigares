@@ -1,6 +1,9 @@
-//! The app's Tauri capabilities stay the least-privilege set of architecture §12: `call`,
-//! `call_bin`, `subscribe` and `unsubscribe`, dialogs, files from those dialogs, clipboard text,
-//! https links and deep links, plus the pen helper's own commands on Linux.
+//! The app's Tauri capabilities stay the least-privilege set: what the UI of this release calls
+//! and nothing else. For Test 1 that is `call`, `call_bin`, `subscribe` and `unsubscribe`, plus
+//! the pen helper's own commands on Linux. Architecture §12 lists more (file dialogs, files from
+//! those dialogs, clipboard text, https links, deep links); each of them comes back here in the
+//! pull request whose feature calls it (export, copy LaTeX, pairing), not before: a permission
+//! nobody uses is only a way out for script that should not be there.
 //!
 //! Every permission is named on purpose. `core:default` alone would grant menus, the tray, event
 //! emit, path resolution, images and the window and webview getters, so no `core:` permission
@@ -19,22 +22,6 @@ const ALLOWED: &[(&str, &str)] = &[
     ),
     ("allow-subscribe", "core events on a channel"),
     ("allow-unsubscribe", "ends a subscription"),
-    ("dialog:allow-open", "open a file the person picks"),
-    ("dialog:allow-save", "save to a file the person picks"),
-    (
-        "fs:allow-read-file",
-        "read the picked file (scoped to dialog paths)",
-    ),
-    (
-        "fs:allow-write-file",
-        "write the picked file (scoped to dialog paths)",
-    ),
-    (
-        "clipboard-manager:allow-write-text",
-        "copy a formula or LaTeX",
-    ),
-    ("opener:allow-open-url", "https links only, scoped below"),
-    ("deep-link:default", "the paigares:// pairing link"),
     (
         "paigares-pen:default",
         "Linux: the pen helper's batches, status, clock and switch (capabilities/linux-pen.json)",
@@ -88,6 +75,52 @@ fn only_the_documented_permissions() {
             assert!(
                 ALLOWED.iter().any(|(allowed, _)| *allowed == id),
                 "{path}: {id} is not in the least-privilege set of architecture §12"
+            );
+        }
+    }
+}
+
+/// The UI packages import nothing of Tauri but `@tauri-apps/api/core` (invoke and channels), so
+/// a plugin permission in a capability would be one no code of ours uses.
+#[test]
+fn no_plugin_permission_without_a_caller() {
+    let packages = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages");
+    let mut imports: Vec<String> = Vec::new();
+    let mut dirs = vec![packages];
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if path.is_dir() {
+                if !matches!(
+                    name.as_str(),
+                    "node_modules" | "dist" | "generated" | "wasm"
+                ) {
+                    dirs.push(path);
+                }
+            } else if name.ends_with(".ts") || name.ends_with(".svelte") {
+                let text = std::fs::read_to_string(&path).unwrap();
+                imports.extend(
+                    text.split(['\'', '"'])
+                        .filter(|part| part.starts_with("@tauri-apps/plugin-"))
+                        .map(str::to_owned),
+                );
+            }
+        }
+    }
+    for (path, cap) in capabilities() {
+        for permission in cap["permissions"].as_array().unwrap() {
+            let id = identifier(permission);
+            let Some((plugin, _)) = id.split_once(':') else {
+                continue;
+            };
+            // Our own pen helper is called through `invoke` in packages/ink/src/input/.
+            if plugin == "paigares-pen" {
+                continue;
+            }
+            assert!(
+                imports.contains(&format!("@tauri-apps/plugin-{plugin}")),
+                "{path}: {id} is granted, but no UI package imports @tauri-apps/plugin-{plugin}"
             );
         }
     }
