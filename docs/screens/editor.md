@@ -146,6 +146,7 @@ Rows 1, 2 (pen path) belong to the ink engine and its bench; the editor adds no 
 | Date | Loop | Minimalismus | Gesamtwirkung hell | Gesamtwirkung dunkel | Praktikabilität | Zu viel? | Result | Evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 13 December 2026 | 3 | 9 | 8 | 8 | 8 | Nein | blocked (uncalibrated; Gesamtwirkung and Praktikabilität stay at 8, bar 9) | [docs/reviews/editor/2026-12-13/](../reviews/editor/2026-12-13/summary.md) |
+| 13 December 2026 (fresh round after the owner's decision) | 1 | 8 | 9 | 9 | 8 | Nein | blocked (uncalibrated; Minimalismus on wide sizes and Praktikabilität at 8, bar 9) | [docs/reviews/editor/2026-12-13-2/](../reviews/editor/2026-12-13-2/summary.md) |
 
 ## Open questions
 

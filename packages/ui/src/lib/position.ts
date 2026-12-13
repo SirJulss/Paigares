@@ -28,6 +28,21 @@ export function selectionSide(
   return selection.y + selection.height / 2 < view.height / 2 ? 'below' : 'above';
 }
 
+/**
+ * Compact: the y at which the selection toolbar docks `gap` px above the bottom bar (whose top is
+ * at `barTop`), in thumb reach. Undefined when the docked bar would cover the selection; the
+ * thumb-side rule of `selectionSide` takes over then.
+ */
+export function dockAboveBar(
+  selection: Rect,
+  size: { width: number; height: number },
+  barTop: number,
+  gap: number,
+): number | undefined {
+  const y = barTop - gap - size.height;
+  return selection.y + selection.height + gap > y ? undefined : y;
+}
+
 /** The top-left corner of a `panel` × `size` box next to `anchor` in a `view`. */
 export function placeNear(
   anchor: Rect,

@@ -76,6 +76,11 @@ class Toaster {
     this.current = undefined;
   }
 
+  /** Whether the pen is on the page now (the long-press name of an icon control waits too). */
+  get penDown(): boolean {
+    return this.#penDown;
+  }
+
   /**
    * The pen touched or lifted (P5): nothing appears while it is down and for 2 s after. Called
    * while the pen is down, so it only sets fields, and starts a timer only for a waiting toast.

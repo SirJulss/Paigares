@@ -5,12 +5,16 @@
   `title`). Toggle buttons set aria-pressed; menu buttons aria-haspopup and aria-expanded.
   A menu button that holds the active tool (the editor's ⋮ with the Lasso on a phone) shows the
   pressed look through `active`, without turning into a toggle; its description says why.
+  On touch, where nothing hovers, a long press shows the tooltip and the lift does not run the
+  action; a tap runs at once (lib/long-press.ts).
 -->
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import type { IconName } from '../actions/icons';
   import Icon from './Icon.svelte';
   import Kbd from './Kbd.svelte';
+  import { longPress } from '../lib/long-press';
+  import { toasts } from '../lib/toast.svelte';
 
   interface Props {
     label: string;
@@ -52,9 +56,15 @@
   }: Props = $props();
 
   const uid = $props.id();
+  let held = $state(false);
+  const press = longPress({
+    penDown: () => toasts.penDown,
+    show: () => (held = true),
+    hide: () => (held = false),
+  });
 </script>
 
-<span class="wrap">
+<span class={['wrap', { held }]}>
   <button
     bind:this={ref}
     type="button"
@@ -67,7 +77,20 @@
     aria-keyshortcuts={shortcut ? shortcut.replace('Mod', 'Control') : undefined}
     data-action={action}
     data-place={place}
-    {onclick}
+    onpointerdown={(event) => {
+      if (tooltip !== 'none') press.down(event.pointerType);
+    }}
+    onpointerup={() => press.up()}
+    onpointercancel={() => press.cancel()}
+    onpointerleave={() => press.cancel()}
+    oncontextmenu={(event) => {
+      // A long touch opens no context menu; it shows the name.
+      if (held || (event as PointerEvent).pointerType === 'touch') event.preventDefault();
+    }}
+    onclick={(event) => {
+      if (press.swallowClick()) return;
+      onclick?.(event);
+    }}
   >
     {#if children}{@render children()}{:else if icon}<Icon name={icon} />{/if}
   </button>
@@ -101,6 +124,8 @@
     cursor: pointer;
     touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;
+    -webkit-touch-callout: none;
+    user-select: none;
   }
 
   .icon-button[aria-pressed='true'],
@@ -168,7 +193,8 @@
     }
   }
 
-  .wrap:has(.icon-button:focus-visible) .tooltip {
+  .wrap:has(.icon-button:focus-visible) .tooltip,
+  .wrap.held .tooltip {
     display: inline-flex;
   }
 

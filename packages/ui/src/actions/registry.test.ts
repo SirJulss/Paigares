@@ -12,9 +12,10 @@ const placed = (ctx: ActionContext, place: string) =>
 
 describe('the registry', () => {
   // Beauty round of 13 December 2026 (fresh, loop 0): `scan` read as Vollbild, `move` as
-  // dragging. Ansicht takes the eye the spec names; Auf Seite verschieben a page with an arrow.
-  it('gives Ansicht the eye and Auf Seite verschieben the page with an arrow', () => {
-    expect(actionById('view.menu').icon).toBe('eye');
+  // dragging; Auf Seite verschieben takes a page with an arrow. Loop 1: the eye read as show and
+  // hide or preview, so Ansicht takes the page-layout icon.
+  it('gives Ansicht the page layout and Auf Seite verschieben the page with an arrow', () => {
+    expect(actionById('view.menu').icon).toBe('panels-top-left');
     expect(actionById('sel.move').icon).toBe('file-input');
   });
 

@@ -65,7 +65,7 @@
   import type { Locale } from '../lib/locale';
   import { penHelper } from '../lib/pen-source';
   import { colourName, dotColour, HIGHLIGHTERS, INKS, penSummary, toolIcon } from '../lib/pens';
-  import { placeNear, selectionSide } from '../lib/position';
+  import { dockAboveBar, placeNear, selectionSide } from '../lib/position';
   import { router } from '../lib/router.svelte';
   import { screen } from '../lib/screen.svelte';
   import { toasts } from '../lib/toast.svelte';
@@ -141,6 +141,8 @@
   let desk = $state.raw({ top: 0, right: 0 });
   const anchors: Record<string, HTMLButtonElement | undefined> = $state({});
   let selectionBar: HTMLDivElement | undefined = $state();
+  /** The tool bar; on a phone the selection toolbar docks just above it. */
+  let toolBar: HTMLDivElement | undefined = $state();
   let barPos = $state({ x: 0, y: 0 });
 
   const prefs = $derived(app.prefs);
@@ -527,8 +529,9 @@
   // ----- selection -----
 
   /**
-   * The selection toolbar sits above the selection, on the side of the free hand; on a phone it
-   * takes the thumb's side (below a selection in the upper half).
+   * The selection toolbar sits above the selection, on the side of the free hand. On a phone it
+   * docks just above the bottom bar, in thumb reach; where it would cover the selection there, it
+   * takes the thumb's side of the selection (above one in the lower half).
    */
   $effect(() => {
     if (!selection || !selectionBar || !host) return;
@@ -551,7 +554,11 @@
       },
       8,
     );
-    barPos = { x: at.x, y: at.y };
+    const docked =
+      compact && toolBar
+        ? dockAboveBar(anchor, size, toolBar.getBoundingClientRect().top, 8)
+        : undefined;
+    barPos = { x: at.x, y: docked ?? at.y };
   });
 
   function recolour(colour: PenColour) {
@@ -956,7 +963,7 @@
         : (course?.title ?? m.editor_title_fallback())}
     </h1>
   {/if}
-  <div class="bar" role="toolbar" aria-label={m.editor_tools_label()}>
+  <div class="bar" role="toolbar" aria-label={m.editor_tools_label()} bind:this={toolBar}>
     {#each bar as { action } (action.id)}
       {#if GROUP_START.has(action.id)}<span class="group-gap" aria-hidden="true"></span>{/if}
       {#if action.id === 'view.menu'}<span class="spacer" aria-hidden="true"></span>{/if}
@@ -1091,7 +1098,7 @@
           action={lasso.id}
           place="context"
           pressed={true}
-          tooltip="none"
+          tooltip="above"
           description={m.editor_lasso_end()}
           onclick={endLasso}
         />
@@ -1106,6 +1113,7 @@
             shortcut={action.shortcut}
             action={id}
             place="context"
+            tooltip={compact ? 'above' : 'below'}
             haspopup={id === 'sel.colour' || id === 'sel.move' ? 'dialog' : undefined}
             expanded={(id === 'sel.colour' && open?.kind === 'colour') ||
               (id === 'sel.move' && open?.kind === 'move')}

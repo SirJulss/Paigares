@@ -142,10 +142,10 @@ export const REGISTRY: readonly Action[] = [
   action({
     id: 'view.menu',
     label: both(m.action_view, {}),
-    // Ansicht holds zoom, Seitenübersicht and later the views: the eye the spec names. The
-    // corner brackets of `scan` read as Vollbild in the fresh round of 13 December 2026; a
-    // magnifier would read as Suchen.
-    icon: 'eye',
+    // Ansicht holds zoom, Seitenübersicht and later the views: a page layout. In the fresh round
+    // of 13 December 2026 the corner brackets of `scan` read as Vollbild and the eye as show and
+    // hide or preview; a magnifier would read as Suchen.
+    icon: 'panels-top-left',
     shortcut: 'V',
     scope: 'device',
     frequency: 'L',
