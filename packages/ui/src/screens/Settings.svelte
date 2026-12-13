@@ -19,7 +19,7 @@
   import Switch from '../components/Switch.svelte';
   import { app } from '../lib/app.svelte';
   import type { Locale } from '../lib/locale';
-  import { colourToken, penSummary, toolIcon } from '../lib/pens';
+  import { dotColour, penSummary, toolIcon } from '../lib/pens';
   import { router } from '../lib/router.svelte';
   import type { ThemeIndex, ThemeVariant } from '../lib/theme';
   import Icon from '../components/Icon.svelte';
@@ -33,7 +33,9 @@
   const linux = /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent);
 
   let failedAt: string | undefined = $state();
-  let loadFailed = $state(false);
+  // The app loads the preferences at start, next to this screen's mount; until they are there
+  // the header stands and the skeleton follows.
+  const loadFailed = $derived(!prefs && app.prefsFailed);
   let editing: number | undefined = $state();
   const penButtons: (HTMLButtonElement | undefined)[] = $state([]);
 
@@ -77,13 +79,8 @@
       ?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
   }
 
-  async function retry() {
-    loadFailed = false;
-    try {
-      app.prefs = await app.core.call('prefs.get', {});
-    } catch {
-      loadFailed = true;
-    }
+  function retry() {
+    void app.loadPrefs();
   }
 
   // Escape on the open row or inside its pen editor folds it and returns focus to its row.
@@ -100,7 +97,7 @@
   }
 
   onMount(() => {
-    if (!app.prefs) void retry();
+    if (!app.prefs && app.prefsFailed) retry();
     return provide('nav.back', () => router.back());
   });
 </script>
@@ -225,7 +222,7 @@
             >
               <span class="pen-icon">
                 <Icon name={toolIcon(pen.tool)} />
-                <span class="dot" style:background={colourToken(pen.colour)}></span>
+                <span class="dot" style:background={dotColour(pen.colour)}></span>
               </span>
               <span class="pen-text">
                 <span class="pen-name">{m.action_pen({ number: i + 1 })}</span>
@@ -516,7 +513,8 @@
     height: var(--space-12);
     border: 1px solid var(--surface);
     border-radius: var(--radius-round);
-    /* A ring in the strong border colour keeps dark highlighter dots at 3:1 on the surface. */
+    /* The ink, or a highlighter's bright base colour (E8); the ring in the strong border colour
+     * gives every dot 3:1 on the surface where the colour alone does not. */
     box-shadow: 0 0 0 1px var(--border-strong);
   }
 

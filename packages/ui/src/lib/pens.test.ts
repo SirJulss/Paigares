@@ -1,5 +1,9 @@
-import { describe, expect, it } from 'vitest';
-import { penSummary, sameColour, TOOLS, toolIcon, widthInMm, withTool } from './pens';
+import { getLocale, overwriteGetLocale } from '@paigares/i18n/runtime';
+import { afterEach, describe, expect, it } from 'vitest';
+import { dotColour, penSummary, sameColour, TOOLS, toolIcon, widthInMm, withTool } from './pens';
+
+const initialLocale = getLocale();
+afterEach(() => overwriteGetLocale(() => initialLocale));
 
 describe('pens', () => {
   it('converts stored widths to millimetres', () => {
@@ -29,6 +33,28 @@ describe('pens', () => {
 
   it('names a pen by tool and colour', () => {
     expect(penSummary({ tool: 'fountain', colour: { ink: 'ink' }, width: 240 })).toMatch(/, /);
+  });
+
+  it('writes English summaries in sentence case and keeps German nouns', () => {
+    overwriteGetLocale(() => 'en');
+    expect(
+      penSummary({ tool: 'highlighter', colour: { highlighter: 'yellow' }, width: 2400 }),
+    ).toBe('Highlighter, yellow');
+    expect(penSummary({ tool: 'fountain', colour: { ink: 'ink' }, width: 240 })).toBe(
+      'Fountain pen, ink',
+    );
+    overwriteGetLocale(() => 'de');
+    expect(
+      penSummary({ tool: 'highlighter', colour: { highlighter: 'yellow' }, width: 2400 }),
+    ).toBe('Marker, Gelb');
+    expect(penSummary({ tool: 'fountain', colour: { ink: 'ink' }, width: 240 })).toBe(
+      'Füller, Tinte',
+    );
+  });
+
+  it('gives a highlighter dot its bright base colour, falling back to the band (E8)', () => {
+    expect(dotColour({ highlighter: 'yellow' })).toBe('var(--hl-yellow-swatch, var(--hl-yellow))');
+    expect(dotColour({ ink: 'blue' })).toBe('var(--ink-blue)');
   });
 
   it('gives every tool its own icon', () => {

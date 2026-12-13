@@ -134,7 +134,8 @@ pnpm install
 pnpm run build && pnpm run test     # the Svelte UI and its packages, Vitest
 pnpm run check && pnpm run lint     # svelte-check and tsc; ESLint and Prettier
 pnpm run i18n:check                 # German and English key parity, glossary
-pnpm run e2e                        # Playwright
+pnpm run e2e                        # Playwright, Chromium and WebKit
+pnpm run e2e -- --project=chromium  # Chromium only (PLAYWRIGHT_CHROMIUM_EXECUTABLE for a local Chromium)
 node tools/behave-audit/index.mjs   # behave audit against ui-ux-baseline.json
 bash .github/scripts/pr-checks.test.sh       # the pull-request process checks
 bash .github/scripts/release-gates.sh        # what a release needs beyond ci-ok (owner decisions)

@@ -234,7 +234,8 @@
     </section>
   {:else if trash.loading}
     <!-- The skeleton takes the ready layout: a count line, then rows with the name, meta and
-         action column at the real row height, so nothing moves when the list arrives. -->
+         actions (beside them, or on their own line on the phone) at the real row height, so
+         nothing moves when the list arrives. -->
     <section aria-busy="true" aria-label={m.trash_title()}>
       {#if trash.slow}
         <p class="screen-count" aria-hidden="true"><span class="bar count-bar"></span></p>
@@ -281,6 +282,7 @@
                 icon="ellipsis-vertical"
                 place="row"
                 haspopup="menu"
+                tooltip="below-end"
                 expanded={rowMenu?.item === item}
                 onclick={(event) => openRowMenu(item, index, event.currentTarget as HTMLElement)}
               />
@@ -321,10 +323,14 @@
 {/if}
 
 <style>
-  /* The header ⋮ sits on the row ⋮ axis: the rows' end padding plus the frame's hairline. */
+  /* The header ⋮ follows the title it belongs to ("Mehr zum Papierkorb"), so it never stands
+   * in the column of the row ⋮ below it: two identical glyphs stacked read as one control. */
+  header h1 {
+    flex: 0 1 auto;
+  }
+
   .more {
     display: inline-flex;
-    margin-inline-end: calc(var(--space-8) + 1px);
   }
 
   /* Empty and error messages sit on the background, without a frame, on the left edge of the
@@ -382,10 +388,10 @@
     container-type: inline-size;
   }
 
-  /* Name and meta stacked tightly on the left, Wiederherstellen and the row ⋮ centred on the
-   * right across both lines; the meta wraps in its column. Only when the list is narrower than
-   * 360 px (a 360 px phone) does the meta go under the actions too, so it keeps a readable
-   * measure; Wiederherstellen never takes a line of its own. */
+  /* From a 560 px list up: name and meta stacked tightly on the left, Wiederherstellen and the
+   * row ⋮ centred on the right across both lines. Narrower (phones): name and meta take the full
+   * width and the two actions their own line under the meta, at the row's end, so the meta does
+   * not wrap into a narrow column. */
   .screen-row {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
@@ -414,12 +420,19 @@
     align-items: center;
   }
 
-  @container (max-width: 359px) {
+  @container (max-width: 559px) {
     .screen-row {
+      grid-template-columns: minmax(0, 1fr);
       grid-template-areas:
-        'name actions'
-        'meta meta';
-      gap: 0 var(--space-8);
+        'name'
+        'meta'
+        'actions';
+      /* The 48 px targets bring their own air below the text. */
+      padding-bottom: var(--space-4);
+    }
+
+    .row-actions {
+      justify-self: end;
     }
   }
 </style>

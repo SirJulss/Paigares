@@ -4,6 +4,7 @@
 
 import type { HighlighterId, InkId, PenColour, PenPreset, Tool } from '@paigares/api';
 import { m } from '@paigares/i18n/messages';
+import { getLocale } from '@paigares/i18n/runtime';
 import type { IconName } from '../actions/icons';
 
 export const TOOLS: readonly Tool[] = ['fountain', 'ballpoint', 'pencil', 'highlighter'];
@@ -88,15 +89,33 @@ export function colourToken(colour: PenColour): string {
   return 'ink' in colour ? `var(--ink-${colour.ink})` : `var(--hl-${colour.highlighter})`;
 }
 
+/**
+ * The colour of a pen's dot (Einstellungen): the ink itself, or the highlighter's bright base
+ * colour, the same on light and dark, because the dark band would not read as its name (owner
+ * decision E8). A theme without the swatch token falls back to the band.
+ */
+export function dotColour(colour: PenColour): string {
+  return 'ink' in colour
+    ? `var(--ink-${colour.ink})`
+    : `var(--hl-${colour.highlighter}-swatch, var(--hl-${colour.highlighter}))`;
+}
+
 export function sameColour(a: PenColour, b: PenColour): boolean {
   return 'ink' in a
     ? 'ink' in b && a.ink === b.ink
     : 'highlighter' in b && a.highlighter === b.highlighter;
 }
 
-/** "Füller, Tinte" */
+/**
+ * "Füller, Tinte"; in English sentence case, "Fountain pen, ink": the colour names stand alone
+ * elsewhere (pickers, legends) and start with a capital there, German nouns keep theirs.
+ */
 export function penSummary(pen: PenPreset): string {
-  return m.pen_summary({ tool: toolName(pen.tool), colour: colourName(pen.colour) });
+  const colour = colourName(pen.colour);
+  return m.pen_summary({
+    tool: toolName(pen.tool),
+    colour: getLocale() === 'en' ? colour.toLowerCase() : colour,
+  });
 }
 
 /** The pen with another tool: the Marker takes a highlighter colour, the others an ink. */

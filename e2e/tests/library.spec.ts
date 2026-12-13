@@ -139,3 +139,22 @@ test.describe('phone, 360 × 800 with touch', () => {
     expect(create?.y ?? 0).toBeGreaterThanOrEqual(800 * 0.6);
   });
 });
+
+test.describe('while the core is slow', () => {
+  test.use({ locale: 'de-DE' });
+
+  test('the title and ⋮ appear at once, the skeleton follows, then the courses', async ({
+    page,
+  }) => {
+    // Every call waits 1.5 s: the shell no longer waits for the session and the preferences.
+    await page.goto('/?mock=demo&latency=1500');
+    await expect(page.getByRole('heading', { level: 1, name: 'Kurse' })).toBeVisible({
+      timeout: 1000,
+    });
+    await expect(page.locator('[data-action="more.open"]')).toBeVisible({ timeout: 1000 });
+    await expect(
+      page.locator('.screen-frame[aria-busy="true"] .screen-skeleton').first(),
+    ).toBeVisible({ timeout: 1000 });
+    await expect(page.locator('.screen-row').first()).toBeVisible({ timeout: 10_000 });
+  });
+});

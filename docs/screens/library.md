@@ -30,7 +30,7 @@ Skill: `ui-ux-behaves:ui-ux` with `ui-ux-table` and `ui-ux-form`.
 
 | Container | Behave key | Trigger | What the user sees |
 | --- | --- | --- | --- |
-| Course list | `table.loading` | on-async, after 100 ms | Three skeleton rows in the frame; nothing before 100 ms; the count line's place is kept empty, so nothing moves when the list arrives |
+| Course list | `table.loading` | on-async, after 100 ms | The title and ⋮ at once (the shell does not wait for the session or the preferences); three skeleton rows in the frame; nothing before 100 ms; the count line's place is kept empty, so nothing moves when the list arrives |
 | | `table.empty` | no course | The empty state inside the frame |
 | | `table.ready` | list loaded | Count line and rows |
 | | `table.loadError` | `library.list` failed | Heading "Die Kurse ließen sich nicht laden", the sentence "Deine Notizen sind auf diesem Gerät sicher." and the primary action Erneut versuchen, inside the frame (parallel to the empty state; below 600 px the message under the title and Erneut versuchen at the foot, like the empty state) |

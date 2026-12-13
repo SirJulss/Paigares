@@ -25,7 +25,8 @@
     active?: boolean | undefined;
     haspopup?: 'menu' | 'dialog' | undefined;
     expanded?: boolean | undefined;
-    tooltip?: 'below' | 'above' | 'none';
+    /** `below-end`: under the button, flush with its end edge, for buttons at a row's end. */
+    tooltip?: 'below' | 'below-end' | 'above' | 'none';
     /** Extra text for screen readers, such as the pen's tool and colour. */
     description?: string | undefined;
     onclick?: (event: MouseEvent) => void;
@@ -151,6 +152,14 @@
 
   .above {
     bottom: calc(100% + var(--space-4));
+  }
+
+  /* At the end of a row the centred tooltip would run off a phone's screen. */
+  .below-end {
+    top: calc(100% + var(--space-4));
+    left: auto;
+    inset-inline-end: 0;
+    transform: none;
   }
 
   @media (hover: hover) and (pointer: fine) {

@@ -14,7 +14,6 @@
   import type { Locale } from '../lib/locale';
   import {
     colourName,
-    colourToken,
     HIGHLIGHTERS,
     INKS,
     sameColour,
@@ -26,6 +25,7 @@
     withTool,
   } from '../lib/pens';
   import Icon from './Icon.svelte';
+  import { swatchToken } from './swatch';
 
   interface Props {
     pen: PenPreset;
@@ -80,7 +80,7 @@
               checked={sameColour(colour, pen.colour)}
               onchange={() => onchange({ ...pen, colour })}
             />
-            <span class="dot" style:background={colourToken(colour)}></span>
+            <span class="dot" style:background={swatchToken(colour)}></span>
           </label>
         {/each}
       </div>
@@ -239,7 +239,9 @@
     cursor: pointer;
   }
 
-  /* The swatch: the ink itself on the paper colour, ringed when chosen. */
+  /* The swatch: the ink itself, or the highlighter's bright base colour on light and dark (E8),
+     always in its border-strong ring (the ring carries the 3:1 where a light colour does not);
+     a second ring marks the chosen one. */
   .dot {
     width: var(--space-24);
     height: var(--space-24);

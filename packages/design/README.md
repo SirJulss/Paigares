@@ -138,7 +138,7 @@ Every row passes for every variant; relaxed band checks are listed under the dec
 |---|---|---|---|---|
 | Text, muted text, links, accent as text (on bg, surface, raised, accent-soft, selection, banners, paper) | >= 4.5:1 | 456 | 4.5 | nord: link on surface-raised |
 | Text on accent (also hover and pressed) and on danger | >= 4.5:1 | 76 | 4.5 | rose-pine-dawn: text-on-danger on danger |
-| Borders, focus, status icons, lasso, uncertainty marks, axes against their backgrounds and paper | >= 3:1 | 475 | 3 | catppuccin-latte: success on surface |
+| Borders, focus, status icons, lasso, uncertainty marks, axes against their backgrounds and paper | >= 3:1 | 665 | 3 | catppuccin-latte: success on surface |
 | Each of the 7 inks and legacy teal on the paper, on #ffffff (light) and on every highlighter band or tint | >= 4.5:1 | 1200 | 4.5 | gruvbox-light: ink-grey on hl-orange band on paper |
 | Highlighter band or tint against the paper (and #ffffff) | >= 1.3:1 | 125 (30 relaxed) | 1.3 | nord: hl-orange tint on paper |
 | Grid rules against paper: minor 1.15-1.35, major 1.4-1.8, margin 1.4-2.0, dots 1.5-2.0 | <= 2.0:1 | 76 | 1.43 | paigares-light: rule-major on paper |

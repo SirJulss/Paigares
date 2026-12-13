@@ -18,7 +18,7 @@ A few times per semester the student changes the theme, the language, a saved pe
 - **Anatomy:** header: ‹ Zurück, H1 "Einstellungen". Sections:
   1. **Darstellung:** System, Hell, Dunkel as a segmented control (its name "Hell oder dunkel" is for assistive technology only; the section heading names it on screen); two theme fields, Helles Thema and Dunkles Thema, each the name (the select's label) over a row of a swatch and the select: the swatch is a square as high as the field, the theme's paper with three short ink lines rendered in that theme, so a light theme stays a small square in dark mode; the select holds the variants of its tone (19 in total; "angepasst" marks adjusted ones), drawn as the app's field with the rows' chevron turned down instead of the native arrow. No ring marks the tone in use: the segmented control above already says it. The swatch is a picture, not a control: tapping it does nothing. Side by side from medium, stacked 16 px apart on phones.
   2. **Sprache:** System, Deutsch, English (radio group; "System" as in Darstellung); a hint that the app reloads.
-  3. **Schreiben:** Stifte (four rows: dot with a ring in the strong border colour, name "Füller, Tinte", a chevron; each row unfolds the same pen editor as the editor's popover in place below it, as a disclosure, so it never covers another section; here it takes the row's full width and, where the row is at least 560 px wide, splits into two columns: Stiftart (one segmented control, with the note "Der Füller reagiert auf Druck." under it for the Füller) beside Farbe and Breite; one row open at a time, the chevron turns down, the opened editor scrolls just into view, Escape folds it and returns focus to the row); Gesten (two switches whose right edge lines up with the Stifte card and the theme fields; only the label text keeps the 65ch measure); Schreibhand (Rechts, Links); Mit dem Finger schreiben (Automatisch, Immer); Linux-Stifthelfer (Automatisch, Aus), shown only on Linux.
+  3. **Schreiben:** Stifte (four rows: dot with a ring in the strong border colour, an ink in its own colour and a highlighter in its bright base colour, `--hl-<id>-swatch`, the same on light and dark (owner decision E8); name and summary ("Füller, Tinte"; English in sentence case, "Fountain pen, ink"), a chevron; each row unfolds the same pen editor as the editor's popover in place below it, as a disclosure, so it never covers another section; here it takes the row's full width and, where the row is at least 560 px wide, splits into two columns: Stiftart (one segmented control, with the note "Der Füller reagiert auf Druck." under it for the Füller) beside Farbe and Breite; one row open at a time, the chevron turns down, the opened editor scrolls just into view, Escape folds it and returns focus to the row); Gesten (two switches whose right edge lines up with the Stifte card and the theme fields; only the label text keeps the 65ch measure); Schreibhand (Rechts, Links); Mit dem Finger schreiben (Automatisch, Immer); Linux-Stifthelfer (Automatisch, Aus), shown only on Linux.
 - Every control saves itself (`prefs.set`), no save button; a failure shows under the control and the old value returns.
 - **Narrow line:** one column at full width; the theme fields stack; the pen editor stays one column.
 - **Headings:** section headings in `type-h3`; the group headings Stifte and Gesten in `type-label`, like the field labels, with extra space above. Four type sizes on the screen.
@@ -27,7 +27,7 @@ A few times per semester the student changes the theme, the language, a saved pe
 
 | Container | Behave key | Trigger | What the user sees |
 | --- | --- | --- | --- |
-| Page | `page.loading` | `prefs.get` after 100 ms | the header with Zurück at once; three skeleton sections (a heading bar over a control-sized block) after 100 ms |
+| Page | `page.loading` | `prefs.get` after 100 ms | the shell mounts the screen without waiting for the session or the preferences: the header with Zurück at once; three skeleton sections (a heading bar over a control-sized block) after 100 ms |
 | | `page.ready` | loaded | the form |
 | | `page.error` | `prefs.get` failed | "Die Einstellungen ließen sich nicht laden. Deine Notizen sind auf diesem Gerät sicher." with Erneut versuchen, no card around it |
 | Control | `status.error` | `prefs.set` failed | "Die Einstellung ließ sich nicht speichern. Versuche es erneut." under the control |
@@ -90,5 +90,4 @@ Row 5: each change is one call.
 
 ## Open questions
 
-1. The loading state shows only once the app shell mounts the screen before `prefs.get` returns; today `packages/ui/src/main.ts` waits for it, so the page stays blank (app-integration workflow).
-2. The Linux pen helper row is decided by `navigator.userAgent`; the app shell could report the platform instead.
+1. The Linux pen helper row is decided by `navigator.userAgent`; the app shell could report the platform instead.

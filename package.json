@@ -16,7 +16,7 @@
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write . && eslint --fix .",
     "i18n:check": "pnpm --filter @paigares/i18n check",
-    "e2e": "pnpm --filter @paigares/e2e e2e",
+    "e2e": "sh -c 'if [ \"$1\" = -- ]; then shift; fi; exec pnpm --filter @paigares/e2e exec playwright test \"$@\"' e2e",
     "tauri": "tauri"
   },
   "devDependencies": {
