@@ -18,7 +18,8 @@
     "bench": "node scripts/build-wasm.mjs && playwright test --config bench/playwright.config.ts"
   },
   "dependencies": {
-    "@paigares/api": "workspace:*"
+    "@paigares/api": "workspace:*",
+    "@paigares/design": "workspace:*"
   },
   "devDependencies": {
     "@playwright/test": "1.66.0",

@@ -88,8 +88,9 @@ toml = "1.2.0"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.22", features = ["env-filter"] }
 
-# App shell (desktop lane)
-tauri = "2.13.1"
+# App shell (desktop lane). Tauri stays on 2.13.x: the Linux pen helper takes GTK types from
+# `with_webview`, and a minor update may change them (see gtk and webkit2gtk below).
+tauri = "~2.13.1"
 tauri-build = "2.8.1"
 tauri-plugin = "2.8.1"
 tauri-plugin-dialog = "2.9.0"
@@ -121,3 +122,14 @@ all = { level = "warn", priority = -1 }
 
 [profile.release]
 lto = "thin"
+
+# The ink engine's WebAssembly module (crates/ink/wasm, built by packages/ink/scripts/build-wasm.mjs).
+# Optimised for size: it counts against budget row 14 (editor JS). wasm32-unknown-unknown has no
+# unwinding, so panic = "abort" changes nothing at runtime; a panic traps as before.
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

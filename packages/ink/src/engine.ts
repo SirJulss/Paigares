@@ -877,7 +877,8 @@ export class InkEngine {
   }
 
   #penFill(): { colour: string; alpha: number; blend: 'normal' | 'multiply' | 'lighten' } {
-    if (this.#tool.kind !== 'pen') return { colour: '#000', alpha: 1, blend: 'normal' };
+    if (this.#tool.kind !== 'pen')
+      return { colour: this.#theme.inks.ink, alpha: 1, blend: 'normal' };
     const pen = this.#tool.pen;
     const fill = fillOf(
       this.#theme,

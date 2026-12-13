@@ -6,6 +6,18 @@ export * from './units';
 export * from './input/source';
 export { createPointerSource, type PointerSourceOptions } from './input/pointer';
 export {
+  createLinuxHelperSource,
+  tauriPenBridge,
+  type HelperLatency,
+  type HelperState,
+  type HelperStatus,
+  type LinuxHelperOptions,
+  type LinuxHelperSource,
+  type PenHelperBridge,
+  type PenHelperMode,
+  type TauriCore,
+} from './input/linux-helper';
+export {
   FREE_HAND_PX,
   InputController,
   MAX_CONTACT_PX,

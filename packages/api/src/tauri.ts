@@ -8,6 +8,9 @@
 // - Events: `invoke('subscribe', { topics, events: Channel })` answers a subscription id;
 //   `invoke('unsubscribe', { id })` ends it.
 //
+// - `tauriCore`: Tauri's `invoke` and `Channel` for the one other user, the bridge to the Linux
+//   pen helper in @paigares/ink (`tauriPenBridge(tauriCore)`), which reaches a plugin, not the core.
+//
 // This is the only file of the UI packages besides packages/ink/src/input/ that imports Tauri.
 
 import { Channel, invoke } from '@tauri-apps/api/core';
@@ -15,6 +18,12 @@ import { BackendError, type Backend, type Req, type Res } from './backend';
 import { OPS, type OpName } from './generated/api';
 import type { ApiEvent, Topic } from './model';
 import { encodeCallFrame } from './wire';
+
+/**
+ * Tauri's `invoke` and `Channel`, for `tauriPenBridge` of @paigares/ink. The UI gets them from
+ * here, so this file stays its only import of Tauri and @paigares/ink needs no Tauri dependency.
+ */
+export const tauriCore = { invoke, Channel };
 
 /** The core of this app, reached over Tauri IPC. */
 export class TauriBackend implements Backend {

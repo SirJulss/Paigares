@@ -118,6 +118,7 @@
   "hand_left": "Links",
   "hand_right": "Rechts",
   "helper_auto": "Automatisch",
+  "helper_degraded": "Der Linux-Stifthelfer hat nicht reagiert und ist bis zum Neustart aus. Du schreibst weiter, ohne Druck und Neigung.",
   "helper_hint": "Liefert Druck, Neigung und das Radierende. Aus: Paigares liest den Stift wie jedes andere Zeigegerät.",
   "helper_off": "Aus",
   "highlighter_blue": "Blau",

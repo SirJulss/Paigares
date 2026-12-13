@@ -1,6 +1,6 @@
 //! The app's Tauri capabilities stay the least-privilege set of architecture §12: `call`,
 //! `call_bin`, `subscribe` and `unsubscribe`, dialogs, files from those dialogs, clipboard text,
-//! https links and deep links.
+//! https links and deep links, plus the pen helper's own commands on Linux.
 //!
 //! Every permission is named on purpose. `core:default` alone would grant menus, the tray, event
 //! emit, path resolution, images and the window and webview getters, so no `core:` permission
@@ -35,6 +35,10 @@ const ALLOWED: &[(&str, &str)] = &[
     ),
     ("opener:allow-open-url", "https links only, scoped below"),
     ("deep-link:default", "the paigares:// pairing link"),
+    (
+        "paigares-pen:default",
+        "Linux: the pen helper's batches, status, clock and switch (capabilities/linux-pen.json)",
+    ),
 ];
 
 fn capabilities() -> Vec<(String, Value)> {

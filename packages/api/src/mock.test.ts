@@ -407,6 +407,87 @@ describe('MockBackend', () => {
     expect((await api.call('course.get', { course })).title).toBe('A');
   });
 
+  it('leaves a key to the window that wrote it last, also with the same value again', async () => {
+    const { api, session, course, page } = await setup();
+    const b = (await api.call('session.open', {})).session;
+    const kept = ids.next();
+    await api.call('ink.add', {
+      session,
+      page,
+      payload: batch(page, [{ id: kept, stroke: stroke() }]),
+    });
+    await api.call('course.rename', { session, course, title: 'A' });
+    await api.call('course.rename', { session: b, course, title: 'B' });
+    await api.call('course.rename', { session: b, course, title: 'A' });
+    // The title reads as A's step left it, but B wrote it last: A's undo skips the rename and
+    // takes back A's stroke instead.
+    const undo = await api.call('edit.undo', { session });
+    expect(undo.ink[0]?.removed).toEqual([kept]);
+    expect((await api.call('course.get', { course })).title).toBe('A');
+    // B still takes back its own two renames.
+    await api.call('edit.undo', { session: b });
+    expect((await api.call('course.get', { course })).title).toBe('B');
+    await api.call('edit.undo', { session: b });
+    expect((await api.call('course.get', { course })).title).toBe('A');
+    // The skipped rename left the journal: A's redo brings back the stroke, nothing else.
+    expect((await api.call('edit.redo', { session })).ink[0]?.upserted).toEqual([kept]);
+    expect((await api.call('edit.redo', { session })).applied).toBe(false);
+    expect((await api.call('course.get', { course })).title).toBe('A');
+  });
+
+  it('never puts ink back onto a page that is gone, and answers the last page instead', async () => {
+    const { api, session, course, section, page } = await setup();
+    const b = (await api.call('session.open', {})).session;
+    const page2 = ids.next();
+    const [mine, theirs] = [ids.next(), ids.next()];
+    await api.call('ink.add', {
+      session,
+      page: page2,
+      new_page: { course, section },
+      payload: batch(page2, [{ id: mine, stroke: stroke() }]),
+    });
+    await api.call('ink.add', {
+      session: b,
+      page: page2,
+      payload: batch(page2, [{ id: theirs, stroke: stroke(300) }]),
+    });
+    await api.call('edit.undo', { session: b });
+
+    // A undoes the stroke that made page 2: the page is empty again and goes. The answer names
+    // the last page of the lecture, where the UI shows the empty page that stands for it.
+    const undo = await api.call('edit.undo', { session });
+    expect(undo.ink).toEqual([{ page: page2, rev: 4, upserted: [], removed: [mine] }]);
+    expect(undo.location).toEqual({ at: 'page', course, section, page });
+    expect((await api.call('page.list', { course, section })).pages.map((p) => p.id)).toEqual([
+      page,
+    ]);
+
+    // B's redo would put its stroke onto a page nobody can reach: nothing happens.
+    const redo = await api.call('edit.redo', { session: b });
+    expect(redo.applied).toBe(false);
+    expect((await rejects(api.call('ink.page', { page: page2 }))).msgKey).toBe(
+      'error.page_not_found',
+    );
+
+    // A's redo brings the page back with A's stroke, and goes there.
+    const back = await api.call('edit.redo', { session });
+    expect(back.location).toMatchObject({ at: 'page', page: page2, rect: { y: 100 } });
+    const ink = decodeInkBatch(await api.call('ink.page', { page: page2 }));
+    expect(ink.records.map((r) => r.id)).toEqual([mine]);
+
+    // With no page left in the lecture the answer is the course.
+    await api.call('edit.undo', { session });
+    await api.call('page.trash', { session: b, page });
+    const page3 = ids.next();
+    await api.call('ink.add', {
+      session,
+      page: page3,
+      new_page: { course, section },
+      payload: batch(page3, [{ id: ids.next(), stroke: stroke() }]),
+    });
+    expect((await api.call('edit.undo', { session })).location).toEqual({ at: 'course', course });
+  });
+
   it('keeps a created course live when another window wrote on it', async () => {
     const api = new MockBackend();
     const a = (await api.call('session.open', {})).session;

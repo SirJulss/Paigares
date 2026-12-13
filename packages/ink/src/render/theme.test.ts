@@ -1,57 +1,33 @@
 import { describe, expect, it } from 'vitest';
 import { Metrics } from '../metrics';
-import { fillOf, type InkTheme } from './theme';
+import { papers } from '@paigares/design/themes.json';
+import { DEFAULT_HIGHLIGHTER_ALPHA, fillOf, themeOf, type InkTheme } from './theme';
 
-const light: InkTheme = {
-  tone: 'light',
-  paper: '#fffdf8',
-  paperEdge: '#afb1b4',
-  ruleMinor: '#e8e7e4',
-  ruleMajor: '#d6d6d5',
-  ruleMargin: '#c6c7c7',
-  ruleDot: '#c4c5c5',
-  inks: {
-    ink: '#1b1f2a',
-    blue: '#1d4fb8',
-    red: '#b3261e',
-    green: '#146c3c',
-    orange: '#9c4a00',
-    violet: '#6a35a8',
-    teal: '#0b6670',
-    grey: '#5b6270',
-  },
-  highlighters: {
-    yellow: '#ffd83d',
-    green: '#7ee08f',
-    blue: '#7cc0ff',
-    pink: '#ff8fc6',
-    orange: '#ffaa55',
-  },
-  highlighterMode: 'multiply',
-  highlighterAlpha: { yellow: 0.79, green: 0.54, blue: 0.41, pink: 0.37, orange: 0.43 },
-  lasso: '#2f6f6a',
-  lassoFill: 'rgba(47, 111, 106, 0.08)',
-};
+const alphas = Object.fromEntries(
+  Object.entries(papers.light.highlighters).map(([id, h]) => [id, h.alpha]),
+) as InkTheme['highlighterAlpha'];
+const light = themeOf('light', alphas);
+const inks = papers.light.tokens;
 const dark: InkTheme = { ...light, tone: 'dark', highlighterMode: 'opaque' };
 
 describe('fillOf', () => {
   it('resolves inks by id and fills them over the highlighters', () => {
     expect(fillOf(light, 0, 1, [0, 0, 0, 0], 1)).toEqual({
-      colour: '#1d4fb8',
+      colour: inks['ink-blue'],
       alpha: 1,
       under: false,
       blend: 'source-over',
     });
     // Teal exists for strokes imported from 0.3.
-    expect(fillOf(light, 1, 6, [0, 0, 0, 0], 1).colour).toBe('#0b6670');
+    expect(fillOf(light, 1, 6, [0, 0, 0, 0], 1).colour).toBe(inks['ink-teal']);
     // A colour byte this build does not know falls back to the default ink.
-    expect(fillOf(light, 1, 9, [0, 0, 0, 0], 1).colour).toBe('#1b1f2a');
+    expect(fillOf(light, 1, 9, [0, 0, 0, 0], 1).colour).toBe(inks['ink-ink']);
   });
 
   it('draws the highlighter with multiply under the ink on light paper', () => {
     expect(fillOf(light, 3, 16, [0, 0, 0, 0], 1)).toEqual({
-      colour: '#ffd83d',
-      alpha: 0.79,
+      colour: inks['hl-yellow'],
+      alpha: papers.light.highlighters.yellow.alpha,
       under: true,
       blend: 'multiply',
     });
@@ -67,9 +43,32 @@ describe('fillOf', () => {
 
   it('keeps the pencil see-through and mirrors a custom colour on the other tone', () => {
     expect(fillOf(light, 2, 0, [0, 0, 0, 0], 0.75).alpha).toBe(0.75);
-    expect(fillOf(light, 0, 255, [10, 20, 30, 0], 1).colour).toBe('rgb(10, 20, 30)');
-    expect(fillOf(dark, 0, 255, [10, 20, 30, 0], 1).colour).toBe('rgb(225, 235, 245)');
-    expect(fillOf(dark, 0, 255, [10, 20, 30, 1], 1).colour).toBe('rgb(10, 20, 30)');
+    expect(fillOf(light, 0, 255, [10, 20, 30, 0], 1).colour).toBe('#0a141e');
+    expect(fillOf(dark, 0, 255, [10, 20, 30, 0], 1).colour).toBe('#e1ebf5');
+    expect(fillOf(dark, 0, 255, [10, 20, 30, 1], 1).colour).toBe('#0a141e');
+  });
+});
+
+describe('themeOf', () => {
+  it('takes every colour from the house paper set of themes.json without CSS', () => {
+    for (const tone of ['light', 'dark'] as const) {
+      const set = papers[tone].tokens;
+      const theme = themeOf(tone);
+      expect(theme.paper).toBe(set.paper);
+      expect(theme.paperEdge).toBe(set['rule-margin']);
+      expect(theme.inks.violet).toBe(set['ink-violet']);
+      expect(theme.highlighters.pink).toBe(set['hl-pink']);
+      expect(theme.lassoFill).toBe(set['lasso-fill']);
+      expect(theme.highlighterMode).toBe(set['hl-mode']);
+      expect(theme.highlighterAlpha.green).toBe(DEFAULT_HIGHLIGHTER_ALPHA);
+      expect(Object.values(theme.inks).every((c) => c !== '')).toBe(true);
+    }
+  });
+
+  it('prefers a token the reader returns', () => {
+    const theme = themeOf('light', {}, (name) => (name === 'paper' ? 'var-paper' : ''));
+    expect(theme.paper).toBe('var-paper');
+    expect(theme.ruleDot).toBe(papers.light.tokens['rule-dot']);
   });
 });
 

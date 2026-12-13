@@ -89,6 +89,9 @@ importers:
       '@paigares/api':
         specifier: workspace:*
         version: link:../api
+      '@paigares/design':
+        specifier: workspace:*
+        version: link:../design
     devDependencies:
       '@playwright/test':
         specifier: 1.66.0

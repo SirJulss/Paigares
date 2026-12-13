@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/linux-schema.json",
+  "identifier": "linux-pen",
+  "description": "Linux only: the pen helper next to the WebView (pressure, tilt, eraser end; plugin paigares-pen). Its own file, because the plugin is not part of the other platforms' builds.",
+  "platforms": ["linux"],
+  "windows": ["main"],
+  "permissions": ["paigares-pen:default"]
+}

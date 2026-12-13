@@ -3,6 +3,7 @@
 // stored by id and resolved here, per paper tone.
 
 import type { HighlighterId, InkId } from '@paigares/api';
+import { highlighters, papers } from '@paigares/design/themes.json';
 
 /** Colours of paper, rules, inks and highlighters for one paper tone, as CSS colours. */
 export interface InkTheme {
@@ -49,55 +50,79 @@ export const HIGHLIGHTER_BY_CODE: readonly HighlighterId[] = [
   'orange',
 ];
 
-/** The plan's opacity for highlighters on light paper, where the theme gives none. */
-export const DEFAULT_HIGHLIGHTER_ALPHA = 0.35;
+/** The plan's opacity for highlighters on light paper, where the theme gives none (themes.json). */
+export const DEFAULT_HIGHLIGHTER_ALPHA: number = highlighters.light.alpha;
+
+type PaperTone = 'light' | 'dark';
+type PaperTokens = Readonly<Record<string, string | undefined>>;
+
+/**
+ * The house paper set of `tone` from themes.json: what the canvas draws with where no CSS
+ * applies (unit tests, a worker without a document). The page edge is a theme token, not a
+ * paper token; without CSS it takes the paper's margin rule.
+ */
+function paperTokens(tone: PaperTone): PaperTokens {
+  const set = papers[tone].tokens as PaperTokens;
+  return { ...set, 'paper-edge': set['rule-margin'] };
+}
 
 /**
  * Reads the theme from the CSS custom properties of @paigares/design (`--paper`, `--ink-blue`,
  * `--hl-yellow`, …) as they apply to `element`: the page container, so a course's paper tone
  * (`data-paper`) is respected. `highlighterAlpha` comes from themes.json, where the resolver
- * raised it per colour; CSS does not carry it.
+ * raised it per colour; CSS does not carry it. A token CSS does not set comes from the house
+ * paper set in themes.json.
  */
 export function themeFromCss(
   element: Element,
   highlighterAlpha: Partial<Record<HighlighterId, number>> = {},
 ): InkTheme {
   const style = getComputedStyle(element);
-  const token = (name: string, fallback: string) =>
-    style.getPropertyValue(`--${name}`).trim() || fallback;
-  const mode = token('hl-mode', 'multiply') === 'opaque' ? 'opaque' : 'multiply';
-  const dark = mode === 'opaque';
-  const ink = (id: InkId, light: string, darkTone: string) =>
-    token(`ink-${id}`, dark ? darkTone : light);
-  const hl = (id: HighlighterId, light: string, darkTone: string) =>
-    token(`hl-${id}`, dark ? darkTone : light);
+  const css = (name: string) => style.getPropertyValue(`--${name}`).trim();
+  const tone: PaperTone = (css('hl-mode') || 'multiply') === 'opaque' ? 'dark' : 'light';
+  return themeOf(tone, highlighterAlpha, css);
+}
+
+/**
+ * The theme of a paper tone from themes.json alone, or with `read` (a CSS token reader)
+ * taking precedence per token. Nothing is computed: every colour is a resolved token.
+ */
+export function themeOf(
+  tone: PaperTone,
+  highlighterAlpha: Partial<Record<HighlighterId, number>> = {},
+  read: (name: string) => string = () => '',
+): InkTheme {
+  const fallback = paperTokens(tone);
+  const token = (name: string) => read(name) || fallback[name] || '';
+  const ink = (id: InkId) => token(`ink-${id}`);
+  const hl = (id: HighlighterId) => token(`hl-${id}`);
   const alpha = (id: HighlighterId) => highlighterAlpha[id] ?? DEFAULT_HIGHLIGHTER_ALPHA;
   return {
-    tone: dark ? 'dark' : 'light',
-    paper: token('paper', dark ? '#1f2125' : '#fffdf8'),
-    paperEdge: token('paper-edge', dark ? '#4d4d4d' : '#afb1b4'),
-    ruleMinor: token('rule-minor', dark ? '#333538' : '#e8e7e4'),
-    ruleMajor: token('rule-major', dark ? '#434446' : '#d6d6d5'),
-    ruleMargin: token('rule-margin', dark ? '#4b4c4e' : '#c6c7c7'),
-    ruleDot: token('rule-dot', dark ? '#444648' : '#c4c5c5'),
+    tone,
+    paper: token('paper'),
+    paperEdge: token('paper-edge'),
+    ruleMinor: token('rule-minor'),
+    ruleMajor: token('rule-major'),
+    ruleMargin: token('rule-margin'),
+    ruleDot: token('rule-dot'),
     inks: {
-      ink: ink('ink', '#1b1f2a', '#ebe9e4'),
-      blue: ink('blue', '#1d4fb8', '#8fb5ff'),
-      red: ink('red', '#b3261e', '#ff958c'),
-      green: ink('green', '#146c3c', '#7ed79c'),
-      orange: ink('orange', '#9c4a00', '#f2ab63'),
-      violet: ink('violet', '#6a35a8', '#c9a9ff'),
-      teal: ink('teal', '#0b6670', '#6fd3da'),
-      grey: ink('grey', '#5b6270', '#a9afb9'),
+      ink: ink('ink'),
+      blue: ink('blue'),
+      red: ink('red'),
+      green: ink('green'),
+      orange: ink('orange'),
+      violet: ink('violet'),
+      teal: ink('teal'),
+      grey: ink('grey'),
     },
     highlighters: {
-      yellow: hl('yellow', '#ffd83d', '#494003'),
-      green: hl('green', '#7ee08f', '#1e4b2a'),
-      blue: hl('blue', '#7cc0ff', '#1d4266'),
-      pink: hl('pink', '#ff8fc6', '#5d2e45'),
-      orange: hl('orange', '#ffaa55', '#5c3510'),
+      yellow: hl('yellow'),
+      green: hl('green'),
+      blue: hl('blue'),
+      pink: hl('pink'),
+      orange: hl('orange'),
     },
-    highlighterMode: mode,
+    highlighterMode: tone === 'dark' ? 'opaque' : 'multiply',
     highlighterAlpha: {
       yellow: alpha('yellow'),
       green: alpha('green'),
@@ -105,8 +130,8 @@ export function themeFromCss(
       pink: alpha('pink'),
       orange: alpha('orange'),
     },
-    lasso: token('lasso', dark ? '#5fb3a9' : '#2f6f6a'),
-    lassoFill: token('lasso-fill', 'rgba(47, 111, 106, 0.08)'),
+    lasso: token('lasso'),
+    lassoFill: token('lasso-fill'),
   };
 }
 
@@ -134,7 +159,9 @@ function customColour(custom: readonly number[], tone: 'light' | 'dark'): string
     g += shift;
     b += shift;
   }
-  return `rgb(${r}, ${g}, ${b})`;
+  // The stroke format stores the custom colour as RGB bytes; written as #rrggbb.
+  const byte = (v: number) => (v & 255).toString(16).padStart(2, '0');
+  return `#${byte(r)}${byte(g)}${byte(b)}`;
 }
 
 /**

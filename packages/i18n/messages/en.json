@@ -118,6 +118,7 @@
   "hand_left": "Left",
   "hand_right": "Right",
   "helper_auto": "Automatic",
+  "helper_degraded": "The Linux pen helper did not respond and is off until you restart the app. You can keep writing, without pressure and tilt.",
   "helper_hint": "Delivers pressure, tilt and the eraser end. Off: Paigares reads the pen like any other pointer.",
   "helper_off": "Off",
   "highlighter_blue": "Blue",

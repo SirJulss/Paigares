@@ -66,7 +66,10 @@ jobs:
 
       - name: Rust toolchain (rust-toolchain.toml)
         if: steps.gate.outputs.run == 'true'
-        run: rustup toolchain install --no-self-update && rustc --version
+        run: |
+          rustup toolchain install --no-self-update
+          rustup target add wasm32-unknown-unknown
+          rustc --version
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: steps.gate.outputs.run == 'true'
@@ -97,6 +100,48 @@ jobs:
       - name: Behave audit (ratchet against ui-ux-baseline.json)
         if: steps.gate.outputs.run == 'true'
         run: node tools/behave-audit/index.mjs
+
+      # CLAUDE.md §3: crates depend only downwards. Checks [dependencies] and [build-dependencies]
+      # of every workspace crate against the crates it may use; a new crate must be added here.
+      # Dev-dependencies are free (core's tests use testkit, which builds on core).
+      - name: Crate graph (dependencies point downwards)
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          cargo metadata --locked --format-version 1 --no-deps | jq -r '
+            def low: ["paigares-ink", "paigares-model", "paigares-geom", "paigares-doc"];
+            def mid: low + ["paigares-store", "paigares-sync", "paigares-recognize", "paigares-export"];
+            def top: mid + ["paigares-core"];
+            def plugins: ["tauri-plugin-paigares-pen", "tauri-plugin-paigares-android"];
+            {
+              "paigares-ink": [],
+              "paigares-ink-wasm": ["paigares-ink"],
+              "paigares-model": ["paigares-ink"],
+              "paigares-geom": ["paigares-ink", "paigares-model"],
+              "paigares-doc": (low - ["paigares-doc"]),
+              "paigares-store": (low), "paigares-sync": (low),
+              "paigares-recognize": (low), "paigares-export": (low),
+              "paigares-core": (mid),
+              "paigares-server": (top),
+              "paigares-app": (top + plugins),
+              "paigares-import-v03": ["paigares-ink", "paigares-model", "paigares-doc"],
+              "paigares-testkit": ["paigares-ink", "paigares-model"],
+              "tauri-plugin-paigares-pen": [], "tauri-plugin-paigares-android": [],
+              "xtask": ["paigares-model"]
+            } as $allowed
+            | .packages[] | .name as $crate
+            | if ($allowed | has($crate) | not) then
+                "\($crate) is not in the crate-graph rule of ci.yml"
+              else
+                .dependencies[]
+                | select(.path != null and .kind != "dev")
+                | select(.name as $dep | $allowed[$crate] | index($dep) | not)
+                | "\($crate) must not depend on \(.name)"
+              end' >"$RUNNER_TEMP/crate-graph.txt"
+          if [ -s "$RUNNER_TEMP/crate-graph.txt" ]; then
+            sed 's/^/::error::/' "$RUNNER_TEMP/crate-graph.txt"
+            exit 1
+          fi
+          echo "Every crate depends only downwards."
 
       - name: Repository scripts (shellcheck, tool tests, process checks, release versions)
         if: steps.gate.outputs.run == 'true'
@@ -140,17 +185,24 @@ jobs:
         if: steps.gate.outputs.run == 'true'
         run: cargo test --locked --doc
 
-      - name: WebAssembly builds (ink, model, geom, doc; core with the web feature)
+      - name: WebAssembly builds (ink, ink-wasm, model, geom, doc; core with the web feature)
         if: steps.gate.outputs.run == 'true'
         run: |
           cargo build --locked --target wasm32-unknown-unknown \
-            -p paigares-ink -p paigares-model -p paigares-geom -p paigares-doc
+            -p paigares-ink -p paigares-ink-wasm -p paigares-model -p paigares-geom -p paigares-doc
           cargo build --locked --target wasm32-unknown-unknown \
             -p paigares-core --no-default-features --features web
 
       - name: Themes and contrast gate
         if: steps.gate.outputs.run == 'true'
         run: cargo xtask themes --check
+
+      # Budget rows 7 and 9 against the core alone (docs/budgets.md): a release build of the core,
+      # a course of 100 pages written and reopened. The release artefacts come from the cache that
+      # pushes to main save.
+      - name: Budgets of the core (rows 7 and 9)
+        if: steps.gate.outputs.run == 'true'
+        run: cargo run --locked --release -p paigares-testkit --example budgets -- --check
 
       - name: Licences, advisories, bans, sources (cargo-deny)
         if: steps.gate.outputs.run == 'true'
@@ -159,6 +211,11 @@ jobs:
       - name: JavaScript dependencies
         if: steps.gate.outputs.run == 'true'
         run: pnpm install --frozen-lockfile
+
+      # The TypeScript of the API contract (packages/api/src/generated) equals the Rust types.
+      - name: Types of the API contract (xtask codegen)
+        if: steps.gate.outputs.run == 'true'
+        run: cargo xtask codegen --check
 
       - name: Build the JavaScript packages
         if: steps.gate.outputs.run == 'true'
@@ -208,9 +265,12 @@ jobs:
         name: Paths of the server image
         run: bash .github/scripts/changed.sh image
 
-      - name: Rust toolchain (for WebAssembly in the UI build)
+      # The UI build and the ink bench compile crates/ink/wasm (packages/ink/scripts/build-wasm.mjs).
+      - name: Rust toolchain with wasm32 (for the ink engine in the UI build)
         if: steps.gate.outputs.run == 'true'
-        run: rustup toolchain install --no-self-update
+        run: |
+          rustup toolchain install --no-self-update
+          rustup target add wasm32-unknown-unknown
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: steps.gate.outputs.run == 'true'
@@ -244,6 +304,12 @@ jobs:
       - name: End-to-end tests (Chromium, WebKit)
         if: steps.gate.outputs.run == 'true'
         run: pnpm run e2e
+
+      # Budget rows 1, 2 and 12 of the ink engine in Chromium (packages/ink/bench), alone on the
+      # runner after the e2e tests. It uses the Chromium installed above (same Playwright version).
+      - name: Ink engine bench (rows 1, 2 and 12)
+        if: steps.gate.outputs.run == 'true'
+        run: pnpm --filter @paigares/ink bench
 
       - name: Keep the Playwright report
         if: failure() && steps.gate.outputs.run == 'true'
@@ -300,7 +366,10 @@ jobs:
 
       - name: Rust toolchain (rust-toolchain.toml)
         if: steps.gate.outputs.run == 'true'
-        run: rustup toolchain install --no-self-update && rustc --version
+        run: |
+          rustup toolchain install --no-self-update
+          rustup target add wasm32-unknown-unknown
+          rustc --version
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: steps.gate.outputs.run == 'true'
@@ -382,11 +451,11 @@ jobs:
         name: Paths
         run: bash .github/scripts/changed.sh android
 
-      - name: Rust toolchain with the Android targets
+      - name: Rust toolchain with the Android targets and wasm32 (ink engine in the UI build)
         if: steps.gate.outputs.run == 'true'
         run: |
           rustup toolchain install --no-self-update
-          rustup target add aarch64-linux-android x86_64-linux-android
+          rustup target add aarch64-linux-android x86_64-linux-android wasm32-unknown-unknown
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: steps.gate.outputs.run == 'true'

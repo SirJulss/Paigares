@@ -7,7 +7,9 @@
 // events. Where it differs from the core it says so:
 // - nothing is saved; a reload starts from the seed again;
 // - stroke bytes are checked only for their version byte and bounds, not fully decoded;
-// - undo compares fields of rows (a course's title, a stroke's transform), not Loro operations.
+// - undo compares fields of rows (a course's title, a stroke's transform) and remembers which
+//   session wrote each of them last, where the core keeps keys of Loro maps and their peers. The
+//   outcome is the same (docs/api/test1.md §5).
 
 import { BackendError, type Backend, type Req, type Res } from './backend';
 import { LIMITS, OPS, type OpName } from './generated/api';
@@ -223,6 +225,11 @@ export class MockBackend implements Backend {
   readonly #ink = new Map<DocId, Map<StrokeId, InkRow>>();
   readonly #revs = new Map<DocId, number>();
   readonly #updated = new Map<string, number>();
+  /**
+   * Who wrote what last: the presence of a row (`table:key`) and each of its fields
+   * (`table:key#field`), by session. The core reads this from Loro (the last peer of a key).
+   */
+  readonly #editors = new Map<string, SessionId>();
   /** The arguments each created course or section came with, for idempotent retries. */
   readonly #created = new Map<string, string>();
   #position: Position | null = null;
@@ -764,7 +771,10 @@ export class MockBackend implements Backend {
   ): Step {
     const s = this.#session(session);
     const step: Step = new Map();
-    fn((table, key, row) => this.#put(step, table, key, row));
+    fn((table, key, row) => {
+      this.#wrote(session, table, key, this.#get(table, key), row);
+      this.#put(step, table, key, row);
+    });
     if (step.size === 0) return step;
     if (journal) {
       s.undo.push(step);
@@ -800,6 +810,30 @@ export class MockBackend implements Backend {
     const before = step.has(id) ? step.get(id)?.before : this.#get(table, key);
     step.set(id, { table, key, before, after: row } as Change);
     this.#set(table, key, row);
+  }
+
+  /** Notes `session` as the last writer of everything that differs between two states of a row. */
+  #wrote(
+    session: SessionId,
+    table: Table,
+    key: string,
+    before: Rows[Table] | undefined,
+    after: Rows[Table] | undefined,
+  ): void {
+    const id = `${table}:${key}`;
+    if (!before !== !after) this.#editors.set(id, session);
+    const b = (before ?? {}) as unknown as Record<string, unknown>;
+    const a = (after ?? {}) as unknown as Record<string, unknown>;
+    for (const field of new Set([...Object.keys(b), ...Object.keys(a)])) {
+      if (!sameValue(b[field], a[field])) this.#editors.set(`${id}#${field}`, session);
+    }
+  }
+
+  /** Whether `session` wrote a row's presence, or one of its fields, last (or nobody did). */
+  #wroteLast(session: SessionId, c: Change, field?: string): boolean {
+    const id = `${c.table}:${c.key}`;
+    const editor = this.#editors.get(field === undefined ? id : `${id}#${field}`);
+    return editor === undefined || editor === session;
   }
 
   #get(table: Table, key: string): Rows[Table] | undefined {
@@ -896,8 +930,9 @@ export class MockBackend implements Backend {
 
   /**
    * Undoes or redoes the session's last step. Each change is reverted only while its key still
-   * holds what the step wrote (I10: undo never takes back another window's change); a step that
-   * another window overrode completely is dropped and the next one is tried.
+   * holds what the step wrote and the session itself wrote it last (I10: undo never takes back
+   * another window's change), and only where its page or course is still there; a step that
+   * changes nothing is dropped and the next one is tried.
    */
   #undoRedo(session: SessionId, which: 'undo' | 'redo'): UndoResult {
     const s = this.#session(session);
@@ -913,12 +948,19 @@ export class MockBackend implements Backend {
       }
       dropped = true;
       inverse = new Map();
-      // Newest change first, so a created page is checked after its own ink is gone.
-      for (const [id, c] of [...step.entries()].reverse()) {
+      // What comes back, comes back from the outside in (course, section, page, then ink), so
+      // ink never lands on a page that is not there yet. What goes, goes from the inside out,
+      // so a created page is checked after its own ink is gone.
+      const depth = { course: 0, section: 1, page: 2, ink: 4 } as const;
+      const rank = (c: Change) =>
+        c.before && c.after ? 3 : c.before ? depth[c.table] : 9 - depth[c.table];
+      const order = [...step.entries()].sort(([, x], [, y]) => rank(x) - rank(y));
+      for (const [id, c] of order) {
         const current = this.#get(c.table, c.key);
-        const next = this.#revert(c, current);
+        const next = this.#revert(session, c, current);
         if (next === SKIP) continue;
         inverse.set(id, { table: c.table, key: c.key, before: current, after: next } as Change);
+        this.#wrote(session, c.table, c.key, current, next);
         this.#set(c.table, c.key, next);
       }
     }
@@ -944,16 +986,45 @@ export class MockBackend implements Backend {
   }
 
   /**
-   * What reverting `c` writes, given the key's `current` row, or {@link SKIP}:
+   * Whether the place of a change is still part of the library: ink needs its page, a page its
+   * course (and, to come back, its section), a section its course. They are gone after a purge
+   * or when the window that made them undid that; ink is never put where nobody can reach it.
+   */
+  #placeExists(c: Change): boolean {
+    if (c.table === 'ink') {
+      const page = this.#pages.get(c.key.split('/')[0] ?? '');
+      return page !== undefined && this.#courses.has(page.course);
+    }
+    if (c.table === 'page') {
+      const row = (c.before ?? c.after) as PageRow;
+      return (
+        this.#courses.has(row.course) && (c.after !== undefined || this.#sections.has(row.section))
+      );
+    }
+    if (c.table === 'section') {
+      return this.#courses.has(((c.before ?? c.after) as SectionRow).course);
+    }
+    return true;
+  }
+
+  /**
+   * What reverting `c` writes, given the key's `current` row, or {@link SKIP}. Nothing is
+   * written where the place is gone ({@link #placeExists}) or where another session wrote last:
    * - a removed row comes back only while the key is still empty;
    * - a created stroke goes; a created page, section or course goes only while it holds
    *   nothing (no ink, pages or sections that another session added), else it stays live;
    * - a changed row gets back each field that still holds the value the step wrote.
    */
-  #revert(c: Change, current: Rows[Table] | undefined): Rows[Table] | undefined | typeof SKIP {
-    if (!c.after) return current ? SKIP : c.before;
+  #revert(
+    session: SessionId,
+    c: Change,
+    current: Rows[Table] | undefined,
+  ): Rows[Table] | undefined | typeof SKIP {
+    if (!this.#placeExists(c)) return SKIP;
+    if (!c.after) return current || !this.#wroteLast(session, c) ? SKIP : c.before;
     if (!current) return SKIP;
     if (!c.before) {
+      if (!this.#wroteLast(session, c)) return SKIP;
       if (c.table === 'page' && (this.#ink.get(c.key)?.size ?? 0) > 0) return SKIP;
       if (c.table === 'section' && [...this.#pages.values()].some((p) => p.section === c.key)) {
         return SKIP;
@@ -970,6 +1041,7 @@ export class MockBackend implements Backend {
     for (const field of new Set([...Object.keys(before), ...Object.keys(after)])) {
       if (sameValue(before[field], after[field])) continue;
       if (!sameValue(next.get(field), after[field])) continue;
+      if (!this.#wroteLast(session, c, field)) continue;
       if (before[field] === undefined) next.delete(field);
       else next.set(field, before[field]);
       changed = true;
@@ -980,7 +1052,9 @@ export class MockBackend implements Backend {
   /**
    * Where a step happened: a course that appeared or went to the trash is in the library, a
    * section that did is in its course; otherwise the changed ink, then the changed page, then a
-   * renamed course (library) or its paper (course).
+   * renamed course (library) or its paper (course). A page that is gone (its creation was
+   * undone) answers the last page of its section, where the UI shows the empty page that
+   * stands for it, or the course when the section has no page left.
    */
   #location(step: Step): Location | undefined {
     const changes = [...step.values()];
@@ -1001,7 +1075,7 @@ export class MockBackend implements Backend {
       const first = ink.find((c) => c.after) ?? ink[0];
       const page = first?.key.split('/')[0] ?? '';
       const p = this.#pages.get(page);
-      if (!p) return { at: 'library' };
+      if (!p) return this.#goneLocation(changes, page);
       const rect = unionRect(
         ink
           .filter((c) => c.key.startsWith(`${page}/`))
@@ -1016,7 +1090,8 @@ export class MockBackend implements Backend {
     }
     const page = changes.find((c) => c.table === 'page');
     if (page) {
-      const p = (page.after ?? page.before) as PageRow;
+      if (!page.after) return this.#goneLocation(changes, page.key);
+      const p = page.after as PageRow;
       return { at: 'page', course: p.course, section: p.section, page: p.id };
     }
     const course = changes.find((c) => c.table === 'course');
@@ -1028,6 +1103,17 @@ export class MockBackend implements Backend {
         : { at: 'library' };
     }
     return undefined;
+  }
+
+  /** The location that stands for a page the step removed: the last page of its section. */
+  #goneLocation(changes: Change[], page: DocId): Location {
+    const was = changes.find((c) => c.table === 'page' && c.key === page)?.before as
+      PageRow | undefined;
+    if (!was) return { at: 'library' };
+    const last = this.#livePages(was.section).at(-1);
+    return last
+      ? { at: 'page', course: was.course, section: was.section, page: last.id }
+      : { at: 'course', course: was.course };
   }
 
   // -------------------------------------------------------------------------------------------

@@ -1550,3 +1550,94 @@ fn the_core_thread_answers_many_callers_and_groups_their_writes() {
     handle.unsubscribe(sub);
     handle.release("main");
 }
+
+/// The two undo rules beyond "the key still holds what the step wrote", and where undo goes
+/// when the page of the step is gone (`docs/api/test1.md` §5 and §6.6). The MockBackend passes
+/// the same two scenarios (`packages/api/src/mock.test.ts`).
+#[test]
+fn undo_leaves_keys_of_other_windows_and_pages_that_are_gone() {
+    let w = World::new();
+    let (a, b) = (w.session(), w.session());
+    let c = w.course(a, "Theoretische Informatik");
+    let rename = |session, title: &str| {
+        let r = CourseRename {
+            session,
+            course: c.course,
+            title: title.into(),
+        };
+        w.core.run::<CourseRename>(&r, None).unwrap();
+    };
+    let title = || w.library().courses[0].title.clone();
+
+    // B wrote the title last, although it reads as A's step left it: A's undo skips the
+    // rename and takes back A's stroke instead.
+    let kept = w.write(a, c.page);
+    rename(a, "A");
+    rename(b, "B");
+    rename(b, "A");
+    let undone = w.undo(a);
+    assert_eq!(undone.ink[0].removed, vec![kept]);
+    assert_eq!(title(), "A");
+    w.undo(b);
+    assert_eq!(title(), "B");
+    w.undo(b);
+    assert_eq!(title(), "A");
+    assert_eq!(w.redo(a).ink[0].upserted, vec![kept]);
+    assert!(!w.redo(a).applied, "the skipped rename left the journal");
+    assert_eq!(title(), "A");
+
+    // A's stroke makes page 2; B writes on it and takes that back. A's undo empties the page,
+    // so it goes, and the answer names the last page of the lecture without a rectangle.
+    let page2 = DocId(w.id());
+    let new_page = Some(NewPage {
+        course: c.course,
+        section: c.section,
+    });
+    let mine = w.stroke(1.0, 1.0);
+    w.add_to(a, page2, new_page, vec![mine.clone()]).unwrap();
+    w.write(b, page2);
+    w.undo(b);
+    let undone = w.undo(a);
+    assert_eq!(undone.ink.len(), 1);
+    assert_eq!(
+        (undone.ink[0].page, &undone.ink[0].removed),
+        (page2, &vec![mine.id])
+    );
+    assert_eq!(
+        undone.location,
+        Some(Location::Page {
+            course: c.course,
+            section: c.section,
+            page: c.page,
+            rect: None
+        })
+    );
+    assert_eq!(w.pages(c.course, c.section).pages.len(), 1);
+
+    // B's redo would put its stroke where nobody can reach it: nothing happens.
+    assert!(!w.redo(b).applied);
+    let gone = w.core.ink(&InkPage { page: page2 }).unwrap_err();
+    assert_eq!(key(&gone), "error.page_not_found");
+
+    // A's redo brings the page back with A's stroke and goes there.
+    let redone = w.redo(a);
+    assert!(
+        matches!(redone.location, Some(Location::Page { page, rect: Some(_), .. }) if page == page2)
+    );
+    assert_eq!(w.ids_on(page2), vec![mine.id]);
+
+    // With no page left in the lecture the answer is the course.
+    w.undo(a);
+    let trash = PageTrash {
+        session: b,
+        page: c.page,
+    };
+    w.core.run::<PageTrash>(&trash, None).unwrap();
+    let page3 = DocId(w.id());
+    w.add_to(a, page3, new_page, vec![w.stroke(2.0, 2.0)])
+        .unwrap();
+    assert_eq!(
+        w.undo(a).location,
+        Some(Location::Course { course: c.course })
+    );
+}

@@ -10,7 +10,8 @@
 //!   `subscribe` delivers core events over a channel;
 //! - the core on its own thread ([`CoreHandle`]): a command queues its call and awaits the
 //!   answer, so neither the main thread nor the WebView ever waits for the disk;
-//! - the data in the platform's data directory under the app id (`library.sqlite`);
+//! - the data in the platform's data directory under the app id (`library.sqlite`), or in the
+//!   directory [`DATA_DIR_ENV`] names (tests, support);
 //! - a window's sessions and subscriptions end when the window closes or reloads;
 //! - `pg://`: a GET-only scheme for blobs and thumbnails, served to this app's own WebView only;
 //! - plugin wiring: dialog, fs (only files the person picked in a dialog), clipboard-manager
@@ -37,6 +38,10 @@ use tauri::http::{Method, Request, Response, StatusCode, header};
 use tauri::ipc::{Channel, InvokeBody};
 use tauri::webview::PageLoadEvent;
 use tauri::{Manager, Runtime, State, Webview, WindowEvent};
+
+/// Names another data directory than the platform's (`PAIGARES_DATA_DIR=/path paigares-next`):
+/// the real-app tests give every run its own, and support can look at a copy of a library.
+pub const DATA_DIR_ENV: &str = "PAIGARES_DATA_DIR";
 
 /// The answer when the core's thread is gone: the app is shutting down.
 fn unavailable() -> ApiError {
@@ -132,10 +137,15 @@ async fn unsubscribe(core: State<'_, CoreHandle>, id: u32) -> Result<(), ApiErro
     Ok(())
 }
 
-/// Opens the core on the platform's data directory (or `data_dir`, in tests) and hands it to
-/// the app, on its own thread. Opening recovers after a crash. If it fails (the disk is gone,
-/// another process holds the database), the app does not start rather than show an empty
-/// library.
+/// The directory [`DATA_DIR_ENV`] names; an empty value counts as unset.
+fn data_dir_override(value: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    value.filter(|v| !v.is_empty()).map(PathBuf::from)
+}
+
+/// Opens the core on `data_dir` (tests, [`DATA_DIR_ENV`]) or the platform's data directory and
+/// hands it to the app, on its own thread. Opening recovers after a crash. If it fails (the disk
+/// is gone, another process holds the database), the app does not start rather than show an
+/// empty library.
 fn start_core<R: Runtime>(
     app: &tauri::AppHandle<R>,
     data_dir: Option<PathBuf>,
@@ -220,7 +230,12 @@ pub fn run() {
         builder = builder.plugin(tauri_plugin_paigares_android::init());
     }
     let result = with_commands(builder)
-        .setup(|app| start_core(app.handle(), None))
+        .setup(|app| {
+            start_core(
+                app.handle(),
+                data_dir_override(std::env::var_os(DATA_DIR_ENV)),
+            )
+        })
         .register_uri_scheme_protocol("pg", |_ctx, request| pg_respond(&request))
         .run(tauri::generate_context!());
     if let Err(e) = result {
@@ -232,6 +247,10 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use paigares_core::BackingError;
     use paigares_model::ops::first_page_id;
     use paigares_model::wire::{CallFrame, InkBatch, InkRecord};
     use paigares_model::{DocId, Id, SectionId, StrokeId};
@@ -387,5 +406,155 @@ mod tests {
         drop(webview);
         drop(app);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_environment_can_name_the_data_directory() {
+        assert_eq!(data_dir_override(None), None);
+        assert_eq!(data_dir_override(Some("".into())), None);
+        assert_eq!(
+            data_dir_override(Some("/tmp/paigares-test".into())),
+            Some(PathBuf::from("/tmp/paigares-test"))
+        );
+    }
+
+    /// Memory storage whose compaction fails on demand: the one thing that makes the core send
+    /// `save_failed` and `saved`.
+    struct Flaky(paigares_core::MemoryBacking, Arc<AtomicBool>);
+
+    impl paigares_core::Backing for Flaky {
+        fn catalogue(&mut self) -> Result<Vec<paigares_core::DocMeta>, BackingError> {
+            self.0.catalogue()
+        }
+        fn load(&mut self, doc: DocId) -> Result<Option<paigares_core::StoredDoc>, BackingError> {
+            self.0.load(doc)
+        }
+        fn apply(&mut self, writes: Vec<paigares_core::Write>) -> Result<(), BackingError> {
+            self.0.apply(writes)
+        }
+        fn compact(&mut self, doc: DocId, snapshot: &[u8]) -> Result<(), BackingError> {
+            if self.1.load(Ordering::Relaxed) {
+                return Err(BackingError::Full("test".into()));
+            }
+            self.0.compact(doc, snapshot)
+        }
+        fn kv_get(&mut self, key: &str) -> Result<Option<Vec<u8>>, BackingError> {
+            self.0.kv_get(key)
+        }
+    }
+
+    /// The core's events (`docs/api/test1.md` §7) reach a window over a Tauri channel, as the
+    /// JSON the UI's `ApiEvent` describes, `save_failed` and `saved` included; a subscription
+    /// ends with `unsubscribe` and with its window.
+    #[test]
+    fn events_reach_the_window_over_a_channel() {
+        let app = with_commands(mock_builder())
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        let full = Arc::new(AtomicBool::new(false));
+        let options = paigares_core::Options {
+            snapshot_updates: 1,
+            ..Default::default()
+        };
+        let backing = Flaky(paigares_core::MemoryBacking::new(), full.clone());
+        let env = Arc::new(paigares_core::SystemEnv);
+        let core = Core::with(CoreRole::Device, Box::new(backing), env, options).unwrap();
+        app.manage(core.spawn());
+        let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+        let call = |name: &str, args: serde_json::Value| {
+            let body = serde_json::json!({"name": name, "args": args});
+            invoke(&webview, "call", InvokeBody::Json(body)).map(json)
+        };
+        let session = call("session.open", serde_json::json!({})).unwrap()["session"].clone();
+
+        // The channel a window passes to `subscribe`; here its messages land in a queue.
+        let (tx, rx) = std::sync::mpsc::channel::<serde_json::Value>();
+        let listen = |tx: std::sync::mpsc::Sender<serde_json::Value>| {
+            Channel::<Event>::new(move |body| {
+                if let InvokeResponseBody::Json(text) = body {
+                    let _ = tx.send(serde_json::from_str(&text).unwrap());
+                }
+                Ok(())
+            })
+        };
+        let topics: Vec<Topic> = serde_json::from_value(serde_json::json!([
+            {"topic": "library"}, {"topic": "trash"}, {"topic": "status"},
+            {"topic": "session", "session": session},
+        ]))
+        .unwrap();
+        let view: &Webview<MockRuntime> = webview.as_ref();
+        let id = tauri::async_runtime::block_on(subscribe(
+            view.clone(),
+            app.state::<CoreHandle>(),
+            topics,
+            listen(tx.clone()),
+        ))
+        .unwrap();
+        let next = || rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        let types = |n: usize| -> Vec<serde_json::Value> { (0..n).map(|_| next()).collect() };
+        let has =
+            |events: &[serde_json::Value], kind: &str| events.iter().any(|e| e["type"] == kind);
+
+        // A change with a failing compaction: the change is saved and announced, and the status
+        // topic says that background saving failed.
+        full.store(true, Ordering::Relaxed);
+        let (course, section) = (
+            DocId(Id::v7(1_797_400_000_000, [1; 10])),
+            SectionId(Id::v7(1_797_400_000_000, [2; 10])),
+        );
+        let create = serde_json::json!({"session": session, "id": course, "section": section, "title": "Analysis"});
+        call("course.create", create).unwrap();
+        let events = types(3);
+        assert!(has(&events, "library_changed"), "{events:?}");
+        let undo = events.iter().find(|e| e["type"] == "undo_changed").unwrap();
+        assert_eq!(undo["session"], session);
+        assert_eq!(undo["undo"]["can_undo"], true);
+        let failed = events.iter().find(|e| e["type"] == "save_failed").unwrap();
+        assert_eq!(failed["error"]["code"], "storage_full");
+        assert_eq!(failed["error"]["retryable"], true);
+
+        // Saving works again: `saved`, once.
+        full.store(false, Ordering::Relaxed);
+        let rename =
+            serde_json::json!({"session": session, "course": course, "title": "Analysis 1"});
+        call("course.rename", rename).unwrap();
+        let events = types(3);
+        assert!(
+            has(&events, "saved") && has(&events, "library_changed"),
+            "{events:?}"
+        );
+
+        // The same command over IPC, as the WebView sends it: the channel is a string.
+        let body = serde_json::json!({"topics": [{"topic": "library"}], "events": "__CHANNEL__:7"});
+        let second = json(invoke(&webview, "subscribe", InvokeBody::Json(body)).unwrap());
+        assert_ne!(second, serde_json::json!(id));
+
+        // After `unsubscribe` nothing arrives; a closed window ends what is left.
+        let body = serde_json::json!({"id": id});
+        invoke(&webview, "unsubscribe", InvokeBody::Json(body)).unwrap();
+        call(
+            "course.trash",
+            serde_json::json!({"session": session, "course": course}),
+        )
+        .unwrap();
+        let other = tauri::async_runtime::block_on(subscribe(
+            view.clone(),
+            app.state::<CoreHandle>(),
+            vec![Topic::Library],
+            listen(tx),
+        ))
+        .unwrap();
+        assert_ne!(other, id);
+        app.state::<CoreHandle>().release("main");
+        let session = call("session.open", serde_json::json!({})).unwrap()["session"].clone();
+        let create = serde_json::json!({"session": session, "id": DocId(Id::v7(1_797_400_000_001, [4; 10])),
+            "section": SectionId(Id::v7(1_797_400_000_001, [5; 10])), "title": "Algebra"});
+        call("course.create", create).unwrap();
+        assert!(
+            rx.recv_timeout(std::time::Duration::from_millis(300))
+                .is_err()
+        );
     }
 }

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ApiEvent, Topic } from './model';
 
 const calls: { cmd: string; args: unknown }[] = [];
 let answer: unknown = null;
@@ -17,7 +18,7 @@ vi.mock('@tauri-apps/api/core', () => ({
   },
 }));
 
-const { TauriBackend } = await import('./tauri');
+const { TauriBackend, tauriCore } = await import('./tauri');
 const { BackendError } = await import('./backend');
 const { decodeCallFrame, encodeInkBatch } = await import('./wire');
 
@@ -84,5 +85,37 @@ describe('TauriBackend', () => {
     expect(calls.filter((c) => c.cmd === 'unsubscribe')).toEqual([
       { cmd: 'unsubscribe', args: { id: 7 } },
     ]);
+  });
+
+  it('hands every event of the channel to the listener until it unsubscribes', async () => {
+    answer = 3;
+    const api = new TauriBackend();
+    const seen: ApiEvent[] = [];
+    const topics: Topic[] = [{ topic: 'status' }, { topic: 'session', session }];
+    const off = api.events(topics, (event) => seen.push(event));
+    const sent = calls[0]?.args as { topics: Topic[]; events: { onmessage(m: unknown): void } };
+    expect(sent.topics).toEqual(topics);
+    // What the shell sends over the channel: the events of docs/api/test1.md §7 as JSON.
+    const error = { code: 'storage_full', msg_key: 'error.storage_full', retryable: true };
+    const events: ApiEvent[] = [
+      { type: 'save_failed', error },
+      { type: 'saved' },
+      { type: 'undo_changed', session, undo: { can_undo: true, can_redo: false } },
+    ];
+    for (const event of events) sent.events.onmessage(event);
+    expect(seen).toEqual(events);
+    off();
+    sent.events.onmessage({ type: 'saved' });
+    expect(seen).toHaveLength(3);
+  });
+
+  it('exposes invoke and Channel for the pen helper bridge', async () => {
+    answer = { enabled: true };
+    expect(await tauriCore.invoke('plugin:paigares-pen|status')).toEqual({ enabled: true });
+    expect(calls).toEqual([{ cmd: 'plugin:paigares-pen|status', args: undefined }]);
+    const got: unknown[] = [];
+    const channel = new tauriCore.Channel<unknown>((m) => got.push(m));
+    channel.onmessage('batch');
+    expect(got).toEqual(['batch']);
   });
 });

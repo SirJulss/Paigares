@@ -7,8 +7,8 @@
  * .wasm file (it has no `connect-src 'self'`).
  */
 export async function wasmBytes(): Promise<Uint8Array<ArrayBuffer>> {
-  const { default: base64 } = await import('../../wasm/paigares_ink.wasm.js');
-  const text = atob(base64);
+  // One character per byte (U+0000 to U+00FF); see scripts/build-wasm.mjs.
+  const { default: text } = await import('../../wasm/paigares_ink.wasm.js');
   const bytes = new Uint8Array(text.length);
   for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
   return bytes;

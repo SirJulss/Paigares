@@ -12,6 +12,7 @@ section; write "none" where a section really has nothing. Delete these comments.
 | Milestone | M<n> |
 | Scope tier | v1 / v1.1 (plan, "Umfang") |
 | Spec status | draft / ready / built / passed |
+| Beauty tier | frequent (bar 9) / rare (bar 8), from the actions at rest (ADR-0036) |
 | Depends on | screens this one builds on (a blocked screen blocks this one) |
 
 ## Job
@@ -115,9 +116,11 @@ Budget rows this screen touches (`docs/budgets.md`) and how the tests measure th
 
 Filled in after the round; the evidence lives in `docs/reviews/<id>/<date>/` (see `docs/reviews/README.md`).
 
-| Date | Loop | Minimalismus | Gesamtwirkung hell | Gesamtwirkung dunkel | Praktikabilität | Zu viel? | Result | Evidence |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| | 1 | | | | | | pass / fail / blocked | [docs/reviews/<id>/<date>/](../reviews/) |
+The tier (ADR-0036) follows from the frequencies in "Registry actions" of the actions the screen shows at rest. **Frequent:** at least one action of frequency M or L; every counted score must be at least 9, and after three failed loops the screen is blocked until the owner decides. **Rare:** every action at rest is W or R; the bar is 8, the screen never blocks a release, and open findings become issues. The round writes the tier into `summary.md`, and the header of `summary.md` ends with the line CI reads: `Result: pass` (a note in parentheses may follow, such as `(uncalibrated)`), `Result: fail` or `Result: blocked`.
+
+| Date | Loop | Tier (bar) | Minimalismus | Gesamtwirkung hell | Gesamtwirkung dunkel | Praktikabilität | Zu viel? | Result | Evidence |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| | 1 | frequent (9) / rare (8) | | | | | | pass / fail / blocked | [docs/reviews/<id>/<date>/](../reviews/) |
 
 ## Open questions
 

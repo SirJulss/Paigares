@@ -79,6 +79,27 @@ expect pass '["ui"]' 'a complete passed round'
 base_repo; changelogs; echo '<p></p>' >>packages/ui/src/screens/Library.svelte; round library 'Result: fail'
 expect fail '["ui"]' 'a failed round'
 
+base_repo; changelogs; echo '<p></p>' >>packages/ui/src/screens/Library.svelte; round library 'Result: pass'
+expect pass '["ui"]' 'a passed round without a note'
+
+base_repo; changelogs; echo '<p></p>' >>packages/ui/src/screens/Library.svelte; round library 'Result: pass (rare screen, bar 8)'
+expect pass '["ui"]' 'a passed round with a note in parentheses (ADR-0036 tier)'
+
+base_repo; changelogs; echo '<p></p>' >>packages/ui/src/screens/Library.svelte; round library $'Result: pass\r'
+expect pass '["ui"]' 'a passed round written with CRLF line endings'
+
+base_repo; changelogs; echo '<p></p>' >>packages/ui/src/screens/Library.svelte; round library 'Result: blocked'
+expect fail '["ui"]' 'a blocked round'
+
+base_repo; changelogs; echo '<p></p>' >>packages/ui/src/screens/Library.svelte; round library 'Result: passive'
+expect fail '["ui"]' 'a result word that only starts with pass'
+
+base_repo; changelogs; echo '<p></p>' >>packages/ui/src/screens/Library.svelte; round library $'Result: fail\nResult: pass'
+expect fail '["ui"]' 'the first result line decides'
+
+base_repo; changelogs; echo '<p></p>' >>packages/ui/src/screens/Library.svelte; round library 'Tier: frequent (bar 9)'
+expect fail '["ui"]' 'a round without a result line'
+
 base_repo; changelogs; echo '<p></p>' >>packages/ui/src/screens/Library.svelte; round library 'Result: pass' rater-2.md
 expect fail '["ui"]' 'a round without the second rater'
 

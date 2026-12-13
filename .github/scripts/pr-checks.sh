@@ -8,7 +8,11 @@
 # 2. Beauty round: a pull request that changes UI files carries the label ui or no-visual-change.
 #    With ui, every screen it touches has its spec docs/screens/<id>.md and a new, complete round
 #    folder docs/reviews/<id>/<YYYY-MM-DD>/ whose summary.md says "Result: pass" (plan,
-#    Schönheits- und Praktikabilitätsrunde, steps 2 and 10).
+#    Schönheits- und Praktikabilitätsrunde, steps 2 and 10). The bar depends on the tier the round
+#    records (ADR-0036: 9 for frequent screens, 8 for rare ones); the round applies it, so CI reads
+#    only the verdict: the first line of summary.md that starts with "Result:". It passes when that
+#    line is "Result: pass", optionally followed by a note such as "(uncalibrated)" or the tier;
+#    "Result: fail", "Result: blocked", anything else or no such line fails.
 # 3. Screenshot baselines change only in pull requests labelled ui-baseline.
 #
 # The checkout is the merge commit, so HEAD^1 is the base and `git diff HEAD^1 HEAD` the change.
@@ -29,6 +33,12 @@ unreleased_changed() {
   before="$(git show "HEAD^1:$1" 2>/dev/null | unreleased || true)"
   after="$(unreleased <"$1" 2>/dev/null || true)"
   [ "$before" != "$after" ]
+}
+
+# The verdict of a round: the first line of its summary.md that starts with "Result:", without a
+# trailing carriage return; empty when there is none.
+round_verdict() {
+  { grep -m1 -E '^Result:' "$1" 2>/dev/null || true; } | tr -d '\r'
 }
 
 errors=0
@@ -78,8 +88,9 @@ if changed "$ui_paths" || has_label ui; then
       for report in "${reports[@]}"; do
         [ -s "$round/$report" ] || error "The round $round lacks $report (docs/reviews/README.md lists the reports)." "$round/summary.md"
       done
-      if ! grep -Eq '^Result: pass( \(uncalibrated\))?$' "$round/summary.md" 2>/dev/null; then
-        error "$round/summary.md does not say 'Result: pass': a screen merges only after a passed round." "$round/summary.md"
+      verdict="$(round_verdict "$round/summary.md")"
+      if ! grep -Eq '^Result: pass([[:space:]]|$)' <<<"$verdict"; then
+        error "$round/summary.md does not say 'Result: pass' (it says '${verdict:-nothing}'): a screen merges only after a passed round." "$round/summary.md"
       fi
     done <<<"$new_rounds"
 
