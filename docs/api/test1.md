@@ -62,7 +62,7 @@ All integers are little-endian. An id is its 16 UUID bytes (big-endian, as the U
 | 10 + N | J | arguments: JSON (UTF-8), the request without `payload` |
 | 10 + N + J | rest | payload: the ink batch of a `command_bin`; empty for a `query_bin` |
 
-Rejected: wrong magic (`magic`), bad name (`name`), short input (`truncated`).
+Rejected: wrong magic (`magic`), bad name (`name`), short input (`truncated`). A frame above `FRAME_MAX`, or arguments above 1 MiB, is `payload_too_large` with the same key `error.frame_invalid` and reason `too_large`. The app shell checks the size of a frame before it copies it, also when Tauri hands the frame over as a JSON array of numbers (`crates/app/src/lib.rs`).
 
 ### 3.2 Ink batch v1
 
@@ -138,8 +138,10 @@ Requests and responses are the Rust types of the same name (`ops.rs`); TypeScrip
 
 | Name | Kind | Request → response | Undo | Errors |
 | --- | --- | --- | --- | --- |
-| `session.open` | command | `{}` → `SessionOpened {session, user, undo_limit}` | no | – |
+| `session.open` | command | `{}` → `SessionOpened {session, user, undo_limit}` | no | – (a window holds at most 16 sessions; see below) |
 | `session.close` | command | `{session}` → null | no | – |
+
+**Caps per window.** The core counts sessions and subscriptions per window (the owner the shell names, §2.1). A window holds at most 16 sessions and 64 subscriptions. With one more, the oldest is closed and no error is returned: a leak in the UI must not lock a window out. A command that names a closed session fails with `not_found`: `error.session_unknown`. One subscription names at most 4,096 topics (the editor names one per page of a lecture); more is `payload_too_large` with `error.payload_too_large` and the parameter `max`.
 
 ### 6.2 Library and courses
 
@@ -180,7 +182,7 @@ Requests and responses are the Rust types of the same name (`ops.rs`); TypeScrip
 | --- | --- | --- | --- | --- |
 | `ink.page` | query_bin | `{page}` → ink batch of all strokes | – | `error.page_not_found` |
 | `ink.strokes` | query_bin | `{page, ids}` → ink batch of those ids still on the page | – | `error.page_not_found`; `payload_too_large`: `error.too_many_ids` |
-| `ink.add` | command_bin | `{session, page, new_page?}` + ink batch → `Applied` | yes | `not_found`: `error.page_not_found`, `error.course_not_found`, `error.section_not_found`; `bad_request`: `error.batch_invalid`, `error.stroke_invalid`; `conflict`: `error.stroke_exists`, `error.page_elsewhere` |
+| `ink.add` | command_bin | `{session, page, new_page?}` + ink batch → `Applied` | yes | `not_found`: `error.page_not_found`, `error.course_not_found`, `error.section_not_found`; `bad_request`: `error.batch_invalid`, `error.stroke_invalid`, `error.bad_arguments` (reason `page`: the id of a new page is not a UUIDv7); `payload_too_large`: `error.batch_invalid` (reason `too_large`, a request above 4 MiB); `conflict`: `error.stroke_exists`, `error.page_elsewhere` |
 | `ink.erase` | command_bin | `{session, page, remove, parents}` + ink batch of pieces → `Applied` | yes | as add |
 | `ink.transform` | command | `{session, page, ids, matrix}` → `Applied` | yes | `error.page_not_found`, `error.in_trash`, `bad_request`: `error.matrix_invalid` |
 | `ink.restyle` | command | `{session, page, ids, colour}` → `Applied` | yes | as transform |
@@ -222,7 +224,7 @@ The undo state arrives with every command's answer and in `undo_changed`; a new 
 | `position.set` | command | `{session, course, page, y}` → null | no | `not_found`: `error.page_not_found` (also when the page is not in `course`) |
 | `position.last` | query | `{}` → `LastPosition {position?: Position {course, section, page, y, at}}` | – | – |
 
-The editor sends `position.set` when the page at the top of the view changes and, debounced, when a scroll ends; never while the pen is down. `y` is the top of the view on that page in page units. The core keeps it per course in the private document's `positions`. `position.last` answers the most recent one, or nothing when its page is gone or in the trash; at start the UI opens it when `at` is less than 2 h ago (plan, "Start"), else the library.
+The editor sends `position.set` when a lecture is ready to write on (it records where the person reads, so the app reopens the lecture even when nothing was scrolled), when the page at the top of the view changes and, debounced, when a scroll ends; never while the pen is down. Opening a lecture and laying the pages out again do not show the page indicator; it answers only to a view that moved. `y` is the top of the view on that page in page units. The core keeps it per course in the private document's `positions`. `position.last` answers the most recent one, or nothing when its page is gone or in the trash; at start the UI opens it when `at` is less than 2 h ago (plan, "Start"), else the library.
 
 ### 6.9 Trash
 
@@ -256,11 +258,11 @@ Events are hints to reload; a missed event is repaired by the next query. A scre
 
 ## 8. Error keys
 
-`error.<code>` for every `ErrorCode`, plus: `error.unknown_command` (`command`), `error.bad_arguments` (`command`, `reason`), `error.session_unknown`, `error.course_not_found`, `error.section_not_found`, `error.page_not_found`, `error.in_trash`, `error.not_in_trash`, `error.id_exists`, `error.title_empty`, `error.title_too_long` (`max`), `error.title_invalid`, `error.frame_invalid` (`reason`, `offset`), `error.batch_invalid` (`reason`, `offset` or `index`), `error.stroke_invalid` (`index`, `reason`: `id`, `stroke`, `parent`, `piece`), `error.stroke_exists`, `error.page_elsewhere`, `error.too_many_ids`, `error.matrix_invalid`, `error.same_page`, `error.other_course`, `error.theme_unknown` (`theme`). The UI translates them in `packages/i18n` (de, en).
+`error.<code>` for every `ErrorCode`, plus: `error.unknown_command` (`command`), `error.bad_arguments` (`command`, `reason`), `error.session_unknown`, `error.course_not_found`, `error.section_not_found`, `error.page_not_found`, `error.in_trash`, `error.not_in_trash`, `error.id_exists`, `error.title_empty`, `error.title_too_long` (`max`), `error.title_invalid`, `error.frame_invalid` (`reason`, `offset`; reason `too_large` comes with the code `payload_too_large`), `error.batch_invalid` (`reason`, `offset` or `index`; reason `too_large` for a request above 4 MiB, code `payload_too_large`), `error.stroke_invalid` (`index`, `reason`: `id`, `stroke`, `size` (a stroke above the size a page may hold), `parent`, `piece`), `error.stroke_exists`, `error.page_elsewhere`, `error.too_many_ids`, `error.payload_too_large` (`max`: more than 4,096 topics in one subscription), `error.matrix_invalid`, `error.same_page`, `error.other_course`, `error.theme_unknown` (`theme`). The UI translates them in `packages/i18n` (de, en).
 
 ## 9. Pen input
 
-`packages/ink/src/input/source.ts` defines how the ink engine receives samples: `InputSource.attach(target, sink)` delivers `SampleBatch`es to `InputSink.batch`. A batch belongs to one pointer with one `kind` (pen, eraser, touch, mouse), one `phase` and one `buttons` value. Phases: `hover`, `down`, `move`, `up` (the stroke is kept), `cancel` (the contact ended without a lift: `pointercancel`, a broken GTK grab, a lost pointer capture, or a lift that was lost; a pen's or a mouse's stroke ends at its last sample and is kept, a finger's is dropped) and `leave` (a hovering pen left range; never ends a contact). It holds `SAMPLE_STRIDE` = 8 float64 values per sample: `x, y` (CSS px relative to the viewport), `pressure` (0 to 1, NaN when absent), `tiltX`, `tiltY` (degrees, NaN when absent), `time` (ms on the `performance.now()` clock; never float32, which resolves only 1 ms after 2.3 h of uptime), and the contact's `width` and `height` (CSS px, NaN when the source reports no size). The batch flags `pressure`, `tilt` and `contactSize` say which values are real. Palm rejection uses the size (plan: "Kontakte über 35 px gelten nie") and falls back to proximity only when `contactSize` is false. Sources: `pointer` (DOM Pointer Events with coalesced and predicted events) and `gtk` (the Linux pen helper, batches at least every 8 ms over a Tauri Channel, wrapping the pointer source for touch and mouse; setting "Linux-Stifthelfer": Automatisch or Aus).
+`packages/ink/src/input/source.ts` defines how the ink engine receives samples: `InputSource.attach(target, sink)` delivers `SampleBatch`es to `InputSink.batch`. A batch belongs to one pointer with one `kind` (pen, eraser, touch, mouse), one `phase` and one `buttons` value. Phases: `hover`, `down`, `move`, `up` (the stroke is kept), `cancel` (the contact ended without a lift: `pointercancel`, a broken GTK grab, a lost pointer capture, the same pointer going down again, or another pen or mouse going down; a pen's or a mouse's stroke ends at its last sample and is kept, a finger's is dropped; `docs/ink/engine.md` has the rules) and `leave` (a hovering pen left range; never ends a contact). It holds `SAMPLE_STRIDE` = 8 float64 values per sample: `x, y` (CSS px relative to the viewport), `pressure` (0 to 1, NaN when absent), `tiltX`, `tiltY` (degrees, NaN when absent), `time` (ms on the `performance.now()` clock; never float32, which resolves only 1 ms after 2.3 h of uptime), and the contact's `width` and `height` (CSS px, NaN when the source reports no size). The batch flags `pressure`, `tilt` and `contactSize` say which values are real. Palm rejection uses the size (plan: "Kontakte über 35 px gelten nie") and falls back to proximity only when `contactSize` is false. Sources: `pointer` (DOM Pointer Events with coalesced and predicted events) and `gtk` (the Linux pen helper, batches at least every 8 ms over a Tauri Channel, wrapping the pointer source for touch and mouse; setting "Linux-Stifthelfer": Automatisch or Aus).
 
 ## 10. Code generation
 

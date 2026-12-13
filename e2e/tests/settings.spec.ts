@@ -2,6 +2,7 @@
 // saves, the pen rows show the highlighter's bright base colour (owner decision E8) and the
 // English summaries are sentence case.
 
+import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 
 /** Collects console errors and uncaught exceptions. */
@@ -73,5 +74,51 @@ test.describe('Settings in English', () => {
       'Fountain pen, blue',
       'Ballpoint, red',
     ]);
+  });
+});
+
+test.describe('Einstellungen, polish round 1', () => {
+  test.use({ locale: 'de-DE' });
+
+  test('the loading state has no serious axe finding', async ({ page }) => {
+    await page.goto('/?mock=demo&latency=1500#/settings');
+    await expect(page.locator('.loading[aria-busy="true"]')).toBeVisible({ timeout: 1000 });
+    const { violations } = await new AxeBuilder({ page })
+      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+      .analyze();
+    const serious = violations.filter((v) => v.impact === 'serious' || v.impact === 'critical');
+    expect(serious.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
+  });
+
+  test('the Linux pen helper stays hidden in the browser', async ({ page }) => {
+    await page.goto('/?mock=demo#/settings');
+    await expect(page.getByText('Mit dem Finger schreiben')).toBeVisible();
+    await expect(page.getByText('Linux-Stifthelfer')).toHaveCount(0);
+  });
+
+  test('only the theme the chosen appearance uses is offered', async ({ page }) => {
+    await page.goto('/?mock=demo#/settings');
+    const light = page.getByLabel('Helles Thema');
+    const dark = page.getByLabel('Dunkles Thema');
+    await expect(light).toBeVisible();
+    await expect(dark).toBeVisible();
+    await page.getByRole('radio', { name: 'Hell', exact: true }).check();
+    await expect(light).toBeVisible();
+    await expect(dark).toHaveCount(0);
+    await page.getByRole('radio', { name: 'Dunkel', exact: true }).check();
+    await expect(dark).toBeVisible();
+    await expect(light).toHaveCount(0);
+  });
+
+  test('the theme swatch sits inside its field', async ({ page }) => {
+    await page.goto('/?mock=demo#/settings');
+    const field = await page.getByLabel('Helles Thema').boundingBox();
+    const sample = await page.locator('.sample').first().boundingBox();
+    expect(field && sample).toBeTruthy();
+    if (!field || !sample) return;
+    expect(sample.x).toBeGreaterThanOrEqual(field.x);
+    expect(sample.x + sample.width).toBeLessThanOrEqual(field.x + field.width);
+    expect(sample.y).toBeGreaterThanOrEqual(field.y);
+    expect(sample.y + sample.height).toBeLessThanOrEqual(field.y + field.height);
   });
 });

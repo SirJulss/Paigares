@@ -17,3 +17,25 @@ Wichtige Änderungen an Paigares, neueste zuerst: die deutsche Fassung von `CHAN
 - Handballenerkennung: Solange du mit dem Stift arbeitest, ignoriert die App Berührungen nahe der schreibenden Hand; ein Finger scrollt, Zwei- und Drei-Finger-Tipps machen rückgängig und wiederholen.
 - Die App öffnet die letzte Seite wieder, wenn du innerhalb von 2 Stunden zurückkommst.
 - Linux: Ein Helfer liest Druck, Neigung, das Radierer-Ende und die Stifttasten aus GTK, mit Pointer Events als Rückfall; in den Einstellungen schaltest du ihn aus.
+- Der Kurs zeigt seine Vorlesungen als Kacheln mit Seitenvorschau: die neueste Vorlesung als Reihe ihrer letzten Seiten, jede ältere als Kachel mit ihrer ersten Seite und einem Stapel für weitere Seiten. Eine Kachel öffnet die Seite, die du zuletzt gelesen hast, sonst die letzte Seite mit Tinte. Pfeiltasten, Pos1 und Ende bewegen dich zwischen den Kacheln.
+- Ein Hinweis, wenn der Linux-Stifthelfer nicht verfügbar ist (er hat dreimal nicht reagiert): Du schreibst ohne Druck und Neigung weiter, bis du die App neu startest.
+- Der Editor zeigt einen Fehlerzustand mit Überschrift und „Erneut versuchen“, wenn sich eine Vorlesung nicht öffnen lässt.
+- Dein Bibliotheksordner und seine Datenbank sind unter Linux nur für dein Konto lesbar, auch die Dateien, die SQLite daneben anlegt.
+
+### Geändert
+
+- Die Seite steht im Editor mittig und mit gleichen Rändern links und rechts, bei jedem Zoom und jeder Fenstergröße; die Seitenanzeige sitzt in der oberen Ecke der Seite.
+- Datumsangaben lauten auf Englisch „6 Dec 2026“; Deutsch bleibt bei „06.12.2026“.
+- Bibliothek und Papierkorb passen auf Handys: Meldungen stehen direkt unter dem Titel, und im Papierkorb bekommen „Wiederherstellen“ und das Zeilenmenü eine eigene Zeile unter dem Namen.
+- Klarere Symbole für Lasso, Ansicht, die beiden Papierkorb-Einträge, „Auf Seite verschieben“ und den Bleistift.
+- Marker-Punkte und Farbfelder in der Leiste und in den Einstellungen zeigen auch auf dunklem Papier die helle Farbe; die Bänder auf der Seite bleiben dunkel, damit jede Tinte ihren Kontrast hält.
+- Auf dunklem Papier sind die Marker-Bänder satter, damit du Gelb, Grün, Blau, Rosa und Orange besser unterscheidest.
+- Einstellungen und Bibliothek zeigen ihren Titel und die Zurück-Taste sofort, während die Daten laden, und das Stift-Menü zeigt seine sieben Farben in einer Reihe.
+
+### Behoben
+
+- Tinte, die du schreibst, während eine Seite noch lädt, bleibt auf dem Bildschirm.
+- Eine Vorlesung, in der du geschrieben hast, ohne zu scrollen, öffnet sich beim nächsten Start wieder.
+- Ein Stiftkontakt, dessen Ende verloren geht, friert den Editor nicht mehr ein: Der nächste Druck schließt ihn, seine Tinte bleibt erhalten, und ein Fenster, das den Fokus verliert, beendet den Strich und speichert ihn.
+- Strg+Z im Papier-Menü macht die Papieränderung rückgängig, und Esc im Umbenennen-Feld des Kurses behält den alten Namen.
+- Stiftzusammenfassungen auf Englisch lauten „Highlighter, yellow“ statt mit großgeschriebener Farbe.

@@ -136,6 +136,35 @@ and decides what each contact does. Two choices the plan leaves open:
   touch-like events) would keep touches blocked forever. For such a source the pen leaves range
   when it lifts, and the 500 ms count from there.
 
+### How a contact ends
+
+Ink is never thrown away because a contact ended in an unusual way. `input/pointer.ts` gives
+every contact an end, `input/controller.ts` decides what happens to its stroke.
+
+- **Cancel keeps the stroke of a pen or a mouse.** A `cancel` batch ends the stroke at its last
+  sample and keeps it. A finger's stroke is dropped: on `cancel`, when a second finger turns
+  writing into scrolling, and when the pen arrives.
+- **What makes a `cancel`.** `pointercancel`; a lost pointer capture without a lift; the same
+  pointer going down again; another pen or mouse going down anywhere in the window (a finger
+  ends nothing, because a palm lands next to a pen that writes). The source ends the contact at
+  its last position (a cancelled event often reports 0, 0 itself) and gives the capture back.
+  WebKitWebDriver's pen sends one `pointerdown` and no `pointerup`; without this its capture
+  would keep every later press away from the rest of the app. A press that the stale capture
+  dragged over from a button beside the page starts no contact.
+- **Window blur and a hidden page.** The engine listens for `blur` of the window and for
+  `visibilitychange`. Both call `pauseStroke()`: the stroke in progress ends where it is and is
+  kept, and the pen counts as lifted. If the same pen or mouse contact is alive after all and
+  sends more samples, they start a new stroke, so nothing the person writes is left out. A
+  finger's contact is ignored from then on.
+- **`finishStroke()`** ends the stroke in progress, if there is one, and keeps it: its `op` and
+  `pen {down: false}` are emitted before it returns. An editor that closes or reloads while a
+  contact is open calls it before it removes its listeners and before `destroy()`, which drops a
+  live stroke.
+- **`PEN_MOUSE_MS` = 150.** WebKitGTK reports a pen as an emulated mouse too, and the helper's
+  first message may come after it. A mouse contact younger than 150 ms when a pen goes down is
+  that emulated mouse: its stroke is dropped, or the pen would leave a dot at every pen-down. An
+  older mouse stroke is kept.
+
 Two fingers report one after the other. A scroll step is taken when both have reported, and a
 pinch starts only once their distance changed by 8 %, so scrolling with two fingers never zooms.
 
@@ -159,6 +188,38 @@ the whole pipeline, both erasers and the lasso and hashes every result bit. The 
 `crates/ink/tests/determinism.rs` and the Vitest test `packages/ink/src/wasm/determinism.test.ts`
 compare the native and the wasm32 build against the same file,
 `crates/ink/tests/golden/pipeline-digests.txt` (4 seeds, 200 rounds, 4,800 strokes).
+
+## Ink from the core
+
+`setPageInk(page, records, keep?)` replaces the ink of a page with the records of an `ink.page`
+answer. The answer may be older than what the person sees, so two kinds of strokes are neither
+replaced nor removed: those touched by an operation that no listener has taken yet, and those in
+`keep`. The editor passes in `keep` the strokes of every operation (`opStrokes(op, page)`) that
+the core had not answered when the `ink.page` call started, or that came while it ran. A stroke
+written while a page loads therefore stays on the screen. `applyInk` applies changes from other
+windows, undo and redo; while the pen is down both wait for pen-up.
+
+## View
+
+- **Page centring.** `clampView` (`units.ts`) centres every page that fits into the host's
+  width, with the same desk on both sides at any zoom. A page wider than the host can leave
+  at most 24 units of desk beside it. Vertically the view stops at the first and last page with
+  24 units of desk.
+- **`viewport().desk`** gives, in CSS px, how far the page's left and right edges and the top
+  of the first page are from the edges of the host (`{left, right, top}`, never negative). The
+  editor places the page indicator with it: 12 px inside the page's top right corner, wherever
+  the page sits. With the page fitted, the margins are 16 px on both sides; zoomed out they are
+  equal within 1 px, the rest being the stage's snapping to device pixels.
+
+## Linux helper clock
+
+The helper stamps its messages with its own clock. `ClockSync` (`input/linux-helper.ts`) holds
+the offset to `performance.now()` and when it was measured. The sources of one window share one
+`ClockSync` (`PenHelper` in the app), so a source that starts within 30 s of the last
+measurement (`RESYNC_MS`) subscribes at once, without the 8 pings (`SYNC_PINGS`) that measure
+the offset. A new measurement runs when a pen comes into range more than 30 s after the last
+one. The real-app test counts 8 `now` calls for the first editor and none more for a lecture
+opened again.
 
 ## Measured
 

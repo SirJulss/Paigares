@@ -82,6 +82,10 @@ PAIGARES_KILL_ROUNDS=50 bash e2e/app/run.sh --no-build   # more rounds of the ki
 bash e2e/app/run.sh budgets       # release build, then budget rows 5, 7, 9 and 12 in the app (about 1 min after the build)
 ```
 
+The kill test runs 5 rounds by default and as many as `PAIGARES_KILL_ROUNDS` says. The plan's acceptance of 100 `kill -9` runs while writing is the crash harness (`cargo test -p paigares-testkit --test crash`), which kills the core without the app.
+
+**In CI** the tests run in the Linux leg of the lane `desktop` of `.github/workflows/ci.yml`, in the step "Real-app tests on Linux" (limit 10 minutes), so a pull request that breaks saving fails before it reaches `main`. `.github/scripts/changed.sh` starts the lane for Rust, JavaScript and CI changes and for `e2e/app/`; documentation alone does not start it. The step installs `webkit2gtk-driver`, `xvfb` and `xauth` with apt and `tauri-driver` 2.2.0 (`TAURI_DRIVER_VERSION` in the workflow), runs `bash e2e/app/run.sh`, and on a failure keeps the screenshots as the artefact `app-test-results` for 14 days. These steps have not run on a GitHub runner yet; the first run on a pull request is their test.
+
 They need `xvfb-run`, `WebKitWebDriver` (Debian and Ubuntu: the package `webkit2gtk-driver`; other distributions often ship it with WebKitGTK itself) and `tauri-driver` (`cargo install --locked tauri-driver`), next to what `cargo build -p paigares-app` needs. The script builds with `--features tauri/custom-protocol`: a plain `cargo build -p paigares-app` makes the development variant, which loads the UI from `http://localhost:5173` and shows an empty window without the dev server.
 
 Every test starts the app on its own empty data directory (`PAIGARES_DATA_DIR`) and removes it afterwards. Screenshots of each run land in `e2e/app/test-results/` (not committed).
@@ -89,11 +93,14 @@ Every test starts the app on its own empty data directory (`PAIGARES_DATA_DIR`) 
 | Test | What it shows |
 | --- | --- |
 | First start, a course, a stroke, undo and redo, trash and restore | The first start shows the empty Bibliothek. "Create course" opens Vorlesung 1. A stroke drawn with pointer actions is saved by the core. Rückgängig and Wiederholen change the saved ink. The course goes to the Papierkorb and comes back with its ink. |
+| A pen contact that never lifts is closed by the next press, and both are saved | WebKitWebDriver's pen goes down and never lifts. The next mouse press closes it and keeps its stroke, the mouse writes, and Rückgängig and a tool pick work again. |
 | Quit and start again | Two strokes, a scroll, the window is closed. The next start opens the page it was closed on, with both strokes, and takes a third. |
+| Written without scrolling, quit and start again | One stroke and no scroll. Opening the lecture already told the core where the person reads, and the next start opens that lecture. |
 | `kill -9` right after an acknowledged stroke | Five rounds on one library (more with `PAIGARES_KILL_ROUNDS`): a stroke, `SIGKILL` as soon as the core has answered for it, a new start. Every acknowledged stroke is there and the library, the page list and the ink read. One more kill while the last stroke's call is still on its way: that stroke is kept or lost whole, nothing else changes. |
 | Undoing the stroke that made a page | The first stroke on the empty page after page 1 makes page 2. Rückgängig takes the page away again and the view stays where it is; Wiederholen brings it back with the same id. |
 | Core events over the channel | Another session creates a course and the open Bibliothek lists it without a reload. A reloaded window loses its old session. |
 | The Linux pen helper follows its setting | The plugin answers the window. "Linux-Stifthelfer: Aus" switches the native helper off through the open editor, "Automatisch" switches it on again. |
+| The pen helper measures its clock once | The first editor sends 8 clock pings. Back to the course and into the lecture again within 30 s, the new editor subscribes without pings. |
 
 What they cannot show: a pen. WebKitWebDriver can name a pointer "pen", but it then sends the contact without its end, so the tests write with the mouse; the virtual display has no tablet either. Pressure, tilt, the eraser end, the barrel button, palm rejection and the helper's own fallback are yours to check in rows 3, 4, 13 and 15 above. A power cut is not `kill -9`: the kill leaves the operating system's cache intact (`docs/core/crash-safety.md`).
 
