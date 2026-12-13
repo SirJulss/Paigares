@@ -1,0 +1,1158 @@
+# Paigares 1.0: Neubau nach Plan
+
+## Context
+
+Paigares (heute 0.3) ist Schritt für Schritt entstanden: zuerst ein Python-Server, dann Rust, dann Tauri. Die Oberfläche wurde erst nachträglich auf Handys umgebaut, die Serverrollen haben sich unterwegs geändert. Es funktioniert: Apps für Linux, Windows, macOS und Android, ein Heimserver in Docker, und alle Builds sind grün. Die Architektur ist aber gewachsen, nicht geplant:
+- `static/js/app.js` hat 1.668 Zeilen mit globalem Zustand.
+- Das Design wurde in drei Bewertungsrunden nachträglich geflickt.
+- Diagramme, Code und Funktionsgraphen sind kaum unterstützt.
+
+Der Besitzer will einen **vollständigen Neubau mit festem Plan**: von Anfang an wissen, wie die App aussieht und was sie kann. Die App soll so gut werden, dass jede*r Studierende sie für Vorlesungsnotizen benutzen will. Vorgaben:
+- **minimal, einheitlich und schön**, bedienbar mit Stift und nur mit den Fingern;
+- **jeder Knopf wird hinterfragt**: vereinfachen, zusammenlegen, richtiger Platz, nicht zu viel auf dem Bildschirm;
+- **Vorlesungsinhalte**: Formeln, Beweise, Flowcharts, UML-Klassendiagramme, Funktionsgraphen, Graphen, Automaten, Bäume, Tabellen, Code; dazu mehr Organisation;
+- **gängige Themes**: Catppuccin, Gruvbox und weitere;
+- **zwei Server-Modi**: (a) der Heimserver übernimmt alles, auch übers Web; (b) lokale KI auf jedem Gerät, der Server synchronisiert nur;
+- **Qualitäts-Tore**: Schönheits- und Praktikabilitätsrunden, die erst bei 9/10 weitergehen; laufend Performance prüfen und Fehler suchen; die installierten UI-Skills immer wieder einsetzen.
+
+Die heutige App dient als Orientierung und Testbett. Sie wird nicht weiterentwickelt, sondern ersetzt.
+
+Deine Antworten legen den Rahmen fest:
+- Neubau im bisherigen Repo `SirJulss/paigares`, 0.3 bleibt als Branch `v0.3` erhalten (so am 13.12.2026 entschieden, statt eines neuen Repos);
+- Oberfläche auf Deutsch und Englisch;
+- in v1 zusätzlich Zusammenarbeit über den Heimserver, Tafelfoto und Karteikarten;
+- das Handy vor allem zum Lesen.
+
+Dieser Plan stützt sich auf:
+- 12 Recherchen und eine Vollständigkeitskritik: Konkurrenz, Mathe-Werkzeuge, Vorlesungsinhalte, Erkennung, Stifteingabe, Stack, Design, UX, Sync, Qualität, Zusatzfunktionen, Lehren aus 0.3;
+- vier Entwürfe: Produkt, Architektur, Oberfläche mit Designsystem, Prozess;
+- zwei Gegenprüfungen der Entwürfe und eine Schlussprüfung dieses Plans.
+
+Entwürfe und Gegenprüfungen kommen im ersten Commit nach `docs/design/`. Wo sie abweichen, gilt dieser Plan. Schweigt der Plan und widersprechen sich die Entwürfe, entscheidet:
+- das Architekturdokument über Crates, Datenformate und ADR-Nummern;
+- das Prozessdokument über Gates, Budgets und Spikes;
+- das Oberflächendokument über Tokens, Schriften, Tinten und Texte;
+- das Produktdokument über Abläufe.
+
+Jede solche Entscheidung kommt als Zeile in `docs/plan.md`.
+
+## Zielbild
+
+Paigares 1.0 ist ein Notizbuch für Informatik-Vorlesungen samt Mathe, gebaut für den Stift. Du schreibst wie auf Papier. Paigares speichert jeden Strich mit Zeitstempel und setzt daraus eine Reinschrift in LaTeX mit Formeln, Tabellen, Diagrammen und Code. Die Handschrift bleibt das Original, alles andere wird aus ihr abgeleitet.
+
+Jede App arbeitet vollständig ohne Heimserver. Der Heimserver ist über Tailscale oder WireGuard erreichbar. Er synchronisiert, liefert die Web-Oberfläche und liest auf Wunsch die Handschrift, immer mit Open-Source-Modellen und ohne Cloud.
+
+**Zielgruppe:**
+- Informatik-Studierende im Bachelor: 5–6 Module, wöchentliche Übungsblätter in 2er- und 3er-Gruppen, Stift-Convertible oder Tablet plus Android-Handy;
+- Kommiliton*innen auf deinem Server, die vielleicht kein LaTeX können.
+
+Nach der Vorlesung werden dieselben Notizen zum durchsuchbaren Kurs, zum Kartenstapel und zur Abgabe.
+
+| Prinzip | Test |
+|---|---|
+| P1 Seite zuerst | Seitenanteil beim Schreiben ≥ 80 % kompakt, ≥ 88 % mittel, ≥ 90 % breit, gemessen in Ruhe in der Ansicht Handschrift, ohne Reinschrift-Bereich und mit geschlossener Inhalt-Spalte |
+| P2 Tinte als Original | Keine Aktion ersetzt Tinte als Nebenwirkung. Ein Reinschrift-Block zeigt beim Antippen binnen 100 ms seine Striche. Jeder Export kann die Tinte enthalten |
+| P3 Platz nach Häufigkeit | In Ruhe sind nur Aktionen der Frequenz M (mehrmals pro Minute) und L (jede Vorlesung) sichtbar, keine mit zwei sichtbaren Wegen. Höchstens 8 Bedienelemente kompakt, 12 mittel und breit |
+| P4 Ein System | 0 rohe Farben oder Größen; pro Screen ≤ 5 Schriftgrößen, 3 Gewichte, 1 Akzent, 1 Icon-Familie |
+| P5 Kein Unterbrechen | Kein Dialog, Toast oder Fokuswechsel, solange der Stift aufliegt, und bis 2 s danach |
+| P6 Stift, Finger oder Tastatur allein | Jeder Kernablauf gelingt mit jeder Eingabe allein. Jede Geste hat einen sichtbaren Ersatz |
+| P7 Status nur bei Handlungsbedarf | Der Ruhezustand zeigt keinen Status. Jede Meldung sagt, was sicher ist, und nennt einen Ausweg |
+
+## Umfang
+
+v1 ist Release 1.0 und enthält nur, was in den ersten Semesterwochen gebraucht wird. v1.1 kommt vor der ersten Prüfungszeit danach. Diese Tabelle ist die einzige Quelle für Stufen.
+
+| Funktion | Stufe | Grund |
+|---|---|---|
+| 4 gespeicherte Stifte (Handy 2): Füller mit Druck, Kugelschreiber, Bleistift (nie gesetzt), Marker; 7 Tinten, 5 Markerfarben | v1 | häufigste Aktion |
+| Strich- und Präzisionsradierer, Radierende, Seitentaste; Lasso mit den 0.3-Aktionen und „Auf Seite verschieben…“ | v1 | Werkzeugsatz von 0.3 |
+| Halten zum Einrasten; Kritzeln zum Radieren (an ab M5) | v1 | Diagramme ohne Formenleiste |
+| Rückgängig über alle Seiten, Handflächenerkennung, Fingermodus, Händigkeit | v1 | Grundwerkzeug |
+| Start- und Endzeit pro Strich, Zeit pro Punkt | v1 | hält Audio ohne Migration offen |
+| Audio-Aufnahme | später | von dir nicht gewählt |
+| Eigene Tintenfarben, Lupenfenster, Platz einfügen, Druck-Kalibrierung | v1.1 | Standardwerte reichen |
+| Lineal, Geodreieck, Zirkel, Radialmenü | später | Geometrie bleibt Skizze |
+| Papierarten, A4 oder endlos, Seitenübersicht, Versionen einer Seite | v1 | Grundwerkzeug, Vertrauen |
+| PDF-Folien mit Schreibplatz darunter | v1 | Folien kommen in Woche 1 |
+| Folien neben den Notizen, Klausuransicht, Seitenlinks, Glossar | v1.1 | ab Semestermitte |
+| Kurs, Termin (Vorlesung, Übung, Blatt, Klausur), Semester aus dem Datum, Jetzt-Karte, gelernte Zeiten | v1 | nichts von Hand ablegen |
+| Übungsblätter mit Fälligkeit, Zuständigkeit, Abgabe-PDF | v1 | Blatt 1 ist in Woche 2 fällig |
+| Private Markierungen ★ ? ☐, Gliederung, Lernen-Tab | v1 | ersetzen Tags |
+| Freie Tags, Stundenplan-Import, Punktezähler | später | |
+| Geometrie-Analyse ohne Modell; Lesen von Text, Formeln, Beschriftungen, Code | v1 | Kernversprechen |
+| Ansichten Handschrift, Beides, Reinschrift; Prüfliste; „Diagramm prüfen“ | v1 | ein Drittel bis die Hälfte der Formeln braucht eine Korrektur |
+| Alternativen nach eigenen Korrekturen, MathLive | v1.1 | braucht Korrekturhistorie |
+| Text, Mathe, Umgebungen, Tabellen (auch T-Konten), Wahrheitstabellen, KV-Diagramme als Vorlage, Matrizen, Grammatiken, Automaten, Flussdiagramme, Bäume, Graphen, UML-Klassen, Funktionsgraphen mit „Exakt zeichnen“, Code (auch HTML, CSS, JavaScript), Pseudocode | v1 | enthält deine vier Beispiele; KV-Diagramme und Web-Code wegen Digitaltechnik und Webengineering |
+| Zuerst Logikgatter und Timing (Digitaltechnik), Gantt und Netzpläne (Projektmanagement), Sequenzdiagramme (Webengineering); danach Beweisbäume, Bitfelder, ER, Arrays, Turingband, CYK, Venn, Nassi-Shneiderman, B-Bäume, Histogramme | v1.1 | in v1 Skizze mit gelesenen Beschriftungen; Reihenfolge nach deinen Modulen |
+| Kommutative Diagramme, Petri-Netze, BPMN, Mindmaps, Railroad, 3D | nur Skizze | selten |
+| „+“-Blatt mit 10 Einträgen, Bilder und PDFs ablegen, getippte Textbox | v1 | ein Einstieg für Nicht-Handschriftliches |
+| Tafelfoto mit Ecken, 3 Filtern, Ablage per Zeitfenster | v1 | deine Wahl |
+| Text in Tafelfotos suchen, „Teilen an Paigares“ | v1.1 | 1.024 Bild-Tokens pro Foto |
+| Karteikarten: Vorschläge, Lasso → Karte, FSRS, 2 Knöpfe | v1 | deine Wahl |
+| Bildverdeckung, Anki-Export, eigene FSRS-Parameter, Lernzettel, Markdown, Typst-Quelle | v1.1 | stabile Karten-IDs ab v1 |
+| Konten, Rollen, mehrere Schreibende pro Seite, Präsenz, Rückgängig pro Person, gemeinsames Blatt | v1 | deine Wahl |
+| Live-Striche beim Zeichnen, Folgen-Modus, „Eigene Kopie anlegen“ | v1.1 | Grundlagen liegen ab v1 |
+| Offline-first, Sync, Koppeln, Servermodi (a) und (b), Web-UI, LaTeX-PDF im Container, Papierkorb, Backups, Archiv | v1 | feste Vorgabe |
+| Lern-PDF, Handschrift-PDF, LaTeX-Projekt, Abgabe-PDF, Formel kopieren | v1 | erste Wochen |
+| Offline-Web-App fürs iPad | v1.1 | braucht Service Worker |
+| Kommentare, öffentliche Links, Sync ohne Server, Ende-zu-Ende-Verschlüsselung, InkML, Xournal++, mehrere Fenster | später | Lesen und Suche am Server brauchen lesbare Daten |
+| Deutsch und Englisch, 19 Theme-Varianten, Kürzel, Befehlspalette, Screenreader | v1 | feste Vorgabe |
+| Solarized, Everforest, One, GitHub, Ayu, Tokyo Night Day | v1.1 | brauchen Farbanpassungen |
+| Native iOS-App; Cloud-KI, Telemetrie, KI-Chat, Zusammenfassungen, Gleichungen lösen, Code ausführen | nie | iPad nutzt die Web-UI; Datenschutz und Open-Source-Regel |
+| Schwebende Leiste, Theme-Editor, Smart Folders, Sticker, Haftnotizen, Pixel-Radierer, automatisches Glätten der Tinte | nie | verdeckt die Seite oder bricht Erkennung und Export |
+
+## Geräte und Rollen
+
+| Gerät | Aufgaben | Öffnet in | Liest „Automatisch“ | Hält lokal |
+|---|---|---|---|---|
+| Handy (< 600 dp) | Lesen, Suchen, Lernen, Tafelfoto, kleine Korrekturen | Reinschrift | Heimserver; 0,8B-Modell nur als Opt-in nach SP-PHONE-AI | alle Kursdokumente mit Karten, Seiten der letzten 14 Tage und angehefteter Kurse, 2 GiB Blob-Cache |
+| Tablet, Convertible | Vorlesungen und Blätter schreiben | Handschrift; Beides ab 840 dp | dieses Gerät mit Modellen (Desktop-OS oder am Laden), sonst Server | alles |
+| Laptop ohne Stift | Organisieren, Tippen, Prüfen, Export, Abgabe | Beides | dieses Gerät mit Modellen | alles |
+| Browser, auch iPad | Lesen, Korrigieren; Schreiben in Modus (a) | Reinschrift | Server in (a), niemand in (b) | Outbox ungesendeter Striche |
+
+| | Modus (a): Server macht alles | Modus (b): Server synchronisiert nur |
+|---|---|---|
+| Handschrift lesen | Server für Geräte auf „Automatisch“ oder „Heimserver“ und für Browser | Geräte mit Modellen; Handyseiten liest der nächste Desktop |
+| LaTeX-PDF | `latexd`-Container | nur `.tex`-Projekt |
+| Web-UI (`web.mode = auto`) | Bearbeiten | Ansehen; der Admin kann Bearbeiten freigeben |
+| Speicher am Server | ≤ 300 MB (Budget-Zeile 16) plus Modelle mit 3,5–5,3 GB im Einsatz, entladen nach 10 min | ≤ 300 MB (Budget-Zeile 16) |
+
+- **Ohne Server** gehen Schreiben, Organisieren, Suchen und das Lern-PDF auf jedem Gerät, LaTeX nur als `.tex`-Projekt.
+- **„Handschrift lesen: Automatisch, Dieses Gerät, Heimserver, Aus“:** „Automatisch“ prüft der Reihe nach dieses Gerät, den Heimserver und einen Desktop mit Modellen am Netzteil. Liest keiner davon, wartet der Block.
+- **Start:** Die App öffnet die letzte Seite, wenn sie vor weniger als 2 h geschlossen wurde oder ein Termin läuft, sonst die Bibliothek.
+- **Moduswechsel** verschieben keine Daten, weil Lesarten synchronisierte Daten sind.
+- **Referenzgeräte** für Budgets und Abnahmen (genaue Modelle in `docs/devices.md`):
+
+  | Gerät | Was | Fehlt es |
+  |---|---|---|
+  | R1 | dein Linux-Convertible mit CachyOS und niri, dazu Fedora GNOME und KDE per Live-USB; das Hauptgerät zum Schreiben | – |
+  | R2 | dein Android-Handy | – |
+  | R3 | ein Android-Tablet mit aktivem Stift | du leihst eins für SP-INK-ANDROID, M1 und das Release |
+  | R4 | ein 4-GB-Android als Emulator auf R7, dazu ein echtes 4-GB-Handy, falls vorhanden | nur der Emulator |
+  | R5 | ein Windows-Gerät mit Stift | du leihst eins für SP-INK-ANDROID und das Release; dazwischen prüfen CI-Runner die Funktion |
+  | R6 | macOS, nur Maus, in CI | – |
+  | R7 | dein Heimserver, zugleich das Lab | – |
+  | R8 | ein iPad mit Pencil über die Web-UI | Playwright mit WebKit als Ersatz |
+
+- **Überall lauffähig** (deine Vorgabe vom 13.12.2026): Linux unter Wayland (niri, GNOME, KDE, Sway, Hyprland) und X11, Windows 10 und 11, macOS ab 13, Android ab 10 auf Handys und Tablets mit und ohne Stift, dazu Chromium, Firefox und Safari für die Web-UI.
+  - CI und Lab prüfen die Funktion auf dieser ganzen Matrix: Distro-Container, Windows- und macOS-Runner, Android-Emulatoren von API 29 bis zur aktuellen, Playwright mit drei Engines.
+  - Kamera-Latenz und Akku lassen sich nur auf echter Hardware messen: auf deinen Geräten immer, auf geliehenen Geräten vor dem Release.
+  - Stifteingabe unter Sway, Hyprland und X11 prüft SP-PEN-LINUX, wenn du diese Sitzungen auf R1 startest; sonst nur ohne Stift in VMs.
+- **Gerätedaten** trägt `tools/devicecheck` beim ersten Lauf selbst in `docs/devices.md` ein (Modell, CPU, RAM, Bildrate, Stift); du musst nichts abschreiben.
+
+## Was die App kann
+
+### Schreiben
+
+- **Stifte:** 4 gespeicherte Stifte, standardmäßig Füller in Tinte, gelber Marker, blauer Füller und feiner roter Kugelschreiber. Antippen des aktiven Stifts öffnet Farbe, Breite, Werkzeug und Druckkurve.
+- **Radierer:** nimmt ganze Striche oder schneidet genau, in 3 Größen. Radierende und Seitentaste radieren direkt.
+- **Kritzeln** radiert nur, wenn alle Bedingungen erfüllt sind:
+  - ≥ 4 Richtungswechsel in 1,5 s;
+  - ≥ 60 % der Länge liegen über Tinte;
+  - außerhalb von Diagramm- und Plotblöcken und ≥ 2 S von Achsen entfernt (S = Schreibgröße);
+  - weder Marker noch Bleistift.
+
+  Danach kommt immer ein Rückgängig-Chip.
+- **Einrasten:** Nach mindestens max(10 mm, 3 S) Tinte hältst du den Stift 500 ms still; UX-SNAP stellt den Wert zwischen 450 und 600 ms ein. Eine Vorschau erscheint, Abheben übernimmt, das Original bleibt erhalten. Dasselbe geht per „Formen glätten“.
+- **Rückgängig:** ein Journal pro Fenster über alle Seiten, 200 Schritte, nur eigene Änderungen. Es scrollt zur Änderung; seitenübergreifende Aktionen sind ein Schritt. Zwei-Finger-Tipp ist Rückgängig, Drei-Finger-Tipp Wiederholen.
+- **Handfläche:**
+  - Nach dem ersten Stiftkontakt zeichnen Finger nie mehr; sie scrollen und zoomen (0,25–6×).
+  - Solange der Stift in Reichweite ist und bis 500 ms danach, verwirft die ganze App jede Berührung. Ausgenommen sind Berührungen der freien Hand mehr als 60 mm von der Spitze. Kontakte über 35 px gelten nie.
+  - Ohne Stift schreibt ein Finger, zwei scrollen.
+  - Dreht sich der Screen während eines Strichs, endet der Strich vor der Drehung.
+- **Seiten:**
+  - Papier pro Kurs: Kariert 5 mm als Standard, Liniert, Punkte, Blanko; A4 oder Endlos.
+  - Neue Seiten hängen sich an, der Zoom passt die Seitenbreite ein. ⋮ → Versionen der Seite stellt alte Stände als neue Version wieder her.
+  - Seiten mit Folien- oder Fotohintergrund sind immer hell, mit hellem Tintensatz.
+  - In der Reinschrift erscheinen Folienseiten in Seitenreihenfolge als Abbildung mit der Tinte darüber. Antippen öffnet sie im Vollbild.
+
+### Vorlesungsinhalte
+
+Jede Art geht in v1 mindestens als Skizze mit gelesenen Beschriftungen.
+
+| Kürzel | Entstehung | Kürzel | Erkennung |
+|---|---|---|---|
+| W | schreiben | A | automatisch |
+| H | Halten hilft | C | erkannt, bei Unsicherheit per Tipp bestätigt |
+| + | Vorlage | I | Vorlage zum Hineinschreiben |
+| | | S | Skizze |
+
+| Inhalt | So entsteht er | Erkennung | LaTeX | Stufe |
+|---|---|---|---|---|
+| Text, Überschriften, Listen, Rahmen | W | A | article, `tcolorbox` | v1 |
+| Formeln, Umformungsketten | W | A, Prüfliste | amsmath, mathtools, `align*` | v1 |
+| Definition, Satz, Lemma, Beweis, IA/IV/IS | W mit Schlüsselwort | A | amsthm, pro Termin nummeriert | v1 |
+| Matrizen, Gleichungssysteme | W, + Matrix | A; C bei Eliminationsketten | `pmatrix`, `array` | v1 |
+| Tabellen, Wahrheitstabellen | W, + Tabelle | A | booktabs | v1 |
+| Grammatiken, reguläre Ausdrücke, Zahlensysteme | W | A | `align*`, `array` | v1 |
+| Automaten, Flussdiagramme | W, H | A | TikZ `automata`, `shapes.geometric` | v1 |
+| Bäume, Graphen, Hasse, BDD | W, H | A; C bei Hasse und BDD | `forest`, TikZ | v1 |
+| UML-Klassen | W, H, + UML-Klasse | C | TikZ `shapes.multipart` | v1 |
+| Funktionsgraphen | W, + Funktionsgraph | S; I für „Exakt zeichnen“ | `plot[smooth]`, `pgfplots` | v1 |
+| KV-Diagramme (Digitaltechnik) | + KV-Diagramm, Gray-Code-Beschriftung vorbelegt | I | `kvmap` | v1 |
+| Code (Java, C, Python, Haskell, SQL, Assembler, HTML, CSS, JavaScript/TypeScript), Pseudocode | W, + Code | C mit Sprach-Chip | `listings` mit eigenen Definitionen für JavaScript, TypeScript und CSS, `algpseudocode` | v1 |
+| Fotos, Folien, alles Übrige | +, W | S | `graphicx`, TikZ-Pfade | v1 |
+| Gatter, Timing, Gantt, Netzpläne, Sequenzdiagramme zuerst, dann der Rest (siehe Umfang) | W, + Vorlage | C, I | `circuitikz`, `tikz-timing`, `pgfgantt`, `bussproofs` u. a. | v1.1 |
+
+Deine vier Beispiele:
+- **Flussdiagramm:**
+  1. Formen und Pfeile zeichnen, „ja/nein“ an die Raute schreiben.
+  2. 0,3 s nach dem Abheben fasst die Geometrie alles zu einem Block zusammen.
+  3. Nach 1,5 s liest das Modell die Beschriftungen mit 64 Bild-Tokens.
+
+  Export als TikZ an den gezeichneten Positionen. 0 Tipps, plus 1 pro Korrektur.
+- **UML-Klasse:** Ein Rechteck mit Trennlinien zeichnen oder + → UML-Klasse wählen. Beziehungen zeichnest du mit Dreieck, Raute, Pfeil oder gestrichelt. Eine UML-Zeilengrammatik normalisiert die Attribute und Methoden. Antippen eines Kantenendes schaltet → ▷ ◇ ◆ durch. 0–2 Tipps.
+- **Funktionsgraph:** Achsen und Kurve zeichnen; eine Schraffur wird zur Füllung. Steht f(x) = … dabei, bietet der Chip „Exakt zeichnen“. Alternativ: + → Funktionsgraph und f(x) tippen.
+  - Der Rust-Plotter kennt Polynome, gebrochen rationale Funktionen, sin, cos, tan, exp, ln, √ und |x|.
+  - `export::plotexpr` erzeugt daraus SVG und `\addplot`.
+- **Code:** mit Einrückung schreiben oder tippen; + → Code öffnet CodeMirror 6.
+  - Die Sprache kommt aus dem Fachprofil, die Einrückung aus den Zeilenanfängen.
+  - Lezer prüft Java, C/C++, Python, SQL, HTML, CSS und JavaScript/TypeScript und markiert Token an Parse-Fehlern. Es ersetzt nichts still.
+
+### Erkennen und Korrigieren
+
+- **Ablauf:**
+  1. Der Strich ist ≤ 50 ms nach dem Abheben gespeichert.
+  2. Nach 0,3 s Ruhe zeigt die Geometrie-Analyse (ohne Modell) die Struktur mit Platzhaltern.
+  3. Nach 1,5 s Ruhe oder beim Beginn einer neuen Zeile startet ein Lesejob. Schlüssel ist der Region-Hash plus das Modell, die sichtbare Seite kommt zuerst, geänderte Striche brechen den Job ab.
+  4. Die Lesart folgt p50 2 s und p95 4 s später auf einer 8-Thread-CPU, mit GPU nach 1 s.
+
+  UX-DELAY prüft Wartezeiten zwischen 1,0 und 2,5 s.
+- **Unsicherheit** kommt aus den Token-Wahrscheinlichkeiten (`n_probs: 5`, Schwelle 0,75, kalibriert am Golden Set).
+  - Unsichere Stellen sind gepunktet unterstrichen, KaTeX-Fehler durchgezogen.
+  - Zähler erscheinen erst nach 10 min ohne Stift oder am Vorlesungsende.
+- **Zu prüfen:** erster Eintrag im Ansicht-Menü, im Lernen-Tab und in der Heute-Zeile. Pro Block zeigt die Liste:
+  - Tintenausschnitt und Lesart;
+  - bis zu 3 Alternativen als 48-dp-Chips;
+  - Übernehmen, Bearbeiten in LaTeX mit Vorschau, Lesen als;
+  - ein Stift-Feld zum Neuschreiben, das auch Block-Blatt und „Diagramm prüfen“ haben.
+
+  Gleiche Fehllesungen im Kurs korrigiert ein Tipp auf einmal.
+- **Diagramm prüfen:** ein Vollbild-Blatt (kompakt) oder Popover. Der Graph erscheint mindestens 1,5-fach, mit 48 dp pro Knoten, Kantenende und Beschriftung. Liegen zwei Treffer näher als 24 dp, fragt eine Auswahl. 2 Tipps plus 1 pro Änderung.
+- **Regeln:**
+  - Ungelesenes exportiert als Vektortinte.
+  - Keine Maschine überschreibt deine Korrektur. Neulesungen stehen in der Prüfliste und lassen sich zurücknehmen.
+  - Korrekturen hängen an Fläche (≥ 50 %) und Strich-IDs. Ändert sich die Tinte, bleiben sie mit Hinweis erhalten.
+  - Korrigieren zwei Personen gleichzeitig, gewinnt die neuere; die andere wird Alternative.
+
+### Organisation
+
+- **Ebenen:** Kurs, Termin, Seite; keine Ordner in v1.
+  - Das Semester folgt aus dem Datum; alte Kurse stehen unter „Frühere Semester“ in ⋮.
+  - „Kurs anlegen“ fragt nur den Namen.
+  - Terminarten sind Vorlesung, Übung, Blatt und Klausur; Nummer und Titel ergeben sich.
+- **Gelernte Zeiten:** Beginnen zwei Termine eines Kurses in verschiedenen Wochen am selben Wochentag höchstens 30 min versetzt, lernt Paigares daraus einen Slot aus Wochentag, Zeitfenster und Art.
+  - Im Slot öffnet der heutige Termin mit fester ID, sodass zwei Geräte offline denselben Termin anlegen.
+  - Das Zeitfenster reicht von Slotbeginn − 10 min bis max(Slotende, letzte Tinte) + 15 min.
+  - Handyfotos landen nach ihrer korrigierten Aufnahmezeit im passenden Fenster, sonst im Eingang.
+- **Jetzt-Karte:**
+  - kompakt, unten: im Slot „Tafel fotografieren“ und „Öffnen“, sonst „Weiterlesen“ und „Karten lernen (23)“;
+  - mittel und breit: „Mitschreiben“ oder „Weiterschreiben“.
+
+  Darunter steht die Zeile „Heute“ mit bis zu 3 Zählern.
+- **Übungsblätter:** Du legst das PDF ab.
+  - Steht „Blatt“, „Übungsblatt“ oder „Sheet“ mit Nummer im Dateinamen oder auf Seite 1, schlägt Paigares „Übungsblatt 5“ vor.
+  - „Abgabe bis …“ ergibt einen Datums-Chip, der nie still übernommen wird.
+  - „Aufgabe n“ bekommt einen gemeinsamen Zuständig-Chip.
+  - Hat jemand anderes in den letzten 2 min auf der letzten Seite geschrieben, bekommst du eine eigene neue Seite.
+- **Abgeben** im Blattkopf:
+  - Reinschrift oder Handschrift, Dateiname wie `Blatt05_Mueller_Schmidt.pdf`;
+  - Seiten nach Aufgabe und Autor sortiert;
+  - bei ungeprüften Lesarten „Erst prüfen“ oder „Als Handschrift abgeben“;
+  - Namen und Matrikelnummern liegen nur im privaten Dokument der abgebenden Person.
+- **Markierungen** ★ ? ☐ sind privat. Du setzt sie per Randsymbol (nach UX-MARKS), durch Antippen des Blocks (2 Tipps) oder per Lasso (3 Tipps).
+- **Gliederung** kommt aus Überschriften, Definitionen und Sätzen, nummeriert pro Termin.
+- **Fachprofil** ordnet das „+“-Blatt, steuert die Erkennung und setzt die Code-Sprache. Für deine Module:
+
+  | Modul | Profil | „+“-Blatt beginnt mit | Code-Sprache |
+  |---|---|---|---|
+  | Theoretische Informatik | Theoretische Informatik | Wahrheitstabelle, Tabelle | – |
+  | Programmieren | Programmierung | Code, UML-Klasse | Java, änderbar |
+  | Webengineering | Web (neu) | Code, Tabelle | HTML, CSS, JavaScript |
+  | Digitaltechnik | Technische Informatik | Wahrheitstabelle, KV-Diagramm, Tabelle | – |
+  | Lineare Algebra | Lineare Algebra | Matrix, Funktionsgraph | – |
+  | Projektmanagement, BWL | Wirtschaft (neu) | Tabelle, Funktionsgraph | – |
+  | Interkulturelle Kommunikation | Allgemein | Text, Foto | – |
+
+### Suche
+
+- **Ein Feld:** in der Bibliothek über alle Kurse, Strg+F im Termin, Strg+K mit Befehlen (`>`) und Seitensprung (`:12`).
+- **Findet** Lesarten, Text, LaTeX per Symbolname, PDF-Text, Titel und Karten. Die Suche toleriert Tippfehler, Umlaute und Komposita; Basis ist `search.rs` aus 0.3 auf SQLite FTS5.
+- **Filter-Chips:** Kurs, Art, Markierung, Zeit.
+- **Offline** durchsucht das Handy, was es hält („3 von 7 Kursen“).
+- **PDF-Text** lädt das importierende Gerät als Begleit-Blob hoch, damit der Server ihn indiziert.
+
+### Tafelfoto
+
+- **Aufnahme:** über die Jetzt-Karte oder „Foto“ in der Leseleiste. Android öffnet die Systemkamera über `<input capture>`.
+  - 4 Tipps, beim ersten Mal plus die Kamera-Erlaubnis.
+  - Danach 6 Elemente: Vorschau mit Ecken, „Filter: Tafel“, „In VL 9“, Speichern, Noch ein Foto, Schließen. Ecken-Griffe erscheinen erst nach „Ecken anpassen“.
+  - Linux nutzt die Dateiauswahl, bis SP-PEN-LINUX bestätigt, dass getUserMedia funktioniert.
+- **Verarbeitung** in Rust:
+  - EXIF-Orientierung, Ecken, Entzerrung mit `imageproc` 0.27;
+  - Filter Original, Whiteboard oder Tafel;
+  - „Hintergrund entfernen“ speichert eine Alpha-Maske, gezeichnet im Tintenton des Papiers.
+
+  Die bearbeitete Fassung (≤ 2.560 px, JPEG 85, ohne EXIF und GPS) synchronisiert überall. Das Original (≤ 4.096 px) bleibt 30 Tage auf Gerät und Server. Die `JPEG_*`-Dateien von wry importiert und löscht der Kern, auch nach einem Absturz.
+- **Ablage:**
+  - als 40-dp-Chip mit 48-dp-Trefferfläche im Rand neben der Seite, auf Höhe der Aufnahmezeit, nie auf dem Papier; „Auf Seite legen“ platziert das Foto;
+  - in der Reinschrift als Abbildung „Tafel 10:42“.
+
+  WorkManager lädt auch bei ausgeschaltetem Bildschirm hoch. Andere Geräte erreicht das Foto nur über den Heimserver.
+
+### Karteikarten
+
+- **Vorschläge** entstehen aus Definitionen, Sätzen und ★-Formeln. Paigares leitet sie ab und speichert sie nie. Lernen-Tab und Heute-Zeile zeigen etwa „142 Vorschläge aus 18 Vorlesungen“ mit „Alle übernehmen“. Lasso → Karte macht eigene Karten mit Lücken.
+- **Identität:** Karten-ID = hash(Kurs, Anker).
+  - Der Inhalt liegt geteilt im Kursdokument, dein Zustand (lernen, überspringen, ausblenden) privat.
+  - Hält das Gerät die Seite, rendert die Karte live aus dem Anker. Sonst nimmt es einen Schnappschuss, den Bearbeiter-Geräte nachziehen.
+  - Tintenausschnitte fälliger Karten liegen auf dem Handy.
+- **Planung:** `fsrs` 7.0.0, Zielbehaltensrate 0,90, 20 neue Karten pro Tag. Bewertungen werden als Ereignisse angehängt und beim Mergen vereinigt.
+- **Lernen am Handy:** „Antwort zeigen“ über die volle Breite, dann „Nochmal“ (FSRS 1) oder „Gewusst“ (FSRS 3), je ≥ 56 px. Usability-Test 2 in M8 prüft die zwei Knöpfe, weil es Karten erst ab M6 gibt; „Schwer“ und „Einfach“ kämen frühestens in v1.1 als Einstellung.
+
+### Zusammenarbeit
+
+- **Konten:** Das erste Konto ist Admin. Einladungen sind 128-Bit-Tokens als Link oder QR: 7 Tage gültig, einmalig, widerrufbar, gelistet unter Einstellungen › Heimserver › Personen. Geräte koppeln per 8-Zeichen-Code (10 min).
+- **Rollen pro Kurs:** Besitzer, Kann bearbeiten, Kann ansehen. Geteiltes steht unter „Mit mir geteilt“.
+- **Beitritt:** Kommiliton*innen kommen über Tailscale-Maschinenfreigabe (`docs/runbooks/invite-classmate.md`). Hakt es, nennt der Beitrittsscreen die Ursache.
+- **Erstes Koppeln** zeigt „N Kurse werden hochgeladen“ mit einem Schalter pro Kurs; abgeschaltete bleiben `local_only`.
+- **Gleichzeitig schreiben:**
+  - Fremde Striche erscheinen beim Abheben (p95 ≤ 2 s direkt, ≤ 5 s über Relay), nie im eigenen Strich, und die Ansicht springt nie.
+  - Präsenz: bis zu 3 Initialen im Seitenkopf, ein Stiftzeichen, wenn die Person in den letzten 10 s geschrieben hat; auf Übungsblättern „Lena, Aufgabe 2“; keine Personenfarben. Die Initialen sind reine Anzeige ohne Tippfunktion und zählen daher nicht zu den Budgets 8 und 12.
+- **Beide offline:** Alle Striche bleiben, Paigares verschiebt keine Tinte. Danach hebt „Lena hat offline auf 2 Seiten geschrieben“ ihre Striche hervor. Eine gelöschte Seite mit neuer Tinte bleibt im Papierkorb, mit „Wiederherstellen“.
+- **Rechte entziehen** braucht eine benannte Bestätigung. Was die neue Rolle verbietet, wird zur privaten Konfliktkopie in einem eigenen Kurs der betroffenen Person; hat sie keinen, legt Paigares einen an.
+- **Privat** bleiben Markierungen, Lernverlauf, Name, Matrikelnummer und Geräteeinstellungen.
+- **Keine Ende-zu-Ende-Verschlüsselung:** Der Admin kann alles lesen, und der Teilen-Screen sagt das.
+
+### Export
+
+| Format | Inhalt | Läuft auf |
+|---|---|---|
+| Lern-PDF | Reinschrift mit Gliederung, Diagrammen, Fotos, Folien; Ungelesenes als Vektortinte; A4 oder Handybreite | alle, Typst |
+| Handschrift-PDF | Tinte auf Papier, Folien als Vektor | alle, krilla |
+| LaTeX-Projekt | `main.tex`, eine Datei pro Termin, nur benutzte Pakete; kompiliert auf Overleaf mit pdfLaTeX und LuaLaTeX, ohne `fontspec`, `minted` und Shell-Escape | alle |
+| LaTeX-PDF | dasselbe, in der Sandbox kompiliert | Server mit `latexd` |
+| Abgabe-PDF | Kopf mit Kurs, Blatt, Namen, Matrikelnummern | alle |
+| Formel kopieren | LaTeX, Typst, PNG oder SVG | Desktop; Android nur Text |
+| Archiv | JSON pro Seite, Dateien, `.tex`; wieder importierbar | alle |
+
+## Oberfläche
+
+Breitenklassen: kompakt unter 600 dp (oder unter 480 dp Höhe), mittel 600–839 dp, breit ab 840 dp. Trefferflächen sind 48 dp groß bei Touch oder Stift, 40 px bei reiner Maus.
+
+| Screen | Muster | Primäraktion |
+|---|---|---|
+| Bibliothek (Leerzustand = erster Start) | Liste, Zählzeile, Blättern erst ab 50 Zeilen | Jetzt-Karte; leer „Kurs anlegen“ |
+| Kurs mit Tabs Mitschriften, Blätter, Lernen | Detail | „Mitschreiben“; am Handy im Slot „Tafel fotografieren“ |
+| Termin (Editor), am Handy als Reader | Canvas-Ausnahme laut `.ux-profile.md`, Panels als Split Pane | Schreiben; im Reader öffnet ein Block sein Sheet |
+| Übungsblatt (Editor mit Blattkopf) | Canvas-Ausnahme wie der Termin, Blattkopf als Detail | „Abgeben“ |
+| Suchen (`>` Befehle, `:12` Seite) | Overlay | Enter öffnet den ersten Treffer |
+| Zu prüfen; Diagramm prüfen | Split Pane; Vollbild-Blatt oder Popover | „Übernehmen“ |
+| Karten lernen | Inbox | „Antwort zeigen“ |
+| Tafelfoto | Formular | „Speichern“ |
+| Export; Teilen | Slide-over oder Bottom Sheet | „PDF exportieren“; „Einladen“ |
+| Einstellungen (mit Personen, Diagnose unter „Über“, Barrierefreiheit mit reduzierter Bewegung und abschaltbaren Einbuchstaben-Kürzeln); Koppeln | Settings; Assistent | „Verbinden mit <Name> (<Host>)“ |
+| Papierkorb | Liste | „Wiederherstellen“ |
+
+- **Erster Start:**
+  - „Kurs anlegen“;
+  - die Zeile „Notizen aus Paigares 0.3 übernehmen“, nur wenn `~/Paigares` existiert;
+  - „Beispiel öffnen“ in der UI-Sprache.
+
+  Kein Konto, kein Modell-Download. Der Download kommt als Hinweis in der Reinschrift, sobald etwas zu lesen ist, mit der Größe aus dem Manifest.
+- **Begriffe:**
+
+  | Bereich | Begriffe |
+  |---|---|
+  | Organisation | Kurs, Vorlesung (VL), Übung, Übungsblatt (Blatt), Klausur; „Termin“ ist nur der Oberbegriff in Plan und Datenmodell, die Oberfläche nennt immer die Art („Vorlesung 9“, „Blatt 5“) |
+  | Ansichten | Handschrift, Beides, Reinschrift (Ink, Split, Typeset) |
+  | Werkzeuge | Stift, Füller, Kugelschreiber, Bleistift, Marker, Radierer |
+  | Bearbeiten | Rückgängig, Wiederholen; „Wiederherstellen“ nur für Papierkorb und Versionen; Hinzufügen (+); „Einfügen“ nur fürs Einfügen aus der Zwischenablage |
+  | Erkennung | Lesart, Lesen als, Zu prüfen |
+  | Markieren und Lernen | Wichtig, Unklar, Zu erledigen; Lernen, Nochmal, Gewusst |
+  | Sonstiges | Tafelfoto, Heimserver, Gerät koppeln, Abgeben, Kann bearbeiten, Kann ansehen |
+  | Nur im Plan | „Prüfliste“ meint den Screen „Zu prüfen“; „+“-Blatt, Block-Blatt und Vollbild-Blatt meinen die Komponente Sheet. In der Oberfläche heißt „Blatt“ nur das Übungsblatt |
+
+- **Tonfall:** Du-Form, Knöpfe wie „PDF exportieren“, kein „OK“, keine Mittelpunkte in Metazeilen („VL 9, Di 10:15–11:45“). `packages/i18n/glossary.json` und ein CI-Skript über `messages/{de,en}.json` halten das ein.
+
+```
+Handy 412 × 915 dp, Lesemodus
+┌───────────────────────────────────┐
+│ ‹ Theoretische Informatik  [ ✎ ]  │
+├───────────────────────────────────┤
+│ Vorlesung 8, 15.12.2026           │
+│ Definition 1.1 (DFA) ...          │
+│     δ(q, a) = p   ┈┈┈ unsicher    │
+│ ★ Satz 1.2     [Automat, SVG]     │
+│ [Tafel 10:42]                     │
+├───────────────────────────────────┤
+│ Schreiben Inhalt Suchen Foto Mehr │
+└───────────────────────────────────┘
+Schreibmodus: [Fertig][Stift 1][Stift 2][Radierer][↶]( )[⋮]
+
+Tablet hochkant 800 × 1280 dp, Beides als Bottom Sheet
+┌─────────────────────────────────────────────────────────────────────────────┐
+│ [‹ ThI]|[Füller][Marker][Blau][Rot]|[Radierer][Lasso][↶]( )|[+][Ansicht][⋮] │
+├─────────────────────────────────────────────────────────────────────────────┤
+│   ┌──────────── A4, Kariert 5 mm ────────────┐                              │
+│   │ Handschrift ...                          │                              │
+│   │   [Farbe][Lesen als][Markieren][⋮]       │   Auswahlleiste ≤ 6          │
+│   └──────────────────────────────────────────┘                              │
+├──────────────────────────────────── ═══ ────────────────────────────────────┤
+│ 1 Endliche Automaten   δ(q, a) = p      Reinschrift 40 %                    │
+└─────────────────────────────────────────────────────────────────────────────┘
+
+Desktop oder Convertible quer 1440 × 900
+┌──────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ [‹ Theoretische Informatik, VL 8]|[Füller][Marker][Blau][Rot]|[Radierer][Lasso][↶]( )|[+][Beides][⋮] │
+├──────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ Inhalt       │ ┌──────── A4, Kariert 5 mm ────────┐    │ 1 Endliche Automaten                        │
+│ VL 8, 15.12. │ │ Handschrift ...                  │    │ δ(q, a) = p  ┈┈┈                            │
+│  Def. 1.1    │ └──────────────────────────────────┘    │ [Automat, SVG]                              │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────┘
+ 280 dp         Tinte max(60 %, Breite − 360 dp)          Reinschrift ≥ 360 dp
+```
+
+| Klasse | Leiste | In Ruhe | Maximum |
+|---|---|---|---|
+| Kompakt, Lesen | oben ‹ Kurs, Ansichtsschalter; unten Schreiben, Inhalt, Suchen, Foto, Mehr (beschriftet) | 7 | 7 |
+| Kompakt, Schreiben | Fertig, Stift 1, Stift 2, Radierer, Rückgängig, (Wiederholen), ⋮ | 6 | 7 |
+| Mittel und breit | ‹ Kurs, Stift 1–4, Radierer, Lasso, Rückgängig, (Wiederholen), +, Ansicht, ⋮ | 11 | 12 |
+
+- **Zählregel:**
+  - Jedes fokussierbare oder antippbare Element in Ruhe zählt, auch Wiederholen und Präsenz-Chips, sobald sie bedienbar sind.
+  - Nicht zählen Seiteninhalte (Tinte, Reinschrift-Blöcke, Listenzeilen), die kurzzeitige Seitenanzeige, Bereichstrenner und Badges. Der Knopf „Inhalt“ zählt.
+  - Ein Segment-Schalter zählt pro Segment.
+  - Kontextflächen (Auswahlleiste, Sheets, Popover) haben eine eigene Grenze von 6 Bedienelementen. Nicht dazu zählen die Menüs ⋮ und Ansicht, das Stift-Feld und Inhaltswahlen wie die 10 Einträge des „+“-Blatts oder die Alternativen einer Lesart.
+- **Menüs:**
+  - Ansicht ist mittel und breit ein Menü: zuerst „7 Lesarten prüfen“, dann Handschrift, Beides, Reinschrift, Inhalt, Seitenübersicht. Kompakt ist sie ein Schalter zwischen Reinschrift und Handschrift; dort führen Lernen-Tab und Heute-Zeile zu „Zu prüfen“.
+  - ⋮ hält, nach Bereich getrennt, Status, Suchen, Exportieren, Kurs teilen, Offline behalten, Versionen der Seite, Zoom, Fingermodus und Einstellungen. Im kompakten Schreibmodus nur Lasso, Hinzufügen, Zoom, Mehr.
+- **„+“-Blatt:** Foto, PDF, Text, Code, Tabelle, Wahrheitstabelle, KV-Diagramm, Funktionsgraph, Matrix, UML-Klasse. Die Reihenfolge ist pro Fachprofil fest (Tabelle unter Organisation). Flussdiagramme, Automaten und Bäume werden gezeichnet, nicht über „+“ hinzugefügt.
+
+**Aktionsregister.** Eine einzige Liste in `@paigares/ui` erzeugt Leisten, Menüs, Befehlspalette, Kürzelliste, Tooltips und die `data-action`-Attribute der Schönheitsmessung.
+- **Felder:** `id, label{de,en}, icon, shortcut, scope, frequency (M, L, W, R), priority, placement{c,m,e}, run, enabled, visibleWhen`, dazu eine Frequenz pro Screen (Suchen ist am Handy L). W heißt wöchentlich, R selten.
+- **CI prüft:** in Ruhe nur M und L, keine doppelten Wege, Budgets 8/12/12, jede Geste mit sichtbarer Aktion.
+
+| id | Taste | Freq. | kompakt / mittel, breit |
+|---|---|---|---|
+| `pen.1–4`, `tool.eraser`, `edit.undo` | 1–4, E, Strg+Z | M | Leiste (kompakt 2 Stifte) |
+| `edit.redo` | Strg+Umschalt+Z | L | reservierter Slot |
+| `tool.lasso`, `insert.sheet` | L, I | L | ⋮ / Leiste |
+| `view.menu`, `nav.back`, `more.open` | V, Alt+← | L | Leiste |
+| `find.open` | Strg+K | L am Handy, sonst W | Leiste / ⋮ |
+| `mode.write`, `photo.board` | W öffnet, Esc beendet den Schreibmodus; Foto ohne Taste | L | nur kompakt; sonst unter + |
+| `sel.*` (Farbe, Lesen als, Markieren, Kopieren, Löschen, Mehr) | Strg+C, Entf, M | L | Auswahlleiste |
+| `sheet.handin` | – | L auf dem Übungsblatt, sonst W | Blattkopf |
+| `card.rate` | 1 Nochmal, 2 Gewusst | M | Lernleiste |
+
+| Geste | Aktion | Ersatz | Standard |
+|---|---|---|---|
+| Spreizen, Zusammenziehen | Zoom; weiter heraus die Seitenübersicht | ⋮ Zoom, Strg+= / − / 0 | an |
+| Zwei- und Drei-Finger-Tipp | Rückgängig, Wiederholen | Knöpfe | an nach UX-2FTAP |
+| Kritzeln über Tinte | radieren | Radierer | an ab M5 nach UX-SCRIBBLE |
+| Halten am Strichende | einrasten | Formen glätten | an nach UX-SNAP |
+| Radierende, Seitentaste | radieren | Radierer | an; Seitentaste öffnet nie ein Menü |
+| ★ ? ☐ am Rand | markieren | Block-Blatt, Lasso | an nach UX-MARKS |
+| Lange drücken | Einfügen, Hier hinzufügen | Rechtsklick, + | immer |
+| Auswahl ziehen | verschieben, skalieren | Auf Seite verschieben…, Pfeiltasten | immer |
+
+| Ablauf | Weg | Schritte |
+|---|---|---|
+| Stift wechseln; Farbe ändern | Stift antippen; aktiven Stift → Farbe | 1; 2 |
+| Heutige Vorlesung | Jetzt-Karte → Mitschreiben oder Öffnen | 1 |
+| Kurs anlegen und schreiben | Kurs anlegen → Name → anlegen, VL 1 öffnet | 2 + Tippen |
+| Diagramm; Vorlage | zeichnen; + → Eintrag | 0; 2 |
+| Lesart korrigieren | Block → Alternative, sonst Bearbeiten → Enter | 2, sonst 3 + Tippen |
+| Diagramm korrigieren | Diagramm → Element | 2 + 1 pro Änderung |
+| Als unklar markieren | Randsymbol / Block → ? / Lasso → Markieren → ? | 0 / 2 / 3 |
+| Tafelfoto am Handy | Jetzt-Karte → Auslöser → Bestätigen → Speichern | 4 (3 nach UX-CAMERA) |
+| Blatt anlegen; abgeben | PDF ablegen → anlegen, sonst + → PDF → Datei → anlegen; Blattkopf → Abgeben → System | 1 oder 3 + Datei; 2 + System |
+| Karten lernen | Jetzt-Karte; pro Karte Antwort zeigen, bewerten | 1 + 2 pro Karte |
+| PDF exportieren | ⋮ → Exportieren → PDF exportieren | 3 + System |
+| Zu Seite 12 | Seitenanzeige ziehen, oder Strg+K, `:12` | 1 oder 3 |
+| Gerät koppeln | altes Gerät in 3 Schritten zum QR; neues: Mit Heimserver verbinden → QR scannen → Verbinden | ≤ 4 pro Gerät |
+| Kommilitonin einladen | Kurs ⋮ → Teilen → Name → Einladen; sie folgt dem Runbook | über beide Personen gezählt, Test in M7 |
+
+## Designsystem
+
+- **Tokens in drei Ebenen:**
+  1. Palette: Rohwerte aus dem Upstream mit Lizenz, Quelle und Version.
+  2. Slots: die Rollennamen der Palette; kein Farbton wird erfunden.
+  3. Semantische Tokens: nur diese nutzen Komponenten.
+- **Resolver** in `xtask` (`palette` 0.7.7):
+  - bildet die Slots auf Tokens ab und prüft das Kontrast-Gate;
+  - repariert mit der nächsten Palettenstufe oder per OKLCH-Helligkeit und protokolliert ΔL;
+  - schreibt `themes.css` (ein `[data-theme]` pro Variante) und `themes.json` für Canvas, Server und Export.
+
+  Zur Laufzeit gibt es kein `color-mix()` oder `oklch()`. APCA dient nur als Hinweis in der Entwicklung.
+
+| Familie (Lizenz) | Varianten v1 | Akzent | Label „angepasst“ |
+|---|---|---|---|
+| Paigares (MIT) | Hell, Dunkel | Petrol `#2f6f6a` / `#5fb3a9` | – |
+| Catppuccin (MIT) | Latte, Frappé, Macchiato, Mocha | mauve | – |
+| Gruvbox (MIT/X11) | Light, Dark, nur Medium | faded blue, yellow | – |
+| Nord (MIT) | Nord | nord8 | – |
+| Rosé Pine (MIT) | Main, Moon, Dawn | iris, Dawn pine | Moon, Dawn |
+| Tokyo Night (MIT) | Night, Storm | blue | – |
+| Dracula (MIT) | Dracula, Alucard | purple | Dracula |
+| Kanagawa (MIT) | Wave, Dragon, Lotus | crystalBlue | Lotus |
+
+- **Themes:** 19 Varianten in v1. „Angepasst“ heißt, ein Token wanderte um ΔL > 0,02.
+  - v1.1: Tokyo Night Day, Solarized, Everforest, One, GitHub, Ayu. ΔL > 0,08 braucht deine Zustimmung.
+  - Auswahl: System, Hell oder Dunkel, plus je eine Karte für das helle und das dunkle Theme mit Papier, Tinte und Akzent.
+- **Hausthema:** Wärme nur im Papier (`#fffdf8`, dunkel `#1f2125`), die Oberfläche bleibt neutral, damit die Tinte das Farbige ist.
+  - Papier gegen Schreibtisch hat nur 1,21:1, daher ist die Kante `paper-edge` Pflicht.
+  - Papierton pro Kurs: Wie Thema (Standard), Hell oder Dunkel. Fällt UX-GLARE durch (dein Blendtest im Hörsaal), wird Hell der Standard.
+  - Theme-Papiere brauchen Luminanz Y ≥ 0,76 bzw. Y ≤ 0,035.
+
+| Tinte | Hell | Dunkel | Schlechtester Kontrast |
+|---|---|---|---|
+| Tinte | `#1b1f2a` | `#ebe9e4` | 12,7 / 10,2 |
+| Blau | `#1d4fb8` | `#8fb5ff` | 5,67 / 5,99 |
+| Rot | `#b3261e` | `#ff958c` | 5,05 / 5,82 |
+| Grün | `#146c3c` | `#7ed79c` | 5,01 / 7,09 |
+| Orange | `#9c4a00` | `#f2ab63` | 4,78 / 6,32 |
+| Violett | `#6a35a8` | `#c9a9ff` | 6,04 / 6,22 |
+| Grau | `#5b6270` | `#a9afb9` | 4,74 / 5,58 |
+| Türkis (ID 6, nur 0.3-Import) | `#0b6670` | `#6fd3da` | im Gate, nicht wählbar |
+
+- **Marker** gelb, grün, blau, pink, orange: auf hellem Papier multiply mit α 0,35 unter der Tinte, auf dunklem deckende Töne.
+- **Exporte** nutzen den hellen Satz, die Erkennung rendert schwarz auf weiß.
+- **Farbsehschwäche:** Das Standardtrio Tinte, Blau, Rot hält ΔE ≥ 15,7 unter allen Farbsehschwächen. Der Stift-Editor warnt unter ΔE 8, und Bedeutung hängt nie an Farbe.
+- **Typografie:**
+  - UI in Atkinson Hyperlegible Next (OFL, 2.001, ≈ 53 KB, Gewichte 400/500/600), weil sie l/I/1 und O/0 trennt;
+  - Code in Atkinson Hyperlegible Mono;
+  - Reinschrift in KaTeX-Schriften (MIT, erst bei Bedarf geladen);
+  - Skala 12, 14, 16, 18, 20, 23, 26 px; ≤ 5 Größen pro Screen, 2 pro Leiste, nichts unter 12 px;
+  - Zähler mit Tabellenziffern (`tnum`), sonst in Boxen fester Breite (UX-TNUM);
+  - das PDF nutzt New Computer Modern mit NCM Math (GUST, von dir freigegeben). Reinschrift (KaTeX), Lern-PDF und Overleaf haben damit denselben Computer-Modern-Look.
+- **Icons:** Lucide 1.91.0 (ISC) als Sprite mit etwa 70 Icons, 24 px in Leisten, 20 px in Menüs. Jedes Icon-Element hat Tooltip, verb-erstes `aria-label` und Kürzel. Keine Emoji, kein zweites Set, kein Funkel-Icon für KI.
+- **Raum und Form:**
+  - Raster 4–64 px; Leisten 56 oben und 64 unten (72 beschriftet); Listenzeilen 56/72;
+  - Radien 8, 12, 16 und 2 fürs Papier, ≤ 2 pro Fläche;
+  - Schatten höchstens 0,08 Alpha, dunkle Themes ohne Schatten.
+- **Bewegung:** 100, 150, 200, 300 ms, nur `transform` und `opacity`. Tinte, Pan und Zoom werden nie animiert. Bei reduzierter Bewegung sofort oder nur Deckkraft ≤ 150 ms.
+
+| Kontrast-Gate (blockiert den Build) | Schwelle |
+|---|---|
+| Text, gedämpfter Text, Links, Akzent als Text; Text auf Akzent und Danger | ≥ 4,5:1 |
+| Rahmen, Fokus, Icons, Lasso, Unsicherheitsmarken gegen Grund und Papier | ≥ 3:1 |
+| jede Tinte inklusive Türkis auf jedem Papier, auf `#ffffff` und auf jedem Markerband | ≥ 4,5:1 |
+| Markerband gegen Papier | ≥ 1,3:1 |
+| Rasterlinien gegen Papier | ≤ 2,0:1 |
+| Syntaxfarben auf Code-Hintergrund | ≥ 4,5:1 |
+| Standard-Stifte paarweise unter Farbsehschwächen | ΔE ≥ 8 |
+
+- **Komponenten:** Button, IconButton, PresetButton, Toolbar aus dem Register, SelectionToolbar (≤ 6, weg von der Schreibhand), Sheet, SlideOver, Dialog, Menu, Tooltip, Toast, Banner, SearchField, Formularfelder mit sichtbarem Label, SegmentedControl, Swatch, ListFrame, Tabs, EmptyState, Skeleton, PageIndicator, ContentsTree, ReadingChip, TypeChip, CornerHandle, FlashCard, RatingBar mit 2 Knöpfen, QRCode, ThemeCard.
+- **Toasts** kommen einzeln, bleiben 10 s und warten, solange der Stift aufliegt und bis 2 s danach (P5). Fehler bleiben stehen.
+- **Dialoge** gibt es nur für Unumkehrbares: endgültig löschen, Mitglied entfernen, Rechte entziehen (offline Geschriebenes wird zur Konfliktkopie), Gerät widerrufen. Kurse, Termine und Seiten gehen „In den Papierkorb“ mit 10 s Rückgängig.
+- **Verboten:** Glas, Verläufe, Leuchten, Cartoon-Leerzustände, Konfetti, Versalien-Labels, Kartenraster als Bibliothek, Papiertexturen, invertierte PDFs, `title` als Tooltip, `confirm()`.
+
+## Architektur
+
+Ein Rust-Kern (`paigares-core`) hält Daten, Logik und abgeleiteten Zustand. Er läuft in jeder Tauri-App, im Heimserver und später als WASM im Browser. Die Svelte-UI ist nur Ansicht und spricht über eine typisierte `Backend`-Schnittstelle (TauriBackend, WsBackend) mit ihm.
+
+| Teil | Wahl | Version | Lizenz |
+|---|---|---|---|
+| App-Hülle | Tauri 2 (wry 0.58.2) | 2.13.1 | MIT/Apache-2.0 |
+| UI | Svelte 5, TypeScript (gepinnt), Vite | 5.60.2, 6.0.3, 8.4.2 | MIT, Apache-2.0, MIT |
+| CRDT | Loro `=1.20.0`, loro-protocol | 1.20.0, 0.3.0 | MIT |
+| Speicher | rusqlite `bundled` (SQLite 3.55.0), blake3, zstd | 0.44.0, 1.8.9, 0.14.5 | MIT/Public Domain, CC0/Apache-2.0, BSD-3 |
+| Server | axum, tokio, tower-http | 0.8.9, 1.54.2, 0.7.1 | MIT |
+| Erkennung | llama.cpp `llama-server` als Kindprozess, Commit `e73bdeb` | – | MIT |
+| Raster, PDF | tiny-skia, image, imageproc; pdfjs-dist, hayro, krilla | 0.12.0, 0.25.10, 0.27.0; 6.5.438, 0.10.0, 0.8.2 | BSD-3, MIT/Apache, MIT; Apache-2.0, MIT/Apache, MIT/Apache |
+| Satz | Typst ohne eingebettete Schriften (New Computer Modern, NCM Math und Atkinson Mono werden gezielt eingebunden), MiTeX | 0.15.1, 0.2.4 | Apache-2.0 |
+| UI-Bibliotheken | KaTeX, CodeMirror 6 mit Lezer, Paraglide JS, @floating-ui/dom, ufuzzy | 0.19.1, 6.44.3, 3.5.1, 1.8.0, 1.0.19 | MIT |
+| Weiteres | `palette`, `fsrs`, qrcode, rqrr (kein barcode-scanner-Plugin, es zieht ML Kit), ts-rs, ciborium | 0.7.7, 7.0.0, 0.15.0, 0.11.0, 12.0.1, 0.2.2 | MIT/Apache, BSD-3-Clause, MIT/Apache, MIT, Apache-2.0 |
+| Tauri-Plugins | dialog, fs, clipboard-manager, single-instance, deep-link, opener | 2.9.0, 2.8.0, 2.5.0, 2.5.5, 2.6.3, 2.7.3 | MIT/Apache |
+| Diagnose, Tests | crash-handler, minidumper, tracing-chrome; nextest, proptest, insta, turmoil, cargo-fuzz, Gungraun, Vitest, Playwright, axe-core (nur Tests) | 0.8.1, 0.11.0, 0.7.2; 0.9.152, 1.12.0, 1.49.0, 0.7.2, 0.13.2, 0.20.1, 5.1.2, 1.66.0, 4.14.1 | MIT/Apache; axe-core MPL-2.0 |
+| Toolchain | Rust gepinnt, MSRV 1.92, Edition 2024; Node 22, pnpm | – | – |
+
+**Lizenz-Gate** (cargo-deny, npm-Skript, xtask):
+- erlaubt MIT, Apache-2.0, BSD, ISC, Zlib, OFL, Unicode-3.0 (nur Daten), CC0-1.0 (nur als Alternativlizenz) und die Public-Domain-Widmung von SQLite, für unveränderte Schriften zusätzlich GUST (New Computer Modern); so von dir am 13.12.2026 freigegeben;
+- MPL-2.0 nur als benannte, unveränderte Ausnahme: axe-core sowie die Tauri-Abhängigkeiten option-ext, cssparser, selectors, dtoa-short;
+- rustls nutzt `rustls-platform-verifier` statt `webpki-roots` (CDLA);
+- ein xtask prüft die Lizenz jeder eingebetteten Schriftdatei und das Modell-Manifest.
+
+```
+paigares/
+├─ crates/
+│  ├─ ink/        Strich-Codec v1, Glättung, Umriss, Gitterindex, Lasso, Radieren   [no_std, wasm]
+│  ├─ model/      IDs, AST, API-Typen (Command, Query, Event), Capabilities         [wasm]
+│  ├─ geom/       Schreibgröße, Zeilen, Tabellen, Formen, Graphen, Blocktypen       [wasm]
+│  ├─ doc/        Loro-Dokumente, Schemata, Migrationen, Validatoren                [wasm]
+│  ├─ store/  sync/  recognize/  export/     SQLite und Blobs; Sync und Rebase; Scheduler und Modelle; LaTeX, Typst, SVG, plotexpr
+│  ├─ core/       Fassade für Geräte und Hub                                         [wasm mit `web`]
+│  ├─ server/     Binary `paigares` mit CLI (serve, user, backup, restore, verify, import-v03)
+│  ├─ app/        Tauri-Hülle, ≤ 1.000 Zeilen
+│  └─ plugin-pen-gtk/  plugin-android/  import-v03/  testkit/  xtask/
+├─ packages/      ui, ink, api, design, i18n, preview
+├─ e2e/  fuzz/  tools/  lab/  deploy/  models/manifest.toml
+└─ docs/          plan.md, design/, adr/, screens/, reviews/, runbooks/, budgets.md, devices.md
+```
+
+- **Abhängigkeiten** laufen nur abwärts: `ink → model → geom → doc → {store, sync, recognize, export} → core → {server, app}`.
+- **Netzcode** steckt nur in `sync`, `recognize` und `server`; `app` und `server` enthalten keine Fachlogik.
+- **Typen:** `cargo xtask codegen --check` hält die TS-Typen gleich den Rust-Typen.
+- **ADR-Index:** 0001–0033 wie im Architekturdokument, dazu 0034 Qualitätsprozess und 0035 Release.
+
+### Datenmodell und Speicher
+
+```
+LIBRARY   pro Person: courses Map DocId → {order, color, archived, home: ServerId}; inbox Map ItemId → Foto ohne Termin
+NOTEBOOK  pro Kurs, geteilt
+  meta        Titel, Sprache, Fachprofil, Code-Sprache, Papier, slots[{weekday, start, end, kind}]
+  sections    Map SectionId → {kind lecture|tutorial|sheet|exam, date, start, end, title, order}
+              sheet: {due, task: Hash, members: [UserId], tasks: Map n → {assignee}}
+  page_index  Map PageDocId → {section, order};   tray Map ItemId → Eingänge im Zeitfenster
+  cards       Map CardId → {kind, source, anchor, snapshot, ink: Hash, edit?}
+PAGE      gehört lebenslang zu einem Kurs
+  meta        paper, bg?{blob, page, rect}
+  ink         Map StrokeId → Strich v1;   ink_author Map StrokeId → UserId;   ink_xf, ink_style
+  items       Map ItemId → photo (processed, original mit Ablauf, quad, filter, mask), text, code, shape, template, link; „audio“ reserviert
+  readings    Map "<Region-Hash>/<Modell>" → ReadingV1 (text, conf, alts, model, kernel, by, at)
+  corrections Map "<op>:<Anker>:<CorrectionId>" → {payload, by, at}
+PRIVATE   pro Person, nie geteilt
+  prefs (Theme, 4 Stifte, Gesten), identity{name, student_id}, groups, marks, cards_state, reviews (nur anhängen)
+alle      meta{kind, schema}, peers Map Peer → {user, device}
+```
+
+- **IDs:** UUIDv7 (Crockford-Base32) für alles, was eine Person anlegt. Automatisch Erzeugtes bekommt feste IDs:
+  - Termin im Slot: BLAKE3(Kurs ‖ Datum ‖ Slot ‖ Art);
+  - Karte: hash(Kurs, Anker);
+  - 0.3-Import: UUIDv8;
+  - Beispielkurs: aus `example-de` bzw. `example-en`;
+  - erste Seite eines Termins: BLAKE3(Termin ‖ 1); jede weitere Seite entsteht erst mit ihrem ersten Strich.
+
+  Der Region-Hash (BLAKE3 über Art, Sprache, Crop-Regel und die sortierten Strich-IDs mit Transformation) ist überall gleich. Zwei Geräte lesen eine Zeile also nie doppelt.
+- **Peers:** zufällig 64 Bit pro Replik und Prozessstart, nie gespeichert. Der Server bindet einen neuen Peer beim ersten Change an Nutzer und Gerät und weist Batches fremder Peers ab. LWW ordnet nach Lamport-Uhr, nie nach Wanduhr.
+- **Blöcke** sind abgeleitet und deterministisch (nur `libm`, nativ gleich wasm32), sie werden nie synchronisiert.
+- **Schema:** Additive Felder ändern die Version nicht. Brechende Änderungen bekommen idempotente Migrationen, zu neue Dokumente sind nur lesbar. Vor jedem Loro-Upgrade läuft der Doc-Zoo-Test.
+
+| Strich v1 | Kodierung |
+|---|---|
+| Kopf | Version `0x01`; Flags Druck, Neigung, Zeit pro Punkt, Zeiten gemessen, Uhr korrigiert, Eingabeart; Werkzeug; Render-Profil |
+| Farbe, Breite | Tinten-IDs 0–7 (6 = Türkis, nur Import), Marker 16–20, 255 eigene Farbe; Breite u16 in 0,01 Seiteneinheiten |
+| Zeit, Punkte | uLEB128: t0 in ms beim Aufsetzen, Dauer, 1–65.535 Punkte |
+| Werte | zigzag-LEB128 in Quanten von 0,05 Einheiten (≈ 0,0105 mm), Druck 10 Bit, Neigung, dann Deltas als Spalten, dt in 0,5 ms |
+
+Der Decoder verwirft jede Abweichung (Fuzz-Ziel). Ein Strich kostet 20–28 B Kopf plus 4–6 B pro Punkt; 0.3 brauchte 19,9 B pro Punkt. Gespeichert werden Rohpunkte, geglättet wird beim Rendern.
+
+- **SQLite** pro Replik, WAL mit `synchronous=FULL` und Gruppen-Commit ≤ 50 ms, FTS5 mit Trigrammen für die Suche. Am Server kommen Nutzer, Geräte, Einladungen, Zugriffsrechte und Peers dazu.
+- **Blobs** liegen unter ihrem BLAKE3-Hash und werden beim Streamen geprüft. Handys halten 2 GiB LRU und löschen einen Blob erst, wenn der Server ihn in einem Backup bestätigt.
+- **Pflege:**
+  - Snapshot nach 500 Updates oder 1 MiB; Handys halten 30 Tage Historie.
+  - Der Server hält höchstens 256 geladene Dokumente oder 128 MiB.
+  - Lesarten ohne passende Region fallen nach 30 Tagen weg (Gate: Doc-Zoo wächst ≤ 1,2× pro Modell-Upgrade).
+- **Backup:** `paigares backup` (VACUUM INTO, Blobs, Manifest; 7 täglich, 4 wöchentlich, 6 monatlich), `restore`, `verify` mit Exit ≠ 0 bei jedem Fehler. Nach 7 Tagen ohne Backup kommt eine Warnung.
+
+### Sync, Server und Zusammenarbeit
+
+- **Konsistenz:** AP, kausal pro Dokument. Streng konsistent sind nur Konten, Tokens, Rechte und Koppeln am Server.
+- **Verbindung:** eine WSS pro Client, daneben REST.
+  - `/api/v1/sync` für Apps, mit 256-Bit-Gerätetoken;
+  - `/api/v1/rpc` für Browser, mit `__Host-`-Cookie oder Tailscale-Identität.
+- **Ablauf:**
+  1. Hello → Welcome (min_client, Server-Zeit).
+  2. Changes seit Cursor.
+  3. Join je Dokument mit Versionsvektor.
+  4. Updates mit Ack, Frames ≤ 256 KB.
+
+  Ein Ping alle 60 s misst den Uhrversatz. Verbundene Clients bekommen DocChanged für jedes lesbare Dokument.
+- **Räume:** Lesen zum Beitreten, Schreiben für Updates, 50 Updates/s pro Verbindung. Der Server prüft jeden Batch auf einem Fork:
+  - Größen, Schema, dekodierbare Striche;
+  - ≤ 500 Items und ≤ 16 MiB pro Seite;
+  - Peer-Bindung: `peers[p]` schreibt nur ein Change von p, und nur mit der angemeldeten UserId;
+  - `ink_author`: neue Strich-IDs tragen die UserId des Batches, Teilstücke aus dem Präzisionsradierer die UserId des Strichs, den derselbe Batch entfernt; bestehende Einträge ändern sich nie;
+  - keine Markierungen in Seiten.
+- **Rebase bei Ablehnung:** Validatoren hängen an `protocol`. Der Server lehnt nie ab, was eine zugelassene Client-Version erzeugt; vorher hebt er `min_client`. Kommt doch `rejected`, `RoleChanged` oder `Revoked`, ersetzt der Client die Replik durch den Server-Stand und spielt seinen Unterschied unter neuem Peer ein. Was die Rolle verbietet, wird zur Konfliktkopie.
+- **Teilrepliken:** Desktops halten alles. Handys halten Bibliothek, privates Dokument, alle Kursdokumente und Seiten der letzten 14 Tage oder angehefteter Kurse. Verworfen wird nur Bestätigtes; `local_only`-Kurse treten keinem Raum bei.
+- **Browser:** WsBackend hält eine IndexedDB-Outbox für alle Befehle (Striche, Items, Korrekturen, Markierungen), jeweils mit ihrer UUIDv7 als Idempotenzschlüssel. Sie zeigt „Offline: 12 Änderungen warten“, spielt idempotent nach und warnt beim Schließen.
+- **Blobs:** Range-Downloads; Uploads bis 4 MiB am Stück, darüber fortsetzbar. Lesen darf nur, wer ein referenzierendes Dokument lesen darf.
+- **Präsenz** läuft über den Ephemeral-Store von Loro (TTL 30 s).
+- **Konflikte:** Teilradieren erzeugt neue Striche, die den Autor erben. Position und Größe von Items sind getrennte Schlüssel.
+
+```toml
+[server]
+listen = "unix:/run/paigares/paigares.sock"     # oder 127.0.0.1, Port ≠ 8765
+tls_listen = ""                                 # nur WireGuard: WG-Adresse wie "10.8.0.1:8443", nie 0.0.0.0
+trust_tailscale_headers = false                 # das Compose-Profil tailscale setzt true
+[web]
+mode = "auto"                                   # edit bei recognition on, sonst view
+[recognition]
+mode = "off"                                    # off = Modus (b), on = Modus (a)
+grace_s = 120
+idle_unload_s = 600
+```
+
+- **Server:** `/api/v1/hello` und `/capabilities` melden Version, `kernel`, Modelle und Warteschlange.
+  - Der Socket liegt in einem Volume nur für den tailscale-Sidecar (0660). Mit Header-Vertrauen und offenem Socket startet der Server nicht.
+  - Ratenlimits zählen dort nach `X-Forwarded-For`.
+  - Compose-Profile: `paigares` (amd64, arm64), `ai` (llama.cpp-Image per Digest, ohne Netz nach außen), `latex` (TeX Live 2026 in `latexd`), `tailscale`.
+  - Ohne Tailscale lauscht der Server zusätzlich auf seiner WireGuard-Adresse (`tls_listen`) mit einem selbst signierten Zertifikat vom ersten Start. Dessen SHA-256-Fingerabdruck steht im Koppel-QR, die Apps heften ihn an. Browser erreichen die Web-UI weiter nur über `tailscale serve` oder eine eigene Domain.
+- **Wer liest:** Geräte auf „Dieses Gerät“ lesen eigene Regionen. Der Server liest in Modus (a) zuerst sichtbare Seiten, dann frische, nach `grace_s` die Lücken. Leases (`Claim` mit 60 s) verhindern Doppelarbeit in beiden Modi.
+
+### Erkennung, Satz und Export
+
+1. **Segmentierung** in `geom`: Schwellen in Einheiten der Schreibgröße; Zeilen, Tabellen, Formen, Graphen. Ob Formel oder Text, entscheiden die Striche.
+2. **Crops** mit tiny-skia aus demselben Umriss wie am Screen: Text mit x-Höhe 32–40 px, Formeln 64–256 Bild-Tokens, Beschriftungen 64, nie 1.024.
+3. **Lesen** mit `n_probs: 5`, ohne Thinking, gestreamt; Abbrechen schließt die Verbindung.
+4. **Aufräumen** (Port von `cleanup.rs`), dann ReadingV1 ins Seitendokument.
+
+- **Kernel:** Ein Client mit älterem Kernel schreibt keine Lesarten. CI misst, wie viele Regionen sich bei einem Kernel-Sprung ändern: höchstens 5 % pro Release, sonst Neulesen im Leerlauf.
+- **Scheduler** pro Maschine:
+  - sichtbare Seiten zuerst, Alterung, Round-Robin über Personen;
+  - CPU 1 Job, GPU 2–4;
+  - kein Start, solange der Stift aufliegt, und 300 ms danach;
+  - 2 Wiederholungen, dann „Nicht lesbar“.
+- **llama-server** über Unix-Socket mit `--poll 0 --prio -1` und nice 10. Geräte nutzen während einer Stift-Sitzung max(1, Kerne / 2) Threads, sonst alle.
+
+| Modell | Rolle | Größe | Lizenz | Auslieferung |
+|---|---|---|---|---|
+| Qwen3.5-2B | Leser | Q8_0 2,01 GB oder Q4_K_M 1,28 GB + 0,67 GB | Apache-2.0 | Standard, wenn SP-MODELS besteht |
+| Qwen3-VL-2B-Instruct | Leser aus 0.3 | 1,83 + 0,82 GB | Apache-2.0 | Rückfall |
+| Qwen3.5-0.8B | kleiner Leser | 0,53 + 0,21 GB | Apache-2.0 | 8-GB-Laptops, Handy als Opt-in |
+| Uni-MuMER-Qwen3-VL-2B | Formeln | 1,83 + 0,82 GB | Modellkarte sagt Apache-2.0, trainiert aber mit MathWriting (CC BY-NC-SA 4.0) | nur Opt-in-Download hinter Lizenzhinweis, nur bei ≥ 5 Punkten Gewinn; nie gebündelt; der Heimserver cacht ihn erst nach Zustimmung des Admins |
+
+Ausgeschlossen sind HunyuanOCR (Lizenz schließt die EU aus), LFM3-VL und DeTikZify. Downloads sind fortsetzbar und per SHA-256 und Hugging-Face-Revision gepinnt.
+
+- **Ein AST** speist die Vorschau (KaTeX und eigenes SVG) und alle Writer; die Vorschau wartet nie auf TeX. Diagramme sind Graph-JSON mit SVG, TikZ und Mermaid (v1.1).
+- **Die Apps betten nur Typst ein** (Worker-Thread, 30 s Frist). Formeln, die Typst ablehnt, kommen als KaTeX-SVG ins PDF und in die Prüfliste.
+- **Das LaTeX-PDF** kommt nur aus `latexd`: nur generiertes `.tex`, kein Shell-Escape, `openin_any=p`, kein Netz, 1 CPU, 60 s.
+
+### Eingabe und Darstellung
+
+| Plattform | Stiftdaten | Latenz |
+|---|---|---|
+| Linux (WebKitGTK) | GTK-Helfer, weil WebKitGTK Stifttyp, Druck und Radierer verliert | eigener Prädiktor |
+| Windows (WebView2) | Pointer Events mit Druck, Radierer, Seitentaste | Delegated Ink Trail oder `desynchronized`, Wahl in SP-INK-ANDROID |
+| Android | Pointer Events plus Plugin | `desynchronized` mit Vorhersage |
+| macOS; iPad Safari | Maus in v1; Pointer Events mit Druck | SP-IPAD |
+
+- **Linux-Helfer:**
+  - GTK-Handler neben der WebView, Ereigniskompression aus;
+  - liest Druck, Neigung und Radierer und schickt Batches alle ≤ 8 ms über einen Tauri-Channel;
+  - solange er den Stift meldet, unterdrückt JS `contextmenu` und `auxclick`;
+  - meldet Touch keine Kontaktgröße, arbeitet die Handflächenerkennung nur mit Nähe-Ereignissen.
+- **Android-Plugin:**
+  - S-Pen-Taste als Radierer, mit allen historischen Punkten (`addBatch`);
+  - Gesten-Ausschluss als ±100-dp-Band am Stift;
+  - `onRenderProcessGone` über die Klassenerweiterung von wry, mit Neustart auf derselben Seite;
+  - WorkManager für Uploads im Hintergrund;
+  - llama-server aus `nativeLibraryDir`.
+- **Darstellung:**
+  - Die Live-Ebene zeichnet pro Ereignis nur die letzten ≤ 32 Punkte. Solange der Stift aufliegt, ruft die UI den Kern nicht auf und schreibt nicht ins DOM; herein kommen nur die Stiftdaten des Linux-Helfers über den Tauri-Channel.
+  - Fertige Tinte liegt in 512-px-Kacheln aus einem Worker (24 MiB am Handy, 48 MiB am Desktop).
+  - PDF-Seiten rendert pdf.js im Leerlauf, unter Android über `PDFDataRangeTransport` in 256-KiB-Stücken.
+  - Im Leerlauf läuft kein Timer.
+
+### Sicherheit
+
+| Bedrohung | Gegenmaßnahme |
+|---|---|
+| Lokale Apps greifen auf Notizen zu (0.3 vertraute Loopback) | kein HTTP-Server in den Apps; IPC und `pg://` nur GET für die eigene WebView |
+| Skripte über Lesarten, PDF-Text, SVG | strikte CSP, `textContent`, KaTeX `trust:false`, eigener SVG- und Markdown-Renderer; Tauri-Capabilities ohne Shell |
+| Netzangreifer, Browser ohne HTTPS | nur Tailnet oder WireGuard-Netz, nie das offene Internet; Browser nur über HTTPS (`tailscale serve` oder eigene Domain mit ACME-DNS-01); WireGuard-Nutzer nehmen die Apps über TLS mit angeheftetem Zertifikat; `__Host-`-Cookie, SameSite=Strict, Origin-Prüfung |
+| Gefälschte Header, Phishing per Deep Link | Header nur am Sidecar-Socket; Deep Links füllen nur den Koppeln-Screen, Verbinden zeigt Name, Host und Fingerabdruck; `http://` wird immer abgewiesen, ein selbst signiertes Zertifikat gilt nur, wenn es zum Fingerabdruck aus dem QR passt |
+| Gestohlenes Gerät, Brute Force | 256-Bit-Tokens gehasht, pro Gerät widerrufbar, im Schlüsselbund; Koppel-Codes 10 min, 5 Versuche |
+| Bösartige Mitbearbeiter, Dateien, Modelle | Rechte am Server, Fork-Prüfung, Peer-Bindung; Bild- und PDF-Grenzen; Hashes für Modelle; cargo-deny, `npm audit`, Actions per SHA |
+
+App-CSP: `default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' pg: http://pg.localhost blob: data:; connect-src ipc: http://ipc.localhost pg: http://pg.localhost; worker-src 'self' blob:; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`. Die Web-UI nutzt dieselbe Richtlinie mit `connect-src 'self'`.
+
+## Qualität
+
+### Schönheits- und Praktikabilitätsrunde
+
+1. **Wann:** Ein PR, der einen Screen anlegt oder ändert, wird erst nach bestandener Runde gemergt. Am Meilensteinende wird die volle Matrix neu bewertet, vor jedem Release-Tag zusätzlich mit Hand-Checkliste. Unabhängige Screens laufen parallel.
+2. **Vorher** entsteht `docs/screens/<id>.md` mit:
+   - Muster (`vectorlab-ux-skills:page-patterns`);
+   - Verhalten (`ui-ux-behaves:ui-ux`);
+   - Vergleich (`ui-design-review:ui-compare`);
+   - Texten (`design:ux-copy`, `unslop:unslop`);
+   - Registeraktionen und Akzeptanzkriterien.
+3. **Aufnahmen:** `tools/beauty-shots` v2 aus `paigares serve --demo`, Hausthema hell und dunkel, plus `metrics.json`.
+   - Größen: 412 × 915, 800 × 1280, 1280 × 800 und die Auflösung von R1.
+   - App-Zustände kommen per `adb exec-out screencap` und `grim` von deinen Geräten.
+4. **Deckel** prüfen (Tabelle unten). Jeder Messwert ist eine Ratsche und darf nie schlechter werden.
+5. **Bewertung** durch zwei `schoenheitsbewerter`-v2-Agenten in frischen Kontexten. Sie sehen nur Bilder, Messwerte, die Anker (eingefrorene Screens mit 9 und 5) und eine Zeile zur Änderung.
+   - Zuerst: „Ist zu viel auf dem Bildschirm?“ mit Ja oder Nein, Zahl der Bedienelemente und Grund. Ja heißt durchgefallen.
+   - Dann pro Bedienelement deine Fragen:
+     - Verdient es den Dauerplatz?
+     - Lässt es sich vereinfachen oder kombinieren?
+     - Errät ein Neuling, was es tut?
+     - Hat es den richtigen Platz?
+     - Geht es nur mit Fingern?
+     - Wird es zu viel, wenn Funktionen dazukommen?
+     - Ist es übersichtlich?
+     - Will ich es hier auf dem Screen haben?
+   - Dann Noten für Minimalismus, Gesamtwirkung (hell und dunkel getrennt) und Praktikabilität. 9 heißt: alles bestanden, höchstens ein kosmetischer Befund.
+6. **Bestehen:**
+   - Die niedrigere Note beider Bewerter ist überall ≥ 9, „zu viel“ ist Nein, kein Deckel greift.
+   - Weichen die Bewerter um mehr als 2 ab, bewertet ein dritter.
+   - Die 17 übrigen Themes brauchen auf Bibliothek und Schreiben eine Gesamtwirkung ≥ 9.
+7. **Kalibrierung:**
+   - Die Anker wählst du in M1: einen fertigen Screen, den du mit 9 bewertest, und einen mit 5. Jede Runde bewertet zuerst die Anker. Wer dem 9er unter 8,5 oder dem 5er über 6 gibt, wird ersetzt.
+   - Monatlich bewertest du 10 zufällige Screens blind. Weichst du auf ≥ 3 Screens um ≥ 2 ab, werden Rubrik oder Anker überarbeitet.
+8. **Schleife:** `ui-design-review:ui-polish` setzt die 5 Änderungen mit der meisten Wirkung pro Aufwand um, dann folgen neue Aufnahmen und eine neue Bewertung, höchstens 3 Schleifen.
+9. **Blockiert:** Liegt ein Screen nach der dritten Schleife unter 9, sind er und alle darauf aufbauenden blockiert. Du entscheidest binnen 48 h: annehmen mit Ausnahme, streichen oder neu entwerfen. Das wird in `docs/reviews/` festgehalten.
+10. **Nachweis:** `docs/reviews/<id>/<datum>/` enthält die Berichte von `ux-audit`, `walkthrough`, `copy-check`, `accessibility-review`, `ui-review`, `anti-slop` und beiden Bewertern. Ein CI-Check lässt einen UI-PR ohne aktuelle Berichte scheitern.
+11. **Hand-Checkliste:** Am Meilensteinende prüfst du an R1–R3 und R5 Latenzgefühl, Handballen, Stifttasten, Fingermodus, Drehen, offline, Sync und Kamera. Ein Fehlschlag blockiert wie eine Note unter 9.
+
+| Deckel | Messung | Folge |
+|---|---|---|
+| Bedienelemente | ≤ 8 / 12 / 12 nach Zählregel, nur M und L in Ruhe | Minimalismus ≤ 7, „zu viel“ = Ja |
+| Seitenanteil | ≥ 80 / 88 / 90 % | Minimalismus ≤ 7 |
+| Ziele, Reichweite | 48 dp grob, 40 px fein; am Handy jede M-Aktion im unteren 40 % | Praktikabilität ≤ 7 |
+| Robustheit | kein Überlauf, nichts unter 12 px, keine Konsolenfehler, jeder Zustand aufgenommen | Praktikabilität ≤ 6 |
+| Schritte | Kernabläufe per Playwright mit Stift-Events und nur mit Touch | Praktikabilität ≤ 7 |
+| Kontrast, Konsistenz | Gate; ≤ 5 Größen, 3 Gewichte, ≤ 2 Radien pro Fläche, keine Layoutsprünge | Gesamtwirkung ≤ 7 bzw. ≤ 8 |
+| axe, Behaves-Audit | keine ernsten Befunde; Zähler von `tools/behave-audit` steigen nie | Praktikabilität ≤ 7 |
+
+**Volle Matrix:**
+- Größen: 360 × 800, 412 × 915, 915 × 412, 800 × 1280, 1280 × 800, R1 quer, 1920 × 1080.
+- Etwa 30 Screens und Zustände, darunter „Diagramm prüfen“, „Blatt abgeben“ und „Folie mit Tinte, dunkles Thema“.
+- Deutsch, dazu Englisch und eine 35 % längere Pseudo-Locale auf zwei Größen.
+
+### Performance-Budgets
+
+T ist ein Frame: 16,7 ms bei 60 Hz, 8,3 ms bei 120 Hz.
+- **PR-Zeilen** lassen den PR scheitern.
+- **Nacht-Zeilen** öffnen ein `perf-regression`-Issue; solange es offen ist, gibt es kein Release-Tag `v*`.
+
+| # | Messgröße | Budget | Gate |
+|---|---|---|---|
+| 1 | Anteil der App pro Stiftereignis | p95 ≤ 4 ms, p99 ≤ 8 ms | PR (web), nachts (App) |
+| 2 | Erster Punkt | ≤ 2 Frames | PR |
+| 3 | Stiftspitze bis Licht (240-fps-Kamera) | p50 ≤ 2T + 7 ms, p95 ≤ 3T + 7 ms (40/57 ms bei 60 Hz); WebKit-Hüllen inklusive Linux +1T | M1, Release |
+| 4 | Frames beim Schreiben und Scrollen im 100-Seiten-Kurs | p95 ≤ T, keiner > 50 ms bei aufliegendem Stift | PR, nachts |
+| 5 | UI-Aktion | p95 ≤ 100 ms | PR |
+| 6 | Kaltstart | Desktop ≤ 1 s; Android TTID ≤ 1 s, TTFD ≤ 2 s auf 4 GB; Web ≤ 2 s | nachts |
+| 7 | 100-Seiten-Kurs öffnen | erste Seite schreibbar ≤ 300 ms Desktop, ≤ 700 ms Android | PR, nachts |
+| 8 | Speicher 4-GB-Android | App plus Renderer ≤ 350 MB, Kern ≤ 150 MB, kein Low-Memory-Kill auch über die Kamera | nachts |
+| 9 | Speichern | ≤ 50 ms p95; `kill -9` verliert höchstens den letzten Strich, Stromschnitt höchstens einen Batch | PR, nachts |
+| 10 | Erkennung ab Wartezeit | R7: p50 ≤ 2 s, p95 ≤ 4 s; GPU ≤ 1 s; R1 laut ADR-0013 nach SP-MODELS (Ziel p50 ≤ 3 s) | nachts |
+| 11 | Sync | p95 ≤ 2 s direkt, ≤ 5 s Relay | nachts |
+| 12 | Energie | keine UI-Wakeups (rAF, Timer) ab 1 s nach der letzten Eingabe; 1 h Schreiben ≤ 15 % über statischer Seite | PR, Release |
+| 13 | Suche über 2.000 Seiten | p95 ≤ 100 ms Desktop, ≤ 300 ms Handy | nachts |
+| 14 | Größe | Editor-JS ≤ 150 KB gzip, APK ≤ 40 MB, Installer ≤ 30 MB, Image ≤ 120 MB | PR |
+| 15 | Lern-PDF, 30 Seiten | ≤ 3 s Desktop, ≤ 10 s Android | nachts |
+| 16 | Server | ≤ 300 MB ohne Modelle; 100 Batches/s auf 1-MB-Seite bei ≤ 10 % CPU | nachts |
+| 17 | Handy-Reader | Tipp bis Reinschrift ≤ 500 ms p95 auf R2 | nachts |
+| 18 | Kartensitzung starten | ≤ 300 ms | PR |
+| 19 | R1 mit lokaler Erkennung | Kamera-Median ≤ +1T; Vorlesung ≤ 5 % mehr Akku | Release |
+| 20 | Tafelfoto | Verarbeitung ≤ 1,5 s auf R2; bis R1 ≤ 5 s p95, auch bei dunklem Bildschirm | M4 |
+
+Gungraun zählt Instruktionen in einem eigenen Job, der nicht Pflicht ist, und kommentiert ab +3 %.
+
+### Tests und CI
+
+- **Sync-Properties** (proptest mit turmoil):
+  - 2–5 Geräte, 1–3 Personen;
+  - Fehlerfälle: Drop, Duplikat, Umordnung, Partition, Neustart, Uhr ±1 h, Kill zwischen Schreibschritten, ablehnender Server;
+  - 256 Fälle pro PR, 100k nachts, 1M wöchentlich.
+- **Invarianten:**
+
+  | # | Invariante |
+  |---|---|
+  | I1 | Konvergenz |
+  | I2 | Idempotenz |
+  | I3 | Kommutativität |
+  | I4 | keine Tinte verloren |
+  | I5 | keine doppelten Strich-IDs, auch bei zwei Fenstern und zwei Browsern |
+  | I6 | Automatisches entsteht auf allen Repliken genau einmal |
+  | I7 | logische Uhren laufen nie rückwärts |
+  | I8 | nichts von Ansehenden, Widerrufenen oder gefälschten Peers erreicht andere |
+  | I9 | Lesart gilt nur bei passendem Hash |
+  | I10 | Rückgängig trifft nie Fremdes, auch seitenübergreifend |
+  | I11 | keine Kartenbewertung verloren |
+  | I12 | kein halber Strich nach Absturz |
+  | I13 | Teilrepliken löschen nichts Ungeladenes |
+  | I14 | Blobs passen zum Hash |
+  | I15 | kein privates Feld in geteilten Dokumenten |
+  | I16 | nach Rebase nichts gesperrt und nichts verloren |
+  | I17 | nach Restore sind alle Blobs wieder da |
+
+- **Fuzz** auf Strich-Decoder, Updates, Protokoll, Uploads, LaTeX- und Typst-Escaping, Analyse, Modellausgabe, IPC, Importer und Fotos. Nachts rotierend, wöchentlich 8 h, vor Release 48 h ohne neuen Absturz.
+- **Golden:** etwa 120 Export-Fixtures. Typst bei jedem PR, pdfLaTeX und LuaLaTeX nachts und bei Änderungen an `crates/export`. Das Golden Set der Handschrift läuft nachts auf R7.
+
+| Lane | Inhalt | Limit |
+|---|---|---|
+| `pr-fast` | fmt, clippy, nextest, proptest, wasm32-Builds, Vitest, Glossar, Kontrast- und Lizenz-Gate, `tools/behave-audit`, Typst-Goldens, Größen, `regression-proof` | 12 min |
+| `pr-e2e` | Playwright Chromium und WebKit: Kernabläufe, Budgets (Label „web“), axe, Screenshots, Schrittzahlen | 15 min |
+| `desktop`, `android` | Build und Smoke-Test auf Windows und macOS; Android-Builds und Kotlin-Tests | 20 / 25 min |
+| Lab nachts auf R7 | Golden Set, echte Tauri-App unter tauri-driver in Fedora- und Arch-VMs, Android-Emulator mit Playwright an der WebView, Fuzz, Mutation, Sync unter `tc netem`, 90-min-Soak, volle Matrix | 4 h |
+| Lab wöchentlich, Release | 8 h Fuzz, 1M Property-Fälle, Mutation ≥ 80 % auf `model`, `core`, `sync`; signierte Builds, SBOM, Kamera- und Akkuläufe | 10 h |
+
+- **Pflichtprüfung** ist allein der Sammeljob `ci-ok`. Jede Lane startet und steigt früh aus, wenn ihre Pfade unverändert sind.
+- **Das Lab** ist kein GitHub-Runner: Ein systemd-Timer auf R7 holt `main` in einen Wegwerf-Container und meldet Regressionen mit einem Token, das nur dort liegt.
+
+### Fehlersuche
+
+- **Wöchentlich 90 min** durch Agenten, mit 5-Zeilen-Bericht an dich.
+  - Der Fokus rotiert über 6 Wochen: Sync, Stift, Erkennung und Export, Ressourcen, Server und Web, Zustände und Sprache.
+  - Ein Gegner-Agent muss fehlschlagende Tests liefern.
+  - Triage von P0 (Datenverlust: alles andere stoppt) bis P3 (kosmetisch).
+- **Regressionstest zuerst:** Jeder Fix bringt einen Test mit, der vor dem Fix scheitert; `regression-proof` prüft das. Absturzberichte ohne Notizinhalt gehen nur auf Wunsch an deinen Server.
+- **Meilenstein-Review** durch frische Agenten: `/code-review max` (im `CLAUDE.md` erlaubt), `/security-review` und ein Red-Team mit mindestens 5 fehlschlagenden Tests. Offene Befunde blockieren.
+- **Monatlicher Fehlerinjektionstag**, Bericht in `docs/failure-days/`, dazu ein Lizenz- und Schulden-Audit. Injiziert werden:
+  - Kill beim Speichern, volle Platte, kaputte SQLite-Seite;
+  - Paketverlust, Uhrsprünge;
+  - kaputtes Modell, `chrome://crash`.
+
+### Skills pro Schritt
+
+| Schritt | Skills |
+|---|---|
+| Planen | `system-design-skills:requirements-scoping`, `engineering:testing-strategy`, `design:user-research`, `design:research-synthesis` |
+| Architektur | `engineering:architecture`, `system-design-skills:design` mit `consistency-coordination`, `data-storage`, `blob-store`, `api-design`, `task-scheduling`, `caching`, `distributed-search`, `resilience-failure`, `back-of-the-envelope`, `observability`, `architecture-diagram` |
+| Vor einem Screen | `vectorlab-ux-skills:page-patterns`, `surfaces`; `ui-ux-behaves:ui-ux` mit passendem Unter-Skill; `ui-design-review:ui-compare`; `frontend-design:frontend-design`; `design:design-system`, `design:ux-copy`; `unslop:unslop` |
+| Offene Designfrage | drei Konzepte, `design:design-critique`, Empfehlung |
+| Bauen | VectorLab `typography`, `spacing`, `colour-palette`, `icon-buttons`, `keyboard`, `forms`, `motion`, `reduced-motion`, `empty-states`, `loaders`, `viewports`; `run` |
+| Nach einem Screen | `schoenheit` v2, `ui-design-review:ui-review`, `ui-ux-behaves:review`, `:walkthrough`, `:copy-check`, `design:accessibility-review`, `vectorlab-ux-skills:ux-audit`, `anti-slop`; Fixes mit `ui-design-review:ui-polish` |
+| Code | `/code-review` (high für Kern und Sync, max am Meilensteinende), `/simplify`, `/security-review` bei Server, Sync, IPC, Importern, TeX und Fotos |
+| Betrieb, Texte | `engineering:debug`, `engineering:tech-debt`, `dataviz`, `engineering:documentation`, `engineering:deploy-checklist` |
+
+## Meilensteine
+
+### Releases statt großem Wurf (entschieden am 13.12.2026)
+
+Paigares wächst in Releases. Am 1.1.2027 erscheint eine zuverlässige Basis (0.4), danach alle ein bis zwei Wochen ein Update, bis jede v1-Zeile der Umfangstabelle erfüllt ist. Diese Version heißt 1.0; Ziel ist Ende März 2027, vor dem Sommersemester. Die Blöcke M0–M8 weiter unten bleiben als Inhalt und Abnahme der Updates gültig, ihre Daten nicht. Diese Tabelle ersetzt alle Daten im übrigen Plan.
+
+| Release | Ziel | Inhalt | Abnahme |
+|---|---|---|---|
+| Test 1 | 20.12.2026 | Schreiben und Speichern auf R1: Bibliothek, Kurs mit Vorlesungen, Editor mit 4 Stiften, Radierer, Lasso, Rückgängig über alle Seiten, Papierarten, Seitenübersicht, Papierkorb, Einstellungen, Hausthema hell und dunkel, Deutsch und Englisch; Linux-Stifthelfer mit Rückfall auf Pointer Events | 100 `kill -9` verlieren höchstens den letzten Strich; Runde ≥ 9 für jeden Screen; Zeilen 1, 2, 5, 9, 12; dein Test an R1 |
+| Test 2 | 27.12.2026 | Heimserver mit Konto, Koppeln, Sync und Backups; Android-App (Handy liest, Tablet schreibt); PDF-Folien mit Schreibplatz; Suche; alle 19 Themes; Import deiner 0.3-Notizen | 2 Geräte konvergieren nach einer Offline-Phase ohne Verlust (Property-Tests I1–I5, I12, I14); Backup, Restore, `verify`; Import mit gleichen Zahlen; dein Test an R1 und R2 |
+| Test 3 | 31.12.2026 | Lesen mit dem Modell aus 0.3 (Qwen3-VL-2B) am Heimserver oder auf R1; Ansichten Handschrift, Beides, Reinschrift; Prüfliste; Lern-PDF mit Typst und dem eigenen Formelkonverter aus SP-PDF; Handschrift-PDF; LaTeX-Projekt | Zeile 10; ≥ 99 % der Formeln wandeln; Korrektur ≤ 2 Tipps, Export ≤ 3; dein Test |
+| 0.4 Basis | 01.01.2027 | Test 1–3 | keine offenen P0- und P1-Fehler, deine Freigabe |
+| 0.5 | ~15.01. | Karteikarten (Block M6), Markierungen ★ ? ☐, Lernen-Tab | Abnahme M6 |
+| 0.6 | ~29.01. | Tafelfoto, Übungsblätter mit Abgabe, Gliederung, Versionen, „+“-Blatt (Block M4); Termine, gelernte Zeiten, Jetzt-Karte (Rest von M2) | Abnahme M4 |
+| 0.7 | Februar | Informatik-Inhalte (Block M5), Formel kopieren | Abnahme M5 |
+| 0.8 | Anfang März | Zusammenarbeit, Web-UI zum Bearbeiten, Barrierefreiheit (Block M7, Rest von M2) | Abnahme M7 |
+| 0.9 | Mitte März | Härtung (Block M8): 48 h Fuzz, Soaks, volle `/security-review`, Windows, macOS und iPad auf echter Hardware, Usability-Test 2 | Abnahme M8 |
+| 1.0 | Ende März | Vision v1 | „Abnahme von 1.0“ unter Verifikation |
+
+- **Reihenfolge nach 0.4** ist vorläufig: Karteikarten zuerst wegen der Prüfungen ab Februar. Du kannst sie jederzeit ändern.
+- **Was bleibt:** Schönheitsrunde vor jedem Merge eines Screens; Budgets als PR-Gate; Regressionstest vor jedem Fix; Property-, Absturz- und Fuzz-Tests; vor jedem Release `/code-review` (high) und bei Server, Sync, IPC und Importer `/security-review`.
+- **Was sich ändert:**
+  - Spikes laufen nur, wo ein Release sie braucht; sonst gilt ihr Rückfall aus der Spike-Tabelle. SP-MODELS pausiert bis nach 0.4, bis dahin liest Qwen3-VL-2B wie in 0.3. SP-PEN-LINUX läuft als Teil von Test 1, SP-LORO als Teil von Test 2, SP-PDF ist abgeschlossen.
+  - „Drei grüne Nächte“ gelten, sobald das Lab auf R7 läuft; bis dahin reicht ein grünes `ci-ok` auf `main` samt lokalen Property- und Absturztests.
+  - Interviews, UX-Studien und Usability-Test 1 folgen nach 0.4, sobald du Zeit hast. Usability-Test 2 bleibt Teil der 1.0-Abnahme.
+  - Testversionen gibt es als CI-Artefakte; Release-Tags `v0.x.0` setzt du.
+- **Versionen und App-ID:** 0.x installiert sich als „Paigares Next“ (`io.github.sirjulss.paigares.dev`) neben 0.3, damit 0.3 der Rückfall bleibt. 1.0 übernimmt `io.github.sirjulss.paigares`. Die versionCode-Formel gilt auch für 0.x.
+- **Deine Zeit bis 0.4:** drei Tests zu je etwa einer Stunde (um den 20.12., 27.12. und 31.12.), für Test 2 dazu ein Update des Heimservers.
+
+### Funktionsblöcke M0–M8 (Inhalt und Abnahme; Daten überholt)
+
+Ein Meilenstein schließt, wenn seine Abnahme besteht; die Daten sind Richtwerte. Ab M1 endet jeder Meilenstein mit einem installierbaren Build für die Vorlesung. Für jeden Meilenstein gilt außerdem:
+- Akzeptanzkriterien laufen als Tests;
+- keine Budget-Regression;
+- jeder neue Screen hat die Runde bestanden;
+- drei grüne Nächte;
+- Meilenstein-Review ohne offene hohe Befunde;
+- Release-Notizen de/en, Tag von dir.
+
+| M | Ziel | Inhalt | Abnahme |
+|---|---|---|---|
+| M0, 14.12.2026–10.01.2027 | Repo, CI und Messungen | Repo, CI, Lab, Spikes, ADRs, Golden Set v0, 5 Interviews mit Kommiliton*innen, `.ux-profile.md`; Lizenzen, Geräte und Module sind entschieden | ADRs 0001–0035, alle Spikes entschieden, Golden-Baseline, `docs/budgets.md` |
+| M1, 11.01.–07.02., `alpha.1` | Schreiben lokal und offline | Tinten-Engine, Stifte, Radierer, Lasso, Einrasten, Undo-Journal, Papier, Kursliste, Hausthema, Register, i18n, Absturzordner | 90-min-Aufnahme auf R1 ohne Verlust; 100 `kill -9`, 50 Stromschnitte; Kamera-Latenz auf R1, R3, R5; UX-GLARE, UX-2FTAP, UX-SNAP; Zeilen 1–9, 12, 14 |
+| M2, 08.02.–07.03., `alpha.2` | Organisation, Sync, Server, Web, Lesen am Handy | Termine, gelernte Zeiten, Jetzt-Karte; Sync mit Rebase, Peer-Bindung, Outbox; Konten, Koppeln, Backups; Web-UI; Handy-Reader; alle 19 Themes; Importer für Striche | 2 Geräte und ein Browser konvergieren ohne Dialog; zwei Browser-Tabs oder App und Browser auf einem Gerät überschreiben nichts; Backup, Restore, `verify`; deine 0.3-Striche mit gleichen Zahlen; 5 min Netzschnitt in Safari und Chromium verliert nichts (20 von 20); Zeilen 6, 11, 16 (Zeile 17 erst in M3, bis dahin öffnet der Handy-Reader in Handschrift) |
+| M3, 08.03.–04.04., `alpha.3` | Erkennung, Reinschrift, Korrektur, Export | `geom`, `recognize`, Leases, Modellverwaltung, Modus (a), Prüfliste, Lern-PDF, LaTeX-Projekt, `latexd`, 0.3-Lesarten als Hinweise | Golden-Gate; Korrektur ≤ 2 Tipps, Export ≤ 3; ≥ 99 % der Formeln parsen in KaTeX; Zeilen 10, 15, 17, 19; UX-DELAY; Usability-Test 1 |
+| M4, 05.04.–25.04., `alpha.4` | Vorlesungsmaterial | Tafelfoto, Folien, Übungsblätter mit Abgabe, Markierungen, Gliederung, Suche, Versionen | Foto ≤ 4 Tipps, Kamera-Roundtrip 20 von 20 auf 4 GB, Uhr ±10 min landet richtig; Zeilen 13, 20; UX-CAMERA, UX-CORNERS, UX-MARKS |
+| M5, 26.04.–23.05., `beta.1` | Informatik-Inhalte | Formen, Diagramme, „Diagramm prüfen“, Code mit Lezer, `plotexpr` mit 100 Golden-Ausdrücken, Golden Set v1 | Diagramm-F1 Knoten ≥ 0,95, Kanten und Beschriftungen ≥ 0,90; TikZ kompiliert; Analyse ≤ 30 ms Desktop, ≤ 100 ms Handy; UX-SCRIBBLE |
+| M6, 24.05.–06.06., `beta.2` | Karteikarten | Vorschläge, Lasso → Karte, FSRS, Lernen am Handy | 1 Tipp pro Bewertung; FSRS-Testvektoren; offline und parallel geht keine Bewertung verloren; zwei Übernahmen ergeben eine Karte; Zeile 18 |
+| M7, 07.06.–20.06., `beta.3` | Zusammenarbeit, Barrierefreiheit, KI am Handy | Teilen, Rollen, Einladungen, Präsenz, gemeinsames Blatt, Konfliktkopie; Tastatur, Screenreader; Handy-Lesen, wenn SP-PHONE-AI bestand | zwei Nutzer mit Spoofing-Fällen; Präsenz p95 ≤ 1 s; zwei Mitglieder lösen Blatt 5; ein echter Kommilitone tritt nach Runbook bei; axe ohne ernste Befunde |
+| Puffer, 21.06.–27.06. | blockierte Screens | deine Entscheidungen, Nacharbeit | – |
+| M8, 28.06.–25.07., `rc.1` → `1.0.0` | Härtung und Release | Vorlesungswoche mit dem rc und Usability-Test 2 vor dem 10.07.; 48 h Fuzz, 1M Property-Fälle, Soaks; volle `/security-review`; Migration deiner 0.3-Daten; Doku de/en | „Abnahme von 1.0“ unter Verifikation |
+
+- **Prüfungszeit 08.02.–07.03.2027:** Keine Abnahme braucht dich am Gerät. Die M2-Checks laufen asynchron über `tools/devicecheck`, deine Handprüfung folgt am 08.03.
+- **Weitere v1-Teile ohne eigene Zeile:**
+  - M1 baut Seitenübersicht, Papierkorb und Einstellungen.
+  - M2 bringt Handschrift-PDF und Archiv; die M2-Prüfung „gleiche Exporte“ nutzt sie.
+  - M3 bringt „Formel kopieren“.
+  - M4 bringt das „+“-Blatt mit Foto, PDF und getippter Textbox, das Ablegen von Bildern, den Lernen-Tab und die Befehlspalette im Suchfeld.
+  - M5 bringt die Vorlagen Code, Tabelle, Wahrheitstabelle, KV-Diagramm, Matrix, Funktionsgraph und UML-Klasse sowie die Fachprofile Web und Wirtschaft.
+
+  Die 1.0-Abnahme prüft jede v1-Zeile der Umfangstabelle mit mindestens einem Akzeptanztest.
+- **Deine Zeit:** In M0 etwa 11–13 h: Kamera-Rig, Fedora-Live-USBs, 2 h Schreiben fürs Golden Set plus eine zweite Person, 5 Interviews mit Kommiliton*innen (je 20 min), Entscheidungen. Danach etwa 3 h pro Meilenstein, in M3 und M8 je etwa 3 h mehr für die Usability-Tests.
+- **Was nur du kannst:**
+  - Kommiliton*innen einladen und die Treffen leiten: 5 Interviews in M0, Usability-Test 1 in M3 und Usability-Test 2 in M8 mit je fünf Studierenden, den Beitritt nach Runbook in M7.
+  - Leitfaden und Aufgaben schreibe ich mit `design:user-research`, die Auswertung mit `design:research-synthesis` kommt nach `docs/research/`. Was die Ergebnisse an der Umfangstabelle ändern würden, entscheidest du vor dem nächsten Meilenstein.
+  - Das Material für UX-2FTAP, UX-CORNERS, UX-MARKS und UX-SCRIBBLE kommt von dir: Vorlesungen mit dem aktuellen Build, 50 Tafelfotos, deine Randsymbole und Schraffuren.
+- **Golden Set v0** stammt aus deinen Modulen:
+  - Text auf Deutsch und Englisch: Interkulturelle Kommunikation, Projektmanagement, BWL;
+  - Formeln, Matrizen und Gauß-Schritte: Lineare Algebra, BWL;
+  - Wahrheitstabellen, KV-Diagramme, Zahlensysteme und Gatter-Skizzen: Digitaltechnik;
+  - Automaten, Grammatiken und Beweise: Theoretische Informatik;
+  - Code in Java, HTML, CSS und JavaScript, dazu UML und Flussdiagramme: Programmieren, Webengineering;
+  - Tabellen, T-Konten und Gantt-Skizzen: Projektmanagement, BWL.
+
+| Spike in M0 | Exit-Kriterium | Rückfall |
+|---|---|---|
+| SP-PEN-LINUX (5 Tage) | Auf niri, GNOME und KDE: ≥ 256 Druckstufen; Radierende erkannt; Seitentaste öffnet kein Menü; ≥ 95 % der libinput-Samples kommen in JS an; Helfer bis JS p95 ≤ 4 ms, auch bei laufender Erkennung; Positionsfehler ≤ 0,5 px bei Skalierung 1–2 und ≤ 1 px in 4 Drehungen; Handballen-Test; Kamera p50 ≤ 3T + 7 ms, gemessen gegen Chromium `--app`. Dazu prüft der Spike, ob WebKitGTK OffscreenCanvas, `desynchronized`, `wasm-unsafe-eval` und getUserMedia kann | Zuerst Druck vom Helfer und Position aus dem DOM. Dann Chromium `--app` mit Loopback-Server, Geheimnis pro Start und Origin-Prüfung, nur unter Linux und nur mit deiner Freigabe. Später Tauri 3 mit CEF |
+| SP-INK-ANDROID (5) | Android-Tablet und Windows-Stiftlaptop erfüllen Zeile 3; App-Anteil p95 ≤ 4 ms; mit Lesejob Median ≤ +1T; S-Pen-Taste radiert ohne Sampleverlust; im ±100-dp-Band nimmt die Zurück-Geste keinen Strich | androidx.ink `InProgressStrokesView` über der WebView |
+| SP-RENDERER (2) | Klassenerweiterung erreicht wry; nach `chrome://crash` dieselbe Seite in ≤ 2 s, 20 von 20, kein Strich verloren | gepinnter Fork von wry plus PR |
+| SP-LORO (4) | 100-Seiten-Kurs: ≤ 6 B pro Punkt, erste Seite ≤ 300 / 700 ms, Kern ≤ 150 MB, Merge 2 × 500 Striche ≤ 200 ms, Undo pro Origin, fsync p95 ≤ 20 ms, 10k Property-Fälle konvergieren | Striche in eigenem Append-only-Satz (0.3-Logik); Repliken pro Fenster; `synchronous=NORMAL` mit fsync alle 2 s |
+| SP-IPC-ANDROID (2) | Strichaufruf p95 ≤ 3 ms, 256-KB-Stück ≤ 30 ms; 200-MB-PDF und 100-Seiten-Kurs samt Kamera bleiben in Zeile 8 | Striche bündeln, Kotlin-Kanal für Dateien, Historie verdichten |
+| SP-BG-UPLOAD | Bildschirm 2 s nach dem Foto aus: auf R1 in ≤ 5 s p95, 20 Läufe | Vordergrunddienst `dataSync` |
+| SP-PDF (5) | ≥ 99 % der Formeln wandeln (MiTeX gegen eigenen Konverter) und kompilieren; 30 Seiten ≤ 3 s Desktop, ≤ 10 s Handy; Wachstum ≤ 15 MB Desktop, ≤ 12 MB Android; Schriften auf der Liste | abgelehnte Formel als KaTeX-SVG plus Prüfliste |
+| SP-MODELS (10, braucht deine Handschrift) | kleinstes Apache- oder MIT-Modell mit CER ≤ +0,5 Punkte, Formel-Exact-Match ≥ −1 Punkt gegen 0.3 und p50 ≤ 2 s auf R7; Unsicherheit markiert ≥ 90 % der Fehler bei ≤ 20 % Fehlalarm | Qwen3-VL-2B bleibt; Unsicherheit aus zwei Lesungen |
+| SP-PHONE-AI (3) | Qwen3.5-0.8B Q4: p95 ≤ 6 s pro Zeile, ≤ 5 % Akku pro Vorlesung, kein Low-Memory-Kill | Handys lesen über den Server |
+| SP-LLAMA-ANDROID (2) | llama-server startet aus `nativeLibraryDir`, APK wächst ≤ 12 MB | `llama-cpp-2` im `:ai`-Prozess; sonst Begleit-APK „Paigares KI“ |
+| SP-TAILNET (1) | WebSocket durch `tailscale serve` hält 90 min; gefälschte Header abgewiesen; Relay p95 ≤ 5 s | SSE plus POST; Anmeldung per Code |
+| SP-IPAD (2) | Safari liefert Druck und Handballen-Schutz, p50 ≤ 50 ms | iPad liest und korrigiert per Tippen |
+
+| Studie | In | Kriterium | Sonst |
+|---|---|---|---|
+| UX-TNUM | M0 | `tnum` in Atkinson Next | Boxen fester Breite |
+| UX-GLARE, UX-2FTAP, UX-SNAP | M1 | dein Blendtest über 2 Vorlesungen; < 1 Fehlauslösung pro 90 min; < 1 falsches Einrasten pro Seite | Papier Hell; Geste aus |
+| UX-DELAY | M3 | kürzeste Wartezeit mit ≤ 0,3 Abbrüchen pro Zeile | 1,5 s |
+| UX-CAMERA, UX-CORNERS, UX-MARKS | M4 | CameraX in ≤ 3 Tipps; ≥ 80 % von 50 Fotos ohne Eckenkorrektur; ≥ 95 % Randsymbole erkannt | Systemkamera; Ecken von Hand; Markieren per Block |
+| UX-SCRIBBLE | M5 | 0 Fehlradierungen auf Schraffuren | Kritzeln bleibt aus |
+
+## Neues Repo
+
+Entschieden (13.12.2026): 1.0 entsteht in `SirJulss/paigares`, dem bisherigen Repo. Ein neues Repo und ein Umbenennen entfallen.
+- **0.3 bleibt erhalten** als Branch `v0.3` (Stand `605db5f`, schon gepusht). Dort laufen die 0.3-Workflows weiter, und dort setzt du bei Bedarf das Tag `v0.3.0`.
+- **`main`** bekommt den Neubau als neue Commits auf der 0.3-Historie, ohne Force-Push. Der erste Commit ersetzt den 0.3-Baum durch Plan und Entwürfe, der zweite bringt das Gerüst.
+- **Image:** `ghcr.io/sirjulss/paigares`; 1.0 nutzt die Tags `1.x`, 0.3 behält `0.3.x`.
+- **Tailnet-Name** des 1.0-Servers bis M8: `paigares-next`, neben dem 0.3-Hub `paigares`.
+
+Deine Schritte:
+1. Repo-Sichtbarkeit prüfen. Öffentlich bekommst du kostenlose CI auf Linux, Windows und macOS. Privat zählen die Actions-Minuten deines Kontos, macOS-Läufe mehrfach.
+2. Actions: Workflow-Rechte nur lesen, Freigabe für externe Beitragende, nur Actions von GitHub, verifizierten Erstellern und einer benannten Liste.
+3. Rulesets: `main` nur per PR mit Pflichtprüfung `ci-ok`, kein Force-Push; Tags `v*` legst nur du an.
+4. Environment `release` mit dir als Reviewer und den Secrets `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` (`gh secret set NAME --env release`). Gibt es den 0.3-Schlüssel aus `tools/android-key.sh`, nimm ihn, damit 1.0 über 0.3 installiert.
+5. Dependabot, Secret Scanning mit Push-Schutz und private Schwachstellenmeldungen einschalten. Das GHCR-Paket stellst du nach dem ersten Publish öffentlich, wenn das Repo öffentlich ist.
+6. Lab auf R7 mit Podman und KVM einrichten, mit einem Token nur für Issues. Dazu ein privates Repo `SirJulss/paigares-golden` für deine Handschriftproben.
+7. Tailscale: MagicDNS, HTTPS-Zertifikate, ACLs.
+8. Referenzgeräte R1–R8 in `docs/devices.md` eintragen und das 240-fps-Kamera-Rig bauen.
+
+**Arbeitsweise:**
+- Ich hänge das Repo an die Session, arbeite auf Branches und öffne für jede Änderung einen PR.
+- Gemergt wird, sobald `ci-ok` grün ist und geänderte Screens ihre Runde bestanden haben. PRs freigeben musst du nicht.
+- Dich brauche ich für blockierte Screens, Release-Tags, Secrets und Gerätetests.
+- Commits laufen wie bisher unter SirJulss, ohne Claude-Hinweis.
+
+Was ich in M0 anlege:
+1. Erster Commit: `docs/plan.md` (dieser Plan), dazu die vier Entwurfsdokumente und die zwei Gegenprüfungen unter `docs/design/`. Wo sie abweichen, gilt der Plan.
+2. Workspace nach dem Modulbaum, `xtask`, `deny.toml`, LICENSE (MIT), THIRD_PARTY_NOTICES, CHANGELOG, README de/en, `deploy/compose.yaml`.
+3. `.github/` mit `pr-fast`, `pr-e2e`, `desktop`, `android`, `ci-ok`, `release.yml`, Vorlagen und `dependabot.yml`.
+4. Prozessdateien:
+   - `.claude/skills/schoenheit` v2 und `schoenheitsbewerter` v2: Budgets 8/12/12 statt 8/14/18, 48 dp, Bestehensregel;
+   - `CLAUDE.md` mit den Prozessregeln;
+   - `ui-ux-audit.json` für `tools/behave-audit`;
+   - `.ux-profile.md` zum Unterschreiben, mit diesen Ausnahmen: Papierkorb gilt nicht als destruktiv, der Editor ist eine Canvas-Ausnahme, Listen blättern ab 50 Zeilen, die Reinschrift ist von der Gewichtsregel frei, Trefferflächen 48 dp und 40 px, ≤ 5 Schriftgrößen.
+5. Release:
+   - Vorabversionen laufen als `io.github.sirjulss.paigares.dev`, damit 0.3 installiert bleibt; 1.0 übernimmt `io.github.sirjulss.paigares`.
+   - Pakete: deb, rpm, PKGBUILD, MSI, NSIS, DMG, APK und ein signiertes Image. Kein AppImage, weil es LGPL-Bibliotheken bündeln würde.
+   - Android-`versionCode` = ((MAJOR·100 + MINOR)·100 + PATCH)·1000 + V, mit V = 100 + n für alpha.n, 300 + n für beta.n, 500 + n für rc.n und 900 für das fertige Release.
+
+## Übernahme aus 0.3
+
+| 0.3-Quelle | Ziel in 1.0 |
+|---|---|
+| `static/js/analysis.js`, `static/js/vendor/mathboard-geom.js` (MIT) | `geom` (Formen, Tabellen, Graphen, Bänder, Mathe-Layout) |
+| `static/js/latex.js` | `export` (Umgebungen de/en, Dokumentaufbau, TikZ-Automaten, Präambel) |
+| `static/js/raster.js`, `static/js/ink.js` | `recognize::crop`, Crate `ink` (Strich-Codec v1), Farbzuordnung im Importer |
+| `static/js/sheet.js` | `@paigares/ink` (Handballenregel, Radierer, Lasso, Undo; Verhalten bleibt, Code neu) |
+| `static/js/inkpdf.js` mit Tests | `export::inkpdf` auf krilla |
+| `crates/paigares-core/src/search.rs`, `store.rs` | `store::search` auf FTS5, Papierkorb |
+| `crates/paigares-server/src/{recognize,cleanup,models}.rs` | Prompts, Cleanup ohne `py_*`, Modell-Manifest |
+| `crates/paigares-server/src/{export,sync_api}.rs` | `latexd`-Runner, Koppeln ohne Code-Bias |
+| `tools/{synth,beauty-shots,sync-e2e}.mjs`, `tests/*.test.mjs`, `.claude/` | `testkit`, `e2e/`, Goldens, Schönheitsrunde v2 |
+
+Zurück bleiben `static/js/app.js` (1.668 Zeilen), der localhost-Server in der App, das Oplog mit `merge.js`, Polling, `pdf-lib` und das Docker-Image mit TeX Live und llama.cpp.
+
+**Importer:** `paigares import-v03 <dir>`, in der App als Zeile im Leerzustand. Er liest `~/Paigares/<slug>/` samt Papierkorb und den Datenordner eines 0.3-Hubs und ändert 0.3 nie.
+- **IDs** entstehen deterministisch: UUIDv8 aus BLAKE3 über Slug, Seiten- und Strich-ID; Bibliothekseintrag und Abschnitt „Importiert“ haben feste Schlüssel. Zwei Geräte ergeben also dieselben Dokumente.
+- **Abbildung:**
+  - Punkte werden Striche v1 mit Dauer 0;
+  - Hexfarben werden die nächste Tinten-ID, Türkis bleibt ID 6;
+  - `results` und `overrides` werden Hinweise, die die passende Region ohne Modell füllen.
+- **Abnahme:** Striche in M2, Lesarten in M3, deine vollen Daten in M8.
+
+## Verifikation
+
+| Wann | Ende-zu-Ende-Prüfung | Werkzeuge | Geräte |
+|---|---|---|---|
+| Jeder PR | `ci-ok`; Runde für geänderte Screens | Lanes, `docs/reviews/` | Hosted Runner |
+| Nachts | echte App, Emulator, Golden Set, Soak, Netzfehler | `lab/nightly.sh` | R7 |
+| M0 | Spike-Rohdaten gegen Exit-Kriterien im ADR | `tools/latency`, `tools/devicecheck` | R1 (niri, GNOME, KDE), R2, R3, R5, R7 |
+| M1 | 90-min-Aufnahme abspielen, Kill- und Stromschnitt-Läufe in QEMU, Kamera-Latenz | Kill-Harness, `tools/latency` | R1, R3, R5 |
+| M2 | Convertible, Handy und Safari schreiben offline, danach gleiche Exporte; Backup bis `verify`; Import mit Zählvergleich | `paigares backup`, `restore`, `verify`, `import-v03`, Playwright | R1, R2, R7 |
+| M3 | Golden Set gegen Baseline; LaTeX-Projekt auf Overleaf kompilieren; Usability-Test 1 | Lab, `latexd` | R1, R7 |
+| M4 bis M7 | echte Vorlesung mit Fotos, Folien und Abgabe; Diagramme deines Sets; Lernwoche offline; zwei Nutzer und ein Kommilitone nach Runbook; TalkBack und Tastatur | `tools/devicecheck`, Playwright mit zwei Kontexten | R1, R2, Browser |
+| 1.0 | siehe Liste unten | alles oben | R1–R8 |
+
+**Abnahme von 1.0:**
+- jede v1-Zeile der Umfangstabelle hat mindestens einen bestandenen Akzeptanztest;
+- alle Budgets binnen 7 Tagen vor dem Git-Tag `v1.0.0` gemessen;
+- jeder Screen ≥ 9; im Usability-Test 2 SUS ≥ 80 (System Usability Scale) und SEQ ≥ 6 von 7 (Single Ease Question);
+- rc-Vorlesungswoche ohne Datenverlust;
+- 48 h Fuzz, Mutation ≥ 80 %; keine offenen Fehler der Stufen P0 und P1;
+- ≥ 99,5 % absturzfreie Sitzungen auf deinen Geräten in der rc-Vorlesungswoche, gezählt aus dem Absturzordner und einem lokalen Sitzungszähler;
+- Security-Review ohne hohe Befunde, Lizenz-Gate sauber;
+- signierte APK und Images;
+- deine Freigabe.
+
+## Risiken und offene Prüfpunkte
+
+| Risiko | Gegenmaßnahme | Geprüft in |
+|---|---|---|
+| WebKitGTK liefert keine Stiftdaten oder zu viel Latenz | GTK-Helfer, Messung gegen Chromium, Rückfall mit deiner Freigabe | SP-PEN-LINUX |
+| WebView-Tinte wirkt träger als native Apps | Kamera-Budgets, androidx.ink-Overlay | SP-INK-ANDROID, M1 |
+| Lokale Erkennung bremst den Stift | `--poll 0`, halbe Threads beim Schreiben; sonst liest der Heimserver | SP-PEN-LINUX, Zeile 19 |
+| Viele Formeln brauchen Korrektur | Prüfliste, Stift-Feld, drei Konzepte für die Korrektur-UI | M3, Usability-Test 1 |
+| Loro ist jung | Version gepinnt, Doc-Zoo, Strich-Rückfall | SP-LORO |
+| Abgelehnte Batches sperren Dokumente | Rebase, I16 | M2 |
+| Stromausfall | `synchronous=FULL` | SP-LORO, M1 |
+| Campus-Netz: ein VPN pro Android-Gerät, UDP gesperrt | Relay-Budget, Beitrittsscreen nennt die Ursache | SP-TAILNET, M7 |
+| Umfang gegen Minimalismus | Umfangstabelle, 9/10 vor abhängigen Screens | jede Runde |
+| Zeitplan gegen Prüfungen und Semesterende | asynchrone Checks, Puffer, rc ab 28.06. | M2, M8 |
+
+Offene Punkte, die nur du entscheidest:
+- **Erledigt:** Das Repo ist `SirJulss/paigares`, 0.3 liegt auf dem Branch `v0.3`.
+- **Erledigt am 13.12.2026:**
+  1. Lizenzliste: Unicode-3.0, CC0-1.0, SQLite-Public-Domain und GUST für unveränderte New-Computer-Modern-Schriften sind erlaubt.
+  2. Geräte: keine festen Modelle, Paigares muss überall laufen (siehe Geräte und Rollen); Gerätedaten erfasst `tools/devicecheck`.
+  3. Module: Interkulturelle Kommunikation, Programmieren, Theoretische Informatik, Webengineering, Digitaltechnik, Lineare Algebra, Projektmanagement, BWL. Sie bestimmen Golden Set, Fachprofile und die Reihenfolge in v1.1.
+- **Bis Ende M0:**
+  1. `.ux-profile.md` unterschreiben.
+  2. Verteilung in v1: GitHub-Releases, die Android-APK installierst du direkt; F-Droid, Flathub, AUR und Play Store frühestens in 1.x.
+
+## Entscheidungen beim Bau
+
+Entscheidungen, die beim Bau fielen, wo der Plan schweigt oder die Entwürfe abweichen. Neueste unten.
+
+- **13.12.2026, Releases:** Der Neubau erscheint in Releases (Abschnitt „Releases statt großem Wurf“).
+- **13.12.2026, Agenten:** Modell und Stufe richten sich nach der Aufgabe, so deine Vorgabe: Haiku oder Sonnet für Handgriffe und Prüfläufe, Opus auf mittlerer Stufe für normale Features, Fable für Sync, Tinte, Absturzsicherheit und Schlussprüfungen.
+- **13.12.2026, Spikes und ADRs:** SP-IPAD entscheidet ADR-0002, SP-PHONE-AI ADR-0012, SP-IPC-ANDROID ADR-0017 (bis dahin „Proposed“), SP-BG-UPLOAD ADR-0023.
+- **13.12.2026, Schönheitsrunde:**
+  - Weichen zwei Bewerter um mehr als 2 ab, zählt nach der dritten Bewertung die niedrigere der beiden am nächsten beieinanderliegenden Noten, bei Gleichstand das niedrigere Paar.
+  - Bis du die Anker wählst, laufen Runden ohne Ankerprüfung und gelten als „unkalibriert“; du bestätigst sie bei der Ankerwahl.
+  - In `docs/reviews/` liegen als Bilder nur die Anker, sonst Berichte und Messwerte.
+- **13.12.2026, Rust-Version:** `paigares-app` braucht Rust 1.94, weil die gepinnten Plugins dialog und fs es verlangen; alle anderen Crates bleiben bei 1.92.
+- **13.12.2026, Strich-Decoder:** Er lehnt zusätzlich ab: Breite 0, t0 über 2^53 − 1, Dauer über 2^31 − 1 ms, Render-Profil 0 oder neuer als der Build, Farbton außer hell und dunkel, Druck oder Neigung außerhalb des Bereichs.
+- **13.12.2026, 0.3-Importer:** IDs entstehen per BLAKE3-Schlüsselableitung über längenpräfixierte Teile statt einfacher Verkettung, damit verschiedene Eingaben nie dieselben Bytes ergeben.
+- **13.12.2026, Themes:**
+  - 11 Varianten gelten als angepasst statt 4.
+  - Die Markerdeckkraft wird pro Farbe gewählt statt α 0,35, weil 0,35 die Bandgrenze 1,3:1 nicht erreicht.
+  - Abgeleitete Töne dürfen bis 8 % heller werden, bevor eine Palettenfarbe wandert.
+  - Tokyo Night steht unter Apache-2.0 (folke), nicht MIT.
+  - Offene Theme-Entscheidungen stehen in `themes/gate.toml`.
+- **13.12.2026, Bibliothek:** Suche, Filter und ⋮ erscheinen erst mit ihren Funktionen; keine toten Knöpfe.
+- **13.12.2026, Lizenzen:** Was außerhalb der Liste nötig ist, steht als benannte Ausnahme in `deny.toml` und wartet auf deine Entscheidung: MPL-2.0 für imbl, imbl-sized-chunks und cssparser-macros; BSL-1.0 für xxhash-rust, clipboard-win und error-code; Unicode-3.0 für 16 ICU4X-Crates; CC0-1.0 allein für tiny-keccak; Apache-2.0 mit LLVM-Ausnahme für target-lexicon.
+- **13.12.2026, SP-PDF:** Ein eigener Formelkonverter ersetzt MiTeX (655 von 656 Formeln; MiTeX übersetzt unter Typst 0.15 keine). Offen sind die Textschrift (NewCM10-Regular steht unter GPL-3.0 mit Schriftausnahme), die W3C- und CC0-Daten in jedem Typst-Build und ob die 15-MB-Grenze für den Download oder die Installation gilt.
+- **13.12.2026, Erkennung bis 0.4:** SP-MODELS pausiert; bis dahin liest Qwen3-VL-2B wie in 0.3.
+- **13.12.2026, Testversionen:** Der Workflow „Test builds“ baut bei jedem Push auf `main` deb, rpm und ein Arch-Paket für R1, das Server-Image und, sobald es das Android-Projekt gibt, eine Debug-APK; die Artefakte bleiben 30 Tage.
+- **13.12.2026, Release-Gates:** Ein Release entsteht erst, wenn keine Lizenz-, Theme- oder Hinweis-Entscheidung mehr offen ist (`release-gates.sh`); Pull Requests laufen mit den offenen Ausnahmen weiter. Der Release-Workflow läuft wöchentlich und bei Änderungen an ihm als Trockenlauf.
+- **13.12.2026, Versionen:** Der Workspace trägt bis zum ersten Tag `0.4.0-alpha.0`, ebenso `min_client`. Image-Tags `X.Y`, `X` und `latest` gibt es erst ab 1.0; 0.x trägt nur seine volle Version, `deploy/.env` nennt sie.
+- **13.12.2026, Release-Notizen:** Sie kommen aus `CHANGELOG.md` und `CHANGELOG.de.md`; jeder Pull Request mit Changelog-Zeile ändert beide.
+- **13.12.2026, CI:** Die Linux-App wird in der Spur `desktop` geprüft (ubuntu-24.04 neben Windows und macOS), damit `pr-fast` in 12 Minuten bleibt.
+- **13.12.2026, Schönheitsrunde im CI:** Ein Pull Request, der Screens, Komponenten, Styles oder `packages/design` ändert, braucht das Label `ui` oder `no-visual-change`; mit `ui` braucht jeder geänderte Screen seine Spezifikation und einen neuen Rundenordner mit allen Berichten und „Result: pass“.
+- **13.12.2026, Bibliothek im Gerüst:** Der erste Start kommt ohne offizielle Runde ins Gerüst; seine Runde läuft vor Test 1 mit `tools/beauty-shots` v2.
+- **13.12.2026, Zählregel:** Bedienelemente im Inhalt zählen mit, nur Listenzeilen nicht. Die Aktionen des ersten Starts (3, mit 0.3-Import 4 von 8) stehen trotz Frequenz R in Ruhe; das ist die einzige Ausnahme von „in Ruhe nur M und L“.
+- **13.12.2026, Hello:** `/api/v1/hello` liefert zusätzlich `kernel`. `name` kommt aus der Einstellung `server.name` (Standard „Paigares“), `instance` aus `<data_dir>/instance-id`, bis der Speicher die ID in `meta` übernimmt.
+- **13.12.2026, Regionen-Hash:** Anders als Architektur §4.5 gehen die Zahl der Striche und pro Strich ein Byte „Transformation vorhanden“ in den Hash ein, damit verschiedene Strichlisten nie dieselben Bytes ergeben.
+- **13.12.2026, 0.3-Importer:** Ein 0.3-Strich mit mehr als 65.535 Punkten wird zu mehreren Strichen; jeder Teil bekommt seine eigene ID.
+- **13.12.2026, Hinweise fremder Projekte:** Die Namensregel schützt deine Identität und die anderer privater Personen. Copyright- und Lizenzhinweise fremder Projekte (etwa Nord, Kanagawa, Hershey) stehen wörtlich in ihren Lizenzdateien und in `THIRD_PARTY_NOTICES.md`, weil ihre Lizenzen das verlangen.

@@ -1,9 +1,0 @@
-node_modules/
-__pycache__/
-*.pyc
-debug/
-/models/
-/target
-
-# made by tauri-build
-/crates/paigares-app/gen/schemas
