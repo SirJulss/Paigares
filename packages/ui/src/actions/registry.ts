@@ -3,7 +3,7 @@
 // @paigares/i18n, so the glossary check covers them.
 //
 // Test 1 (plan, "Releases statt großem Wurf") ships only what writing and saving need. Actions of
-// later releases (Ansicht's Handschrift/Beides/Reinschrift, Inhalt, +, Suchen, Tafelfoto,
+// later releases (Handschrift/Beides/Reinschrift, Inhalt, +, Suchen, Tafelfoto,
 // Lesen als, Markieren, the study bar, the exercise sheet, the home server and the 0.3 import)
 // join this list with their features, so no dead control can appear.
 //
@@ -11,7 +11,9 @@
 //   compact (always writing; no Reinschrift to read yet):
 //     ‹, Stift 1, Stift 2, Radierer, Rückgängig, (Wiederholen), ⋮               6, 7 with Redo
 //   medium, expanded:
-//     ‹ Kurs | Stift 1–4 | Radierer, Lasso, Rückgängig, (Wiederholen) | Ansicht, ⋮  10, 11 with Redo
+//     ‹ Kurs | Stift 1–4 | Radierer, Lasso, Rückgängig, (Wiederholen) | ⋮          9, 10 with Redo
+// Until Test 3 brings the Reinschrift views, the bar has no Ansicht at any width: zoom and the
+// page overview sit in ⋮ (plan, "Ansicht bis Test 3").
 
 import { m } from '@paigares/i18n/messages';
 import { perform } from './handlers';
@@ -147,12 +149,16 @@ export const REGISTRY: readonly Action[] = [
     // show and hide, and the layout panels said nothing about zoom or pages to either rater; a
     // bare magnifier would read as Suchen, the page under it says what it looks at.
     icon: 'file-search',
+    // V stays reserved for Ansicht, but it fires nothing while the action has no place: the
+    // dispatcher skips actions placed `none`, so V never opens an empty menu.
     shortcut: 'V',
     scope: 'device',
     frequency: 'L',
     priority: 3,
-    // Phones have no Ansicht in Test 1: its entries sit in ⋮.
-    placement: { c: 'none', m: 'bar', e: 'bar' },
+    // Kept for Test 3, when Handschrift, Beides and Reinschrift give it something to hold. Until
+    // then it has no place at any width (plan, "Ansicht bis Test 3"): zoom and Seitenübersicht
+    // are in ⋮.
+    placement: everywhere('none'),
     visibleWhen: inEditor,
   }),
   action({
@@ -168,7 +174,7 @@ export const REGISTRY: readonly Action[] = [
       (ctx.screen === 'trash' && ctx.hasItems === true),
   }),
 
-  // Ansicht (medium, expanded) or ⋮ (compact)
+  // ⋮ of the editor, its first group (Ansicht from Test 3)
   action({
     id: 'view.pages',
     label: both(m.action_pages_overview, {}),
