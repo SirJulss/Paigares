@@ -90,20 +90,6 @@ test.describe('Einstellungen, polish round 1', () => {
     expect(serious.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
   });
 
-  test('the Linux pen helper stays hidden in the browser, even on Linux', async ({ browser }) => {
-    // Only the desktop app on Linux runs the helper; a Linux browser has nothing to set.
-    const context = await browser.newContext({
-      locale: 'de-DE',
-      userAgent:
-        'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36',
-    });
-    const page = await context.newPage();
-    await page.goto('/?mock=demo#/settings');
-    await expect(page.getByText('Mit dem Finger schreiben')).toBeVisible();
-    await expect(page.getByText('Linux-Stifthelfer')).toHaveCount(0);
-    await context.close();
-  });
-
   test('only the theme the chosen appearance uses is offered', async ({ page }) => {
     await page.goto('/?mock=demo#/settings');
     const light = page.getByLabel('Helles Thema');
@@ -128,5 +114,20 @@ test.describe('Einstellungen, polish round 1', () => {
     expect(sample.x + sample.width).toBeLessThanOrEqual(field.x + field.width);
     expect(sample.y).toBeGreaterThanOrEqual(field.y);
     expect(sample.y + sample.height).toBeLessThanOrEqual(field.y + field.height);
+  });
+});
+
+test.describe('Einstellungen in a Linux browser', () => {
+  test.use({
+    locale: 'de-DE',
+    userAgent:
+      'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36',
+  });
+
+  // Only the desktop app on Linux runs the pen helper; a Linux browser has nothing to set.
+  test('the Linux pen helper stays hidden (polish round 1)', async ({ page }) => {
+    await page.goto('/?mock=demo#/settings');
+    await expect(page.getByText('Mit dem Finger schreiben')).toBeVisible();
+    await expect(page.getByText('Linux-Stifthelfer')).toHaveCount(0);
   });
 });

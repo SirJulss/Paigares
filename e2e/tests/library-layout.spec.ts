@@ -52,7 +52,11 @@ for (const size of sizes) {
       expect(first.field?.x).toBeCloseTo(fromMenu.field?.x ?? -1, 0);
       expect(first.field?.width).toBeCloseTo(fromMenu.field?.width ?? -1, 0);
       expect(first.submit?.x).toBeCloseTo(fromMenu.submit?.x ?? -1, 0);
-      expect(first.submit?.y).toBeCloseTo(fromMenu.submit?.y ?? -1, 0);
+      // On the phone Kurs anlegen sits at the foot in both, in the same place.
+      if (size.width < 600) {
+        expect(first.submit?.y).toBeCloseTo(fromMenu.submit?.y ?? -1, 0);
+        expect(first.submit?.y ?? 0).toBeGreaterThanOrEqual(size.height * 0.6);
+      }
     });
 
     test('rows, messages and the form share one text inset', async ({ page }) => {

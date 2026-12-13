@@ -36,17 +36,16 @@ test.describe('Bibliothek on a phone, 412 × 915 with touch', () => {
     expect(retry?.y ?? 0).toBeGreaterThanOrEqual(915 * 0.6);
   });
 
-  test('creating keeps heading and field in one surface, the buttons at the foot', async ({
+  test('creating puts the field in a surface under the title, the buttons at the foot', async ({
     page,
   }) => {
     await page.goto('/?mock=empty');
     await page.getByRole('button', { name: 'Kurs anlegen' }).click();
     const field = page.getByLabel('Name des Kurses');
     await expect(field).toBeFocused();
-    // The body sentences give way to the field; heading and field share one surface.
+    // The message gives way to the field (the same form as from ⋮, library-layout.spec.ts).
     await expect(page.getByText('Lege für jede Vorlesungsreihe einen Kurs an.')).toHaveCount(0);
     const surface = page.locator('.fields');
-    await expect(surface.getByRole('heading', { name: 'Noch keine Kurse' })).toBeVisible();
     await expect(surface.getByLabel('Name des Kurses')).toBeVisible();
     expect((await field.boundingBox())?.y ?? 915).toBeLessThan(915 * 0.35);
     const submit = await page.getByRole('button', { name: 'Kurs anlegen' }).boundingBox();
@@ -292,12 +291,34 @@ test.describe('Einstellungen at 800 × 1280', () => {
     }
   });
 
-  test('an open pen uses two columns', async ({ page }) => {
+  test('Gesten sits as close to its first switch as Stifte to its card', async ({ page }) => {
+    // Round 1 of 13 December 2026: about 46 px under Gesten against 13 px under Stifte.
     await page.goto('/?mock=demo#/settings');
-    await page.locator('.pen-row').first().click();
+    const gap = await page.evaluate(() => {
+      const [pens, gestures] = [...document.querySelectorAll('.settings h3')];
+      const card = document.querySelector('ul.pens');
+      const label = document.querySelector('.rows .text');
+      if (!pens || !gestures || !card || !label) return null;
+      return {
+        pens: card.getBoundingClientRect().top - pens.getBoundingClientRect().bottom,
+        gestures: label.getBoundingClientRect().top - gestures.getBoundingClientRect().bottom,
+      };
+    });
+    expect(gap).not.toBeNull();
+    expect(Math.abs((gap?.gestures ?? 99) - (gap?.pens ?? 0))).toBeLessThanOrEqual(4);
+  });
+
+  test('an open pen puts Stiftart across the top and Farbe beside Breite', async ({ page }) => {
+    // Round 1 of 13 December 2026: the Stiftart column ended 30 px above Farbe and Breite.
+    await page.goto('/?mock=demo#/settings');
+    await page.locator('.pen-row').nth(1).click();
     const type = await page.locator('.pen-editor fieldset.type').boundingBox();
     const colour = await page.locator('.pen-editor fieldset.colour').boundingBox();
-    expect(colour?.x ?? 0).toBeGreaterThan((type?.x ?? 0) + (type?.width ?? 0));
-    expect(Math.abs((colour?.y ?? 0) - (type?.y ?? 99))).toBeLessThanOrEqual(1);
+    const width = await page.locator('.pen-editor .width').boundingBox();
+    if (!type || !colour || !width) throw new Error('pen editor not laid out');
+    expect(colour.y).toBeGreaterThanOrEqual(type.y + type.height);
+    expect(width.x).toBeGreaterThan(colour.x + colour.width);
+    expect(Math.abs(width.y - colour.y)).toBeLessThanOrEqual(1);
+    expect(Math.abs(width.y + width.height - (colour.y + colour.height))).toBeLessThanOrEqual(4);
   });
 });

@@ -5,7 +5,8 @@
   control (counting rule for context surfaces).
   Stiftart is one segmented control (four segments in one frame); the seven inks keep one row at
   every width. In the popover the editor stays compact; in Einstellungen (`wide`) it takes the
-  width of its row and, from 560 px, splits into two columns: Stiftart beside Farbe and Breite.
+  width of its row and, from 560 px, splits into two columns: Stiftart beside Farbe and Breite;
+  from 660 px, Stiftart (four segments in a row) runs across the top over Farbe and Breite.
 -->
 <script lang="ts">
   import type { PenColour, PenPreset } from '@paigares/api';
@@ -130,6 +131,23 @@
 
     .wide .type {
       grid-row: span 2;
+    }
+  }
+
+  /* Where the four pen types fit in one row, Stiftart runs across the top and Farbe and Breite
+     share the row below, so both columns end together and no empty band stays under Stiftart. */
+  @container (min-width: 660px) {
+    .wide .type {
+      grid-column: 1 / -1;
+      grid-row: auto;
+    }
+
+    .wide .tools {
+      grid-template-columns: repeat(4, 1fr);
+    }
+
+    .wide .tool:nth-child(n + 2) {
+      box-shadow: inset 1px 0 0 var(--border);
     }
   }
 

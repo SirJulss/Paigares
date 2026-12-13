@@ -123,7 +123,7 @@
   "finger_auto": "Automatisch",
   "finger_hint": "Ein Finger schreibt, bis Paigares einen Stift erkennt. Danach scrollen Finger nur.",
   "finger_on": "Immer",
-  "gesture_barrel": "Radierende und Seitentaste radieren",
+  "gesture_barrel": "Stift umdrehen oder Seitentaste drücken radiert",
   "gesture_taps": "Mit zwei Fingern tippen macht rückgängig, mit drei wiederholt",
   "hand_hint": "Die Auswahlleiste erscheint auf der Seite der freien Hand.",
   "hand_left": "Links",

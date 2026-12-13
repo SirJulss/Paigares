@@ -18,6 +18,7 @@
   import Segmented from '../components/Segmented.svelte';
   import Switch from '../components/Switch.svelte';
   import { app } from '../lib/app.svelte';
+  import { inTauri } from '../lib/connect';
   import type { Locale } from '../lib/locale';
   import { dotColour, penSummary, toolIcon } from '../lib/pens';
   import { router } from '../lib/router.svelte';
@@ -30,7 +31,10 @@
   const back = actionById('nav.back');
   const uid = $props.id();
   const prefs = $derived(app.prefs);
-  const linux = /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent);
+  // The pen helper runs only in the desktop app on Linux; the browser and Android have nothing
+  // to set (docs/screens/settings.md).
+  const linux =
+    inTauri() && /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent);
 
   let failedAt: string | undefined = $state();
   // The app loads the preferences at start, next to this screen's mount; until they are there
@@ -39,12 +43,13 @@
   let editing: number | undefined = $state();
   const penButtons: (HTMLButtonElement | undefined)[] = $state([]);
 
+  // Only the theme the chosen appearance uses; System uses both.
   const themeCards = $derived(
     prefs
-      ? ([
-          { tone: 'light', current: prefs.theme_light },
-          { tone: 'dark', current: prefs.theme_dark },
-        ] as const)
+      ? [
+          { tone: 'light' as const, current: prefs.theme_light },
+          { tone: 'dark' as const, current: prefs.theme_dark },
+        ].filter(({ tone }) => prefs.appearance === 'auto' || prefs.appearance === tone)
       : [],
   );
   const variants = (tone: 'light' | 'dark') => themes.variants.filter((v) => v.tone === tone);
@@ -150,36 +155,33 @@
             <label class="theme-name" for="{uid}-theme-{tone}">
               {tone === 'light' ? m.theme_light() : m.theme_dark()}
             </label>
-            <!-- The swatch beside the field: the theme's paper with three of its inks, small, so
-                 the section stays short and a light theme does not glare in dark mode. -->
-            <div class="field-row">
+            <!-- The app's own field: the native arrow gives way to the chevron the pen rows use,
+                 and the theme's swatch (its paper with three of its inks) leads inside the field
+                 as its icon, small, so it reads as part of the field, not as a button. -->
+            <span class="select">
               <span class="sample" data-theme={current} aria-hidden="true">
                 <span class="stroke ink"></span>
                 <span class="stroke blue"></span>
                 <span class="stroke red"></span>
               </span>
-              <!-- The app's own field: the native arrow gives way to the chevron the pen rows
-                   use. -->
-              <span class="select">
-                <select
-                  id="{uid}-theme-{tone}"
-                  value={current}
-                  data-place="row"
-                  onchange={(event) =>
-                    void set(
-                      'theme',
-                      tone === 'light'
-                        ? { theme_light: event.currentTarget.value }
-                        : { theme_dark: event.currentTarget.value },
-                    )}
-                >
-                  {#each variants(tone) as variant (variant.id)}
-                    <option value={variant.id}>{themeLabel(variant)}</option>
-                  {/each}
-                </select>
-                <span class="select-chevron"><Icon name="chevron-right" /></span>
-              </span>
-            </div>
+              <select
+                id="{uid}-theme-{tone}"
+                value={current}
+                data-place="row"
+                onchange={(event) =>
+                  void set(
+                    'theme',
+                    tone === 'light'
+                      ? { theme_light: event.currentTarget.value }
+                      : { theme_dark: event.currentTarget.value },
+                  )}
+              >
+                {#each variants(tone) as variant (variant.id)}
+                  <option value={variant.id}>{themeLabel(variant)}</option>
+                {/each}
+              </select>
+              <span class="select-chevron"><Icon name="chevron-right" /></span>
+            </span>
           </div>
         {/each}
       </div>
@@ -315,15 +317,30 @@
     </section>
   {:else}
     <!-- page.loading: the header stays usable; skeleton sections appear after 100 ms (CSS delay,
-         no timer), each a heading bar over one control-sized block. -->
-    <div class="loading" aria-busy="true" aria-label={m.settings_title()}>
-      {#each [0, 1, 2] as i (i)}
-        <div class="skeleton-section">
-          <span class="bar"></span>
+         no timer), shaped like the sections they stand for: Darstellung (a segmented control
+         over the theme fields), Sprache (a segmented control and its hint), Schreiben (the
+         group label over the four pen rows). A named section is a region, so its name is
+         allowed (axe aria-prohibited-attr). -->
+    <section class="loading" aria-busy="true" aria-label={m.settings_title()}>
+      <div class="skeleton-section">
+        <span class="bar"></span>
+        <span class="block"></span>
+        <div class="skeleton-fields">
+          <span class="block"></span>
           <span class="block"></span>
         </div>
-      {/each}
-    </div>
+      </div>
+      <div class="skeleton-section">
+        <span class="bar"></span>
+        <span class="block"></span>
+        <span class="line"></span>
+      </div>
+      <div class="skeleton-section">
+        <span class="bar"></span>
+        <span class="bar short"></span>
+        <span class="card"></span>
+      </div>
+    </section>
   {/if}
 </main>
 
@@ -370,57 +387,50 @@
     gap: var(--space-16);
   }
 
-  .field-row {
-    display: flex;
-    gap: var(--space-8);
-  }
-
-  .field-row .select {
-    flex: 1;
-    min-width: 0;
-  }
-
   .theme-card {
     display: grid;
     gap: var(--space-8);
+    min-width: 0;
   }
 
   .theme-name {
     font: var(--type-label);
   }
 
-  /* The swatch renders the chosen theme's tokens (paper, three inks) in a square as high as the
-   * field. No ring: the segmented control above already says which tone is in use. */
+  /* The swatch renders the chosen theme's tokens (paper, three inks as dots) in a small chip at
+   * the field's start, the field's leading icon; it is a picture, the field around it is the
+   * control. Kept this small, a light paper stays a small spot in dark mode. */
   .sample {
-    display: grid;
-    flex: none;
-    align-content: center;
-    gap: var(--space-4);
-    width: var(--size-target);
-    height: var(--size-target);
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: var(--space-12);
+    display: flex;
+    align-items: center;
+    gap: calc(var(--space-4) / 2);
+    height: var(--space-24);
+    margin-block: auto;
     border: 1px solid var(--paper-edge);
-    border-radius: var(--radius-control);
-    padding: var(--space-8);
+    border-radius: calc(var(--radius-control) / 2);
+    padding: 0 var(--space-4);
     background: var(--paper);
+    pointer-events: none;
   }
 
   .stroke {
-    height: calc(var(--space-4) / 2);
+    width: calc(var(--space-4) * 1.5);
+    height: calc(var(--space-4) * 1.5);
     border-radius: var(--radius-round);
   }
 
   .stroke.ink {
-    width: 80%;
     background: var(--ink-ink);
   }
 
   .stroke.blue {
-    width: 60%;
     background: var(--ink-blue);
   }
 
   .stroke.red {
-    width: 40%;
     background: var(--ink-red);
   }
 
@@ -437,7 +447,7 @@
     min-height: var(--size-target);
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-control);
-    padding: 0 calc(var(--space-16) + var(--size-icon)) 0 var(--space-12);
+    padding: 0 calc(var(--space-16) + var(--size-icon)) 0 calc(var(--space-32) + var(--space-24));
     background: var(--surface-raised);
     color: var(--text);
     font: var(--type-body);
@@ -524,9 +534,12 @@
     min-width: 0;
   }
 
+  /* The chevron points down: the row unfolds in place (a disclosure), it does not lead to
+   * another page; open, it points up. */
   .chevron {
     display: inline-flex;
     color: var(--text-muted);
+    transform: rotate(90deg);
   }
 
   .pen-name {
@@ -545,6 +558,13 @@
     gap: var(--space-4);
   }
 
+  /* A switch row is a full target with its label centred in it, so the label already sits a
+   * row's padding below the heading; without the usual gap, Gesten keeps the distance Stifte
+   * has to its card. */
+  .section > .rows {
+    margin-top: 0;
+  }
+
   .rows :global(.text) {
     max-width: 65ch;
   }
@@ -560,7 +580,7 @@
   }
 
   .chevron.open {
-    transform: rotate(90deg);
+    transform: rotate(-90deg);
   }
 
   .pen-editor {
@@ -589,8 +609,28 @@
     height: var(--space-16);
   }
 
+  .skeleton-section .bar.short {
+    width: 15%;
+  }
+
   .skeleton-section .block {
     height: var(--size-target);
+  }
+
+  .skeleton-section .line {
+    width: 50%;
+    height: var(--space-12);
+  }
+
+  .skeleton-section .card {
+    height: calc(var(--row-two-line) * 4);
+    border-radius: var(--radius-float);
+  }
+
+  .skeleton-fields {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(calc(var(--space-64) * 4), 1fr));
+    gap: var(--space-16);
   }
 
   @keyframes settings-appear {

@@ -111,7 +111,7 @@
   {:else if library.loading}
     <!-- The count line's place is kept, so the list does not move when it arrives. -->
     <p class="screen-count" aria-hidden="true">&nbsp;</p>
-    <section class="screen-frame" aria-busy="true" aria-label={m.library_list_label()}>
+    <section class="screen-frame list" aria-busy="true" aria-label={m.library_list_label()}>
       {#if library.slow}
         {#each [0, 1, 2] as i (i)}<div class="screen-skeleton">
             <span></span><span></span>
@@ -119,17 +119,17 @@
       {/if}
     </section>
   {:else if empty}
-    <section class="screen-frame anchored empty" aria-labelledby="library-empty-title">
-      <div class="screen-message">
-        {#if creating}
-          <!-- One surface: the heading stays, the field takes the place of the two sentences
-               (the label says what to type), and the buttons follow. -->
-          <CourseCreateForm oncancel={() => void cancelCreate()}>
-            {#snippet intro()}
-              <h2 id="library-empty-title" class="intro-title">{m.library_empty_title()}</h2>
-            {/snippet}
-          </CourseCreateForm>
-        {:else}
+    {#if creating}
+      <!-- The same form as from ⋮: the field takes the place of the message (the label says
+           what to type), the same inset, the buttons in the same place. -->
+      <section class="screen-frame anchored empty" aria-label={labelOf(create, locale)}>
+        <div class="create-row">
+          <CourseCreateForm oncancel={() => void cancelCreate()} />
+        </div>
+      </section>
+    {:else}
+      <section class="screen-frame anchored empty" aria-labelledby="library-empty-title">
+        <div class="screen-message">
           <div class="copy">
             <h2 id="library-empty-title">{m.library_empty_title()}</h2>
             <p>
@@ -150,12 +150,17 @@
               </Button>
             </div>
           {/if}
-        {/if}
-      </div>
-    </section>
+        </div>
+      </section>
+    {/if}
   {:else}
     <p class="screen-count" aria-live="polite">{m.library_count({ count: courses.length })}</p>
-    <section class="screen-frame" aria-label={m.library_list_label()}>
+    <!-- While creating, the frame is anchored: on a phone the form takes the list's place, so
+         it looks and sits as at the first start (the list returns with Abbrechen). -->
+    <section
+      class={['screen-frame', 'list', { anchored: creating }]}
+      aria-label={m.library_list_label()}
+    >
       {#if creating}
         <div class="create-row">
           <CourseCreateForm oncancel={() => void cancelCreate()} />
@@ -206,13 +211,14 @@
     margin-top: var(--space-24);
   }
 
-  /* Wider windows: the form sits in the frame like the button it replaces. */
-  .screen-message :global(.create) {
-    max-width: 65ch;
+  /* One text inset for the whole frame: the rows, the empty and error messages and the form all
+     start 16 px inside it, so the text edge does not jump between states. */
+  .screen-message {
+    padding: var(--space-16);
   }
 
   /* The date in the meta line reads as prose: proportional figures (the UI font's default
-     figures are tabular). Its slashed zero is the font's only zero. */
+     figures are tabular). Its slashed zero is the font's only zero (.ux-profile.md, E7). */
   .screen-row .meta {
     font-variant-numeric: proportional-nums;
   }
@@ -224,26 +230,39 @@
     color: var(--text);
   }
 
+  /* Kurs anlegen, at the first start and from ⋮: the same form with the rows' inset, the field
+     as wide as the frame allows, the buttons under it. */
   .create-row {
-    border-bottom: 1px solid var(--border);
     padding: var(--space-16);
   }
 
-  .intro-title {
-    margin-bottom: var(--space-8);
+  .create-row:not(:last-child) {
+    border-bottom: 1px solid var(--border);
   }
 
-  /* Phones held upright: the message sits right under the title "Kurse", in a surface that hugs
-     its text, and only the action stays at the foot of the page, full width, in reach of the
-     thumb (Kurs anlegen, Erneut versuchen, or the form's buttons). The free space lies between
-     the message and the action, so nothing floats in an empty top half. While creating, the
-     heading and the field share the one surface and the form's buttons take the action's place.
-     The frame's look moves from the section to the message surface; the tokens stay the same. */
+  /* Phones held upright. The course list sits at the foot of the page, in reach of the thumb;
+     the free space lies between the title and the list. The message states put their surface
+     right under the title "Kurse", hugging its text, and only the action at the foot, full
+     width (Kurs anlegen, Erneut versuchen). Creating looks the same at the first start and from
+     ⋮: the field in a surface under the title, the form's buttons at the foot; from ⋮ the form
+     takes the list's place until Abbrechen. The frame's look moves from the section to the
+     message surface; the tokens stay the same. */
   @media (max-width: 599px) {
+    .library:has(.list),
     .library:has(.anchored) {
       display: flex;
       flex-direction: column;
       min-height: 100dvh;
+    }
+
+    .library:has(.list:not(.anchored)) .screen-count {
+      margin-top: auto;
+      padding-top: var(--space-16);
+    }
+
+    .library:has(.list.anchored) .screen-count,
+    .anchored > ul {
+      display: none;
     }
 
     .anchored {
@@ -257,10 +276,12 @@
     }
 
     .anchored .screen-message,
+    .anchored .create-row,
     .anchored :global(.create) {
       display: flex;
       flex: 1;
       flex-direction: column;
+      border: 0;
       padding: 0;
     }
 
@@ -268,7 +289,7 @@
     .anchored :global(.fields) {
       border: 1px solid var(--border);
       border-radius: var(--radius-float);
-      padding: var(--space-24);
+      padding: var(--space-16);
       background: var(--surface);
       box-shadow: var(--edge-highlight);
     }
