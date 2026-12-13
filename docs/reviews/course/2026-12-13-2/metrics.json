@@ -20,7 +20,8 @@
     "typeSizes": [
       14,
       16,
-      26
+      20,
+      23
     ],
     "fontWeights": [
       "400",
@@ -51,7 +52,8 @@
     "typeSizes": [
       14,
       16,
-      26
+      20,
+      23
     ],
     "fontWeights": [
       "400",
@@ -82,7 +84,8 @@
     "typeSizes": [
       14,
       16,
-      26
+      20,
+      23
     ],
     "fontWeights": [
       "400",
@@ -113,7 +116,8 @@
     "typeSizes": [
       14,
       16,
-      26
+      20,
+      23
     ],
     "fontWeights": [
       "400",
@@ -198,7 +202,8 @@
     "typeSizes": [
       14,
       16,
-      26
+      20,
+      23
     ],
     "fontWeights": [
       "400",
@@ -229,7 +234,8 @@
     "typeSizes": [
       14,
       16,
-      26
+      20,
+      23
     ],
     "fontWeights": [
       "400",
@@ -260,7 +266,8 @@
     "typeSizes": [
       14,
       16,
-      26
+      20,
+      23
     ],
     "fontWeights": [
       "400",
@@ -291,7 +298,8 @@
     "typeSizes": [
       14,
       16,
-      26
+      20,
+      23
     ],
     "fontWeights": [
       "400",
@@ -323,7 +331,8 @@
     "typeSizes": [
       14,
       16,
-      26
+      20,
+      23
     ],
     "fontWeights": [
       "400",
@@ -355,7 +364,8 @@
     "typeSizes": [
       14,
       16,
-      26
+      20,
+      23
     ],
     "fontWeights": [
       "400",
@@ -386,11 +396,13 @@
     "overflow": 0,
     "typeSizes": [
       14,
-      16
+      16,
+      20
     ],
     "fontWeights": [
       "400",
-      "500"
+      "500",
+      "600"
     ],
     "consoleErrors": [],
     "caps": []
@@ -416,11 +428,13 @@
     "overflow": 0,
     "typeSizes": [
       14,
-      16
+      16,
+      20
     ],
     "fontWeights": [
       "400",
-      "500"
+      "500",
+      "600"
     ],
     "consoleErrors": [],
     "caps": []
@@ -446,7 +460,8 @@
     "typeSizes": [
       14,
       16,
-      26
+      20,
+      23
     ],
     "fontWeights": [
       "400",
@@ -477,7 +492,8 @@
     "typeSizes": [
       14,
       16,
-      26
+      20,
+      23
     ],
     "fontWeights": [
       "400",
@@ -508,7 +524,7 @@
     "typeSizes": [
       14,
       16,
-      26
+      23
     ],
     "fontWeights": [
       "400",
@@ -539,7 +555,7 @@
     "typeSizes": [
       14,
       16,
-      26
+      23
     ],
     "fontWeights": [
       "400",
@@ -611,7 +627,7 @@
     "typeSizes": [
       14,
       16,
-      26
+      23
     ],
     "fontWeights": [
       "400",
@@ -641,7 +657,7 @@
     "typeSizes": [
       14,
       16,
-      26
+      23
     ],
     "fontWeights": [
       "400",
@@ -672,6 +688,7 @@
     "typeSizes": [
       14,
       16,
+      20,
       26
     ],
     "fontWeights": [
@@ -703,6 +720,7 @@
     "typeSizes": [
       14,
       16,
+      20,
       26
     ],
     "fontWeights": [
@@ -734,6 +752,7 @@
     "typeSizes": [
       14,
       16,
+      20,
       26
     ],
     "fontWeights": [
@@ -765,6 +784,7 @@
     "typeSizes": [
       14,
       16,
+      20,
       26
     ],
     "fontWeights": [
@@ -796,6 +816,7 @@
     "typeSizes": [
       14,
       16,
+      20,
       26
     ],
     "fontWeights": [
@@ -827,6 +848,7 @@
     "typeSizes": [
       14,
       16,
+      20,
       26
     ],
     "fontWeights": [
@@ -858,6 +880,7 @@
     "typeSizes": [
       14,
       16,
+      20,
       26
     ],
     "fontWeights": [
@@ -889,6 +912,7 @@
     "typeSizes": [
       14,
       16,
+      20,
       26
     ],
     "fontWeights": [
@@ -920,6 +944,7 @@
     "typeSizes": [
       14,
       16,
+      20,
       26
     ],
     "fontWeights": [
@@ -951,6 +976,7 @@
     "typeSizes": [
       14,
       16,
+      20,
       26
     ],
     "fontWeights": [
@@ -983,6 +1009,7 @@
     "typeSizes": [
       14,
       16,
+      20,
       26
     ],
     "fontWeights": [
@@ -1015,6 +1042,7 @@
     "typeSizes": [
       14,
       16,
+      20,
       26
     ],
     "fontWeights": [
@@ -1046,11 +1074,13 @@
     "overflow": 0,
     "typeSizes": [
       14,
-      16
+      16,
+      20
     ],
     "fontWeights": [
       "400",
-      "500"
+      "500",
+      "600"
     ],
     "consoleErrors": [],
     "caps": []
@@ -1076,11 +1106,13 @@
     "overflow": 0,
     "typeSizes": [
       14,
-      16
+      16,
+      20
     ],
     "fontWeights": [
       "400",
-      "500"
+      "500",
+      "600"
     ],
     "consoleErrors": [],
     "caps": []
@@ -1106,6 +1138,7 @@
     "typeSizes": [
       14,
       16,
+      20,
       26
     ],
     "fontWeights": [
@@ -1137,6 +1170,7 @@
     "typeSizes": [
       14,
       16,
+      20,
       26
     ],
     "fontWeights": [
@@ -1332,6 +1366,7 @@
     "typeSizes": [
       14,
       16,
+      20,
       26
     ],
     "fontWeights": [
@@ -1363,6 +1398,7 @@
     "typeSizes": [
       14,
       16,
+      20,
       26
     ],
     "fontWeights": [
@@ -1394,6 +1430,7 @@
     "typeSizes": [
       14,
       16,
+      20,
       26
     ],
     "fontWeights": [
@@ -1425,6 +1462,7 @@
     "typeSizes": [
       14,
       16,
+      20,
       26
     ],
     "fontWeights": [
@@ -1518,6 +1556,7 @@
     "typeSizes": [
       14,
       16,
+      20,
       26
     ],
     "fontWeights": [
@@ -1549,6 +1588,7 @@
     "typeSizes": [
       14,
       16,
+      20,
       26
     ],
     "fontWeights": [
@@ -1580,6 +1620,7 @@
     "typeSizes": [
       14,
       16,
+      20,
       26
     ],
     "fontWeights": [
@@ -1611,6 +1652,7 @@
     "typeSizes": [
       14,
       16,
+      20,
       26
     ],
     "fontWeights": [
@@ -1643,6 +1685,7 @@
     "typeSizes": [
       14,
       16,
+      20,
       26
     ],
     "fontWeights": [
@@ -1675,6 +1718,7 @@
     "typeSizes": [
       14,
       16,
+      20,
       26
     ],
     "fontWeights": [
@@ -1706,11 +1750,13 @@
     "overflow": 0,
     "typeSizes": [
       14,
-      16
+      16,
+      20
     ],
     "fontWeights": [
       "400",
-      "500"
+      "500",
+      "600"
     ],
     "consoleErrors": [],
     "caps": []
@@ -1736,11 +1782,13 @@
     "overflow": 0,
     "typeSizes": [
       14,
-      16
+      16,
+      20
     ],
     "fontWeights": [
       "400",
-      "500"
+      "500",
+      "600"
     ],
     "consoleErrors": [],
     "caps": []
@@ -1766,6 +1814,7 @@
     "typeSizes": [
       14,
       16,
+      20,
       26
     ],
     "fontWeights": [
@@ -1797,6 +1846,7 @@
     "typeSizes": [
       14,
       16,
+      20,
       26
     ],
     "fontWeights": [
@@ -1992,6 +2042,7 @@
     "typeSizes": [
       14,
       16,
+      20,
       26
     ],
     "fontWeights": [
@@ -2023,6 +2074,7 @@
     "typeSizes": [
       14,
       16,
+      20,
       26
     ],
     "fontWeights": [
@@ -2054,6 +2106,7 @@
     "typeSizes": [
       14,
       16,
+      20,
       26
     ],
     "fontWeights": [
@@ -2085,6 +2138,7 @@
     "typeSizes": [
       14,
       16,
+      20,
       26
     ],
     "fontWeights": [
@@ -2116,6 +2170,7 @@
     "typeSizes": [
       14,
       16,
+      20,
       26
     ],
     "fontWeights": [
@@ -2147,6 +2202,7 @@
     "typeSizes": [
       14,
       16,
+      20,
       26
     ],
     "fontWeights": [
@@ -2178,6 +2234,7 @@
     "typeSizes": [
       14,
       16,
+      20,
       26
     ],
     "fontWeights": [
@@ -2209,6 +2266,7 @@
     "typeSizes": [
       14,
       16,
+      20,
       26
     ],
     "fontWeights": [
@@ -2240,6 +2298,7 @@
     "typeSizes": [
       14,
       16,
+      20,
       26
     ],
     "fontWeights": [
@@ -2271,6 +2330,7 @@
     "typeSizes": [
       14,
       16,
+      20,
       26
     ],
     "fontWeights": [
@@ -2303,6 +2363,7 @@
     "typeSizes": [
       14,
       16,
+      20,
       26
     ],
     "fontWeights": [
@@ -2335,6 +2396,7 @@
     "typeSizes": [
       14,
       16,
+      20,
       26
     ],
     "fontWeights": [
@@ -2366,11 +2428,13 @@
     "overflow": 0,
     "typeSizes": [
       14,
-      16
+      16,
+      20
     ],
     "fontWeights": [
       "400",
-      "500"
+      "500",
+      "600"
     ],
     "consoleErrors": [],
     "caps": []
@@ -2396,11 +2460,13 @@
     "overflow": 0,
     "typeSizes": [
       14,
-      16
+      16,
+      20
     ],
     "fontWeights": [
       "400",
-      "500"
+      "500",
+      "600"
     ],
     "consoleErrors": [],
     "caps": []
@@ -2426,6 +2492,7 @@
     "typeSizes": [
       14,
       16,
+      20,
       26
     ],
     "fontWeights": [
@@ -2457,6 +2524,7 @@
     "typeSizes": [
       14,
       16,
+      20,
       26
     ],
     "fontWeights": [

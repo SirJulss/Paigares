@@ -1,15 +1,17 @@
-# ui-review: Kurs, fresh round, loop 1 (uncalibrated; without UXKIN, unreachable)
+# UI review, Kurs, loop 3 (ui-design-review:ui-review, without UXKIN; it was unreachable)
 
-Looked at: ready (412, 800, 1280, R1; light and dark), long, blank, thumbs-pending, loading, error, empty, menu, rename, paper, German and English.
+Looked at: ready (light and dark, four sizes), menu, paper popover, rename, rename invalid, thumbs pending, blank lecture, long course (14 lectures), empty, loading, error, German and English.
 
-What was checked against the spec and the plan:
-- Hierarchy: the course name, then one accent button, then the newest lecture as one unit (caption above, page label under each sheet), then older lectures as tiles with one title and one meta line. The ink is the only colour apart from Mitschreiben.
-- Layout: one left edge for name, meta line, caption and sheets; equal columns 2, 3, 4 (5 from 1440 px); one sheet size for newest row and tiles; stack edges only on lectures with more pages. Foot bar on compact does not cover the last tile (page bottom padding).
-- Consistency: sheets, radii and typography come from tokens; two radii at most; no shadows; dark theme uses paper-edge borders. The three non-ready states (loading surface, pending paper, blank with pattern) are visibly different.
-- States: all states of the spec are captured at all four sizes in both themes; no console errors; no overflow.
-- Mobile: Mitschreiben in thumb reach, menu and paper popover open under or above the controls and stay on screen.
+## What was checked
+- Hierarchy: the H1 is the largest text; the newest lecture's caption (H3 size) sits a step above the tile titles; the rule under the newest row separates "now" from "earlier". Mitschreiben is the single accent.
+- Layout and spacing: the same sheet size in the newest row and the tiles; titles of a row line up (stack edges never touch the title); gutters 16, 24, 32 as the tokens say.
+- Consistency: same header shape in ready, error, loading; error and loading keep the chevron at the same x.
+- Copy: German with "du", no middle dots; English sentence case; both read cleanly (copy-check.md).
+- States: ready, pending thumbnails, blank sheets (grid paper, not "empty" text), loading skeleton, error, empty, rename, invalid name, menu, paper. All captured, none cut.
+- Touch and mobile: 48 px targets on touch, foot button in thumb reach, popover above the foot bar, nothing overflowing at 360 px.
+- Platform conventions: back chevron, overflow menu, paper-thumbnail grid as in note apps.
 
-Observed and not counted: at 1280 x 800 the page column is about 770 px wide in a 1280 px window and the sheets are about 150 px wide, with wide margins left and right. The spec fixes four columns there on purpose (a wider column would push the first tile row below the fold). It matches the spec and the plan, so it is not listed as a finding.
-
-Findings:
-1. Cosmetic: while renaming at 412, the focused name field's frame ends only a few pixels above the meta line, so the frame nearly touches "8 Vorlesungen, Kariert 5 mm, A4" (shot course-rename-412x915). Nothing moves and nothing is unreadable.
+## Findings
+1. The "Seite" labels repeat the page count of the caption above them (cosmetic, copy-check.md finding 1).
+2. The empty H1 during loading and an invalid empty rename (cosmetic, accessibility-review.md).
+Nothing else a user would notice. Not findings: the toast carries a close X (shared component, undo stays reachable); the 1280 px layout leaves wide margins left and right by the page cap (intended: `--page-max`); on the phone page 1 of a 3-page newest lecture has no sheet in the row (spec: last pages).

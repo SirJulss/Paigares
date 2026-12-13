@@ -1,17 +1,20 @@
-# ux-audit: Kurs, fresh round, loop 1 (uncalibrated)
+# UX audit, Kurs, loop 3 (VectorLab skills; exceptions E1, E2, E3, E7, E8 of .ux-profile.md applied)
 
-Evidence: shots in loop-1/shots (88, German) and loop-1/shots-en (88), metrics.json, axe.txt, behave-audit (no count above baseline), chromium e2e 123 of 123. Profile exceptions E1 to E8 applied (E7 slashed zero is not a finding; E8 not relevant here, only the highlighter band in thumbnails, which is a dark tone on dark paper as specified).
+Working set: the Kurs screen as built (packages/ui, the course screen and its components), 88 shots, DOM probes at 360, 412, 800, 1280, 1440 and 1920 px.
 
-Pattern: Detail (page-patterns), named in the spec. Pass.
-- typography: sizes 14, 16, 26 (3 of 5 allowed); weights 400, 500, 600; 2 sizes in the header. Error state now 14, 16, 26, was 16, 26 (spec changed on purpose, item 8 of polish-1). Pass.
-- spacing: one left edge for H1, meta line, caption, sheets and labels at 412, 800, 1280. One sheet size across newest row and tiles (AC2 test passes at 360 to 1920). Pass.
-- colour-palette: only Mitschreiben uses the accent; sheets are paper with paper-edge, no shadow; dark theme shows the dark opaque highlighter band. Pass.
-- icon-buttons: three controls at rest (nav.back, lecture.start, more.open), icon plus label for Mitschreiben, icon-only back and more with names. Pass.
-- viewports: no overflow at 412, 800, 1280, R1 (metrics overflow 0 in all 88 shots); smallest target 48 with touch, 40 mouse-only (E5). Mitschreiben at the foot in thumb reach on compact. Pass.
-- keyboard: one roving tab stop for the grid, arrows, Home, End, Enter (e2e AC6). Focus returns to the opener after the editor (walk: "Seite 2 von Vorlesung 8"). Pass.
-- loaders / empty-states: loading is a static skeleton with hidden, non-focusable controls; empty state names the next action; error state says what failed, that notes are safe, one way out. Pass.
-- motion / reduced-motion: no animation on the screen; idle test shows zero timers after paint. Pass.
-- surfaces: rename inline, paper as popover (above the foot bar on compact), trash reversible with undo, no dialog (E1). Pass.
-- verbs / labels / errors: buttons name the action; error copy does not blame. Pass.
+| Skill | Result |
+| --- | --- |
+| page-patterns | Detail (Pattern 2); header, lectures as sheets, no tabs in Test 1 as the spec says. Pass. |
+| surfaces | Rename inline, paper in an anchored popover, trash reversible with an undo toast and no dialog (E1). Pass. |
+| typography | Four sizes at most per state (14, 16, 20, 26 in the ready state), three weights (400, 500, 600). The slashed zero is intended (E7). Pass. |
+| spacing | One left edge for the H1, meta line, captions and sheets on medium and expanded (h1 left equals first sheet left, 68 px at 800, 292 at 1280, 162 at 1440). On compact the grid starts on the margin (16 px) and the H1 at 60 px, as the spec says. Equal columns: 2, 2, 3, 4, 5, 5 at 360, 412, 800, 1280, 1440, 1920. Pass. |
+| colour-palette | Only Mitschreiben uses the accent; sheets are paper with a border and no shadow; the dark highlighter band is dark on dark paper (measured rgb 81,64,0 on 31,33,37, E8). Pass. |
+| icon-buttons | Three controls at rest; icons have names and tooltips; Mitschreiben keeps its label. Pass. |
+| keyboard | Roving tab stop, arrows, Home/End, Enter/Space, Esc in rename, focus restored. Pass. |
+| forms | Rename: visible commit (tick), validation message on an empty name, field keeps its height. Pass. |
+| motion, reduced-motion, loaders | No animation; the loading skeleton is static and appears after 100 ms. Pass. |
+| empty-states | "Noch keine Vorlesung" with the way out (Mitschreiben) in the header. Pass. |
+| viewports | No horizontal overflow from 360 to 1920 px; Mitschreiben at the foot on compact, bottom 40 % reach; 48 px targets on touch. Pass. |
+| verbs, labels, errors | Buttons name the action; error text does not blame the user and offers Erneut versuchen. Pass. |
 
-Findings: none that a user would notice beyond the cosmetic ones listed in ui-review.md (rename field crowds the meta line at 412) and copy-check.md (empty state and trash toast both say "Vorlesung 1" for a moment).
+Findings: one cosmetic (the "Seite" labels repeat the count of the caption, see copy-check.md); one cosmetic (empty H1 while loading, see accessibility-review.md). Behave audit: 98 files, all 15 counts 0, nothing above the baseline.

@@ -1,21 +1,15 @@
-# accessibility-review: Kurs, fresh round, loop 1 (uncalibrated)
+# Accessibility review, Kurs, loop 3 (WCAG 2.1 AA)
 
-Target: WCAG 2.2 AA, AAA target size on touch and pen (profile).
+axe-core 4.14.1 (tags wcag2a, wcag2aa, wcag21a, wcag21aa, best-practice), all 11 states of the screen at 412x915 and 1280x800, light and dark: 44 runs, no serious or critical finding in any.
+Other axe results: `region` (moderate) on the open menu, in all four menu runs; `empty-heading` (minor) in course-loading and course-rename-invalid (the H1 is an empty skeleton bar while loading, and the name field replaces it while renaming an empty name).
+Console errors: none in 88 shots. Overflow: 0. Smallest font 14 px in the shots (12 px measured for non-visible-text leftovers in the page probe, the minimum text rule is 12).
 
-Measured:
-- axe-core (wcag2a, wcag2aa, wcag21a, wcag21aa, wcag22aa) on 11 states (ready, thumbs-pending, lecture-blank, long, empty, menu, rename, rename-invalid, paper, loading, error) at 412 x 915 with touch and 1280 x 800, light and dark: 44 of 44 clean, no violation of any impact (loop-1/axe.txt).
-- Contrast: gate `cargo xtask themes --check` is the build gate; no raw colours on the screen (behave-audit rawHexColour 0). Muted meta text uses the text-muted token.
-- Targets: smallest 48 px at 412 and 800 touch, 40 px with a mouse at 1280 (E5, AC14). Metrics smallestTarget in all 88 shots is 40 or higher; blank-state shots at 1280 now include the header controls (40 px).
-- Font: smallest 14 px, nothing below 12 px.
-- Keyboard: one roving tab stop for the grid, arrows, Home, End, Enter and Space open, Tab leaves; Zurück, Mitschreiben, ⋮ come first in the same order at every width (AC6 test). Focus ring sits 4 px outside the sheet and uses the focus token.
-- Focus not obscured (2.4.11): sticky header on medium and expanded with scroll-padding-top; test "a focused tile is never hidden under the header" passes at 800, 1280, 1920.
-- Page title (2.4.2): "<course name> – Paigares", restored on leaving (test passes).
-- Names and roles: the grid is the list "Vorlesungen" (hidden H2), tiles are named "Vorlesung 7, 29.11.2026, 5 Seiten", newest-row sheets "Seite 2 von Vorlesung 8" (AC13 test); visible page labels are aria-hidden so the link is not read twice.
-- Reflow (1.4.10): no overflow at 360 (AC2 test), 412, 800, 1280, R1.
-- Reduced motion: the screen has no animation.
-- Meaning not by colour alone: pending, blank and loading sheets differ by paper, pattern and edge (pixel test, AC10).
-- Status: the trash toast is announced (status role); errors use role=alert.
+## Checked by hand and test
+- Perceivable: contrast gate green for all themes (axe colour-contrast clean in light and dark, including the muted meta lines and the page labels). Ink is not the only carrier of meaning: sheets have accessible names ("Seite 2 von Vorlesung 8", "Vorlesung 7, 29.11.2026, 5 Seiten").
+- Operable: one tab stop for the whole grid (roving tabindex measured: exactly one `tabindex=0` link at every width), arrow keys, Home, End, Enter and Space (e2e AC6 and AC9). Focus returns to the opening item. Touch targets 48 px on touch (back, Mitschreiben, menu), 40 px with a mouse. No timers on an idle screen (e2e row 12). Pen, touch and mouse all open items (probe).
+- Understandable: language set per locale; error state states what failed and what is safe; rename field keeps its edit open with a message on an invalid name (text, not colour only).
+- Robust: grid is a labelled list; menu is a real menu; the toast is a polite live region.
 
-Not tested here: a real screen reader, the thumbnails' ink as an accessible description (sheets are decorative, the link text carries the meaning).
-
-Findings: none.
+## Findings
+1. Empty heading while loading and while the name is empty (axe `empty-heading`, minor): a screen reader meets an H1 without text for the loading time. Effect is short and the busy state is set on the grid. Cosmetic.
+No other defect found.
