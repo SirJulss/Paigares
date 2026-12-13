@@ -164,23 +164,23 @@
               <!-- The app's own field: the native arrow gives way to the chevron the pen rows
                    use. -->
               <span class="select">
-              <select
-                id="{uid}-theme-{tone}"
-                value={current}
-                data-place="row"
-                onchange={(event) =>
-                  void set(
-                    'theme',
-                    tone === 'light'
-                      ? { theme_light: event.currentTarget.value }
-                      : { theme_dark: event.currentTarget.value },
-                  )}
-              >
-                {#each variants(tone) as variant (variant.id)}
-                  <option value={variant.id}>{themeLabel(variant)}</option>
-                {/each}
-              </select>
-              <span class="select-chevron"><Icon name="chevron-right" /></span>
+                <select
+                  id="{uid}-theme-{tone}"
+                  value={current}
+                  data-place="row"
+                  onchange={(event) =>
+                    void set(
+                      'theme',
+                      tone === 'light'
+                        ? { theme_light: event.currentTarget.value }
+                        : { theme_dark: event.currentTarget.value },
+                    )}
+                >
+                  {#each variants(tone) as variant (variant.id)}
+                    <option value={variant.id}>{themeLabel(variant)}</option>
+                  {/each}
+                </select>
+                <span class="select-chevron"><Icon name="chevron-right" /></span>
               </span>
             </div>
           </div>

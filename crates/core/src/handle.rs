@@ -24,8 +24,16 @@ pub const GROUP_MAX: usize = 64;
 /// Longest time the core collects calls for one group before it saves them.
 pub const GROUP_WINDOW: Duration = Duration::from_millis(20);
 
+/// What the resolver and the waiter share.
+struct Slot<T> {
+    value: Option<T>,
+    waker: Option<Waker>,
+    /// The resolver is gone: what is not in `value` now never comes.
+    closed: bool,
+}
+
 struct Shared<T> {
-    slot: Mutex<(Option<T>, Option<Waker>)>,
+    slot: Mutex<Slot<T>>,
     ready: Condvar,
 }
 
@@ -36,7 +44,11 @@ struct Resolver<T>(Arc<Shared<T>>);
 
 fn pending<T>() -> (Resolver<T>, Pending<T>) {
     let shared = Arc::new(Shared {
-        slot: Mutex::new((None, None)),
+        slot: Mutex::new(Slot {
+            value: None,
+            waker: None,
+            closed: false,
+        }),
         ready: Condvar::new(),
     });
     (Resolver(shared.clone()), Pending(shared))
@@ -44,15 +56,8 @@ fn pending<T>() -> (Resolver<T>, Pending<T>) {
 
 impl<T> Resolver<T> {
     fn resolve(self, value: T) {
-        let waker = {
-            let mut slot = self.0.slot.lock().unwrap_or_else(|e| e.into_inner());
-            slot.0 = Some(value);
-            slot.1.take()
-        };
-        self.0.ready.notify_all();
-        if let Some(w) = waker {
-            w.wake();
-        }
+        self.0.slot.lock().unwrap_or_else(|e| e.into_inner()).value = Some(value);
+        // Dropping `self` closes the slot and wakes the waiter.
     }
 }
 
@@ -61,20 +66,13 @@ impl<T> Pending<T> {
     pub fn wait(self) -> Option<T> {
         let mut slot = self.0.slot.lock().unwrap_or_else(|e| e.into_inner());
         loop {
-            if let Some(v) = slot.0.take() {
+            if let Some(v) = slot.value.take() {
                 return Some(v);
             }
-            // Only the resolver and this handle hold the state: if the resolver is gone
-            // without an answer, none will come.
-            if Arc::strong_count(&self.0) == 1 {
+            if slot.closed {
                 return None;
             }
-            slot = self
-                .0
-                .ready
-                .wait_timeout(slot, Duration::from_millis(200))
-                .unwrap_or_else(|e| e.into_inner())
-                .0;
+            slot = self.0.ready.wait(slot).unwrap_or_else(|e| e.into_inner());
         }
     }
 }
@@ -84,27 +82,29 @@ impl<T> Future for Pending<T> {
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<T>> {
         let mut slot = self.0.slot.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(v) = slot.0.take() {
+        if let Some(v) = slot.value.take() {
             return Poll::Ready(Some(v));
         }
-        if Arc::strong_count(&self.0) == 1 {
+        // Read under the lock the resolver closes under: a poll that runs while the resolver is
+        // being dropped (the woken task, on another thread) either sees `closed` or leaves a
+        // waker the resolver has not taken yet. Counting the handles instead would miss the
+        // moment between the wake and the release of the resolver's handle.
+        if slot.closed {
             return Poll::Ready(None);
         }
-        slot.1 = Some(cx.waker().clone());
+        slot.waker = Some(cx.waker().clone());
         Poll::Pending
     }
 }
 
 impl<T> Drop for Resolver<T> {
     fn drop(&mut self) {
-        // Dropped without an answer (the core's thread ended): wake the waiter so it sees it.
-        let waker = self
-            .0
-            .slot
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .1
-            .take();
+        // With an answer or without one (the core's thread ended): nothing more will come.
+        let waker = {
+            let mut slot = self.0.slot.lock().unwrap_or_else(|e| e.into_inner());
+            slot.closed = true;
+            slot.waker.take()
+        };
         self.0.ready.notify_all();
         if let Some(w) = waker {
             w.wake();
@@ -114,7 +114,12 @@ impl<T> Drop for Resolver<T> {
 
 enum Message {
     Call(Request, Resolver<Result<Reply, ApiError>>),
-    Subscribe(Vec<Topic>, Option<String>, EventSink, Resolver<u32>),
+    Subscribe(
+        Vec<Topic>,
+        Option<String>,
+        EventSink,
+        Resolver<Result<u32, ApiError>>,
+    ),
     Unsubscribe(u32),
     Release(String),
 }
@@ -173,7 +178,7 @@ impl CoreHandle {
         topics: Vec<Topic>,
         owner: Option<String>,
         sink: EventSink,
-    ) -> Pending<u32> {
+    ) -> Pending<Result<u32, ApiError>> {
         let (resolver, answer) = pending();
         let _ = self
             .tx
@@ -238,5 +243,90 @@ fn run(core: &Core, rx: &Receiver<Message>) {
         for (resolver, reply) in resolvers.into_iter().zip(replies) {
             resolver.resolve(reply);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::task::Wake;
+
+    use super::*;
+
+    type Answer = Pin<Box<Pending<u32>>>;
+
+    /// A waker that polls the future again right inside `wake`, as a multi-threaded runtime may
+    /// do on another thread before the one that woke it has moved on.
+    struct Eager {
+        future: Mutex<Option<Answer>>,
+        polls: Mutex<Vec<Poll<Option<u32>>>>,
+        wakes: AtomicUsize,
+    }
+
+    impl Eager {
+        fn poll(self: &Arc<Self>) {
+            let Some(mut future) = self.future.lock().unwrap().take() else {
+                return;
+            };
+            let waker = Waker::from(self.clone());
+            let poll = future.as_mut().poll(&mut Context::from_waker(&waker));
+            self.polls.lock().unwrap().push(poll);
+            if poll.is_pending() {
+                *self.future.lock().unwrap() = Some(future);
+            }
+        }
+    }
+
+    impl Wake for Eager {
+        fn wake(self: Arc<Self>) {
+            self.wakes.fetch_add(1, Ordering::SeqCst);
+            self.poll();
+        }
+    }
+
+    fn eager(answer: Pending<u32>) -> Arc<Eager> {
+        Arc::new(Eager {
+            future: Mutex::new(Some(Box::pin(answer))),
+            polls: Mutex::new(Vec::new()),
+            wakes: AtomicUsize::new(0),
+        })
+    }
+
+    #[test]
+    fn a_dropped_resolver_ends_a_poll_that_runs_inside_its_wake() {
+        let (resolver, answer) = pending::<u32>();
+        let task = eager(answer);
+        task.poll();
+        assert_eq!(*task.polls.lock().unwrap(), vec![Poll::Pending]);
+        // The core's thread ends with the call still queued.
+        drop(resolver);
+        assert_eq!(task.wakes.load(Ordering::SeqCst), 1);
+        // The poll inside that one wake has to see the end: nobody will wake it again.
+        assert_eq!(
+            *task.polls.lock().unwrap(),
+            vec![Poll::Pending, Poll::Ready(None)]
+        );
+    }
+
+    #[test]
+    fn an_answer_reaches_the_future_and_the_blocking_caller() {
+        let (resolver, answer) = pending::<u32>();
+        let task = eager(answer);
+        task.poll();
+        resolver.resolve(7);
+        assert_eq!(
+            *task.polls.lock().unwrap(),
+            vec![Poll::Pending, Poll::Ready(Some(7))]
+        );
+
+        let (resolver, answer) = pending::<u32>();
+        let waiter = std::thread::spawn(move || answer.wait());
+        resolver.resolve(8);
+        assert_eq!(waiter.join().unwrap(), Some(8));
+
+        let (resolver, answer) = pending::<u32>();
+        let waiter = std::thread::spawn(move || answer.wait());
+        drop(resolver);
+        assert_eq!(waiter.join().unwrap(), None);
     }
 }

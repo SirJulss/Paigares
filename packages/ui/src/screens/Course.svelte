@@ -224,10 +224,7 @@
   ]);
 </script>
 
-<svelte:window
-  onpointerdowncapture={inputOf}
-  onkeydowncapture={() => (lastInput = 'keyboard')}
-/>
+<svelte:window onpointerdowncapture={inputOf} onkeydowncapture={() => (lastInput = 'keyboard')} />
 
 <main
   class={['screen-page', 'course', { compact: ctx.width === 'compact' }]}
@@ -294,13 +291,13 @@
     {#if placeOf(start, ctx) === 'header' && !course.failed}
       <span class={['hold', { waiting: !course.data }]}>
         <Button
-        variant="primary"
-        data-action={start.id}
-        data-place="header"
-        aria-busy={starting}
-        aria-keyshortcuts="N"
-        onclick={() => void start.run(ctx)}
-      >
+          variant="primary"
+          data-action={start.id}
+          data-place="header"
+          aria-busy={starting}
+          aria-keyshortcuts="N"
+          onclick={() => void start.run(ctx)}
+        >
           <Icon name="notebook-pen" />{labelOf(start, locale)}
         </Button>
       </span>
@@ -460,6 +457,7 @@
   }
 
   .course .screen-row,
+  .course .screen-skeleton,
   .course .screen-message {
     padding-inline-start: calc(var(--title-edge) - 1px);
   }

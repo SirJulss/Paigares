@@ -35,7 +35,7 @@ use serde::{Deserialize, Serialize};
 use crate::backing::{Backing, BackingError, DocMeta, Write};
 use crate::bounds::Bounds;
 use crate::env::Env;
-use crate::journal::{Change, Journal, Slot, Step};
+use crate::journal::{ALONE, Change, Journal, Slot, Step};
 use crate::{EventSink, Options, Reply, Request};
 
 const IDENTITY_KEY: &str = "core.identity";
@@ -112,10 +112,28 @@ struct Batch {
 pub(crate) struct Txn {
     session: SessionId,
     peer: u64,
+    /// The unit new changes join (`journal::Change::unit`).
+    unit: u32,
+    /// The highest unit number handed out so far.
+    units: u32,
     changes: Vec<Change>,
     index: HashMap<Slot, usize>,
     docs: Vec<DocId>,
     created: HashMap<DocId, (DocKind, Option<DocId>)>,
+}
+
+impl Txn {
+    /// Starts a unit: the writes up to [`Txn::end_unit`] carry one stroke from one place to
+    /// another, and undo takes them back as a whole or not at all.
+    pub(crate) fn begin_unit(&mut self) {
+        self.units += 1;
+        self.unit = self.units;
+    }
+
+    /// Ends the unit; later writes stand for themselves again.
+    pub(crate) fn end_unit(&mut self) {
+        self.unit = ALONE;
+    }
 }
 
 pub(crate) struct Engine {
@@ -139,6 +157,13 @@ pub(crate) struct Engine {
     tick: u64,
     save_failed: bool,
 }
+
+/// Most sessions one owner (a window) holds; with one more, its oldest is closed.
+pub const SESSIONS_MAX: usize = 16;
+/// Most subscriptions one owner (a window) holds; with one more, its oldest ends.
+pub const SUBSCRIPTIONS_MAX: usize = 64;
+/// Most topics of one subscription: the editor names one per page of a lecture.
+pub const TOPICS_MAX: usize = 4096;
 
 pub(crate) fn fail(code: ErrorCode, key: &str) -> ApiError {
     ApiError::new(code).with_key(key)
@@ -638,6 +663,8 @@ impl Engine {
         Ok(Txn {
             session,
             peer,
+            unit: ALONE,
+            units: ALONE,
             changes: Vec::new(),
             index: HashMap::new(),
             docs: Vec::new(),
@@ -705,13 +732,19 @@ impl Engine {
         }
         map_set(&replica, slot.map, &slot.key, value.as_ref()).map_err(internal)?;
         match txn.index.get(&slot) {
-            Some(&i) => txn.changes[i].after = value,
+            Some(&i) => {
+                txn.changes[i].after = value;
+                if txn.unit != ALONE {
+                    txn.changes[i].unit = txn.unit;
+                }
+            }
             None => {
                 txn.index.insert(slot.clone(), txn.changes.len());
                 txn.changes.push(Change {
                     slot,
                     before: current,
                     after: value,
+                    unit: txn.unit,
                 });
             }
         }
@@ -981,8 +1014,29 @@ impl Engine {
         }
     }
 
-    /// Subscribes `sink` to the events of `topics`.
-    pub fn subscribe(&mut self, topics: Vec<Topic>, owner: Option<String>, sink: EventSink) -> u32 {
+    /// Subscribes `sink` to the events of `topics`. A subscription names at most
+    /// [`TOPICS_MAX`] topics, and an owner holds at most [`SUBSCRIPTIONS_MAX`] subscriptions:
+    /// with one more, its oldest ends.
+    pub fn subscribe(
+        &mut self,
+        topics: Vec<Topic>,
+        owner: Option<String>,
+        sink: EventSink,
+    ) -> Result<u32, ApiError> {
+        if topics.len() > TOPICS_MAX {
+            return Err(fail(ErrorCode::PayloadTooLarge, "error.payload_too_large")
+                .with_param("max", TOPICS_MAX));
+        }
+        if let Some(owner) = owner.as_deref() {
+            let held = |s: &&Sub| s.owner.as_deref() == Some(owner);
+            // `subs` is in the order of subscribing: the first of the owner is its oldest.
+            while self.subs.iter().filter(held).count() >= SUBSCRIPTIONS_MAX {
+                let Some(oldest) = self.subs.iter().position(|s| held(&s)) else {
+                    break;
+                };
+                self.subs.remove(oldest);
+            }
+        }
         let id = self.next_sub;
         self.next_sub = self.next_sub.wrapping_add(1).max(1);
         self.subs.push(Sub {
@@ -991,7 +1045,7 @@ impl Engine {
             owner,
             sink,
         });
-        id
+        Ok(id)
     }
 
     /// Ends a subscription; unknown ids are ignored.
@@ -1060,6 +1114,27 @@ impl Engine {
     }
 
     fn session_open(&mut self, owner: Option<&str>) -> paigares_model::ops::SessionOpened {
+        // A window needs one session. One that keeps opening them (a broken or hostile page)
+        // loses its oldest, so the sessions of an owner stay bounded and nothing else suffers.
+        // Session ids are UUIDv7 from one generator: the smallest is the oldest.
+        if let Some(owner) = owner {
+            loop {
+                let mine = || {
+                    self.sessions
+                        .iter()
+                        .filter(|(_, s)| s.owner.as_deref() == Some(owner))
+                };
+                if mine().count() < SESSIONS_MAX {
+                    break;
+                }
+                let Some(oldest) = mine().map(|(id, _)| *id).min() else {
+                    break;
+                };
+                if let Some(s) = self.sessions.remove(&oldest) {
+                    self.batch.closed.push((oldest, s));
+                }
+            }
+        }
         let session = SessionId(self.new_id());
         let mut peer = [0u8; 8];
         self.env.random(&mut peer);

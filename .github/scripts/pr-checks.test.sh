@@ -35,12 +35,20 @@ changelogs() {
 }
 
 round() { # round <id> <result line> [report to leave out]
-  local dir="docs/reviews/$1/2026-12-13"
+  round_in "$1" 2026-12-13 "$2" "${3:-}"
+}
+
+round_in() { # round_in <id> <folder> <result line> [report to leave out]
+  local dir="docs/reviews/$1/$2"
   mkdir -p "$dir"
   for f in summary.md ux-audit.md walkthrough.md copy-check.md accessibility-review.md ui-review.md anti-slop.md rater-1.md rater-2.md; do
-    [ "$f" = "${3:-}" ] || echo "# $f" >"$dir/$f"
+    [ "$f" = "${4:-}" ] || echo "# $f" >"$dir/$f"
   done
-  [ "${3:-}" = summary.md ] || echo "$2" >>"$dir/summary.md"
+  [ "${4:-}" = summary.md ] || echo "$3" >>"$dir/summary.md"
+}
+
+decision() { # decision <id> <folder>
+  echo '# Decision: rework, then a fresh round' >"docs/reviews/$1/$2/decision.md"
 }
 
 expect() { # expect <pass|fail> <labels json> <case>
@@ -114,6 +122,41 @@ expect fail '["ui"]' 'a shared style change without any round'
 
 base_repo; changelogs; mkdir -p packages/design; echo ':root{}' >packages/design/tokens.css; round library 'Result: pass'
 expect pass '["ui"]' 'a token change with a round for an affected screen'
+
+# Two rounds of one screen in one pull request: only the newest must pass.
+screen_change() { changelogs; echo '<p></p>' >>packages/ui/src/screens/Library.svelte; }
+
+base_repo; screen_change; round_in library 2026-12-13 'Result: blocked'; decision library 2026-12-13; round_in library 2026-12-13-2 'Result: pass'
+expect pass '["ui"]' 'a blocked round with decision.md, then a passed fresh round'
+
+base_repo; screen_change; round_in library 2026-12-13 'Result: blocked'; round_in library 2026-12-13-2 'Result: pass'
+expect fail '["ui"]' 'a blocked earlier round without decision.md'
+
+base_repo; screen_change; round_in library 2026-12-13 'Result: fail'; round_in library 2026-12-13-2 'Result: pass'
+expect pass '["ui"]' 'a failed earlier round, then a passed one'
+
+base_repo; screen_change; round_in library 2026-12-13 'Result: pass'; round_in library 2026-12-13-2 'Result: fail'
+expect fail '["ui"]' 'the newest round decides, not an earlier pass'
+
+base_repo; screen_change; round_in library 2026-12-13 'Result: blocked' ui-review.md; decision library 2026-12-13; round_in library 2026-12-13-2 'Result: pass'
+expect fail '["ui"]' 'an earlier round still needs all its reports'
+
+base_repo; screen_change; round_in library 2026-12-13 'Tier: frequent (bar 9)'; round_in library 2026-12-13-2 'Result: pass'
+expect fail '["ui"]' 'an earlier round without a result line'
+
+base_repo; screen_change; round_in library 2026-12-13-2 'Result: fail'; round_in library 2026-12-13-10 'Result: pass'
+expect pass '["ui"]' 'suffixes count as numbers: -10 is newer than -2'
+
+base_repo; screen_change; round_in library 2026-12-13-10 'Result: fail'; round_in library 2026-12-13-2 'Result: pass'
+expect fail '["ui"]' 'a failed -10 round is the newest, not the passed -2'
+
+base_repo; screen_change; round_in library 2026-12-13-2 'Result: fail'; round_in library 2026-12-14 'Result: pass'
+expect pass '["ui"]' 'a later date is newer than a suffix of an earlier one'
+
+base_repo; screen_change; echo '# Screen: Kurs' >docs/screens/course.md
+round_in library 2026-12-13 'Result: blocked'; decision library 2026-12-13; round_in library 2026-12-13-2 'Result: pass'
+round_in course 2026-12-13 'Result: pass'; round_in course 2026-12-13-2 'Result: blocked'; decision course 2026-12-13-2
+expect fail '["ui"]' 'each screen has its own newest round'
 
 if [ "$failures" -gt 0 ]; then
   echo "pr-checks: $failures cases failed" >&2

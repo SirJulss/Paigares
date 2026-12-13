@@ -471,6 +471,16 @@ impl Driver {
                 if self.w.core.ink(&InkPage { page }).is_err() {
                     return;
                 }
+                // Nor after one of its strokes went to another page: a retry follows its call
+                // closely, and sending the stroke again then would be a second copy.
+                let moved = records.iter().any(|r| {
+                    self.model
+                        .iter()
+                        .any(|(p, ids)| *p != page && ids.contains(&r.id))
+                });
+                if moved {
+                    return;
+                }
                 let r = self.w.add_to(
                     self.sessions[usize::from(s)],
                     page,
@@ -800,6 +810,9 @@ impl Driver {
                 summaries.extend(list.pages.into_iter().map(|p| (p.id, p)));
             }
         }
+        // Where each stroke is: a stroke is on one page at most, whatever was moved, undone or
+        // purged.
+        let mut home: HashMap<StrokeId, DocId> = HashMap::new();
         for (_, _, page) in &self.pages {
             let expected = &self.model[page];
             let batch = match self.w.core.ink(&InkPage { page: *page }) {
@@ -828,6 +841,16 @@ impl Driver {
                 "an id twice on page {}",
                 page
             );
+            for id in &ids {
+                let other = home.insert(*id, *page);
+                prop_assert!(
+                    other.is_none(),
+                    "stroke {} is on page {} and on page {}",
+                    id,
+                    page,
+                    other.unwrap_or(*page)
+                );
+            }
             prop_assert_eq!(&ids, expected, "answers and ink differ on page {}", page);
             prop_assert_eq!(
                 &ids,

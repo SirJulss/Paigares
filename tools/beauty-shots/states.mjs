@@ -1,6 +1,8 @@
 // Every screen and state of the Test 1 specs (docs/screens/{library,course,editor,settings,
 // trash}.md, section "States"), each with the way to reach it from the demo data. A state's name
-// is the screenshot name of its spec.
+// is the screenshot name of its spec. A few states the rounds asked for beyond the tables
+// (course-rename-invalid from the spec's interaction table, the two Papierkorb menus) follow
+// the same naming. Loading states use the specs' latency of 1500 ms and shoot before it ends.
 
 const BOGUS = '00000000000000000000000000';
 
@@ -44,6 +46,22 @@ async function lassoDemoInk(page) {
 
 const compact = (size) => size.width < 600 || size.height < 480;
 
+/** The latency of the loading states (specs: `latency=1500`); shots wait less than this. */
+const LATENCY = 1500;
+const LOADING_SETTLE = 400;
+
+/**
+ * Loads `hash` again with a slow backend and waits less than one backend call, without waiting
+ * for the screen: a state that renders nothing while it loads is captured as it is.
+ */
+async function reloadSlow(page, hash) {
+  const url = new URL(page.url());
+  url.search = `?mock=demo&latency=${LATENCY}`;
+  url.hash = hash;
+  await page.goto(url.toString(), { waitUntil: 'commit' });
+  await page.waitForTimeout(LOADING_SETTLE);
+}
+
 async function menuEntry(page, size, action) {
   const menu = compact(size) ? 'more.open' : 'view.menu';
   if (['view.pages', 'zoom.in', 'zoom.out', 'zoom.fit'].includes(action)) {
@@ -54,7 +72,7 @@ async function menuEntry(page, size, action) {
   await page.locator(`[role="menu"] [data-action="${action}"]`).click();
 }
 
-/** @type {{ screen: string, name: string, query?: string, allThemes?: boolean, settle?: number, setup: (page: import('@playwright/test').Page, size: { width: number, height: number }) => Promise<void> }[]} */
+/** @type {{ screen: string, name: string, query?: string, allThemes?: boolean, settle?: number, only?: (size: { width: number, height: number }) => boolean, setup: (page: import('@playwright/test').Page, size: { width: number, height: number }) => Promise<void> }[]} */
 export const STATES = [
   // Bibliothek
   { screen: 'library', name: 'library-ready', allThemes: true, setup: async () => {} },
@@ -69,6 +87,25 @@ export const STATES = [
   },
   {
     screen: 'library',
+    name: 'library-create-menu',
+    setup: async (page) => {
+      await page.locator('[data-action="more.open"]').click();
+      await page.locator('[role="menu"] [data-action="course.create"]').click();
+    },
+  },
+  {
+    // Phones only: 915 minus a 330 px on-screen keyboard.
+    screen: 'library',
+    name: 'library-create-keyboard',
+    query: '?mock=empty',
+    only: (size) => size.width < 600,
+    setup: async (page, size) => {
+      await page.setViewportSize({ width: size.width, height: size.height - 330 });
+      await page.locator('[data-action="course.create"]').click();
+    },
+  },
+  {
+    screen: 'library',
     name: 'library-menu',
     setup: async (page) => {
       await page.locator('[data-action="more.open"]').click();
@@ -77,8 +114,8 @@ export const STATES = [
   {
     screen: 'library',
     name: 'library-loading',
-    query: '?mock=demo&latency=3000',
-    settle: 400,
+    query: `?mock=demo&latency=${LATENCY}`,
+    settle: LOADING_SETTLE,
     setup: async () => {},
   },
   { screen: 'library', name: 'library-error', query: '?mock=fail', setup: async () => {} },
@@ -103,6 +140,19 @@ export const STATES = [
     },
   },
   {
+    // Spec, Rename: Enter with an invalid (empty) name keeps the field open with a message.
+    screen: 'course',
+    name: 'course-rename-invalid',
+    setup: async (page) => {
+      await openCourse(page);
+      await page.locator('[data-action="more.open"]').click();
+      await page.locator('[role="menu"] [data-action="course.rename"]').click();
+      const field = page.getByRole('textbox').first();
+      await field.fill('');
+      await field.press('Enter');
+    },
+  },
+  {
     screen: 'course',
     name: 'course-paper',
     setup: async (page) => {
@@ -121,6 +171,16 @@ export const STATES = [
       await page.locator('[role="menu"] [data-action="lecture.trash"]').click();
       await page.locator('[data-action="lecture.start"]').first().waitFor();
       await page.locator('[data-action="more.open"]').focus();
+    },
+  },
+  {
+    // The course screen asks for its course after it mounts: open it with a slow backend.
+    screen: 'course',
+    name: 'course-loading',
+    query: `?mock=demo&latency=${LATENCY}`,
+    setup: async (page) => {
+      await page.locator('.screen-row').first().click({ timeout: 4 * LATENCY });
+      await page.waitForTimeout(LOADING_SETTLE);
     },
   },
   {
@@ -249,6 +309,15 @@ export const STATES = [
     },
   },
   {
+    // Einstellungen shows the preferences the app loaded at start, so its loading state is the
+    // start itself: reload with a slow backend and shoot before it answers.
+    screen: 'settings',
+    name: 'settings-loading',
+    query: '?mock=demo#/settings',
+    settle: 0,
+    setup: (page) => reloadSlow(page, '#/settings'),
+  },
+  {
     screen: 'settings',
     name: 'settings-error',
     query: '?mock=fail#/settings',
@@ -269,10 +338,29 @@ export const STATES = [
     },
   },
   {
+    // The two menus of the screen: the header ⋮ and the row ⋮.
+    screen: 'trash',
+    name: 'trash-menu',
+    query: '?mock=demo#/trash',
+    setup: async (page) => {
+      await page.locator('header [data-action="more.open"]').first().click();
+      await page.locator('[role="menu"]').waitFor();
+    },
+  },
+  {
+    screen: 'trash',
+    name: 'trash-row-menu',
+    query: '?mock=demo#/trash',
+    setup: async (page) => {
+      await page.locator('.screen-row [aria-haspopup="menu"]').first().click();
+      await page.locator('[role="menu"]').waitFor();
+    },
+  },
+  {
     screen: 'trash',
     name: 'trash-loading',
-    query: '?mock=demo&latency=3000#/trash',
-    settle: 400,
+    query: `?mock=demo&latency=${LATENCY}#/trash`,
+    settle: LOADING_SETTLE,
     setup: async () => {},
   },
   { screen: 'trash', name: 'trash-error', query: '?mock=fail#/trash', setup: async () => {} },

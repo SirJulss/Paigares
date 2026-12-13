@@ -176,12 +176,19 @@
     cursor: pointer;
   }
 
-  .tool:nth-child(even) {
-    border-inline-start: 1px solid var(--border);
+  /* Hairlines drawn inside the segments, so every segment keeps a full target. */
+  .tool:nth-child(2) {
+    box-shadow: inset 1px 0 0 var(--border);
   }
 
-  .tool:nth-child(n + 3) {
-    border-top: 1px solid var(--border);
+  .tool:nth-child(3) {
+    box-shadow: inset 0 1px 0 var(--border);
+  }
+
+  .tool:nth-child(4) {
+    box-shadow:
+      inset 1px 0 0 var(--border),
+      inset 0 1px 0 var(--border);
   }
 
   .tool.checked {

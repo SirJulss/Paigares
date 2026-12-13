@@ -403,6 +403,9 @@ impl Engine {
 
     pub(crate) fn trash_purge(&mut self, a: TrashPurge) -> Result<Purged, ApiError> {
         self.session(a.session)?;
+        if a.targets.len() > IDS_MAX {
+            return Err(fail(ErrorCode::PayloadTooLarge, "error.too_many_ids"));
+        }
         for target in &a.targets {
             if !self.in_trash(target)? {
                 return Err(not_in_trash());

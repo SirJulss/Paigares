@@ -163,8 +163,9 @@
   );
   const redoShown = $derived(placeOf(actionById('edit.redo'), ctx) === 'slot');
   /** Phones keep the Lasso in ⋮: while it is the tool or a selection exists, ⋮ shows it. */
-  const lassoInMenu = $derived(
-    placeOf(actionById('tool.lasso'), ctx) === 'menu' &&
+  const lassoInMenu = $derived.by(
+    () =>
+      placeOf(actionById('tool.lasso'), ctx) === 'menu' &&
       (tool.kind === 'lasso' || selection !== undefined),
   );
 

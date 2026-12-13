@@ -14,13 +14,13 @@ A few times per semester the student changes the theme, the language, a saved pe
 
 ## Pattern
 
-- **Pattern:** Settings (Pattern 5). One column capped at the page width, stacked sections; no section nav (three sections fit on one screen at 1280 × 800).
+- **Pattern:** Settings (Pattern 5). One column capped at the page width, stacked sections; no section nav (three short sections; at 1280 × 800 Darstellung and Sprache fit with the start of Schreiben, the rest is one scroll away).
 - **Anatomy:** header: ‹ Zurück, H1 "Einstellungen". Sections:
-  1. **Darstellung:** System, Hell, Dunkel as a segmented control (its name "Hell oder dunkel" is for assistive technology only; the section heading names it on screen); two theme cards, Helles Thema and Dunkles Thema, each on the current surface and read top to bottom as one unit: the name (the select's label), a page sample (paper and three inks) rendered in that theme, and a select with the variants of its tone (19 in total; "angepasst" marks adjusted ones), drawn as the app's field with the rows' chevron turned down instead of the native arrow. No ring marks the tone in use: the segmented control above already says it. The sample is a picture, not a control: tapping it does nothing. Stacked cards sit 32 px apart, the parts of one card 8 px.
+  1. **Darstellung:** System, Hell, Dunkel as a segmented control (its name "Hell oder dunkel" is for assistive technology only; the section heading names it on screen); two theme fields, Helles Thema and Dunkles Thema, each the name (the select's label) over a row of a swatch and the select: the swatch is a square as high as the field, the theme's paper with three short ink lines rendered in that theme, so a light theme stays a small square in dark mode; the select holds the variants of its tone (19 in total; "angepasst" marks adjusted ones), drawn as the app's field with the rows' chevron turned down instead of the native arrow. No ring marks the tone in use: the segmented control above already says it. The swatch is a picture, not a control: tapping it does nothing. Side by side from medium, stacked 16 px apart on phones.
   2. **Sprache:** System, Deutsch, English (radio group; "System" as in Darstellung); a hint that the app reloads.
-  3. **Schreiben:** Stifte (four rows: dot with a ring in the strong border colour, name "Füller, Tinte", a chevron; each row unfolds the same pen editor as the editor's popover in place below it, as a disclosure, so it never covers another section; one row open at a time, the chevron turns down, the opened editor scrolls just into view, Escape folds it and returns focus to the row); Gesten (two switches, each row capped at the hints' measure of 65ch so the switch stays next to its sentence on wide windows); Schreibhand (Rechts, Links); Mit dem Finger schreiben (Automatisch, Immer); Linux-Stifthelfer (Automatisch, Aus), shown only on Linux.
+  3. **Schreiben:** Stifte (four rows: dot with a ring in the strong border colour, name "Füller, Tinte", a chevron; each row unfolds the same pen editor as the editor's popover in place below it, as a disclosure, so it never covers another section; here it takes the row's full width and, where the row is at least 560 px wide, splits into two columns: Stiftart (one segmented control, with the note "Der Füller reagiert auf Druck." under it for the Füller) beside Farbe and Breite; one row open at a time, the chevron turns down, the opened editor scrolls just into view, Escape folds it and returns focus to the row); Gesten (two switches whose right edge lines up with the Stifte card and the theme fields; only the label text keeps the 65ch measure); Schreibhand (Rechts, Links); Mit dem Finger schreiben (Automatisch, Immer); Linux-Stifthelfer (Automatisch, Aus), shown only on Linux.
 - Every control saves itself (`prefs.set`), no save button; a failure shows under the control and the old value returns.
-- **Narrow line:** one column at full width; theme cards stack.
+- **Narrow line:** one column at full width; the theme fields stack; the pen editor stays one column.
 - **Headings:** section headings in `type-h3`; the group headings Stifte and Gesten in `type-label`, like the field labels, with extra space above. Four type sizes on the screen.
 
 ## Behaves
@@ -73,7 +73,7 @@ The form controls are the rows of the Settings pattern (list content); they carr
 ## Acceptance criteria
 
 1. Choosing Dunkel sets `data-theme="paigares-dark"` at once and survives a reload.
-2. Choosing a dark theme variant changes its card's sample and, while dark, the whole app.
+2. Choosing a dark theme variant changes its swatch and, while dark, the whole app.
 3. Choosing English stores the choice and reloads into English.
 4. Turning off the tap gesture stops two-finger undo in the editor.
 5. Keyboard alone reaches every control in reading order; arrow keys move within radio groups.

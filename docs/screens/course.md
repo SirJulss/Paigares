@@ -17,9 +17,9 @@ At the start of every lecture the student opens the course and presses Mitschrei
 Skills: `vectorlab-ux-skills:page-patterns`, `vectorlab-ux-skills:surfaces`.
 
 - **Pattern:** Detail (Pattern 2, Detail / Record).
-- **Anatomy:** header row: ‹ Zurück (to Kurse), the course name as H1, the primary button Mitschreiben, ⋮ (Umbenennen, Papier…, Kurs in den Papierkorb). Meta line under the name, on the H1's left edge: "8 Vorlesungen, Kariert 5 mm, A4". Then the section "Vorlesungen" as an L1 list frame, newest first; each 72 dp row: "Vorlesung 8" (link colour), meta "15.12.2026, 3 Seiten", chevron.
+- **Anatomy:** header row: ‹ Zurück (to Kurse), the course name as H1, the primary button Mitschreiben, ⋮ (Umbenennen, Papier…, Kurs in den Papierkorb). The header's top padding equals the side gutter (`--space-page`: 16 compact, 24 medium, 32 expanded). Meta line under the name, on the H1's left edge: "8 Vorlesungen, Kariert 5 mm, A4". Then the section "Vorlesungen" as an L1 list frame, newest first; each 72 dp row: "Vorlesung 8" (link colour), meta "15.12.2026, 3 Seiten", chevron. The H1, the meta line, the row text and the text of the frame's messages share one left edge (the H1's offset after ‹), so the rows start further in than in the Bibliothek.
 - **No tabs in Test 1.** The plan's tabs Mitschriften, Blätter, Lernen need exercise sheets (0.6) and cards (0.5); one tab alone would be dead chrome.
-- **Umbenennen** is a single-field edit: inline in the H1's box, zero layout shift, Enter saves, Esc cancels (surfaces). The field's frame is the title's resting box (same top, the height of Mitschreiben), with the name centred and equal padding above and below. The field wraps like the H1, so a long name is never clipped. The hint under it names Enter and Esc only with a keyboard and mouse; on touch and pen it says that tapping outside saves.
+- **Umbenennen** is a single-field edit: inline in the H1's box, zero layout shift, Enter or tapping outside saves, Esc cancels and restores the old name without a call (surfaces). After Enter or Esc the focus returns to ⋮. The field's frame is the title's resting box (same top, the height of Mitschreiben), with the name centred and equal padding above and below; the field's own hit area is a full target (48 px with touch or pen, 40 px with a mouse only), reached by padding that a negative margin takes back, so nothing moves. The field wraps like the H1, so a long name is never clipped; the H1 stays in the page (transparent, as the field's sizer), so the page keeps its heading. One hint per input kind, chosen by the input that opened the edit: with keyboard or mouse "Enter speichert, Esc bricht ab.", with touch or pen "Tippe daneben, um zu speichern."
 - **Papier…** has two fields (Muster, Format) and applies at once: an anchored popover (non-modal, < 10 s), radio groups, each change is one `course.set_paper` and one undo step. Under ⋮ on medium and expanded; below 600 px under the meta line, so the line that confirms each change stays visible. Both groups fill the popover's width; the four Muster segments keep one row down to 360 px.
 - **Kurs in den Papierkorb** is reversible (E1): no dialog; the library opens with a toast "„Name“ liegt im Papierkorb." and Rückgängig. Outside the editor the toast sits at the bottom at every width, so it never covers the header's meta line.
 - **Mitschreiben** creates the next lecture (`section.create`) and opens its first page. Opening an existing lecture is a tap on its row.
@@ -32,8 +32,8 @@ Skill: `ui-ux-behaves:ui-ux` with `ui-ux-table`, `ui-ux-form`, `ui-ux-active`.
 
 | Container | Behave key | Trigger | What the user sees |
 | --- | --- | --- | --- |
-| Page | `page.loading` | after 100 ms | Header skeleton and three skeleton rows |
-| | `page.error` | `course.get` failed (also: course in the trash or gone) | H1 "Der Kurs lässt sich nicht öffnen"; in the frame "Deine Notizen sind auf diesem Gerät sicher." with Erneut versuchen and Zurück; the header shows no ‹, Mitschreiben or ⋮ |
+| Page | `page.loading` | after 100 ms | ‹, a header skeleton and three skeleton rows; Mitschreiben and ⋮ keep their place but are hidden (not focusable) until the course is loaded, so nothing live sits over the skeleton |
+| | `page.error` | `course.get` failed (also: course in the trash or gone) | The ready header: ‹ and the H1 "Der Kurs lässt sich nicht öffnen" on the same edge; in the frame "Deine Notizen sind auf diesem Gerät sicher." with Erneut versuchen only (‹ is the way back); no Mitschreiben or ⋮ |
 | Lecture list | `table.empty` | course without lectures (all in the trash) | "Noch keine Vorlesung" and "Mitschreiben legt Vorlesung 1 an und öffnet die erste Seite." in the frame; the meta line names only the paper ("Kariert 5 mm, A4"); Mitschreiben stays in the header (foot on compact) |
 | | `table.ready` | loaded | rows |
 | Rename | `field.invalid` | Enter with an invalid name | message under the field, edit stays open |
@@ -56,7 +56,7 @@ Skill: `ui-ux-behaves:ui-ux` with `ui-ux-table`, `ui-ux-form`, `ui-ux-active`.
 | `course_empty_title` | Noch keine Vorlesung | No lectures yet | |
 | `course_error_title` | Der Kurs lässt sich nicht öffnen | The course can’t be opened | H1 of `page.error` |
 | `course_load_error` | Deine Notizen sind auf diesem Gerät sicher. | Your notes are safe on this device. | body of `page.error` |
-| `action_retry` | Erneut versuchen | Try again | `page.error`, next to Zurück |
+| `action_retry` | Erneut versuchen | Try again | `page.error`, the one button in the frame |
 | `course_empty_body` | Mitschreiben legt Vorlesung 1 an und öffnet die erste Seite. | Take notes creates lecture 1 and opens its first page. | the number is the next lecture's |
 | `action_course_rename` | Umbenennen | Rename | |
 | `course_rename_hint` | Enter speichert, Esc bricht ab. | Enter saves, Esc cancels. | under the field while editing, keyboard and mouse |

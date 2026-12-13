@@ -19,8 +19,11 @@ use crate::private::{self, PositionEntry};
 use crate::value::{as_bytes, as_str, from_value, map_get, parse_id_key};
 use crate::{Access, DocKind, Header, header, key};
 
-/// Largest stroke in bytes: 65,535 points with every channel stay below it.
-pub const MAX_STROKE_BYTES: usize = 512 * 1024;
+/// Largest stroke in bytes. The format allows more (65,535 points at up to 18 bytes each), so
+/// the limit is enforced where a stroke comes into being and where it arrives: the live stroke
+/// ends before it (`paigares_ink::pipeline::LiveStroke::push`) and the core refuses a larger
+/// one (`ink.add`, `ink.erase`), so no page ever holds a stroke its own check rejects.
+pub const MAX_STROKE_BYTES: usize = paigares_ink::MAX_STROKE_BYTES;
 
 /// Root containers that hold private data and must never appear in a shared document
 /// (notebook or page): plan, invariant I15.

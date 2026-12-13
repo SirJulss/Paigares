@@ -45,6 +45,7 @@ pub use handle::{CoreHandle, Pending};
 pub use native::SqliteBacking;
 
 use engine::Engine;
+pub use engine::{SESSIONS_MAX, SUBSCRIPTIONS_MAX, TOPICS_MAX};
 
 /// The file name of a device's database inside its data directory (architecture §5.1).
 pub const DATABASE_FILE: &str = "library.sqlite";
@@ -135,6 +136,33 @@ impl Reply {
 /// never call the core.
 pub type EventSink = Box<dyn Fn(&Event) + Send>;
 
+/// Creates the data directory for its owner alone. A directory that is already there and open
+/// to others is narrowed when it is ours: it holds the database, or nothing yet. A directory
+/// with other things in it (someone pointed the app at a shared place) keeps its mode; the
+/// database files in it are private either way (`paigares-store`).
+#[cfg(all(feature = "native", unix))]
+fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)?;
+    let mode = std::fs::metadata(dir)?.permissions().mode();
+    if mode & 0o077 != 0 {
+        let ours = dir.join(DATABASE_FILE).exists() || std::fs::read_dir(dir)?.next().is_none();
+        if ours {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode & 0o700))?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(all(feature = "native", not(unix)))]
+fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)
+}
+
 /// The core of one process.
 pub struct Core {
     role: CoreRole,
@@ -166,9 +194,13 @@ impl Core {
     /// Opens the core of a device on `<dir>/library.sqlite`, creating the directory and the
     /// database on the first start. Recovery after a crash happens here: SQLite replays its
     /// log, then the library is loaded and checked.
+    ///
+    /// On Unix the directory is created with mode 0700 and the database files with 0600, and
+    /// a directory of ours that is open to others is narrowed (plan, threat "Lokale Apps greifen
+    /// auf Notizen zu").
     #[cfg(feature = "native")]
     pub fn open(role: CoreRole, dir: &std::path::Path) -> Result<Core, ApiError> {
-        std::fs::create_dir_all(dir).map_err(engine::internal)?;
+        private_dir(dir).map_err(engine::internal)?;
         let backing = SqliteBacking::open(&dir.join(DATABASE_FILE)).map_err(engine::internal)?;
         Core::with(
             role,
@@ -285,8 +317,15 @@ impl Core {
         replies
     }
 
-    /// Subscribes `sink` to the events of `topics` and answers the subscription's id.
-    pub fn subscribe(&self, topics: Vec<Topic>, owner: Option<String>, sink: EventSink) -> u32 {
+    /// Subscribes `sink` to the events of `topics` and answers the subscription's id. More than
+    /// [`TOPICS_MAX`] topics are refused; an owner's subscription beyond [`SUBSCRIPTIONS_MAX`]
+    /// ends its oldest one.
+    pub fn subscribe(
+        &self,
+        topics: Vec<Topic>,
+        owner: Option<String>,
+        sink: EventSink,
+    ) -> Result<u32, ApiError> {
         self.engine().subscribe(topics, owner, sink)
     }
 

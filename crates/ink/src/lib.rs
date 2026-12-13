@@ -45,6 +45,6 @@ pub use codec::{decode, encode, encode_into};
 pub use error::{DecodeError, EncodeError, ErrorKind};
 pub use stroke::{
     Channels, Colour, CustomColour, HighlighterId, InkId, InputKind, MAX_COORD, MAX_DUR_MS,
-    MAX_POINTS, MAX_PRESSURE, MAX_T0_MS, MAX_TILT, Point, RENDER_PROFILE, Stroke, TIME_TOLERANCE,
-    Tone, Tool, VERSION,
+    MAX_POINTS, MAX_PRESSURE, MAX_STROKE_BYTES, MAX_T0_MS, MAX_TILT, Point, RENDER_PROFILE, Stroke,
+    TIME_TOLERANCE, Tone, Tool, VERSION,
 };

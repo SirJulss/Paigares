@@ -13,6 +13,11 @@
 #    only the verdict: the first line of summary.md that starts with "Result:". It passes when that
 #    line is "Result: pass", optionally followed by a note such as "(uncalibrated)" or the tier;
 #    "Result: fail", "Result: blocked", anything else or no such line fails.
+#    A pull request may add several rounds of one screen (a blocked round with the owner's
+#    decision.md, then the fresh round after the rework: 2026-12-13 and 2026-12-13-2). Only the
+#    newest folder of each screen, by date and then by suffix, must say "Result: pass". An older
+#    one must still have every report and say "Result: pass", "Result: fail" or "Result: blocked";
+#    a blocked one also needs decision.md.
 # 3. Screenshot baselines change only in pull requests labelled ui-baseline.
 #
 # The checkout is the merge commit, so HEAD^1 is the base and `git diff HEAD^1 HEAD` the change.
@@ -81,6 +86,11 @@ new_rounds="$(grep -E '^docs/reviews/[a-z0-9][a-z0-9-]*/[0-9]{4}-[0-9]{2}-[0-9]{
 if changed "$ui_paths" || has_label ui; then
   if has_label ui; then
     errors_before=$errors
+    # The newest new round per screen: folder names sort by date, then by the suffix -2, -3, ...
+    newest_rounds="$(while IFS= read -r round; do
+      [ -n "$round" ] || continue
+      printf '%s\t%s\n' "$(cut -d/ -f3 <<<"$round")" "$round"
+    done <<<"$new_rounds" | sort -t $'\t' -k1,1 -k2,2V | awk -F '\t' '{last[$1] = $2} END {for (id in last) print last[id]}' | sort)"
     while IFS= read -r round; do
       [ -n "$round" ] || continue
       id="$(cut -d/ -f3 <<<"$round")"
@@ -89,8 +99,15 @@ if changed "$ui_paths" || has_label ui; then
         [ -s "$round/$report" ] || error "The round $round lacks $report (docs/reviews/README.md lists the reports)." "$round/summary.md"
       done
       verdict="$(round_verdict "$round/summary.md")"
-      if ! grep -Eq '^Result: pass([[:space:]]|$)' <<<"$verdict"; then
-        error "$round/summary.md does not say 'Result: pass' (it says '${verdict:-nothing}'): a screen merges only after a passed round." "$round/summary.md"
+      if grep -Fxq "$round" <<<"$newest_rounds"; then
+        if ! grep -Eq '^Result: pass([[:space:]]|$)' <<<"$verdict"; then
+          error "$round/summary.md does not say 'Result: pass' (it says '${verdict:-nothing}'): a screen merges only after a passed round." "$round/summary.md"
+        fi
+      elif grep -Eq '^Result: blocked([[:space:]]|$)' <<<"$verdict"; then
+        [ -s "$round/decision.md" ] ||
+          error "The blocked round $round lacks decision.md: a blocked screen goes on only after the owner's decision." "$round/summary.md"
+      elif ! grep -Eq '^Result: (pass|fail)([[:space:]]|$)' <<<"$verdict"; then
+        error "$round/summary.md says '${verdict:-nothing}', but an earlier round must end in 'Result: pass', 'Result: fail' or 'Result: blocked'." "$round/summary.md"
       fi
     done <<<"$new_rounds"
 
@@ -104,7 +121,7 @@ if changed "$ui_paths" || has_label ui; then
     if [ -z "$touched_screens" ] && [ -z "$new_rounds" ]; then
       error "This pull request is labelled ui but adds no round. Shared components and styles change screens too: run the skill schoenheit for the screens they affect and add docs/reviews/<id>/<YYYY-MM-DD>/."
     elif [ "$errors" = "$errors_before" ]; then
-      echo "Beauty round: passed rounds for $(tr '\n' ' ' <<<"$new_rounds")"
+      echo "Beauty round: passed rounds for $(tr '\n' ' ' <<<"$newest_rounds")"
     fi
   elif has_label no-visual-change; then
     echo "Beauty round: not needed (label no-visual-change); reviewers check that no screen looks or behaves differently"

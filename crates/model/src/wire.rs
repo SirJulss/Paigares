@@ -29,6 +29,18 @@ pub const FRAME_MAGIC: [u8; 4] = *b"PGC1";
 /// Longest operation name in a frame.
 pub const NAME_MAX: usize = 64;
 
+/// Most bytes of JSON arguments in a frame: 1 MiB. The longest arguments of the contract are
+/// two lists of [`IDS_MAX`] ids (`ink.erase`), about 0.6 MiB.
+pub const ARGS_MAX: usize = 1024 * 1024;
+
+/// Most bytes after the arguments: an ink batch stays under the size of an update batch
+/// (`Limits::update_batch`, 4 MiB).
+pub const PAYLOAD_MAX: usize = 4 * 1024 * 1024;
+
+/// Most bytes of a whole frame. A receiver checks the length before it copies or reads
+/// anything.
+pub const FRAME_MAX: usize = 4 + 2 + NAME_MAX + 4 + ARGS_MAX + PAYLOAD_MAX;
+
 /// A binary call: operation name, JSON arguments and the bytes that go with them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CallFrame<'a> {
@@ -57,6 +69,9 @@ impl<'a> CallFrame<'a> {
     /// Decodes a frame. The payload is everything after the arguments.
     pub fn decode(bytes: &'a [u8]) -> Result<CallFrame<'a>, WireError> {
         let mut r = Reader::new(bytes);
+        if bytes.len() > FRAME_MAX {
+            return Err(r.err(WireErrorKind::TooLarge));
+        }
         if r.take(4)? != FRAME_MAGIC {
             return Err(r.err(WireErrorKind::Magic));
         }
@@ -72,6 +87,9 @@ impl<'a> CallFrame<'a> {
             })
             .ok_or_else(|| r.err(WireErrorKind::Name))?;
         let args_len = r.u32()? as usize;
+        if args_len > ARGS_MAX {
+            return Err(r.err(WireErrorKind::TooLarge));
+        }
         let args = r.take(args_len)?;
         Ok(CallFrame {
             name,
@@ -437,6 +455,8 @@ pub enum WireErrorKind {
     Name,
     /// More than [`IDS_MAX`] records.
     TooMany,
+    /// A frame above [`FRAME_MAX`], or arguments above [`ARGS_MAX`].
+    TooLarge,
     /// A record with no stroke bytes.
     EmptyStroke,
     /// A transform that is not finite, too large or not invertible.
@@ -459,6 +479,7 @@ impl WireErrorKind {
             WireErrorKind::Reserved => "reserved",
             WireErrorKind::Name => "name",
             WireErrorKind::TooMany => "too_many",
+            WireErrorKind::TooLarge => "too_large",
             WireErrorKind::EmptyStroke => "empty_stroke",
             WireErrorKind::Transform => "transform",
             WireErrorKind::Style => "style",
@@ -478,9 +499,15 @@ pub struct WireError {
 }
 
 impl WireError {
-    /// The API error of a call frame: `bad_request` with key `error.frame_invalid`.
+    /// The API error of a call frame: `bad_request` with key `error.frame_invalid`, or
+    /// `payload_too_large` for a frame or arguments above their limit.
     pub fn into_frame_error(self) -> ApiError {
-        ApiError::new(ErrorCode::BadRequest)
+        let code = if self.kind == WireErrorKind::TooLarge {
+            ErrorCode::PayloadTooLarge
+        } else {
+            ErrorCode::BadRequest
+        };
+        ApiError::new(code)
             .with_key("error.frame_invalid")
             .with_param("reason", self.kind.as_str())
             .with_param("offset", self.offset)
@@ -710,6 +737,41 @@ mod tests {
         assert_eq!(
             CallFrame::decode(&bad.encode()).unwrap_err().kind,
             WireErrorKind::Name
+        );
+        // Sizes are checked before anything is read: the arguments, then the whole frame.
+        let wide = vec![b' '; ARGS_MAX + 1];
+        let long = CallFrame {
+            name: "library.list",
+            args: &wide,
+            payload: &[],
+        }
+        .encode();
+        let e = CallFrame::decode(&long).unwrap_err();
+        assert_eq!(e.kind, WireErrorKind::TooLarge);
+        assert_eq!(e.into_frame_error().code, ErrorCode::PayloadTooLarge);
+        assert!(CallFrame::decode(&long[..long.len() - 1]).is_err());
+        let fits = CallFrame {
+            name: "library.list",
+            args: &wide[1..],
+            payload: &[],
+        };
+        assert_eq!(CallFrame::decode(&fits.encode()).unwrap(), fits);
+        let heavy = vec![0u8; FRAME_MAX];
+        let whole = CallFrame {
+            name: "ink.add",
+            args: b"{}",
+            payload: &heavy,
+        };
+        assert_eq!(
+            CallFrame::decode(&whole.encode()).unwrap_err(),
+            WireError {
+                kind: WireErrorKind::TooLarge,
+                offset: 0
+            }
+        );
+        assert_eq!(
+            PAYLOAD_MAX,
+            crate::capabilities::Limits::default().update_batch as usize
         );
         let err = CallFrame::decode(&bytes[..8]).unwrap_err();
         assert_eq!(err.kind, WireErrorKind::Truncated);

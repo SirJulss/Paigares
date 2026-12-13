@@ -17,9 +17,10 @@ use crate::path::PathBuf;
 use crate::profile::{ToolParams, profile};
 use crate::quant::{from_pressure, from_quanta, from_width};
 use crate::stroke::{
-    Channels, Colour, InputKind, MAX_COORD, MAX_DUR_MS, MAX_POINTS, MAX_PRESSURE, MAX_TILT, Point,
-    RENDER_PROFILE, Stroke, Tool,
+    Channels, Colour, InputKind, MAX_COORD, MAX_DUR_MS, MAX_POINTS, MAX_PRESSURE, MAX_STROKE_BYTES,
+    MAX_TILT, Point, RENDER_PROFILE, Stroke, Tool,
 };
+use crate::varint::{uleb_len, zigzag};
 
 /// The pressure the outline uses for strokes without a pressure channel: the stored width.
 const NO_PRESSURE: f64 = 0.5;
@@ -199,6 +200,34 @@ pub fn ink_bounds(stroke: &Stroke, xf: Option<Affine>, width: Option<u16>) -> Re
 pub struct LiveStroke {
     stroke: Stroke,
     pipe: Pipeline,
+    /// An upper bound of the stroke's encoded size so far.
+    bytes: usize,
+}
+
+/// The most bytes the encoding takes before the second point: the header with a custom colour
+/// and the longest `t0`, `dur` and point count, and a first point with every channel.
+const HEAD_BYTES: usize = 48;
+
+/// Where a live stroke ends: a little below [`MAX_STROKE_BYTES`], so that a piece a precise
+/// erase cuts from it, with a head and end points of its own, stays below the limit as well.
+const LIVE_BYTES: usize = MAX_STROKE_BYTES - 1024;
+
+/// The bytes one more point adds to the encoding: its deltas to `last`, column by column.
+fn point_bytes(c: Channels, last: &Point, p: &Point) -> usize {
+    let signed = |a: i64, b: i64| uleb_len(zigzag(b - a));
+    let mut n =
+        signed(i64::from(last.x), i64::from(p.x)) + signed(i64::from(last.y), i64::from(p.y));
+    if c.pressure {
+        n += signed(i64::from(last.pressure), i64::from(p.pressure));
+    }
+    if c.tilt {
+        n += signed(i64::from(last.tilt_x), i64::from(p.tilt_x))
+            + signed(i64::from(last.tilt_y), i64::from(p.tilt_y));
+    }
+    if c.time {
+        n += uleb_len(u64::from(p.t.saturating_sub(last.t)));
+    }
+    n
 }
 
 impl LiveStroke {
@@ -233,7 +262,11 @@ impl LiveStroke {
             point: None,
             kind: ErrorKind::RenderProfile(RENDER_PROFILE),
         })?;
-        Ok(LiveStroke { stroke, pipe })
+        Ok(LiveStroke {
+            stroke,
+            pipe,
+            bytes: HEAD_BYTES,
+        })
     }
 
     /// The samples so far.
@@ -277,16 +310,27 @@ impl LiveStroke {
     }
 
     /// Adds samples; `t` counts 0.5 ms from pen-down. Returns how many were taken: fewer than
-    /// given once the stroke holds [`MAX_POINTS`]; the caller then ends this stroke and starts
-    /// the next one.
+    /// given once the stroke holds [`MAX_POINTS`] or its encoding would come within 1 KiB of
+    /// [`MAX_STROKE_BYTES`]; the caller then ends this stroke and starts the next one. A stroke
+    /// that refused a sample takes no later one either.
     pub fn push(&mut self, points: &[Point]) -> usize {
         let mut taken = 0;
         for p in points {
-            if self.stroke.points.len() >= MAX_POINTS {
+            if self.stroke.points.len() >= MAX_POINTS || self.bytes > LIVE_BYTES {
                 break;
             }
-            let after = self.stroke.points.last().map_or(0, |l| l.t);
-            let p = self.clean(p, after, self.stroke.points.is_empty());
+            let last = self.stroke.points.last().copied();
+            let after = last.map_or(0, |l| l.t);
+            let p = self.clean(p, after, last.is_none());
+            if let Some(last) = last {
+                let cost = point_bytes(self.stroke.channels, &last, &p);
+                if self.bytes + cost > LIVE_BYTES {
+                    // Full: no smaller sample slips in after this one, the order would break.
+                    self.bytes = LIVE_BYTES + 1;
+                    break;
+                }
+                self.bytes += cost;
+            }
             self.pipe.push(&p);
             self.stroke.points.push(p);
             taken += 1;
@@ -397,6 +441,77 @@ mod tests {
                 assert_eq!(curves(&drawn.cmds), curves(&stored.cmds), "{tool:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_stroke_ends_before_its_encoding_passes_the_limit() {
+        // The most bytes a point can take: far from the last one in every channel.
+        let wild: Vec<Point> = (0..MAX_POINTS as u32)
+            .map(|i| {
+                let sign = if i % 2 == 0 { 1 } else { -1 };
+                Point {
+                    x: sign * MAX_COORD,
+                    y: -sign * MAX_COORD,
+                    pressure: if i % 2 == 0 { MAX_PRESSURE } else { 0 },
+                    tilt_x: (sign * 90) as i8,
+                    tilt_y: (-sign * 90) as i8,
+                    t: i * 20_000,
+                }
+            })
+            .collect();
+        let begin = || {
+            LiveStroke::begin(
+                Tool::Fountain,
+                Colour::Ink(InkId::Ink),
+                230,
+                InputKind::Pen,
+                true,
+                true,
+                1_765_000_000_000,
+            )
+            .unwrap()
+        };
+        let mut rest = &wild[..];
+        let mut strokes = 0;
+        while !rest.is_empty() {
+            let mut l = begin();
+            let taken = l.push(rest);
+            assert!(taken > 0);
+            // A full stroke takes nothing more, however small the next sample is.
+            if taken < rest.len() {
+                assert_eq!(l.push(&rest[taken..=taken]), 0);
+            }
+            let (stroke, bytes) = l.finish().unwrap();
+            assert_eq!(stroke.points.len(), taken);
+            assert!(bytes.len() <= LIVE_BYTES, "{} bytes", bytes.len());
+            // The limit is not far from what the bytes really are: nothing is split early.
+            if taken < rest.len() {
+                assert!(
+                    bytes.len() > MAX_STROKE_BYTES - 128,
+                    "{} bytes",
+                    bytes.len()
+                );
+            }
+            assert_eq!(decode(&bytes).unwrap(), stroke);
+            rest = &rest[taken..];
+            strokes += 1;
+        }
+        assert!(strokes > 1);
+
+        // Ordinary handwriting still fills a stroke to the last point.
+        let calm: Vec<Point> = (0..MAX_POINTS as i32 + 5)
+            .map(|i| Point {
+                x: 2000 + i * 25,
+                y: 3000 + ((i * 37) % 90) - 45,
+                pressure: 300 + ((i * 53) % 500) as u16,
+                tilt_x: 0,
+                tilt_y: 0,
+                t: i as u32 * 8,
+            })
+            .collect();
+        let mut l = live(Tool::Fountain, true);
+        assert_eq!(l.push(&calm), MAX_POINTS);
+        assert!(l.finish().unwrap().1.len() <= MAX_STROKE_BYTES);
     }
 
     #[test]

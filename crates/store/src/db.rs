@@ -44,20 +44,52 @@ pub struct Db {
     _lock: Option<File>,
 }
 
+/// Opens or creates a file only its owner can read and write, and narrows one that is open to
+/// others (a file of an earlier version, or a copy). Other systems keep their defaults: there
+/// the profile directory is private already.
+fn private(path: &Path) -> std::io::Result<File> {
+    let mut options = File::options();
+    options.create(true).truncate(false).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = options.open(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = file.metadata()?.permissions().mode();
+        if mode & 0o077 != 0 {
+            file.set_permissions(std::fs::Permissions::from_mode(mode & 0o700))?;
+        }
+    }
+    Ok(file)
+}
+
 impl Db {
     /// Opens or creates the database file and migrates it to the current schema. One process
     /// at a time: a second open of the same file fails with [`StoreError::Locked`], because
     /// the core keeps the document catalogue in memory and two writers would lose updates.
     pub fn open(path: &Path) -> Result<Db, StoreError> {
-        let mut lock_path = path.as_os_str().to_owned();
-        lock_path.push(".lock");
-        let lock = File::options()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(&lock_path)?;
+        let beside = |suffix: &str| {
+            let mut p = path.as_os_str().to_owned();
+            p.push(suffix);
+            std::path::PathBuf::from(p)
+        };
+        let lock = private(&beside(".lock"))?;
         if lock.try_lock().is_err() {
             return Err(StoreError::Locked);
+        }
+        // The notes are the owner's alone (plan, threat "Lokale Apps greifen auf Notizen zu"):
+        // the database exists with mode 0600 before SQLite opens it, and SQLite gives its log
+        // and shared-memory files the mode of the database.
+        drop(private(path)?);
+        for suffix in ["-wal", "-shm"] {
+            let side = beside(suffix);
+            if side.exists() {
+                drop(private(&side)?);
+            }
         }
         let conn = Connection::open(path)?;
         // WAL survives kill -9; FULL also survives power loss (plan: synchronous=FULL).

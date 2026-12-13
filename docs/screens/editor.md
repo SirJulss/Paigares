@@ -18,10 +18,10 @@ Skills: `vectorlab-ux-skills:page-patterns` (canvas exception E2), `vectorlab-ux
 
 - **Pattern:** canvas exception E2 of `.ux-profile.md`. No panels in Test 1.
 - **Anatomy, medium and expanded:** one 56 dp top bar: ‹ Kurs (course name on expanded), Stift 1–4 | Radierer, Lasso, Rückgängig, (Wiederholen) | Ansicht, ⋮. Below it the desk with the page stack (the ink engine's host). Transient: the page indicator "Seite 3 von 12" at the trailing edge while scrolling, the selection toolbar next to a lasso selection, popovers, the toast.
-- **Compact (phones, phones sideways):** Test 1 has no reading mode (it needs the Reinschrift), so the editor is always in write mode: a 64 dp bottom bar ‹, Stift 1, Stift 2, Radierer, Rückgängig, (Wiederholen), ⋮; Lasso, Seitenübersicht and zoom move into ⋮.
-- **Pen popover** (tap the active pen; anchored, non-modal): Stiftart (Füller, Kugelschreiber, Bleistift, Marker), Farbe (7 inks, or 5 highlighter colours for the Marker), Breite (slider with the value in mm). Changes apply at once to the preset (`prefs.set pens`); a pen-down on the page closes it.
+- **Compact (phones, phones sideways):** Test 1 has no reading mode (it needs the Reinschrift), so the editor is always in write mode: a 64 dp bottom bar ‹, Stift 1, Stift 2, Radierer, Rückgängig, (Wiederholen), ⋮; Lasso, Seitenübersicht and zoom move into ⋮. While the Lasso is the tool or a selection exists, ⋮ shows the pressed look (accent background; its description "Lasso ist an"), so the bar says which tool is active, and the selection toolbar starts with the Lasso, pressed: pressing it ends the selection and returns to the pen used before.
+- **Pen popover** (tap the active pen; anchored, non-modal): Stiftart as one segmented control (Füller, Kugelschreiber, Bleistift, Marker, two by two in one frame), Farbe (7 inks in one row at every width, down to 360 px, each a full target; or 5 highlighter colours for the Marker), Breite (slider with the value in mm). No hint text: the pressure note lives in Einstellungen. Changes apply at once to the preset (`prefs.set pens`); a pen-down on the page closes it.
 - **Eraser popover** (tap the active eraser): Radiert (Ganze Striche, Genau), Größe (Klein, Mittel, Groß).
-- **Selection toolbar** (≤ 6): Farbe, Kopieren, Auf Seite verschieben…, Löschen. It sits above the selection, flips below when there is no room, and aligns with the selection's edge on the side of the free hand (left edge for right-handers).
+- **Selection toolbar** (≤ 6): Farbe, Kopieren, Auf Seite verschieben…, Löschen; on compact the pressed Lasso first (ends the selection). It sits above the selection, flips below when there is no room, and aligns with the selection's edge on the side of the free hand (left edge for right-handers).
 - **Ansicht menu:** Seitenübersicht, then the zoom group (Verkleinern, Seitenbreite, Vergrößern). Zoom sits here, not in ⋮, because Ansicht would otherwise hold a single entry (deviation from the plan's ⋮ list, see Open questions).
 - **⋮ menu:** Einfügen (only with something copied), Mit dem Finger schreiben (a checkbox item: the hand icon, and its state as a box at the trailing edge, empty when off), Seite in den Papierkorb, Vorlesung in den Papierkorb, Einstellungen….
 - **Seitenübersicht:** a full-height sheet (slide-over on medium and expanded, full screen on compact) with one thumbnail per page, the blank page after the last one with a dashed edge and "Leere Seite"; tapping one scrolls there and closes the sheet; Esc closes.
@@ -35,7 +35,7 @@ Skill: `ui-ux-behaves:ui-ux` with `ui-ux-active` and `ui-ux-passive`.
 | --- | --- | --- | --- |
 | Page stack | `page.loading` | open | the paper draws at once; ink fades in; no spinner over the page |
 | | `page.ready` | first page loaded | writable |
-| | `page.error` | `page.list` failed | "Die Vorlesung ließ sich nicht öffnen. …"; the bar keeps only Zurück (with the course name on expanded), the one way back; no tool acts on a page that did not open |
+| | `page.error` | `page.list` failed | A visible heading "Die Vorlesung lässt sich nicht öffnen" (the screen's H1), "Deine Notizen sind auf diesem Gerät sicher." and the primary button Erneut versuchen, which opens the lecture again; the bar keeps only Zurück (with the course name on expanded), the way back; no tool acts on a page that did not open. No label names a lecture number that was not loaded |
 | | `status.error` | a save failed with a retryable error | toast (stays): "Die letzte Änderung ist noch nicht gespeichert. Paigares versucht es weiter, die Tinte bleibt sichtbar."; the op is retried with the same ids |
 | | `status.warning` | ink went to a page in the trash (`in_trash`) | toast "Diese Seite liegt im Papierkorb. Die Tinte darauf ist gespeichert." with Seite wiederherstellen |
 | Undo | `action.undo` | Rückgängig, Ctrl+Z, two-finger tap | the change reverts and scrolls into view; another lecture or the course opens if the step happened there |
@@ -59,7 +59,11 @@ No real product opened (UXKIN unreachable). Conventions of pen note apps: a top 
 | `editor_page_of` | Seite 3 von 12 | Page 3 of 12 | indicator, tabular figures |
 | `editor_blank_page` | Leere Seite | Blank page | the empty page after the last one (A4): indicator and its Seitenübersicht tile, which has a dashed edge; it becomes Seite n with its first stroke |
 | `editor_tools_label`, `editor_pages_label` | Werkzeuge; Seiten von Vorlesung 8 | Tools; Lecture 8 pages | accessible names of the bar and the page stack; the screen is the `main` landmark with a hidden h1 "Vorlesung 8" |
-| `editor_title_fallback` | Vorlesung | Lecture | the hidden h1 when neither the lecture nor its course opened (error state); popovers, menus and the page overview sit inside the `main` landmark |
+| `editor_title_fallback` | Vorlesung | Lecture | the hidden h1 while neither the lecture nor its course is known, and the page stack's name until the lecture number is; popovers, menus and the page overview sit inside the `main` landmark |
+| `editor_error_title` | Die Vorlesung lässt sich nicht öffnen | The lecture can’t be opened | visible H1 of `page.error` |
+| `editor_load_error` | Deine Notizen sind auf diesem Gerät sicher. | Your notes are safe on this device. | body of `page.error`, with Erneut versuchen (`action_retry`) |
+| `editor_lasso_active` | Lasso ist an | Lasso is on | compact: description of ⋮ while it shows the Lasso |
+| `editor_lasso_end` | Beendet die Auswahl | Ends the selection | compact: description of the pressed Lasso in the selection toolbar |
 | `editor_back_named` | Theoretische Informatik, zurück | Theoretische Informatik, back | accessible name of Zurück on expanded, where it shows the course name (WCAG 2.5.3: the name starts with the visible text) |
 | `action_pages_overview` | Seitenübersicht | Page overview | |
 | `action_move_to_page` | Auf Seite verschieben… | Move to page… | |
@@ -94,7 +98,7 @@ No real product opened (UXKIN unreachable). Conventions of pen note apps: a top 
 | Compact | 6, 7 with Wiederholen | ≤ 8 |
 | Medium | 10, 11 with Wiederholen | ≤ 12 |
 | Expanded | 10, 11 with Wiederholen | ≤ 12 |
-| Selection toolbar; pen popover; eraser popover; Ansicht; ⋮ | 4; 1 control + content choices; content choices; 4; ≤ 5 | ≤ 6 (menus exempt) |
+| Selection toolbar; pen popover; eraser popover; Ansicht; ⋮ | 4 (5 on compact with the Lasso); 1 control + content choices; content choices; 4; ≤ 5 | ≤ 6 (menus exempt) |
 
 | Gesture | Action | Visible substitute |
 | --- | --- | --- |
@@ -129,8 +133,9 @@ No real product opened (UXKIN unreachable). Conventions of pen note apps: a top 
 3. Tapping the active pen opens its popover; picking Rot changes the pen's dot at once (2 steps).
 4. With the keyboard alone: 1–4, E, L switch tools; Ctrl+Z and Ctrl+Shift+Z undo and redo; G opens the page overview; Esc closes any popover and returns focus.
 5. With touch alone: a finger writes before any pen was seen; a two-finger tap undoes; a three-finger tap redoes.
-6. A lasso selection shows at most 4 controls, on the free-hand side.
+6. A lasso selection shows at most 4 controls, on the free-hand side (5 on compact, where the pressed Lasso ends the selection).
 7. At every width class no control is smaller than 48 px on touch devices, and the page share meets 80/88/90 %.
+8. Given an unknown lecture, the screen shows the heading "Die Vorlesung lässt sich nicht öffnen" and Erneut versuchen, and no label names "Vorlesung 0".
 
 ## Performance
 

@@ -12,8 +12,11 @@
 //! A key on a page or in a course that is gone (purged, or its creation undone by the window that
 //! made it) is skipped as well: ink is never put where nobody can reach it. Keys that fail a
 //! test are skipped and the rest of the step applies, so undo never takes back another
-//! session's change (plan, invariant I10). What was actually written becomes the step
-//! for the opposite direction. A step that changes nothing is dropped and the next one is
+//! session's change (plan, invariant I10). The keys that carry one stroke from one place to
+//! another (`ink.move_to_page`; a stroke and the pieces a precise erase cut it into) are a unit
+//! of their step: if one of them fails a test, all of them are skipped, so a stroke another
+//! window erased or moved on stays where that window left it. What was actually written becomes
+//! the step for the opposite direction. A step that changes nothing is dropped and the next one is
 //! tried, so one press always does something while anything is left.
 //!
 //! Loro's own `UndoManager` is not used: it keeps one stack per document, and the journal here
@@ -24,9 +27,11 @@ use paigares_doc::{DocKind, key, library, notebook, page};
 use paigares_model::ops::{Event, Location, UndoResult};
 use paigares_model::{ApiError, DocId, SectionId, SessionId, StrokeId};
 
+use std::collections::HashMap;
+
 use super::{Engine, Txn, is_ink_map};
 use crate::bounds::Bounds;
-use crate::journal::{Change, Slot, Step};
+use crate::journal::{ALONE, Change, Slot, Step};
 
 impl Engine {
     pub(crate) fn undo_redo(
@@ -119,35 +124,67 @@ impl Engine {
         };
         let mut order: Vec<&Change> = step.iter().collect();
         order.sort_by_key(|c| rank(c));
+        // A unit (a stroke that went from one page to another, or was cut into pieces) goes
+        // back as a whole or not at all: half of it would put the stroke on two pages or on
+        // none, or bring back what another window erased. Its verdict is made when its first
+        // key is reached. Units hold ink keys only, which come after everything that brings a
+        // page back and before everything that takes one away, and no key is in a step twice,
+        // so the verdict does not change while the unit is written.
+        let mut units: HashMap<u32, bool> = HashMap::new();
         for c in order {
-            // Purged since, or on a page or in a course whose creation another window undid:
-            // there is no place to put it back to.
-            if !self.reachable(txn, c.slot.doc)? {
-                continue;
-            }
-            let replica = self.replica(txn, c.slot.doc)?;
-            if map_get(&replica, c.slot.map, &c.slot.key) != c.after {
-                continue;
-            }
-            if last_editor(&replica, c.slot.map, &c.slot.key).is_some_and(|p| p != txn.peer) {
-                continue;
-            }
-            if c.before.is_none() && !self.may_remove(txn, &c.slot)? {
-                continue;
-            }
-            // A page comes back only into a section that is still there (it may have been
-            // purged while the page's creation was undone).
-            if c.slot.map == notebook::PAGE_INDEX {
-                let entry: Option<notebook::PageEntry> =
-                    c.before.as_ref().and_then(paigares_doc::value::from_value);
-                let nb = self.view(txn, c.slot.doc)?;
-                if entry.is_some_and(|e| notebook::section(&nb, e.section).is_none()) {
-                    continue;
+            let passes = if c.unit == ALONE {
+                self.passes(txn, c)?
+            } else if let Some(&verdict) = units.get(&c.unit) {
+                verdict
+            } else {
+                let mut verdict = true;
+                for member in step.iter().filter(|m| m.unit == c.unit) {
+                    if !self.passes(txn, member)? {
+                        verdict = false;
+                        break;
+                    }
                 }
+                units.insert(c.unit, verdict);
+                verdict
+            };
+            if !passes {
+                continue;
             }
+            txn.unit = c.unit;
             self.set(txn, c.slot.clone(), c.before.clone())?;
         }
+        txn.unit = ALONE;
         Ok(())
+    }
+
+    /// Whether a change of a step may be taken back now: the rules at the top of this file.
+    fn passes(&mut self, txn: &mut Txn, c: &Change) -> Result<bool, ApiError> {
+        // Purged since, or on a page or in a course whose creation another window undid:
+        // there is no place to put it back to.
+        if !self.reachable(txn, c.slot.doc)? {
+            return Ok(false);
+        }
+        let replica = self.replica(txn, c.slot.doc)?;
+        if map_get(&replica, c.slot.map, &c.slot.key) != c.after {
+            return Ok(false);
+        }
+        if last_editor(&replica, c.slot.map, &c.slot.key).is_some_and(|p| p != txn.peer) {
+            return Ok(false);
+        }
+        if c.before.is_none() && !self.may_remove(txn, &c.slot)? {
+            return Ok(false);
+        }
+        // A page comes back only into a section that is still there (it may have been
+        // purged while the page's creation was undone).
+        if c.slot.map == notebook::PAGE_INDEX {
+            let entry: Option<notebook::PageEntry> =
+                c.before.as_ref().and_then(paigares_doc::value::from_value);
+            let nb = self.view(txn, c.slot.doc)?;
+            if entry.is_some_and(|e| notebook::section(&nb, e.section).is_none()) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// Whether a document is part of the library as the transaction sees it: a course the

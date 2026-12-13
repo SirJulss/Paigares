@@ -6,6 +6,7 @@
 //! is there with its author or not at all (plan, invariant I12).
 
 use paigares_doc::loro::LoroValue;
+use paigares_doc::validate::MAX_STROKE_BYTES;
 use paigares_doc::value::{id_key, map_get};
 use paigares_doc::{notebook, page};
 use paigares_ink::Colour;
@@ -43,11 +44,18 @@ fn check_matrix(m: Matrix) -> Result<(), ApiError> {
 }
 
 /// Decodes the ink batch of a request and checks it: layout, page, no authors, UUIDv7 ids,
-/// and every stroke decodes.
+/// and every stroke decodes and is no larger than a page may hold.
 fn request_batch(page_id: DocId, payload: &[u8]) -> Result<InkBatch, ApiError> {
     let batch = InkBatch::decode(payload).map_err(|e| e.into_api_error())?;
     batch.check_request(page_id)?;
     for (index, r) in batch.records.iter().enumerate() {
+        // The same limit as the check every loaded page goes through: a larger stroke would
+        // be stored now and make its whole page unreadable at the next load.
+        if r.stroke.len() > MAX_STROKE_BYTES {
+            return Err(fail(ErrorCode::BadRequest, "error.stroke_invalid")
+                .with_param("index", index)
+                .with_param("reason", "size"));
+        }
         if paigares_ink::decode(&r.stroke).is_err() {
             return Err(fail(ErrorCode::BadRequest, "error.stroke_invalid")
                 .with_param("index", index)
@@ -128,11 +136,21 @@ impl Engine {
                 if notebook::section(&nb, n.section).is_none() {
                     return Err(fail(ErrorCode::NotFound, "error.section_not_found"));
                 }
+                // A new page gets its id from the window that writes on it: a UUIDv7, like the
+                // ids of its strokes.
+                if a.page.0.version() != 7 {
+                    return Err(fail(ErrorCode::BadRequest, "error.bad_arguments")
+                        .with_param("command", "ink.add")
+                        .with_param("reason", "page"));
+                }
                 // The id may belong to a page of this course whose creation was undone; any
-                // other document under it is a conflict.
+                // other document under it is a conflict. So is a section of the course: pages
+                // and sections share the keys of the course's trash, and a page under a
+                // section's id would take the whole lecture with it when it is purged.
                 if self.catalogue.get(&a.page).is_some_and(|m| {
                     m.kind != paigares_doc::DocKind::Page || m.parent != Some(n.course)
                 }) || a.page == n.course
+                    || notebook::section(&nb, paigares_model::SectionId(a.page.0)).is_some()
                 {
                     return Err(fail(ErrorCode::Conflict, "error.page_elsewhere"));
                 }
@@ -192,22 +210,39 @@ impl Engine {
             }
         }
         let (_, deltas) = self.step(a.session, |e, txn| {
-            // A parent another window erased first takes its pieces with it.
-            let parents: Vec<Option<page::StoredStroke>> =
-                a.parents.iter().map(|p| page::stroke(&doc, *p)).collect();
-            for id in &a.remove {
+            for id in a.remove.iter().filter(|id| !a.parents.contains(id)) {
                 e.remove_stroke(txn, a.page, *id)?;
             }
-            for (r, parent) in batch.records.into_iter().zip(parents) {
-                let Some(parent) = parent else {
+            // A stroke and the pieces it was cut into are one unit of the step: undo brings
+            // the stroke back only where it can take every piece away, and the other way
+            // round.
+            let mut cut: Vec<StrokeId> = Vec::new();
+            for parent_id in &a.parents {
+                if cut.contains(parent_id) {
+                    continue;
+                }
+                cut.push(*parent_id);
+                // A parent another window erased first takes its pieces with it.
+                let Some(parent) = page::stroke(&doc, *parent_id) else {
                     continue;
                 };
-                // A piece keeps the author, transform and style of the stroke it was cut from.
-                let piece = page::StoredStroke {
-                    stroke: r.stroke,
-                    ..parent
-                };
-                e.put_stroke(txn, a.page, r.id, piece)?;
+                txn.begin_unit();
+                e.remove_stroke(txn, a.page, *parent_id)?;
+                for (r, _) in batch
+                    .records
+                    .iter()
+                    .zip(&a.parents)
+                    .filter(|(_, p)| *p == parent_id)
+                {
+                    // A piece keeps the author, transform and style of the stroke it was cut
+                    // from.
+                    let piece = page::StoredStroke {
+                        stroke: r.stroke.clone(),
+                        ..parent.clone()
+                    };
+                    e.put_stroke(txn, a.page, r.id, piece)?;
+                }
+                txn.end_unit();
             }
             Ok(())
         })?;
@@ -309,8 +344,12 @@ impl Engine {
         // are on exactly one of the two.
         let (_, deltas) = self.step(a.session, |e, txn| {
             for (id, stroke) in moves {
+                // Both halves are one unit of the step: undo never applies one without the
+                // other, which would leave the stroke on both pages or on none.
+                txn.begin_unit();
                 e.remove_stroke(txn, a.from, id)?;
                 e.put_stroke(txn, a.to, id, stroke)?;
+                txn.end_unit();
             }
             Ok(())
         })?;
