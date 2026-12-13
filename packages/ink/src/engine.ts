@@ -411,9 +411,21 @@ export class InkEngine {
     const onRotate = () => this.#controller.endStroke();
     view?.addEventListener('orientationchange', onRotate);
     view?.screen.orientation?.addEventListener('change', onRotate);
+    // A contact whose end never arrives (WebKitWebDriver's pen sends no `pointerup`) must not
+    // hold the pen down for good. When the window loses the focus or the page is hidden, the
+    // stroke in progress ends where it is and is kept; a contact that is alive after all
+    // writes on in a new stroke.
+    const onAway = () => this.#controller.pauseStroke();
+    const onHidden = () => {
+      if (doc.visibilityState === 'hidden') this.#controller.pauseStroke();
+    };
+    view?.addEventListener('blur', onAway);
+    doc.addEventListener('visibilitychange', onHidden);
     this.#detach.push(() => {
       view?.removeEventListener('orientationchange', onRotate);
       view?.screen.orientation?.removeEventListener('change', onRotate);
+      view?.removeEventListener('blur', onAway);
+      doc.removeEventListener('visibilitychange', onHidden);
     });
   }
 
@@ -997,11 +1009,17 @@ export class InkEngine {
       if (p.top <= y + 1e-6) page = p;
       else break;
     }
+    const k = scaleOf(this.#view.zoom);
     return {
       page: page?.id,
       y: page ? y - page.top : y,
       zoom: this.#view.zoom,
       column: { x: this.#view.x, y },
+      desk: {
+        left: Math.max(0, -this.#view.x * k),
+        right: Math.max(0, this.#width - (PAGE_WIDTH - this.#view.x) * k),
+        top: Math.max(0, -y * k),
+      },
     };
   }
 
@@ -1194,31 +1212,41 @@ export class InkEngine {
     const s = this.#session;
     this.#session = undefined;
     if (!s) return;
-    if (batch && !cancelled) {
-      // The last sample belongs to the stroke.
-      if (s.kind === 'draw') this.#draw(s, batch);
-      else if (s.kind === 'erase') this.#erase(s, batch);
-      else if (s.kind === 'lasso') this.#lasso(s, batch);
-      else if (s.kind === 'drag') this.#drag(s, batch);
+    try {
+      if (batch && !cancelled) {
+        // The last sample belongs to the stroke.
+        if (s.kind === 'draw') this.#draw(s, batch);
+        else if (s.kind === 'erase') this.#erase(s, batch);
+        else if (s.kind === 'lasso') this.#lasso(s, batch);
+        else if (s.kind === 'drag') this.#drag(s, batch);
+      }
+      // From here on the pen is up: the DOM may change and the core may be called.
+      this.#penDown = false;
+      switch (s.kind) {
+        case 'draw':
+          this.#drawEnd(s, cancelled);
+          break;
+        case 'erase':
+          this.#eraseEnd(s, cancelled);
+          break;
+        case 'lasso':
+          this.#lassoEnd(s, cancelled);
+          break;
+        case 'drag':
+          this.#dragEnd(s, cancelled);
+          break;
+        case 'ignored':
+          break;
+      }
+    } finally {
+      // Whatever went wrong above, the pen is up: nobody waits for a lift that already happened.
+      this.#penDown = false;
+      this.#liftDone();
     }
-    // From here on the pen is up: the DOM may change and the core may be called.
-    this.#penDown = false;
-    switch (s.kind) {
-      case 'draw':
-        this.#drawEnd(s, cancelled);
-        break;
-      case 'erase':
-        this.#eraseEnd(s, cancelled);
-        break;
-      case 'lasso':
-        this.#lassoEnd(s, cancelled);
-        break;
-      case 'drag':
-        this.#dragEnd(s, cancelled);
-        break;
-      case 'ignored':
-        break;
-    }
+  }
+
+  /** The rest of a lift: the tiles go on, the listeners hear of it and get what waited. */
+  #liftDone(): void {
     this.#tiles.setFrozen(false);
     this.#tiles.release();
     this.#afterTiles();
@@ -1227,8 +1255,11 @@ export class InkEngine {
       this.#resizePending = false;
       this.#measure();
     }
-    this.#emit('pen', { down: false });
-    this.#flush();
+    try {
+      this.#emit('pen', { down: false });
+    } finally {
+      this.#flush();
+    }
   }
 
   /** Tiles changed: strokes that they show now leave the live layer. */
@@ -2090,6 +2121,16 @@ export class InkEngine {
       parked: this.#live.parked.length,
       rev: this.#rev,
     };
+  }
+
+  /**
+   * Ends the stroke in progress, if there is one, and keeps it: its `op` and `pen {down: false}`
+   * are emitted before this returns. For an editor that closes while a contact is still open;
+   * call it before the listeners go and before {@link destroy}, which drops a live stroke.
+   */
+  finishStroke(): void {
+    if (this.#destroyed) return;
+    this.#controller.endStroke();
   }
 
   /** Removes the engine's elements and listeners and stops the worker. */

@@ -9,6 +9,13 @@
 // 4. If the screen rotates during a stroke, the stroke ends before the rotation
 //    ({@link InputController.endStroke}; the engine listens for the rotation).
 //
+// Ink is never thrown away because a contact ended in an unusual way. A pen or mouse contact the
+// system takes away (`cancel`), one that is still open when the next pen or mouse contact starts
+// (its lift was lost) and one the engine pauses (the window lost the focus or was hidden,
+// {@link InputController.pauseStroke}) all end their stroke where it was and keep it. A finger's stroke is dropped: when the system cancels
+// the touch, when a second finger turns writing into scrolling, and when the pen arrives. So is
+// the dot of a mouse contact that turns out to be the pen's own emulated mouse.
+//
 // The machine has no DOM and no clock of its own: "now" is the time of the sample it is given,
 // so it can be tested with plain data.
 
@@ -26,6 +33,12 @@ export const TAP_MS = 250;
 export const TAP_SLOP_PX = 10;
 /** Two fingers zoom once their distance changed by this share; until then they only scroll. */
 export const PINCH_SLOP = 0.08;
+/**
+ * A mouse contact that began less than this many ms before a pen contact is that pen's own
+ * emulated mouse (WebKitGTK reports the pen as a mouse, and the pen helper's first message may
+ * arrive after it): the pen takes over and the mouse's stroke is dropped.
+ */
+export const PEN_MOUSE_MS = 150;
 
 /** What a contact does. `draw` uses the active tool; `erase` is the eraser end or barrel button. */
 export type StrokeRole = 'draw' | 'erase';
@@ -50,9 +63,12 @@ export interface InputActions {
   strokeStart(kind: SampleKind, role: StrokeRole, batch: SampleBatch): void;
   /** More samples of the stroke. */
   strokeMove(batch: SampleBatch): void;
-  /** The contact lifted; the stroke is kept. `batch` is the `up` batch when there is one. */
+  /**
+   * The stroke ends and is kept. `batch` is the `up` batch of a contact that lifted; without
+   * it the contact ended some other way and the stroke ends at its last sample.
+   */
   strokeEnd(batch?: SampleBatch): void;
-  /** The stroke is dropped. */
+  /** The stroke is dropped: a finger's, when it turns out not to be writing. */
   strokeCancel(): void;
   /** Fingers moved the page by (dx, dy). */
   pan(dx: number, dy: number): void;
@@ -121,9 +137,14 @@ export class InputController {
   #penSeenTold = false;
 
   // The stroke in progress.
-  #stroke: { pointerId: number; kind: SampleKind } | undefined;
+  #stroke: { pointerId: number; kind: SampleKind; role: StrokeRole; time: number } | undefined;
   /** A pointer whose stroke was ended early (rotation); its remaining samples are ignored. */
   #ended: number | undefined;
+  /**
+   * A pen or mouse contact whose stroke was paused ({@link pauseStroke}). If the contact sends
+   * more samples it is alive, and they start a new stroke of the same kind.
+   */
+  #paused: { pointerId: number; role: StrokeRole } | undefined;
 
   // Fingers.
   readonly #touches = new Map<number, Touch>();
@@ -216,9 +237,62 @@ export class InputController {
   endStroke(): void {
     if (!this.#stroke) return;
     this.#ended = this.#stroke.pointerId;
+    this.#keepOpenStroke();
+  }
+
+  /**
+   * Ends the stroke in progress now and keeps it, because its contact may never report its end:
+   * the window lost the focus or was hidden. The pen counts as lifted from here on. A pen or
+   * mouse contact that is alive after all writes on in a new stroke with its next samples, so
+   * nothing the person writes is left out; the rest of a finger's contact is ignored.
+   */
+  pauseStroke(): void {
+    const open = this.#stroke;
+    if (!open) return;
+    if (open.kind === 'touch') this.#ended = open.pointerId;
+    else this.#paused = { pointerId: open.pointerId, role: open.role };
+    this.#keepOpenStroke();
+  }
+
+  /** Whether a `move` batch comes from a paused contact, which then writes again. */
+  #resumes(batch: SampleBatch): StrokeRole | undefined {
+    const paused = this.#paused;
+    if (!paused || paused.pointerId !== batch.pointerId || this.#stroke) return undefined;
+    this.#paused = undefined;
+    return paused.role;
+  }
+
+  /** Ends the stroke in progress where it is and keeps it. */
+  #keepOpenStroke(): void {
+    const open = this.#stroke;
+    if (!open) return;
     this.#stroke = undefined;
-    this.#penDown = false;
+    if (open.kind === 'pen') {
+      this.#penDown = false;
+      // A pen without hover is in range only while it touches. If it is in fact still down,
+      // its next sample says so.
+      if (!this.#hoverSeen) this.#penInRange = false;
+    }
     this.#act.strokeEnd();
+  }
+
+  /**
+   * A pen or mouse goes down at `time` while another contact still draws. A writing finger
+   * gives way and its stroke is dropped, and so is a mouse contact that has only just begun
+   * when the pen arrives ({@link PEN_MOUSE_MS}). Any other pen or mouse contact that is still
+   * open never reported its end (WebKitWebDriver's pen sends no `pointerup`): its stroke is
+   * kept, and whatever that contact still sends is no stroke.
+   */
+  #closeOpenStroke(next: SampleKind, time: number): void {
+    const open = this.#stroke;
+    if (!open) return;
+    const ownMouse = open.kind === 'mouse' && next !== 'mouse' && time - open.time < PEN_MOUSE_MS;
+    if (open.kind === 'touch' || ownMouse) {
+      this.#stroke = undefined;
+      this.#act.strokeCancel();
+    } else {
+      this.#keepOpenStroke();
+    }
   }
 
   // ----- pen -----
@@ -247,25 +321,33 @@ export class InputController {
         break;
       case 'down': {
         if (this.#ended === batch.pointerId) this.#ended = undefined;
-        // A finger that was writing gives way to the pen.
-        if (this.#stroke) {
-          this.#stroke = undefined;
-          this.#act.strokeCancel();
-        }
+        this.#paused = undefined;
+        this.#closeOpenStroke('pen', time);
         const barrel = (batch.buttons & Buttons.barrel) !== 0;
-        const erase = this.#cfg.barrelErase && (eraserEnd || barrel);
+        const role = this.#cfg.barrelErase && (eraserEnd || barrel) ? 'erase' : 'draw';
         this.#penDown = true;
-        this.#stroke = { pointerId: batch.pointerId, kind: 'pen' };
-        this.#act.strokeStart('pen', erase ? 'erase' : 'draw', batch);
+        this.#stroke = { pointerId: batch.pointerId, kind: 'pen', role, time };
+        this.#act.strokeStart('pen', role, batch);
         break;
       }
-      case 'move':
-        if (this.#isStroke(batch)) this.#act.strokeMove(batch);
+      case 'move': {
+        if (this.#isStroke(batch)) {
+          this.#act.strokeMove(batch);
+          break;
+        }
+        const role = this.#resumes(batch);
+        if (role === undefined) break;
+        this.#penDown = true;
+        this.#stroke = { pointerId: batch.pointerId, kind: 'pen', role, time };
+        this.#act.strokeStart('pen', role, { ...batch, phase: 'down' });
         break;
+      }
       case 'up':
+        if (this.#otherPenWrites(batch)) break;
         this.#penDown = false;
         if (!this.#hoverSeen) this.#penInRange = false;
         if (this.#ended === batch.pointerId) this.#ended = undefined;
+        if (this.#paused?.pointerId === batch.pointerId) this.#paused = undefined;
         if (this.#isStroke(batch)) {
           this.#stroke = undefined;
           this.#act.strokeEnd(batch);
@@ -274,13 +356,14 @@ export class InputController {
         this.#tellPenSeen();
         break;
       case 'cancel':
+        if (this.#otherPenWrites(batch)) break;
         this.#penDown = false;
         if (!this.#hoverSeen) this.#penInRange = false;
         if (this.#ended === batch.pointerId) this.#ended = undefined;
-        if (this.#isStroke(batch)) {
-          this.#stroke = undefined;
-          this.#act.strokeCancel();
-        }
+        if (this.#paused?.pointerId === batch.pointerId) this.#paused = undefined;
+        // The system took the contact away. The stroke stays, up to the last sample before:
+        // a cancelled contact often reports no position of its own.
+        if (this.#isStroke(batch)) this.#keepOpenStroke();
         break;
     }
   }
@@ -293,6 +376,14 @@ export class InputController {
 
   #isStroke(batch: SampleBatch): boolean {
     return this.#stroke?.pointerId === batch.pointerId && this.#stroke.kind !== 'touch';
+  }
+
+  /**
+   * Whether a pen batch is the late end of a contact that was closed for the pen contact that
+   * writes now: it must not lift that one.
+   */
+  #otherPenWrites(batch: SampleBatch): boolean {
+    return this.#stroke?.kind === 'pen' && this.#stroke.pointerId !== batch.pointerId;
   }
 
   /** The pen came into range: every finger on the screen is a palm unless it is the free hand. */
@@ -315,27 +406,39 @@ export class InputController {
   #mouse(batch: SampleBatch): void {
     switch (batch.phase) {
       case 'down': {
-        if (this.#stroke) return;
+        // A finger that writes keeps writing; an open pen or mouse contact has lost its end.
+        if (this.#stroke?.kind === 'touch') return;
+        const time = first(batch, SampleField.time);
+        this.#closeOpenStroke('mouse', time);
         if (this.#ended === batch.pointerId) this.#ended = undefined;
-        const right = (batch.buttons & Buttons.barrel) !== 0;
-        this.#stroke = { pointerId: batch.pointerId, kind: 'mouse' };
-        this.#act.strokeStart('mouse', right ? 'erase' : 'draw', batch);
+        this.#paused = undefined;
+        const role = (batch.buttons & Buttons.barrel) !== 0 ? 'erase' : 'draw';
+        this.#stroke = { pointerId: batch.pointerId, kind: 'mouse', role, time };
+        this.#act.strokeStart('mouse', role, batch);
         break;
       }
-      case 'move':
-        if (this.#isStroke(batch)) this.#act.strokeMove(batch);
+      case 'move': {
+        if (this.#isStroke(batch)) {
+          this.#act.strokeMove(batch);
+          break;
+        }
+        const role = this.#resumes(batch);
+        if (role === undefined) break;
+        const time = first(batch, SampleField.time);
+        this.#stroke = { pointerId: batch.pointerId, kind: 'mouse', role, time };
+        this.#act.strokeStart('mouse', role, { ...batch, phase: 'down' });
         break;
+      }
       case 'up':
+        if (this.#paused?.pointerId === batch.pointerId) this.#paused = undefined;
         if (this.#isStroke(batch)) {
           this.#stroke = undefined;
           this.#act.strokeEnd(batch);
         }
         break;
       case 'cancel':
-        if (this.#isStroke(batch)) {
-          this.#stroke = undefined;
-          this.#act.strokeCancel();
-        }
+        if (this.#paused?.pointerId === batch.pointerId) this.#paused = undefined;
+        if (this.#isStroke(batch)) this.#keepOpenStroke();
         break;
       default:
         break;
@@ -371,7 +474,7 @@ export class InputController {
           this.#sessionMoved = false;
           this.#navigating = false;
           if (this.#fingersWrite() && !this.#stroke) {
-            this.#stroke = { pointerId: id, kind: 'touch' };
+            this.#stroke = { pointerId: id, kind: 'touch', role: 'draw', time };
             this.#act.strokeStart('touch', 'draw', batch);
           }
         } else {

@@ -216,18 +216,19 @@ event arrives, in the same task.
 
 ## View
 
-| Call                     | Effect                                                                                                    |
-| ------------------------ | --------------------------------------------------------------------------------------------------------- |
-| `viewport()`             | `{ page, y, zoom, column }`: the page at the top of the screen and the offset into it, for `position.set` |
-| `setZoom(zoom, x?, y?)`  | 0.25 to 6, around a point of the host in CSS px (default: its centre)                                     |
-| `fitWidth()`             | The page width fills the host                                                                             |
-| `scrollTo(page, y?)`     | That page (plus `y` units) to the top                                                                     |
-| `reveal(page, rect?)`    | Scrolls as little as needed to show a `PageRect`: use it with `Location.rect` after undo and redo         |
-| `thumbnail(page, width)` | `Promise<ImageBitmap \| HTMLCanvasElement>` of the page, `width` device px wide, for the page overview    |
+| Call                     | Effect                                                                                                                                                                                                                   |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `viewport()`             | `{ page, y, zoom, column, desk }`: the page at the top of the screen and the offset into it, for `position.set`; `desk` is the desk left, right and above the page in CSS px, for what the app pins to the page's corner |
+| `setZoom(zoom, x?, y?)`  | 0.25 to 6, around a point of the host in CSS px (default: its centre)                                                                                                                                                    |
+| `fitWidth()`             | The page width fills the host, with 16 px of desk on each side                                                                                                                                                           |
+| `scrollTo(page, y?)`     | That page (plus `y` units) to the top                                                                                                                                                                                    |
+| `reveal(page, rect?)`    | Scrolls as little as needed to show a `PageRect`: use it with `Location.rect` after undo and redo                                                                                                                        |
+| `thumbnail(page, width)` | `Promise<ImageBitmap \| HTMLCanvasElement>` of the page, `width` device px wide, for the page overview                                                                                                                   |
 
 A zoom of 1 shows the page at its physical size (5 mm of grid are 5 mm on a 96 dpi screen). The
 wheel scrolls, ctrl + wheel (and a trackpad pinch) zooms; fingers scroll and pinch. Pan and zoom
-are never animated.
+are never animated. A page that is narrower than the host is always centred, with the same desk
+on both sides; a wider one can be moved until 24 units of desk show beside it.
 
 ## Events
 
@@ -264,6 +265,19 @@ What a contact does is decided by `InputController`, not by the source:
 - **Taps:** two fingers undo, three redo (under 250 ms, under 10 px), while
   `gestures.two_finger_undo` is on.
 - **Rotation:** a stroke in progress ends and is kept when the screen rotates.
+- **A contact that ends without a lift:** ink is never thrown away because a contact ended
+  oddly, and no contact holds the pen down for good (WebKitWebDriver's pen sends a `pointerdown`
+  and never its `pointerup`). A pen or mouse stroke ends at its last sample and is kept when the
+  system cancels the contact (`pointercancel`, a broken GTK grab), when its pointer capture is
+  lost, when the same pointer or another pen or mouse goes down anywhere in the window, and when
+  the window loses the focus or the page is hidden. After the last two, a contact that is alive
+  after all writes on in a new stroke. Only a finger's stroke is dropped: when the system
+  cancels the touch, when a second finger lands, and when the pen arrives. The dot of a mouse
+  contact that began less than 150 ms before a pen contact is dropped too: it is the pen's own
+  emulated mouse.
+- **An editor that closes:** call `engine.finishStroke()` before removing the listeners and
+  before `destroy()`. It ends a stroke in progress and emits its `op`; `destroy()` alone drops
+  a live stroke.
 
 The plan asks the whole app to drop touches while the pen is near. Call
 `engine.guardTouches(appRoot)` once: it stops touch `pointerdown`, `pointerup` and `click` on the
@@ -279,12 +293,12 @@ rest of the UI under the same rule and returns the function that removes it.
 
 ## Build, tests, bench
 
-| Command (in `packages/ink`) | What it does                                                                                                                                                                                                                                                                                                                                                                                   |
-| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pnpm run build`            | `scripts/build-wasm.mjs`: `cargo build -p paigares-ink-wasm --target wasm32-unknown-unknown --release`, then writes `wasm/paigares_ink.wasm` and `wasm/paigares_ink.wasm.js` (the same bytes as base64 in a module)                                                                                                                                                                            |
-| `pnpm run check`            | `tsc` for the browser code and for tests, bench and configs                                                                                                                                                                                                                                                                                                                                    |
-| `pnpm run test`             | Builds the module, then Vitest: the input state machine, the pointer source, the view maths, the WASM core, and the digest that must equal the native build's                                                                                                                                                                                                                                  |
-| `pnpm run bench`            | Builds the module and the bench page, then Playwright in Chromium (`PLAYWRIGHT_CHROMIUM_EXECUTABLE` for a local browser): budget rows 1, 2 and 12, the walk through every tool with both renderers, the check that no DOM write happens while the pen is down, and `regressions.spec.ts` (operations that wait for a listener, a drag onto a page the core does not know, an unchanged layout) |
+| Command (in `packages/ink`) | What it does                                                                                                                                                                                                                                                                                                                                                                                                             |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `pnpm run build`            | `scripts/build-wasm.mjs`: `cargo build -p paigares-ink-wasm --target wasm32-unknown-unknown --release`, then writes `wasm/paigares_ink.wasm` and `wasm/paigares_ink.wasm.js` (the same bytes as base64 in a module)                                                                                                                                                                                                      |
+| `pnpm run check`            | `tsc` for the browser code and for tests, bench and configs                                                                                                                                                                                                                                                                                                                                                              |
+| `pnpm run test`             | Builds the module, then Vitest: the input state machine, the pointer source, the view maths, the WASM core, and the digest that must equal the native build's                                                                                                                                                                                                                                                            |
+| `pnpm run bench`            | Builds the module and the bench page, then Playwright in Chromium (`PLAYWRIGHT_CHROMIUM_EXECUTABLE` for a local browser): budget rows 1, 2 and 12, the walk through every tool with both renderers, the check that no DOM write happens while the pen is down, and `regressions.spec.ts` (operations that wait for a listener, a drag onto a page the core does not know, an unchanged layout, contacts that never lift) |
 
 The two files in `wasm/` are build products and are not committed. The engine loads the module
 from the `.js` file with a dynamic `import()`: the app's CSP has no `connect-src 'self'`, so a

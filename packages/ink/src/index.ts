@@ -18,6 +18,7 @@ export {
   type PenHelperMode,
   type TauriCore,
 } from './input/linux-helper';
+export { createClockSync, type ClockSync } from './input/linux-helper';
 export {
   FREE_HAND_PX,
   InputController,

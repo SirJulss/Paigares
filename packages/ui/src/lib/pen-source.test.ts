@@ -60,6 +60,21 @@ describe('PenHelper', () => {
     expect(made[0]?.bridge).toBeDefined();
   });
 
+  it('gives every editor a source of its own on the one clock sync of the window', async () => {
+    // The second lecture's source finds the offset the first one measured and skips its pings.
+    const { e, made } = env(true);
+    const helper = new PenHelper(e);
+    await helper.source('auto');
+    await helper.source('auto');
+    expect(made).toHaveLength(2);
+    expect(made[0]?.sync).toEqual({ offset: 0, syncedAt: Number.NEGATIVE_INFINITY });
+    expect(made[1]?.sync).toBe(made[0]?.sync);
+    // Another window's helper has its own.
+    const other = env(true);
+    await new PenHelper(other.e).source('auto');
+    expect(other.made[0]?.sync).not.toBe(made[0]?.sync);
+  });
+
   it('falls back to Pointer Events when Tauri cannot be loaded', async () => {
     const { e } = env(true);
     e.core = () => Promise.reject(new Error('no module'));

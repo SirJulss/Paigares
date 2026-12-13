@@ -114,11 +114,77 @@ describe('pen', () => {
     ]);
   });
 
-  it('drops the stroke when the system takes the contact away', () => {
+  it('keeps the stroke when the system takes the pen contact away', () => {
+    // Ink is never thrown away because the system interrupted (a broken grab, `pointercancel`,
+    // a lost pointer capture): the stroke ends where the pen was and stays.
     const { controller, take } = setup({ penSeen: true });
     controller.batch(pen('down', 0, 0, 0));
+    controller.batch(pen('move', 5, 0, 4));
     controller.batch(pen('cancel', 0, 0, 8));
-    expect(take()).toEqual(['start pen draw', 'cancel']);
+    expect(take()).toEqual(['start pen draw', 'move 1', 'end']);
+    expect(controller.penDown).toBe(false);
+    expect(controller.strokeActive).toBe(false);
+    // The next contact writes again.
+    controller.batch(pen('down', 0, 0, 100));
+    controller.batch(pen('up', 0, 0, 110));
+    expect(take()).toEqual(['start pen draw', 'end']);
+  });
+
+  it('a pen that goes down while its last contact never ended keeps that stroke', () => {
+    // WebKitWebDriver's pen sends a `pointerdown` and never its `pointerup`.
+    const { controller, take } = setup({ penSeen: true });
+    controller.batch(pen('down', 0, 0, 0));
+    controller.batch(pen('move', 5, 0, 8));
+    expect(take()).toEqual(['start pen draw', 'move 1']);
+    controller.batch(pen('down', 40, 40, 500));
+    expect(take()).toEqual(['end', 'start pen draw']);
+    controller.batch(batch('pen', 'down', 2, [{ x: 80, y: 80, time: 900, pressure: 0.4 }]));
+    expect(take()).toEqual(['end', 'start pen draw']);
+    controller.batch(batch('pen', 'up', 2, [{ x: 80, y: 80, time: 910, pressure: 0.4 }]));
+    expect(take()).toEqual(['end']);
+    expect(controller.strokeActive).toBe(false);
+  });
+
+  it('a paused stroke is kept and leaves a pen without hover out of range', () => {
+    const { controller, take } = setup({ penSeen: true });
+    controller.batch(pen('down', 100, 100, 0));
+    controller.batch(pen('move', 105, 100, 8));
+    // The window lost the focus and the lift never arrives.
+    controller.pauseStroke();
+    expect(take()).toEqual(['start pen draw', 'move 1', 'end']);
+    expect(controller.penDown).toBe(false);
+    expect(controller.strokeActive).toBe(false);
+    // Fingers scroll again once the quiet time is over, also right next to where the pen was.
+    expect(controller.touchBlocked(110, 100, 8 + PALM_QUIET_MS - 1)).toBe(true);
+    expect(controller.touchBlocked(110, 100, 8 + PALM_QUIET_MS)).toBe(false);
+    // The next contact writes; pausing with no stroke does nothing.
+    controller.pauseStroke();
+    controller.batch(pen('down', 0, 0, 2000));
+    controller.batch(pen('up', 0, 0, 2010));
+    expect(take()).toEqual(['start pen draw', 'end']);
+  });
+
+  it('a paused contact that is still alive writes on in a new stroke', () => {
+    // A window that takes the focus for a moment must not swallow the rest of a word.
+    const { controller, take } = setup({ penSeen: true });
+    controller.batch(pen('down', 100, 100, 0, { buttons: Buttons.barrel }));
+    controller.batch(pen('move', 105, 100, 8));
+    controller.pauseStroke();
+    expect(take()).toEqual(['start pen erase', 'move 1', 'end']);
+    controller.batch(pen('move', 110, 100, 16));
+    expect(take()).toEqual(['start pen erase']);
+    expect(controller.penDown).toBe(true);
+    controller.batch(pen('move', 115, 100, 24));
+    controller.batch(pen('up', 115, 100, 32));
+    expect(take()).toEqual(['move 1', 'end']);
+    expect(controller.penDown).toBe(false);
+
+    // A lift right after the pause ends nothing twice, and later moves start nothing.
+    controller.batch(pen('down', 100, 100, 100));
+    controller.pauseStroke();
+    controller.batch(pen('up', 100, 100, 110));
+    controller.batch(pen('move', 100, 100, 120));
+    expect(take()).toEqual(['start pen draw', 'end']);
   });
 
   it('ends the stroke before a rotation and ignores the rest of the contact', () => {
@@ -142,6 +208,33 @@ describe('fingers without a pen', () => {
     controller.batch(touch('down', 5, 100, 100, 0));
     controller.batch(touch('move', 5, 120, 100, 16));
     controller.batch(touch('up', 5, 120, 100, 32));
+    expect(take()).toEqual(['start touch draw', 'move 1', 'end']);
+  });
+
+  it('a finger stroke the system takes away is dropped', () => {
+    // The system's own palm rejection and its gestures arrive as a cancelled touch.
+    const { controller, take } = setup();
+    controller.batch(touch('down', 1, 100, 100, 0));
+    controller.batch(touch('move', 1, 120, 100, 30));
+    controller.batch(touch('cancel', 1, 120, 100, 40));
+    expect(take()).toEqual(['start touch draw', 'move 1', 'cancel']);
+  });
+
+  it('a finger that was writing gives way to the pen, and its stroke is dropped', () => {
+    const { controller, take } = setup();
+    controller.batch(touch('down', 1, 100, 100, 0));
+    controller.batch(touch('move', 1, 120, 100, 30));
+    controller.batch(batch('pen', 'down', 9, [{ x: 400, y: 400, time: 40, pressure: 0.4 }]));
+    expect(take()).toEqual(['start touch draw', 'move 1', 'cancel', 'start pen draw']);
+  });
+
+  it('a paused finger stroke is kept and the rest of that touch does nothing', () => {
+    const { controller, take } = setup();
+    controller.batch(touch('down', 1, 100, 100, 0));
+    controller.batch(touch('move', 1, 120, 100, 30));
+    controller.pauseStroke();
+    controller.batch(touch('move', 1, 180, 100, 400));
+    controller.batch(touch('up', 1, 180, 100, 410));
     expect(take()).toEqual(['start touch draw', 'move 1', 'end']);
   });
 
@@ -387,5 +480,63 @@ describe('mouse', () => {
     expect(take()).toEqual(['start mouse draw', 'move 1', 'end', 'start mouse erase', 'end']);
     // A mouse is no pen: fingers still write.
     expect(controller.config.penSeen).toBe(false);
+  });
+
+  it('a press ends a pen or mouse contact that never ended, keeps its stroke and writes', () => {
+    const { controller, take } = setup({ penSeen: true });
+    const mouse = (phase: SamplePhase, id: number, time: number) =>
+      batch('mouse', phase, id, [{ x: 10, y: 10, time }]);
+    controller.batch(batch('pen', 'down', 7, [{ x: 0, y: 0, time: 0, pressure: 0.4 }]));
+    controller.batch(mouse('down', 1, 300));
+    expect(take()).toEqual(['start pen draw', 'end', 'start mouse draw']);
+    expect(controller.penDown).toBe(false);
+    // What the pen still sends belongs to the contact that was ended.
+    controller.batch(batch('pen', 'move', 7, [{ x: 5, y: 0, time: 310, pressure: 0.4 }]));
+    controller.batch(batch('pen', 'up', 7, [{ x: 5, y: 0, time: 320, pressure: 0.4 }]));
+    expect(take()).toEqual([]);
+    // The same for a mouse whose release was lost.
+    controller.batch(mouse('down', 2, 600));
+    expect(take()).toEqual(['end', 'start mouse draw']);
+    controller.batch(mouse('up', 2, 610));
+    expect(take()).toEqual(['end']);
+  });
+
+  it('a paused mouse contact that is still alive writes on in a new stroke', () => {
+    const { controller, take } = setup();
+    const mouse = (phase: SamplePhase, time: number) =>
+      batch('mouse', phase, 1, [{ x: 10 + time, y: 10, time }]);
+    controller.batch(mouse('down', 0));
+    controller.pauseStroke();
+    controller.batch(mouse('move', 8));
+    controller.batch(mouse('up', 16));
+    expect(take()).toEqual(['start mouse draw', 'end', 'start mouse draw', 'end']);
+  });
+
+  it('keeps the stroke when the system takes the mouse contact away', () => {
+    const { controller, take } = setup();
+    controller.batch(batch('mouse', 'down', 1, [{ x: 10, y: 10, time: 0 }]));
+    controller.batch(batch('mouse', 'cancel', 1, [{ x: 10, y: 10, time: 8 }]));
+    expect(take()).toEqual(['start mouse draw', 'end']);
+  });
+
+  it('a pen that arrives right after a mouse press takes over: the press was its own', () => {
+    // WebKitGTK reports the pen as a mouse, and the helper's first message may come after it.
+    const { controller, take } = setup({ penSeen: true });
+    controller.batch(batch('mouse', 'down', 1, [{ x: 10, y: 10, time: 1000 }]));
+    controller.batch(batch('pen', 'down', 9, [{ x: 10, y: 10, time: 1004, pressure: 0.4 }]));
+    expect(take()).toEqual(['start mouse draw', 'cancel', 'start pen draw']);
+    controller.batch(batch('pen', 'up', 9, [{ x: 10, y: 10, time: 1020, pressure: 0.4 }]));
+    expect(take()).toEqual(['end']);
+    // A mouse contact that has been open for a while lost its release: its stroke stays.
+    controller.batch(batch('mouse', 'down', 1, [{ x: 10, y: 10, time: 2000 }]));
+    controller.batch(batch('pen', 'down', 9, [{ x: 10, y: 10, time: 2400, pressure: 0.4 }]));
+    expect(take()).toEqual(['start mouse draw', 'end', 'start pen draw']);
+  });
+
+  it('a mouse press while a finger writes is ignored', () => {
+    const { controller, take } = setup();
+    controller.batch(touch('down', 1, 100, 100, 0));
+    controller.batch(batch('mouse', 'down', 1, [{ x: 10, y: 10, time: 8 }]));
+    expect(take()).toEqual(['start touch draw']);
   });
 });

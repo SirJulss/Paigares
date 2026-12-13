@@ -64,7 +64,7 @@
   import type { ThemeIndex } from '../lib/theme';
   import type { Locale } from '../lib/locale';
   import { penHelper } from '../lib/pen-source';
-  import { colourName, colourToken, HIGHLIGHTERS, INKS, penSummary, toolIcon } from '../lib/pens';
+  import { colourName, dotColour, HIGHLIGHTERS, INKS, penSummary, toolIcon } from '../lib/pens';
   import { placeNear } from '../lib/position';
   import { router } from '../lib/router.svelte';
   import { screen } from '../lib/screen.svelte';
@@ -134,6 +134,11 @@
   let positionTimer: ReturnType<typeof setTimeout> | undefined;
   /** The view the page indicator last answered to: page, offset and zoom. */
   let lastView = '';
+  /**
+   * The desk above and right of the page in CSS px. The page indicator sits inside the page's
+   * corner, wherever the page is: centred with desk beside it, or filling the width.
+   */
+  let desk = $state.raw({ top: 0, right: 0 });
   const anchors: Record<string, HTMLButtonElement | undefined> = $state({});
   let selectionBar: HTMLDivElement | undefined = $state();
   let barPos = $state({ x: 0, y: 0 });
@@ -473,8 +478,16 @@
 
   const viewKey = (view: Viewport) => `${view.page} ${view.y} ${view.zoom}`;
 
+  /** Follows the page's corner. No DOM changes unless the indicator shows. */
+  function followDesk(view: Viewport) {
+    const top = Math.round(view.desk.top);
+    const right = Math.round(view.desk.right);
+    if (top !== desk.top || right !== desk.right) desk = { top, right };
+  }
+
   function onViewport(view: Viewport) {
     current = view.page;
+    followDesk(view);
     // A new layout reports the view too. The indicator is for scrolling and zooming only.
     const key = viewKey(view);
     if (key === lastView) return;
@@ -687,8 +700,10 @@
         // view; it answers to the scrolls and zooms that follow.
         if (reveal) showTarget(reveal);
         else if (first) live.scrollTo(first);
-        current = live.viewport().page;
-        lastView = viewKey(live.viewport());
+        const shown = live.viewport();
+        current = shown.page;
+        followDesk(shown);
+        lastView = viewKey(shown);
         stops.push(live.on('viewport', onViewport));
         if (first && loadedPages.pages.some((pg) => pg.id === first)) await loadInk(first);
         await gate.up();
@@ -729,6 +744,7 @@
     };
     void start();
     reload = () => {
+      engine?.finishStroke();
       stops.splice(0).forEach((stop) => stop());
       engine?.destroy();
       engine = undefined;
@@ -837,6 +853,9 @@
       observer.disconnect();
       clearTimeout(indicatorTimer);
       clearTimeout(positionTimer);
+      // A contact that is still open (its lift never came, or the person leaves mid-stroke)
+      // ends here: its stroke goes to the save queue while the queue still listens.
+      engine?.finishStroke();
       stops.forEach((stop) => stop());
       handlers.forEach((release) => release());
       engine?.destroy();
@@ -967,7 +986,7 @@
             <Icon name={preset ? toolIcon(preset.tool) : 'pen-tool'} />
             {#if preset}<span
                 class={['dot', 'highlighter' in preset.colour && 'band']}
-                style:background={colourToken(preset.colour)}
+                style:background={dotColour(preset.colour)}
               ></span>{/if}
           </span>
         </IconButton>
@@ -1033,7 +1052,12 @@
   {/if}
 
   {#if indicator && ready}
-    <p class="indicator" aria-hidden="true">
+    <p
+      class="indicator"
+      aria-hidden="true"
+      style:--desk-top="{desk.top}px"
+      style:--desk-right="{desk.right}px"
+    >
       {pageNumber
         ? m.editor_page_of({ number: pageNumber, total: realPages.length })
         : m.editor_blank_page()}
@@ -1142,7 +1166,7 @@
                 aria-label={colourName(colour)}
                 onclick={() => recolour(colour)}
               >
-                <span class="swatch-dot" style:background={colourToken(colour)}></span>
+                <span class="swatch-dot" style:background={dotColour(colour)}></span>
               </button>
             {/each}
           </div>
@@ -1276,8 +1300,9 @@
     outline-offset: 1px;
   }
 
-  /* Highlighter colours are bands, deliberately low in contrast (the dark themes' olive Marker
-     nearly matches the bar): their ring takes the muted text colour, so the dot always reads. */
+  /* A highlighter's dot shows its bright base colour, the same on light and dark paper (owner
+     decision E8), which is pale on a light bar: its ring takes the muted text colour, so the
+     dot always reads. */
   .dot.band {
     outline-color: var(--text-muted);
   }
@@ -1314,11 +1339,13 @@
     background: var(--pressed-overlay);
   }
 
-  /* The transient page indicator at the trailing edge, with tabular figures (UX-TNUM). */
+  /* The transient page indicator in the page's trailing top corner, inside the page's edges
+     wherever the page sits (the desk around it comes from the engine), with tabular figures
+     (UX-TNUM). */
   .indicator {
     position: fixed;
-    top: calc(var(--bar-top) + var(--space-12));
-    right: var(--space-16);
+    top: calc(var(--bar-top) + var(--desk-top, 0px) + var(--space-12));
+    right: calc(var(--desk-right, 0px) + var(--space-12));
     z-index: var(--z-sticky);
     border-radius: var(--radius-control);
     padding: var(--space-4) var(--space-12);
@@ -1331,7 +1358,7 @@
   }
 
   .compact .indicator {
-    top: var(--space-12);
+    top: calc(var(--desk-top, 0px) + var(--space-12));
   }
 
   .selection {

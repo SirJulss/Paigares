@@ -4,6 +4,12 @@
 //
 // The source only translates events into batches (source.ts). What a contact does, palm
 // rejection included, is decided by the InputController.
+//
+// Every contact gets an end. A browser may never send the `pointerup` of a contact
+// (WebKitWebDriver's pen does not), and the pointer capture taken at `pointerdown` then stays
+// on the canvas and keeps every later press away from the rest of the app. So a contact also
+// ends, with `cancel` at its last position, when its capture is lost without a lift, when its
+// own pointer goes down again, and when another pen or mouse goes down anywhere in the window.
 
 import type { InputCaps } from '@paigares/api';
 import {
@@ -55,6 +61,14 @@ function predicted(e: PointerEvent): PointerEvent[] {
   return typeof e.getPredictedEvents === 'function' ? e.getPredictedEvents() : [];
 }
 
+/** A pointer that is down: its kind, and where and when it was last seen. */
+interface Contact {
+  kind: SampleKind;
+  x: number;
+  y: number;
+  time: number;
+}
+
 class PointerSource implements InputSource {
   readonly kind = 'pointer' as const;
   caps: InputCaps = { ...NO_CAPS };
@@ -66,7 +80,7 @@ class PointerSource implements InputSource {
 
   attach(target: HTMLElement, sink: InputSink): () => void {
     /** Pointers that went down on the target, with the kind they went down as. */
-    const down = new Map<number, SampleKind>();
+    const down = new Map<number, Contact>();
     const useRaw = this.#options.raw === true && 'onpointerrawupdate' in target;
     const noPen = this.#options.noPen === true;
 
@@ -133,12 +147,73 @@ class PointerSource implements InputSource {
 
     const wanted = (e: PointerEvent) => !(noPen && e.pointerType === 'pen');
 
+    /** Ends a contact that never lifted, where it was last seen, and gives its capture back. */
+    const end = (id: number, contact: Contact) => {
+      down.delete(id);
+      try {
+        target.releasePointerCapture(id);
+      } catch {
+        // Already released.
+      }
+      const samples = new Float64Array(SAMPLE_STRIDE).fill(Number.NaN);
+      samples[SampleField.x] = contact.x;
+      samples[SampleField.y] = contact.y;
+      samples[SampleField.time] = contact.time;
+      sink.batch({
+        pointerId: id,
+        kind: contact.kind,
+        phase: 'cancel',
+        buttons: 0,
+        pressure: false,
+        tilt: false,
+        contactSize: false,
+        samples,
+      });
+    };
+
+    /** A press whose own pointer still had a contact open: its capture may have retargeted it. */
+    let reopened: Event | undefined;
+
+    // A pen or a mouse goes down, anywhere in the window: one that is still down here cannot
+    // be, its lift was lost. Fingers end nothing: a palm lands next to a pen that writes.
+    const onAnyDown = (e: PointerEvent) => {
+      if (e.pointerType === 'touch' || down.size === 0) return;
+      for (const [id, contact] of [...down]) {
+        if (contact.kind === 'touch') continue;
+        if (id === e.pointerId) reopened = e;
+        end(id, contact);
+      }
+    };
+
+    const inside = (e: PointerEvent) => {
+      const box = target.getBoundingClientRect();
+      return (
+        e.clientX >= box.left &&
+        e.clientX <= box.right &&
+        e.clientY >= box.top &&
+        e.clientY <= box.bottom
+      );
+    };
+
     const onDown = (e: PointerEvent) => {
       if (!wanted(e)) return;
       const kind = kindOf(e);
       // The mouse draws with the left button and erases with the right one.
       if (kind === 'mouse' && e.button !== 0 && e.button !== 2) return;
-      if (down.has(e.pointerId)) return;
+      const open = down.get(e.pointerId);
+      if (open !== undefined) {
+        reopened = e;
+        end(e.pointerId, open);
+      }
+      if (reopened === e) {
+        reopened = undefined;
+        // The capture of the contact that never lifted may have brought this press here from
+        // a button beside the canvas: that is no contact on the page. One layout read, on
+        // this path only.
+        if (!inside(e)) return;
+      } else {
+        reopened = undefined;
+      }
       if (kind === 'touch') learn({ touch: true });
       else if (kind !== 'mouse') {
         learn({
@@ -147,7 +222,7 @@ class PointerSource implements InputSource {
           barrel: (e.buttons & Buttons.barrel) !== 0,
         });
       }
-      down.set(e.pointerId, kind);
+      down.set(e.pointerId, { kind, x: e.clientX, y: e.clientY, time: e.timeStamp });
       // Keep the contact when it leaves the canvas, and keep the browser from starting a
       // selection, a drag or compatibility mouse events.
       try {
@@ -161,8 +236,12 @@ class PointerSource implements InputSource {
 
     const onMove = (e: PointerEvent) => {
       if (!wanted(e)) return;
-      const kind = down.get(e.pointerId);
-      if (kind === undefined) return;
+      const contact = down.get(e.pointerId);
+      if (contact === undefined) return;
+      contact.x = e.clientX;
+      contact.y = e.clientY;
+      contact.time = e.timeStamp;
+      const kind = contact.kind;
       const pen = kind === 'pen' || kind === 'eraser';
       if (pen && useRaw) return;
       emit(e, kind, 'move', coalesced(e), pen ? predicted(e) : undefined);
@@ -170,16 +249,28 @@ class PointerSource implements InputSource {
 
     const onRaw = (e: Event) => {
       const p = e as PointerEvent;
-      const kind = down.get(p.pointerId);
+      const kind = down.get(p.pointerId)?.kind;
       if (kind !== 'pen' && kind !== 'eraser') return;
       emit(p, kind, 'move', coalesced(p));
     };
 
     const onUp = (e: PointerEvent) => {
-      const kind = down.get(e.pointerId);
-      if (kind === undefined) return;
+      const contact = down.get(e.pointerId);
+      if (contact === undefined) return;
+      if (e.type === 'pointercancel') {
+        // A cancelled contact need not report where it was: it ends at its last position.
+        end(e.pointerId, contact);
+        return;
+      }
       down.delete(e.pointerId);
-      emit(e, kind, e.type === 'pointercancel' ? 'cancel' : 'up', [e]);
+      emit(e, contact.kind, 'up', [e]);
+    };
+
+    // The capture went without a lift (after a lift the contact is gone from `down` already):
+    // the rest of the contact goes to other elements, so it ends here.
+    const onLostCapture = (e: PointerEvent) => {
+      const contact = down.get(e.pointerId);
+      if (contact !== undefined) end(e.pointerId, contact);
     };
 
     // A pen in range, anywhere over the window: palm rejection needs it also over the bars.
@@ -203,23 +294,27 @@ class PointerSource implements InputSource {
     target.addEventListener('pointermove', onMove);
     target.addEventListener('pointerup', onUp);
     target.addEventListener('pointercancel', onUp);
+    target.addEventListener('lostpointercapture', onLostCapture);
     target.addEventListener('contextmenu', onMenu);
     target.addEventListener('auxclick', onMenu);
     if (useRaw) target.addEventListener('pointerrawupdate', onRaw);
     const view = target.ownerDocument.defaultView;
     view?.addEventListener('pointermove', onHover, { capture: true, passive: true });
     view?.addEventListener('pointerout', onOut, { capture: true, passive: true });
+    view?.addEventListener('pointerdown', onAnyDown, { capture: true, passive: true });
 
     return () => {
       target.removeEventListener('pointerdown', onDown);
       target.removeEventListener('pointermove', onMove);
       target.removeEventListener('pointerup', onUp);
       target.removeEventListener('pointercancel', onUp);
+      target.removeEventListener('lostpointercapture', onLostCapture);
       target.removeEventListener('contextmenu', onMenu);
       target.removeEventListener('auxclick', onMenu);
       target.removeEventListener('pointerrawupdate', onRaw);
       view?.removeEventListener('pointermove', onHover, { capture: true });
       view?.removeEventListener('pointerout', onOut, { capture: true });
+      view?.removeEventListener('pointerdown', onAnyDown, { capture: true });
       for (const id of down.keys()) {
         try {
           target.releasePointerCapture(id);

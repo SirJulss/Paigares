@@ -125,7 +125,8 @@ let pointer: Promise<PointerKind> | undefined;
 /**
  * What the driver can write with: pen pointer actions if WebKitWebDriver performs them in full,
  * else the mouse. Found out once, in an app of its own: WebKitWebDriver 2.5x sends a pen's
- * `pointerdown` but never its `pointerup`, which leaves that window waiting for the pen to lift.
+ * `pointerdown` but neither its moves nor its `pointerup`, so that contact stays open until
+ * the next press closes it (the test "a pen contact that never lifts" below).
  */
 function pointerKind(t: TestContext): Promise<PointerKind> {
   pointer ??= (async () => {
@@ -239,6 +240,38 @@ test('first start, a course, a stroke, undo and redo, trash and restore', async 
       );
       assert.equal(await strokes(app, at), 1);
       await shot(app, '4-library-with-the-course');
+    }),
+  );
+});
+
+test('a pen contact that never lifts is closed by the next press, and both are saved', async () => {
+  await withDataDir((dir) =>
+    withApp(dir, async (app) => {
+      const at = await createCourse(app, COURSE);
+      // WebKitWebDriver's pen goes down and never lifts. Before the fix the editor then waited
+      // for that lift for good: the mouse could not write, and nothing was saved.
+      await app.session.stroke('pen', await strokePoints(app, 0.3));
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const afterPen = await strokes(app, at);
+      assert.ok(afterPen <= 1, `one pen contact made ${afterPen} strokes`);
+
+      // The mouse presses: the pen cannot still be down. What it drew is kept, the mouse writes.
+      await app.session.stroke('mouse', await strokePoints(app, 0.4));
+      await waitForStrokes(app, at, 2);
+
+      // What waits for the pen to lift runs again: Rückgängig from the bar takes one stroke back.
+      await app.act('edit.undo');
+      await waitForStrokes(app, at, 1);
+      // And the pen contact is over for the rest of the app too: a tool can be picked.
+      await app.act('tool.eraser');
+      await waitFor(
+        'the eraser to be the tool',
+        () =>
+          app.session.execute<string | null>(
+            `return document.querySelector('[data-action="tool.eraser"]').getAttribute('aria-pressed');`,
+          ),
+        (pressed) => pressed === 'true',
+      );
     }),
   );
 });
@@ -480,6 +513,59 @@ test('the Linux pen helper follows its setting in the editor', async () => {
       await waitFor('the helper to switch off', status, (s) => !s.enabled);
       await app.core('prefs.set', { pen_helper: 'auto' });
       await waitFor('the helper to switch on', status, (s) => s.enabled);
+    }),
+  );
+});
+
+test('the pen helper measures its clock once: a lecture opened again subscribes without pings', async () => {
+  await withDataDir((dir) =>
+    withApp(dir, async (app) => {
+      // Count what the UI asks of the pen plugin, from the library on. Tauri's `invoke` cannot
+      // be replaced; on Linux it sends each command with `fetch` to ipc://localhost/<command>.
+      await app.session.execute(
+        `const send = window.fetch;
+         const prefix = 'ipc://localhost/' + encodeURIComponent('plugin:paigares-pen|');
+         window.__penCalls = [];
+         window.fetch = function (input, init) {
+           const url = String(input instanceof Request ? input.url : input);
+           if (url.startsWith(prefix)) window.__penCalls.push(url.slice(prefix.length));
+           return send.call(this, input, init);
+         };
+         return true;`,
+      );
+      const penCalls = (name: string) =>
+        app.session.execute<number>(
+          `return window.__penCalls.filter((c) => c === arguments[0]).length;`,
+          name,
+        );
+
+      // The first editor: status, switching on, 8 pings for the clock offset, subscribe.
+      const at = await createCourse(app, COURSE);
+      await waitFor(
+        'the first subscription',
+        () => penCalls('subscribe'),
+        (n) => n === 1,
+      );
+      assert.equal(await penCalls('now'), 8);
+
+      // Back to the course and into the lecture again, well within 30 s: a new editor with a
+      // new source, which finds the offset and subscribes at once.
+      await app.act('nav.back');
+      await waitFor(
+        'the course screen',
+        () => app.route(),
+        (r) => r === `/course/${at.course}`,
+      );
+      await app.pressHref(`/lecture/${at.section}`);
+      await place(app);
+      await app.editorReady();
+      await waitFor(
+        'the second subscription',
+        () => penCalls('subscribe'),
+        (n) => n === 2,
+      );
+      assert.equal(await penCalls('now'), 8);
+      assert.equal(await penCalls('unsubscribe'), 1);
     }),
   );
 });

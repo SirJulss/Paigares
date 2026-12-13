@@ -6,7 +6,10 @@ import {
   HELPER_POINTER_BASE,
   LATE_DOM_MS,
   MAX_DEGRADED,
+  RESYNC_MS,
+  SYNC_PINGS,
   WATCHDOG_MS,
+  createClockSync,
   createLinuxHelperSource,
   decodeMessage,
   measureOffset,
@@ -174,8 +177,10 @@ function domBatch(
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
-function setup(opts: Partial<LinuxHelperOptions> & { status?: Partial<HelperStatus> } = {}) {
-  let t = 100;
+function setup(
+  opts: Partial<LinuxHelperOptions> & { status?: Partial<HelperStatus>; at?: number } = {},
+) {
+  let t = opts.at ?? 100;
   const timers: { at: number; fn: () => void; id: number }[] = [];
   let nextId = 0;
   const clock = {
@@ -247,6 +252,8 @@ function setup(opts: Partial<LinuxHelperOptions> & { status?: Partial<HelperStat
   return {
     source,
     dom,
+    /** The page became visible again (it was hidden: the clocks may have drifted apart). */
+    visible: () => doc.dispatchEvent(new Event('visibilitychange')),
     batches,
     caps,
     calls,
@@ -490,6 +497,62 @@ describe('linux helper source', () => {
     await tick();
     expect(s.calls).toEqual(['status']);
     expect(s.source.state().subscribed).toBe(false);
+  });
+
+  const pings = (calls: string[]) => calls.filter((c) => c === 'now').length;
+
+  it('a source that mounts within 30 s of the last clock sync subscribes without pinging', async () => {
+    // Every editor mounts a source of its own. The 8 pings before `subscribe` are 8 round
+    // trips during which the pen is not the helper's yet.
+    const sync = createClockSync();
+    const first = setup({ sync });
+    await tick();
+    expect(pings(first.calls)).toBe(SYNC_PINGS);
+    first.detach();
+
+    // The next lecture opens 10 s later: the offset still holds.
+    const second = setup({ sync, at: 100 + 10_000 });
+    await tick();
+    expect(second.calls).toEqual(['status', 'set_enabled(true)', 'subscribe']);
+    expect(second.source.state().subscribed).toBe(true);
+    // Its samples are on the page clock, by the offset the first source measured.
+    second.send(5, 0, 0);
+    second.send(0);
+    expect(sampleAt(second.batches[0] as SampleBatch, 0).time).toBe(100 + 10_000);
+    second.detach();
+
+    // At exactly 30 s it still holds; after that the next mount measures again.
+    const third = setup({ sync, at: 100 + RESYNC_MS });
+    await tick();
+    expect(pings(third.calls)).toBe(0);
+    third.detach();
+    const fourth = setup({ sync, at: 100 + RESYNC_MS + 1 });
+    await tick();
+    expect(pings(fourth.calls)).toBe(SYNC_PINGS);
+    expect(fourth.calls.at(-1)).toBe('subscribe');
+  });
+
+  it('switching the helper on again soon after a sync does not ping either', async () => {
+    const s = setup();
+    await tick();
+    s.source.setMode('off');
+    await tick();
+    s.calls.length = 0;
+    s.advance(5_000);
+    s.source.setMode('auto');
+    await tick();
+    expect(s.calls).toEqual(['status', 'set_enabled(true)', 'subscribe']);
+  });
+
+  it('a window that was hidden measures the clock again at the next mount', async () => {
+    const sync = createClockSync();
+    const first = setup({ sync });
+    await tick();
+    first.visible();
+    first.detach();
+    const second = setup({ sync, at: 100 + 1_000 });
+    await tick();
+    expect(pings(second.calls)).toBe(SYNC_PINGS);
   });
 
   it('detach unsubscribes and removes the listeners', async () => {

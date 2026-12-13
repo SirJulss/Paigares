@@ -7,8 +7,12 @@
 // The helper gives up for the session after it missed three pen contacts (the engine drew them
 // from Pointer Events, so no ink is lost). The person learns that once, through the toast host,
 // which holds every toast back while the pen is down and for 2 s after (plan, P5).
+//
+// Every editor gets a source of its own, but they share the helper's clock sync: the lecture
+// opened within 30 s of the last sync subscribes without the 8 pings a first mount needs.
 
 import {
+  createClockSync,
   createLinuxHelperSource,
   tauriPenBridge,
   type LinuxHelperOptions,
@@ -46,6 +50,8 @@ export const appEnv: PenHelperEnv = {
 /** The pen helper of one window, across its editors. */
 export class PenHelper {
   readonly #env: PenHelperEnv;
+  /** The helper's clock against the page's, measured by whichever source came first. */
+  readonly #sync = createClockSync();
   #degraded = false;
 
   constructor(env: PenHelperEnv = appEnv) {
@@ -68,6 +74,7 @@ export class PenHelper {
     return this.#env.create({
       bridge: tauriPenBridge(core),
       mode,
+      sync: this.#sync,
       onDegraded: () => {
         if (this.#degraded) return;
         this.#degraded = true;

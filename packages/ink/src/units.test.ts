@@ -69,4 +69,36 @@ describe('units', () => {
     // A column shorter than the screen stays at the top.
     expect(clampView({ x: 0, y: 50, zoom: 1 }, { ...limits, columnHeight: 100 }).y).toBe(-24);
   });
+
+  /** The desk left and right of the page in CSS px, for a view of a host `width` px wide. */
+  const gutters = (view: { x: number; zoom: number }, width: number) => {
+    const s = scaleOf(view.zoom);
+    return { left: -view.x * s, right: width - (PAGE_WIDTH - view.x) * s };
+  };
+
+  it('a page fitted to the width has the same margin on both sides, at every width', () => {
+    // The beauty round of 13 December 2026: from about 700 px on the page sat at x = 2 with a
+    // strip of 30 px on its right.
+    for (const width of [360, 412, 600, 699, 700, 800, 1280, 1366, 1920, 2560, 3840]) {
+      const limits = { columnHeight: 3000, width, height: 800 };
+      const view = clampView({ x: 0, y: 0, zoom: fitWidthZoom(width, 16) }, limits);
+      const { left, right } = gutters(view, width);
+      expect(left, `left at ${width}`).toBeCloseTo(16, 6);
+      expect(right, `right at ${width}`).toBeCloseTo(16, 6);
+    }
+  });
+
+  it('a page narrower than the host is centred wherever the view was', () => {
+    for (const width of [412, 800, 1280, 1920]) {
+      const limits = { columnHeight: 3000, width, height: 800 };
+      const fit = fitWidthZoom(width);
+      for (const zoom of [fit, fit * 0.99, fit * 0.8, fit * 0.5, MIN_ZOOM]) {
+        for (const x of [-500, 0, 37, 5000]) {
+          const { left, right } = gutters(clampView({ x, y: 0, zoom }, limits), width);
+          expect(left, `${width} px, zoom ${zoom}, from ${x}`).toBeCloseTo(right, 6);
+          expect(left).toBeGreaterThanOrEqual(-1e-9);
+        }
+      }
+    }
+  });
 });

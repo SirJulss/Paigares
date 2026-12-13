@@ -14,6 +14,10 @@
 //
 // It runs no timer while idle: the watchdog's 50 ms timeout exists only after a DOM contact the
 // helper did not announce, and the clock resyncs when the pen comes into range.
+//
+// Every editor mounts a source of its own. The clock offset belongs to the helper, not to a
+// source: sources that share a {@link ClockSync} measure it once and reuse it while it is
+// younger than 30 s, so the next lecture subscribes without the 8 pings.
 
 import type { InputCaps } from '@paigares/api';
 import { createPointerSource } from './pointer';
@@ -46,7 +50,10 @@ export const WATCHDOG_MS = 50;
 export const LATE_DOM_MS = 100;
 /** After this many missed contacts the helper is off for the session. */
 export const MAX_DEGRADED = 3;
-/** The clock offset is renewed at the next proximity after this many ms. */
+/**
+ * The clock offset is renewed at the next proximity after this many ms. A source that starts
+ * while the offset is younger subscribes without measuring it again.
+ */
 export const RESYNC_MS = 30_000;
 /** Pings per clock sync; the one with the shortest round trip wins. */
 export const SYNC_PINGS = 8;
@@ -241,6 +248,23 @@ export interface HelperStatus {
   forcedOff: boolean;
 }
 
+/**
+ * The helper's clock against the page's, measured by pings. The sources of one window share it
+ * (lib/pen-source.ts of the app keeps one), so a source that mounts after another finds the
+ * offset there.
+ */
+export interface ClockSync {
+  /** Helper clock minus `performance.now()`, in ms. */
+  offset: number;
+  /** When the offset was measured, on the page clock; minus infinity before the first time. */
+  syncedAt: number;
+}
+
+/** A clock sync that has not been measured yet. */
+export function createClockSync(): ClockSync {
+  return { offset: 0, syncedAt: Number.NEGATIVE_INFINITY };
+}
+
 /** The setting "Linux-Stifthelfer": `auto` (Automatisch) or `off` (Aus). */
 export type PenHelperMode = 'auto' | 'off';
 
@@ -252,6 +276,8 @@ export interface LinuxHelperOptions {
   dom?: InputSource;
   /** The helper missed contacts {@link MAX_DEGRADED} times and is off for this session. */
   onDegraded?(): void;
+  /** The clock sync to use and renew; default: one of this source's own. */
+  sync?: ClockSync;
   /** Clock and timers; tests replace them. */
   clock?: {
     now(): number;
@@ -323,8 +349,7 @@ class GtkSource implements LinuxHelperSource {
   /** Bumped on every start and stop, so a late async answer of an old start does nothing. */
   #generation = 0;
   #degraded = 0;
-  #offset = 0;
-  #syncedAt = Number.NEGATIVE_INFINITY;
+  readonly #sync: ClockSync;
   #syncing = false;
   #near = false;
   #stroke = false;
@@ -343,6 +368,7 @@ class GtkSource implements LinuxHelperSource {
     this.#dom = options.dom ?? createPointerSource();
     this.#mode = options.mode ?? 'auto';
     this.#onDegraded = options.onDegraded;
+    this.#sync = options.sync ?? createClockSync();
     this.#clock = options.clock ?? {
       now: () => performance.now(),
       setTimeout: (fn, ms) => setTimeout(fn, ms),
@@ -527,7 +553,7 @@ class GtkSource implements LinuxHelperSource {
       const msg = decodeMessage(raw);
       if (!msg) return;
       const now = this.#clock.now();
-      this.#recordLatency(now - (msg.flush - this.#offset));
+      this.#recordLatency(now - (msg.flush - this.#sync.offset));
       this.#verified = true;
       const eraser = msg.tool === 1;
       learn({
@@ -539,7 +565,7 @@ class GtkSource implements LinuxHelperSource {
       });
       if (msg.phase === WirePhase.proximityIn) {
         this.#near = true;
-        if (now - this.#syncedAt > RESYNC_MS) void this.#sync(this.#generation);
+        if (now - this.#sync.syncedAt > RESYNC_MS) void this.#measure(this.#generation);
         return;
       }
       if (msg.phase === WirePhase.proximityOut) {
@@ -559,7 +585,7 @@ class GtkSource implements LinuxHelperSource {
         matched = false;
       }
       if (ends) this.#stroke = false;
-      const batch = toBatch(msg, this.#offset, vvOf(), this.#last);
+      const batch = toBatch(msg, this.#sync.offset, vvOf(), this.#last);
       if (!batch) return;
       const n = batch.samples.length / SAMPLE_STRIDE;
       if (n > 0) {
@@ -599,7 +625,7 @@ class GtkSource implements LinuxHelperSource {
       if (e.type === 'mouseup' ? button === 3 || button === 4 : button === 1) swallow(e);
     };
     const onVisible = () => {
-      if (doc?.visibilityState === 'visible') this.#syncedAt = Number.NEGATIVE_INFINITY;
+      if (doc?.visibilityState === 'visible') this.#sync.syncedAt = Number.NEGATIVE_INFINITY;
     };
     view?.addEventListener('contextmenu', swallow, opts);
     view?.addEventListener('auxclick', swallow, opts);
@@ -635,7 +661,7 @@ class GtkSource implements LinuxHelperSource {
     this.#latencyCount++;
   }
 
-  async #sync(generation: number): Promise<void> {
+  async #measure(generation: number): Promise<void> {
     if (this.#syncing) return;
     this.#syncing = true;
     try {
@@ -644,8 +670,8 @@ class GtkSource implements LinuxHelperSource {
         () => this.#clock.now(),
       );
       if (generation === this.#generation) {
-        this.#offset = offset;
-        this.#syncedAt = this.#clock.now();
+        this.#sync.offset = offset;
+        this.#sync.syncedAt = this.#clock.now();
       }
     } finally {
       this.#syncing = false;
@@ -662,7 +688,9 @@ class GtkSource implements LinuxHelperSource {
       if (status.forcedOff) return;
       this.#status = await this.#bridge.invoke<HelperStatus>(CMD.setEnabled, { enabled: true });
       if (!live()) return;
-      await this.#sync(generation);
+      // The offset of a sync younger than 30 s still holds, whichever source measured it: an
+      // editor that mounts again subscribes without the 8 round trips.
+      if (this.#clock.now() - this.#sync.syncedAt > RESYNC_MS) await this.#measure(generation);
       if (!live()) return;
       const channel = this.#bridge.channel((m) => this.#onMessage?.(m));
       await this.#bridge.invoke(CMD.subscribe, { channel });

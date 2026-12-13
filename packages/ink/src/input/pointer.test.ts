@@ -70,6 +70,8 @@ function setup(options?: Parameters<typeof createPointerSource>[0]) {
     ownerDocument: { defaultView: view },
     setPointerCapture: (id: number) => void captured.push(id),
     releasePointerCapture: (id: number) => void captured.splice(captured.indexOf(id), 1),
+    // The page stack below a bar of 56 px.
+    getBoundingClientRect: () => ({ left: 0, top: 56, right: 800, bottom: 600 }),
   });
   const batches: SampleBatch[] = [];
   const caps: string[] = [];
@@ -188,6 +190,93 @@ describe('pointer source', () => {
     fire('pointermove', { pointerType: 'touch', pointerId: 9, buttons: 1 });
     fire('pointerup', { pointerType: 'touch', pointerId: 9 });
     expect(batches).toEqual([]);
+  });
+
+  const seen = (batches: SampleBatch[]) =>
+    batches.map((b) => {
+      const at = sampleAt(b, sampleCount(b) - 1);
+      return `${b.kind} ${b.phase} ${at.x},${at.y}`;
+    });
+
+  it('a pointer that goes down again without having lifted ends its earlier contact first', () => {
+    // WebKitWebDriver's pen: a `pointerdown` and its moves, but no `pointerup`.
+    const { batches, fire, captured } = setup();
+    fire('pointerdown', { pointerType: 'mouse', clientX: 10, clientY: 100, buttons: 1 });
+    fire('pointermove', { pointerType: 'mouse', clientX: 30, clientY: 140, buttons: 1 });
+    fire('pointerdown', { pointerType: 'mouse', clientX: 50, clientY: 160, buttons: 1 });
+    expect(seen(batches)).toEqual([
+      'mouse down 10,100',
+      'mouse move 30,140',
+      // The contact that never lifted ends where it was last seen.
+      'mouse cancel 30,140',
+      'mouse down 50,160',
+    ]);
+    expect(batches[2]?.buttons).toBe(0);
+    expect(captured).toEqual([1]);
+    fire('pointerup', { pointerType: 'mouse', clientX: 50, clientY: 160 });
+    expect(seen(batches).at(-1)).toBe('mouse up 50,160');
+  });
+
+  it('a press of another pen or mouse anywhere in the window ends a contact that never lifted', () => {
+    const { batches, fire, view, captured } = setup();
+    fire('pointerdown', { pointerId: 2, clientX: 10, clientY: 100, buttons: 1, pressure: 0.3 });
+    fire('pointermove', { pointerId: 2, clientX: 30, clientY: 140, buttons: 1, pressure: 0.3 });
+    // A palm or a finger next to the pen ends nothing.
+    fire('pointerdown', { pointerType: 'touch', pointerId: 5, clientX: 300, clientY: 20 }, view);
+    expect(batches).toHaveLength(2);
+    // A click on a button of the bar: the pen cannot still be down.
+    fire('pointerdown', { pointerType: 'mouse', pointerId: 1, clientX: 300, clientY: 20 }, view);
+    expect(seen(batches)).toEqual(['pen down 10,100', 'pen move 30,140', 'pen cancel 30,140']);
+    expect(captured).toEqual([]);
+    // Whatever the old contact still sends is nothing.
+    fire('pointermove', { pointerId: 2, clientX: 60, clientY: 140, buttons: 1, pressure: 0.3 });
+    fire('pointerup', { pointerId: 2, clientX: 60, clientY: 140 });
+    expect(batches).toHaveLength(3);
+  });
+
+  it('a press the capture of a contact that never lifted brought here from the bar is no contact', () => {
+    const { batches, fire, target, view, captured } = setup();
+    fire('pointerdown', { pointerType: 'mouse', clientX: 10, clientY: 100, buttons: 1 });
+    // The same pointer presses a button above the page stack; its capture retargets the event.
+    const press = new FakePointerEvent('pointerdown', {
+      pointerType: 'mouse',
+      clientX: 300,
+      clientY: 20,
+      buttons: 1,
+    });
+    // The window's capture phase sees it first, then the element that holds the capture.
+    view.dispatchEvent(press);
+    target.dispatchEvent(press);
+    expect(seen(batches)).toEqual(['mouse down 10,100', 'mouse cancel 10,100']);
+    expect(press.defaultPrevented).toBe(false);
+    expect(captured).toEqual([]);
+    // The next press on the page writes.
+    fire('pointerdown', { pointerType: 'mouse', clientX: 40, clientY: 200, buttons: 1 });
+    expect(seen(batches).at(-1)).toBe('mouse down 40,200');
+  });
+
+  it('a cancelled contact ends where it was last seen, whatever the event says', () => {
+    const { batches, fire } = setup();
+    fire('pointerdown', { pointerId: 2, clientX: 10, clientY: 100, buttons: 1, pressure: 0.3 });
+    fire('pointermove', { pointerId: 2, clientX: 30, clientY: 140, buttons: 1, pressure: 0.3 });
+    // Browsers report a `pointercancel` at 0, 0.
+    fire('pointercancel', { pointerId: 2, clientX: 0, clientY: 0 });
+    expect(seen(batches)).toEqual(['pen down 10,100', 'pen move 30,140', 'pen cancel 30,140']);
+    fire('pointermove', { pointerId: 2, clientX: 60, clientY: 140, buttons: 1, pressure: 0.3 });
+    expect(batches).toHaveLength(3);
+  });
+
+  it('a lost pointer capture without a lift ends the contact', () => {
+    const { batches, fire } = setup();
+    fire('pointerdown', { pointerId: 2, clientX: 10, clientY: 100, buttons: 1, pressure: 0.3 });
+    fire('pointermove', { pointerId: 2, clientX: 30, clientY: 140, buttons: 1, pressure: 0.3 });
+    fire('lostpointercapture', { pointerId: 2 });
+    expect(seen(batches)).toEqual(['pen down 10,100', 'pen move 30,140', 'pen cancel 30,140']);
+    // After a lift it is the capture's ordinary end.
+    fire('pointerdown', { pointerId: 2, clientX: 10, clientY: 100, buttons: 1, pressure: 0.3 });
+    fire('pointerup', { pointerId: 2, clientX: 12, clientY: 100 });
+    fire('lostpointercapture', { pointerId: 2 });
+    expect(seen(batches).slice(3)).toEqual(['pen down 10,100', 'pen up 12,100']);
   });
 
   it('leaves pens to the helper when told so', () => {

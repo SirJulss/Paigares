@@ -43,6 +43,12 @@ export interface Viewport {
   zoom: number;
   /** The screen's top-left corner in column units. */
   column: { x: Units; y: Units };
+  /**
+   * The desk around the page column in CSS px: how far the page's left and right edges and the
+   * top of the first page are inside the host's edges. 0 where the page reaches the host's edge
+   * or goes past it. For what the app pins to the page's corner (the page indicator).
+   */
+  desk: { left: number; right: number; top: number };
 }
 
 /** The current selection of the lasso. */

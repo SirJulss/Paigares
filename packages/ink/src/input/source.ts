@@ -27,8 +27,12 @@ export type SampleKind = 'pen' | 'eraser' | 'touch' | 'mouse';
  * - `down`: the first sample of a contact, alone in its batch;
  * - `move`: samples while touching;
  * - `up`: the last sample of a contact, alone in its batch; the stroke is kept;
- * - `cancel`: the system took the contact away (`pointercancel`, GTK grab broken, screen
- *   rotation, palm rejection by the source). The engine drops the live stroke;
+ * - `cancel`: the contact ended without a lift. The system took it away (`pointercancel`, GTK
+ *   grab broken, a lost pointer capture), or the source found that its lift was lost (the same
+ *   pointer or another pen or mouse went down). A pen's or a mouse's stroke ends at its last
+ *   sample and is kept: ink is never thrown away because a contact ended oddly. A finger's
+ *   stroke is dropped, because the system's palm rejection and its gestures arrive this way.
+ *   The batch carries the last known position; it is not a sample of the stroke;
  * - `leave`: a hovering pen left range. Never ends a contact: a pen that is down ends with `up`
  *   or `cancel`.
  */

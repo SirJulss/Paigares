@@ -259,3 +259,177 @@ test('the same layout again sends nothing to the renderer', async ({ page }) => 
   expect(result?.same).toBe(result?.start);
   expect(result?.changed).toBeGreaterThan(result?.start ?? 0);
 });
+
+// ----- a contact that never ends (rework of 13 December 2026) -----
+//
+// WebKitWebDriver's pen sends a `pointerdown` and its moves but never a `pointerup`. Before the
+// fix the engine then stayed pen-down for good: no `op`, no `pen {down: false}`, every later
+// press of that pointer ignored, and the capture kept the rest of the app from its clicks.
+
+const STUCK = 7001;
+
+/** A pen goes down at the first point, moves along the others and does not lift. */
+async function press(page: Page, points: [number, number][], pointerId = STUCK): Promise<void> {
+  await page.evaluate(
+    async ([list, id]) => {
+      const host = document.getElementById('host') as HTMLElement;
+      const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      const event = (name: string, [x, y]: [number, number]) =>
+        new PointerEvent(name, {
+          pointerId: id,
+          pointerType: 'pen',
+          clientX: x,
+          clientY: y,
+          pressure: 0.5,
+          buttons: 1,
+          button: name === 'pointermove' ? -1 : 0,
+          bubbles: true,
+          cancelable: true,
+        });
+      host.dispatchEvent(event('pointerdown', list[0] as [number, number]));
+      for (const p of list.slice(1)) {
+        await frame();
+        host.dispatchEvent(event('pointermove', p));
+      }
+      await frame();
+    },
+    [points, pointerId] as const,
+  );
+}
+
+const state = (page: Page) =>
+  page.evaluate(() => {
+    const bench = window.bench;
+    if (!bench) throw new Error('no bench');
+    return {
+      events: bench.events.filter((e) => e === 'down' || e === 'up'),
+      ops: bench.ops.map((op) => (op.type === 'add' ? `add ${op.records.length}` : op.type)),
+      strokes: bench.engine.strokeCount(bench.pages[0] ?? ''),
+    };
+  });
+
+/** What ends a contact whose lift never arrives, each run inside the page. */
+const ENDERS: Record<string, (id: number) => void> = {
+  'the window loses the focus': () => window.dispatchEvent(new Event('blur')),
+  'the page is hidden': () => {
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+  },
+  'its pointer capture is lost': (id) =>
+    document
+      .getElementById('host')
+      ?.dispatchEvent(new PointerEvent('lostpointercapture', { pointerId: id, bubbles: true })),
+  'the system cancels it': (id) =>
+    document
+      .getElementById('host')
+      ?.dispatchEvent(
+        new PointerEvent('pointercancel', { pointerId: id, pointerType: 'pen', bubbles: true }),
+      ),
+  'another pointer goes down somewhere in the window': () =>
+    document.body.dispatchEvent(
+      new PointerEvent('pointerdown', {
+        pointerId: 1,
+        pointerType: 'mouse',
+        clientX: 5,
+        clientY: 5,
+        buttons: 1,
+        bubbles: true,
+      }),
+    ),
+  'the editor closes it': () => window.bench?.engine.finishStroke(),
+};
+
+for (const [name, end] of Object.entries(ENDERS)) {
+  test(`a contact that never lifts ends when ${name}, and its stroke is kept`, async ({ page }) => {
+    await open(page);
+    await press(page, line(300, 300, 500, 300));
+    expect(await state(page)).toEqual({ events: ['down'], ops: [], strokes: 0 });
+
+    await page.evaluate(`(${end.toString()})(${STUCK})`);
+    expect(await state(page)).toEqual({ events: ['down', 'up'], ops: ['add 1'], strokes: 1 });
+    await settle(page);
+
+    // The engine is not stuck: the next contact writes and is saved as well.
+    await stroke(page, line(300, 360, 500, 360));
+    await settle(page);
+    expect(await state(page)).toEqual({
+      events: ['down', 'up', 'down', 'up'],
+      ops: ['add 1', 'add 1'],
+      strokes: 2,
+    });
+  });
+}
+
+test('a pointer that goes down again without having lifted keeps its first stroke and writes the second', async ({
+  page,
+}) => {
+  await open(page);
+  await press(page, line(300, 300, 500, 300));
+  await press(page, line(300, 360, 500, 360));
+  expect(await state(page)).toEqual({ events: ['down', 'up', 'down'], ops: ['add 1'], strokes: 1 });
+  await page.evaluate((id) => {
+    document.getElementById('host')?.dispatchEvent(
+      new PointerEvent('pointerup', {
+        pointerId: id,
+        pointerType: 'pen',
+        clientX: 500,
+        clientY: 360,
+        bubbles: true,
+      }),
+    );
+  }, STUCK);
+  await settle(page);
+  expect(await state(page)).toEqual({
+    events: ['down', 'up', 'down', 'up'],
+    ops: ['add 1', 'add 1'],
+    strokes: 2,
+  });
+});
+
+test('a contact that goes on after the window lost the focus writes on in a new stroke', async ({
+  page,
+}) => {
+  await open(page);
+  await press(page, line(300, 300, 400, 300));
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  expect(await state(page)).toEqual({ events: ['down', 'up'], ops: ['add 1'], strokes: 1 });
+
+  // The pen was on the page all along: the rest of the word is not left out.
+  await page.evaluate(async (id) => {
+    const host = document.getElementById('host') as HTMLElement;
+    const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    const event = (name: string, x: number, buttons: number) =>
+      new PointerEvent(name, {
+        pointerId: id,
+        pointerType: 'pen',
+        clientX: x,
+        clientY: 300,
+        pressure: buttons ? 0.5 : 0,
+        buttons,
+        button: name === 'pointermove' ? -1 : 0,
+        bubbles: true,
+        cancelable: true,
+      });
+    for (let x = 410; x <= 500; x += 10) {
+      host.dispatchEvent(event('pointermove', x, 1));
+      await frame();
+    }
+    host.dispatchEvent(event('pointerup', 500, 0));
+  }, STUCK);
+  await settle(page);
+  const after = await state(page);
+  expect(after).toEqual({
+    events: ['down', 'up', 'down', 'up'],
+    ops: ['add 1', 'add 1'],
+    strokes: 2,
+  });
+  // The second stroke holds the samples that came after the pause, not just a dot.
+  const widths = await page.evaluate(() => {
+    const bench = window.bench;
+    if (!bench) return [];
+    const bounds = bench.engine.inkBounds(bench.pages[0] ?? '');
+    return bounds ? [bounds.w] : [];
+  });
+  expect(widths[0]).toBeGreaterThan(120);
+});

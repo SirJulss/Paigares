@@ -57,8 +57,10 @@ export function fitWidthZoom(hostWidth: number, margin = 0): number {
 }
 
 /**
- * Keeps the column on screen: a column narrower than the host is centred, a wider one cannot
- * leave it; vertically the view stops at the first and last page, with `slack` units of desk.
+ * Keeps the column on screen. A page that fits into the host's width is centred, with the same
+ * desk on both sides whatever the zoom; a wider one cannot leave the host and shows at most
+ * `slack` units of desk beside it. Vertically the view stops at the first and last page, with
+ * `slack` units of desk.
  */
 export function clampView(view: ViewState, limits: ViewLimits, slack = 24): ViewState {
   const zoom = clampZoom(view.zoom);
@@ -66,7 +68,9 @@ export function clampView(view: ViewState, limits: ViewLimits, slack = 24): View
   const visibleW = limits.width / s;
   const visibleH = limits.height / s;
   let x: number;
-  if (visibleW >= PAGE_WIDTH + 2 * slack) {
+  // The tolerance is for a page fitted exactly: its width divided by the scale may come out a
+  // rounding error below the page width.
+  if (visibleW >= PAGE_WIDTH - 1e-6) {
     x = (PAGE_WIDTH - visibleW) / 2;
   } else {
     x = Math.min(PAGE_WIDTH + slack - visibleW, Math.max(-slack, view.x));
