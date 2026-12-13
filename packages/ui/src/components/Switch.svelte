@@ -45,9 +45,11 @@
     cursor: pointer;
   }
 
+  /* The switch keeps the row's end even when a caller caps the label's measure. */
   .track {
     display: inline-flex;
     flex: none;
+    margin-inline-start: auto;
     align-items: center;
     width: calc(var(--space-24) * 2);
     height: var(--space-24);

@@ -153,15 +153,17 @@
             <label class="theme-name" for="{uid}-theme-{tone}">
               {tone === 'light' ? m.theme_light() : m.theme_dark()}
             </label>
-            <div class="sample" aria-hidden="true">
-              <span class="paper" data-theme={current}>
+            <!-- The swatch beside the field: the theme's paper with three of its inks, small, so
+                 the section stays short and a light theme does not glare in dark mode. -->
+            <div class="field-row">
+              <span class="sample" data-theme={current} aria-hidden="true">
                 <span class="stroke ink"></span>
                 <span class="stroke blue"></span>
                 <span class="stroke red"></span>
               </span>
-            </div>
-            <!-- The app's own field: the native arrow gives way to the chevron the pen rows use. -->
-            <span class="select">
+              <!-- The app's own field: the native arrow gives way to the chevron the pen rows
+                   use. -->
+              <span class="select">
               <select
                 id="{uid}-theme-{tone}"
                 value={current}
@@ -179,7 +181,8 @@
                 {/each}
               </select>
               <span class="select-chevron"><Icon name="chevron-right" /></span>
-            </span>
+              </span>
+            </div>
           </div>
         {/each}
       </div>
@@ -241,7 +244,7 @@
                 role="group"
                 aria-label={m.action_pen({ number: i + 1 })}
               >
-                <PenEditor {pen} {locale} onchange={(next) => setPen(i, next)} />
+                <PenEditor {pen} {locale} wide onchange={(next) => setPen(i, next)} />
               </div>
             {/if}
           </li>
@@ -363,12 +366,21 @@
     font: var(--type-secondary);
   }
 
-  /* Each card reads top to bottom as one unit: name, sample, select. Stacked cards sit further
-   * apart than the parts of one card. */
+  /* Each card reads top to bottom as one unit: the name over the swatch and the select. */
   .themes {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(calc(var(--space-64) * 4), 1fr));
-    gap: var(--space-32) var(--space-16);
+    gap: var(--space-16);
+  }
+
+  .field-row {
+    display: flex;
+    gap: var(--space-8);
+  }
+
+  .field-row .select {
+    flex: 1;
+    min-width: 0;
   }
 
   .theme-card {
@@ -380,26 +392,23 @@
     font: var(--type-label);
   }
 
-  /* The card sits on the current surface; only its page sample renders the chosen theme's
-   * tokens (paper, three inks). No ring: the segmented control above already says which tone
-   * is in use, and a second accent ring read as focus. */
+  /* The swatch renders the chosen theme's tokens (paper, three inks) in a square as high as the
+   * field. No ring: the segmented control above already says which tone is in use. */
   .sample {
-    display: flex;
-    border-radius: var(--radius-paper);
-  }
-
-  .sample .paper {
     display: grid;
-    flex: 1;
-    gap: var(--space-8);
+    flex: none;
+    align-content: center;
+    gap: var(--space-4);
+    width: var(--size-target);
+    height: var(--size-target);
     border: 1px solid var(--paper-edge);
-    border-radius: var(--radius-paper);
-    padding: var(--space-12);
+    border-radius: var(--radius-control);
+    padding: var(--space-8);
     background: var(--paper);
   }
 
   .stroke {
-    height: var(--space-4);
+    height: calc(var(--space-4) / 2);
     border-radius: var(--radius-round);
   }
 
@@ -531,12 +540,15 @@
     font: var(--type-secondary);
   }
 
-  /* A switch sits at the end of its label's line, so the row keeps the hints' measure: on wide
-   * windows the switch stays next to the sentence it belongs to. */
+  /* The switches end on the same right edge as the Stifte card and the theme fields; only the
+   * label text keeps the measure. */
   .rows {
     display: grid;
-    max-width: 65ch;
     gap: var(--space-4);
+  }
+
+  .rows :global(.text) {
+    max-width: 65ch;
   }
 
   .load-error {
