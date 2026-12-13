@@ -49,6 +49,18 @@ class Toaster {
     this.#arm();
   }
 
+  /**
+   * The toast's action was chosen: the toast closes and the action runs. The action is taken
+   * before the toast goes, because closing clears `current` (a click handler reading it afterwards
+   * finds nothing).
+   */
+  act(id: number): void | Promise<void> {
+    if (this.current?.id !== id) return;
+    const action = this.current.action;
+    this.dismiss(id);
+    return action?.run();
+  }
+
   /** Closes the toast with this id, or whatever is shown or still waiting to be shown. */
   dismiss(id?: number) {
     if (id !== undefined && this.current?.id !== id) return;

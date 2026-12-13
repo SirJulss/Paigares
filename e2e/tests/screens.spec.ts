@@ -161,13 +161,17 @@ test.describe('Kurs', () => {
 test.describe('Kurs header on a phone, 412 × 915 with touch', () => {
   test.use({ viewport: { width: 412, height: 915 }, hasTouch: true, locale: 'de-DE' });
 
-  test('name, meta line and row text share one left edge; the top padding is the gutter', async ({
+  test('name, meta line and first sheet share one left edge; the top padding is the gutter', async ({
     page,
   }) => {
     await openFirstCourse(page);
     const h1 = await page.getByRole('heading', { level: 1 }).boundingBox();
     const meta = await page.locator('p.meta').boundingBox();
-    const row = await page.locator('.screen-row .name').first().boundingBox();
+    const row = await page
+      .getByRole('list', { name: 'Vorlesungen' })
+      .getByRole('link')
+      .first()
+      .boundingBox();
     expect(Math.abs((h1?.x ?? 0) - (meta?.x ?? 99))).toBeLessThanOrEqual(1);
     expect(Math.abs((h1?.x ?? 0) - (row?.x ?? 99))).toBeLessThanOrEqual(1);
     const back = await page.locator('[data-action="nav.back"]').boundingBox();
@@ -192,7 +196,7 @@ test.describe('Editor', () => {
 
   test('the pen popover shows the seven inks in one row and no pressure hint', async ({ page }) => {
     await openFirstCourse(page);
-    await page.locator('.screen-row').first().click();
+    await page.getByRole('link', { name: /^Seite \d+ von Vorlesung \d+$/ }).first().click();
     await expect(page.locator('.stage')).toHaveAttribute('aria-busy', 'false');
     await page.locator('[data-action="pen.1"]').click();
     const dialog = page.getByRole('dialog');
@@ -211,7 +215,7 @@ test.describe('Editor on a phone, 360 × 800 with touch', () => {
 
   test('the seven inks keep one row with 48 px targets', async ({ page }) => {
     await openFirstCourse(page);
-    await page.locator('.screen-row').first().click();
+    await page.getByRole('link', { name: /^Seite \d+ von Vorlesung \d+$/ }).first().click();
     await expect(page.locator('.stage')).toHaveAttribute('aria-busy', 'false');
     await page.locator('[data-action="pen.1"]').click();
     const boxes = await page
@@ -232,7 +236,7 @@ test.describe('Editor on a phone, 360 × 800 with touch', () => {
 
   test('the Lasso from ⋮ shows on ⋮ and the selection bar can end it', async ({ page }) => {
     await openFirstCourse(page);
-    await page.locator('.screen-row').first().click();
+    await page.getByRole('link', { name: /^Seite \d+ von Vorlesung \d+$/ }).first().click();
     await expect(page.locator('.stage')).toHaveAttribute('aria-busy', 'false');
     const more = page.locator('[data-action="more.open"]');
     await expect(more).not.toHaveClass(/active/);

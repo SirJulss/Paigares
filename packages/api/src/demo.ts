@@ -68,6 +68,12 @@ interface CoursePlan {
   lectures: readonly LecturePlan[];
 }
 
+/**
+ * The demo's one item in the trash: Vorlesung 8 of Programmieren, so Programmieren keeps 14
+ * lectures (1 to 7 and 9 to 15) and the Papierkorb shows "Vorlesung 8" as its specs and tests do.
+ */
+const TRASHED = { course: 1, lecture: 8 } as const;
+
 const FULL: PagePlan = { fill: 1 };
 const page = (fill: number, ...first: Block[]): PagePlan => ({ fill, first });
 
@@ -106,9 +112,9 @@ const THEORY: Record<number, readonly PagePlan[]> = {
 const PLANS: readonly CoursePlan[] = [
   { lectures: weekly([2026, 10, 18], [8, 15], 8, (n) => THEORY[n] ?? [FULL]) },
   {
-    lectures: weekly([2026, 8, 31], [10, 0], 14, (n) => [
+    lectures: weekly([2026, 8, 31], [10, 0], 15, (n) => [
       n % 3 === 0 ? page(0.4, 'table') : page(0.4),
-      ...(n === 14 ? [page(0.3)] : []),
+      ...(n === 15 ? [page(0.3)] : []),
     ]),
   },
   { lectures: weekly([2026, 11, 3], [9, 45], 6, () => [page(0.5, 'formula')]) },
@@ -519,7 +525,7 @@ class DemoBackend extends MockBackend {
 /**
  * A MockBackend with the demo data: seven courses with their lectures and synthetic ink
  * (Theoretische Informatik with 8 lectures and 24 pages first in the library), one lecture of
- * Programmieren in the trash.
+ * Programmieren (Vorlesung 8) in the trash.
  *
  * Dates: the specs' dates (Vorlesung 8 of Theoretische Informatik on 6 December 2026) hold when
  * `now` is in the week from 13 December 2026, 09:00; at other times every date moves by whole
@@ -537,7 +543,14 @@ export function demoBackend(language: DemoLanguage, options: MockOptions = {}): 
   const names = DEMO_COURSES[language];
 
   // Courses, lectures and the ink of first pages directly; later pages through `ink.add`.
-  const later: { course: DocId; section: SectionId; at: number; ink: Uint8Array[] }[] = [];
+  const later: {
+    course: DocId;
+    section: SectionId;
+    at: number;
+    ink: Uint8Array[];
+    /** Strokes written onto the same page later, at `finish.at`. */
+    finish?: { at: number; ink: Uint8Array[] };
+  }[] = [];
   PLANS.forEach((plan, c) => {
     const first = plan.lectures[0];
     const created = (first ? time(first.at) : now) - DAY_MS;
@@ -547,39 +560,58 @@ export function demoBackend(language: DemoLanguage, options: MockOptions = {}): 
       const n = i + 1;
       const start = time(lecture.at);
       at = start;
+      if (c === TRASHED.course && n === TRASHED.lecture) {
+        // In the trash since one hour before `now`; its number stays taken.
+        mock.seedLecture(course, n, start, now - HOUR_MS);
+        return;
+      }
       const { section, page: first } = mock.seedLecture(course, n, start);
       lecture.pages.forEach((p, k) => {
         const t0 = start + k * 25 * 60_000;
         const ink = drawPage(c * 1_000_003 + n * 101 + (k + 1) * 7919, k + 1, p, t0);
         if (k === 0) {
           if (ink.length > 0) mock.seedInk(first, ink);
+        } else if (c === 0 && n === plan.lectures.length && k === lecture.pages.length - 1) {
+          // Theoretische Informatik, last page of Vorlesung 8: its last four strokes were
+          // written on 12 December 2026, 18:00, so the course is the latest change in the
+          // library and comes first.
+          const split = Math.max(0, ink.length - 4);
+          later.push({
+            course,
+            section,
+            at: t0,
+            ink: ink.slice(0, split),
+            finish: { at: time([2026, 12, 12, 18, 0]), ink: ink.slice(split) },
+          });
         } else later.push({ course, section, at: t0, ink });
       });
     });
-    // Programmieren: one lecture in the trash, so lecture numbers stay unique.
-    if (c === 1) {
-      at = now - DAY_MS;
-      mock.seedLecture(course, plan.lectures.length + 1, now - DAY_MS, now - HOUR_MS);
-    }
   });
   at = undefined;
 
   mock.seed(async (call) => {
     const { session } = await call('session.open', {});
-    const addPage = async (course: DocId, section: SectionId, when: number, ink: Uint8Array[]) => {
-      const id = mock.newId();
+    const addInk = async (
+      page: DocId,
+      when: number,
+      ink: Uint8Array[],
+      new_page?: { course: DocId; section: SectionId },
+    ) => {
       const records = ink.map((stroke) => ({ id: mock.newId(), stroke }));
       at = when;
       await call('ink.add', {
         session,
-        page: id,
-        new_page: { course, section },
-        payload: encodeInkBatch({ page: id, rev: 0, records }),
+        page,
+        ...(new_page ? { new_page } : {}),
+        payload: encodeInkBatch({ page, rev: 0, records }),
       });
-      return id;
     };
     try {
-      for (const p of later) await addPage(p.course, p.section, p.at, p.ink);
+      for (const p of later) {
+        const id = mock.newId();
+        await addInk(id, p.at, p.ink, { course: p.course, section: p.section });
+        if (p.finish) await addInk(id, p.finish.at, p.finish.ink);
+      }
     } finally {
       at = undefined;
       await call('session.close', { session });

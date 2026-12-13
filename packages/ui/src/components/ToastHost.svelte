@@ -30,16 +30,8 @@
       >
         <p>{toast.message}</p>
         {#if toast.action}
-          {@const action = toast.action}
-          <button
-            type="button"
-            class="action"
-            onclick={() => {
-              toasts.dismiss(toast.id);
-              void action.run();
-            }}
-          >
-            {action.label}
+          <button type="button" class="action" onclick={() => void toasts.act(toast.id)}>
+            {toast.action.label}
           </button>
         {/if}
         <button

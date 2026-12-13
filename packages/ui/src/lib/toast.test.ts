@@ -114,3 +114,35 @@ describe('toasts and the pen (plan, P5)', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 });
+
+describe('toast actions', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    toasts.pen(true);
+    toasts.pen(false);
+    vi.advanceTimersByTime(PEN_QUIET_MS);
+  });
+  afterEach(() => {
+    toasts.dismiss();
+    vi.useRealTimers();
+  });
+
+  it('runs the action of the shown toast once and closes the toast', () => {
+    const run = vi.fn();
+    toasts.show({ message: 'a', action: { label: 'Rückgängig', run } });
+    const id = toasts.current?.id ?? -1;
+    toasts.act(id);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(toasts.current).toBeUndefined();
+  });
+
+  it('ignores a toast that is no longer the shown one', () => {
+    const run = vi.fn();
+    toasts.show({ message: 'a', action: { label: 'x', run } });
+    const id = toasts.current?.id ?? -1;
+    toasts.show({ message: 'b' });
+    toasts.act(id);
+    expect(run).not.toHaveBeenCalled();
+    expect(toasts.current?.message).toBe('b');
+  });
+});

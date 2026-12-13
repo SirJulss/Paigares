@@ -254,7 +254,7 @@ Each has at most 2 pages per lecture with one third to two thirds of a page of i
 
 | Course | Lectures | Weekday and first date | Ink |
 | --- | --- | --- | --- |
-| Programmieren | 14 (the long course) | Mondays from 31 August 2026 to 30 November 2026 | page 1 of every lecture to 40 %, a table on every third; Vorlesung 14 with 2 pages |
+| Programmieren | 14 (the long course): Vorlesung 1 to 7 and 9 to 15 | Mondays from 31 August 2026 to 7 December 2026 | page 1 of every lecture to 40 %, a table on every third; Vorlesung 15 with 2 pages |
 | Lineare Algebra | 6 | Tuesdays from 3 November 2026 | page 1 to 50 % with one formula each |
 | Digitaltechnik | 5 | Wednesdays from 11 November 2026 | page 1 to 40 %, an automaton in Vorlesung 5 |
 | Webengineering | 3 | Thursdays from 26 November 2026 | page 1 to 30 % |
@@ -265,11 +265,11 @@ The English demo uses the course names of `DEMO_COURSES.en` with the same data.
 
 ### Trash
 
-- One lecture of Programmieren in the trash, as today (Vorlesung 15, trashed one hour before `now`), so lecture numbers stay unique.
-- **One page in the trash:** Vorlesung 7 of Theoretische Informatik had a sixth page, with ink to 20 %, trashed on 12 December 2026 at 18:00. The Papierkorb lists it as "Seite 6, Vorlesung 7, Theoretische Informatik"; the Kurs screen still says 5 Seiten.
+- One lecture of Programmieren in the trash: Vorlesung 8 (19 October 2026), trashed one hour before `now`. Its number stays taken, so the live lectures are 1 to 7 and 9 to 15. The Papierkorb shows "Vorlesung 8" as its spec and tests (`e2e/tests/trash.spec.ts`) expect.
+- Nothing else. An earlier draft also put a page of Theoretische Informatik in the trash; it was dropped, because the library and Papierkorb specs and their tests count one item in the demo's trash, and the Kurs screen does not need it (a trashed page is simply absent from `page.list`, which the mock's own tests cover).
 
 ### How the demo is seeded
 
-`demoBackend` (in `packages/api/src/demo.ts`) seeds courses, lectures and the ink of first pages directly (`seedCourse`, `seedLecture`, `seedInk`). Every further page comes into being the way the contract makes pages, with its first ink: `ink.add` with `new_page`, in a seeding session that is closed afterwards; the trashed page goes through `page.trash`. The backend answers calls from outside only once the seed is in, and its latency (`latency=1500`) applies to those calls only. No `seedPage` in `mock.ts` is needed. Dates: the dates above hold when `now` is in the week from 13 December 2026, 09:00; at other times every date moves by whole weeks. Theoretische Informatik is first in the library because the trashed page (12 December 2026, 18:00) is its latest change.
+`demoBackend` (in `packages/api/src/demo.ts`) seeds courses, lectures and the ink of first pages directly (`seedCourse`, `seedLecture`, `seedInk`). Every further page comes into being the way the contract makes pages, with its first ink: `ink.add` with `new_page`, in a seeding session that is closed afterwards. The backend answers calls from outside only once the seed is in, and its latency (`latency=1500`) applies to those calls only. No `seedPage` in `mock.ts` is needed. Dates: the dates above hold when `now` is in the week from 13 December 2026, 09:00; at other times every date moves by whole weeks. Theoretische Informatik is first in the library because the last four strokes of Vorlesung 8's page 3 were written on 12 December 2026 at 18:00 (a second `ink.add` on that page), its latest change.
 
 The thumbnails-pending state holds the painter (`?thumbs=hold`, `ThumbnailPainterOptions.hold`), not the backend.
