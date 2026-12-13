@@ -94,7 +94,7 @@ Row 5: one call per action.
 
 | Date | Loop | Minimalismus | Gesamtwirkung hell | Gesamtwirkung dunkel | Praktikabilität | Zu viel? | Result | Evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| | 1 | | | | | | not run | none yet |
+| 13 December 2026 | 3 | 8 | 8 (R1, 412x915) to 9 | 8 (R1, 412x915) to 9 | 8 | Nein | pass (uncalibrated; rare tier, bar 8; open findings become issues) | [docs/reviews/trash/2026-12-13/](../reviews/trash/2026-12-13/summary.md) |
 
 ## Open questions
 

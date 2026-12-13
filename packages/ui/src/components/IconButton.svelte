@@ -3,6 +3,8 @@
   (48 px with touch or pen, 40 px with a mouse only). Its accessible name is the registry label;
   a real tooltip shows the same label and the shortcut on hover and keyboard focus (never
   `title`). Toggle buttons set aria-pressed; menu buttons aria-haspopup and aria-expanded.
+  A menu button that holds the active tool (the editor's ⋮ with the Lasso on a phone) shows the
+  pressed look through `active`, without turning into a toggle; its description says why.
 -->
 <script lang="ts">
   import type { Snippet } from 'svelte';
@@ -19,6 +21,8 @@
     /** Where the counting rule puts it (`bar`, `slot`, `header`, `context`, …). */
     place?: string;
     pressed?: boolean | undefined;
+    /** The pressed look without aria-pressed: the menu behind this button holds the active tool. */
+    active?: boolean | undefined;
     haspopup?: 'menu' | 'dialog' | undefined;
     expanded?: boolean | undefined;
     tooltip?: 'below' | 'above' | 'none';
@@ -36,6 +40,7 @@
     action,
     place,
     pressed,
+    active,
     haspopup,
     expanded,
     tooltip = 'below',
@@ -52,7 +57,7 @@
   <button
     bind:this={ref}
     type="button"
-    class="icon-button"
+    class={['icon-button', { active }]}
     aria-label={label}
     aria-pressed={pressed}
     aria-haspopup={haspopup}
@@ -97,7 +102,8 @@
     -webkit-tap-highlight-color: transparent;
   }
 
-  .icon-button[aria-pressed='true'] {
+  .icon-button[aria-pressed='true'],
+  .icon-button.active {
     background: var(--accent-soft);
     color: var(--accent);
   }
@@ -111,7 +117,8 @@
       background: var(--hover-overlay);
     }
 
-    .icon-button[aria-pressed='true']:hover {
+    .icon-button[aria-pressed='true']:hover,
+    .icon-button.active:hover {
       background: var(--accent-soft);
     }
   }

@@ -3,6 +3,9 @@
   öffnet Farbe, Breite, Werkzeug"). Used in the editor's pen popover and in Einstellungen. Every
   change applies at once. Pen type and colour are content choices; the width slider is the one
   control (counting rule for context surfaces).
+  Stiftart is one segmented control (four segments in one frame); the seven inks keep one row at
+  every width. In the popover the editor stays compact; in Einstellungen (`wide`) it takes the
+  width of its row and, from 560 px, splits into two columns: Stiftart beside Farbe and Breite.
 -->
 <script lang="ts">
   import type { PenColour, PenPreset } from '@paigares/api';
@@ -28,9 +31,11 @@
     pen: PenPreset;
     locale: Locale;
     onchange: (pen: PenPreset) => void;
+    /** Einstellungen: fill the row, two columns when there is room, with the pressure note. */
+    wide?: boolean;
   }
 
-  let { pen, locale, onchange }: Props = $props();
+  let { pen, locale, onchange, wide = false }: Props = $props();
   const uid = $props.id();
 
   const colours = $derived<PenColour[]>(
@@ -42,66 +47,90 @@
   const mm = $derived(formatNumber(widthInMm(pen.width), locale));
 </script>
 
-<div class="editor">
-  <fieldset>
-    <legend>{m.pen_type()}</legend>
-    <div class="tools">
-      {#each TOOLS as tool (tool)}
-        <label class={['tool', { checked: tool === pen.tool }]} data-place="row">
-          <input
-            type="radio"
-            name="{uid}-tool"
-            checked={tool === pen.tool}
-            onchange={() => onchange(withTool(pen, tool))}
-          />
-          <Icon name={toolIcon(tool)} size="menu" />
-          <span>{toolName(tool)}</span>
-        </label>
-      {/each}
-    </div>
-  </fieldset>
+<div class={['editor', { wide }]}>
+  <div class="body">
+    <fieldset class="type">
+      <legend>{m.pen_type()}</legend>
+      <div class="tools">
+        {#each TOOLS as tool (tool)}
+          <label class={['tool', { checked: tool === pen.tool }]} data-place="row">
+            <input
+              type="radio"
+              name="{uid}-tool"
+              checked={tool === pen.tool}
+              onchange={() => onchange(withTool(pen, tool))}
+            />
+            <Icon name={toolIcon(tool)} size="menu" />
+            <span>{toolName(tool)}</span>
+          </label>
+        {/each}
+      </div>
+      {#if wide && pen.tool === 'fountain'}<p class="note">{m.pen_pressure_note()}</p>{/if}
+    </fieldset>
 
-  <fieldset>
-    <legend>{m.action_colour()}<span class="value">{colourName(pen.colour)}</span></legend>
-    <div class="swatches">
-      {#each colours as colour (JSON.stringify(colour))}
-        <label class="swatch" data-place="row">
-          <input
-            type="radio"
-            name="{uid}-colour"
-            aria-label={colourName(colour)}
-            checked={sameColour(colour, pen.colour)}
-            onchange={() => onchange({ ...pen, colour })}
-          />
-          <span class="dot" style:background={colourToken(colour)}></span>
-        </label>
-      {/each}
-    </div>
-  </fieldset>
+    <fieldset class="colour">
+      <legend>{m.action_colour()}<span class="value">{colourName(pen.colour)}</span></legend>
+      <div class="swatches">
+        {#each colours as colour (JSON.stringify(colour))}
+          <label class="swatch" data-place="row">
+            <input
+              type="radio"
+              name="{uid}-colour"
+              aria-label={colourName(colour)}
+              checked={sameColour(colour, pen.colour)}
+              onchange={() => onchange({ ...pen, colour })}
+            />
+            <span class="dot" style:background={colourToken(colour)}></span>
+          </label>
+        {/each}
+      </div>
+    </fieldset>
 
-  <div class="width">
-    <label for="{uid}-width">{m.pen_width()}</label>
-    <output for="{uid}-width">{m.pen_width_value({ mm })}</output>
-    <input
-      id="{uid}-width"
-      type="range"
-      min={range.min}
-      max={range.max}
-      step={range.step}
-      value={pen.width}
-      aria-valuetext={m.pen_width_value({ mm })}
-      data-place="context"
-      onchange={(event) => onchange({ ...pen, width: Number(event.currentTarget.value) })}
-    />
+    <div class="width">
+      <label for="{uid}-width">{m.pen_width()}</label>
+      <output for="{uid}-width">{m.pen_width_value({ mm })}</output>
+      <input
+        id="{uid}-width"
+        type="range"
+        min={range.min}
+        max={range.max}
+        step={range.step}
+        value={pen.width}
+        aria-valuetext={m.pen_width_value({ mm })}
+        data-place="context"
+        onchange={(event) => onchange({ ...pen, width: Number(event.currentTarget.value) })}
+      />
+    </div>
   </div>
-  {#if pen.tool === 'fountain'}<p class="note">{m.pen_pressure_note()}</p>{/if}
 </div>
 
 <style>
-  .editor {
+  .body {
     display: grid;
     gap: var(--space-16);
+  }
+
+  .editor {
     width: min(calc(100vw - 2 * var(--space-24)), calc(var(--space-64) * 5));
+  }
+
+  .editor.wide {
+    width: auto;
+    container-type: inline-size;
+  }
+
+  /* Two columns where the row is wide enough: Stiftart on the left, Farbe and Breite on the
+     right, so the open card is not half empty. */
+  @container (min-width: 560px) {
+    .wide .body {
+      grid-template-columns: 1fr 1fr;
+      gap: var(--space-16) var(--space-32);
+      align-items: start;
+    }
+
+    .wide .type {
+      grid-row: span 2;
+    }
   }
 
   fieldset {
@@ -127,10 +156,13 @@
     font-variant-numeric: tabular-nums;
   }
 
+  /* One segmented control: one frame, hairlines between the four segments (two by two). */
   .tools {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: var(--space-4);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-control);
+    overflow: hidden;
   }
 
   .tool {
@@ -139,9 +171,17 @@
     align-items: center;
     gap: var(--space-8);
     min-height: var(--size-target);
-    border-radius: var(--radius-control);
-    padding: 0 var(--space-8);
+    padding: 0 var(--space-12);
+    font: var(--type-label);
     cursor: pointer;
+  }
+
+  .tool:nth-child(even) {
+    border-inline-start: 1px solid var(--border);
+  }
+
+  .tool:nth-child(n + 3) {
+    border-top: 1px solid var(--border);
   }
 
   .tool.checked {
@@ -163,15 +203,22 @@
     cursor: pointer;
   }
 
-  .tool:has(input:focus-visible),
+  .tool:has(input:focus-visible) {
+    outline: var(--focus-width) solid var(--focus);
+    outline-offset: calc(var(--focus-width) * -1);
+  }
+
   .swatch:has(input:focus-visible) {
     outline: var(--focus-width) solid var(--focus);
     outline-offset: var(--focus-offset);
   }
 
+  /* The seven inks in one row at every width: the 48 px hit areas reach into the surface's
+     padding by half a dot's inset, so the first and last dot still line up with the text. */
   .swatches {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    margin-inline: calc(var(--space-12) * -1);
   }
 
   .swatch {
@@ -214,6 +261,7 @@
   }
 
   .note {
+    margin-top: var(--space-8);
     color: var(--text-muted);
     font: var(--type-secondary);
   }

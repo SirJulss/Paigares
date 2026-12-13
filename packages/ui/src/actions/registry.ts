@@ -105,7 +105,9 @@ export const REGISTRY: readonly Action[] = [
   action({
     id: 'tool.lasso',
     label: both(m.action_tool_lasso, {}),
-    icon: 'lasso',
+    // The lasso loop with a pointer: the plain lasso read as a speech bubble (beauty round of
+    // 13 December 2026).
+    icon: 'lasso-select',
     shortcut: 'L',
     scope: 'page',
     frequency: 'L',
@@ -140,7 +142,9 @@ export const REGISTRY: readonly Action[] = [
   action({
     id: 'view.menu',
     label: both(m.action_view, {}),
-    icon: 'eye',
+    // The visible area: Ansicht holds zoom, Seitenübersicht and later the views. The eye read as
+    // visibility or as the Reinschrift; a magnifier would read as Suchen.
+    icon: 'scan',
     shortcut: 'V',
     scope: 'device',
     frequency: 'L',
@@ -233,7 +237,8 @@ export const REGISTRY: readonly Action[] = [
   action({
     id: 'page.trash',
     label: both(m.action_page_trash, {}),
-    icon: 'trash-2',
+    // The object, not the bin: the page and the lecture entry sit in one menu.
+    icon: 'file-x',
     scope: 'page',
     frequency: 'W',
     priority: 7,
@@ -243,7 +248,7 @@ export const REGISTRY: readonly Action[] = [
   action({
     id: 'lecture.trash',
     label: both(m.action_lecture_trash, {}),
-    icon: 'trash-2',
+    icon: 'book-x',
     scope: 'lecture',
     frequency: 'W',
     priority: 7,
@@ -287,7 +292,8 @@ export const REGISTRY: readonly Action[] = [
   action({
     id: 'sel.move',
     label: both(m.action_move_to_page, {}),
-    icon: 'file-input',
+    // Verschieben; the page with an arrow next to Kopieren read as import.
+    icon: 'move',
     scope: 'selection',
     frequency: 'W',
     priority: 6,

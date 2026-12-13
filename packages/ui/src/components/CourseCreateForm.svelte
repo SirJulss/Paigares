@@ -3,6 +3,9 @@
   dialog). The name is checked when the field is left and when the form is sent; an error clears
   with the next keystroke (vectorlab forms). Enter creates, Esc cancels. The button is never
   disabled; a second press while the call runs does nothing (ui-ux-form: form.submitting).
+  The field part (an optional intro, the label, the field and its help) and the buttons are two
+  blocks, so a screen can lay them out apart: the Bibliothek's first start on a phone puts the
+  field in the message surface and the buttons in the thumb zone.
 -->
 <script lang="ts">
   import { LIMITS } from '@paigares/api';
@@ -11,9 +14,10 @@
   import { app } from '../lib/app.svelte';
   import { errorText, titleError } from '../lib/errors';
   import { router } from '../lib/router.svelte';
+  import type { Snippet } from 'svelte';
   import Button from './Button.svelte';
 
-  let { oncancel }: { oncancel: () => void } = $props();
+  let { oncancel, intro }: { oncancel: () => void; intro?: Snippet } = $props();
 
   const uid = $props.id();
   let input: HTMLInputElement | undefined = $state();
@@ -63,28 +67,33 @@
 </script>
 
 <form class="create" onsubmit={submit} novalidate data-place="content">
-  <label for="{uid}-name">{m.course_name_label()}</label>
-  <input
-    bind:this={input}
-    bind:value={name}
-    id="{uid}-name"
-    type="text"
-    autocomplete="off"
-    enterkeyhint="done"
-    aria-invalid={error ? 'true' : undefined}
-    aria-describedby="{uid}-help"
-    oninput={() => (error = undefined)}
-    onblur={blur}
-    onkeydown={(event) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        oncancel();
-      }
-    }}
-  />
-  <p id="{uid}-help" class={['help', { error }]} aria-live="polite">
-    {error ?? m.course_name_hint()}
-  </p>
+  <div class="fields">
+    {@render intro?.()}
+    <label for="{uid}-name">{m.course_name_label()}</label>
+    <!-- data-action ties the field to its registry action, so the beauty metrics name it. -->
+    <input
+      bind:this={input}
+      bind:value={name}
+      id="{uid}-name"
+      type="text"
+      autocomplete="off"
+      enterkeyhint="done"
+      data-action="course.create"
+      aria-invalid={error ? 'true' : undefined}
+      aria-describedby="{uid}-help"
+      oninput={() => (error = undefined)}
+      onblur={blur}
+      onkeydown={(event) => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          oncancel();
+        }
+      }}
+    />
+    <p id="{uid}-help" class={['help', { error }]} aria-live="polite">
+      {error ?? m.course_name_hint()}
+    </p>
+  </div>
   <div class="buttons">
     <Button variant="primary" type="submit" aria-busy={busy} data-action="course.create">
       {m.action_course_create()}
@@ -95,6 +104,11 @@
 
 <style>
   .create {
+    display: grid;
+    gap: var(--space-16);
+  }
+
+  .fields {
     display: grid;
     gap: var(--space-8);
   }
@@ -130,7 +144,6 @@
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-12);
-    margin-top: var(--space-8);
   }
 
   /* Phones held upright: Kurs anlegen keeps the full width the button had before the tap, and

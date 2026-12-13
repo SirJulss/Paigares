@@ -40,7 +40,8 @@ export function toolIcon(tool: Tool): IconName {
     case 'ballpoint':
       return 'pen';
     case 'pencil':
-      return 'pencil';
+      // Band and baseline, so the pencil does not look like the ballpoint's plain pen.
+      return 'pencil-line';
     case 'highlighter':
       return 'highlighter';
   }

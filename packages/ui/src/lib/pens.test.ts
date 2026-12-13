@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { penSummary, sameColour, widthInMm, withTool } from './pens';
+import { penSummary, sameColour, TOOLS, toolIcon, widthInMm, withTool } from './pens';
 
 describe('pens', () => {
   it('converts stored widths to millimetres', () => {
@@ -29,5 +29,12 @@ describe('pens', () => {
 
   it('names a pen by tool and colour', () => {
     expect(penSummary({ tool: 'fountain', colour: { ink: 'ink' }, width: 240 })).toMatch(/, /);
+  });
+
+  it('gives every tool its own icon', () => {
+    expect(new Set(TOOLS.map(toolIcon)).size).toBe(TOOLS.length);
+    // Ballpoint and pencil looked alike as pen and pencil (beauty round of 13 December 2026).
+    expect(toolIcon('ballpoint')).toBe('pen');
+    expect(toolIcon('pencil')).toBe('pencil-line');
   });
 });

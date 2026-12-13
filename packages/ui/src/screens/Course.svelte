@@ -66,6 +66,10 @@
   let paperRect = $state<DOMRect | undefined>();
   /** Enter and Esc exist only with a keyboard; touch and pen save by tapping outside. */
   let keyboardHint = $state(true);
+  /** The input that last acted on the screen; the rename hint follows the one that opened it. */
+  let lastInput: 'keyboard' | 'mouse' | 'touch' | 'pen' | undefined;
+  /** A save is on its way to the core: a blur or a second Enter does not send it twice. */
+  let saving = false;
   const uid = $props.id();
 
   const patterns = $derived<{ value: PaperPattern; label: string }[]>([
@@ -100,23 +104,50 @@
     }
   }
 
+  function inputOf(event: PointerEvent) {
+    const kind = event.pointerType;
+    lastInput = kind === 'touch' || kind === 'pen' ? kind : 'mouse';
+  }
+
   async function startRename() {
     draft = course.data?.title ?? '';
     renameError = undefined;
-    keyboardHint = matchMedia('(hover: hover) and (pointer: fine)').matches;
+    // One hint per input kind: the input that chose Umbenennen decides; without one yet, the
+    // device's main pointer does.
+    keyboardHint =
+      lastInput === undefined
+        ? matchMedia('(hover: hover) and (pointer: fine)').matches
+        : lastInput === 'keyboard' || lastInput === 'mouse';
     renaming = true;
     await tick();
     nameInput?.select();
   }
 
-  async function saveRename() {
-    if (!app.backend || !course.data) return;
+  /** Ends the edit. After Enter or Esc the focus goes back to ⋮, whose menu opened it. */
+  async function endRename(refocus: boolean) {
+    renaming = false;
+    renameError = undefined;
+    if (!refocus) return;
+    await tick();
+    moreButton?.focus();
+  }
+
+  /** Esc: the old name stays; nothing is sent (spec AC3). */
+  function cancelRename() {
+    draft = course.data?.title ?? '';
+    void endRename(true);
+  }
+
+  /** Enter or a tap outside: the typed name is saved. A blur after the edit closed does nothing. */
+  async function saveRename(refocus: boolean) {
+    if (!renaming || saving || !app.backend || !course.data) return;
     if (draft.trim() === course.data.title) {
-      renaming = false;
+      await endRename(refocus);
       return;
     }
     renameError = titleError(draft, LIMITS.titleMax);
     if (renameError) return;
+    saving = true;
     try {
       const applied = await app.backend.call('course.rename', {
         session: app.session,
@@ -124,10 +155,12 @@
         title: draft.trim(),
       });
       app.noteUndo(applied.undo);
-      renaming = false;
+      await endRename(refocus);
       await course.load();
     } catch (error) {
       renameError = errorText(error);
+    } finally {
+      saving = false;
     }
   }
 
@@ -191,14 +224,20 @@
   ]);
 </script>
 
+<svelte:window
+  onpointerdowncapture={inputOf}
+  onkeydowncapture={() => (lastInput = 'keyboard')}
+/>
+
 <main
   class={['screen-page', 'course', { compact: ctx.width === 'compact' }]}
   aria-labelledby="{uid}-title"
 >
   <header class="screen-header">
-    <!-- A course that could not be opened: the H1 says so, and the error card holds the ways
-         out (Erneut versuchen, Zurück), so the header offers no ‹, Mitschreiben or ⋮. -->
-    <span class="back" hidden={course.failed}>
+    <!-- A course that could not be opened keeps the ready header's ‹ as the way back; the H1
+         says what failed and the frame offers Erneut versuchen. Mitschreiben and ⋮ act on a
+         course, so they wait until it is loaded and are left out when it failed. -->
+    <span class="back">
       <IconButton
         label={labelOf(back, locale)}
         icon="chevron-left"
@@ -213,7 +252,7 @@
            wraps to a second line like the title instead of being clipped. The field's frame is
            the title's resting box, so the text sits centred with equal padding above and below. -->
       <div class="name">
-        <h1 id="{uid}-title" class:hidden={renaming}>
+        <h1 id="{uid}-title" class:sizing={renaming}>
           {renaming
             ? draft || '\u00a0'
             : course.failed
@@ -235,14 +274,15 @@
               renameError = undefined;
               draft = draft.replace(/\s*\n\s*/g, ' ');
             }}
-            onblur={() => void saveRename()}
+            onblur={() => void saveRename(false)}
             onkeydown={(event) => {
               if (event.key === 'Enter') {
                 event.preventDefault();
-                void saveRename();
+                void saveRename(true);
               } else if (event.key === 'Escape') {
                 event.preventDefault();
-                renaming = false;
+                event.stopPropagation();
+                cancelRename();
               }
             }}></textarea>
         {/if}
@@ -252,7 +292,8 @@
       {/if}
     </div>
     {#if placeOf(start, ctx) === 'header' && !course.failed}
-      <Button
+      <span class={['hold', { waiting: !course.data }]}>
+        <Button
         variant="primary"
         data-action={start.id}
         data-place="header"
@@ -260,13 +301,14 @@
         aria-keyshortcuts="N"
         onclick={() => void start.run(ctx)}
       >
-        <Icon name="notebook-pen" />{labelOf(start, locale)}
-      </Button>
+          <Icon name="notebook-pen" />{labelOf(start, locale)}
+        </Button>
+      </span>
     {/if}
     <!-- Phones: the foot bar sits in the header's DOM between the name and ⋮, so Tab reaches
          Mitschreiben before ⋮ and the rows (spec AC6); CSS pins it to the foot. -->
     {#if placeOf(start, ctx) === 'content' && ctx.width === 'compact' && !course.failed}
-      <div class="thumb">
+      <div class={['thumb', { waiting: !course.data }]}>
         <Button
           variant="primary"
           data-action={start.id}
@@ -279,16 +321,18 @@
       </div>
     {/if}
     {#if !course.failed}
-      <IconButton
-        bind:ref={moreButton}
-        label={labelOf(more, locale)}
-        icon="ellipsis-vertical"
-        action={more.id}
-        place="header"
-        haspopup="menu"
-        expanded={menuOpen}
-        onclick={() => void more.run(ctx)}
-      />
+      <span class={['hold', { waiting: !course.data }]}>
+        <IconButton
+          bind:ref={moreButton}
+          label={labelOf(more, locale)}
+          icon="ellipsis-vertical"
+          action={more.id}
+          place="header"
+          haspopup="menu"
+          expanded={menuOpen}
+          onclick={() => void more.run(ctx)}
+        />
+      </span>
     {/if}
   </header>
 
@@ -313,9 +357,6 @@
         <div class="actions">
           <Button variant="primary" onclick={() => void course.load()}>
             {m.action_retry()}
-          </Button>
-          <Button variant="secondary" onclick={() => router.go({ name: 'library' })}>
-            {m.action_nav_back()}
           </Button>
         </div>
       </div>
@@ -406,6 +447,33 @@
 {/if}
 
 <style>
+  /* The header's top padding equals the side gutter (--space-page), so the name sits as far from
+     the top edge as from the side, and the rename frame never touches the edge. */
+  .screen-header {
+    padding-top: max(var(--space-page), env(safe-area-inset-top));
+  }
+
+  /* One left edge for the name, the meta line and the text in the frame: the H1's offset after
+     ‹ (half of ‹'s hit area plus half its icon, then the header gap), less the frame's hairline. */
+  .course {
+    --title-edge: calc((var(--size-target) + var(--size-icon)) / 2 + var(--space-8));
+  }
+
+  .course .screen-row,
+  .course .screen-message {
+    padding-inline-start: calc(var(--title-edge) - 1px);
+  }
+
+  /* Mitschreiben and ⋮ keep their place while the course loads but are not there to press: no
+     live control over the skeleton (spec page.loading). */
+  .hold {
+    display: contents;
+  }
+
+  .waiting {
+    visibility: hidden;
+  }
+
   /* Name and field share one box, so entering the edit moves nothing (vectorlab surfaces). */
   .title-box {
     display: grid;
@@ -425,8 +493,10 @@
     min-width: 0;
   }
 
-  .hidden {
-    visibility: hidden;
+  /* While renaming, the H1 stays a heading (axe page-has-heading-one) but only sizes the box;
+     the field on top shows the text. */
+  .sizing {
+    color: transparent;
   }
 
   /* While renaming, the title's resting box becomes the field: same top, same height as
@@ -446,14 +516,17 @@
     outline-color: var(--danger);
   }
 
-  /* The field is exactly as tall as the hidden H1 (one or more lines); the box around it draws
-     the frame and the focus outline. */
+  /* The field's text is exactly as tall as the hidden H1 (one or more lines); the box around it
+     draws the frame and the focus outline. Its hit area reaches a full target: padding above and
+     below, taken back by a negative margin, so the box and the layout do not move (48 px with
+     touch or pen, 40 px with a mouse only). */
   .title-input {
+    --reach: max(0px, calc((var(--size-target) - var(--type-h1-line)) / 2));
     width: 100%;
     min-width: 0;
-    margin: 0;
+    margin: calc(var(--reach) * -1) 0;
     border: 0;
-    padding: 0;
+    padding: var(--reach) 0;
     background: transparent;
     color: var(--text);
     font: var(--type-h1);
@@ -472,7 +545,7 @@
     min-height: var(--type-secondary-line);
     margin-top: var(--space-4);
     margin-bottom: var(--space-16);
-    margin-inline-start: calc((var(--size-target) + var(--size-icon)) / 2 + var(--space-8));
+    margin-inline-start: var(--title-edge);
     color: var(--text-muted);
     font: var(--type-secondary);
   }

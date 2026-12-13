@@ -1,0 +1,7 @@
+# copy-check: Papierkorb, loop 3, German and English rendered (text.txt, shots-en)
+Rendered text de: "Papierkorb | 1 Eintrag | Vorlesung 8 | Programmieren, wird am 12. Januar 2027 gelöscht | Wiederherstellen"; menu "Papierkorb leeren"; row menu "Endgültig löschen"; dialogs "„Vorlesung 8“ endgültig löschen?" and "1 Eintrag endgültig löschen?", "Das lässt sich nicht rückgängig machen."; empty "Der Papierkorb ist leer" + 30-day line; error "Der Papierkorb lässt sich nicht laden" + "Deine Notizen sind auf diesem Gerät sicher." + "Erneut versuchen".
+en: "Trash | 1 item | Lecture 8 | Programming, will be deleted on 12 January 2027 | Restore"; "Delete permanently", "Empty trash", "This can’t be undone.", "The trash is empty", "The trash can’t be loaded", "Your notes are safe on this device.", "Try again".
+Checks: no "OK", no "Bitte", no exclamation marks, no middle dots, dates written out, buttons name the action, "du" form, glossary terms. Plural "1 Eintrag" and "1 item" correct. de and en keys match.
+Findings
+1. Stutter (cosmetic): "Papierkorb" in the H1 repeats in "Der Papierkorb ist leer" and "Mehr zum Papierkorb" / "Papierkorb leeren" in the same view; en "Trash" / "The trash is empty". The spec fixes the wording and e2e asserts it; no effect on use.
+2. Stutter (cosmetic): the empty body "Kurse, Vorlesungen und Seiten bleiben hier 30 Tage, danach löscht Paigares sie endgültig." and the button "Endgültig löschen" use the same word, never on screen together.

@@ -140,10 +140,12 @@ a.screen-row:active {
   overflow-wrap: anywhere;
 }
 
+/* The meta line is prose (dates, page counts): the UI face with its default proportional
+ * figures. Tabular figures are for counters that change in place (plan: "Zähler mit
+ * Tabellenziffern"), such as the count line above and the page indicator. */
 .screen-row .meta {
   color: var(--text-muted);
   font: var(--type-secondary);
-  font-variant-numeric: tabular-nums;
 }
 
 .screen-row .chevron {

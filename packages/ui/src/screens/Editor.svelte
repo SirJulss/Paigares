@@ -95,6 +95,10 @@
   let extraPage: DocId = app.ids.next();
   let failed = $state(false);
   let ready = $state(false);
+  /** Erneut versuchen after a failed open: runs the open again (set on mount). */
+  let reload: (() => void) | undefined;
+  /** The pen the lasso took over from; ending the lasso on a phone goes back to it. */
+  let lastPen = 0;
   let tool: ToolState = $state({ kind: 'pen', index: 0 });
   let selection: Selection | undefined = $state.raw();
   let current: DocId | undefined = $state();
@@ -158,6 +162,11 @@
       ),
   );
   const redoShown = $derived(placeOf(actionById('edit.redo'), ctx) === 'slot');
+  /** Phones keep the Lasso in ⋮: while it is the tool or a selection exists, ⋮ shows it. */
+  const lassoInMenu = $derived(
+    placeOf(actionById('tool.lasso'), ctx) === 'menu' &&
+      (tool.kind === 'lasso' || selection !== undefined),
+  );
 
   function pressed(action: Action): boolean | undefined {
     if (action.id.startsWith('pen.')) {
@@ -360,9 +369,16 @@
       open = open?.kind === 'eraser' ? undefined : { kind: 'eraser' };
       return;
     }
+    if (next.kind === 'pen') lastPen = next.index;
     tool = next;
     open = undefined;
     applyTool();
+  }
+
+  /** Phones: the selection bar's Lasso ends the selection and goes back to the pen before it. */
+  function endLasso() {
+    engine?.clearSelection();
+    choose({ kind: 'pen', index: lastPen });
   }
 
   function applyTool() {
@@ -487,7 +503,7 @@
     const stops: (() => void)[] = [];
     const backend = app.core;
 
-    void (async () => {
+    const start = async () => {
       try {
         // The course name shows on its own, so a lecture that fails to open keeps it in the bar.
         const courseCall = backend.call('course.get', { course: courseId });
@@ -592,7 +608,16 @@
       } catch {
         if (alive) failed = true;
       }
-    })();
+    };
+    void start();
+    reload = () => {
+      stops.splice(0).forEach((stop) => stop());
+      engine?.destroy();
+      engine = undefined;
+      ready = false;
+      failed = false;
+      void start();
+    };
 
     // The theme can change while the editor is open (Einstellungen in another window, the system).
     const observer = new MutationObserver(() => {
@@ -686,6 +711,7 @@
 
     return () => {
       alive = false;
+      reload = undefined;
       observer.disconnect();
       clearTimeout(indicatorTimer);
       clearTimeout(positionTimer);
@@ -769,12 +795,15 @@
 <svelte:window onkeydown={keydown} />
 
 <main class={['editor', ctx.width]} aria-labelledby="editor-title">
-  <!-- The page is the content; the heading names it for screen readers and landmarks. -->
-  <h1 id="editor-title" class="visually-hidden">
-    {lectureNumber > 0
-      ? m.section_lecture({ number: lectureNumber })
-      : (course?.title ?? m.editor_title_fallback())}
-  </h1>
+  <!-- The page is the content; the heading names it for screen readers and landmarks. A lecture
+       that did not open has a visible heading in its message instead. -->
+  {#if !failed}
+    <h1 id="editor-title" class="visually-hidden">
+      {lectureNumber > 0
+        ? m.section_lecture({ number: lectureNumber })
+        : (course?.title ?? m.editor_title_fallback())}
+    </h1>
+  {/if}
   <div class="bar" role="toolbar" aria-label={m.editor_tools_label()}>
     {#each bar as { action } (action.id)}
       {#if GROUP_START.has(action.id)}<span class="group-gap" aria-hidden="true"></span>{/if}
@@ -839,6 +868,10 @@
           action={action.id}
           place="bar"
           pressed={pressed(action)}
+          active={action.id === 'more.open' && lassoInMenu}
+          description={action.id === 'more.open' && lassoInMenu
+            ? m.editor_lasso_active()
+            : undefined}
           haspopup={action.id === 'view.menu' || action.id === 'more.open'
             ? 'menu'
             : action.id === 'tool.eraser' && pressed(action)
@@ -858,14 +891,19 @@
     class="stage"
     bind:this={host}
     role="img"
-    aria-label={m.editor_pages_label({ number: lectureNumber })}
+    aria-label={lectureNumber > 0
+      ? m.editor_pages_label({ number: lectureNumber })
+      : m.editor_title_fallback()}
     aria-hidden={failed || undefined}
     aria-busy={!ready}
   ></div>
 
   {#if failed}
+    <!-- page.error: what failed, what is safe, one way to try again; Zurück stays in the bar. -->
     <div class="failed" role="alert" data-place="content">
+      <h1 id="editor-title">{m.editor_error_title()}</h1>
       <p>{m.editor_load_error()}</p>
+      <Button variant="primary" onclick={() => reload?.()}>{m.action_retry()}</Button>
     </div>
   {/if}
 
@@ -886,6 +924,21 @@
       style:left="{barPos.x}px"
       style:top="{barPos.y}px"
     >
+      {#if lassoInMenu}
+        <!-- Phones: the Lasso, pressed, at the start of the bar; pressing it ends the selection
+             and returns to the pen before it (desktop ends it with Esc or a tap outside). -->
+        {@const lasso = actionById('tool.lasso')}
+        <IconButton
+          label={labelOf(lasso, locale)}
+          icon={lasso.icon}
+          action={lasso.id}
+          place="context"
+          pressed={true}
+          tooltip="none"
+          description={m.editor_lasso_end()}
+          onclick={endLasso}
+        />
+      {/if}
       {#each ['sel.colour', 'sel.copy', 'sel.move', 'sel.delete'] as id (id)}
         {@const action = actionById(id)}
         {#if placeOf(action, ctx) === 'context'}
@@ -1178,6 +1231,16 @@
     padding: var(--space-24);
     background: var(--bg);
     text-align: center;
+  }
+
+  .failed h1 {
+    font: var(--type-h3);
+  }
+
+  .failed p {
+    max-width: 45ch;
+    color: var(--text-muted);
+    text-wrap: pretty;
   }
 
   .colours {

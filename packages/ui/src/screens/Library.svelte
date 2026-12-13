@@ -36,11 +36,12 @@
   let moreButton: HTMLButtonElement | undefined = $state();
   let createButton: HTMLButtonElement | undefined = $state();
 
-  /** Esc or Abbrechen in the form: focus goes back to what opened it (vectorlab keyboard). */
+  /** Esc or Abbrechen in the form: focus goes back to what opened it (vectorlab keyboard):
+   *  Kurs anlegen at the first start, else ⋮, whose menu held Kurs anlegen. */
   async function cancelCreate() {
     creating = false;
     await tick();
-    (createButton ?? moreButton)?.focus();
+    (empty ? createButton : moreButton)?.focus();
   }
 
   const more = actionById('more.open');
@@ -120,28 +121,36 @@
   {:else if empty}
     <section class="screen-frame anchored empty" aria-labelledby="library-empty-title">
       <div class="screen-message">
-        <div class="copy">
-          <h2 id="library-empty-title">{m.library_empty_title()}</h2>
-          <p>
-            <span class="line">{m.library_empty_body()}</span>
-            <span class="line">{m.library_empty_local()}</span>
-          </p>
-        </div>
-        <div class="foot">
-          {#if creating}
-            <CourseCreateForm oncancel={() => void cancelCreate()} />
-          {:else if placeOf(create, ctx) === 'content'}
-            <Button
-              bind:ref={createButton}
-              variant="primary"
-              data-action={create.id}
-              data-place="content"
-              onclick={() => void create.run(ctx)}
-            >
-              {labelOf(create, locale)}
-            </Button>
+        {#if creating}
+          <!-- One surface: the heading stays, the field takes the place of the two sentences
+               (the label says what to type), and the buttons follow. -->
+          <CourseCreateForm oncancel={() => void cancelCreate()}>
+            {#snippet intro()}
+              <h2 id="library-empty-title" class="intro-title">{m.library_empty_title()}</h2>
+            {/snippet}
+          </CourseCreateForm>
+        {:else}
+          <div class="copy">
+            <h2 id="library-empty-title">{m.library_empty_title()}</h2>
+            <p>
+              <span class="line">{m.library_empty_body()}</span>
+              <span class="line">{m.library_empty_local()}</span>
+            </p>
+          </div>
+          {#if placeOf(create, ctx) === 'content'}
+            <div class="foot">
+              <Button
+                bind:ref={createButton}
+                variant="primary"
+                data-action={create.id}
+                data-place="content"
+                onclick={() => void create.run(ctx)}
+              >
+                {labelOf(create, locale)}
+              </Button>
+            </div>
           {/if}
-        </div>
+        {/if}
       </div>
     </section>
   {:else}
@@ -197,6 +206,11 @@
     margin-top: var(--space-24);
   }
 
+  /* Wider windows: the form sits in the frame like the button it replaces. */
+  .screen-message :global(.create) {
+    max-width: 65ch;
+  }
+
   /* The date in the meta line reads as prose: proportional figures (the UI font's default
      figures are tabular). Its slashed zero is the font's only zero. */
   .screen-row .meta {
@@ -215,12 +229,16 @@
     padding: var(--space-16);
   }
 
-  /* Phones held upright: the frame hugs its text instead of filling the screen, and the action
-     (or the form) sits at the foot of the page, outside the frame, full width, in reach of the
-     thumb. The text block sits right above the action, so the explanation and the button (or the
-     form) read as one group; the free space stays between the header and the block. The empty
-     state and the error state use the same placement (.anchored).
-     The frame's look moves from the section to the text block; the tokens stay the same. */
+  .intro-title {
+    margin-bottom: var(--space-8);
+  }
+
+  /* Phones held upright: the message sits right under the title "Kurse", in a surface that hugs
+     its text, and only the action stays at the foot of the page, full width, in reach of the
+     thumb (Kurs anlegen, Erneut versuchen, or the form's buttons). The free space lies between
+     the message and the action, so nothing floats in an empty top half. While creating, the
+     heading and the field share the one surface and the form's buttons take the action's place.
+     The frame's look moves from the section to the message surface; the tokens stay the same. */
   @media (max-width: 599px) {
     .library:has(.anchored) {
       display: flex;
@@ -238,15 +256,16 @@
       overflow: visible;
     }
 
-    .anchored .screen-message {
+    .anchored .screen-message,
+    .anchored :global(.create) {
       display: flex;
       flex: 1;
       flex-direction: column;
       padding: 0;
     }
 
-    .anchored .copy {
-      margin-top: auto;
+    .anchored .copy,
+    .anchored :global(.fields) {
       border: 1px solid var(--border);
       border-radius: var(--radius-float);
       padding: var(--space-24);
@@ -254,9 +273,10 @@
       box-shadow: var(--edge-highlight);
     }
 
-    .anchored .foot {
+    .anchored .foot,
+    .anchored :global(.buttons) {
       display: grid;
-      margin-top: 0;
+      margin-top: auto;
       padding-top: var(--space-24);
     }
   }

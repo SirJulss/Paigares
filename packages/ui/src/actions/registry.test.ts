@@ -133,6 +133,24 @@ describe('the registry', () => {
       if (action.icon) expect(icons.has(action.icon), action.id).toBe(true);
   });
 
+  it('tells the two trash entries of the editor menu apart by icon', () => {
+    // Same scope of menu, so the icon must say which thing goes to the trash.
+    expect(actionById('page.trash').icon).not.toBe(actionById('lecture.trash').icon);
+  });
+
+  it('gives each action of one bar or menu its own icon', () => {
+    const groups = [
+      ['pen.1', 'tool.eraser', 'tool.lasso', 'edit.undo', 'edit.redo', 'view.menu', 'more.open'],
+      ['view.pages', 'zoom.out', 'zoom.fit', 'zoom.in', 'view.menu'],
+      ['edit.paste', 'input.finger', 'page.trash', 'lecture.trash', 'app.settings'],
+      ['sel.colour', 'sel.copy', 'sel.move', 'sel.delete', 'edit.redo'],
+    ];
+    for (const ids of groups) {
+      const icons = ids.map((id) => actionById(id).icon);
+      expect(new Set(icons).size, ids.join(' ')).toBe(ids.length);
+    }
+  });
+
   it('throws for an unknown id', () => {
     expect(() => actionById('edit.redoo')).toThrow('unknown action edit.redoo');
   });
