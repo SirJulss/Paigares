@@ -6,7 +6,7 @@ use core::str::FromStr;
 
 /// A BLAKE3-256 hash. The text form is 64 lower-case hex digits.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, type = "string"))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(type = "string"))]
 pub struct Hash([u8; 32]);
 
 impl Hash {

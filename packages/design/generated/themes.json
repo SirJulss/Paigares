@@ -654,8 +654,8 @@
         {"kind": "highlighter-alpha", "highlighter": "orange", "from": 0.35, "to": 0.29}
       ],
       "decisions": [
-        {"what": "syn-* moves by ΔL 0.186: green, peach, yellow and sky reach 2.2 to 2.8:1 on mantle; 4.5:1 for code darkens them, hues kept", "status": "pending"},
-        {"what": "highlighter bands below 1.3:1: paper base has Y 0.879; the bands reach about 1.2:1", "status": "pending"}
+        {"what": "syn-* moves by ΔL 0.186: green, peach, yellow and sky reach 2.2 to 2.8:1 on mantle; 4.5:1 for code darkens them, hues kept; approved by the owner on 2026-12-13", "status": "approved"},
+        {"what": "highlighter bands below 1.3:1: paper base has Y 0.879; the bands reach about 1.2:1; approved by the owner on 2026-12-13", "status": "approved"}
       ],
       "contrast": {"text": 4.52, "on-fill": 4.8, "graphic": 3, "ink": 4.5, "rule": 1.26, "edge": 1.63, "syntax": 4.51, "paper": 0.8785, "cvd": 18.55}
     },
@@ -1070,7 +1070,7 @@
         {"kind": "highlighter-alpha", "highlighter": "orange", "from": 0.35, "to": 0.31}
       ],
       "decisions": [
-        {"what": "highlighter bands below 1.3:1: paper light0 has Y 0.875; the bands reach about 1.2:1", "status": "pending"}
+        {"what": "highlighter bands below 1.3:1: paper light0 has Y 0.875; the bands reach about 1.2:1; approved by the owner on 2026-12-13", "status": "approved"}
       ],
       "contrast": {"text": 4.64, "on-fill": 5.82, "graphic": 3.87, "ink": 4.5, "rule": 1.26, "edge": 1.59, "syntax": 4.54, "paper": 0.8754, "cvd": 18.55}
     },
@@ -1288,8 +1288,8 @@
         {"kind": "highlighter-tint", "highlighter": "orange", "from": "#5c3510", "to": "#351900", "delta_l": 0.122}
       ],
       "decisions": [
-        {"what": "danger moves by ΔL 0.099: nord11 reaches 2.1:1 as an icon on nord2, and neither dark (3.1:1) nor light text (3.6:1) reaches 4.5:1 on it; it gets lighter and keeps dark text", "status": "pending"},
-        {"what": "hl-* moves by ΔL 0.137: nord0 paper (Y 0.034) is too light for the house marker tints: lighter tints would push the dark inks below 4.5:1, so the tints get darker than the paper", "status": "pending"}
+        {"what": "danger moves by ΔL 0.099: nord11 reaches 2.1:1 as an icon on nord2, and neither dark (3.1:1) nor light text (3.6:1) reaches 4.5:1 on it; it gets lighter and keeps dark text; approved by the owner on 2026-12-13", "status": "approved"},
+        {"what": "hl-* moves by ΔL 0.137: nord0 paper (Y 0.034) is too light for the house marker tints: lighter tints would push the dark inks below 4.5:1, so the tints get darker than the paper; approved by the owner on 2026-12-13", "status": "approved"}
       ],
       "contrast": {"text": 4.5, "on-fill": 4.51, "graphic": 3.12, "ink": 5.66, "band": 1.3, "rule": 1.26, "edge": 1.69, "syntax": 4.5, "paper": 0.0341, "cvd": 15.75}
     },
@@ -1395,7 +1395,7 @@
         {"kind": "palette-step", "token": "syn-comment", "from": "muted", "to": "subtle"}
       ],
       "decisions": [
-        {"what": "syn-keyword moves by ΔL 0.087: pine reaches 3.2:1 as keyword colour on surface; 4.5:1 needs a lighter pine, close to the pine of Moon", "status": "pending"}
+        {"what": "syn-keyword moves by ΔL 0.087: pine reaches 3.2:1 as keyword colour on surface; 4.5:1 needs a lighter pine, close to the pine of Moon; approved by the owner on 2026-12-13", "status": "approved"}
       ],
       "contrast": {"text": 4.52, "on-fill": 6.07, "graphic": 4.63, "ink": 4.54, "band": 1.63, "rule": 1.26, "edge": 2.25, "syntax": 4.52, "paper": 0.0095, "cvd": 15.75}
     },
@@ -1622,8 +1622,8 @@
         {"kind": "highlighter-alpha", "highlighter": "orange", "from": 0.35, "to": 0.43}
       ],
       "decisions": [
-        {"what": "warning moves by ΔL 0.112: gold reaches 1.9 to 2.2:1 on the Dawn backgrounds; a 3:1 warning icon needs a darker gold", "status": "pending"},
-        {"what": "syn-* moves by ΔL 0.204: gold, rose and foam reach 2.1 to 3.1:1 on base; 4.5:1 for code darkens them, hues kept", "status": "pending"}
+        {"what": "warning moves by ΔL 0.112: gold reaches 1.9 to 2.2:1 on the Dawn backgrounds; a 3:1 warning icon needs a darker gold; approved by the owner on 2026-12-13", "status": "approved"},
+        {"what": "syn-* moves by ΔL 0.204: gold, rose and foam reach 2.1 to 3.1:1 on base; 4.5:1 for code darkens them, hues kept; approved by the owner on 2026-12-13", "status": "approved"}
       ],
       "contrast": {"text": 4.56, "on-fill": 4.5, "graphic": 3.02, "ink": 4.51, "band": 1.3, "rule": 1.26, "edge": 2.48, "syntax": 4.51, "paper": 0.961, "cvd": 18.55}
     },
@@ -2366,8 +2366,8 @@
         {"kind": "highlighter-alpha", "highlighter": "orange", "from": 0.35, "to": 0.21}
       ],
       "decisions": [
-        {"what": "syn-* moves by ΔL 0.111: lotusGreen reaches 2.9:1 as string colour on lotusWhite2; 4.5:1 needs a darker green", "status": "pending"},
-        {"what": "highlighter bands below 1.3:1: paper lotusWhite3 has Y 0.825; the bands reach about 1.13:1", "status": "pending"}
+        {"what": "syn-* moves by ΔL 0.111: lotusGreen reaches 2.9:1 as string colour on lotusWhite2; 4.5:1 needs a darker green; approved by the owner on 2026-12-13", "status": "approved"},
+        {"what": "highlighter bands below 1.3:1: paper lotusWhite3 has Y 0.825; the bands reach about 1.13:1; approved by the owner on 2026-12-13", "status": "approved"}
       ],
       "contrast": {"text": 4.54, "on-fill": 4.53, "graphic": 3, "ink": 4.5, "rule": 1.25, "edge": 1.68, "syntax": 4.51, "paper": 0.825, "cvd": 18.55}
     }
@@ -2385,6 +2385,6 @@
       {"id": "paper", "rule": "Theme paper luminance: light Y >= 0.76, dark Y <= 0.035", "threshold": "Y >= 0.76 / <= 0.035", "checks": 19, "waived": 0, "worst": 0.0341, "at": "nord: paper luminance Y"},
       {"id": "cvd", "rule": "Default pens (ink, blue, red, yellow marker) pairwise, with normal vision and under protanopia, deuteranopia, tritanopia", "threshold": "ΔE >= 8", "checks": 76, "waived": 0, "worst": 15.75, "at": "paigares-dark: ink-ink / ink-red with deuteranopia"}
     ],
-    "pending": ["catppuccin-latte: syn-* moves by ΔL 0.186: green, peach, yellow and sky reach 2.2 to 2.8:1 on mantle; 4.5:1 for code darkens them, hues kept", "catppuccin-latte: highlighter bands below 1.3:1: paper base has Y 0.879; the bands reach about 1.2:1", "gruvbox-light: highlighter bands below 1.3:1: paper light0 has Y 0.875; the bands reach about 1.2:1", "nord: danger moves by ΔL 0.099: nord11 reaches 2.1:1 as an icon on nord2, and neither dark (3.1:1) nor light text (3.6:1) reaches 4.5:1 on it; it gets lighter and keeps dark text", "nord: hl-* moves by ΔL 0.137: nord0 paper (Y 0.034) is too light for the house marker tints: lighter tints would push the dark inks below 4.5:1, so the tints get darker than the paper", "rose-pine: syn-keyword moves by ΔL 0.087: pine reaches 3.2:1 as keyword colour on surface; 4.5:1 needs a lighter pine, close to the pine of Moon", "rose-pine-dawn: warning moves by ΔL 0.112: gold reaches 1.9 to 2.2:1 on the Dawn backgrounds; a 3:1 warning icon needs a darker gold", "rose-pine-dawn: syn-* moves by ΔL 0.204: gold, rose and foam reach 2.1 to 3.1:1 on base; 4.5:1 for code darkens them, hues kept", "kanagawa-lotus: syn-* moves by ΔL 0.111: lotusGreen reaches 2.9:1 as string colour on lotusWhite2; 4.5:1 needs a darker green", "kanagawa-lotus: highlighter bands below 1.3:1: paper lotusWhite3 has Y 0.825; the bands reach about 1.13:1"]
+    "pending": []
   }
 }

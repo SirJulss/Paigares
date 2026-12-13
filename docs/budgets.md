@@ -33,7 +33,7 @@ Gungraun counts instructions on the Rust hot paths in a separate job that is not
 | 11 | Sync: a change appears on another device | p95 ≤ 2 s direct, ≤ 5 s through a relay | A three-device harness with `tc netem`; turmoil simulation | Nightly | |
 | 12 | Energy | No UI wake-ups (rAF, timers) from 1 s after the last input; 1 h of writing uses ≤ 15 % more than a static page | A wake-up counter in a test build (PR); RAPL on R1 and battery statistics on R2 and R3 (release) | PR, Release | |
 | 13 | Search over 2,000 pages | p95 ≤ 100 ms desktop, ≤ 300 ms phone | criterion benchmark; Playwright | Nightly | |
-| 14 | Size | Editor JS ≤ 150 KB gzipped; APK ≤ 40 MB; installer ≤ 30 MB; server image ≤ 120 MB | size-limit; artifact size check in CI; image size in the lab | PR | |
+| 14 | Size | Editor JS ≤ 150 KB gzipped; APK ≤ 40 MB; installer ≤ 30 MB; server image ≤ 120 MB. For the installers and the APK the limit measures the download size (owner, 13.12.2026); Typst adds about 12 MB compressed (34 MB installed) | size-limit; artifact size check in CI; image size in the lab | PR | |
 | 15 | Study PDF, 30 pages | ≤ 3 s desktop, ≤ 10 s Android | Benchmark on fixed fixtures | Nightly | |
 | 16 | Server | ≤ 300 MB without models; 100 batches/s on a 1-MB page at ≤ 10 % CPU | Soak run in the lab | Nightly | |
 | 17 | Phone reader: tap to Reinschrift | ≤ 500 ms p95 on R2 | A tracing span from the tap to the first painted Reinschrift screen; Playwright on the Android WebView in the lab, and `tools/devicecheck` on R2 | Nightly | |

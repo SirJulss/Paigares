@@ -1,0 +1,1265 @@
+// MockBackend: the Test 1 contract in memory, for UI work and browser e2e without the core.
+//
+// It follows docs/api/test1.md closely: courses with Vorlesung 1 and its first page (derived id),
+// numbering, pages that come into being with their first stroke, ink batches both ways, the
+// trash with restore and purge, an undo journal per session (200 steps, cross-page steps, scroll
+// target, never touching what another window changed since), reading positions, preferences and
+// events. Where it differs from the core it says so:
+// - nothing is saved; a reload starts from the seed again;
+// - stroke bytes are checked only for their version byte and bounds, not fully decoded;
+// - undo compares fields of rows (a course's title, a stroke's transform), not Loro operations.
+
+import { BackendError, type Backend, type Req, type Res } from './backend';
+import { LIMITS, OPS, type OpName } from './generated/api';
+import { IdGenerator, firstPageId, idToBigInt } from './id';
+import type {
+  ApiError,
+  ApiEvent,
+  Applied,
+  CourseSummary,
+  DocId,
+  ErrorCode,
+  ErrorParam,
+  InkDelta,
+  Location,
+  Matrix,
+  PageRect,
+  Paper,
+  Position,
+  Prefs,
+  SectionId,
+  SectionKind,
+  SectionRef,
+  SectionSummary,
+  SessionId,
+  StrokeId,
+  Topic,
+  TrashItem,
+  TrashRef,
+  UndoResult,
+  UndoState,
+  UserId,
+} from './model';
+import { strokeBounds, unionRect } from './stroke';
+import {
+  decodeInkBatch,
+  encodeInkBatch,
+  isValidMatrix,
+  penColourCode,
+  WireError,
+  type InkRecord,
+  type StyleOverride,
+} from './wire';
+
+const DAY_MS = 86_400_000;
+
+/** Options of {@link MockBackend}. */
+export interface MockOptions {
+  /** The clock; defaults to `Date.now`. */
+  now?: () => number;
+  /** Delay of every call in ms, to see loading states; 0 by default. */
+  latencyMs?: number;
+  /** The person writing; a fixed id by default. */
+  user?: UserId;
+}
+
+interface CourseRow {
+  id: DocId;
+  title: string;
+  paper: Paper;
+  created_at: number;
+  trashed_at: number | null;
+}
+
+interface SectionRow {
+  id: SectionId;
+  course: DocId;
+  kind: SectionKind;
+  number: number;
+  created_at: number;
+  trashed_at: number | null;
+}
+
+interface PageRow {
+  id: DocId;
+  course: DocId;
+  section: SectionId;
+  order: number;
+  created_at: number;
+  trashed_at: number | null;
+  trashed_number: number | null;
+}
+
+interface InkRow {
+  stroke: Uint8Array;
+  xf?: Matrix;
+  style?: StyleOverride;
+  author: UserId;
+}
+
+interface Rows {
+  course: CourseRow;
+  section: SectionRow;
+  page: PageRow;
+  ink: InkRow;
+}
+
+type Table = keyof Rows;
+
+interface Change<T extends Table = Table> {
+  table: T;
+  key: string;
+  before: Rows[T] | undefined;
+  after: Rows[T] | undefined;
+}
+
+type Step = Map<string, Change>;
+
+type Put = <T extends Table>(table: T, key: string, row: Rows[T] | undefined) => void;
+
+interface Session {
+  user: UserId;
+  undo: Step[];
+  redo: Step[];
+}
+
+/** What undoing or redoing one change does: write `row` (undefined removes it), or skip. */
+const SKIP = Symbol('skip');
+
+interface Subscription {
+  topics: Set<string>;
+  onEvent: (event: ApiEvent) => void;
+}
+
+/** The default preferences (the same as `Prefs::default()` in crates/model). */
+export function defaultPrefs(): Prefs {
+  return {
+    appearance: 'auto',
+    theme_light: 'paigares-light',
+    theme_dark: 'paigares-dark',
+    language: 'system',
+    pens: [
+      { tool: 'fountain', colour: { ink: 'ink' }, width: 240 },
+      { tool: 'highlighter', colour: { highlighter: 'yellow' }, width: 2400 },
+      { tool: 'fountain', colour: { ink: 'blue' }, width: 240 },
+      { tool: 'ballpoint', colour: { ink: 'red' }, width: 160 },
+    ],
+    eraser: { mode: 'stroke', size: 'medium' },
+    gestures: { two_finger_undo: true, barrel_erase: true },
+    handedness: 'right',
+    finger_mode: 'auto',
+    pen_helper: 'auto',
+    pen_seen: false,
+  };
+}
+
+function fail(
+  code: ErrorCode,
+  msgKey: string,
+  params: Record<string, ErrorParam> = {},
+): BackendError {
+  const error: ApiError = { code, msg_key: msgKey, params, retryable: false };
+  return new BackendError(error);
+}
+
+function topicKey(topic: Topic): string {
+  switch (topic.topic) {
+    case 'course':
+      return `course/${topic.course}`;
+    case 'page':
+      return `page/${topic.page}`;
+    case 'session':
+      return `session/${topic.session}`;
+    default:
+      return topic.topic;
+  }
+}
+
+function eventTopic(event: ApiEvent): string {
+  switch (event.type) {
+    default:
+      return 'status';
+    case 'library_changed':
+      return 'library';
+    case 'course_changed':
+      return `course/${event.course}`;
+    case 'ink_changed':
+      return `page/${event.delta.page}`;
+    case 'undo_changed':
+      return `session/${event.session}`;
+    case 'prefs_changed':
+      return 'prefs';
+    case 'trash_changed':
+      return 'trash';
+  }
+}
+
+/** `m` after `first`, as `Matrix::after` in crates/model. */
+export function matrixAfter(m: Matrix, first: Matrix): Matrix {
+  const f = Math.fround;
+  const [a, b, c, d, e, g] = m;
+  const [a1, b1, c1, d1, e1, f1] = first;
+  return [
+    f(a * a1 + c * b1),
+    f(b * a1 + d * b1),
+    f(a * c1 + c * d1),
+    f(b * c1 + d * d1),
+    f(a * e1 + c * f1 + e),
+    f(b * e1 + d * f1 + g),
+  ];
+}
+
+/** The Test 1 contract in memory. */
+export class MockBackend implements Backend {
+  readonly #now: () => number;
+  readonly #latency: number;
+  readonly #user: UserId;
+  readonly #ids = new IdGenerator();
+  readonly #sessions = new Map<SessionId, Session>();
+  readonly #subs = new Set<Subscription>();
+  readonly #courses = new Map<DocId, CourseRow>();
+  readonly #sections = new Map<SectionId, SectionRow>();
+  readonly #pages = new Map<DocId, PageRow>();
+  readonly #ink = new Map<DocId, Map<StrokeId, InkRow>>();
+  readonly #revs = new Map<DocId, number>();
+  readonly #updated = new Map<string, number>();
+  /** The arguments each created course or section came with, for idempotent retries. */
+  readonly #created = new Map<string, string>();
+  #position: Position | null = null;
+  #prefs: Prefs = defaultPrefs();
+
+  constructor(options: MockOptions = {}) {
+    this.#now = options.now ?? Date.now;
+    this.#latency = options.latencyMs ?? 0;
+    this.#user = options.user ?? '01KCB0JR0000000000000000SR';
+  }
+
+  /** A fresh id from the mock's generator (demo data and tests). */
+  newId(): string {
+    return this.#ids.next(this.#now());
+  }
+
+  async call<K extends OpName>(name: K, args: Req<K>): Promise<Res<K>> {
+    if (this.#latency > 0) await new Promise((r) => setTimeout(r, this.#latency));
+    if (!(name in OPS)) {
+      throw fail('not_implemented', 'error.unknown_command', { command: String(name) });
+    }
+    // Copy in and out, so neither side can change the other's objects.
+    const answer = this.#dispatch(name, structuredClone(args) as never);
+    return structuredClone(answer) as Res<K>;
+  }
+
+  events(topics: Topic[], onEvent: (event: ApiEvent) => void): () => void {
+    const sub: Subscription = { topics: new Set(topics.map(topicKey)), onEvent };
+    this.#subs.add(sub);
+    return () => this.#subs.delete(sub);
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Dispatch
+  // -------------------------------------------------------------------------------------------
+
+  #dispatch(name: OpName, a: never): unknown {
+    const h = this.#handlers[name] as (args: never) => unknown;
+    return h(a);
+  }
+
+  readonly #handlers: { [K in OpName]: (args: Req<K>) => Res<K> } = {
+    'session.open': () => {
+      const session = this.newId();
+      this.#sessions.set(session, { user: this.#user, undo: [], redo: [] });
+      return { session, user: this.#user, undo_limit: LIMITS.undoLimit };
+    },
+    'session.close': ({ session }) => {
+      this.#sessions.delete(session);
+      return null;
+    },
+
+    'library.list': () => ({
+      courses: [...this.#courses.values()]
+        .filter((c) => c.trashed_at === null)
+        .map((c) => this.#courseSummary(c))
+        .sort((x, y) => y.updated_at - x.updated_at || x.title.localeCompare(y.title)),
+    }),
+    'course.create': ({ session, id: course, section, title }) => {
+      const s = this.#session(session);
+      const clean = checkTitle(title);
+      const page = firstPageId(section);
+      if (this.#retry(course, JSON.stringify([section, clean]), section)) {
+        return { course, section, page, undo: undoState(s) };
+      }
+      const now = this.#now();
+      this.#tx(session, true, (put) => {
+        put('course', course, {
+          id: course,
+          title: clean,
+          paper: { pattern: 'grid', format: 'a4' },
+          created_at: now,
+          trashed_at: null,
+        });
+        put('section', section, this.#newSection(section, course, 1, now));
+        put('page', page, this.#newPage(page, course, section, 1, now));
+      });
+      return { course, section, page, undo: undoState(s) };
+    },
+    'course.get': ({ course }) => {
+      const c = this.#liveCourse(course);
+      const sections = [...this.#sections.values()]
+        .filter((s) => s.course === course && s.trashed_at === null)
+        .sort((x, y) => x.kind.localeCompare(y.kind) || x.number - y.number)
+        .map((s) => this.#sectionSummary(s));
+      return {
+        id: c.id,
+        title: c.title,
+        paper: { ...c.paper },
+        created_at: c.created_at,
+        updated_at: this.#updatedAt(c.id, c.created_at),
+        sections,
+      };
+    },
+    'course.rename': ({ session, course, title }) => {
+      const clean = checkTitle(title);
+      const c = this.#liveCourse(course);
+      return this.#applied(session, (put) => put('course', course, { ...c, title: clean }));
+    },
+    'course.set_paper': ({ session, course, paper }) => {
+      const c = this.#liveCourse(course);
+      return this.#applied(session, (put) => put('course', course, { ...c, paper: { ...paper } }));
+    },
+    'course.trash': ({ session, course }) => {
+      const c = this.#liveCourse(course);
+      return this.#applied(session, (put) =>
+        put('course', course, { ...c, trashed_at: this.#now() }),
+      );
+    },
+
+    'section.create': ({ session, id, course }) => {
+      const s = this.#session(session);
+      const page = firstPageId(id);
+      if (this.#retry(id, course)) {
+        const sec = this.#sections.get(id);
+        if (sec) return { section: sectionRef(sec), page, undo: undoState(s) };
+      }
+      this.#liveCourse(course);
+      // Lectures in the trash count too, so a restored lecture never shares its number.
+      const number =
+        Math.max(
+          0,
+          ...[...this.#sections.values()]
+            .filter((x) => x.course === course && x.kind === 'lecture')
+            .map((x) => x.number),
+        ) + 1;
+      const now = this.#now();
+      this.#tx(session, true, (put) => {
+        put('section', id, this.#newSection(id, course, number, now));
+        put('page', page, this.#newPage(page, course, id, 1, now));
+      });
+      return { section: { id, kind: 'lecture', number }, page, undo: undoState(s) };
+    },
+    'section.trash': ({ session, course, section }) => {
+      const sec = this.#liveSection(course, section);
+      return this.#applied(session, (put) =>
+        put('section', section, { ...sec, trashed_at: this.#now() }),
+      );
+    },
+
+    'page.list': ({ course, section }) => {
+      const c = this.#liveCourse(course);
+      const sec = this.#liveSection(course, section);
+      return {
+        course,
+        section: sectionRef(sec),
+        paper: { ...c.paper },
+        pages: this.#livePages(section).map((p, i) => {
+          const ink = this.#ink.get(p.id);
+          const bottom = Math.max(
+            0,
+            ...[...(ink?.values() ?? [])].map((r) => {
+              const b = strokeBounds(r.stroke, r.xf);
+              return b ? b.y + b.h : 0;
+            }),
+          );
+          return {
+            id: p.id,
+            number: i + 1,
+            rev: this.#revs.get(p.id) ?? 0,
+            strokes: ink?.size ?? 0,
+            ink_bottom: bottom,
+          };
+        }),
+      };
+    },
+    'page.trash': ({ session, page }) => {
+      const p = this.#page(page);
+      if (p.trashed_at !== null) throw fail('conflict', 'error.in_trash');
+      const number = this.#livePages(p.section).findIndex((x) => x.id === page) + 1;
+      return this.#applied(session, (put) =>
+        put('page', page, { ...p, trashed_at: this.#now(), trashed_number: number }),
+      );
+    },
+
+    'ink.page': ({ page }) => {
+      this.#page(page);
+      return this.#batch(page, [...(this.#ink.get(page)?.keys() ?? [])]);
+    },
+    'ink.strokes': ({ page, ids }) => {
+      this.#page(page);
+      checkIds(ids);
+      return this.#batch(page, ids);
+    },
+    'ink.add': ({ session, page, new_page, payload }) => {
+      const s = this.#session(session);
+      const records = this.#records(page, payload);
+      let row = this.#pages.get(page);
+      if (row && new_page && row.section !== new_page.section) {
+        throw fail('conflict', 'error.page_elsewhere');
+      }
+      if (!row && !new_page) throw fail('not_found', 'error.page_not_found');
+      // The pen never loses ink: a page, section or course in the trash takes it and stays there.
+      let inTrash: boolean;
+      if (row) {
+        inTrash = row.trashed_at !== null || !this.#reachable(row);
+      } else {
+        const sec = this.#sections.get(new_page?.section ?? '');
+        const course = this.#courses.get(new_page?.course ?? '');
+        if (!course) throw fail('not_found', 'error.course_not_found');
+        if (!sec || sec.course !== course.id) throw fail('not_found', 'error.section_not_found');
+        inTrash = sec.trashed_at !== null || course.trashed_at !== null;
+      }
+      const ink = this.#ink.get(page);
+      for (const r of records) {
+        const old = ink?.get(r.id);
+        if (old && !sameBytes(old.stroke, r.stroke)) throw fail('conflict', 'error.stroke_exists');
+      }
+      return this.#applied(session, inTrash, (put) => {
+        if (!row && new_page) {
+          const order =
+            Math.max(
+              0,
+              ...[...this.#pages.values()]
+                .filter((p) => p.section === new_page.section)
+                .map((p) => p.order),
+            ) + 1;
+          row = this.#newPage(page, new_page.course, new_page.section, order, this.#now());
+          put('page', page, row);
+        }
+        for (const r of records) {
+          if (ink?.has(r.id)) continue;
+          put('ink', inkKey(page, r.id), inkRow(r, s.user));
+        }
+      });
+    },
+    'ink.erase': ({ session, page, remove, parents, payload }) => {
+      this.#session(session);
+      checkIds(remove);
+      const p = this.#page(page);
+      const inTrash = p.trashed_at !== null || !this.#reachable(p);
+      const pieces = this.#records(page, payload);
+      if (parents.length !== pieces.length) {
+        throw fail('bad_request', 'error.stroke_invalid', {
+          index: Math.min(parents.length, pieces.length),
+          reason: 'parent',
+        });
+      }
+      pieces.forEach((r, index) => {
+        if (!remove.includes(parents[index] ?? '')) {
+          throw fail('bad_request', 'error.stroke_invalid', { index, reason: 'parent' });
+        }
+        if (r.xf || r.style) {
+          throw fail('bad_request', 'error.stroke_invalid', { index, reason: 'piece' });
+        }
+      });
+      const ink = this.#ink.get(page);
+      for (const r of pieces) {
+        if (ink?.has(r.id) && !remove.includes(r.id)) throw fail('conflict', 'error.stroke_exists');
+      }
+      return this.#applied(session, inTrash, (put) => {
+        // A piece takes author, transform and style from its parent; a parent that another
+        // window erased first takes its pieces with it.
+        const parentRows = new Map(remove.map((id) => [id, ink?.get(id)]));
+        for (const id of remove) if (ink?.has(id)) put('ink', inkKey(page, id), undefined);
+        pieces.forEach((r, i) => {
+          const parent = parentRows.get(parents[i] ?? '');
+          if (!parent) return;
+          const row: InkRow = { stroke: r.stroke, author: parent.author };
+          if (parent.xf) row.xf = parent.xf;
+          if (parent.style) row.style = parent.style;
+          put('ink', inkKey(page, r.id), row);
+        });
+      });
+    },
+    'ink.transform': ({ session, page, ids, matrix }) => {
+      checkIds(ids);
+      if (!isValidMatrix(matrix)) throw fail('bad_request', 'error.matrix_invalid');
+      const ink = this.#liveInk(page);
+      return this.#applied(session, (put) => {
+        for (const id of ids) {
+          const r = ink.get(id);
+          if (r) put('ink', inkKey(page, id), { ...r, xf: matrixAfter(matrix, r.xf ?? IDENTITY) });
+        }
+      });
+    },
+    'ink.restyle': ({ session, page, ids, colour }) => {
+      checkIds(ids);
+      const ink = this.#liveInk(page);
+      return this.#applied(session, (put) => {
+        for (const id of ids) {
+          const r = ink.get(id);
+          if (!r) continue;
+          const style: StyleOverride = { ...r.style, colour: { code: penColourCode(colour) } };
+          put('ink', inkKey(page, id), { ...r, style });
+        }
+      });
+    },
+    'ink.move_to_page': ({ session, from, to, ids, matrix }) => {
+      checkIds(ids);
+      if (!isValidMatrix(matrix)) throw fail('bad_request', 'error.matrix_invalid');
+      if (from === to) throw fail('bad_request', 'error.same_page');
+      const src = this.#liveInk(from);
+      const dst = this.#liveInk(to);
+      if (this.#page(from).course !== this.#page(to).course) {
+        throw fail('bad_request', 'error.other_course');
+      }
+      for (const id of ids)
+        if (src.has(id) && dst.has(id)) throw fail('conflict', 'error.stroke_exists');
+      return this.#applied(session, (put) => {
+        for (const id of ids) {
+          const r = src.get(id);
+          if (!r) continue;
+          put('ink', inkKey(from, id), undefined);
+          put('ink', inkKey(to, id), { ...r, xf: matrixAfter(matrix, r.xf ?? IDENTITY) });
+        }
+      });
+    },
+
+    'edit.undo': ({ session }) => this.#undoRedo(session, 'undo'),
+    'edit.redo': ({ session }) => this.#undoRedo(session, 'redo'),
+
+    'prefs.get': () => this.#prefs,
+    'prefs.set': (patch) => {
+      for (const key of ['theme_light', 'theme_dark'] as const) {
+        const v = patch[key];
+        if (v !== undefined && v !== null && !/^[a-z0-9-]+$/.test(v)) {
+          throw fail('bad_request', 'error.theme_unknown', { theme: v });
+        }
+      }
+      const next: Prefs = { ...this.#prefs };
+      for (const [k, v] of Object.entries(patch)) {
+        if (v !== undefined && v !== null) (next as unknown as Record<string, unknown>)[k] = v;
+      }
+      this.#prefs = next;
+      this.#emit([{ type: 'prefs_changed', prefs: structuredClone(next) }]);
+      return next;
+    },
+
+    'position.set': ({ session, course, page, y }) => {
+      this.#session(session);
+      const p = this.#page(page);
+      if (p.course !== course) throw fail('not_found', 'error.page_not_found');
+      if (!Number.isFinite(y)) {
+        throw fail('bad_request', 'error.bad_arguments', { command: 'position.set', reason: 'y' });
+      }
+      this.#position = { course, section: p.section, page, y: Math.fround(y), at: this.#now() };
+      return null;
+    },
+    'position.last': () => {
+      const pos = this.#position;
+      const p = pos ? this.#pages.get(pos.page) : undefined;
+      if (!pos || !p || p.trashed_at !== null || !this.#reachable(p)) return {};
+      return { position: { ...pos } };
+    },
+
+    'trash.list': () => ({ items: this.#trashItems() }),
+    'trash.restore': ({ session, target }) => {
+      const s = this.#session(session);
+      const location = this.#restore(session, target);
+      return { location, undo: undoState(s) };
+    },
+    'trash.purge': ({ session, targets }) => {
+      this.#session(session);
+      for (const t of targets) if (!this.#inTrash(t)) throw fail('conflict', 'error.not_in_trash');
+      this.#purge(targets);
+      return { items: targets.length };
+    },
+    'trash.empty': ({ session }) => {
+      this.#session(session);
+      const targets = this.#trashItems().map((i) => i.target);
+      this.#purge(targets);
+      return { items: targets.length };
+    },
+  };
+
+  // -------------------------------------------------------------------------------------------
+  // Rows and lookups
+  // -------------------------------------------------------------------------------------------
+
+  #session(id: SessionId): Session {
+    const s = this.#sessions.get(id);
+    if (!s) throw fail('not_found', 'error.session_unknown');
+    return s;
+  }
+
+  #liveCourse(id: DocId): CourseRow {
+    const c = this.#courses.get(id);
+    if (!c) throw fail('not_found', 'error.course_not_found');
+    if (c.trashed_at !== null) throw fail('conflict', 'error.in_trash');
+    return c;
+  }
+
+  #liveSection(course: DocId, id: SectionId): SectionRow {
+    this.#liveCourse(course);
+    const s = this.#sections.get(id);
+    if (!s || s.course !== course) throw fail('not_found', 'error.section_not_found');
+    if (s.trashed_at !== null) throw fail('conflict', 'error.in_trash');
+    return s;
+  }
+
+  #page(id: DocId): PageRow {
+    const p = this.#pages.get(id);
+    if (!p) throw fail('not_found', 'error.page_not_found');
+    return p;
+  }
+
+  #liveInk(page: DocId): Map<StrokeId, InkRow> {
+    const p = this.#page(page);
+    if (p.trashed_at !== null || this.#reachable(p) !== true) {
+      throw fail('conflict', 'error.in_trash');
+    }
+    return this.#ink.get(page) ?? new Map();
+  }
+
+  #reachable(p: PageRow): boolean {
+    return (
+      this.#sections.get(p.section)?.trashed_at === null &&
+      this.#courses.get(p.course)?.trashed_at === null
+    );
+  }
+
+  #livePages(section: SectionId): PageRow[] {
+    return [...this.#pages.values()]
+      .filter((p) => p.section === section && p.trashed_at === null)
+      .sort((a, b) => a.order - b.order);
+  }
+
+  #newSection(id: SectionId, course: DocId, number: number, now: number): SectionRow {
+    return { id, course, kind: 'lecture', number, created_at: now, trashed_at: null };
+  }
+
+  #newPage(id: DocId, course: DocId, section: SectionId, order: number, now: number): PageRow {
+    return { id, course, section, order, created_at: now, trashed_at: null, trashed_number: null };
+  }
+
+  #updatedAt(key: string, fallback: number): number {
+    return this.#updated.get(key) ?? fallback;
+  }
+
+  #courseSummary(c: CourseRow): CourseSummary {
+    const lectures = [...this.#sections.values()].filter(
+      (s) => s.course === c.id && s.kind === 'lecture' && s.trashed_at === null,
+    );
+    const last = lectures.reduce<SectionRow | undefined>(
+      (m, s) => (!m || s.number > m.number ? s : m),
+      undefined,
+    );
+    const summary: CourseSummary = {
+      id: c.id,
+      title: c.title,
+      paper: { ...c.paper },
+      lectures: lectures.length,
+      created_at: c.created_at,
+      updated_at: this.#updatedAt(c.id, c.created_at),
+    };
+    if (last) summary.last_lecture = sectionRef(last);
+    return summary;
+  }
+
+  #sectionSummary(s: SectionRow): SectionSummary {
+    const pages = this.#livePages(s.id);
+    const out: SectionSummary = {
+      id: s.id,
+      kind: s.kind,
+      number: s.number,
+      created_at: s.created_at,
+      updated_at: this.#updatedAt(s.id, s.created_at),
+      pages: pages.length,
+    };
+    if (pages[0]) out.first_page = pages[0].id;
+    return out;
+  }
+
+  /**
+   * Whether a create call repeats an earlier one with the same id (idempotency key): true with
+   * the same arguments, `conflict`/`error.id_exists` with others. Remembers new calls.
+   */
+  #retry(id: string, args: string, ...others: string[]): boolean {
+    const seen = this.#created.get(id);
+    if (seen === args) return true;
+    if (seen !== undefined) throw fail('conflict', 'error.id_exists');
+    for (const other of [id, ...others]) {
+      if (this.#created.has(other) || this.#courses.has(other) || this.#sections.has(other)) {
+        throw fail('conflict', 'error.id_exists');
+      }
+    }
+    this.#created.set(id, args);
+    return false;
+  }
+
+  #records(page: DocId, payload: Uint8Array): InkRecord[] {
+    let batch;
+    try {
+      batch = decodeInkBatch(payload);
+    } catch (e) {
+      if (e instanceof WireError) {
+        throw fail(
+          e.kind === 'too_many' ? 'payload_too_large' : 'bad_request',
+          'error.batch_invalid',
+          {
+            reason: e.kind,
+            offset: e.offset,
+          },
+        );
+      }
+      throw e;
+    }
+    if (batch.page !== page) {
+      throw fail('bad_request', 'error.batch_invalid', { reason: 'page', offset: 8 });
+    }
+    batch.records.forEach((r, index) => {
+      if (r.author !== undefined) {
+        throw fail('bad_request', 'error.batch_invalid', { reason: 'author', index });
+      }
+      if (((idToBigInt(r.id) >> 76n) & 0xfn) !== 7n) {
+        throw fail('bad_request', 'error.stroke_invalid', { index, reason: 'id' });
+      }
+      if (r.stroke[0] !== 1 || !strokeBounds(r.stroke)) {
+        throw fail('bad_request', 'error.stroke_invalid', { index, reason: 'stroke' });
+      }
+    });
+    return batch.records;
+  }
+
+  #batch(page: DocId, ids: readonly StrokeId[]): Uint8Array {
+    const ink = this.#ink.get(page);
+    const records: InkRecord[] = [];
+    for (const id of new Set(ids)) {
+      const r = ink?.get(id);
+      if (!r) continue;
+      const rec: InkRecord = { id, stroke: r.stroke, author: r.author };
+      if (r.xf) rec.xf = r.xf;
+      if (r.style) rec.style = r.style;
+      records.push(rec);
+    }
+    return encodeInkBatch({ page, rev: this.#revs.get(page) ?? 0, records });
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Transactions, journal, events
+  // -------------------------------------------------------------------------------------------
+
+  /** Runs `fn` as one step of `session`; `journal` puts the step into its undo journal. */
+  #tx(
+    session: SessionId,
+    journal: boolean,
+    fn: (put: <T extends Table>(table: T, key: string, row: Rows[T] | undefined) => void) => void,
+  ): Step {
+    const s = this.#session(session);
+    const step: Step = new Map();
+    fn((table, key, row) => this.#put(step, table, key, row));
+    if (step.size === 0) return step;
+    if (journal) {
+      s.undo.push(step);
+      if (s.undo.length > LIMITS.undoLimit) s.undo.shift();
+      s.redo = [];
+    }
+    this.#afterStep(step, session, journal);
+    return step;
+  }
+
+  #applied(
+    session: SessionId,
+    inTrash: boolean | ((put: Put) => void),
+    body?: (put: Put) => void,
+  ): Applied {
+    const fn = typeof inTrash === 'function' ? inTrash : body;
+    const step = this.#tx(session, true, fn ?? (() => undefined));
+    return {
+      undo: undoState(this.#session(session)),
+      pages: this.#pageRevs(step),
+      in_trash: inTrash === true,
+    };
+  }
+
+  #pageRevs(step: Step): { page: DocId; rev: number }[] {
+    const pages = new Set<DocId>();
+    for (const c of step.values()) if (c.table === 'ink') pages.add(c.key.split('/')[0] ?? '');
+    return [...pages].map((page) => ({ page, rev: this.#revs.get(page) ?? 0 }));
+  }
+
+  #put<T extends Table>(step: Step, table: T, key: string, row: Rows[T] | undefined): void {
+    const id = `${table}:${key}`;
+    const before = step.has(id) ? step.get(id)?.before : this.#get(table, key);
+    step.set(id, { table, key, before, after: row } as Change);
+    this.#set(table, key, row);
+  }
+
+  #get(table: Table, key: string): Rows[Table] | undefined {
+    switch (table) {
+      case 'course':
+        return this.#courses.get(key);
+      case 'section':
+        return this.#sections.get(key);
+      case 'page':
+        return this.#pages.get(key);
+      case 'ink': {
+        const [page = '', stroke = ''] = key.split('/');
+        return this.#ink.get(page)?.get(stroke);
+      }
+    }
+  }
+
+  #set(table: Table, key: string, row: Rows[Table] | undefined): void {
+    const maps = {
+      course: this.#courses,
+      section: this.#sections,
+      page: this.#pages,
+    } as const;
+    if (table !== 'ink') {
+      const map = maps[table] as Map<string, Rows[Table]>;
+      if (row) map.set(key, row);
+      else map.delete(key);
+      return;
+    }
+    const [page = '', stroke = ''] = key.split('/');
+    let ink = this.#ink.get(page);
+    if (!ink) this.#ink.set(page, (ink = new Map()));
+    if (row) ink.set(stroke, row as InkRow);
+    else ink.delete(stroke);
+  }
+
+  /** Raises revs and update times, and sends the events of a step. */
+  #afterStep(step: Step, session: SessionId | null, journal: boolean): void {
+    const now = this.#now();
+    const events = new Map<string, ApiEvent>();
+    const deltas = new Map<DocId, InkDelta>();
+    const touch = (course: DocId, section?: SectionId) => {
+      this.#updated.set(course, now);
+      if (section) this.#updated.set(section, now);
+      events.set('library', { type: 'library_changed' });
+      events.set(`course/${course}`, { type: 'course_changed', course });
+    };
+    for (const c of step.values()) {
+      const row = (c.after ?? c.before) as Rows[Table];
+      const trashMoved =
+        c.table !== 'ink' &&
+        ((c.before as { trashed_at?: number | null } | undefined)?.trashed_at ?? null) !==
+          ((c.after as { trashed_at?: number | null } | undefined)?.trashed_at ?? null);
+      if (trashMoved || !c.before !== !c.after) events.set('trash', { type: 'trash_changed' });
+      if (c.table === 'course') touch((row as CourseRow).id);
+      if (c.table === 'section') touch((row as SectionRow).course, (row as SectionRow).id);
+      if (c.table === 'page') touch((row as PageRow).course, (row as PageRow).section);
+      if (c.table === 'ink') {
+        const [page = '', stroke = ''] = c.key.split('/');
+        let d = deltas.get(page);
+        if (!d) deltas.set(page, (d = { page, rev: 0, upserted: [], removed: [] }));
+        (c.after ? d.upserted : d.removed).push(stroke);
+        const p = this.#pages.get(page);
+        if (p) touch(p.course, p.section);
+      }
+    }
+    for (const d of deltas.values()) {
+      d.rev = (this.#revs.get(d.page) ?? 0) + 1;
+      this.#revs.set(d.page, d.rev);
+      const ev: ApiEvent = { type: 'ink_changed', delta: d };
+      if (session) ev.session = session;
+      events.set(`page/${d.page}`, ev);
+    }
+    if (journal && session) {
+      const s = this.#sessions.get(session);
+      if (s)
+        events.set(`session/${session}`, { type: 'undo_changed', session, undo: undoState(s) });
+    }
+    this.#emit([...events.values()]);
+  }
+
+  #emit(events: ApiEvent[]): void {
+    for (const event of events) {
+      const key = eventTopic(event);
+      for (const sub of this.#subs) {
+        if (!sub.topics.has(key)) continue;
+        const copy = structuredClone(event);
+        queueMicrotask(() => {
+          if (this.#subs.has(sub)) sub.onEvent(copy);
+        });
+      }
+    }
+  }
+
+  /**
+   * Undoes or redoes the session's last step. Each change is reverted only while its key still
+   * holds what the step wrote (I10: undo never takes back another window's change); a step that
+   * another window overrode completely is dropped and the next one is tried.
+   */
+  #undoRedo(session: SessionId, which: 'undo' | 'redo'): UndoResult {
+    const s = this.#session(session);
+    const from = which === 'undo' ? s.undo : s.redo;
+    const to = which === 'undo' ? s.redo : s.undo;
+    let inverse: Step = new Map();
+    let dropped = false;
+    while (inverse.size === 0) {
+      const step = from.pop();
+      if (!step) {
+        if (dropped) this.#emit([{ type: 'undo_changed', session, undo: undoState(s) }]);
+        return { applied: false, ink: [], undo: undoState(s) };
+      }
+      dropped = true;
+      inverse = new Map();
+      // Newest change first, so a created page is checked after its own ink is gone.
+      for (const [id, c] of [...step.entries()].reverse()) {
+        const current = this.#get(c.table, c.key);
+        const next = this.#revert(c, current);
+        if (next === SKIP) continue;
+        inverse.set(id, { table: c.table, key: c.key, before: current, after: next } as Change);
+        this.#set(c.table, c.key, next);
+      }
+    }
+    to.push(inverse);
+    this.#afterStep(inverse, session, true);
+    const ink: InkDelta[] = [];
+    const byPage = new Map<DocId, InkDelta>();
+    for (const c of inverse.values()) {
+      if (c.table !== 'ink') continue;
+      const [page = '', stroke = ''] = c.key.split('/');
+      let d = byPage.get(page);
+      if (!d) {
+        d = { page, rev: this.#revs.get(page) ?? 0, upserted: [], removed: [] };
+        byPage.set(page, d);
+        ink.push(d);
+      }
+      (c.after ? d.upserted : d.removed).push(stroke);
+    }
+    const result: UndoResult = { applied: true, ink, undo: undoState(s) };
+    const location = this.#location(inverse);
+    if (location) result.location = location;
+    return result;
+  }
+
+  /**
+   * What reverting `c` writes, given the key's `current` row, or {@link SKIP}:
+   * - a removed row comes back only while the key is still empty;
+   * - a created stroke goes; a created page, section or course goes only while it holds
+   *   nothing (no ink, pages or sections that another session added), else it stays live;
+   * - a changed row gets back each field that still holds the value the step wrote.
+   */
+  #revert(c: Change, current: Rows[Table] | undefined): Rows[Table] | undefined | typeof SKIP {
+    if (!c.after) return current ? SKIP : c.before;
+    if (!current) return SKIP;
+    if (!c.before) {
+      if (c.table === 'page' && (this.#ink.get(c.key)?.size ?? 0) > 0) return SKIP;
+      if (c.table === 'section' && [...this.#pages.values()].some((p) => p.section === c.key)) {
+        return SKIP;
+      }
+      if (c.table === 'course' && [...this.#sections.values()].some((x) => x.course === c.key)) {
+        return SKIP;
+      }
+      return undefined;
+    }
+    const before = c.before as unknown as Record<string, unknown>;
+    const after = c.after as unknown as Record<string, unknown>;
+    const next = { ...(current as unknown as Record<string, unknown>) };
+    let changed = false;
+    for (const field of new Set([...Object.keys(before), ...Object.keys(after)])) {
+      if (sameValue(before[field], after[field])) continue;
+      if (!sameValue(next[field], after[field])) continue;
+      if (before[field] === undefined) delete next[field];
+      else next[field] = before[field];
+      changed = true;
+    }
+    return changed ? (next as unknown as Rows[Table]) : SKIP;
+  }
+
+  /**
+   * Where a step happened: a course that appeared or went to the trash is in the library, a
+   * section that did is in its course; otherwise the changed ink, then the changed page, then a
+   * renamed course (library) or its paper (course).
+   */
+  #location(step: Step): Location | undefined {
+    const changes = [...step.values()];
+    const moved = (c: Change) => {
+      const b = c.before as { trashed_at: number | null } | undefined;
+      const a = c.after as { trashed_at: number | null } | undefined;
+      return !b !== !a || (b?.trashed_at ?? null) !== (a?.trashed_at ?? null);
+    };
+    if (changes.some((c) => c.table === 'course' && moved(c))) return { at: 'library' };
+    const section = changes.find((c) => c.table === 'section' && moved(c));
+    if (section) {
+      return { at: 'course', course: ((section.after ?? section.before) as SectionRow).course };
+    }
+    const ink = changes.filter((c) => c.table === 'ink');
+    if (ink.length > 0) {
+      // The page where strokes appeared: undo of a move goes to the source page, redo to the
+      // target page.
+      const first = ink.find((c) => c.after) ?? ink[0];
+      const page = first?.key.split('/')[0] ?? '';
+      const p = this.#pages.get(page);
+      if (!p) return { at: 'library' };
+      const rect = unionRect(
+        ink
+          .filter((c) => c.key.startsWith(`${page}/`))
+          .map((c) => {
+            const r = (c.after ?? c.before) as InkRow;
+            return strokeBounds(r.stroke, r.xf);
+          }),
+      );
+      const loc: Location = { at: 'page', course: p.course, section: p.section, page };
+      if (rect) (loc as { rect?: PageRect }).rect = rect;
+      return loc;
+    }
+    const page = changes.find((c) => c.table === 'page');
+    if (page) {
+      const p = (page.after ?? page.before) as PageRow;
+      return { at: 'page', course: p.course, section: p.section, page: p.id };
+    }
+    const course = changes.find((c) => c.table === 'course');
+    if (course) {
+      const before = course.before as CourseRow | undefined;
+      const after = course.after as CourseRow | undefined;
+      return before && after && before.title === after.title
+        ? { at: 'course', course: after.id }
+        : { at: 'library' };
+    }
+    return undefined;
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Trash
+  // -------------------------------------------------------------------------------------------
+
+  #trashItems(): TrashItem[] {
+    const items: TrashItem[] = [];
+    const add = (target: TrashRef, course: CourseRow, at: number, extra: Partial<TrashItem>) =>
+      items.push({
+        target,
+        course: course.id,
+        course_title: course.title,
+        trashed_at: at,
+        purge_at: at + LIMITS.trashDays * DAY_MS,
+        ...extra,
+      });
+    for (const c of this.#courses.values()) {
+      if (c.trashed_at !== null) add({ kind: 'course', course: c.id }, c, c.trashed_at, {});
+    }
+    for (const s of this.#sections.values()) {
+      const c = this.#courses.get(s.course);
+      if (c && s.trashed_at !== null) {
+        add({ kind: 'section', course: c.id, section: s.id }, c, s.trashed_at, {
+          section: sectionRef(s),
+        });
+      }
+    }
+    for (const p of this.#pages.values()) {
+      const c = this.#courses.get(p.course);
+      const s = this.#sections.get(p.section);
+      if (c && s && p.trashed_at !== null) {
+        add({ kind: 'page', page: p.id }, c, p.trashed_at, {
+          section: sectionRef(s),
+          page_number: p.trashed_number ?? 1,
+        });
+      }
+    }
+    return items.sort((a, b) => b.trashed_at - a.trashed_at);
+  }
+
+  #inTrash(t: TrashRef): boolean {
+    switch (t.kind) {
+      case 'course':
+        return this.#courses.get(t.course)?.trashed_at != null;
+      case 'section': {
+        const s = this.#sections.get(t.section);
+        return s?.course === t.course && s.trashed_at !== null;
+      }
+      case 'page':
+        return this.#pages.get(t.page)?.trashed_at != null;
+    }
+  }
+
+  #restore(session: SessionId, t: TrashRef): Location {
+    if (!this.#inTrash(t)) throw fail('conflict', 'error.not_in_trash');
+    let location: Location = { at: 'library' };
+    this.#tx(session, true, (put) => {
+      const course = (id: DocId) => {
+        const c = this.#courses.get(id);
+        if (c && c.trashed_at !== null) put('course', id, { ...c, trashed_at: null });
+      };
+      const section = (id: SectionId) => {
+        const s = this.#sections.get(id);
+        if (!s) return;
+        course(s.course);
+        if (s.trashed_at !== null) put('section', id, { ...s, trashed_at: null });
+      };
+      switch (t.kind) {
+        case 'course':
+          course(t.course);
+          location = { at: 'course', course: t.course };
+          break;
+        case 'section':
+          section(t.section);
+          location = { at: 'course', course: t.course };
+          break;
+        case 'page': {
+          const p = this.#pages.get(t.page);
+          if (!p) return;
+          section(p.section);
+          put('page', p.id, { ...p, trashed_at: null, trashed_number: null });
+          location = { at: 'page', course: p.course, section: p.section, page: p.id };
+          break;
+        }
+      }
+    });
+    return location;
+  }
+
+  #purge(targets: readonly TrashRef[]): void {
+    const pages = new Set<DocId>();
+    const sections = new Set<SectionId>();
+    const courses = new Set<DocId>();
+    for (const t of targets) {
+      if (t.kind === 'course') courses.add(t.course);
+      if (t.kind === 'section') sections.add(t.section);
+      if (t.kind === 'page') pages.add(t.page);
+    }
+    for (const s of this.#sections.values()) if (courses.has(s.course)) sections.add(s.id);
+    for (const p of this.#pages.values()) if (sections.has(p.section)) pages.add(p.id);
+    const dead = (c: Change): boolean => {
+      if (c.table === 'course') return courses.has(c.key);
+      if (c.table === 'section') return sections.has(c.key);
+      if (c.table === 'page') return pages.has(c.key);
+      return pages.has(c.key.split('/')[0] ?? '');
+    };
+    for (const id of pages) {
+      this.#pages.delete(id);
+      this.#ink.delete(id);
+      this.#revs.delete(id);
+    }
+    for (const id of sections) this.#sections.delete(id);
+    for (const id of courses) this.#courses.delete(id);
+    // Journal steps never bring back what was deleted for good.
+    for (const [id, s] of this.#sessions) {
+      const clean = (steps: Step[]) =>
+        steps
+          .map((step) => new Map([...step].filter(([, c]) => !dead(c))))
+          .filter((step) => step.size > 0);
+      s.undo = clean(s.undo);
+      s.redo = clean(s.redo);
+      this.#emit([{ type: 'undo_changed', session: id, undo: undoState(s) }]);
+    }
+    this.#emit([{ type: 'trash_changed' }, { type: 'library_changed' }]);
+  }
+
+  // -------------------------------------------------------------------------------------------
+  // Seeding (demo.ts)
+  // -------------------------------------------------------------------------------------------
+
+  /** Adds a course directly, outside any session (demo data). */
+  seedCourse(row: {
+    title: string;
+    paper?: Paper;
+    created_at: number;
+    trashed_at?: number;
+  }): DocId {
+    const id = this.newId();
+    this.#courses.set(id, {
+      id,
+      title: row.title,
+      paper: row.paper ?? { pattern: 'grid', format: 'a4' },
+      created_at: row.created_at,
+      trashed_at: row.trashed_at ?? null,
+    });
+    this.#updated.set(id, row.created_at);
+    return id;
+  }
+
+  /** Adds a lecture with its first page directly (demo data); returns both ids. */
+  seedLecture(
+    course: DocId,
+    number: number,
+    createdAt: number,
+    trashedAt?: number,
+  ): { section: SectionId; page: DocId } {
+    const section = this.newId();
+    const page = firstPageId(section);
+    this.#sections.set(section, {
+      ...this.#newSection(section, course, number, createdAt),
+      trashed_at: trashedAt ?? null,
+    });
+    this.#pages.set(page, this.#newPage(page, course, section, 1, createdAt));
+    this.#updated.set(section, createdAt);
+    if (trashedAt === undefined) {
+      this.#updated.set(course, Math.max(this.#updated.get(course) ?? 0, createdAt));
+    }
+    return { section, page };
+  }
+
+  /** Adds strokes to a page directly (demo data); `author` defaults to this device's person. */
+  seedInk(page: DocId, strokes: readonly Uint8Array[], author: UserId = this.#user): void {
+    let ink = this.#ink.get(page);
+    if (!ink) this.#ink.set(page, (ink = new Map()));
+    for (const stroke of strokes) ink.set(this.newId(), { stroke, author });
+    this.#revs.set(page, (this.#revs.get(page) ?? 0) + 1);
+  }
+}
+
+const IDENTITY: Matrix = [1, 0, 0, 1, 0, 0];
+
+function inkKey(page: DocId, stroke: StrokeId): string {
+  return `${page}/${stroke}`;
+}
+
+function inkRow(r: InkRecord, author: UserId): InkRow {
+  const row: InkRow = { stroke: r.stroke, author };
+  if (r.xf) row.xf = r.xf;
+  if (r.style) row.style = r.style;
+  return row;
+}
+
+function sectionRef(s: SectionRow): SectionRef {
+  return { id: s.id, kind: s.kind, number: s.number };
+}
+
+function undoState(s: Session): UndoState {
+  return { can_undo: s.undo.length > 0, can_redo: s.redo.length > 0 };
+}
+
+/** Deep equality of row fields (plain data: numbers, strings, arrays, objects, bytes). */
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
+  if (a instanceof Uint8Array || b instanceof Uint8Array) {
+    return a instanceof Uint8Array && b instanceof Uint8Array && sameBytes(a, b);
+  }
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  return (
+    ka.length === kb.length &&
+    ka.every((k) => sameValue((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]))
+  );
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  return a.length === b.length && a.every((v, i) => v === b[i]);
+}
+
+function checkIds(ids: readonly StrokeId[]): void {
+  if (ids.length > LIMITS.idsMax) throw fail('payload_too_large', 'error.too_many_ids');
+}
+
+/** The core's title rule (`check_title` in crates/model). */
+export function checkTitle(title: string): string {
+  const t = title.trim();
+  if (t.length === 0) throw fail('bad_request', 'error.title_empty');
+  if ([...t].length > LIMITS.titleMax) {
+    throw fail('bad_request', 'error.title_too_long', { max: LIMITS.titleMax });
+  }
+  // eslint-disable-next-line no-control-regex -- the rule is exactly "no control characters"
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(t)) throw fail('bad_request', 'error.title_invalid');
+  return t;
+}

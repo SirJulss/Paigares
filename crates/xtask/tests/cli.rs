@@ -9,16 +9,11 @@ fn xtask(args: &[&str]) -> std::process::Output {
         .expect("xtask runs")
 }
 
-/// Regression: the stubs exited 0, so `cargo xtask codegen --check` or `licenses` in CI would
-/// have passed without checking anything.
+/// Regression: the stubs exited 0, so `cargo xtask licenses` in CI would have passed without
+/// checking anything.
 #[test]
 fn milestone_m1_tasks_fail_until_they_exist() {
-    for args in [
-        &["codegen"][..],
-        &["codegen", "--check"],
-        &["licenses"],
-        &["sprite"],
-    ] {
+    for args in [&["licenses"][..], &["sprite"]] {
         let out = xtask(args);
         assert_eq!(out.status.code(), Some(2), "{args:?}");
         assert_eq!(
@@ -48,4 +43,12 @@ fn themes_check_passes_on_the_repository() {
 #[test]
 fn unknown_tasks_fail() {
     assert!(!xtask(&["frobnicate"]).status.success());
+}
+
+/// `codegen` takes only `--check`; anything else is a usage error, not a silent pass.
+#[test]
+fn codegen_rejects_unknown_arguments() {
+    let out = xtask(&["codegen", "--frobnicate"]);
+    assert!(!out.status.success());
+    assert_ne!(out.status.code(), Some(0));
 }

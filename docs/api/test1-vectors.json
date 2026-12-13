@@ -1,0 +1,194 @@
+{
+  "_comment": "Shared test vectors of docs/api/test1.md, written by a separate encoder from the layout tables. crates/model/tests/vectors.rs and packages/api/src/vectors.test.ts check both implementations against them. Never edit a vector to make a test pass: a change of layout is a new version.",
+  "ids": {
+    "known": {
+      "u128_hex": "0123456789abcdef0123456789abcdef",
+      "text": "014D2PF2DBSQQG28T5CY4TQKFF"
+    },
+    "v7": [
+      {
+        "unix_ms": 0,
+        "random_hex": "00000000000000000000",
+        "text": "0000000000E008000000000000",
+        "bytes_hex": "00000000000070008000000000000000"
+      },
+      {
+        "unix_ms": 1765584000000,
+        "random_hex": "00010203040506070809",
+        "text": "01KCAG3N00E02840R40M30E209",
+        "bytes_hex": "019b1501d40070048203040506070809"
+      },
+      {
+        "unix_ms": 281474976710655,
+        "random_hex": "ffffffffffffffffffff",
+        "text": "7ZZZZZZZZZFZZVZZZZZZZZZZZZ",
+        "bytes_hex": "ffffffffffff7fffbfffffffffffffff"
+      },
+      {
+        "unix_ms": 1797400000000,
+        "random_hex": "123456789abcdef00fed",
+        "text": "01M9YP6XG0F38SCY4TQKFF03ZD",
+        "bytes_hex": "01a27d63760078d196789abcdef00fed"
+      }
+    ],
+    "generator": [
+      {
+        "steps": [
+          {
+            "unix_ms": 5000,
+            "random_hex": "ffffffffffffffffffff"
+          },
+          {
+            "unix_ms": 5000,
+            "random_hex": "fefefefefefefefefefe"
+          },
+          {
+            "unix_ms": 5000,
+            "random_hex": "fdfdfdfdfdfdfdfdfdfd"
+          },
+          {
+            "unix_ms": 4000,
+            "random_hex": "10101010101010101010"
+          },
+          {
+            "unix_ms": 4000,
+            "random_hex": "00000000000000000000"
+          },
+          {
+            "unix_ms": 5000,
+            "random_hex": "20202020202020202020"
+          },
+          {
+            "unix_ms": 6000,
+            "random_hex": "01010101010101010101"
+          }
+        ],
+        "texts": [
+          "00000004W8FZZVZZZZZZZZZZZZ",
+          "00000004W9E008000000000000",
+          "00000004W9E008000000000001",
+          "00000004W9E008000000000002",
+          "00000004W9E008000000000003",
+          "00000004W9E008000000000004",
+          "00000005VGEG282081040G2081"
+        ]
+      },
+      {
+        "steps": [
+          {
+            "unix_ms": 10,
+            "random_hex": "ffffffffffffffffffff"
+          },
+          {
+            "unix_ms": 10,
+            "random_hex": "00000000000000000000"
+          }
+        ],
+        "texts": [
+          "000000000AFZZVZZZZZZZZZZZZ",
+          "000000000BE008000000000000"
+        ]
+      }
+    ]
+  },
+  "ink_batch": {
+    "page": "01KCAG3N00EG282081040G2081",
+    "rev": 42,
+    "records": [
+      {
+        "id": "01KCAG3N01F04840G2081040G2",
+        "stroke_hex": "010f010101e60080a887a8b1331903d00f9f1f8004135a1409140ab0011304000104141e"
+      },
+      {
+        "id": "01KCAG3N02FG6860R30C1G60R3",
+        "stroke_hex": "01310001ff12345601230000b00903dfc508c0cf24009003008001cf10fe0ffb0f",
+        "xf": [
+          2.0,
+          0.0,
+          0.0,
+          2.0,
+          10.0,
+          -5.5
+        ],
+        "style": {
+          "colour_code": 18,
+          "width": 300
+        },
+        "author": "01KCAG3N00EGJ8J289144GJ289"
+      },
+      {
+        "id": "01KCAG3N03E08881040G208104",
+        "stroke_hex": "01480301102003fbd095ffbc3100010000",
+        "style": {
+          "colour_code": 255,
+          "custom_rgbt": [
+            1,
+            2,
+            3,
+            1
+          ]
+        }
+      }
+    ],
+    "hex": "5047494201000000019b1501d400740481010101010101012a0000000000000003000000019b1501d401780882020202020202020000000024000000010f010101e60080a887a8b1331903d00f9f1f8004135a1409140ab0011304000104141e019b1501d4027c0c8303030303030303070000002100000001310001ff12345601230000b00903dfc508c0cf24009003008001cf10fe0ffb0f00000040000000000000000000000040000020410000b0c00312000000002c01019b1501d40074248909090909090909019b1501d40370108404040404040404020000001100000001480301102003fbd095ffbc310001000001ff010203010000"
+  },
+  "empty_batch": {
+    "page": "01KCAG3N00EG282081040G2081",
+    "rev": 0,
+    "hex": "5047494201000000019b1501d40074048101010101010101000000000000000000000000"
+  },
+  "call_frame": {
+    "name": "ink.add",
+    "args": "{\"session\":\"01KCAG3N00EGJ8J289144GJ289\",\"page\":\"01KCAG3N00EG282081040G2081\"}",
+    "payload_hex": "5047494201000000019b1501d40074048101010101010101000000000000000000000000",
+    "hex": "504743310700696e6b2e6164644c0000007b2273657373696f6e223a2230314b434147334e303045474a384a323839313434474a323839222c2270616765223a2230314b434147334e303045473238323038313034304732303831227d5047494201000000019b1501d40074048101010101010101000000000000000000000000"
+  },
+  "first_page": {
+    "_comment": "first_page_id(section) = UUIDv8 from BLAKE3 derive_key(\"paigares v1 first page of section\") over the parts [section bytes, 1 as u32 LE], each part preceded by its length as u64 LE; checked in Rust (crates/model/tests/vectors.rs) and TypeScript (packages/api/src/vectors.test.ts).",
+    "section": "01KCB0JR00041061050R3GG28A",
+    "page": "7AJ8ZJBF7MGFAR82HTPGTGAJRG"
+  },
+  "synthetic_stroke": {
+    "_comment": "A stroke v1 as packages/api/src/stroke.ts writes it for demo data: input kind synthetic, no pressure, tilt or times. Rust decodes it with paigares-ink.",
+    "tool": "fountain",
+    "colour": 1,
+    "width": 240,
+    "t0": 1765584000000,
+    "dur": 300,
+    "points": [
+      [
+        10,
+        20
+      ],
+      [
+        30.5,
+        25
+      ],
+      [
+        12,
+        80
+      ]
+    ],
+    "hex": "0160000101f00080a887a8b133ac02039003a006b406e305c8019811"
+  },
+  "request_rejects": {
+    "_comment": "Request batches (ink.add, ink.erase) that decode as layout but that the core rejects (InkBatch::check_request): a record with the author flag b2, and a stroke id whose UUID version is not 7. The page is `page`.",
+    "page": "01KCAG3N00EG282081040G2081",
+    "cases": [
+      {
+        "name": "author",
+        "hex": "5047494201000000019b1501d40074048101010101010101000000000000000001000000019b1501d40178088202020202020202040000001c0000000160000101f00080a887a8b133ac02039003a006b406e305c80198110123456789abcdef0123456789abcdef",
+        "msg_key": "error.batch_invalid",
+        "reason": "author",
+        "index": 0
+      },
+      {
+        "name": "id_not_v7",
+        "hex": "5047494201000000019b1501d400740481010101010101010000000000000000010000000123456789abcdef0123456789abcdef000000001c0000000160000101f00080a887a8b133ac02039003a006b406e305c8019811",
+        "msg_key": "error.stroke_invalid",
+        "reason": "id",
+        "index": 0
+      }
+    ]
+  }
+}

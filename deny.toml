@@ -61,14 +61,11 @@ exceptions = [
     { allow = ["MPL-2.0"], crate = "selectors" },
     { allow = ["MPL-2.0"], crate = "dtoa-short" },
 
-    # BEGIN pending owner decision
-    # NOT IN THE PLAN, awaiting the owner's decision (plan, "Entscheidungen beim Bau", 13.12.2026;
-    # docs/status/m0-scaffold.md lists them). cargo-deny 0.22.3 found these on 13.12.2026; without
-    # them the gate fails on the first build, and none can be avoided without replacing Loro or
-    # Tauri. Pull requests pass with them; a release does not: .github/scripts/release-gates.sh
-    # checks the licences with this block cut out, so no release ships an undecided licence.
-    # When the owner decides, move each approved entry above this block and delete the rest
-    # (with the dependency that needs it). Keep both marker lines, even when the block is empty.
+    # Approved by the owner on 2026-12-13 (plan, "Entscheidungen beim Bau"; docs/status/m0-scaffold.md).
+    # Each exception is named per crate, never global. They sit outside the block below, so the
+    # licence part of .github/scripts/release-gates.sh passes. Nothing of the W3C Document License
+    # or CC0-1.0 data that Typst ships is visible to cargo-deny: notice only, listed in CLAUDE.md
+    # section 6.
     # - MPL-2.0, unmodified: cssparser-macros 0.7, the proc-macro half of cssparser (build time
     #   only); imbl 7 and imbl-sized-chunks 0.2 (MPL-2.0 or later), required by loro-internal
     #   1.20.0, so every crate from `doc` up links them.
@@ -107,6 +104,9 @@ exceptions = [
     #   dependency of the GTK and WebKitGTK sys crates (through system-deps and cfg-expr). The
     #   exception only adds permissions to Apache-2.0.
     { allow = ["Apache-2.0 WITH LLVM-exception"], crate = "target-lexicon" },
+    # The block below is for exceptions found later that still await a decision (release-gates.sh
+    # checks the licences with it cut out). It is empty now; keep both marker lines.
+    # BEGIN pending owner decision
     # END pending owner decision
 ]
 

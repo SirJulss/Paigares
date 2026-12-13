@@ -1,15 +1,22 @@
 # @paigares/api
 
-The one seam between the UI and the Rust core (architecture §3): the `Backend` interface and the
-types both sides share.
+The one seam between the UI and the Rust core (architecture §3). The contract for Test 1 is
+`docs/api/test1.md`.
 
-- `src/model.ts`: ids, hashes, enums, `Capabilities`, `ServerHello` and the error envelope, written
-  by hand from `crates/model` until `cargo xtask codegen` generates them with ts-rs. Field names
-  follow serde (`snake_case`); keys the Rust side omits when empty are optional.
-- `src/backend.ts`: `Backend` (`call`, `events`, `blobUrl`, `upload`, `capabilities`), the `Api`
-  map that codegen fills from the Rust `api!` list, and `BackendError`, which wraps an API error
-  the way Tauri rejects it or the way REST and RPC send it.
+- `src/generated/`: the types and the `Api` map, written by `cargo xtask codegen` from
+  `crates/model` (ts-rs and the `api!` list). Never edit by hand; `cargo xtask codegen --check`
+  fails while they are stale.
+- `src/model.ts`: re-exports the generated types and `PROTOCOL`.
+- `src/backend.ts`: `Backend` (`call`, `events`) and `BackendError`.
+- `src/wire.ts`: the call frame and the ink batch v1, the byte layouts shared with
+  `crates/model/src/wire.rs`.
+- `src/id.ts`: UUIDv7 ids in Crockford base32, the session's `IdGenerator`, and `firstPageId`
+  (BLAKE3 from `@noble/hashes`, MIT).
+- `@paigares/api/tauri` (`src/tauri.ts`): `TauriBackend` over Tauri IPC (`call`, `call_bin` with
+  a raw body, `subscribe`, `unsubscribe`). The only file here that may
+  import `@tauri-apps/api`; `eslint.config.js` enforces it.
+- `@paigares/api/mock` (`src/mock.ts`, `src/demo.ts`): `MockBackend`, the contract in memory for UI
+  work and browser e2e, and `demoBackend('de' | 'en')` with courses from the plan's Fachprofil
+  table.
 
-Implementations come with M1: `src/tauri.ts` (Tauri IPC `call` and `subscribe`, blobs over the
-GET-only `pg://` scheme) and a WebSocket backend for browsers. Only `src/tauri.ts` may import
-`@tauri-apps/api`; `eslint.config.js` enforces it.
+Both languages test against `docs/api/test1-vectors.json`.

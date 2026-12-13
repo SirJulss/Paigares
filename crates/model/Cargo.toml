@@ -23,5 +23,10 @@ ts-rs = { workspace = true, optional = true }
 serde_json.workspace = true
 proptest.workspace = true
 
+# `cargo xtask codegen` runs this to write packages/api/src/generated/.
+[[example]]
+name = "codegen"
+required-features = ["ts"]
+
 [lints]
 workspace = true

@@ -10,7 +10,7 @@ Since the owner's decision of 13.12.2026 the rebuild ships in releases (plan, "R
 
 | File | SHA-256 |
 | --- | --- |
-| `docs/plan.md` | `6fca158314f4cc4672b282f63f37a658d2840bebc8b6a598098e9f3229d4b3bb` |
+| `docs/plan.md` | `0b995e53d942159dfe531ff6b333c85d3dacd2ef4f91f17a4416261337f58cc2` |
 
 An integration check compares `sha256sum docs/plan.md` with this value and with the approved plan. Decisions that this pass needs in the plan are listed under "Decision lines owed to the plan"; they go into the approved plan first and reach `docs/plan.md` with the next copy, so the two never differ.
 
@@ -54,11 +54,11 @@ Run on 13.12.2026 in a Linux x86_64 container (4 vCPU, 15 GB RAM) from `/home/us
 | 8 | `cargo test --locked --doc` | passed; no doc tests yet |
 | 9 | `cargo build --locked --target wasm32-unknown-unknown -p paigares-ink -p paigares-model -p paigares-geom -p paigares-doc` | built |
 | 10 | `cargo build --locked --target wasm32-unknown-unknown -p paigares-core --no-default-features --features web` | built |
-| 11 | `cargo run -p xtask -- themes --check` and `cargo xtask themes --check` | 19 variants pass, generated files up to date, 10 owner decisions pending |
-| 12 | `cargo xtask themes --check --strict` | exit 1, as intended until the owner decides the 10 entries |
+| 11 | `cargo run -p xtask -- themes --check` and `cargo xtask themes --check` | 19 variants pass, generated files up to date, the 10 entries approved by the owner on 13.12.2026 |
+| 12 | `cargo xtask themes --check --strict` | exit 0 after the owner approved the 10 entries on 13.12.2026 |
 | 13 | `cargo deny check licenses bans sources` | `bans ok, licenses ok, sources ok`, with 22 duplicate-version warnings (`multiple-versions = "warn"`) |
 | 14 | `cargo deny --locked check` | `advisories ok, bans ok, licenses ok, sources ok` |
-| 15 | `bash .github/scripts/release-gates.sh` | exit 1, as intended: 24 crates with pending licences, 10 theme entries, 2 changed notices, the placeholder `THIRD_PARTY_NOTICES.md` |
+| 15 | `bash .github/scripts/release-gates.sh` | exit 1, as intended: only the placeholder `THIRD_PARTY_NOTICES.md` fails (licences and themes decided on 13.12.2026; no theme licence is marked as changed any more) |
 | 16 | `pnpm install --frozen-lockfile` | lockfile up to date |
 | 17 | `pnpm -r build`, `pnpm run build` | all packages built, `@paigares/design` through `cargo xtask themes`; UI 67.2 KB JS (24.9 KB gzip), 8.5 KB CSS gzip |
 | 18 | `pnpm run test` | 67 Vitest tests passed: api 5, preview 5, i18n 11, ui 46 |
@@ -97,13 +97,13 @@ The plan's exit for M0 (every spike decided, golden baseline, five interviews) n
 | Release | Target | Contents | Acceptance | Still missing |
 | --- | --- | --- | --- | --- |
 | Test 1 | 20.12.2026 | Writing and saving on R1: Bibliothek, course with lectures, editor with 4 pens, eraser, lasso, undo across all pages, paper types, page overview, trash, settings, house theme light and dark, German and English; Linux pen helper with fallback to Pointer Events | 100 `kill -9` lose at most the last stroke; round ≥ 9 for every screen; budget rows 1, 2, 5, 9, 12; the owner's test on R1 | The core commands, the ink engine, the store, every screen but the first start of the Bibliothek, SP-PEN-LINUX, `tools/beauty-shots` v2 and the official rounds, the kill harness, the latency tools. Checklist: [`docs/runbooks/test-1.md`](../runbooks/test-1.md); builds: `test-build.yml`. |
-| Test 2 | 27.12.2026 | Home server with accounts, pairing, sync and backups; Android app (phone reads, tablet writes); PDF slides with writing space; search; all 19 themes; import of the owner's 0.3 notes | 2 devices converge after an offline phase without loss (property tests I1 to I5, I12, I14); backup, restore, `verify`; import with equal counts; the owner's test on R1 and R2 | Sync, accounts and backups, SP-LORO, the Android project, the importer's wiring, the 10 pending theme entries. |
-| Test 3 | 31.12.2026 | Reading with the 0.3 model (Qwen3-VL-2B) on the home server or R1; views Handschrift, Beides, Reinschrift; check list; study PDF with Typst and the own formula converter from SP-PDF; handwriting PDF; LaTeX project | Budget row 10; ≥ 99 % of the formulas convert; correction ≤ 2 taps, export ≤ 3; the owner's test | Recognition, the converter in `crates/export`, the three SP-PDF owner decisions. |
+| Test 2 | 27.12.2026 | Home server with accounts, pairing, sync and backups; Android app (phone reads, tablet writes); PDF slides with writing space; search; all 19 themes; import of the owner's 0.3 notes | 2 devices converge after an offline phase without loss (property tests I1 to I5, I12, I14); backup, restore, `verify`; import with equal counts; the owner's test on R1 and R2 | Sync, accounts and backups, SP-LORO, the Android project, the importer's wiring, the 10 theme entries (approved). |
+| Test 3 | 31.12.2026 | Reading with the 0.3 model (Qwen3-VL-2B) on the home server or R1; views Handschrift, Beides, Reinschrift; check list; study PDF with Typst and the own formula converter from SP-PDF; handwriting PDF; LaTeX project | Budget row 10; ≥ 99 % of the formulas convert; correction ≤ 2 taps, export ≤ 3; the owner's test | Recognition, the converter in `crates/export`, the SP-PDF owner decisions (made). |
 | 0.4 | 01.01.2027 | Tests 1 to 3 | No open P0 or P1 bug; the owner's approval | `release-gates.sh` green: every licence, theme and notice decision made, `THIRD_PARTY_NOTICES.md` generated. |
 
 ### Spikes
 
-- **SP-PDF passed** (`docs/spikes.md`, ADR-0015 Accepted, code in `spikes/sp-pdf/`): the own converter converts 655 of 656 formulas (99.85 %; MiTeX 0.2.4 none as published, 90.2 % patched); 30 pages in 237.7 ms on the build machine. Open with the owner: the text font (NewCM10-Regular is GPL-3.0 with font exception), the W3C and CC0-only data inside Typst, whether the 15 MB limit means the download (11.97 MB as xz) or the binary (+38.21 MB), and the visual check of 200 formulas on the contact sheet, which stays on the build machine (`/home/user/paigares-spikes/sp-pdf/contact-sheet/`) and is rebuilt with the commands in `RESULTS.md` section 11. Phone speed and APK growth are measured once the Android app exists.
+- **SP-PDF passed** (`docs/spikes.md`, ADR-0015 Accepted, code in `spikes/sp-pdf/`): the own converter converts 655 of 656 formulas (99.85 %; MiTeX 0.2.4 none as published, 90.2 % patched); 30 pages in 237.7 ms on the build machine. Decided by the owner on 13.12.2026: text font NewCM10-Book (NewCM10-Regular is GPL-3.0 with font exception), the W3C and CC0 data inside Typst allowed, the 15 MB limit means the download (11.97 MB as xz). Open with the owner: the visual check of 200 formulas on the contact sheet, which stays on the build machine (`/home/user/paigares-spikes/sp-pdf/contact-sheet/`) and is rebuilt with the commands in `RESULTS.md` section 11. Phone speed and APK growth are measured once the Android app exists.
 - **SP-MODELS is paused** until after 0.4; Qwen3-VL-2B reads as in 0.3. Its first runs on synthetic data stay on the build machine.
 - **SP-PEN-LINUX** runs as part of Test 1, **SP-LORO** as part of Test 2. The others run when a release needs them, otherwise their fallback applies.
 - **UX-TNUM**, the golden set v0, the five interviews and the budget measurements follow after 0.4 or with the release that needs them.
@@ -128,7 +128,7 @@ The plan's exit for M0 (every spike decided, golden baseline, five interviews) n
 
 ### Owner decisions
 
-1. **Licence exceptions (F06).** Found in the dependency graph and not named in the plan; pull requests pass with them, a release does not (`release-gates.sh` checks `deny.toml` without its block "pending owner decision": 24 crates fail). None can go without replacing Loro or Tauri. Decide before Test 1, so test builds carry only decided licences, and record the result as one line in the plan.
+1. **Licence exceptions (F06). Decided by the owner on 13.12.2026:** all approved as named, per-crate exceptions, now above the (empty) block "pending owner decision" in `deny.toml`. The Typst data licences (W3C Document License, CC0-1.0) are allowed under the same notice-only rule; GPL and LGPL stay out of every bundle. Found in the dependency graph, none can go without replacing Loro or Tauri. The result is a line in the approved plan.
 
    | Licence | Crates | Comes from | In the binaries? |
    | --- | --- | --- | --- |
@@ -141,10 +141,10 @@ The plan's exit for M0 (every spike decided, golden baseline, five interviews) n
    | Apache-2.0 WITH LLVM-exception as the only licence | target-lexicon | GTK sys crates (system-deps) | no, build time |
 
    Pinning `idna_adapter` 1.1.0 (unicode-rs back end) would drop icu_normalizer, but urlpattern (Tauri) still needs icu_properties, so the ICU exception cannot disappear completely.
-2. **Themes (F07).** 10 entries in `themes/gate.toml` are pending: 7 token moves above ΔL 0.08 (catppuccin-latte syn-*, nord danger and hl-*, rose-pine syn-keyword, rose-pine-dawn warning and syn-*, kanagawa-lotus syn-*) and the highlighter bands on Latte, Gruvbox Light and Lotus, which reach about 1.13 to 1.2:1 against the 1.3:1 row. `cargo xtask themes --check --strict` fails on them; the release gates and the weekly dry run run it. Decide before Test 2, which ships all 19 themes, and log the approval as a line in the plan.
+2. **Themes (F07). Decided by the owner on 13.12.2026:** all 10 entries are approved in `themes/gate.toml`; `--strict` passes. They were: 7 token moves above ΔL 0.08 (catppuccin-latte syn-*, nord danger and hl-*, rose-pine syn-keyword, rose-pine-dawn warning and syn-*, kanagawa-lotus syn-*) and the highlighter bands on Latte, Gruvbox Light and Lotus, which reach about 1.13 to 1.2:1 against the 1.3:1 row. The release gates and the weekly dry run run `--strict`.
 3. **Theme licence notices (F17).** The Nord and Kanagawa licence files name the project instead of the person in the copyright line, because of the identity rule; the MIT licence asks for the notice itself. The release gates fail while these files say they changed the upstream line. Proposed: exempt verbatim third-party copyright and licence notices from the identity rule (`CLAUDE.md` §7), then restore the upstream lines here and in `THIRD_PARTY_NOTICES.md`. Gruvbox has no licence file; its README says MIT/X11. Tokyo Night (folke) is Apache-2.0, as the plan's decision line says.
 4. **The exercise sheet's budget (found while fixing F20).** With "Abgeben" counted, the editor on an exercise sheet has 13 controls at medium and expanded width, one above the plan's 12. Either one bar action moves into ⋮ on the sheet, or the sheet header is exempted. Recorded in `OPEN_VIOLATIONS` (`packages/ui/src/actions/states.ts`); decided when the sheet is designed (block M4, release 0.6).
-5. **SP-PDF:** text font, Typst's W3C and CC0-only data, the meaning of the 15 MB limit, the visual check (see Spikes).
+5. **SP-PDF. Decided by the owner on 13.12.2026:** text font NewCM10-Book (GUST; CTAN download pinned by SHA-256 in CI; Libertinus Serif if Book is not GUST), Typst's W3C and CC0 data allowed, budget row 14 measures the download size for installers and APK (Typst adds about 12 MB compressed, 34 MB installed). Open: the visual check (see Spikes).
 6. **`.ux-profile.md`:** sign (exceptions E1 to E6).
 7. **Distribution channels** (ADR-0035).
 8. **Bibliothek copy and header:** the open questions in `docs/screens/library.md` ("Kurs" four times; search, filter and ⋮ left out until they work).
@@ -174,8 +174,8 @@ The plan's exit for M0 (every spike decided, golden baseline, five interviews) n
 | F03 | major | `meta` requires the `.dev` id for every 0.x version and every pre-release; "Paigares Next" and `paigares-next`; version `0.4.0-alpha.0` everywhere; `MIN_CLIENT` 0.4.0-alpha.0 with a test that it never exceeds the server's version; `v0.4.0 400900` and more in the self-test; `X.Y`, `X` and `latest` only from 1.0 on; compose requires `PAIGARES_VERSION`, the example names 0.4.0; ADR-0028, ADR-0035 and the runbook updated. | fixed |
 | F04 | major | `.github/workflows/test-build.yml`: deb, rpm and an Arch package, the server image as a Docker archive after a smoke test, the debug APK once the Android project exists; 30 days, names with the commit. Linked from the Test 1 checklist. | fixed |
 | F05 | major | `pr-checks.sh` fails UI changes without `ui` or `no-visual-change`, and `ui` pull requests without spec, a new complete round folder and `Result: pass`; 12 cases in `pr-checks.test.sh`, run in `pr-fast`. The official round for the Bibliothek could not run in this pass (no `tools/beauty-shots` v2, no anchors, no fresh rater agents); the exception is a proposed decision line, and the round is part of Test 1. | fixed; round owed |
-| F06 | major | Pending exceptions marked in `deny.toml`; `release-gates.sh` checks the licences without them, in the release workflow before anything is published. | fixed; owner decision open |
-| F07 | major | `cargo xtask themes --check --strict` in the release gates and in the weekly dry run. | fixed; owner decision open |
+| F06 | major | Pending exceptions marked in `deny.toml`; `release-gates.sh` checks the licences without them, in the release workflow before anything is published. | fixed; owner decision made on 13.12.2026 |
+| F07 | major | `cargo xtask themes --check --strict` in the release gates and in the weekly dry run. | fixed; owner decision made on 13.12.2026 |
 | F08 | minor | `ids::stroke(slug, page, stroke, part)`; `stroke_from_v03` returns `(StrokeId, Stroke)` pairs; tests for a 65,545-point stroke and for the frozen derivations. | fixed |
 | F09 | minor | `long_strokes_round_trip` runs 8 fixed cases through `TestRunner`: 0.35 s with `PROPTEST_CASES=1024` (was 82.6 s). Convention in `CLAUDE.md`. | fixed |
 | F10 | minor | `crates/ink/tests/golden.rs`: three strokes with their exact bytes, written from the README's table by a separate encoder; the crate's encoder agrees. | fixed |
@@ -196,8 +196,8 @@ The plan's exit for M0 (every spike decided, golden baseline, five interviews) n
 | # | Deviation | Where | Reason |
 | --- | --- | --- | --- |
 | 1 | `paigares-app` declares rust-version 1.94 instead of the MSRV 1.92 | `crates/app/Cargo.toml` | The pinned tauri-plugin-dialog 2.9.0 and tauri-plugin-fs 2.8.0 require 1.94 (decision line in the plan). |
-| 2 | Licence exceptions beyond the plan's named list, kept out of releases | `deny.toml`, `release-gates.sh` | Owner decision 1. |
-| 3 | 11 adjusted theme variants, per-colour highlighter opacity, derived tints lighten up to 8 % before palette colours move, extra gate rows from the interface document | `themes/`, `crates/xtask` | Decision lines in the plan; the pending entries are owner decision 2. |
+| 2 | Licence exceptions beyond the plan's named list, approved by the owner on 13.12.2026 | `deny.toml`, `release-gates.sh` | Owner decision 1. |
+| 3 | 11 adjusted theme variants, per-colour highlighter opacity, derived tints lighten up to 8 % before palette colours move, extra gate rows from the interface document | `themes/`, `crates/xtask` | Decision lines in the plan; the 10 gate entries were approved by the owner (decision 2). |
 | 4 | 0.3 import ids by BLAKE3 key derivation over length-prefixed parts, with a part index for split strokes | `crates/import-v03` | Decision line in the plan; the part index is a proposed line. |
 | 5 | The stroke decoder rejects more than the architecture lists | `crates/ink` | Decision line in the plan. |
 | 6 | Tool, ink and highlighter enums live in `ink`; `model` re-exports them | `crates/ink`, `crates/model` | The codec needs them, and `ink` sits below `model`. |

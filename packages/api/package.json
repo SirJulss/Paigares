@@ -8,6 +8,8 @@
   "sideEffects": false,
   "exports": {
     ".": "./src/index.ts",
+    "./tauri": "./src/tauri.ts",
+    "./mock": "./src/mock-entry.ts",
     "./package.json": "./package.json"
   },
   "scripts": {
@@ -17,5 +19,9 @@
   "devDependencies": {
     "typescript": "6.0.3",
     "vitest": "5.1.2"
+  },
+  "dependencies": {
+    "@noble/hashes": "2.5.0",
+    "@tauri-apps/api": "2.13.0"
   }
 }
