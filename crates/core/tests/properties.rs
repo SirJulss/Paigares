@@ -332,11 +332,14 @@ impl Driver {
 
     fn watch(&self, page: DocId) {
         let events = self.events.clone();
-        self.w.core.subscribe(
-            vec![Topic::Page { page }],
-            None,
-            Box::new(move |e| events.lock().unwrap().push(e.clone())),
-        );
+        self.w
+            .core
+            .subscribe(
+                vec![Topic::Page { page }],
+                None,
+                Box::new(move |e| events.lock().unwrap().push(e.clone())),
+            )
+            .unwrap();
     }
 
     fn new_page(&mut self, course: DocId, section: SectionId, page: DocId) {

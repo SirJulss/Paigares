@@ -8,9 +8,9 @@ use paigares_doc::value::{id_key, map_set, to_value};
 use paigares_doc::{DocKind, key, library, new_page_at, notebook, private};
 use paigares_model::ops::{
     Applied, CourseCreate, CourseCreated, CourseRename, CourseSetPaper, CourseTrash, Event,
-    InkDelta, Location, PageRev, PageTrash, Paper, PositionSet, Prefs, PrefsSet, Purged, Restored,
-    SectionCreate, SectionCreated, SectionRef, SectionTrash, TITLE_MAX, TRASH_DAYS, TrashEmpty,
-    TrashPurge, TrashRef, TrashRestore, check_title, first_page_id,
+    IDS_MAX, InkDelta, Location, PageRev, PageTrash, Paper, PositionSet, Prefs, PrefsSet, Purged,
+    Restored, SectionCreate, SectionCreated, SectionRef, SectionTrash, TITLE_MAX, TRASH_DAYS,
+    TrashEmpty, TrashPurge, TrashRef, TrashRestore, check_title, first_page_id,
 };
 use paigares_model::{ApiError, DocId, ErrorCode, SectionId, SectionKind, SessionId};
 use serde::Serialize;

@@ -1119,6 +1119,7 @@ fn events_reach_the_subscribers_of_their_topic() {
         None,
         sink(&seen),
     );
+    let page_sub = page_sub.unwrap();
     let id = w.write(a, c.page);
     let events = std::mem::take(&mut *seen.lock().unwrap());
     assert!(events.contains(&Event::LibraryChanged));
@@ -1165,11 +1166,13 @@ fn events_reach_the_subscribers_of_their_topic() {
     assert!(seen.lock().unwrap().is_empty());
 
     // Preferences and trash have their own topics.
-    w.core.subscribe(
-        vec![Topic::Prefs, Topic::Trash],
-        Some("main".into()),
-        sink(&seen),
-    );
+    w.core
+        .subscribe(
+            vec![Topic::Prefs, Topic::Trash],
+            Some("main".into()),
+            sink(&seen),
+        )
+        .unwrap();
     let prefs: Prefs = w
         .core
         .run(
@@ -1507,6 +1510,7 @@ fn the_core_thread_answers_many_callers_and_groups_their_writes() {
             Box::new(move |e| sink_seen.lock().unwrap().push(e.clone())),
         )
         .wait()
+        .unwrap()
         .unwrap();
     assert!(sub > 0);
     let writes = backing.applies();
