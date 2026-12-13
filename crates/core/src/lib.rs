@@ -31,8 +31,9 @@ mod native;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use paigares_model::capabilities::{Capabilities, Limits, RecognitionCaps, TypesetCaps, WebCaps};
-use paigares_model::ops::{Event, Topic};
-use paigares_model::{ApiError, CoreRole, RecognitionMode, WebMode};
+use paigares_model::ops::{Event, Operation, Topic};
+use paigares_model::wire::{Binary, InkBatch};
+use paigares_model::{ApiError, CoreRole, ErrorCode, RecognitionMode, WebMode};
 
 pub use backing::{Backing, BackingError, DocMeta, MemoryBacking, StoredDoc, Write};
 #[cfg(feature = "native")]
@@ -234,7 +235,34 @@ impl Core {
     pub fn request(&self, request: &Request) -> Result<Reply, ApiError> {
         self.group(std::slice::from_ref(request))
             .pop()
-            .unwrap_or_else(|| Err(ApiError::new(paigares_model::ErrorCode::Internal)))
+            .unwrap_or_else(|| Err(ApiError::new(ErrorCode::Internal)))
+    }
+
+    /// Runs an operation with its typed request and answer (Rust callers: tests, tools, later
+    /// the hub). `batch` is the ink of a `command_bin`.
+    pub fn run<O>(&self, request: &O, batch: Option<&InkBatch>) -> Result<O::Response, ApiError>
+    where
+        O: Operation,
+        O::Response: serde::de::DeserializeOwned,
+    {
+        let reply = self.request(&Request {
+            owner: None,
+            name: O::NAME.to_owned(),
+            args: serde_json::to_value(request).map_err(engine::internal)?,
+            payload: batch.map(InkBatch::encode).unwrap_or_default(),
+        })?;
+        serde_json::from_value(reply.into_json()).map_err(engine::internal)
+    }
+
+    /// Runs a `query_bin` and decodes the ink batch it answers.
+    pub fn ink<O: Operation<Response = Binary>>(&self, request: &O) -> Result<InkBatch, ApiError> {
+        let reply = self.request(&Request {
+            owner: None,
+            name: O::NAME.to_owned(),
+            args: serde_json::to_value(request).map_err(engine::internal)?,
+            payload: Vec::new(),
+        })?;
+        InkBatch::decode(&reply.into_bytes()).map_err(engine::internal)
     }
 
     /// Runs several calls as one group: they share one durable write (the plan's group commit).

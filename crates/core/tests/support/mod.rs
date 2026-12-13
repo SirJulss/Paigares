@@ -1,0 +1,190 @@
+//! A core with a manual clock and seeded ids, and short forms of the calls the tests make.
+#![allow(dead_code)]
+
+use std::sync::{Arc, Mutex};
+
+use paigares_core::{Core, ManualEnv, MemoryBacking, Options};
+use paigares_model::ops::*;
+use paigares_model::wire::{InkBatch, InkRecord};
+use paigares_model::{
+    ApiError, CoreRole, DocId, Id, IdGenerator, SectionId, SessionId, StrokeId,
+};
+use paigares_testkit::{Rng, synth};
+
+pub const START_MS: u64 = 1_797_400_000_000;
+pub const DAY_MS: u64 = 86_400_000;
+
+pub struct World {
+    pub core: Core,
+    pub env: Arc<ManualEnv>,
+    pub backing: MemoryBacking,
+    pub options: Options,
+    ids: Mutex<(IdGenerator, Rng)>,
+}
+
+impl World {
+    pub fn new() -> World {
+        World::with(Options::default())
+    }
+
+    pub fn with(options: Options) -> World {
+        let env = Arc::new(ManualEnv::new(7, START_MS));
+        let backing = MemoryBacking::new();
+        let core = Core::with(
+            CoreRole::Device,
+            Box::new(backing.clone()),
+            env.clone(),
+            options,
+        )
+        .unwrap();
+        World {
+            core,
+            env,
+            backing,
+            options,
+            ids: Mutex::new((IdGenerator::new(), Rng::new(99))),
+        }
+    }
+
+    /// Ends the process and starts again on the same storage.
+    pub fn restart(&mut self) {
+        self.core = Core::with(
+            CoreRole::Device,
+            Box::new(self.backing.clone()),
+            self.env.clone(),
+            self.options,
+        )
+        .unwrap();
+    }
+
+    /// A fresh UUIDv7, as the UI would make one.
+    pub fn id(&self) -> Id {
+        use paigares_core::Env;
+        let mut g = self.ids.lock().unwrap();
+        let random = g.1.id_bytes();
+        g.0.next(self.env.now_ms(), random)
+    }
+
+    pub fn session(&self) -> SessionId {
+        self.core.run(&SessionOpen {}, None).unwrap().session
+    }
+
+    pub fn course(&self, session: SessionId, title: &str) -> CourseCreated {
+        self.core
+            .run(
+                &CourseCreate {
+                    session,
+                    id: DocId(self.id()),
+                    section: SectionId(self.id()),
+                    title: title.to_owned(),
+                },
+                None,
+            )
+            .unwrap()
+    }
+
+    /// A stroke of about `len_mm` near (x, y), with a fresh id.
+    pub fn stroke(&self, x: f64, y: f64) -> InkRecord {
+        let id = StrokeId(self.id());
+        let mut g = self.ids.lock().unwrap();
+        let s = synth::stroke(&mut g.1, x, y, 12.0, START_MS);
+        InkRecord::new(id, paigares_ink::encode(&s).unwrap())
+    }
+
+    pub fn add(
+        &self,
+        session: SessionId,
+        page: DocId,
+        records: Vec<InkRecord>,
+    ) -> Result<Applied, ApiError> {
+        self.add_to(session, page, None, records)
+    }
+
+    pub fn add_to(
+        &self,
+        session: SessionId,
+        page: DocId,
+        new_page: Option<NewPage>,
+        records: Vec<InkRecord>,
+    ) -> Result<Applied, ApiError> {
+        let batch = InkBatch {
+            page,
+            rev: 0,
+            records,
+        };
+        self.core.run(
+            &InkAdd {
+                session,
+                page,
+                new_page,
+                },
+            Some(&batch),
+        )
+    }
+
+    /// Writes one fresh stroke and answers its id.
+    pub fn write(&self, session: SessionId, page: DocId) -> StrokeId {
+        let r = self.stroke(100.0, 200.0);
+        let id = r.id;
+        self.add(session, page, vec![r]).unwrap();
+        id
+    }
+
+    pub fn erase(
+        &self,
+        session: SessionId,
+        page: DocId,
+        remove: Vec<StrokeId>,
+        pieces: Vec<(StrokeId, InkRecord)>,
+    ) -> Result<Applied, ApiError> {
+        let (parents, records): (Vec<StrokeId>, Vec<InkRecord>) = pieces.into_iter().unzip();
+        let batch = InkBatch {
+            page,
+            rev: 0,
+            records,
+        };
+        self.core.run(
+            &InkErase {
+                session,
+                page,
+                remove,
+                parents,
+            },
+            Some(&batch),
+        )
+    }
+
+    pub fn ink(&self, page: DocId) -> InkBatch {
+        self.core.ink(&InkPage { page }).unwrap()
+    }
+
+    pub fn ids_on(&self, page: DocId) -> Vec<StrokeId> {
+        self.ink(page).records.iter().map(|r| r.id).collect()
+    }
+
+    pub fn undo(&self, session: SessionId) -> UndoResult {
+        self.core.run(&Undo { session }, None).unwrap()
+    }
+
+    pub fn redo(&self, session: SessionId) -> UndoResult {
+        self.core.run(&Redo { session }, None).unwrap()
+    }
+
+    pub fn library(&self) -> Library {
+        self.core.run(&LibraryList {}, None).unwrap()
+    }
+
+    pub fn pages(&self, course: DocId, section: SectionId) -> Pages {
+        self.core.run(&PageList { course, section }, None).unwrap()
+    }
+
+    pub fn trash(&self) -> Trash {
+        self.core.run(&TrashList {}, None).unwrap()
+    }
+}
+
+pub fn key(e: &ApiError) -> &str {
+    &e.msg_key
+}
+
+pub const SHIFT: Matrix = Matrix([1.0, 0.0, 0.0, 1.0, 50.0, 25.0]);

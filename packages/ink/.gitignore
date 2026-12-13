@@ -1,6 +1,7 @@
 # Built by scripts/build-wasm.mjs from crates/ink/wasm; never committed.
-/wasm/
-# Playwright output of the budget bench.
+/wasm/*.wasm
+/wasm/*.wasm.js
+# Output of the budget bench.
 /bench/test-results/
 /bench/report/
 /bench/dist/

@@ -1,0 +1,492 @@
+// The input state machine: decides what every contact does. It takes the batches of an
+// InputSource and calls back with strokes, navigation and tap gestures. It owns the palm
+// rejection of the plan ("Was die App kann › Schreiben › Handfläche"):
+//
+// 1. After the first pen contact fingers never draw; they scroll and zoom.
+// 2. While the pen is in range and for 500 ms after, every touch is dropped. The exception is a
+//    touch of the free hand more than 60 mm from the tip. Contacts over 35 px never count.
+// 3. Without a pen one finger writes and two scroll.
+// 4. If the screen rotates during a stroke, the stroke ends before the rotation
+//    ({@link InputController.endStroke}; the engine listens for the rotation).
+//
+// The machine has no DOM and no clock of its own: "now" is the time of the sample it is given,
+// so it can be tested with plain data.
+
+import { Buttons, SAMPLE_STRIDE, SampleField, type SampleBatch, type SampleKind } from './source';
+import { mmToPx } from '../units';
+
+/** Touches are dropped for this long after the pen left range, in ms. */
+export const PALM_QUIET_MS = 500;
+/** A touch further than this from the pen tip may be the free hand, in CSS px (60 mm). */
+export const FREE_HAND_PX = mmToPx(60);
+/** A contact wider or taller than this never counts, in CSS px. */
+export const MAX_CONTACT_PX = 35;
+/** A tap lasts less than this, in ms, and moves less than {@link TAP_SLOP_PX}. */
+export const TAP_MS = 250;
+export const TAP_SLOP_PX = 10;
+
+/** What a contact does. `draw` uses the active tool; `erase` is the eraser end or barrel button. */
+export type StrokeRole = 'draw' | 'erase';
+
+/** The settings the machine follows; change them with {@link InputController.configure}. */
+export interface InputConfig {
+  /** `on`: a finger writes even after a pen was seen ("Mit dem Finger schreiben"). */
+  fingerMode: 'auto' | 'on';
+  /** A pen has touched or hovered on this device before. */
+  penSeen: boolean;
+  /** The writing hand; the free hand is the other one. */
+  handedness: 'right' | 'left';
+  /** Two-finger tap undoes, three-finger tap redoes. */
+  twoFingerUndo: boolean;
+  /** The pen's eraser end and its barrel button erase. */
+  barrelErase: boolean;
+}
+
+/** What the machine asks its owner to do. All positions are CSS px relative to the viewport. */
+export interface InputActions {
+  /** A contact starts a stroke; `batch` is its `down` batch. */
+  strokeStart(kind: SampleKind, role: StrokeRole, batch: SampleBatch): void;
+  /** More samples of the stroke. */
+  strokeMove(batch: SampleBatch): void;
+  /** The contact lifted; the stroke is kept. `batch` is the `up` batch when there is one. */
+  strokeEnd(batch?: SampleBatch): void;
+  /** The stroke is dropped. */
+  strokeCancel(): void;
+  /** Fingers moved the page by (dx, dy). */
+  pan(dx: number, dy: number): void;
+  /** Fingers scaled the page by `factor` around (x, y). */
+  zoom(factor: number, x: number, y: number): void;
+  /** A tap with two or three fingers. */
+  tap(fingers: 2 | 3): void;
+  /** The first pen contact or hover on this device. */
+  penSeen(): void;
+  /** The pen hovers at (x, y), or left (`undefined`); for the eraser's outline. */
+  hover?(at: { x: number; y: number; eraser: boolean } | undefined): void;
+}
+
+interface Touch {
+  id: number;
+  x: number;
+  y: number;
+  /** Where it landed. */
+  x0: number;
+  y0: number;
+  /** Dropped for good: a palm, too large, or landed next to the pen. */
+  rejected: boolean;
+}
+
+function last(batch: SampleBatch, field: number): number {
+  return batch.samples[batch.samples.length - SAMPLE_STRIDE + field] ?? Number.NaN;
+}
+
+function first(batch: SampleBatch, field: number): number {
+  return batch.samples[field] ?? Number.NaN;
+}
+
+/** The largest contact width or height in a batch, or 0 when the source reports no size. */
+function contactSize(batch: SampleBatch): number {
+  if (!batch.contactSize) return 0;
+  let max = 0;
+  const s = batch.samples;
+  for (let o = 0; o < s.length; o += SAMPLE_STRIDE) {
+    const w = s[o + SampleField.width] ?? 0;
+    const h = s[o + SampleField.height] ?? 0;
+    if (w > max) max = w;
+    if (h > max) max = h;
+  }
+  return max;
+}
+
+/** See the top of this file. */
+export class InputController {
+  #cfg: InputConfig;
+  readonly #act: InputActions;
+
+  // The pen.
+  #penInRange = false;
+  #penDown = false;
+  #penX = 0;
+  #penY = 0;
+  /** Time of the last pen sample or of its leaving; touches are dropped until 500 ms later. */
+  #penTime = Number.NEGATIVE_INFINITY;
+  /** Whether this source reports a hovering pen; without hover the pen leaves range at `up`. */
+  #hoverSeen = false;
+  #penSeenTold = false;
+
+  // The stroke in progress.
+  #stroke: { pointerId: number; kind: SampleKind } | undefined;
+  /** A pointer whose stroke was ended early (rotation); its remaining samples are ignored. */
+  #ended: number | undefined;
+
+  // Fingers.
+  readonly #touches = new Map<number, Touch>();
+  /** Start of the current group of accepted touches; a tap is judged when the last one lifts. */
+  #sessionStart = 0;
+  #sessionMax = 0;
+  #sessionMoved = false;
+  /** Navigation started: the slop is exceeded or the tap time is over. */
+  #navigating = false;
+  /** Centre and spread of the navigating fingers at the last step. */
+  #navX = 0;
+  #navY = 0;
+  #navSpread = 0;
+  #navCount = 0;
+
+  constructor(config: InputConfig, actions: InputActions) {
+    this.#cfg = { ...config };
+    this.#act = actions;
+    this.#penSeenTold = config.penSeen;
+  }
+
+  /** Changes settings. Takes effect with the next contact. */
+  configure(config: Partial<InputConfig>): void {
+    this.#cfg = { ...this.#cfg, ...config };
+    if (this.#cfg.penSeen) this.#penSeenTold = true;
+  }
+
+  get config(): Readonly<InputConfig> {
+    return this.#cfg;
+  }
+
+  /** Whether a pen, finger or mouse is drawing or erasing right now. */
+  get strokeActive(): boolean {
+    return this.#stroke !== undefined;
+  }
+
+  /** Whether the pen touches the screen. */
+  get penDown(): boolean {
+    return this.#penDown;
+  }
+
+  /**
+   * Whether a touch at (x, y) at `time` is dropped by rule 2: the pen is in range or left less
+   * than 500 ms ago, and the touch is not the free hand far from the tip. The app uses the same
+   * test for touches outside the canvas ({@link guardTouches}).
+   */
+  touchBlocked(x: number, y: number, time: number): boolean {
+    if (!this.#penInRange && time - this.#penTime >= PALM_QUIET_MS) return false;
+    return !this.#freeHand(x, y);
+  }
+
+  #freeHand(x: number, y: number): boolean {
+    const far = Math.hypot(x - this.#penX, y - this.#penY) > FREE_HAND_PX;
+    const freeSide = this.#cfg.handedness === 'right' ? x < this.#penX : x > this.#penX;
+    return far && freeSide;
+  }
+
+  #fingersWrite(): boolean {
+    return this.#cfg.fingerMode === 'on' || !this.#cfg.penSeen;
+  }
+
+  /** Feeds a batch from the input source. */
+  batch(batch: SampleBatch): void {
+    if (batch.samples.length < SAMPLE_STRIDE) return;
+    switch (batch.kind) {
+      case 'pen':
+      case 'eraser':
+        this.#pen(batch);
+        break;
+      case 'touch':
+        this.#touch(batch);
+        break;
+      case 'mouse':
+        this.#mouse(batch);
+        break;
+    }
+  }
+
+  /**
+   * Ends the stroke in progress now and keeps it (rule 4: the screen rotates). The rest of
+   * that contact is ignored.
+   */
+  endStroke(): void {
+    if (!this.#stroke) return;
+    this.#ended = this.#stroke.pointerId;
+    this.#stroke = undefined;
+    this.#penDown = false;
+    this.#act.strokeEnd();
+  }
+
+  // ----- pen -----
+
+  #pen(batch: SampleBatch): void {
+    const time = last(batch, SampleField.time);
+    if (batch.phase === 'leave') {
+      this.#penInRange = false;
+      this.#penTime = time;
+      this.#act.hover?.(undefined);
+      return;
+    }
+    this.#penX = last(batch, SampleField.x);
+    this.#penY = last(batch, SampleField.y);
+    this.#penTime = time;
+    this.#penInRange = true;
+    if (!this.#cfg.penSeen) this.#cfg = { ...this.#cfg, penSeen: true };
+    this.#dropTouchesNearPen();
+
+    const eraserEnd = batch.kind === 'eraser' || (batch.buttons & Buttons.eraser) !== 0;
+    switch (batch.phase) {
+      case 'hover':
+        this.#hoverSeen = true;
+        this.#tellPenSeen();
+        this.#act.hover?.({ x: this.#penX, y: this.#penY, eraser: eraserEnd });
+        break;
+      case 'down': {
+        if (this.#ended === batch.pointerId) this.#ended = undefined;
+        // A finger that was writing gives way to the pen.
+        if (this.#stroke) {
+          this.#stroke = undefined;
+          this.#act.strokeCancel();
+        }
+        const barrel = (batch.buttons & Buttons.barrel) !== 0;
+        const erase = this.#cfg.barrelErase && (eraserEnd || barrel);
+        this.#penDown = true;
+        this.#stroke = { pointerId: batch.pointerId, kind: 'pen' };
+        this.#act.strokeStart('pen', erase ? 'erase' : 'draw', batch);
+        break;
+      }
+      case 'move':
+        if (this.#isStroke(batch)) this.#act.strokeMove(batch);
+        break;
+      case 'up':
+        this.#penDown = false;
+        if (!this.#hoverSeen) this.#penInRange = false;
+        if (this.#ended === batch.pointerId) this.#ended = undefined;
+        if (this.#isStroke(batch)) {
+          this.#stroke = undefined;
+          this.#act.strokeEnd(batch);
+        }
+        // The first stroke is over: now the app may store that this device has a pen.
+        this.#tellPenSeen();
+        break;
+      case 'cancel':
+        this.#penDown = false;
+        if (!this.#hoverSeen) this.#penInRange = false;
+        if (this.#ended === batch.pointerId) this.#ended = undefined;
+        if (this.#isStroke(batch)) {
+          this.#stroke = undefined;
+          this.#act.strokeCancel();
+        }
+        break;
+    }
+  }
+
+  #tellPenSeen(): void {
+    if (this.#penSeenTold) return;
+    this.#penSeenTold = true;
+    this.#act.penSeen();
+  }
+
+  #isStroke(batch: SampleBatch): boolean {
+    return this.#stroke?.pointerId === batch.pointerId && this.#stroke.kind !== 'touch';
+  }
+
+  /** The pen came into range: every finger on the screen is a palm unless it is the free hand. */
+  #dropTouchesNearPen(): void {
+    let changed = false;
+    for (const t of this.#touches.values()) {
+      if (t.rejected || this.#freeHand(t.x, t.y)) continue;
+      t.rejected = true;
+      changed = true;
+      if (this.#stroke?.kind === 'touch' && this.#stroke.pointerId === t.id) {
+        this.#stroke = undefined;
+        this.#act.strokeCancel();
+      }
+    }
+    if (changed) this.#resetNav();
+  }
+
+  // ----- mouse -----
+
+  #mouse(batch: SampleBatch): void {
+    switch (batch.phase) {
+      case 'down': {
+        if (this.#stroke) return;
+        if (this.#ended === batch.pointerId) this.#ended = undefined;
+        const right = (batch.buttons & Buttons.barrel) !== 0;
+        this.#stroke = { pointerId: batch.pointerId, kind: 'mouse' };
+        this.#act.strokeStart('mouse', right ? 'erase' : 'draw', batch);
+        break;
+      }
+      case 'move':
+        if (this.#isStroke(batch)) this.#act.strokeMove(batch);
+        break;
+      case 'up':
+        if (this.#isStroke(batch)) {
+          this.#stroke = undefined;
+          this.#act.strokeEnd(batch);
+        }
+        break;
+      case 'cancel':
+        if (this.#isStroke(batch)) {
+          this.#stroke = undefined;
+          this.#act.strokeCancel();
+        }
+        break;
+      default:
+        break;
+    }
+  }
+
+  // ----- fingers -----
+
+  #accepted(): Touch[] {
+    const out: Touch[] = [];
+    for (const t of this.#touches.values()) if (!t.rejected) out.push(t);
+    return out;
+  }
+
+  #touch(batch: SampleBatch): void {
+    const id = batch.pointerId;
+    const x = last(batch, SampleField.x);
+    const y = last(batch, SampleField.y);
+    const time = last(batch, SampleField.time);
+    switch (batch.phase) {
+      case 'down': {
+        const x0 = first(batch, SampleField.x);
+        const y0 = first(batch, SampleField.y);
+        const rejected =
+          contactSize(batch) > MAX_CONTACT_PX || this.touchBlocked(x0, y0, time) || this.#penDown;
+        const touch: Touch = { id, x, y, x0, y0, rejected };
+        this.#touches.set(id, touch);
+        if (rejected) return;
+        const count = this.#accepted().length;
+        if (count === 1) {
+          this.#sessionStart = time;
+          this.#sessionMax = 1;
+          this.#sessionMoved = false;
+          this.#navigating = false;
+          if (this.#fingersWrite() && !this.#stroke) {
+            this.#stroke = { pointerId: id, kind: 'touch' };
+            this.#act.strokeStart('touch', 'draw', batch);
+          }
+        } else {
+          this.#sessionMax = Math.max(this.#sessionMax, count);
+          // A second finger turns writing into scrolling.
+          if (this.#stroke?.kind === 'touch') {
+            this.#stroke = undefined;
+            this.#act.strokeCancel();
+          }
+        }
+        this.#resetNav();
+        break;
+      }
+      case 'move': {
+        const touch = this.#touches.get(id);
+        if (!touch || touch.rejected) return;
+        if (contactSize(batch) > MAX_CONTACT_PX) {
+          this.#reject(touch);
+          return;
+        }
+        touch.x = x;
+        touch.y = y;
+        if (this.#stroke?.kind === 'touch' && this.#stroke.pointerId === id) {
+          this.#act.strokeMove(batch);
+          return;
+        }
+        if (this.#ended === id) return;
+        this.#navigate(time);
+        break;
+      }
+      case 'up':
+      case 'cancel': {
+        const touch = this.#touches.get(id);
+        this.#touches.delete(id);
+        if (this.#ended === id) this.#ended = undefined;
+        if (!touch || touch.rejected) return;
+        if (this.#stroke?.kind === 'touch' && this.#stroke.pointerId === id) {
+          this.#stroke = undefined;
+          if (batch.phase === 'up') this.#act.strokeEnd(batch);
+          else this.#act.strokeCancel();
+          return;
+        }
+        if (batch.phase === 'cancel') this.#sessionMoved = true;
+        if (Math.hypot(x - touch.x0, y - touch.y0) >= TAP_SLOP_PX) this.#sessionMoved = true;
+        if (this.#accepted().length === 0) {
+          const quick = time - this.#sessionStart < TAP_MS;
+          const fingers = this.#sessionMax;
+          if (
+            quick &&
+            !this.#sessionMoved &&
+            !this.#navigating &&
+            !this.#penDown &&
+            this.#cfg.twoFingerUndo &&
+            (fingers === 2 || fingers === 3)
+          ) {
+            this.#act.tap(fingers);
+          }
+          this.#navigating = false;
+        }
+        this.#resetNav();
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  #reject(touch: Touch): void {
+    touch.rejected = true;
+    this.#sessionMoved = true;
+    if (this.#stroke?.kind === 'touch' && this.#stroke.pointerId === touch.id) {
+      this.#stroke = undefined;
+      this.#act.strokeCancel();
+    }
+    this.#resetNav();
+  }
+
+  /** Forgets the reference of the navigating fingers, so a changed finger count does not jump. */
+  #resetNav(): void {
+    this.#navCount = 0;
+  }
+
+  #navigate(time: number): void {
+    const fingers = this.#accepted();
+    if (fingers.length === 0) return;
+    const a = fingers[0] as Touch;
+    const b = fingers[1];
+    if (!this.#navigating) {
+      const moved = fingers.some((t) => Math.hypot(t.x - t.x0, t.y - t.y0) >= TAP_SLOP_PX);
+      if (!moved && time - this.#sessionStart < TAP_MS) return;
+      this.#navigating = true;
+      this.#sessionMoved = true;
+      this.#resetNav();
+    }
+    const cx = b ? (a.x + b.x) / 2 : a.x;
+    const cy = b ? (a.y + b.y) / 2 : a.y;
+    const spread = b ? Math.hypot(a.x - b.x, a.y - b.y) : 0;
+    const count = b ? 2 : 1;
+    if (this.#navCount === count && !this.#penDown) {
+      const dx = cx - this.#navX;
+      const dy = cy - this.#navY;
+      if (dx !== 0 || dy !== 0) this.#act.pan(dx, dy);
+      if (count === 2 && this.#navSpread > 0 && spread > 0 && spread !== this.#navSpread) {
+        this.#act.zoom(spread / this.#navSpread, cx, cy);
+      }
+    }
+    this.#navX = cx;
+    this.#navY = cy;
+    this.#navSpread = spread;
+    this.#navCount = count;
+  }
+}
+
+/**
+ * Applies rule 2 to the rest of the app: while the controller drops touches, touch input on
+ * `root` (buttons, lists) is stopped before it reaches its target. Returns the function that
+ * removes the listeners. Call it once for the app's root element.
+ */
+export function guardTouches(root: HTMLElement, controller: InputController): () => void {
+  const stop = (e: Event) => {
+    const p = e as PointerEvent;
+    if (p.pointerType !== 'touch') return;
+    if (!controller.touchBlocked(p.clientX, p.clientY, p.timeStamp)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  };
+  const types = ['pointerdown', 'pointerup', 'click'] as const;
+  for (const type of types) root.addEventListener(type, stop, { capture: true });
+  return () => {
+    for (const type of types) root.removeEventListener(type, stop, { capture: true });
+  };
+}
