@@ -1,4 +1,7 @@
-<!-- A shortcut as people read it (Strg+Umschalt+Z, ⌘⇧Z), in the tooltip or a menu row. -->
+<!--
+  A shortcut as people read it (Strg+Umschalt+Z, ⌘⇧Z), in the tooltip or a menu row. It takes the
+  colour of its row (text-muted in menus) at full opacity: at 12 px it needs 4.5:1.
+-->
 <script lang="ts">
   import { m } from '@paigares/i18n/messages';
   import { describe } from '../lib/shortcut';
@@ -22,6 +25,5 @@
   kbd {
     font: var(--type-meta);
     font-variant-numeric: tabular-nums;
-    opacity: 0.8;
   }
 </style>

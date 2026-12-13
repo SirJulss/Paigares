@@ -17,9 +17,9 @@ At the start of every lecture the student opens the course and presses Mitschrei
 Skills: `vectorlab-ux-skills:page-patterns`, `vectorlab-ux-skills:surfaces`.
 
 - **Pattern:** Detail (Pattern 2, Detail / Record).
-- **Anatomy:** header row: ‹ Zurück (to Kurse), the course name as H1, the primary button Mitschreiben, ⋮ (Umbenennen, Papier…, Kurs in den Papierkorb). Meta line under the name: "8 Vorlesungen, Kariert 5 mm, A4". Then the section "Vorlesungen" as an L1 list frame, newest first; each 72 dp row: "Vorlesung 8" (link colour), meta "15.12.2026, 3 Seiten", chevron.
+- **Anatomy:** header row: ‹ Zurück (to Kurse), the course name as H1, the primary button Mitschreiben, ⋮ (Umbenennen, Papier…, Kurs in den Papierkorb). Meta line under the name, on the H1's left edge: "8 Vorlesungen, Kariert 5 mm, A4". Then the section "Vorlesungen" as an L1 list frame, newest first; each 72 dp row: "Vorlesung 8" (link colour), meta "15.12.2026, 3 Seiten", chevron.
 - **No tabs in Test 1.** The plan's tabs Mitschriften, Blätter, Lernen need exercise sheets (0.6) and cards (0.5); one tab alone would be dead chrome.
-- **Umbenennen** is a single-field edit: inline in the H1's box, zero layout shift, Enter saves, Esc cancels (surfaces).
+- **Umbenennen** is a single-field edit: inline in the H1's box, zero layout shift, Enter saves, Esc cancels (surfaces). The field wraps like the H1, so a long name is never clipped. The hint under it names Enter and Esc only with a keyboard and mouse; on touch and pen it says that tapping outside saves.
 - **Papier…** has two fields (Muster, Format) and applies at once: an anchored popover (non-modal, < 10 s), radio groups, each change is one `course.set_paper` and one undo step.
 - **Kurs in den Papierkorb** is reversible (E1): no dialog; the library opens with a toast "„Name“ liegt im Papierkorb." and Rückgängig.
 - **Mitschreiben** creates the next lecture (`section.create`) and opens its first page. Opening an existing lecture is a tap on its row.
@@ -32,7 +32,7 @@ Skill: `ui-ux-behaves:ui-ux` with `ui-ux-table`, `ui-ux-form`, `ui-ux-active`.
 | Container | Behave key | Trigger | What the user sees |
 | --- | --- | --- | --- |
 | Page | `page.loading` | after 100 ms | Header skeleton and three skeleton rows |
-| | `page.error` | `course.get` failed (also: course in the trash or gone) | "Der Kurs ließ sich nicht öffnen. Deine Notizen sind auf diesem Gerät sicher." with Zurück |
+| | `page.error` | `course.get` failed (also: course in the trash or gone) | "Der Kurs ließ sich nicht öffnen. Deine Notizen sind auf diesem Gerät sicher." with Zurück; the header shows no ‹, Mitschreiben or ⋮, so Zurück is the one way out |
 | Lecture list | `table.empty` | course without lectures (all in the trash) | "Noch keine Vorlesung" and "Mitschreiben legt die nächste Vorlesung an." in the frame |
 | | `table.ready` | loaded | rows |
 | Rename | `field.invalid` | Enter with an invalid name | message under the field, edit stays open |
@@ -55,7 +55,8 @@ Skill: `ui-ux-behaves:ui-ux` with `ui-ux-table`, `ui-ux-form`, `ui-ux-active`.
 | `course_empty_title` | Noch keine Vorlesung | No lectures yet | |
 | `course_empty_body` | Mitschreiben legt Vorlesung 1 an und öffnet die erste Seite. | Take notes creates lecture 1 and opens its first page. | the number is the next lecture's |
 | `action_course_rename` | Umbenennen | Rename | |
-| `course_rename_hint` | Enter speichert, Esc bricht ab. | Enter saves, Esc cancels. | under the field while editing |
+| `course_rename_hint` | Enter speichert, Esc bricht ab. | Enter saves, Esc cancels. | under the field while editing, keyboard and mouse |
+| `course_rename_hint_touch` | Tippe daneben, um zu speichern. | Tap outside to save. | under the field while editing, touch and pen |
 | `action_course_paper` | Papier… | Paper… | asks for more input |
 | `paper_hint` | Gilt für alle Seiten des Kurses. Die Tinte bleibt, wo sie ist. | Applies to every page of the course. The ink stays where it is. | |
 | `action_course_trash` | Kurs in den Papierkorb | Move course to trash | |

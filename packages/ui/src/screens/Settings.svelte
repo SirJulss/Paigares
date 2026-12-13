@@ -36,8 +36,17 @@
   let failedAt: string | undefined = $state();
   let loadFailed = $state(false);
   let editing: number | undefined = $state();
+  let systemDark = $state(matchMedia('(prefers-color-scheme: dark)').matches);
   const penButtons: (HTMLButtonElement | undefined)[] = $state([]);
 
+  // The tone in use now: the card for it carries the accent ring.
+  const activeTone = $derived(
+    prefs?.appearance === 'light' || prefs?.appearance === 'dark'
+      ? prefs.appearance
+      : systemDark
+        ? 'dark'
+        : 'light',
+  );
   const themeCards = $derived(
     prefs
       ? ([
@@ -77,7 +86,14 @@
 
   onMount(() => {
     if (!app.prefs) void retry();
-    return provide('nav.back', () => router.back());
+    const scheme = matchMedia('(prefers-color-scheme: dark)');
+    const follow = (event: MediaQueryListEvent) => (systemDark = event.matches);
+    scheme.addEventListener('change', follow);
+    const unprovide = provide('nav.back', () => router.back());
+    return () => {
+      scheme.removeEventListener('change', follow);
+      unprovide();
+    };
   });
 </script>
 
@@ -125,14 +141,13 @@
       {@render error('appearance')}
       <div class="themes">
         {#each themeCards as { tone, current } (tone)}
-          <div class="theme-card" data-theme={current}>
-            <div class="sample" aria-hidden="true">
-              <span class="paper">
+          <div class="theme-card">
+            <div class={['sample', { active: activeTone === tone }]} aria-hidden="true">
+              <span class="paper" data-theme={current}>
                 <span class="stroke ink"></span>
                 <span class="stroke blue"></span>
                 <span class="stroke red"></span>
               </span>
-              <span class="accent"></span>
             </div>
             <label class="theme-field">
               <span>{tone === 'light' ? m.theme_light() : m.theme_dark()}</span>
@@ -200,6 +215,7 @@
                 <span class="pen-name">{m.action_pen({ number: i + 1 })}</span>
                 <span class="pen-meta">{penSummary(pen)}</span>
               </span>
+              <span class="chevron"><Icon name="chevron-right" /></span>
             </button>
           </li>
         {/each}
@@ -305,9 +321,10 @@
     font: var(--type-h3);
   }
 
+  /* Group headings one step above the field labels (type-label), one below the section h2. */
   h3 {
     padding-top: var(--space-8);
-    font: var(--type-label);
+    font: var(--type-h4);
   }
 
   .hint {
@@ -331,22 +348,16 @@
     gap: var(--space-16);
   }
 
-  /* The theme card renders its own theme's tokens: paper, three inks and the accent. */
-  .theme-card {
-    border: 1px solid var(--border);
-    border-radius: var(--radius-float);
-    padding: var(--space-12);
-    background: var(--bg);
-    color: var(--text);
-  }
-
+  /* The card sits on the current surface; only its page sample renders the chosen theme's
+   * tokens (paper, three inks). The sample of the tone in use carries the accent ring. */
   .sample {
     display: flex;
-    align-items: flex-end;
-    gap: var(--space-12);
-    border-radius: var(--radius-control);
-    padding: var(--space-12);
-    background: var(--desk);
+    border-radius: var(--radius-paper);
+  }
+
+  .sample.active {
+    outline: var(--focus-width) solid var(--accent);
+    outline-offset: var(--focus-offset);
   }
 
   .sample .paper {
@@ -377,13 +388,6 @@
   .stroke.red {
     width: 40%;
     background: var(--ink-red);
-  }
-
-  .accent {
-    width: var(--space-24);
-    height: var(--space-24);
-    border-radius: var(--radius-round);
-    background: var(--accent);
   }
 
   .theme-field {
@@ -456,10 +460,19 @@
     height: var(--space-12);
     border: 1px solid var(--surface);
     border-radius: var(--radius-round);
+    /* A ring in the strong border colour keeps dark highlighter dots at 3:1 on the surface. */
+    box-shadow: 0 0 0 1px var(--border-strong);
   }
 
   .pen-text {
     display: grid;
+    flex: 1;
+    min-width: 0;
+  }
+
+  .chevron {
+    display: inline-flex;
+    color: var(--text-muted);
   }
 
   .pen-name {

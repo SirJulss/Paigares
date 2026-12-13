@@ -1,6 +1,7 @@
 // Toasts (plan, Designsystem: "Toasts kommen einzeln, bleiben 10 s und warten, solange der Stift
 // aufliegt und bis 2 s danach. Fehler bleiben stehen."). One at a time; a new one replaces the
-// old. The timer runs only while a toast is shown and pauses on hover and focus.
+// old. A timer runs only while a toast is shown (it pauses on hover and focus) or while one
+// waits for the quiet time after the pen to end: a stroke alone starts none (budget row 12).
 
 export const TOAST_MS = 10_000;
 export const PEN_QUIET_MS = 2_000;
@@ -24,12 +25,16 @@ class Toaster {
   #next = 1;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #penDown = false;
+  /** When the pen lifted last, on the `performance.now()` clock. */
+  #liftedAt = Number.NEGATIVE_INFINITY;
   #penTimer: ReturnType<typeof setTimeout> | undefined;
   #paused = false;
 
   show(toast: Omit<Toast, 'id'>) {
-    if (this.#penDown || this.#penTimer !== undefined) {
+    const quiet = this.#liftedAt + PEN_QUIET_MS - performance.now();
+    if (this.#penDown || quiet > 0) {
       this.#pending = toast;
+      if (!this.#penDown) this.#showPendingIn(quiet);
       return;
     }
     this.#clear();
@@ -43,18 +48,27 @@ class Toaster {
     this.current = undefined;
   }
 
-  /** The pen touched or lifted (P5): nothing appears while it is down and for 2 s after. */
+  /**
+   * The pen touched or lifted (P5): nothing appears while it is down and for 2 s after. Called
+   * while the pen is down, so it only sets fields, and starts a timer only for a waiting toast.
+   */
   pen(down: boolean) {
     this.#penDown = down;
     if (this.#penTimer !== undefined) clearTimeout(this.#penTimer);
     this.#penTimer = undefined;
     if (down) return;
+    this.#liftedAt = performance.now();
+    if (this.#pending) this.#showPendingIn(PEN_QUIET_MS);
+  }
+
+  #showPendingIn(ms: number) {
+    if (this.#penTimer !== undefined) clearTimeout(this.#penTimer);
     this.#penTimer = setTimeout(() => {
       this.#penTimer = undefined;
       const pending = this.#pending;
       this.#pending = undefined;
       if (pending) this.show(pending);
-    }, PEN_QUIET_MS);
+    }, ms);
   }
 
   /** Hover or focus on the toast holds it (WCAG 2.2.1). */

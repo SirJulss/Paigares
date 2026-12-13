@@ -145,7 +145,10 @@
   ];
   const GROUP_START = new Set(['pen.1', 'tool.eraser', 'view.menu']);
   const bar = $derived(
-    BAR.map((id) => actionById(id))
+    // A lecture that did not open keeps only the way back: no tool acts on a page that is not
+    // there, and the back button keeps its place (and the course name on expanded).
+    (failed ? ['nav.back'] : BAR)
+      .map((id) => actionById(id))
       .map((action) => ({ action, place: placeOf(action, ctx) }))
       // The reserved Redo slot exists wherever Rückgängig is in the bar, empty until an Undo.
       .filter(
@@ -486,8 +489,16 @@
 
     void (async () => {
       try {
+        // The course name shows on its own, so a lecture that fails to open keeps it in the bar.
+        const courseCall = backend.call('course.get', { course: courseId });
+        void courseCall.then(
+          (loaded) => {
+            if (alive) course = loaded;
+          },
+          () => {},
+        );
         const [loadedCourse, loadedPages] = await Promise.all([
-          backend.call('course.get', { course: courseId }),
+          courseCall,
           backend.call('page.list', { course: courseId, section }),
         ]);
         if (!alive || !host) return;
@@ -801,7 +812,7 @@
         <button
           type="button"
           class="back-named"
-          aria-label={labelOf(action, locale)}
+          aria-label={m.editor_back_named({ course: course.title })}
           aria-keyshortcuts="Alt+ArrowLeft"
           data-action={action.id}
           data-place="bar"
@@ -839,15 +850,13 @@
     bind:this={host}
     role="img"
     aria-label={m.editor_pages_label({ number: lectureNumber })}
+    aria-hidden={failed || undefined}
     aria-busy={!ready}
   ></div>
 
   {#if failed}
     <div class="failed" role="alert" data-place="content">
       <p>{m.editor_load_error()}</p>
-      <Button variant="secondary" onclick={() => router.go({ name: 'course', course: courseId })}>
-        {m.action_nav_back()}
-      </Button>
     </div>
   {/if}
 
@@ -1054,6 +1063,11 @@
     order: 1;
   }
 
+  /* The way back sits in the bar at the bottom on phones: the message leaves it free. */
+  .compact .failed {
+    inset: 0 0 calc(var(--bar-bottom) + env(safe-area-inset-bottom));
+  }
+
   .preset {
     position: relative;
     display: inline-flex;
@@ -1066,8 +1080,12 @@
     bottom: calc(var(--space-4) * -1);
     width: var(--space-12);
     height: var(--space-12);
-    border: 1px solid var(--bg);
     border-radius: var(--radius-round);
+    /* A ring in the bar's contrast colour, so a dark ink (the Marker in the dark theme) still
+       reads as a dot against the bar; the gap keeps it apart from the icon. */
+    box-shadow:
+      0 0 0 1px var(--bg),
+      0 0 0 2px var(--border-strong);
   }
 
   .back-named {

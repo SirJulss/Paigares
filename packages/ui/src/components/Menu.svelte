@@ -186,4 +186,11 @@
   .kbd {
     color: var(--text-muted);
   }
+
+  /* A shortcut means nothing where the main pointer is a finger or a pen (phones, tablets). */
+  @media (pointer: coarse) {
+    .kbd {
+      display: none;
+    }
+  }
 </style>

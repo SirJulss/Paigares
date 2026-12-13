@@ -18,7 +18,6 @@
   import Menu, { type MenuItem } from '../components/Menu.svelte';
   import { app } from '../lib/app.svelte';
   import { errorText } from '../lib/errors';
-  import { formatDate } from '../lib/format';
   import type { Locale } from '../lib/locale';
   import { Resource } from '../lib/resource.svelte';
   import { router } from '../lib/router.svelte';
@@ -43,7 +42,7 @@
     $state();
 
   /** The row's ⋮: built when it opens, so its action keeps its item after the menu closes. */
-  function openRowMenu(item: TrashItem, anchor: HTMLElement) {
+  function openRowMenu(item: TrashItem, index: number, anchor: HTMLElement) {
     rowMenu = {
       item,
       anchor,
@@ -55,14 +54,40 @@
             label: labelOf(purge, locale),
             icon: purge.icon,
             danger: true,
-            run: () => askPurge(item),
+            run: () => askPurge(item, index, anchor),
           },
         ],
       ],
     };
   }
-  let confirm: { title: string; body: string; run: () => Promise<void> } | undefined = $state();
+
+  /**
+   * The open confirmation. `returnTo` is the ⋮ that led to it: the menu item that opened the
+   * dialog is gone once the dialog closes, so focus goes back to the ⋮ (or, when the row went,
+   * to the row in its place, or the heading).
+   */
+  let confirm:
+    | {
+        title: string;
+        body: string;
+        run: () => Promise<void>;
+        returnTo: HTMLElement | undefined;
+        index: number;
+      }
+    | undefined = $state();
   let list: HTMLUListElement | undefined = $state();
+
+  async function closeConfirm() {
+    const from = confirm;
+    confirm = undefined;
+    await tick();
+    const rows = list?.querySelectorAll<HTMLElement>('[data-action="trash.restore"]');
+    const target =
+      (from?.returnTo?.isConnected ? from.returnTo : undefined) ??
+      rows?.[Math.min(from?.index ?? 0, rows.length - 1)] ??
+      document.getElementById(`${uid}-title`);
+    target?.focus();
+  }
 
   $effect(() => {
     screen.extras = { hasItems: items.length > 0 };
@@ -84,8 +109,17 @@
     }
   }
 
+  /** The purge day written out ("12. Januar 2027", "12 January 2027"): never 12/01/2027. */
+  const purgeDay = $derived(
+    new Intl.DateTimeFormat(locale === 'de' ? 'de-DE' : 'en-GB', {
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    }),
+  );
+
   function metaOf(item: TrashItem): string {
-    const date = formatDate(item.purge_at, locale);
+    const date = purgeDay.format(item.purge_at);
     return item.target.kind === 'course'
       ? m.trash_course_meta({ date })
       : m.trash_item_meta({ course: item.course_title, date });
@@ -115,7 +149,7 @@
     }
   }
 
-  function askPurge(item: TrashItem) {
+  function askPurge(item: TrashItem, index: number, returnTo: HTMLElement) {
     confirm = {
       title: m.purge_title({ name: nameOf(item) }),
       body: m.trash_purge_body(),
@@ -123,6 +157,8 @@
         await app.core.call('trash.purge', { session: app.session, targets: [item.target] });
         await trash.load();
       },
+      returnTo,
+      index,
     };
   }
 
@@ -134,6 +170,8 @@
         await app.core.call('trash.empty', { session: app.session });
         await trash.load();
       },
+      returnTo: moreButton,
+      index: 0,
     };
   }
 
@@ -183,8 +221,9 @@
   </header>
 
   {#if trash.failed}
-    <section class="screen-frame">
+    <section class="plain" aria-labelledby="{uid}-error">
       <div class="screen-message" role="alert" data-place="content">
+        <h2 id="{uid}-error">{m.trash_load_error_title()}</h2>
         <p>{m.trash_load_error()}</p>
         <div class="actions">
           <Button variant="secondary" onclick={() => void trash.load()}>{m.action_retry()}</Button>
@@ -200,7 +239,7 @@
       {/if}
     </section>
   {:else if items.length === 0}
-    <section class="screen-frame" aria-labelledby="{uid}-empty">
+    <section class="plain" aria-labelledby="{uid}-empty">
       <div class="screen-message">
         <h2 id="{uid}-empty">{m.trash_empty_title()}</h2>
         <p>{m.trash_empty_body()}</p>
@@ -212,10 +251,8 @@
       <ul bind:this={list}>
         {#each items as item, index (keyOf(item))}
           <li class="screen-row">
-            <span class="lines">
-              <span class="item-name">{nameOf(item)}</span>
-              <span class="meta">{metaOf(item)}</span>
-            </span>
+            <span class="item-name">{nameOf(item)}</span>
+            <span class="meta">{metaOf(item)}</span>
             <span class="row-actions">
               <Button
                 variant="ghost"
@@ -231,9 +268,8 @@
                 icon="ellipsis-vertical"
                 place="row"
                 haspopup="menu"
-                tooltip="none"
                 expanded={rowMenu?.item === item}
-                onclick={(event) => openRowMenu(item, event.currentTarget as HTMLElement)}
+                onclick={(event) => openRowMenu(item, index, event.currentTarget as HTMLElement)}
               />
             </span>
           </li>
@@ -267,29 +303,61 @@
     body={confirm.body}
     confirm={labelOf(purge, locale)}
     onconfirm={confirm.run}
-    onclose={() => (confirm = undefined)}
+    onclose={() => void closeConfirm()}
   />
 {/if}
 
 <style>
-  /* On narrow screens the actions move under the name instead of squeezing it. */
+  /* Empty and error messages sit on the background, without a frame, with their text at the
+   * rows' inset, so the text edge stays put from state to state. */
+  .plain {
+    margin-top: var(--space-8);
+  }
+
+  .plain .screen-message {
+    padding: var(--space-16);
+  }
+
+  /* The row ⋮ shows its tooltip, which may reach past the frame. Trash rows are not links, so
+   * nothing needs the frame to clip a hover fill. */
+  .screen-frame {
+    overflow: visible;
+  }
+
+  /* Name and actions share the first line on every width; the meta goes under the name and, on
+   * compact widths, under the actions too, so Wiederherstellen never takes a line of its own. */
   .screen-row {
-    flex-wrap: wrap;
-    row-gap: 0;
-  }
-
-  .screen-row .lines {
-    flex: 1 0 calc(var(--space-64) * 4);
-  }
-
-  .row-actions {
-    display: inline-flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      'name actions'
+      'meta actions';
+    gap: 0 var(--space-16);
+    align-content: center;
     align-items: center;
-    margin-inline-start: auto;
   }
 
   .item-name {
+    grid-area: name;
     font: var(--type-label);
     overflow-wrap: anywhere;
+  }
+
+  .screen-row .meta {
+    grid-area: meta;
+  }
+
+  .row-actions {
+    grid-area: actions;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  @media (max-width: 599px) {
+    .screen-row {
+      grid-template-areas:
+        'name actions'
+        'meta meta';
+    }
   }
 </style>

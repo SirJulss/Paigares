@@ -96,6 +96,8 @@
   "course_name_hint": "For example, Linear Algebra",
   "course_name_label": "Course name",
   "course_rename_hint": "Enter saves, Esc cancels.",
+  "course_rename_hint_touch": "Tap outside to save.",
+  "editor_back_named": "{course}, back",
   "editor_load_error": "The lecture could not be opened. Your notes are safe on this device.",
   "editor_new_page": "New page",
   "editor_page_of": "Page {number} of {total}",
@@ -143,7 +145,7 @@
   "language_de": "Deutsch",
   "language_en": "English",
   "language_hint": "Paigares reloads when you switch the language.",
-  "language_system": "As the system",
+  "language_system": "System",
   "lecture_meta": [
     {
       "declarations": ["input pages", "input date", "local pagesPlural = pages: plural"],
@@ -196,7 +198,7 @@
   "paper_lined": "Lined",
   "paper_pattern": "Pattern",
   "paper_title": "Paper",
-  "pen_pressure_note": "The fountain pen follows the pen’s pressure.",
+  "pen_pressure_note": "The fountain pen responds to pressure.",
   "pen_summary": "{tool}, {colour}",
   "pen_type": "Pen type",
   "pen_width": "Width",
@@ -284,7 +286,7 @@
       }
     }
   ],
-  "trash_course_meta": "Course, deleted on {date}",
+  "trash_course_meta": "Course, will be deleted on {date}",
   "trash_empty_body": "Courses, lectures and pages stay here for 30 days. After that, Paigares deletes them for good.",
   "trash_empty_confirm_title": [
     {
@@ -298,10 +300,11 @@
   ],
   "trash_empty_title": "The trash is empty",
   "trash_item_lecture": "Lecture {lecture}",
-  "trash_item_meta": "{course}, deleted on {date}",
+  "trash_item_meta": "{course}, will be deleted on {date}",
   "trash_item_more": "More for “{name}”",
   "trash_item_page": "Page {page}, lecture {lecture}",
-  "trash_load_error": "The trash could not be loaded. Your notes are safe on this device.",
+  "trash_load_error": "Your notes are safe on this device.",
+  "trash_load_error_title": "The trash can’t be loaded",
   "trash_page_moved": "Page {number} moved to trash.",
   "trash_page_notice": "This page is in the trash. The ink on it is saved.",
   "trash_purge_body": "This can’t be undone.",

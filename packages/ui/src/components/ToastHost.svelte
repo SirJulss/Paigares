@@ -1,7 +1,8 @@
 <!--
   The one toast (plan, Designsystem; ui-ux-passive): a polite live region that exists before the
   text, never takes focus, holds while hovered or focused, and has its action and a close button.
-  Compact: above the bottom bar; medium and expanded: top centre, below the bar. Errors stay.
+  Compact (by CSS, whatever the host asks): above the bottom bar; medium and expanded: top
+  centre, below the bar. Errors stay.
 -->
 <script lang="ts">
   import { m } from '@paigares/i18n/messages';
@@ -68,6 +69,15 @@
 
   .bottom {
     bottom: calc(var(--bar-bottom) + var(--space-8) + env(safe-area-inset-bottom));
+  }
+
+  /* Compact widths always take the bottom (ux-design §8.13, Toast: "compact: above the bottom
+     bar"), in thumb reach and off the header's title and meta line. */
+  @media (max-width: 599px), (max-height: 479px) {
+    .top {
+      top: auto;
+      bottom: calc(var(--bar-bottom) + var(--space-8) + env(safe-area-inset-bottom));
+    }
   }
 
   .toast {

@@ -17,11 +17,11 @@ Every lecture the student opens the app on the convertible (expanded, landscape;
 Skills: `vectorlab-ux-skills:page-patterns`, `vectorlab-ux-skills:surfaces`.
 
 - **Pattern:** List (Pattern 1, List / Index) with exception E3 of `.ux-profile.md`: a count line instead of pagination below 50 rows.
-- **Anatomy:** header row with the H1 "Kurse" and ⋮ (Kurs anlegen, Papierkorb, Einstellungen…); the count line ("7 Kurse"); the L1 list frame with hairlines and one 72 dp row per course: name (body, link colour), meta line "8 Vorlesungen, zuletzt am 12.12.2026", trailing chevron as the resting affordance. Newest change first (the core's default sort; there is no other sort in Test 1).
+- **Anatomy:** header row with the H1 "Kurse" and ⋮ (Kurs anlegen, Papierkorb, Einstellungen…); the count line ("7 Kurse"); the L1 list frame with hairlines and one 72 dp row per course: name (body, link colour), meta line "8 Vorlesungen, zuletzt am 12.12.2026" (proportional figures, so the date reads as text), trailing chevron as the resting affordance. Newest change first (the core's default sort; there is no other sort in Test 1).
 - **First start:** the same header; inside the frame the empty state: title "Noch keine Kurse", two sentences, the primary action Kurs anlegen.
 - **Kurs anlegen** is a single field plus one action, so it is an inline form (surfaces: one field = inline, never a dialog): in the empty state the button becomes the labelled field "Name des Kurses" with the button below it; from ⋮ the same form appears as the first row of the list frame. Enter creates, Esc cancels. The course opens in Vorlesung 1 (plan flow "Kurs anlegen und schreiben": 2 steps + typing).
 - **Left out in Test 1:** search, the filter, the Jetzt-Karte, "Mit Heimserver verbinden", "Notizen aus Paigares 0.3 übernehmen" and "Beispiel öffnen". Their features ship in Test 2 or later; a button without a feature would be dead (task rule, plan P3). This breaks the List rule "search is always present" until search ships in Test 2.
-- **Narrow line:** below 600 px the page margin is 16 px; rows keep two lines; in the empty state the form sits at the foot of the frame, in thumb reach.
+- **Narrow line:** below 600 px the page margin is 16 px; rows keep two lines; the empty-state frame hugs its two sentences instead of filling the screen, and Kurs anlegen (and the form) sits full width at the foot of the page, outside the frame, in thumb reach. The ⋮ menu hides shortcut hints where the main pointer is coarse.
 - **Page share:** not applicable.
 
 ## Behaves
@@ -30,7 +30,7 @@ Skill: `ui-ux-behaves:ui-ux` with `ui-ux-table` and `ui-ux-form`.
 
 | Container | Behave key | Trigger | What the user sees |
 | --- | --- | --- | --- |
-| Course list | `table.loading` | on-async, after 100 ms | Three skeleton rows in the frame; nothing before 100 ms |
+| Course list | `table.loading` | on-async, after 100 ms | Three skeleton rows in the frame; nothing before 100 ms; the count line's place is kept empty, so nothing moves when the list arrives |
 | | `table.empty` | no course | The empty state inside the frame |
 | | `table.ready` | list loaded | Count line and rows |
 | | `table.loadError` | `library.list` failed | "Die Kurse ließen sich nicht laden. Deine Notizen sind auf diesem Gerät sicher." with Erneut versuchen, inside the frame |
@@ -99,7 +99,7 @@ Skills: `design:ux-copy`, `unslop:unslop`.
 1. Given the demo data, the list shows 7 rows, newest change first, each with name and meta line, and the count line says "7 Kurse".
 2. Given a first start, when the student presses Kurs anlegen, types a name and presses Enter, then Vorlesung 1 of the new course opens in the editor (2 steps + typing).
 3. Given an empty name, when the field loses focus or the form is sent, then "Gib dem Kurs einen Namen." appears under the field and the field is marked invalid; the first keystroke clears it.
-4. With the keyboard alone, the first Tab reaches the first course row (or Kurs anlegen at the first start), and Enter opens it.
+4. With the keyboard alone, the first Tab reaches ⋮ (Mehr) and the second the first course row (or Kurs anlegen at the first start), and Enter opens it. Esc in the ⋮ menu or in the Kurs anlegen form returns the focus to what opened it.
 5. At 360 × 800 with touch nothing scrolls sideways and every control is at least 48 px high; at 1280 × 800 with a mouse at least 40 px.
 6. axe finds nothing serious or critical, light and dark.
 

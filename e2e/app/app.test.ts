@@ -1,0 +1,365 @@
+// Test 1 in the real app (plan, "Releases statt großem Wurf": writing and saving on Linux): the
+// `paigares-app` binary with the UI it embeds, the core on SQLite and the pen plugin, driven
+// through tauri-driver under Xvfb. What the browser e2e (`e2e/tests`) shows against the
+// MockBackend, these tests show against the real core: the first start, a course, a stroke, undo
+// and redo, the trash, a normal restart, and `kill -9` after an acknowledged stroke.
+//
+// Every test starts on its own empty data directory. `run.sh` builds the app and runs this file;
+// docs/runbooks/test-1.md says how.
+
+import assert from 'node:assert/strict';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { test, type TestContext } from 'node:test';
+import { App, freshDataDir, removeDir } from './harness.ts';
+import { waitFor, type PointerKind } from './webdriver.ts';
+
+const COURSE = 'Theoretische Informatik';
+const ENTER = '';
+const SHOTS = join(import.meta.dirname, 'test-results');
+mkdirSync(SHOTS, { recursive: true });
+
+interface Place {
+  course: string;
+  section: string;
+  page: string;
+}
+
+interface PageList {
+  pages: { id: string; number: number; rev: number; strokes: number }[];
+}
+
+/** Runs `body` on a fresh data directory and removes it afterwards, whatever happened. */
+async function withDataDir(body: (dir: string) => Promise<void>): Promise<void> {
+  const dir = freshDataDir();
+  try {
+    await body(dir);
+  } finally {
+    removeDir(dir);
+  }
+}
+
+/** Runs `body` with a started app and stops it afterwards. */
+async function withApp(dir: string, body: (app: App) => Promise<void>): Promise<void> {
+  const app = await App.start(dir);
+  try {
+    await body(app);
+  } finally {
+    await app.stop();
+  }
+}
+
+async function shot(app: App, name: string): Promise<void> {
+  writeFileSync(join(SHOTS, `${name}.png`), await app.session.screenshot());
+}
+
+/** The course, lecture and page the editor shows, from its address. */
+async function place(app: App): Promise<Place> {
+  const route = await waitFor(
+    'the editor route',
+    () => app.route(),
+    (r) => /^\/course\/[0-9A-Z]{26}\/lecture\/[0-9A-Z]{26}\/page\/[0-9A-Z]{26}$/.test(r),
+  );
+  const [, , course = '', , section = '', , page = ''] = route.split('/');
+  return { course, section, page };
+}
+
+/** Strokes on a page as the core has them saved. */
+async function strokes(app: App, at: Place): Promise<number> {
+  const list = await app.core<PageList>('page.list', { course: at.course, section: at.section });
+  return list.pages.find((p) => p.id === at.page)?.strokes ?? 0;
+}
+
+async function waitForStrokes(app: App, at: Place, count: number): Promise<void> {
+  await waitFor(
+    `${count} saved stroke(s)`,
+    () => strokes(app, at),
+    (n) => n === count,
+  );
+}
+
+/** Bibliothek → "Create course" → name → Enter: Vorlesung 1 opens. */
+async function createCourse(app: App, name: string): Promise<Place> {
+  await app.press('Create course');
+  const field = await waitFor('the name field', () => app.session.find('input[type="text"]'));
+  assert.ok(field);
+  await app.session.type(field, name);
+  await app.session.keys(ENTER);
+  const at = await place(app);
+  await app.editorReady();
+  return at;
+}
+
+/**
+ * Opens lecture 1 of the course again after a restart, as a person does: Bibliothek → the
+ * course → Vorlesung 1. Where the app already reopened the page (plan, "Start": closed less
+ * than 2 h ago), there is nothing to click.
+ */
+async function openLecture(app: App, at: Place): Promise<void> {
+  if ((await app.route()) === '/' || (await app.route()) === '') {
+    await app.pressLink(COURSE);
+    await waitFor(
+      'the course screen',
+      () => app.route(),
+      (r) => r === `/course/${at.course}`,
+    );
+    await app.pressLink('Lecture 1');
+  }
+  assert.deepEqual(await place(app), at);
+  await app.editorReady();
+}
+
+let pointer: Promise<PointerKind> | undefined;
+
+/**
+ * What the driver can write with: pen pointer actions if WebKitWebDriver performs them in full,
+ * else the mouse. Found out once, in an app of its own: WebKitWebDriver 2.5x sends a pen's
+ * `pointerdown` but never its `pointerup`, which leaves that window waiting for the pen to lift.
+ */
+function pointerKind(t: TestContext): Promise<PointerKind> {
+  pointer ??= (async () => {
+    let kind: PointerKind = 'mouse';
+    await withDataDir((dir) =>
+      withApp(dir, async (app) => {
+        const at = await createCourse(app, COURSE);
+        try {
+          await app.session.stroke('pen', await strokePoints(app, 0.3));
+          await waitFor(
+            'a stroke by pen',
+            () => strokes(app, at),
+            (n) => n === 1,
+            3_000,
+          );
+          kind = 'pen';
+        } catch (error) {
+          t.diagnostic(`pen pointer actions did not write: ${String(error).slice(0, 120)}`);
+        }
+      }),
+    );
+    t.diagnostic(`pointer actions: ${kind}`);
+    return kind;
+  })();
+  return pointer;
+}
+
+/** A slightly wavy line across the page at `row` (a fraction of the page width from the top). */
+function strokePoints(app: App, row: number) {
+  return app.onPage(
+    [0.2, 0.26, 0.32, 0.38, 0.44, 0.5].map((x, i) => ({ x, y: row + (i % 2) * 0.012 })),
+  );
+}
+
+/** Writes one stroke at `row` and waits until the core has saved it. */
+async function writeStroke(t: TestContext, app: App, at: Place, row: number): Promise<void> {
+  const kind = await pointerKind(t);
+  const before = await strokes(app, at);
+  await app.session.stroke(kind, await strokePoints(app, row));
+  await waitForStrokes(app, at, before + 1);
+}
+
+test('first start, a course, a stroke, undo and redo, trash and restore', async (t) => {
+  await withDataDir((dir) =>
+    withApp(dir, async (app) => {
+      // The first start shows the library, empty.
+      assert.equal(await app.route(), '');
+      const text = await app.session.execute<string>('return document.body.innerText;');
+      assert.match(text, /No courses yet/);
+      assert.deepEqual(await app.core('library.list'), { courses: [] });
+      await shot(app, '1-first-start');
+
+      // Create a course: lecture 1 opens, ready for ink.
+      const at = await createCourse(app, COURSE);
+      assert.equal(await strokes(app, at), 0);
+
+      // A stroke is saved by the time the core answers for it.
+      await writeStroke(t, app, at, 0.3);
+      const ink = await app.inkPage(at.page);
+      assert.deepEqual([ink.magic, ink.records], ['PGIB', 1]);
+      await shot(app, '2-editor-with-a-stroke');
+
+      // Undo and redo, from the bar.
+      await app.act('edit.undo');
+      await waitForStrokes(app, at, 0);
+      await app.act('edit.redo');
+      await waitForStrokes(app, at, 1);
+
+      // Up to the course, then the course goes to the trash: the library is empty again.
+      await app.act('nav.back');
+      await waitFor(
+        'the course screen',
+        () => app.route(),
+        (r) => r === `/course/${at.course}`,
+      );
+      await app.act('more.open');
+      await app.press('Move course to trash');
+      await waitFor(
+        'the library',
+        () => app.route(),
+        (r) => r === '/',
+      );
+      await waitFor(
+        'the empty library',
+        () => app.core<{ courses: unknown[] }>('library.list'),
+        (l) => l.courses.length === 0,
+      );
+
+      // Papierkorb → Wiederherstellen.
+      await app.act('more.open');
+      await app.press('Trash');
+      await app.press(`Restore “${COURSE}”`);
+      await waitFor(
+        'the empty trash',
+        () => app.session.execute<string>('return document.body.innerText;'),
+        (body) => body.includes('The trash is empty'),
+      );
+      await shot(app, '3-trash-after-restore');
+
+      // The course is back with its lecture and its ink.
+      await app.act('nav.back');
+      await waitFor(
+        'the course in the library',
+        () => app.session.execute<string>('return document.body.innerText;'),
+        (body) => body.includes(COURSE),
+      );
+      const library = await app.core<{ courses: { id: string; title: string }[] }>('library.list');
+      assert.deepEqual(
+        library.courses.map((c) => [c.id, c.title]),
+        [[at.course, COURSE]],
+      );
+      assert.equal(await strokes(app, at), 1);
+      await shot(app, '4-library-with-the-course');
+    }),
+  );
+});
+
+test('quit and start again: the stroke is there', async (t) => {
+  await withDataDir(async (dir) => {
+    let at: Place | undefined;
+    const first = await App.start(dir);
+    try {
+      at = await createCourse(first, COURSE);
+      await writeStroke(t, first, at, 0.3);
+      await writeStroke(t, first, at, 0.4);
+      await first.quit();
+    } finally {
+      await first.stop();
+    }
+    const where = at;
+    await withApp(dir, async (app) => {
+      assert.equal(await strokes(app, where), 2);
+      assert.equal((await app.inkPage(where.page)).records, 2);
+      await openLecture(app, where);
+      await shot(app, '5-after-a-restart');
+      // And the page takes ink again.
+      await writeStroke(t, app, where, 0.5);
+      assert.equal(await strokes(app, where), 3);
+    });
+  });
+});
+
+test('kill -9 right after an acknowledged stroke: nothing saved is lost', async (t) => {
+  await withDataDir(async (dir) => {
+    let at: Place | undefined;
+    let written = 0;
+    // Five rounds on the same library: write, kill at once, start again, look.
+    for (let round = 0; round < 5; round++) {
+      const app = await App.start(dir);
+      try {
+        if (!at) at = await createCourse(app, COURSE);
+        else {
+          // Whole after the kill: the library, the page list and the ink all read.
+          const library = await app.core<{ courses: { id: string }[] }>('library.list');
+          assert.deepEqual(
+            library.courses.map((c) => c.id),
+            [at.course],
+          );
+          assert.equal(await strokes(app, at), written, `after kill ${round}`);
+          const ink = await app.inkPage(at.page);
+          assert.deepEqual([ink.magic, ink.records], ['PGIB', written]);
+          await openLecture(app, at);
+        }
+        // `writeStroke` returns as soon as the core answers with the stroke saved.
+        await writeStroke(t, app, at, 0.2 + written * 0.04);
+        written += 1;
+        await app.kill();
+      } finally {
+        await app.stop();
+      }
+    }
+    const where = at as Place;
+    await withApp(dir, async (app) => {
+      assert.equal(await strokes(app, where), written);
+      assert.equal((await app.inkPage(where.page)).records, written);
+      await openLecture(app, where);
+      await shot(app, '6-after-five-kills');
+    });
+  });
+});
+
+test('core events reach the screens over the channel', async () => {
+  await withDataDir((dir) =>
+    withApp(dir, async (app) => {
+      // Another session creates a course while the library is open: the list shows it without
+      // a reload, so `library_changed` travelled core → Channel → TauriBackend.events → screen.
+      const { session } = await app.core<{ session: string }>('session.open');
+      const ids = await app.session.execute<string[]>(
+        `const alphabet = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+         const id = () => {
+           const bytes = crypto.getRandomValues(new Uint8Array(16));
+           const ms = BigInt(Date.now());
+           for (let i = 0; i < 6; i++) bytes[i] = Number((ms >> BigInt(8 * (5 - i))) & 0xffn);
+           bytes[6] = 0x70 | (bytes[6] & 0x0f);
+           bytes[8] = 0x80 | (bytes[8] & 0x3f);
+           let n = 0n;
+           for (const b of bytes) n = (n << 8n) | BigInt(b);
+           let text = '';
+           for (let i = 0; i < 26; i++) text = alphabet[Number((n >> BigInt(5 * i)) & 31n)] + text;
+           return text;
+         };
+         return [id(), id()];`,
+      );
+      await app.core('course.create', { session, id: ids[0], section: ids[1], title: 'Analysis' });
+      await waitFor(
+        'the new course on the open library screen',
+        () => app.session.execute<string>('return document.body.innerText;'),
+        (body) => body.includes('Analysis') && !body.includes('No courses yet'),
+      );
+
+      // A reload ends the window's sessions (the shell releases them when the page starts).
+      await app.session.execute('location.reload();');
+      await waitFor(
+        'the reloaded window to lose its old session',
+        async () => {
+          try {
+            await app.core('edit.undo', { session });
+            return '';
+          } catch (error) {
+            return String(error);
+          }
+        },
+        (reason) => reason.includes('error.session_unknown'),
+      );
+      await app.waitForScreen();
+    }),
+  );
+});
+
+test('the Linux pen helper follows its setting in the editor', async () => {
+  await withDataDir((dir) =>
+    withApp(dir, async (app) => {
+      const status = () =>
+        app.session.executeAsync<{ backend: string; enabled: boolean; forcedOff: boolean }>(
+          `return window.__TAURI_INTERNALS__.invoke('plugin:paigares-pen|status');`,
+        );
+      // The plugin is registered and the window may call it (capabilities/linux-pen.json).
+      assert.deepEqual([(await status()).enabled, (await status()).forcedOff], [true, false]);
+      await createCourse(app, COURSE);
+      // "Linux-Stifthelfer: Aus" reaches the editor as a `prefs_changed` event; its source
+      // unsubscribes and switches the native helper off. "Automatisch" switches it on again.
+      await app.core('prefs.set', { pen_helper: 'off' });
+      await waitFor('the helper to switch off', status, (s) => !s.enabled);
+      await app.core('prefs.set', { pen_helper: 'auto' });
+      await waitFor('the helper to switch on', status, (s) => s.enabled);
+    }),
+  );
+});

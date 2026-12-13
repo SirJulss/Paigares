@@ -222,6 +222,13 @@ export class App {
     if (element) await this.session.click(element);
   }
 
+  /** Clicks the first link whose text contains `text`. */
+  async pressLink(text: string): Promise<void> {
+    const xpath = `//a[contains(normalize-space(.), ${JSON.stringify(text)})]`;
+    const element = await waitFor(`the link "${text}"`, () => this.session.findXPath(xpath));
+    if (element) await this.session.click(element);
+  }
+
   /** The place the router shows: the hash without `#`. */
   async route(): Promise<string> {
     return this.session.execute<string>('return location.hash.slice(1);');

@@ -16,9 +16,9 @@ A few times per semester the student changes the theme, the language, a saved pe
 
 - **Pattern:** Settings (Pattern 5). One column capped at the page width, stacked sections; no section nav (three sections fit on one screen at 1280 × 800).
 - **Anatomy:** header: ‹ Zurück, H1 "Einstellungen". Sections:
-  1. **Darstellung:** Hell oder dunkel (System, Hell, Dunkel as a segmented control); two theme cards, Helles Thema and Dunkles Thema, each with a sample of paper, ink and accent rendered in that theme and a select with the variants of its tone (19 in total; "angepasst" marks adjusted ones).
-  2. **Sprache:** Wie das System, Deutsch, English (radio group); a hint that the app reloads.
-  3. **Schreiben:** Stifte (four rows: dot, name "Füller, Tinte", opens the same pen editor as the editor's popover); Gesten (two switches); Schreibhand (Rechts, Links); Mit dem Finger schreiben (Automatisch, Immer); Linux-Stifthelfer (Automatisch, Aus), shown only on Linux.
+  1. **Darstellung:** Hell oder dunkel (System, Hell, Dunkel as a segmented control); two theme cards, Helles Thema and Dunkles Thema, each on the current surface with a page sample (paper and three inks) rendered in that theme, the sample of the tone in use ringed in the accent, and a select with the variants of its tone (19 in total; "angepasst" marks adjusted ones).
+  2. **Sprache:** System, Deutsch, English (radio group; "System" as in Darstellung); a hint that the app reloads.
+  3. **Schreiben:** Stifte (four rows: dot with a ring in the strong border colour, name "Füller, Tinte", a chevron; each opens the same pen editor as the editor's popover); Gesten (two switches); Schreibhand (Rechts, Links); Mit dem Finger schreiben (Automatisch, Immer); Linux-Stifthelfer (Automatisch, Aus), shown only on Linux.
 - Every control saves itself (`prefs.set`), no save button; a failure shows under the control and the old value returns.
 - **Narrow line:** one column at full width; theme cards stack.
 

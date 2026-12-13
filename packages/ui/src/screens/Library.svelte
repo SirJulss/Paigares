@@ -8,7 +8,7 @@
 <script lang="ts">
   import type { Library } from '@paigares/api';
   import { m } from '@paigares/i18n/messages';
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { provide } from '../actions/handlers';
   import { actionById } from '../actions/registry';
   import { labelOf, menuItem } from '../actions/run';
@@ -34,6 +34,14 @@
   let creating = $state(false);
   let menuOpen = $state(false);
   let moreButton: HTMLButtonElement | undefined = $state();
+  let createButton: HTMLButtonElement | undefined = $state();
+
+  /** Esc or Abbrechen in the form: focus goes back to what opened it (vectorlab keyboard). */
+  async function cancelCreate() {
+    creating = false;
+    await tick();
+    (createButton ?? moreButton)?.focus();
+  }
 
   const more = actionById('more.open');
   const create = actionById('course.create');
@@ -97,6 +105,8 @@
       </div>
     </section>
   {:else if library.loading}
+    <!-- The count line's place is kept, so the list does not move when it arrives. -->
+    <p class="screen-count" aria-hidden="true">&nbsp;</p>
     <section class="screen-frame" aria-busy="true" aria-label={m.library_list_label()}>
       {#if library.slow}
         {#each [0, 1, 2] as i (i)}<div class="screen-skeleton">
@@ -107,16 +117,19 @@
   {:else if empty}
     <section class="screen-frame empty" aria-labelledby="library-empty-title">
       <div class="screen-message">
-        <h2 id="library-empty-title">{m.library_empty_title()}</h2>
-        <p>
-          <span class="line">{m.library_empty_body()}</span>
-          <span class="line">{m.library_empty_local()}</span>
-        </p>
+        <div class="copy">
+          <h2 id="library-empty-title">{m.library_empty_title()}</h2>
+          <p>
+            <span class="line">{m.library_empty_body()}</span>
+            <span class="line">{m.library_empty_local()}</span>
+          </p>
+        </div>
         <div class="foot">
           {#if creating}
-            <CourseCreateForm oncancel={() => (creating = false)} />
+            <CourseCreateForm oncancel={() => void cancelCreate()} />
           {:else if placeOf(create, ctx) === 'content'}
             <Button
+              bind:ref={createButton}
               variant="primary"
               data-action={create.id}
               data-place="content"
@@ -133,7 +146,7 @@
     <section class="screen-frame" aria-label={m.library_list_label()}>
       {#if creating}
         <div class="create-row">
-          <CourseCreateForm oncancel={() => (creating = false)} />
+          <CourseCreateForm oncancel={() => void cancelCreate()} />
         </div>
       {/if}
       <ul>
@@ -181,13 +194,20 @@
     margin-top: var(--space-24);
   }
 
+  /* The date in the meta line reads as prose: proportional figures (the UI font's default
+     figures are tabular). Its slashed zero is the font's only zero. */
+  .screen-row .meta {
+    font-variant-numeric: proportional-nums;
+  }
+
   .create-row {
     border-bottom: 1px solid var(--border);
     padding: var(--space-16);
   }
 
-  /* Phones held upright: the frame fills the screen and the action sits at its foot, in reach
-     of the thumb; the title and the two sentences stay at the top. */
+  /* Phones held upright: the frame hugs its two sentences instead of filling the screen, and the
+     action (or the form) sits at the foot of the page, outside the frame, in reach of the thumb.
+     The frame's look moves from the section to the text block; the tokens stay the same. */
   @media (max-width: 599px) {
     .library:has(.empty) {
       display: flex;
@@ -199,12 +219,25 @@
       display: flex;
       flex: 1;
       flex-direction: column;
+      border: 0;
+      background: none;
+      box-shadow: none;
+      overflow: visible;
     }
 
     .empty .screen-message {
       display: flex;
       flex: 1;
       flex-direction: column;
+      padding: 0;
+    }
+
+    .empty .copy {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-float);
+      padding: var(--space-24);
+      background: var(--surface);
+      box-shadow: var(--edge-highlight);
     }
 
     .empty .foot {

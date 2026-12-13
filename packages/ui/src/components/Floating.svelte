@@ -44,6 +44,8 @@
   let x = $state(0);
   let y = $state(0);
   let placed = $state(false);
+  /** Whether the focus is inside the panel (plain, not reactive: only the close reads it). */
+  let held = false;
 
   function measure() {
     if (!panel) return;
@@ -88,7 +90,11 @@
     return () => {
       document.removeEventListener('pointerdown', outside, true);
       removeEventListener('resize', measure);
-      if (restoreFocus && panel?.contains(document.activeElement)) trigger?.focus();
+      // By the time this runs the panel may already be out of the document, and the focus it
+      // held has fallen to the body: give it back to the trigger in that case too.
+      const active = document.activeElement;
+      const lost = held && (active === null || active === document.body);
+      if (restoreFocus && (lost || panel?.contains(active))) trigger?.focus();
     };
   });
 
@@ -112,6 +118,13 @@
   style:left="{x}px"
   style:top="{y}px"
   onkeydown={keydown}
+  onfocusin={() => (held = true)}
+  onfocusout={(event) => {
+    // A focusout without a new target is the panel leaving the document (or the window losing
+    // focus); only a move to another element outside means the focus went elsewhere.
+    const to = event.relatedTarget as Node | null;
+    if (to && !panel?.contains(to)) held = false;
+  }}
 >
   {@render children()}
 </div>

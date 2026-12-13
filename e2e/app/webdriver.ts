@@ -98,8 +98,7 @@ export class Session {
         (reason) => done({ ok: false, reason: reason instanceof Error ? String(reason) : JSON.stringify(reason) }),
       );`;
     const answer = (await request('POST', `${this.#base}/execute/async`, { script, args })) as
-      | { ok: true; value: T }
-      | { ok: false; reason: string };
+      { ok: true; value: T } | { ok: false; reason: string };
     if (!answer.ok) throw new WebDriverError('script rejected', answer.reason);
     return answer.value;
   }
@@ -134,7 +133,9 @@ export class Session {
     return (await request('GET', `${this.#base}/element/${element[ELEMENT]}/text`)) as string;
   }
 
-  async rect(element: ElementRef): Promise<{ x: number; y: number; width: number; height: number }> {
+  async rect(
+    element: ElementRef,
+  ): Promise<{ x: number; y: number; width: number; height: number }> {
     return (await request('GET', `${this.#base}/element/${element[ELEMENT]}/rect`)) as {
       x: number;
       y: number;

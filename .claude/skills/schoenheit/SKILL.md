@@ -76,6 +76,8 @@ Their findings count for the 9: a 9 allows at most one cosmetic finding in total
 - **Frequent:** at least one of them has frequency M or L (Editor, Bibliothek, Kurs, the reader, "Zu prüfen", card study). The bar is 9.
 - **Rare:** all of them have frequency W or R (Einstellungen, Papierkorb, Export, Koppeln). The bar is 8.
 
+Navigation that every screen carries (`nav.back`, `more.open`) does not decide the tier; otherwise every screen would be frequent. The screens ADR-0036 names keep the tier it gives them: Editor, Bibliothek, Kurs, the reader, „Zu prüfen“ and card study are frequent; Einstellungen, Papierkorb, Export and Koppeln are rare.
+
 Write the tier and the actions it rests on into `summary.md`. If the spec lists no actions, the round does not start. The caps of step 4 and the loop apply to both tiers.
 
 A screen passes when, for every screen × viewport:

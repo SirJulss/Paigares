@@ -59,7 +59,9 @@
   let renameError: string | undefined = $state();
   let starting = $state(false);
   let moreButton: HTMLButtonElement | undefined = $state();
-  let nameInput: HTMLInputElement | undefined = $state();
+  let nameInput: HTMLTextAreaElement | undefined = $state();
+  /** Enter and Esc exist only with a keyboard; touch and pen save by tapping outside. */
+  let keyboardHint = $state(true);
   const uid = $props.id();
 
   const patterns = $derived<{ value: PaperPattern; label: string }[]>([
@@ -97,6 +99,7 @@
   async function startRename() {
     draft = course.data?.title ?? '';
     renameError = undefined;
+    keyboardHint = matchMedia('(hover: hover) and (pointer: fine)').matches;
     renaming = true;
     await tick();
     nameInput?.select();
@@ -188,7 +191,9 @@
   aria-labelledby="{uid}-title"
 >
   <header class="screen-header">
-    <span class="back">
+    <!-- The error card holds the one way back; the header offers nothing for a course that
+         could not be opened. -->
+    <span class="back" hidden={course.failed}>
       <IconButton
         label={labelOf(back, locale)}
         icon="chevron-left"
@@ -199,17 +204,29 @@
       />
     </span>
     <div class="title-box">
-      <h1 id="{uid}-title" class:hidden={renaming}>{course.data?.title ?? ''}</h1>
+      <!-- While renaming, the hidden H1 holds the draft and sizes the field, so a long name
+           wraps to a second line like the title instead of being clipped. -->
+      <h1 id="{uid}-title" class:hidden={renaming}>
+        {renaming ? draft || '\u00a0' : (course.data?.title ?? '')}
+      </h1>
+      {#if course.loading && course.slow}
+        <span class="title-skeleton" aria-hidden="true"></span>
+      {/if}
       {#if renaming}
-        <input
+        <textarea
           bind:this={nameInput}
           bind:value={draft}
           class="title-input"
+          rows="1"
+          enterkeyhint="done"
           data-place="header"
           aria-label={m.course_name_label()}
           aria-invalid={renameError ? 'true' : undefined}
           aria-describedby="{uid}-rename-help"
-          oninput={() => (renameError = undefined)}
+          oninput={() => {
+            renameError = undefined;
+            draft = draft.replace(/\s*\n\s*/g, ' ');
+          }}
           onblur={() => void saveRename()}
           onkeydown={(event) => {
             if (event.key === 'Enter') {
@@ -219,11 +236,10 @@
               event.preventDefault();
               renaming = false;
             }
-          }}
-        />
+          }}></textarea>
       {/if}
     </div>
-    {#if placeOf(start, ctx) === 'header'}
+    {#if placeOf(start, ctx) === 'header' && !course.failed}
       <Button
         variant="primary"
         data-action={start.id}
@@ -235,22 +251,26 @@
         <Icon name="notebook-pen" />{labelOf(start, locale)}
       </Button>
     {/if}
-    <IconButton
-      bind:ref={moreButton}
-      label={labelOf(more, locale)}
-      icon="ellipsis-vertical"
-      action={more.id}
-      place="header"
-      haspopup="menu"
-      expanded={menuOpen}
-      onclick={() => void more.run(ctx)}
-    />
+    {#if !course.failed}
+      <IconButton
+        bind:ref={moreButton}
+        label={labelOf(more, locale)}
+        icon="ellipsis-vertical"
+        action={more.id}
+        place="header"
+        haspopup="menu"
+        expanded={menuOpen}
+        onclick={() => void more.run(ctx)}
+      />
+    {/if}
   </header>
 
   <!-- The line under the name: what the course holds, or the rename hint or error. -->
   <p class="meta" id="{uid}-rename-help" class:error={renameError}>
     {#if renaming}
-      {renameError ?? m.course_rename_hint()}
+      {renameError ?? (keyboardHint ? m.course_rename_hint() : m.course_rename_hint_touch())}
+    {:else if course.loading && course.slow}
+      <span class="meta-skeleton" aria-hidden="true"></span>
     {:else if course.data}
       {m.course_count_lectures({ count: lectures.length })}, {paperName(
         course.data.paper.pattern,
@@ -333,7 +353,7 @@
     </section>
   {/if}
 
-  {#if placeOf(start, ctx) === 'content' && ctx.width === 'compact'}
+  {#if placeOf(start, ctx) === 'content' && ctx.width === 'compact' && !course.failed}
     <div class="thumb">
       <Button
         variant="primary"
@@ -396,6 +416,7 @@
   }
 
   .title-input {
+    align-self: stretch;
     width: 100%;
     min-width: 0;
     margin: 0;
@@ -406,6 +427,9 @@
     background: var(--surface-raised);
     color: var(--text);
     font: var(--type-h1);
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    resize: none;
     outline: var(--focus-width) solid var(--focus);
     outline-offset: var(--focus-offset);
   }
@@ -414,11 +438,33 @@
     outline-color: var(--danger);
   }
 
+  /* The meta line starts on the H1's left edge (after ‹ and the header gap) and keeps a gap
+     to a two-line title. */
   .meta {
     min-height: var(--type-secondary-line);
+    margin-top: var(--space-4);
     margin-bottom: var(--space-16);
+    margin-inline-start: calc((var(--size-target) + var(--size-icon)) / 2 + var(--space-8));
     color: var(--text-muted);
     font: var(--type-secondary);
+  }
+
+  /* Header skeleton while the course loads (spec: page.loading), static like the rows. */
+  .title-skeleton,
+  .meta-skeleton {
+    display: block;
+    border-radius: var(--space-4);
+    background: var(--border);
+  }
+
+  .title-skeleton {
+    width: 50%;
+    height: var(--space-24);
+  }
+
+  .meta-skeleton {
+    width: 30%;
+    height: var(--space-12);
   }
 
   .meta.error {
