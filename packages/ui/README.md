@@ -58,7 +58,7 @@ system live. The language is an explicit choice, else the system's languages, el
 **Bibliothek, first start** (`src/screens/Library.svelte`, spec in `docs/screens/library.md`).
 Pattern 1, List / Index, with the exception E3 of `.ux-profile.md` (no pagination below 50 rows).
 The page heading and the L1 list frame stay; the empty state sits inside the frame: "Noch keine
-Kurse", what a course is and that notes stay on this device, then Kurs anlegen (primary), Mit
+Kurse", what a course is and that notes are saved on this device, then Kurs anlegen (primary), Mit
 Heimserver verbinden (apps only), Notizen aus Paigares 0.3 übernehmen (only when `~/Paigares`
 exists) and Beispiel öffnen. Search and the filter appear with the first course. On phones held
 upright the frame fills the screen and the actions sit at its foot. Acceptance criteria, covered by

@@ -90,7 +90,9 @@ desk colour (`background: var(--desk)`); the engine paints paper and ink.
 
 `InkTheme` holds CSS colours for one paper tone: `paper`, `paperEdge`, the four rule colours, the
 eight inks, the five highlighters with their opacity, `highlighterMode` (`multiply` on light
-paper, `opaque` on dark paper), `lasso` and `lassoFill`.
+paper, `opaque` on dark paper), `lasso` and `lassoFill`. The selection marks its own strokes with
+a 2 px outline in `lasso` under the ink, plus a dashed frame with handles; `lassoFill` no longer
+tints its box (unselected ink crossing the box looked selected).
 
 - `themeFromCss(element, highlighterAlpha?)` reads the tokens of `@paigares/design` (`--paper`,
   `--rule-minor`, `--ink-blue`, `--hl-yellow`, `--hl-mode`, …) as they apply to `element`. Pass

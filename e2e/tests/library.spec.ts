@@ -9,7 +9,7 @@ const languages = [
     lang: 'de',
     title: 'Kurse',
     empty: 'Noch keine Kurse',
-    body: 'Lege für jede Vorlesungsreihe einen Kurs an. Die Notizen bleiben auf diesem Gerät.',
+    body: 'Lege für jede Vorlesungsreihe einen Kurs an. Deine Notizen werden auf diesem Gerät gespeichert.',
     create: 'Kurs anlegen',
   },
   {
@@ -17,7 +17,7 @@ const languages = [
     lang: 'en',
     title: 'Courses',
     empty: 'No courses yet',
-    body: 'Create a course for each lecture series. Your notes stay on this device.',
+    body: 'Create a course for each lecture series. Your notes are saved on this device.',
     create: 'Create course',
   },
 ] as const;

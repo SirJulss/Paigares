@@ -41,7 +41,7 @@ import {
 import { Metrics } from './metrics';
 import { opStrokes } from './ops';
 import { LiveLayer, type PageMatrix, type Parked } from './render/live';
-import { HANDLE_PX, Overlay } from './render/overlay';
+import { HALO_PX, HANDLE_PX, Overlay } from './render/overlay';
 import type { PageBox } from './render/paper';
 import type { FromRenderer, PaintJob, StrokePut, ToRenderer } from './render/protocol';
 import { canRenderInWorker, mainRenderer, workerRenderer, type Renderer } from './render/renderer';
@@ -194,6 +194,9 @@ interface SelectionState {
   /** The box around the selected ink in page units. */
   bounds: Box;
   sprite: HTMLCanvasElement | undefined;
+  /** The selected strokes widened by `haloPad` px, in the lasso colour: the overlay's halo. */
+  halo: HTMLCanvasElement | undefined;
+  haloPad: number;
   /** Device px per unit the sprite was painted at. */
   spriteScale: number;
 }
@@ -1651,7 +1654,15 @@ export class InkEngine {
     const had = this.#selection !== undefined;
     this.#selection = undefined;
     if (strokes.length > 0) {
-      this.#selection = { page, strokes, bounds: EMPTY_BOX, sprite: undefined, spriteScale: 0 };
+      this.#selection = {
+        page,
+        strokes,
+        bounds: EMPTY_BOX,
+        sprite: undefined,
+        halo: undefined,
+        haloPad: 0,
+        spriteScale: 0,
+      };
       this.#measureSelection();
     }
     this.#sendHidden();
@@ -1741,6 +1752,36 @@ export class InkEngine {
     }
     sel.sprite = canvas;
     sel.spriteScale = scale;
+    this.#renderHalo(sel, scale);
+  }
+
+  /**
+   * Paints the halo: every selected stroke filled and outlined in the lasso colour, so the
+   * overlay can mark the selected strokes themselves instead of tinting their whole box.
+   */
+  #renderHalo(sel: SelectionState, scale: number): void {
+    const b = sel.bounds;
+    const pad = Math.max(1, Math.ceil((HALO_PX * this.#dpr * scale) / this.#scale()));
+    const canvas = sel.halo ?? this.#host.ownerDocument.createElement('canvas');
+    canvas.width = Math.max(1, Math.ceil((b.x1 - b.x0) * scale)) + 2 * pad;
+    canvas.height = Math.max(1, Math.ceil((b.y1 - b.y0) * scale)) + 2 * pad;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(scale, 0, 0, scale, -b.x0 * scale + pad, -b.y0 * scale + pad);
+    ctx.fillStyle = this.#theme.lasso;
+    ctx.strokeStyle = this.#theme.lasso;
+    ctx.lineWidth = (2 * pad) / scale;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    for (const s of sel.strokes) {
+      const o = this.#core.outline(s.bytes, s.xf, s.style?.width);
+      const path = new Path2D();
+      replayPath(path, o.path);
+      ctx.fill(path);
+      ctx.stroke(path);
+    }
+    sel.halo = canvas;
+    sel.haloPad = pad;
   }
 
   /** The selection's box in device px of the overlay, after the drag's matrix. */
@@ -1767,6 +1808,7 @@ export class InkEngine {
     }
     this.#overlay.selection(this.#theme, {
       sprite: sel.sprite,
+      halo: sel.halo ? { image: sel.halo, pad: sel.haloPad } : undefined,
       box,
       frame: matrix === undefined,
       alpha: 1,

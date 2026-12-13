@@ -1,21 +1,13 @@
-# Accessibility review: Bibliothek, loop 1 of the fresh round (13 December 2026)
+# Accessibility review: Bibliothek, loop 3 of the fresh round (13 December 2026)
 
-Standard: WCAG 2.2 AA, AAA target size on touch and pen (profile).
+WCAG 2.1 AA (axe tags wcag2a, wcag2aa, wcag21a, wcag21aa, wcag22aa).
 
-## Automated
-axe-core (wcag2a, wcag2aa, wcag21a, wcag21aa, wcag22aa) on the built dist of this round at 412x915 (touch) and 1280x800 (mouse), light and dark, states ready, empty, create, create from the menu, menu, loading, error: 28 runs, no violation of any impact. Output: loop-1/axe.txt, script loop-1/axe.cjs. The e2e axe tests (light, dark) and the 360x800 target tests of library.spec pass.
-
-## Structure
-One `main` named by the h1; the error is `role="alert"`; the list is a `ul` of links; the count line is `aria-live="polite"`; the loading frame is `aria-busy`; the first-start form region is named "Kurs anlegen". Menu is `role="menu"`; Esc returns focus to the opener (e2e).
-
-## Targets
-Smallest target 48 px at 412, 800 and R1 (touch), 40 px at 1280 (mouse), in every shot. Smallest text 14 px at rest, 12 px only for the menu shortcut hint with a mouse.
-
-## Contrast and colour
-House theme contrast gate is part of CI. Meaning is not carried by colour alone.
-
-## Not verified
-Screen reader speech and 200 % text zoom were not run.
+- axe at 412x915 (touch) and 1280x800, light and dark, in ready, empty, create, create from the menu, menu, loading and error: 28 runs, no violation of any impact (loop-3/axe.txt).
+- Targets: smallest 48 px at 412, 800 and R1; 40 px at 1280 with a mouse (spec criterion 5). Smallest font 14 px (12 px only for the mouse shortcut hint in the open menu).
+- Contrast: the theme contrast gate is unchanged; no cap in any of the 58 shots.
+- Keyboard: Tab reaches the menu, then the first row (or Kurs anlegen at the first start); Enter opens; Esc in the menu or the form returns focus to what opened it (e2e flow "with the keyboard alone", passed).
+- Labels and errors: the field has a visible label, the hint is associated, an empty name sets aria-invalid with the message under the field.
+- Motion: nothing runs at rest.
 
 ## Findings
 None.

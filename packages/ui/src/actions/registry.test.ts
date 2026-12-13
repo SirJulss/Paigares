@@ -15,7 +15,7 @@ describe('the registry', () => {
   // dragging; Auf Seite verschieben takes a page with an arrow. Loop 1: the eye read as show and
   // hide or preview, so Ansicht takes the page-layout icon.
   it('gives Ansicht the page layout and Auf Seite verschieben the page with an arrow', () => {
-    expect(actionById('view.menu').icon).toBe('panels-top-left');
+    expect(actionById('view.menu').icon).toBe('file-search');
     expect(actionById('sel.move').icon).toBe('file-input');
   });
 

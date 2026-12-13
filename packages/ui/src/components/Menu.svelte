@@ -2,7 +2,9 @@
   Menu (ux-design §8.13): role=menu with arrow keys, Home, End and typeahead (vectorlab keyboard).
   Items come from the action registry: icon 20 px, verb-first label, shortcut. Groups are split by
   hairlines (scope groups of ⋮). A checkbox item (Mit dem Finger schreiben) keeps its icon and shows
-  its state as a box at the trailing edge, on and off.
+  its state as a box at the trailing edge, on and off. A group whose items all set `row` sits in one
+  row (the editor's zoom: Verkleinern, Seitenbreite, Vergrößern, ux-design §8.13 "Zoom row"): an
+  `icon` item shows its icon with a tooltip on hover and focus, a `label` item its label.
 -->
 <script lang="ts" module>
   import type { IconName } from '../actions/icons';
@@ -15,6 +17,8 @@
     checked?: boolean;
     /** A destructive item: it goes last in its menu. */
     danger?: boolean;
+    /** In a row with the rest of its group: show only the icon or only the label. */
+    row?: 'icon' | 'label' | undefined;
     run: () => void;
   }
 </script>
@@ -46,9 +50,12 @@
     const all = items();
     const at = all.indexOf(document.activeElement as HTMLElement);
     let next = -1;
-    if (event.key === 'ArrowDown') next = (at + 1) % all.length;
-    else if (event.key === 'ArrowUp') next = (at - 1 + all.length) % all.length;
-    else if (event.key === 'Home') next = 0;
+    const inRow = all[at]?.parentElement?.classList.contains('row') === true;
+    if (event.key === 'ArrowDown' || (inRow && event.key === 'ArrowRight')) {
+      next = (at + 1) % all.length;
+    } else if (event.key === 'ArrowUp' || (inRow && event.key === 'ArrowLeft')) {
+      next = (at - 1 + all.length) % all.length;
+    } else if (event.key === 'Home') next = 0;
     else if (event.key === 'End') next = all.length - 1;
     else if (event.key === 'Tab') {
       onclose();
@@ -85,28 +92,55 @@
 >
   {#each shown as group, g (g)}
     {#if g > 0}<div class="separator" role="separator"></div>{/if}
-    {#each group as item (item.id)}
-      <button
-        type="button"
-        class={['item', { danger: item.danger }]}
-        role={item.checked === undefined ? 'menuitem' : 'menuitemcheckbox'}
-        aria-checked={item.checked}
-        data-action={item.id}
-        data-place="menu"
-        tabindex="-1"
-        onclick={() => choose(item)}
-      >
-        <span class="lead">
-          {#if item.icon}<Icon name={item.icon} size="menu" />{/if}
-        </span>
-        <span class="text">{item.label}</span>
-        {#if item.shortcut}<span class="kbd"><Kbd shortcut={item.shortcut} /></span>{/if}
-        {#if item.checked !== undefined}
-          <!-- The state at the trailing edge, on and off alike, so the item reads as a checkbox. -->
-          <span class={['check', { on: item.checked }]}><Icon name="check" size="menu" /></span>
-        {/if}
-      </button>
-    {/each}
+    {#if group.every((item) => item.row)}
+      <div class="row" role="group">
+        {#each group as item (item.id)}
+          <button
+            type="button"
+            class={['item', 'in-row', { 'icon-only': item.row === 'icon' }]}
+            role="menuitem"
+            aria-label={item.row === 'icon' ? item.label : undefined}
+            aria-keyshortcuts={item.shortcut?.replace('Mod', 'Control')}
+            data-action={item.id}
+            data-place="menu"
+            tabindex="-1"
+            onclick={() => choose(item)}
+          >
+            {#if item.row === 'icon'}
+              {#if item.icon}<Icon name={item.icon} size="menu" />{/if}
+              <span class="tip" aria-hidden="true">
+                {item.label}{#if item.shortcut}<Kbd shortcut={item.shortcut} />{/if}
+              </span>
+            {:else}
+              <span class="text">{item.label}</span>
+            {/if}
+          </button>
+        {/each}
+      </div>
+    {:else}
+      {#each group as item (item.id)}
+        <button
+          type="button"
+          class={['item', { danger: item.danger }]}
+          role={item.checked === undefined ? 'menuitem' : 'menuitemcheckbox'}
+          aria-checked={item.checked}
+          data-action={item.id}
+          data-place="menu"
+          tabindex="-1"
+          onclick={() => choose(item)}
+        >
+          <span class="lead">
+            {#if item.icon}<Icon name={item.icon} size="menu" />{/if}
+          </span>
+          <span class="text">{item.label}</span>
+          {#if item.shortcut}<span class="kbd"><Kbd shortcut={item.shortcut} /></span>{/if}
+          {#if item.checked !== undefined}
+            <!-- The state at the trailing edge, on and off alike, so the item reads as a checkbox. -->
+            <span class={['check', { on: item.checked }]}><Icon name="check" size="menu" /></span>
+          {/if}
+        </button>
+      {/each}
+    {/if}
   {/each}
 </Floating>
 
@@ -160,6 +194,71 @@
 
   .danger {
     color: var(--danger);
+  }
+
+  /* A row of items: the icons keep a full target each, the label takes the rest. */
+  .row {
+    display: flex;
+  }
+
+  /* The icons sit where the list's icons and shortcuts sit, the label in the text column. */
+  .in-row {
+    position: relative;
+    width: auto;
+    min-width: var(--size-target);
+    padding: 0;
+    border-radius: var(--radius-control);
+  }
+
+  .in-row:not(.icon-only) {
+    flex: 1;
+    /* Into the list's text column (12 + icon + 12) where the first icon's target is narrower. */
+    padding-inline-start: max(
+      0px,
+      calc(var(--space-12) * 2 + var(--size-icon-menu) - var(--size-target))
+    );
+  }
+
+  .icon-only:first-child {
+    padding-inline-start: var(--space-12);
+  }
+
+  .icon-only:last-child {
+    justify-content: flex-end;
+    padding-inline-end: var(--space-16);
+  }
+
+  .icon-only {
+    color: var(--text-muted);
+  }
+
+  /* The name of an icon in a row: on hover where a pointer can hover, and on keyboard focus. */
+  .tip {
+    position: absolute;
+    bottom: calc(100% + var(--space-4));
+    left: 50%;
+    z-index: var(--z-menu);
+    display: none;
+    align-items: center;
+    gap: var(--space-8);
+    border-radius: var(--radius-control);
+    padding: var(--space-4) var(--space-8);
+    background: var(--text);
+    color: var(--bg);
+    font: var(--type-secondary);
+    white-space: nowrap;
+    pointer-events: none;
+    transform: translateX(-50%);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .icon-only:hover .tip {
+      display: inline-flex;
+    }
+  }
+
+  .icon-only:focus-visible .tip {
+    display: inline-flex;
   }
 
   .lead {

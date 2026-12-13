@@ -142,10 +142,11 @@ export const REGISTRY: readonly Action[] = [
   action({
     id: 'view.menu',
     label: both(m.action_view, {}),
-    // Ansicht holds zoom, Seitenübersicht and later the views: a page layout. In the fresh round
-    // of 13 December 2026 the corner brackets of `scan` read as Vollbild and the eye as show and
-    // hide or preview; a magnifier would read as Suchen.
-    icon: 'panels-top-left',
+    // Ansicht holds zoom, Seitenübersicht and later the views: a page under a magnifier. In the
+    // fresh round of 13 December 2026 the corner brackets of `scan` read as Vollbild, the eye as
+    // show and hide, and the layout panels said nothing about zoom or pages to either rater; a
+    // bare magnifier would read as Suchen, the page under it says what it looks at.
+    icon: 'file-search',
     shortcut: 'V',
     scope: 'device',
     frequency: 'L',
@@ -359,6 +360,18 @@ export const REGISTRY: readonly Action[] = [
     frequency: 'R',
     priority: 5,
     placement: everywhere('menu'),
+    visibleWhen: (ctx) => ctx.screen === 'course' && !ctx.readOnly,
+  }),
+  action({
+    // The ✓ inside the rename field: only while renaming, so the commit is visible for touch and
+    // pen too, where Enter and Esc have no key (fresh round, loop 2).
+    id: 'course.rename.save',
+    label: both(m.action_course_rename_save, {}),
+    icon: 'check',
+    scope: 'course',
+    frequency: 'R',
+    priority: 5,
+    placement: everywhere('context'),
     visibleWhen: (ctx) => ctx.screen === 'course' && !ctx.readOnly,
   }),
   action({

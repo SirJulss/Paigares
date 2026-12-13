@@ -1,14 +1,14 @@
-# UI review: Bibliothek, loop 1 of the fresh round (13 December 2026)
+# UI review: Bibliothek, loop 3 of the fresh round (13 December 2026)
 
-Without UXKIN (its tools were unreachable); the review rests on the shots and platform conventions.
+Without UXKIN (not reachable). Review of the 58 shots in German and the 58 in English against the spec and the plan.
 
-## Review
-- Hierarchy: title 26 px, row name 16 px medium, meta 14 px muted; the name leads in light and dark.
-- Layout: one left edge for title, count line, frame and form; 776 px centred column at 1280, 24 px gutter at 800, 16 px on the phone. The create form fills the frame's inner width, and its layout is the same at the first start and from the menu.
-- Phone: the course list now ends at the page foot, with its first row at about 43 % of the height and a free band under the title of about 330 px. The empty, error and create states keep their message at the top and their action at the foot. This follows the spec's thumb-reach decision.
-- Consistency: same frame, hairlines and radii as the sister screens; one accent for primary buttons and links.
-- States: ready, empty, creating (first start, from the menu, keyboard open), menu, loading and error are present in light and dark, German and English.
-- Generic-AI look: none.
+- Hierarchy: the title, one count line, one framed list; the row's name (16 px, 500) over its meta (14 px) reads in one pass. The empty and error states have one message and one primary action.
+- Layout and spacing: one 16 px inset; the create form's frame sits at the same place from the first start and from the menu; the list keeps a fixed top across loading, ready and error (no shift).
+- Consistency: the list frame, hairlines, chevron and menu are the same surfaces as the other screens.
+- Copy: plain, no marketing tone, no em dashes, "du".
+- Touch and phone: every target at least 48 px; Kurs anlegen in thumb reach at the foot in create, empty and error.
+- States: ready, empty, create, create from the menu, keyboard open, menu, loading, error all captured, no overflow, no console error.
+- Platform conventions: list rows with a trailing chevron, overflow menu for rare actions.
 
 ## Findings
-1. Loading on the phone moves the list: the skeleton frame (3 rows, bottom aligned) is about 300 px shorter than the loaded list, so the frame's top edge and the count line jump upward on arrival. Same as ux-audit.md, finding 1. Not cosmetic.
+None.

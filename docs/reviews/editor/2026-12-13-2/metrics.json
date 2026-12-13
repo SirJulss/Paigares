@@ -712,10 +712,14 @@
     "contextControls": 0,
     "pageShare": 0.956,
     "smallestTarget": 48,
-    "smallestFont": null,
+    "smallestFont": 16,
     "overflow": 0,
-    "typeSizes": [],
-    "fontWeights": [],
+    "typeSizes": [
+      16
+    ],
+    "fontWeights": [
+      "500"
+    ],
     "consoleErrors": [],
     "caps": []
   },
@@ -742,10 +746,14 @@
     "contextControls": 0,
     "pageShare": 0.956,
     "smallestTarget": 48,
-    "smallestFont": null,
+    "smallestFont": 16,
     "overflow": 0,
-    "typeSizes": [],
-    "fontWeights": [],
+    "typeSizes": [
+      16
+    ],
+    "fontWeights": [
+      "500"
+    ],
     "consoleErrors": [],
     "caps": []
   },
@@ -772,10 +780,14 @@
     "contextControls": 0,
     "pageShare": 0.956,
     "smallestTarget": 48,
-    "smallestFont": null,
+    "smallestFont": 16,
     "overflow": 0,
-    "typeSizes": [],
-    "fontWeights": [],
+    "typeSizes": [
+      16
+    ],
+    "fontWeights": [
+      "500"
+    ],
     "consoleErrors": [],
     "caps": []
   },
@@ -802,10 +814,14 @@
     "contextControls": 0,
     "pageShare": 0.956,
     "smallestTarget": 48,
-    "smallestFont": null,
+    "smallestFont": 16,
     "overflow": 0,
-    "typeSizes": [],
-    "fontWeights": [],
+    "typeSizes": [
+      16
+    ],
+    "fontWeights": [
+      "500"
+    ],
     "consoleErrors": [],
     "caps": []
   },
@@ -833,10 +849,14 @@
     "contextControls": 0,
     "pageShare": 0.956,
     "smallestTarget": 48,
-    "smallestFont": null,
+    "smallestFont": 16,
     "overflow": 0,
-    "typeSizes": [],
-    "fontWeights": [],
+    "typeSizes": [
+      16
+    ],
+    "fontWeights": [
+      "500"
+    ],
     "consoleErrors": [],
     "caps": []
   },
@@ -864,10 +884,14 @@
     "contextControls": 0,
     "pageShare": 0.956,
     "smallestTarget": 48,
-    "smallestFont": null,
+    "smallestFont": 16,
     "overflow": 0,
-    "typeSizes": [],
-    "fontWeights": [],
+    "typeSizes": [
+      16
+    ],
+    "fontWeights": [
+      "500"
+    ],
     "consoleErrors": [],
     "caps": []
   },
@@ -1032,10 +1056,14 @@
     "contextControls": 4,
     "pageShare": 0.956,
     "smallestTarget": 48,
-    "smallestFont": null,
+    "smallestFont": 16,
     "overflow": 0,
-    "typeSizes": [],
-    "fontWeights": [],
+    "typeSizes": [
+      16
+    ],
+    "fontWeights": [
+      "500"
+    ],
     "consoleErrors": [],
     "caps": []
   },
@@ -1062,10 +1090,14 @@
     "contextControls": 4,
     "pageShare": 0.956,
     "smallestTarget": 48,
-    "smallestFont": null,
+    "smallestFont": 16,
     "overflow": 0,
-    "typeSizes": [],
-    "fontWeights": [],
+    "typeSizes": [
+      16
+    ],
+    "fontWeights": [
+      "500"
+    ],
     "consoleErrors": [],
     "caps": []
   },
@@ -1098,7 +1130,8 @@
       16
     ],
     "fontWeights": [
-      "400"
+      "400",
+      "500"
     ],
     "consoleErrors": [],
     "caps": []
@@ -1132,7 +1165,8 @@
       16
     ],
     "fontWeights": [
-      "400"
+      "400",
+      "500"
     ],
     "consoleErrors": [],
     "caps": []
@@ -1166,7 +1200,8 @@
       16
     ],
     "fontWeights": [
-      "400"
+      "400",
+      "500"
     ],
     "consoleErrors": [],
     "caps": []
@@ -1200,7 +1235,8 @@
       16
     ],
     "fontWeights": [
-      "400"
+      "400",
+      "500"
     ],
     "consoleErrors": [],
     "caps": []
@@ -1232,10 +1268,12 @@
     "overflow": 0,
     "typeSizes": [
       14,
+      16,
       20
     ],
     "fontWeights": [
       "400",
+      "500",
       "600"
     ],
     "consoleErrors": [],
@@ -1268,10 +1306,12 @@
     "overflow": 0,
     "typeSizes": [
       14,
+      16,
       20
     ],
     "fontWeights": [
       "400",
+      "500",
       "600"
     ],
     "consoleErrors": [],
@@ -1372,10 +1412,14 @@
     "contextControls": 0,
     "pageShare": 0.956,
     "smallestTarget": 48,
-    "smallestFont": null,
+    "smallestFont": 16,
     "overflow": 0,
-    "typeSizes": [],
-    "fontWeights": [],
+    "typeSizes": [
+      16
+    ],
+    "fontWeights": [
+      "500"
+    ],
     "consoleErrors": [],
     "caps": []
   },
@@ -1402,10 +1446,14 @@
     "contextControls": 0,
     "pageShare": 0.956,
     "smallestTarget": 48,
-    "smallestFont": null,
+    "smallestFont": 16,
     "overflow": 0,
-    "typeSizes": [],
-    "fontWeights": [],
+    "typeSizes": [
+      16
+    ],
+    "fontWeights": [
+      "500"
+    ],
     "consoleErrors": [],
     "caps": []
   },

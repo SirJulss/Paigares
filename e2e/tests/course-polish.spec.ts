@@ -53,8 +53,10 @@ for (const { width, height, touch } of [
       for (let i = 0; i < count; i++) {
         const link = sheets.nth(i);
         const name = (await link.getAttribute('aria-label')) ?? '';
-        const number = /^Seite (\d+) /.exec(name)?.[1];
-        await expect(link.getByText(`Seite ${number}`, { exact: true })).toBeVisible();
+        // "Seite 3", or "Seiten 1–2" for a stacked sheet (loop 1).
+        const label = /^(Seiten? [\d–]+) /.exec(name)?.[1] ?? '';
+        expect(label).not.toBe('');
+        await expect(link.getByText(label, { exact: true })).toBeVisible();
         const box = await link.locator('.sheet').boundingBox();
         // The caption sits above the pages, so no page stands without one.
         expect((caption?.y ?? 9999) + (caption?.height ?? 0)).toBeLessThanOrEqual(box?.y ?? 0);
@@ -67,9 +69,14 @@ for (const { width, height, touch } of [
       const meta = await page.locator('p.meta').boundingBox();
       const first = await list(page).locator('.sheet').first().boundingBox();
       const caption = await list(page).getByText('Vorlesung 8', { exact: true }).boundingBox();
+      // Phones start the grid on the screen margin instead (loop 1, course-polish-2.spec.ts).
+      const edge =
+        width < 600
+          ? ((await page.locator('[data-action="nav.back"] svg').boundingBox())?.x ?? 0)
+          : (h1?.x ?? 0);
       expect(Math.abs((h1?.x ?? 0) - (meta?.x ?? 99))).toBeLessThanOrEqual(1);
-      expect(Math.abs((h1?.x ?? 0) - (first?.x ?? 99))).toBeLessThanOrEqual(1);
-      expect(Math.abs((h1?.x ?? 0) - (caption?.x ?? 99))).toBeLessThanOrEqual(1);
+      expect(Math.abs(edge - (first?.x ?? 99))).toBeLessThanOrEqual(1);
+      expect(Math.abs(edge - (caption?.x ?? 99))).toBeLessThanOrEqual(1);
     });
 
     test('the error state has no frame and its text and button on the title edge', async ({

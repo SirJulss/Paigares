@@ -85,7 +85,9 @@
     onpointerleave={() => press.cancel()}
     oncontextmenu={(event) => {
       // A long touch opens no context menu; it shows the name.
-      if (held || (event as PointerEvent).pointerType === 'touch') event.preventDefault();
+      if (held || ('pointerType' in event && event.pointerType === 'touch')) {
+        event.preventDefault();
+      }
     }}
     onclick={(event) => {
       if (press.swallowClick()) return;

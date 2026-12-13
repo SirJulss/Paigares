@@ -1,107 +1,109 @@
 Rubric ea3574be2877
 Anchors: none
 
-Evidence I read: all 96 screenshots (12 states × 4 viewports × 2 themes; each state seen at least at one viewport in both themes, and every state at the phone and one wide size), `metrics.json`, and the screen spec `docs/screens/editor.md` for the frequency of each action, because `metrics.json` has the action ids but no frequencies. `metrics.json` has no `errors` (consoleErrors empty everywhere), overflow 0 everywhere, no text under 12 px (smallest 12 px: menu shortcuts and the tooltip at 1280x800), at most 3 weights and 3 sizes per surface. Every state the spec lists was captured. `metrics.json` has no contrast or step-count fields, so I could not check those two caps myself. The skill computed none for them.
+General notes, all viewports:
+- `metrics.json` has no console errors, overflow 0 and no text under 12 px (smallest is 12 px, the shortcut hint "G" and the tooltip "Strg+Z" at 1280x800). It has no caps.
+- `metrics.json` gives action ids only. It has no labels, no frequencies, no contrast results and no step counts. So I could not check the Schritte cap or the contrast gate from the data. The frequencies below come from what Paigares is for (writing is M, navigation is L).
+- All 12 states are captured, light and dark: ready, blank, redo, pen, eraser, selection, view, more, pages, toast, endless and error. At 412x915, "view" and "more" are the same image because the phone has no Ansicht button.
 
 ### editor, 412x915
-Zu viel auf dem Bildschirm? Nein: 6 controls at rest (7 after an undo, with Wiederholen) against a budget of 8; only M and L actions in the bar (‹, Stift 1, Stift 2, Radierer, Rückgängig, ⋮), and Lasso, Seitenübersicht and zoom are behind ⋮.
-Minimalismus 9/10, Gesamtwirkung hell 9/10, Gesamtwirkung dunkel 9/10, Praktikabilität 9/10
-Caps: none (page share 0.93 ≥ 0.80, smallest target 48, no overflow, no errors)
+Zu viel auf dem Bildschirm? Nein: 6 controls at rest (7 when Wiederholen is available), budget 8. All of them are M or L. Lasso, Seitenübersicht and zoom sit behind ⋮.
+Minimalismus 9/10, Gesamtwirkung hell 9/10, Gesamtwirkung dunkel 9/10, Praktikabilität 8/10
+Caps: none (page share 0.93 ≥ 0.80, smallest target 48, every bar control is in the bottom bar)
 
 | Control | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | Reason |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Zurück (nav.back) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
-| Stift 1 | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
-| Stift 2 (Marker) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
-| Radierer | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
-| Rückgängig | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
-| Wiederholen (after an undo) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
-| ⋮ (more.open) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| nav.back | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| pen.1 (Füller, black dot) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| pen.2 (Marker, yellow dot) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| tool.eraser | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| edit.undo | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| edit.redo (only when available) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| more.open (⋮) | Ja | Nein | Ja | Ja | Ja | Ja | Nein | Ja | Q6: the menu already has 7 entries of mixed kinds (Lasso, view, input mode, two trash entries, settings). Q7: Lasso, an M tool on the pen, sits between Papierkorb and Einstellungen. |
 
-- Selection toolbar (editor-selection): the 5 icons (pressed Lasso, Farbe, Kopieren, Auf Seite verschieben…, Löschen) sit at y ≈ 180–225 of 915, under a selection in the upper half, as the spec asks. That is the top quarter, outside the bottom 40 %. They are L actions, so the reach rule does not fail, but on a phone this is the one surface you operate with a stretched thumb.
-- "Auf Seite verschieben…" uses a file-with-arrow icon and the pressed Lasso shows no text. On touch there is no hover tooltip, so a newcomer cannot tell what either does.
-- When the Lasso is on, the only sign is the pressed look of ⋮ (editor-selection). It works, but it is easy to miss.
-- Pen popover: "Breite 0,5 mm" renders the zero slashed, so it reads as "Ø,5 mm". This is cosmetic.
-- Bottom bar: everything at 48 px, all M actions at the thumb, page share 93 %. The empty space between Rückgängig and ⋮ is the reserved Wiederholen slot, and nothing moves when it fills (editor-redo). Keep this.
+- The ⋮ row "Seitenbreite" puts a label between zoom-out and zoom-in icons. A newcomer cannot tell whether the label is a button that fits the page to its width, or whether the row only shows the current zoom. This affects use.
+- "Seite in den Papierkorb" and "Vorlesung in den Papierkorb" sit next to each other with near-identical icons. One mis-tap moves a whole lecture to the trash, which the undo toast softens. "Vorlesung in den Papierkorb" is an R action on the writing screen.
+- In the selection bar, the third icon (a page with an arrow) gives no hint of what it does: export, move to another page, or convert. That is a finding in itself. The bar has 5 controls including the lasso chip, within the limit of 6.
+- "Einstellungen…" has an ellipsis, but it navigates; it does not open a dialog. Cosmetic.
+- Seitenübersicht is a full-screen sheet with its close button at the top right, out of thumb reach. It is a W action, so this is acceptable.
+- What must survive later changes: the bottom bar keeps every M action within thumb reach; the error state is calm, says the notes are safe and offers one action ("Erneut versuchen"); the blank state needs no hint text.
 
 ### editor, 800x1280
-Zu viel auf dem Bildschirm? Nein: 10 controls at rest (11 with Wiederholen) against a budget of 12; all are M or L. Ansicht holds only W (Seitenübersicht) and zoom, and zoom also works by pinch.
+Zu viel auf dem Bildschirm? Nein: 10 controls at rest (11 with Wiederholen), budget 12. Still, view.menu ("Ansicht") holds only two entries and costs a bar slot that the phone layout does without.
 Minimalismus 8/10, Gesamtwirkung hell 9/10, Gesamtwirkung dunkel 9/10, Praktikabilität 8/10
 Caps: none (page share 0.956 ≥ 0.88, smallest target 48)
 
 | Control | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | Reason |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Zurück | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | No destination name, although about 300 px of the bar are empty |
-| Stift 1 | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
-| Stift 2 | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
-| Stift 3 | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
-| Stift 4 | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
-| Radierer | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
-| Lasso | Ja | Nein | Nein | Ja | Ja | Nein | Ja | Ja | Q3: the lasso-with-cursor glyph is not self-explanatory, and on touch there is no tooltip |
-| Rückgängig | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
-| Wiederholen | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
-| Ansicht (eye) | Nein | Ja | Nein | Ja | Ja | Nein | Ja | Nein | Q1/Q8: holds a W entry and a zoom that pinch already covers. Q2: could fold into ⋮. Q3: an eye reads as show/hide or reading mode |
-| ⋮ | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| nav.back ("Theoretische Informatik") | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| pen.1 (Füller, black) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| pen.2 (Marker, yellow) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| pen.3 (Füller, blue) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| pen.4 (Bleistift, red) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| tool.eraser | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| tool.lasso | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| edit.undo | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| edit.redo (only when available) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| view.menu (Ansicht) | Nein | Ja | Nein | Nein | Ja | Nein | Ja | Nein | Q1/Q8: only Seitenübersicht and Seitenbreite, both W or L. Q2: the phone already keeps both in ⋮. Q3: the icon, a page with a magnifier, does not say "view". Q4: it sits apart from the tools, next to ⋮. |
+| more.open (⋮) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
 
-- Ansicht and ⋮ are two overflow menus side by side at the trailing edge. Ansicht (editor-view) holds Seitenübersicht (W) plus Verkleinern, Seitenbreite and Vergrößern, which pinch and ctrl+wheel already do. Folding these into the top of ⋮ removes a control at rest. This is the one point that keeps Minimalismus at 8.
-- Selection toolbar (editor-selection): Farbe, Kopieren, Auf Seite verschieben… and Löschen are icon-only. On a touch tablet the file-input icon for "Auf Seite verschieben…" cannot be guessed and has no label. That affects use, so Praktikabilität gets 8.
-- The ‹ has no course name on medium. On expanded the name sits beside it, and here the bar has the room.
-- Dark: the Marker band (editor-ready dark) shows as a muddy olive on the dark page. It reads as dirt rather than highlight. This is cosmetic.
-- Eraser popover (editor-eraser): two segmented controls in one frame each, aligned to the Radierer button, all 48 px. Pen popover: four Stiftart segments two by two, seven inks in a row. Both are tidy. Keep them.
+- view.menu is a bar button for two entries, and its icon is not guessable. Folding it into ⋮ would match the phone and take the bar to 9.
+- The Seitenbreite row in the Ansicht menu has the same ambiguity as on the phone: a label between − and +.
+- The third icon in the selection bar (a page with an arrow) is unclear, as on the phone. The bar has 4 controls.
+- The toast "Seite 1 liegt im Papierkorb. Rückgängig" appears at the top, on top of the handwriting and next to the page indicator. On the phone it appears at the bottom. Two positions for the same message across viewports. Cosmetic.
+- Light and dark: the eye goes to the page first. The bar is quiet, with equal gaps and one 16 px size. The dark highlighter band is the decided opaque tone. The selection glow in dark is strong but has a job.
 
 ### editor, 1280x800
-Zu viel auf dem Bildschirm? Nein: 10 controls at rest (11 with Wiederholen) against a budget of 12; all are M or L.
-Minimalismus 8/10, Gesamtwirkung hell 9/10, Gesamtwirkung dunkel 9/10, Praktikabilität 9/10
+Zu viel auf dem Bildschirm? Nein: 10 controls at rest (11 with Wiederholen), budget 12. Same controls as 800x1280, with the same doubt about view.menu.
+Minimalismus 8/10, Gesamtwirkung hell 9/10, Gesamtwirkung dunkel 9/10, Praktikabilität 8/10
 Caps: none (page share 0.93 ≥ 0.90; smallest target 40, which passes for a mouse)
 
 | Control | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | Reason |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Zurück "Theoretische Informatik" | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | Fixed width, so Stift 1 starts at the same x in every course |
-| Stift 1 | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
-| Stift 2 | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
-| Stift 3 | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
-| Stift 4 | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
-| Radierer | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
-| Lasso | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | With a mouse the tooltip explains it (as for Rückgängig "Strg+Z" in editor-redo) |
-| Rückgängig | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
-| Wiederholen | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
-| Ansicht (eye) | Nein | Ja | Nein | Ja | Ja | Nein | Ja | Nein | Same as on 800x1280: could fold into ⋮; the eye is ambiguous |
-| ⋮ | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| nav.back | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| pen.1 | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| pen.2 | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| pen.3 | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| pen.4 | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| tool.eraser | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| tool.lasso | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| edit.undo | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| edit.redo (only when available) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| view.menu (Ansicht) | Nein | Ja | Nein | Nein | Ja | Nein | Ja | Nein | Two entries only; icon not guessable; the phone has no such button. |
+| more.open (⋮) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
 
-- Ansicht next to ⋮: same finding as on 800x1280, so Minimalismus is 8.
-- The shot tool captures this size as mouse (`touch: false`), while `ux-design-system.md` lists 1280×800 as touch. The app gives 48 px under coarse pointers (r1), so this is a gap in the capture, not a product bug. A touch tablet in landscape is still not covered by this round.
-- Menu shortcuts "Strg+0" and the Breite value show the slashed zero. This is cosmetic.
-- Toast (editor-toast) sits under the bar at the top centre, away from the page indicator "Seite 1 von 2", with Rückgängig underlined and ×. It is fine.
+- `smallestTarget` is 40 here, while it is 48 at 800x1280 and r1. That passes for a mouse only. If 1280x800 stands for a landscape tablet or a convertible used with the pen, it fails 48 dp. Borderline.
+- In the Ansicht menu, the shortcut hint "G" and the tooltip "Strg+Z" use 12 px. That is the allowed minimum and adds a third type size (12, 14, 16) in the redo state.
+- The Seitenbreite row and the unclear selection icon: same as above.
+- The toast covers the formula at the top of the page; same as 800x1280.
 
 ### editor, r1
-Zu viel auf dem Bildschirm? Nein: 10 controls at rest (11 with Wiederholen) against a budget of 12; all are M or L.
-Minimalismus 8/10, Gesamtwirkung hell 9/10, Gesamtwirkung dunkel 9/10, Praktikabilität 8/10
-Caps: none (page share 0.948, smallest target 48)
+Zu viel auf dem Bildschirm? Nein: 10 controls at rest (11 with Wiederholen), budget 12.
+Minimalismus 8/10, Gesamtwirkung hell 8/10, Gesamtwirkung dunkel 8/10, Praktikabilität 8/10
+Caps: none (page share 0.948 ≥ 0.90, smallest target 48)
 
 | Control | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | Reason |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Zurück "Theoretische Informatik" | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
-| Stift 1 | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
-| Stift 2 | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
-| Stift 3 | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
-| Stift 4 | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
-| Radierer | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
-| Lasso | Ja | Nein | Nein | Ja | Ja | Nein | Ja | Ja | Q3: not guessable with finger input on the convertible |
-| Rückgängig | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
-| Wiederholen | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
-| Ansicht (eye) | Nein | Ja | Nein | Ja | Ja | Nein | Ja | Nein | Fold into ⋮; the eye is ambiguous |
-| ⋮ | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| nav.back | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| pen.1 | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| pen.2 | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| pen.3 | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| pen.4 | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| tool.eraser | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| tool.lasso | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| edit.undo | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| edit.redo (only when available) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| view.menu (Ansicht) | Nein | Ja | Nein | Nein | Ja | Nein | Ja | Nein | Two entries; at 1920 px it sits about 1,250 px from the tools it belongs with. |
+| more.open (⋮) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
 
-- Ansicht next to ⋮: Minimalismus is 8, as on the other wide sizes.
-- Selection toolbar: icon-only "Auf Seite verschieben…" on a touch and pen device, the same use finding as on 800x1280, so Praktikabilität is 8.
-- Seitenübersicht (editor-pages) as a 480 px slide-over: three thumbnails per row, current page framed, "Leere Seite" dashed. Most of the sheet is empty, but that is right for 3 pages. It is fine.
-- Error state (editor-error): heading, reassurance and Erneut versuchen, with only ‹ in the bar and no course name. For an unknown lecture that matches the spec's rule not to name what did not load. It is fine.
-- Dark: the same olive Marker band as on 800x1280. This is cosmetic.
+- At Seitenbreite, the page fills all 1,888 px. The handwriting is shown at about 2.5 times its tablet size, and only about 40 % of a page fits on screen. On the desktop the student mostly reads and fixes things, so this costs scrolling. It is a desktop layout scaled up, not one made for the desktop. This affects use.
+- The tool group sits at the left edge next to "Theoretische Informatik", followed by a strip of about 1,250 px with nothing in it before Ansicht and ⋮. The bar loses its relation to the page and looks unbalanced in the first three seconds, in light and dark alike.
+- Seitenübersicht: the sheet is 480 px wide with three small thumbnails in a row, and "Leere Seite" (add a page) is the only tile in its row. It works, but it is narrow for the screen size. Cosmetic.
+- The Seitenbreite row and the unclear selection icon: same as above.
 
 ## Five most important changes
-
-1. Ansicht (eye) on 800x1280, 1280x800 and r1: fold it into ⋮ (Seitenübersicht, then the zoom group, as the first block of ⋮). This takes one control off the bar, ends the two menus side by side, and removes the ambiguous eye before Test 3 needs that slot for Handschrift/Beides/Reinschrift.
-2. "Auf Seite verschieben…" in the selection toolbar on all touch sizes (412x915, 800x1280, r1): replace the file-input icon with one that shows moving to a page, and show the action's label on long-press. On compact, give the pressed Lasso a label on long-press too.
-3. Lasso in the bar on 800x1280 and r1: use a plainer lasso glyph without the cursor arrow, or show its name on long-press, so a newcomer on touch can tell what it is.
-4. Zurück on 800x1280: show the course name beside ‹ in the free part of the bar, with the same fixed width as on expanded, so the way back names where it goes.
-5. Dark theme on all viewports: brighten the Marker (highlighter) colour on the dark page so the band reads as a highlight rather than olive dirt. In the same pass, turn off the slashed-zero glyph in "0,5 mm" and the "Strg+0" shortcuts.
+1. view.menu (Ansicht): remove it from the bar on 800x1280, 1280x800 and r1, and put Seitenübersicht and zoom into ⋮ as the phone already does. This saves a slot, removes an unguessable icon and makes the viewports consistent.
+2. The "Seitenbreite" row in ⋮ and Ansicht: make it clear on all viewports. Either give a labelled fit button plus separate −/+ buttons with tooltips, or use two clear entries ("Ganze Seite", "Seitenbreite").
+3. The selection bar's third icon (a page with an arrow): replace it with an icon that says what it does, and give every selection icon a tooltip or long-press label, on all viewports.
+4. "Vorlesung in den Papierkorb" in ⋮: move it out of the editor to the course or Bibliothek row (an R action). This keeps it away from "Seite in den Papierkorb" on all viewports.
+5. The r1 layout: open wide landscape screens at "Ganze Seite" (or a capped page width) instead of Seitenbreite, and centre the tool group over the page instead of pinning it to the left edge. At 1280x800, raise the targets to 48 px when the pointer is coarse.

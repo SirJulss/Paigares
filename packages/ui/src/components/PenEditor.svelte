@@ -70,7 +70,9 @@
     </fieldset>
 
     <fieldset class="colour">
-      <legend>{m.action_colour()}<span class="value">{colourName(pen.colour)}</span></legend>
+      <!-- No colour name beside the heading: the chosen swatch shows it, and the default's name
+           "Tinte" read as a second heading (fresh beauty round of 13 December 2026). -->
+      <legend>{m.action_colour()}</legend>
       <div class="swatches">
         {#each colours as colour (JSON.stringify(colour))}
           <label class="swatch" data-place="row">
@@ -167,7 +169,6 @@
     font: var(--type-label);
   }
 
-  .value,
   output {
     color: var(--text-muted);
     font: var(--type-body);

@@ -17,12 +17,14 @@ The student writes during a 90-minute lecture with the pen on R1 (convertible, n
 Skills: `vectorlab-ux-skills:page-patterns` (canvas exception E2), `vectorlab-ux-skills:surfaces`.
 
 - **Pattern:** canvas exception E2 of `.ux-profile.md`. No panels in Test 1.
-- **Anatomy, medium and expanded:** one 56 dp top bar: ‹ Kurs (course name on expanded, in a fixed width with an ellipsis, so Stift 1–4 start at the same x in every course), Stift 1–4 | Radierer, Lasso, Rückgängig, (Wiederholen) | Ansicht, ⋮. Below it the desk with the page stack (the ink engine's host). Transient: the page indicator "Seite 3 von 12" at the trailing edge while scrolling, the selection toolbar next to a lasso selection, popovers, the toast.
-- **Compact (phones, phones sideways):** Test 1 has no reading mode (it needs the Reinschrift), so the editor is always in write mode: a 64 dp bottom bar ‹, Stift 1, Stift 2, Radierer, Rückgängig, (Wiederholen), ⋮; Lasso, Seitenübersicht and zoom move into ⋮. While the Lasso is the tool or a selection exists, ⋮ shows the pressed look (accent background; its description "Lasso ist an"), so the bar says which tool is active, and the selection toolbar starts with the Lasso, pressed: pressing it ends the selection and returns to the pen used before.
-- **Pen popover** (tap the active pen; anchored, non-modal): Stiftart as one segmented control (Füller, Kugelschreiber, Bleistift, Marker, two by two in one frame), Farbe (7 inks in one row at every width, down to 360 px, each a full target; or 5 highlighter colours for the Marker), Breite (slider with the value in mm). No hint text: the pressure note lives in Einstellungen. Changes apply at once to the preset (`prefs.set pens`); a pen-down on the page closes it.
-- **Eraser popover** (tap the active eraser): Radiert (Ganze Striche, Genau), Größe (Klein, Mittel, Groß).
-- **Selection toolbar** (≤ 6): Farbe, Kopieren, Auf Seite verschieben…, Löschen; on compact the pressed Lasso first (ends the selection). On medium and expanded it sits above the selection and flips below when there is no room; on compact it takes the thumb's side: below a selection in the upper half of the window, above one in the lower half. It aligns with the selection's edge on the side of the free hand (left edge for right-handers).
-- **Ansicht menu:** Seitenübersicht, then the zoom group (Verkleinern, Seitenbreite, Vergrößern). Zoom sits here, not in ⋮, because Ansicht would otherwise hold a single entry (deviation from the plan's ⋮ list, see Open questions).
+- **Anatomy, medium and expanded:** one 56 dp top bar: ‹ Kurs (the course name, as in the plan's tablet bar "[‹ ThI]", in a fixed width with an ellipsis, so Stift 1–4 start at the same x in every course; on a medium window too narrow for the whole bar the width gives way, never for a longer name), Stift 1–4 | Radierer, Lasso, Rückgängig, (Wiederholen) | Ansicht, ⋮. Below it the desk with the page stack (the ink engine's host). Transient: the page indicator "Vorlesung 8, Seite 3 von 12" at the trailing edge while scrolling (it names the lecture, which no other visible text does on a phone), the selection toolbar next to a lasso selection, popovers, the toast.
+- **Compact (phones, phones sideways):** Test 1 has no reading mode (it needs the Reinschrift), so the editor is always in write mode: a 64 dp bottom bar ‹, Stift 1, Stift 2, Radierer, Rückgängig, (Wiederholen), ⋮; Lasso, Seitenübersicht and zoom move into ⋮. While the Lasso is the tool and nothing is selected, ⋮ shows the pressed look (accent background; its description "Lasso ist an"), so the bar says which tool is active. Once a selection exists, the selection toolbar starts with the Lasso, pressed (pressing it ends the selection and returns to the pen used before), and ⋮ is plain again: one pressed Lasso on screen, not two.
+- **Pen popover** (tap the active pen; anchored, non-modal): Stiftart as one segmented control (Füller, Kugelschreiber, Bleistift, Marker, two by two in one frame), Farbe (7 inks in one row at every width, down to 360 px, each a full target; or 5 highlighter colours for the Marker; no colour name beside the heading, the chosen swatch shows it), Breite (slider with the value in mm). No hint text: the pressure note lives in Einstellungen. Changes apply at once to the preset (`prefs.set pens`); a pen-down on the page closes it.
+- **Eraser popover** (tap the active eraser): Radierart (Ganze Striche, Genau), Größe (Klein, Mittel, Groß).
+- **Selection:** the selected strokes carry a 2 px outline in the lasso colour at 45 % under the ink, and a dashed frame with four corner handles shows their box (for dragging and scaling); no tint fills the box, so unselected ink that crosses it does not look selected.
+- **Selection toolbar** (≤ 6): Farbe, Kopieren, Auf Seite verschieben…, Löschen; on compact the pressed Lasso first (ends the selection). On medium and expanded it sits above the selection and flips below when there is no room; on compact it docks 8 px above the bottom bar, in thumb reach, and where it would cover the selection there it sits above the selection. It aligns with the selection's edge on the side of the free hand (left edge for right-handers).
+- **Names on touch:** every icon control shows its tooltip (label and shortcut) on mouse and pen hover and on keyboard focus; on touch a long press (500 ms) shows it, and the lift does not run the action. A tap runs at once; nothing shows while the pen is down.
+- **Ansicht menu:** Seitenübersicht, then the zoom row (ux-design §8.13): Verkleinern and Vergrößern as icons with their names as tooltips, Seitenbreite as text between them; one row, each a full target. On compact ⋮ holds the same row. Zoom sits here, not in ⋮, because Ansicht would otherwise hold a single entry (deviation from the plan's ⋮ list, see Open questions).
 - **⋮ menu:** Einfügen (only with something copied), Mit dem Finger schreiben (a checkbox item: the hand icon, and its state as a box at the trailing edge, empty when off), Seite in den Papierkorb, Vorlesung in den Papierkorb, Einstellungen….
 - **Seitenübersicht:** a full-height sheet (slide-over on medium and expanded, full screen on compact) with one thumbnail per page, the blank page after the last one with a dashed edge and "Leere Seite"; tapping one scrolls there and closes the sheet; Esc closes.
 - **Page share:** compact ≥ 80 %, medium ≥ 88 %, expanded ≥ 90 %: only the bar is not page.
@@ -35,7 +37,7 @@ Skill: `ui-ux-behaves:ui-ux` with `ui-ux-active` and `ui-ux-passive`.
 | --- | --- | --- | --- |
 | Page stack | `page.loading` | open | the paper draws at once; ink fades in; no spinner over the page |
 | | `page.ready` | first page loaded | writable |
-| | `page.error` | `page.list` failed | A visible heading "Die Vorlesung lässt sich nicht öffnen" (the screen's H1), "Deine Notizen sind auf diesem Gerät sicher." and the primary button Erneut versuchen, which opens the lecture again; the bar keeps only Zurück (with the course name on expanded), the way back; no tool acts on a page that did not open. No label names a lecture number that was not loaded |
+| | `page.error` | `page.list` failed | A visible heading "Die Vorlesung lässt sich nicht öffnen" (the screen's H1), "Deine Notizen sind auf diesem Gerät sicher." and the primary button Erneut versuchen, which opens the lecture again; the bar keeps only Zurück (with the course name on medium and expanded), the way back; no tool acts on a page that did not open. No label names a lecture number that was not loaded |
 | | `status.error` | a save failed with a retryable error | toast (stays): "Die letzte Änderung ist noch nicht gespeichert. Paigares versucht es weiter, die Tinte bleibt sichtbar."; the op is retried with the same ids |
 | | `status.warning` | ink went to a page in the trash (`in_trash`) | toast "Diese Seite liegt im Papierkorb. Die Tinte darauf ist gespeichert." with Seite wiederherstellen |
 | Undo | `action.undo` | Rückgängig, Ctrl+Z, two-finger tap | the change reverts and scrolls into view; another lecture or the course opens if the step happened there |
@@ -52,11 +54,12 @@ No real product opened (UXKIN unreachable). Conventions of pen note apps: a top 
 | Key | Deutsch | English | Note |
 | --- | --- | --- | --- |
 | `action_pen` | Stift 1 | Pen 1 | tooltip; the accessible description names tool and colour |
-| `pen_summary` | Füller, Tinte | Fountain pen, Ink | |
+| `pen_summary` | Füller, Tinte | Fountain pen, ink | accessible description of the pen; sentence case after the comma |
 | `action_pen_edit` | Stift anpassen | Edit pen | popover title |
 | `pen_type`, `pen_width` | Stiftart, Breite | Pen type, Width | |
-| `eraser_mode`, `eraser_stroke`, `eraser_precise` | Radiert: Ganze Striche, Genau | Erases: Whole strokes, Precisely | |
+| `eraser_mode`, `eraser_stroke`, `eraser_precise` | Radierart: Ganze Striche, Genau | Eraser type: Whole strokes, Precisely | the heading names the choice, like Stiftart |
 | `editor_page_of` | Seite 3 von 12 | Page 3 of 12 | indicator, tabular figures |
+| `editor_lecture_page_of`, `editor_lecture_blank_page` | Vorlesung 8, Seite 3 von 12; Vorlesung 8, leere Seite | Lecture 8, page 3 of 12; Lecture 8, blank page | the page indicator once the lecture number is known; `editor_page_of` and `editor_blank_page` before |
 | `editor_blank_page` | Leere Seite | Blank page | the empty page after the last one (A4): indicator and its Seitenübersicht tile, which has a dashed edge; it becomes Seite n with its first stroke |
 | `editor_tools_label`, `editor_pages_label` | Werkzeuge; Seiten von Vorlesung 8 | Tools; Lecture 8 pages | accessible names of the bar and the page stack; the screen is the `main` landmark with a hidden h1 "Vorlesung 8" |
 | `editor_title_fallback` | Vorlesung | Lecture | the hidden h1 while neither the lecture nor its course is known, and the page stack's name until the lecture number is; popovers, menus and the page overview sit inside the `main` landmark |
@@ -64,7 +67,7 @@ No real product opened (UXKIN unreachable). Conventions of pen note apps: a top 
 | `editor_load_error` | Deine Notizen sind auf diesem Gerät sicher. | Your notes are safe on this device. | body of `page.error`, with Erneut versuchen (`action_retry`) |
 | `editor_lasso_active` | Lasso ist an | Lasso is on | compact: description of ⋮ while it shows the Lasso |
 | `editor_lasso_end` | Beendet die Auswahl | Ends the selection | compact: description of the pressed Lasso in the selection toolbar |
-| `editor_back_named` | Theoretische Informatik, zurück | Theoretische Informatik, back | accessible name of Zurück on expanded, where it shows the course name (WCAG 2.5.3: the name starts with the visible text) |
+| `editor_back_named` | Theoretische Informatik, zurück | Theoretische Informatik, back | accessible name of Zurück on medium and expanded, where it shows the course name (WCAG 2.5.3: the name starts with the visible text) |
 | `action_pages_overview` | Seitenübersicht | Page overview | |
 | `action_move_to_page` | Auf Seite verschieben… | Move to page… | |
 | `trash_page_moved` | Seite 4 liegt im Papierkorb. | Page 4 moved to trash. | toast |
@@ -82,7 +85,7 @@ No real product opened (UXKIN unreachable). Conventions of pen note apps: a top 
 | `tool.lasso` | Lasso / Lasso | lasso | L | L | menu | bar | bar | |
 | `edit.undo` | Rückgängig / Undo | undo-2 | Mod+Z | M | bar | bar | bar | |
 | `edit.redo` | Wiederholen / Redo | redo-2 | Mod+Shift+Z | L | slot | slot | slot | after an Undo |
-| `view.menu` | Ansicht / View | eye | V | L | – | bar | bar | |
+| `view.menu` | Ansicht / View | file-search | V | L | – | bar | bar | |
 | `view.pages` | Seitenübersicht / Page overview | layout-grid | G | W | menu | menu | menu | |
 | `zoom.out`, `zoom.fit`, `zoom.in` | Verkleinern, Seitenbreite, Vergrößern | zoom-out, move-horizontal, zoom-in | Mod+-, Mod+0, Mod+= | L | menu | menu | menu | |
 | `more.open` | Mehr / More | ellipsis-vertical | – | L | bar | bar | bar | |
@@ -146,7 +149,7 @@ Rows 1, 2 (pen path) belong to the ink engine and its bench; the editor adds no 
 | Date | Loop | Minimalismus | Gesamtwirkung hell | Gesamtwirkung dunkel | Praktikabilität | Zu viel? | Result | Evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 13 December 2026 | 3 | 9 | 8 | 8 | 8 | Nein | blocked (uncalibrated; Gesamtwirkung and Praktikabilität stay at 8, bar 9) | [docs/reviews/editor/2026-12-13/](../reviews/editor/2026-12-13/summary.md) |
-| 13 December 2026 (fresh round after the owner's decision) | 1 | 8 | 9 | 9 | 8 | Nein | blocked (uncalibrated; Minimalismus on wide sizes and Praktikabilität at 8, bar 9) | [docs/reviews/editor/2026-12-13-2/](../reviews/editor/2026-12-13-2/summary.md) |
+| 13 December 2026 (fresh round after the owner's decision) | 3 | 9 | 9 | 9 | 8 | Nein | blocked (uncalibrated; counts on 412x915; Minimalismus 8 on 800x1280 and 1280x800, R1 8 in all four, Praktikabilität 8 everywhere, bar 9) | [docs/reviews/editor/2026-12-13-2/](../reviews/editor/2026-12-13-2/summary.md) |
 
 ## Open questions
 

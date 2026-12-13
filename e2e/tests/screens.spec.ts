@@ -160,7 +160,7 @@ test.describe('Kurs', () => {
 test.describe('Kurs header on a phone, 412 × 915 with touch', () => {
   test.use({ viewport: { width: 412, height: 915 }, hasTouch: true, locale: 'de-DE' });
 
-  test('name, meta line and grid share one left edge; the top padding is the gutter', async ({
+  test('name and meta line share one left edge, the grid the margin; the top padding is the gutter', async ({
     page,
   }) => {
     await openFirstCourse(page);
@@ -172,8 +172,10 @@ test.describe('Kurs header on a phone, 412 × 915 with touch', () => {
       .first()
       .boundingBox();
     expect(Math.abs((h1?.x ?? 0) - (meta?.x ?? 99))).toBeLessThanOrEqual(1);
-    // The grid starts on the H1's edge too (docs/screens/course.md, fresh round loop 1).
-    expect(Math.abs((row?.x ?? 0) - (h1?.x ?? 99))).toBeLessThanOrEqual(1);
+    // On a phone the grid starts on the screen margin, ‹'s icon edge (docs/screens/course.md,
+    // fresh round, loop 1 of the course round).
+    const icon = await page.locator('[data-action="nav.back"] svg').boundingBox();
+    expect(Math.abs((row?.x ?? 0) - (icon?.x ?? 99))).toBeLessThanOrEqual(1);
     const back = await page.locator('[data-action="nav.back"]').boundingBox();
     expect(back?.y ?? 0).toBeGreaterThanOrEqual(16);
   });

@@ -178,7 +178,7 @@
   const GROUP_START = new Set(['pen.1', 'tool.eraser', 'view.menu']);
   const bar = $derived(
     // A lecture that did not open keeps only the way back: no tool acts on a page that is not
-    // there, and the back button keeps its place (and the course name on expanded).
+    // there, and the back button keeps its place (and the course name on medium and expanded).
     (failed ? ['nav.back'] : BAR)
       .map((id) => actionById(id))
       .map((action) => ({ action, place: placeOf(action, ctx) }))
@@ -196,6 +196,11 @@
       placeOf(actionById('tool.lasso'), ctx) === 'menu' &&
       (tool.kind === 'lasso' || selection !== undefined),
   );
+  /**
+   * ⋮ shows the pressed look while the Lasso is the tool and nothing is selected; with a
+   * selection the selection toolbar's pressed Lasso says it, and ⋮ is plain again (loop 2).
+   */
+  const moreShowsLasso = $derived(lassoInMenu && selection === undefined);
 
   function pressed(action: Action): boolean | undefined {
     if (action.id.startsWith('pen.')) {
@@ -911,9 +916,17 @@
 
   const viewItems = (ids: string[]): MenuItem[] =>
     ids.map((id) => menuItem(actionById(id), ctx, locale));
+  /** The zoom in one row, − Seitenbreite + (ux-design §8.13), in Ansicht and on phones in ⋮. */
+  const ROW: Record<string, MenuItem['row']> = {
+    'zoom.out': 'icon',
+    'zoom.fit': 'label',
+    'zoom.in': 'icon',
+  };
+  const zoomRow = (actions: readonly Action[]): MenuItem[] =>
+    actions.map((a) => menuItem(a, ctx, locale, { row: ROW[a.id] }));
   const viewGroups = $derived([
     viewItems(['view.pages']),
-    viewItems(['zoom.out', 'zoom.fit', 'zoom.in']),
+    zoomRow(['zoom.out', 'zoom.fit', 'zoom.in'].map((id) => actionById(id))),
   ]);
   const moreGroups = $derived.by(() => {
     const inMenu = (ids: string[]) =>
@@ -927,7 +940,8 @@
       );
     return [
       inMenu(['tool.lasso', 'edit.paste']),
-      compact ? inMenu(['view.pages', 'zoom.out', 'zoom.fit', 'zoom.in']) : [],
+      compact ? inMenu(['view.pages']) : [],
+      compact ? zoomRow(placed(['zoom.out', 'zoom.fit', 'zoom.in'], ctx, 'menu')) : [],
       inMenu(['input.finger']),
       inMenu(['page.trash', 'lecture.trash']),
       inMenu(['app.settings']),
@@ -1005,7 +1019,7 @@
               ></span>{/if}
           </span>
         </IconButton>
-      {:else if action.id === 'nav.back' && ctx.width === 'expanded' && course}
+      {:else if action.id === 'nav.back' && !compact && course}
         <button
           type="button"
           class="back-named"
@@ -1027,8 +1041,8 @@
           action={action.id}
           place="bar"
           pressed={pressed(action)}
-          active={action.id === 'more.open' && lassoInMenu}
-          description={action.id === 'more.open' && lassoInMenu
+          active={action.id === 'more.open' && moreShowsLasso}
+          description={action.id === 'more.open' && moreShowsLasso
             ? m.editor_lasso_active()
             : undefined}
           haspopup={action.id === 'view.menu' || action.id === 'more.open'
@@ -1073,9 +1087,18 @@
       style:--desk-top="{desk.top}px"
       style:--desk-right="{desk.right}px"
     >
-      {pageNumber
-        ? m.editor_page_of({ number: pageNumber, total: realPages.length })
-        : m.editor_blank_page()}
+      <!-- It names the lecture too: on a phone nothing else on screen says what is open. -->
+      {lectureNumber > 0
+        ? pageNumber
+          ? m.editor_lecture_page_of({
+              lecture: lectureNumber,
+              number: pageNumber,
+              total: realPages.length,
+            })
+          : m.editor_lecture_blank_page({ lecture: lectureNumber })
+        : pageNumber
+          ? m.editor_page_of({ number: pageNumber, total: realPages.length })
+          : m.editor_blank_page()}
     </p>
   {/if}
 
@@ -1340,6 +1363,13 @@
     color: var(--text);
     font: var(--type-label);
     cursor: pointer;
+  }
+
+  /* The upright tablet ("[‹ ThI]" in the plan's tablet bar): the same fixed width, which gives
+     way only where the window is too narrow for the whole bar, never for a longer name. */
+  .medium .back-named {
+    flex-shrink: 1;
+    min-width: var(--size-target);
   }
 
   .course-name {

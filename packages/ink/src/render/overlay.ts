@@ -1,10 +1,16 @@
-// The overlay canvas above the ink: the lasso while it is drawn, the selection with its frame
-// and handles, and the eraser's outline. Canvas drawing only, inside dirty rectangles.
+// The overlay canvas above the ink: the lasso while it is drawn, the selection (its strokes with
+// a soft outline in the lasso colour, a dashed frame and handles), and the eraser's outline. Canvas drawing only, inside dirty rectangles.
 
 import type { InkTheme } from './theme';
 
 /** Half the edge of a selection handle in CSS px. */
 export const HANDLE_PX = 5;
+
+/** Opacity of the selection's halo: a soft accent outline that leaves the ink readable. */
+const HALO_ALPHA = 0.45;
+
+/** Width of the selection's halo beyond the strokes, in CSS px. */
+export const HALO_PX = 2;
 
 interface Rect {
   x0: number;
@@ -17,6 +23,12 @@ interface Rect {
 export interface SelectionPicture {
   /** The selected strokes, pre-rendered; drawn into `box`. */
   sprite: CanvasImageSource | undefined;
+  /**
+   * The selected strokes widened and filled with the lasso colour, `pad` px of the image beyond
+   * the sprite on each side. Drawn under the sprite, so the selection marks its own strokes and
+   * not the unselected ink that crosses its box (fresh round, 13 December 2026).
+   */
+  halo?: { image: CanvasImageSource & { width: number }; pad: number } | undefined;
   /** Where the selection's bounds are now. */
   box: { x: number; y: number; w: number; h: number };
   /** Draw the frame and the corner handles (not while the selection is dragged). */
@@ -104,6 +116,16 @@ export class Overlay {
     const ctx = this.#ctx;
     const { x, y, w, h } = picture.box;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
+    let halo = 0;
+    const image = picture.halo?.image;
+    if (picture.frame && picture.halo && image && w > 0 && h > 0) {
+      // The halo image is the sprite plus `pad` on each side; scale it with the box.
+      const inner = image.width - 2 * picture.halo.pad;
+      halo = inner > 0 ? (picture.halo.pad * w) / inner : 0;
+      ctx.globalAlpha = HALO_ALPHA;
+      ctx.drawImage(image, x - halo, y - halo, w + 2 * halo, h + 2 * halo);
+      ctx.globalAlpha = 1;
+    }
     if (picture.sprite && w > 0 && h > 0) {
       ctx.globalAlpha = picture.alpha;
       ctx.drawImage(picture.sprite, x, y, w, h);
@@ -114,8 +136,6 @@ export class Overlay {
     const fy = Math.round(y - pad) + 0.5;
     const fw = Math.round(w + 2 * pad);
     const fh = Math.round(h + 2 * pad);
-    ctx.fillStyle = theme.lassoFill;
-    ctx.fillRect(fx, fy, fw, fh);
     ctx.strokeStyle = theme.lasso;
     ctx.lineWidth = this.#dpr;
     ctx.setLineDash([4 * this.#dpr, 3 * this.#dpr]);
@@ -134,7 +154,7 @@ export class Overlay {
         ctx.strokeRect(hx - r, hy - r, 2 * r, 2 * r);
       }
     }
-    const reach = pad + HANDLE_PX * this.#dpr;
+    const reach = Math.max(pad + HANDLE_PX * this.#dpr, halo);
     this.#touch(x - reach, y - reach, x + w + reach, y + h + reach);
   }
 

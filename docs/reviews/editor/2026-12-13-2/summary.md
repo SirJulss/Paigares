@@ -3,38 +3,40 @@
 - Screen: `editor` (spec `docs/screens/editor.md`)
 - Date: 13 December 2026
 - Change note: the fresh round after the owner's decision on the first round ([decision.md](../2026-12-13/decision.md)). The screens were reworked, including the paths the first loops could not reach. Browser build against the MockBackend demo data (`?mock=demo`), Test 1 on 20 December 2026.
-- Loops: 2 (loop 0 and loop 1; the final loop is loop 1, after one polish pass, `polish-1.md`)
-- Tier: frequent screen, bar 9 (ADR-0036 names the Editor as frequent). At rest it shows pen.1 to pen.4 (M), tool.eraser (M), edit.undo (M), tool.lasso (L, bar on medium and expanded), edit.redo (L, slot after an Undo) and view.menu (L, medium and expanded). nav.back and more.open (both L) are navigation every screen carries and do not decide the tier.
+- Loops: 4 (loop 0 to loop 3; the final loop is loop 3, after three polish passes, `polish-1.md` to `polish-3.md`)
+- Tier: frequent screen, bar 9 (ADR-0036 names the Editor as frequent). The tier rests on Stift 1 to 4 (M), Radierer (M) and Rückgängig (M) at rest. Lasso, Ansicht, Wiederholen, the selection actions and ⋮ are L. Zurück and ⋮ do not decide the tier.
 - Rubric hash: ea3574be2877
 - Anchors: none (uncalibrated)
 - Viewports: 412x915, 800x1280, 1280x800, R1 landscape; light and dark; 12 states
 - Raters: two `schoenheitsbewerter` agents in fresh contexts (`rater-1.md`, `rater-2.md`); no third rater, no two scores differ by more than 2
-- Note for the raters: the round captures 1280x800 with a mouse (beauty-shots turns touch off there), so the smallest target there reads 40; the e2e proves 48 px with touch at that size.
-- Screenshots: `/tmp/claude-0/s/148651424614/scratchpad/fresh/editor/loop-<n>/shots` (English shots of loop 1 in `loop-1/shots-en`); they stay out of the repository.
+- Note for the raters: the round captures 1280x800 with a mouse, so the smallest target there reads 40; the e2e proves 48 px with touch at that size.
+- Screenshots: `/tmp/claude-0/s/148651424614/scratchpad/fresh/editor/loop-<n>/shots` (English shots in `loop-<n>/shots-en`); they stay out of the repository.
 
 Result: blocked
 
-## Scores of the final loop (loop 1)
+## Scores of the final loop (loop 3)
 
 The score that counts is the lower of the two raters. Order: Minimalismus, Gesamtwirkung hell, Gesamtwirkung dunkel, Praktikabilität.
 
 | Viewport | Rater 1 | Rater 2 | Counts | Zu viel? |
 | --- | --- | --- | --- | --- |
-| 412x915 | 9/9/9/9 | 9/9/9/8 | 9/9/9/8 | Nein |
-| 800x1280 | 8/9/9/8 | 9/9/9/8 | 8/9/9/8 | Nein |
-| 1280x800 | 8/9/9/9 | 9/9/9/8 | 8/9/9/8 | Nein |
-| R1 landscape | 8/9/9/8 | 9/9/9/8 | 8/9/9/8 | Nein |
+| 412x915 | 9/9/9/8 | 9/9/9/8 | 9/9/9/8 | Nein |
+| 800x1280 | 8/9/9/8 | 8/9/9/8 | 8/9/9/8 | Nein |
+| 1280x800 | 8/9/9/8 | 8/9/9/8 | 8/9/9/8 | Nein |
+| R1 landscape | 8/8/8/8 | 8/9/9/8 | 8/8/8/8 | Nein |
 
-Against the bar of 9: Gesamtwirkung hell and dunkel reach it everywhere. Minimalismus is 8 on the three wide sizes (Ansicht next to the overflow menu). Praktikabilität is 8 on every viewport (icon-only selection actions, the unguessable eye and lasso glyphs on touch, a selection toolbar out of thumb reach on the phone). The round fails and the screen is blocked pending the owner.
+Against the bar of 9: Gesamtwirkung reaches it on the three sizes up to 1280x800. Minimalismus is 8 on the three wide sizes (Ansicht beside the overflow menu), Praktikabilität is 8 everywhere (the unguessable selection icon, the Seitenbreite row), and R1 is 8 in all four scores (rater 1: the page opens at 2.5 times tablet size and the tools sit far from Ansicht). The round fails and the screen is blocked pending the owner.
 
 ## Loop history
 
 | Loop | Result | 412x915 | 800x1280 | 1280x800 | R1 | Caps | Findings |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 0 | fail | 9/8/8/8 | 8/9/9/8 | 8/9/9/8 | 8/9/9/8 (rater 1) | none | 3 not cosmetic, 1 cosmetic; `polish-1.md` written |
-| 1 | fail | 9/9/9/8 | 8/9/9/8 | 8/9/9/8 | 8/9/9/8 | none | 0 not cosmetic, 1 cosmetic |
+| 1 | fail | 9/9/9/8 | 8/9/9/8 | 8/9/9/8 | 8/9/9/8 | none | 0 not cosmetic, 1 cosmetic; `polish-2.md` written |
+| 2 | fail | 9/9/9/8 | 9/9/9/8 | 9/9/9/8 | 9/9/9/8 | none | 0 not cosmetic, 0 cosmetic; `polish-3.md` written |
+| 3 | fail | 9/9/9/8 | 8/9/9/8 | 8/9/9/8 | 8/8/8/8 | none | 0 not cosmetic, 0 cosmetic |
 
-Loop 0 to loop 1: Gesamtwirkung on the phone went from 8 to 9 in both themes. Ratchet against the final metrics of the first round: no regression in overflow, console errors, target size or page share.
+Loop 2 was the best loop: Minimalismus and Gesamtwirkung 9 everywhere, Praktikabilität 8. Loop 3 (fresh raters, after `polish-3.md`) scored Minimalismus 8 on the wide sizes again and R1 at 8 in all scores. The scores move by one point between rater pairs; the blockers are the same each time: Ansicht as a bar button for two entries, the selection icon, the Seitenbreite row. Ratchet against the final metrics of the first round: no regression in overflow, console errors, target size or page share. In loop 3 the e2e run through the shared lock passed for every editor spec; the 10 failures were all in `tests/course-polish-3.spec.ts` (Kurs, written by the concurrent course round).
 
 ## Caps
 
@@ -42,25 +44,29 @@ None in the final loop. Page share 0.93 (412x915), 0.956 (800x1280), 0.93 (1280x
 
 ## The five most important changes the final raters still name
 
-1. Ansicht (eye) on 800x1280, 1280x800 and R1: fold it into the overflow menu or replace the eye icon with one that says zoom or page layout. This ends two menus side by side and removes an ambiguous icon (both raters).
-2. Selection toolbar: give "Auf Seite verschieben…" an icon that shows moving to a page, show labels on long-press, and on the phone anchor the bar within thumb reach instead of under a selection in the upper half (both raters).
-3. Lasso: a plainer glyph or a label on long-press for touch (rater 1); on the phone, move it out of the overflow menu into the bar (rater 2).
-4. Pen and eraser popovers: drop the slashed zero in "0,5 mm" and "Strg+0", and rename the grey "Tinte" and the eraser heading "Radiert" (both raters, mostly cosmetic).
-5. Dark theme: brighten the Marker band so it does not read as olive dirt (rater 1); Zurück on 800x1280 could show the course name (rater 1). Rater 2 adds missing shots for `status.error`, `status.warning`, `page.loading` and 1280x800 with a coarse pointer.
+1. Ansicht (view.menu) on 800x1280, 1280x800 and R1: fold Seitenübersicht and zoom into ⋮ as on the phone, or give the button an icon that reads as view or zoom (both raters). Saves a slot and makes the viewports consistent.
+2. Selection bar "Auf Seite verschieben…": the file-input icon cannot be guessed (both raters). Use an icon that shows moving to another page, or an overflow, and keep labels on long-press.
+3. The "Seitenbreite" row in ⋮ and Ansicht: a label between zoom-out and zoom-in is ambiguous (rater 1), and its label sits 3 to 4 px off the other rows (rater 2). On the phone zoom could sit at the top of ⋮, because the ink at page width is about 5 px high (rater 2).
+4. ⋮ menu on the phone: "Vorlesung in den Papierkorb" sits next to "Seite in den Papierkorb" with a near-identical icon (rater 1); single-row dividers add noise (rater 2).
+5. R1 layout (rater 1): open wide screens at "Ganze Seite" or a capped page width instead of Seitenbreite, centre the tool group over the page, and use 48 px targets on a coarse pointer at 1280x800.
 
 ## Issues to open
 
+Drafts only; no issue has been opened.
+
 1. Title: Editor: fold Ansicht into the overflow menu or give it a clear icon
-   Body: On 800x1280, 1280x800 and R1 the eye icon "Ansicht" sits beside the overflow menu and holds Seitenübersicht and zoom, which pinch already covers. Both raters name it (Minimalismus 8 on wide sizes, Praktikabilität 8). Test 3 needs the slot for Handschrift/Beides/Reinschrift. Spec open question 1 in `docs/screens/editor.md` covers it.
-2. Title: Editor: selection toolbar actions are icon-only and out of thumb reach on the phone
-   Body: "Auf Seite verschieben…" uses an icon that cannot be guessed and has no label on touch. On 412x915 the toolbar sits at about 20 to 25 percent of the screen height under a selection in the upper half. Options: a clearer icon, long-press labels, an anchor at the bottom edge above the bar. Praktikabilität 8 on all touch sizes.
-3. Title: Editor: lasso glyph and its state are hard to read on touch
-   Body: The lasso-with-cursor glyph is not self-explanatory on touch (no tooltip). On 412x915 the lasso is in the overflow menu and its on state shows only as a pressed overflow button. Options: plainer glyph, label on long-press, lasso in the compact bar (7 at rest, 8 with Wiederholen, within the budget of 8).
-4. Title: Editor: popover copy and slashed zero
-   Body: "Breite 0,5 mm" and "Strg+0" render a slashed zero, so "0,5" reads as "Ø,5". The grey "Tinte" next to "Farbe" and the eraser heading "Radiert" read unclearly. Turn off the slashed zero in the UI font for these values and reword the labels (German and English together).
-5. Title: Editor: dark Marker band reads as olive
-   Body: In dark the Marker (Stift 2) band shows as a muddy olive on all viewports. Brighten the dark-theme ink so it reads as a highlight. Cosmetic.
-6. Title: Editor: Zurück names no destination on medium
-   Body: On 800x1280 the back button shows no course name although about 300 px of the bar are free. Show the name with the same fixed width as on expanded.
-7. Title: Beauty shots: cover error toast, warning, loading and a coarse pointer at 1280x800
-   Body: The shots lack `status.error`, `status.warning` and `page.loading`, and capture 1280x800 with a mouse (smallest target 40), so the 48 px check on a landscape tablet is proven only by the e2e. Also: on 800x1280 and R1 the toast sits over the first line of the page (minor).
+   Body: On 800x1280, 1280x800 and R1 the Ansicht button holds only Seitenübersicht and zoom, and its file-search icon reads as search. The phone keeps both in ⋮. Both raters name it (Minimalismus 8 on wide sizes). Spec open question 1 in `docs/screens/editor.md` covers it; Test 3 needs the slot for Handschrift/Beides/Reinschrift.
+2. Title: Editor: selection toolbar "Auf Seite verschieben…" icon cannot be guessed
+   Body: The file-input icon does not say that the selection moves to another page, and on touch the name shows only after a 500 ms long press. Options: a clearer icon, or a short overflow with Farbe, Kopieren and Löschen kept as icons. Praktikabilität 8 on all viewports.
+3. Title: Editor: the Seitenbreite row is ambiguous and its label is misaligned
+   Body: In ⋮ and Ansicht a label sits between zoom-out and zoom-in, so it is unclear whether it is a button. Options: a labelled fit button plus separate minus and plus buttons with tooltips, or two entries ("Ganze Seite", "Seitenbreite"). The label starts 3 to 4 px right of the other rows. The zoom shortcuts are not shown while G is shown for Seitenübersicht.
+4. Title: Editor: ⋮ menu on the phone mixes kinds and puts two trash entries side by side
+   Body: "Seite in den Papierkorb" and "Vorlesung in den Papierkorb" have near-identical icons; one mis-tap trashes a whole lecture. Move the lecture entry to the course or Bibliothek row. Remove dividers between single rows, and consider zoom at the top of the menu.
+5. Title: Editor: default view on the phone and on R1
+   Body: At Seitenbreite on 412x915 the ink x-height is about 5 px, so reading needs a pinch. On R1 the page fills 1,888 px (about 2.5 times tablet size, about 40 percent of a page on screen) and the tool group sits at the left edge, about 1,250 px from Ansicht. Options: open wide screens at "Ganze Seite" or a capped width, centre the tool group over the page.
+6. Title: Editor: 48 px targets at 1280x800 and capture with a coarse pointer
+   Body: The round captures 1280x800 with a mouse (smallest target 40). If this size stands for a landscape tablet or a convertible, it needs 48 px with a coarse pointer; the e2e proves it, the shots do not. `tools/beauty-shots` should take the 1280x800 shots with touch as well.
+7. Title: Editor: toast position and small type sizes
+   Body: The toast "Seite 1 liegt im Papierkorb" sits at the top over the handwriting on 800x1280, 1280x800 and R1, but at the bottom on the phone. The shortcut hint and the tooltip use 12 px, a third type size next to 14 and 16. Both cosmetic. The ellipsis in "Einstellungen…" marks a navigation, not a dialog.
+8. Title: Beauty shots: metrics carry action ids only
+   Body: `metrics.json` has no labels, frequencies, contrast results or step counts, so the Schritte and Kontrast caps cannot be checked from the data. Add them, and shots of loading and offline.

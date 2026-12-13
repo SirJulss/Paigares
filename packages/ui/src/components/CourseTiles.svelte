@@ -419,6 +419,9 @@
         {#each shown as number, i (number)}
           {@const key = pageKey(newest.id, number)}
           {@const p = summary(newest.id, number)}
+          <!-- Single pages only, at every width: a stack is the sign of an older lecture's tile,
+               and the caption's meta line counts the pages before them (fresh round, loop 2:
+               both raters read the phone's "Seiten 1–2" stack as unclear). -->
           <a
             class="cell sheet-link grid-item"
             href={hrefOf(newest.id, p?.id)}
@@ -436,7 +439,6 @@
               theme={themeKey}
               priority={i}
               signal={jobs.signal}
-              edges={i === 0 ? Math.min(2, newest.pages - shown.length) : 0}
             />
             <span class="page-label" aria-hidden="true">{m.page_number({ number })}</span>
           </a>
@@ -491,6 +493,14 @@
     column-gap: var(--space-16);
   }
 
+  /* A hairline closes the newest row across the whole grid, so a row with fewer pages than
+     columns still ends on the grid's right edge, and its page labels never read as the titles of
+     the tiles below (fresh round, loop 2, both raters). The loading row has none. */
+  .newest:not([aria-hidden]) {
+    border-bottom: 1px solid var(--border);
+    padding-bottom: var(--space-24);
+  }
+
   .cell {
     display: block;
     min-width: 0;
@@ -526,6 +536,12 @@
   .caption {
     grid-column: 1 / -1;
     margin-block: var(--space-8) var(--space-12);
+  }
+
+  /* The caption heads the newest row: a section header, a step above the tile titles and the
+     page labels under the sheets (fresh round, loop 1). */
+  .caption .title {
+    font: var(--type-h3);
   }
 
   /* Under each page of the newest row: its number, where the tiles below have their title. */

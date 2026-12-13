@@ -92,6 +92,15 @@
   const back = actionById('nav.back');
   const more = actionById('more.open');
   const start = actionById('lecture.start');
+  const save = actionById('course.rename.save');
+
+  /** A press on ✓ or ‹ while renaming keeps the field's focus, so its blur does not save first. */
+  function keepField(event: MouseEvent) {
+    if (renaming) event.preventDefault();
+  }
+
+  /** The sticky header shows its edge only while the sheets scroll under it (fresh round, loop 2). */
+  let scrolled = $state(false);
 
   let menuOpen = $state(false);
   let paperOpen = $state(false);
@@ -101,6 +110,10 @@
   let starting = $state(false);
   let moreButton: HTMLButtonElement | undefined = $state();
   let nameInput: HTMLTextAreaElement | undefined = $state();
+  let heading: HTMLHeadingElement | undefined = $state();
+  /** The name's height at rest: while renaming the box never gets shorter, so emptying the field
+   *  or a shorter draft moves nothing below it (spec AC3; fresh round, loop 1). */
+  let restHeight: number | undefined = $state();
   /** Phones: the paper popover opens above the foot bar, so the meta line and the newest row,
    *  which confirm each change, stay in view; wider screens keep it under ⋮. */
   let paperRect = $state<DOMRect | undefined>();
@@ -158,6 +171,7 @@
     // The hint names keys, so it shows only where a keyboard is likely: a key chose Umbenennen,
     // or the device has no touch or pen at all. Enter and Esc work either way.
     keyboardHint = lastInput === 'keyboard' || !matchMedia('(any-pointer: coarse)').matches;
+    restHeight = heading?.getBoundingClientRect().height;
     renaming = true;
     await tick();
     nameInput?.select();
@@ -249,7 +263,9 @@
     const stop = app.core.events([{ topic: 'course', course: id }], () => void course.load());
     void course.load();
     const handlers = [
-      provide('nav.back', () => router.back()),
+      // While renaming, Zurück cancels the edit first (spec: the system back cancels too).
+      provide('nav.back', () => (renaming ? cancelRename() : router.back())),
+      provide('course.rename.save', () => saveRename(true)),
       provide('more.open', () => {
         menuOpen = !menuOpen;
       }),
@@ -277,7 +293,8 @@
 
   const menuGroups = $derived([
     ['course.rename', 'course.paper'].map((a) => menuItem(actionById(a), ctx, locale)),
-    [menuItem(actionById('course.trash'), ctx, locale, { danger: true })],
+    // E1: the trash is reversible, so the entry keeps the normal text colour.
+    [menuItem(actionById('course.trash'), ctx, locale)],
   ]);
 </script>
 
@@ -285,17 +302,21 @@
   bind:innerWidth
   onpointerdowncapture={inputOf}
   onkeydowncapture={() => (lastInput = 'keyboard')}
+  onscroll={() => (scrolled = scrollY > 0)}
 />
 
 <main
   class={['screen-page', 'course', { compact: ctx.width === 'compact', wide }]}
   aria-labelledby="{uid}-title"
 >
-  <header class="screen-header">
+  <header class={['screen-header', { scrolled }]}>
     <!-- A course that could not be opened keeps the ready header's ‹ as the way back; the H1
          says what failed and the frame offers Erneut versuchen. Mitschreiben and ⋮ act on a
          course, so they wait until it is loaded and are left out when it failed. -->
-    <span class="back">
+    <!-- While renaming, ‹ cancels the edit first, as the system back and Esc do; its press keeps
+         the field's focus, so the blur does not save on the way (fresh round, loop 2). -->
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <span class="back" onmousedown={keepField}>
       <IconButton
         label={labelOf(back, locale)}
         icon="chevron-left"
@@ -307,42 +328,59 @@
     </span>
     <div class={['title-box', { renaming, invalid: renaming && renameError }]}>
       <!-- While renaming, the hidden H1 holds the draft and sizes the field, so a long name
-           wraps to a second line like the title instead of being clipped. The field's frame is
-           the title's resting box, so the text sits centred with equal padding above and below. -->
-      <div class="name">
-        <h1 id="{uid}-title" class:sizing={renaming}>
-          {renaming
-            ? draft || '\u00a0'
-            : course.failed
-              ? m.course_error_title()
-              : (course.data?.title ?? '')}
-        </h1>
+           wraps to a second line like the title instead of being clipped, and the field is as
+           wide as the name, not the whole header (fresh round, loop 2). The field's frame is the
+           title's resting box, so the text sits centred with equal padding above and below. -->
+      <div class="field">
+        <div class="name" style:min-height={renaming && restHeight ? `${restHeight}px` : undefined}>
+          <h1 id="{uid}-title" class:sizing={renaming} bind:this={heading}>
+            {renaming
+              ? draft || '\u00a0'
+              : course.failed
+                ? m.course_error_title()
+                : (course.data?.title ?? '')}
+          </h1>
+          {#if renaming}
+            <textarea
+              bind:this={nameInput}
+              bind:value={draft}
+              class="title-input"
+              rows="1"
+              cols="1"
+              enterkeyhint="done"
+              data-place="header"
+              aria-label={m.course_name_label()}
+              aria-invalid={renameError ? 'true' : undefined}
+              aria-describedby="{uid}-rename-help"
+              oninput={() => {
+                renameError = undefined;
+                draft = draft.replace(/\s*\n\s*/g, ' ');
+              }}
+              onblur={() => void saveRename(false)}
+              onkeydown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  void saveRename(true);
+                } else if (event.key === 'Escape') {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  cancelRename();
+                }
+              }}></textarea>
+          {/if}
+        </div>
         {#if renaming}
-          <textarea
-            bind:this={nameInput}
-            bind:value={draft}
-            class="title-input"
-            rows="1"
-            enterkeyhint="done"
-            data-place="header"
-            aria-label={m.course_name_label()}
-            aria-invalid={renameError ? 'true' : undefined}
-            aria-describedby="{uid}-rename-help"
-            oninput={() => {
-              renameError = undefined;
-              draft = draft.replace(/\s*\n\s*/g, ' ');
-            }}
-            onblur={() => void saveRename(false)}
-            onkeydown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault();
-                void saveRename(true);
-              } else if (event.key === 'Escape') {
-                event.preventDefault();
-                event.stopPropagation();
-                cancelRename();
-              }
-            }}></textarea>
+          <!-- The visible commit for touch and pen; its press keeps the field's focus. -->
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <span class="save" onmousedown={keepField}>
+            <IconButton
+              label={labelOf(save, locale)}
+              icon="check"
+              action={save.id}
+              place="context"
+              onclick={() => void save.run(ctx)}
+            />
+          </span>
         {/if}
       </div>
       {#if course.loading && course.slow}
@@ -532,6 +570,21 @@
   .course {
     --title-edge: calc((var(--size-target) + var(--size-icon)) / 2 + var(--space-8));
     --grid-edge: var(--title-edge);
+    --name-type: var(--type-h1);
+    --name-line: var(--type-h1-line);
+  }
+
+  /* Phones: the name at H2 size, and the grid, its caption and the empty state start on the
+     screen margin (‹'s icon edge), so the sheets get the width the H1's indent took (fresh
+     round, loop 1). The meta line stays under the name. */
+  .course.compact {
+    --grid-edge: 0px;
+    --name-type: var(--type-h2);
+    --name-line: var(--type-h2-line);
+  }
+
+  .course h1 {
+    font: var(--name-type);
   }
 
   /* Wide screens: a wider page with five columns (spec, Anatomy). */
@@ -545,8 +598,15 @@
     position: sticky;
     z-index: var(--z-sticky);
     top: 0;
-    padding-bottom: var(--space-8);
+    border-bottom: 1px solid transparent;
+    padding-bottom: var(--space-16);
     background: var(--bg);
+  }
+
+  /* While the sheets scroll under it, a hairline gives the header its edge, so a cut caption
+     reads as passing under it (fresh round, loop 2). Only the colour changes: nothing moves. */
+  .course:not(.compact) .screen-header.scrolled {
+    border-bottom-color: var(--border);
   }
 
   /* A focused sheet scrolls clear of the sticky header (WCAG 2.4.11). */
@@ -592,9 +652,22 @@
     grid-area: 1 / 1;
   }
 
+  .field {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: center;
+    min-width: 0;
+  }
+
   .name {
     display: grid;
     min-width: 0;
+  }
+
+  /* ✓ at the field's end, its hit area inside the frame. */
+  .save {
+    display: flex;
+    grid-area: 1 / 2;
   }
 
   /* While renaming, the H1 stays a heading (axe page-has-heading-one) but only sizes the box;
@@ -607,16 +680,21 @@
      Mitschreiben (--size-target), the text centred in it with equal padding above and below.
      It reaches --space-8 before the name, so the text does not move, and ends --space-8 before
      Mitschreiben and ⋮, so its outline stays clear of them. */
-  .renaming {
+  /* The frame is as wide as the name plus ✓ (at least --space-64 × 3 for a short or empty
+     name), never the whole header: Mitschreiben and ⋮ keep their place (fresh round, loop 2). */
+  .renaming .field {
+    grid-template-columns: minmax(0, 1fr) auto;
+    justify-self: start;
+    min-width: min(100%, calc(var(--space-64) * 3));
     margin-inline: calc(var(--space-8) * -1) var(--space-8);
     border-radius: var(--radius-control);
-    padding-inline: var(--space-8);
+    padding-inline: var(--space-8) 0;
     background: var(--surface-raised);
     outline: var(--focus-width) solid var(--focus);
     outline-offset: var(--focus-offset);
   }
 
-  .invalid {
+  .invalid .field {
     outline-color: var(--danger);
   }
 
@@ -625,7 +703,7 @@
      below, taken back by a negative margin, so the box and the layout do not move (48 px with
      touch or pen, 40 px with a mouse only). */
   .title-input {
-    --reach: max(0px, calc((var(--size-target) - var(--type-h1-line)) / 2));
+    --reach: max(0px, calc((var(--size-target) - var(--name-line)) / 2));
     width: 100%;
     min-width: 0;
     margin: calc(var(--reach) * -1) 0;
@@ -633,7 +711,7 @@
     padding: var(--reach) 0;
     background: transparent;
     color: var(--text);
-    font: var(--type-h1);
+    font: var(--name-type);
     overflow: hidden;
     overflow-wrap: anywhere;
     resize: none;
@@ -644,10 +722,11 @@
   }
 
   /* The meta line starts on the H1's left edge (after ‹ and the header gap) and keeps a gap
-     to a two-line title. */
+     to a two-line title. --space-8 above it keeps the rename frame clear of it (fresh round,
+     loop 1: the frame nearly touched the line at 412). */
   .meta {
     min-height: var(--type-secondary-line);
-    margin-top: var(--space-4);
+    margin-top: var(--space-8);
     margin-bottom: var(--space-16);
     margin-inline-start: var(--title-edge);
     color: var(--text-muted);

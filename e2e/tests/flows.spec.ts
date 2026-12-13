@@ -171,6 +171,8 @@ test.describe('with the keyboard alone', () => {
   test('create a course, trash it, undo, redo, restore', async ({ page }) => {
     const errors = watchErrors(page);
     await page.goto('/');
+    // Tab only once the first start is on screen; earlier presses land on the empty body.
+    await expect(page.getByRole('button', { name: 'Kurs anlegen' })).toBeVisible();
 
     // ⋮, then Kurs anlegen; Enter opens the field, Enter creates.
     await page.keyboard.press('Tab');

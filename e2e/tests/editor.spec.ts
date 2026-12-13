@@ -48,7 +48,7 @@ test('opening a lecture records the reading position without showing the page in
   // A scroll shows the indicator, as before, and it goes again by itself.
   await page.mouse.move(stage.x + stage.width * 0.5, stage.y + 300);
   await page.mouse.wheel(0, 300);
-  await expect(page.locator('.indicator')).toHaveText('Seite 1 von 1');
+  await expect(page.locator('.indicator')).toHaveText('Vorlesung 1, Seite 1 von 1');
   await expect(page.locator('.indicator')).toHaveCount(0);
 
   // Opening it again from the course records it again, once per opening.

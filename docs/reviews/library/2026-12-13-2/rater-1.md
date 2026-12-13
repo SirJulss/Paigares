@@ -1,91 +1,90 @@
 Rubric ea3574be2877
 Anchors: none
 
-Images read: ready, menu, empty, create, create-menu, create-keyboard, loading and error at 412x915, plus a sample in both themes at 800x1280, 1280x800 and r1. metrics.json: every capture has `consoleErrors: []`, `overflow: 0`, `unregistered: []` and `caps: []`. The smallest font is 14 px everywhere except the ⋮ menu at 1280x800, which has a 12 px shortcut hint ("Strg+,"). That is at the limit, not under it. The skill passed no caps, and I see none that apply. `pageShare` is null (the library shows no page).
+Files I looked at: all 8 states × 4 viewports in light and dark, in `/tmp/claude-0/s/148651424614/scratchpad/fresh/library/loop-3/shots/`, plus `metrics.json`.
+
+`metrics.json` reports no console errors, no overflow, no text under 12 px and no unregistered controls on any viewport. It does not include action frequencies, step counts or contrast results, so I could not check those. I took frequencies from the screen's job: opening a course is L, creating a course is W (once a semester), Papierkorb and Einstellungen are R. All three sit in the ⋮ menu, and that is the right place for them.
+
+Controls counted per state: `more.open` (⋮); in empty, `course.create` (button); in create and create-menu, `course.create` twice (field and submit) plus "Abbrechen"; in error, "Erneut versuchen". The ⋮ menu is a context surface with 3 entries, under its limit of 6.
 
 ### library, 412x915
-
-Zu viel auf dem Bildschirm? Nein: 1 control at rest in ready (⋮ `more.open`); 2 in empty and error (⋮ plus "Kurs anlegen" or "Erneut versuchen"); 4 in create (⋮, the name field, "Kurs anlegen", "Abbrechen"). All are well under the compact budget of 8. Course rows are content.
-Minimalismus 9/10, Gesamtwirkung hell 8/10, Gesamtwirkung dunkel 8/10, Praktikabilität 8/10
+Zu viel auf dem Bildschirm? Nein: 1 control at rest (ready), at most 4 (create, create-menu); only ⋮ is chrome, and the course rows are content.
+Minimalismus 8/10, Gesamtwirkung hell 9/10, Gesamtwirkung dunkel 9/10, Praktikabilität 8/10
 Caps: none
 
 | Control | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | Reason |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| ⋮ (more.open: Kurs anlegen, Papierkorb, Einstellungen…) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | Three W/R actions behind one button. Top right is out of thumb reach, which is acceptable for W/R. |
-| Kurs anlegen (empty state, bottom) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | The only useful action when there are no courses. Full width in the thumb zone. |
-| Name des Kurses (create field) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | Label and example are clear. The field is 48 px high. |
-| Kurs anlegen (create submit) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | Stays above the keyboard (create-keyboard). |
-| Abbrechen (create) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | Text button under the primary, takes little space. |
-| Erneut versuchen (error) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | Only shown in the error state. The text below reassures ("Deine Notizen sind auf diesem Gerät sicher."). |
+| ⋮ (more.open) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | The only chrome; it gathers the W/R actions |
+| Kurs anlegen (course.create, empty state) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | Pinned in the bottom 40 %, full width, 48 px |
+| Name des Kurses (course.create, field) | Ja | Nein | Ja | Nein | Ja | Nein | Ja | Ja | In create-menu the field is at the top and its submit at the bottom, with 7 course rows between them |
+| Kurs anlegen (course.create, submit) | Ja | Nein | Ja | Nein | Ja | Nein | Nein | Ja | Far from its field when the list is showing; reads as a separate action |
+| Abbrechen | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | Text button under the submit, in reach |
+| Erneut versuchen (error) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | Pinned bottom, same spot as the empty-state button |
 
-- No console errors, no overflow, no text under 12 px (smallest 14 px); every target is 48 px.
-- Ready: the list is anchored to the bottom for the thumb, but sorted newest first. "Theoretische Informatik" (last opened 12.12.2026), the course most likely to be opened next, is the top row at y≈388–460, outside the bottom 40 % (from y≈549). The oldest course sits closest to the thumb. This affects use.
-- Ready: there is no capture with more courses than fit on screen. With a bottom-anchored list it is open where the list starts scrolling and whether the newest course ends up off screen. This state is missing.
-- Ready: the empty band of about 300 px between "Kurse" and "7 Kurse" makes the first impression look unfinished. The header and the list read as two unrelated pieces.
-- Loading: the skeleton has 3 rows without dividers and no slot for the "7 Kurse" label. The loaded list has 7 rows with dividers, so the list grows upwards and shifts when it arrives.
-- Dates in the meta line use a slashed zero ("Ø7.12.2026"), which reads as Ø in a plain meta line. Cosmetic, all viewports.
-- The chevron on every row repeats what the row already says (it opens). Decoration without a job, all viewports.
+- library-create-menu: the form card sits at y 65–205 and "Kurs anlegen" at y 795–843, with the whole course list between them. Field and submit do not read as one form.
+- Hint "Zum Beispiel Theoretische Informatik" repeats the name of a course that already exists in the list below it. It is a hint nobody reads after the first day; the label "Name des Kurses" is enough.
+- "7 Kurse" count line above the list: an extra line and type size with no job at 7 rows.
+- Course rows run from y 100 to 612. Only the last row reaches the bottom 40 % (y > 549), so opening a course is a top-half reach on the phone. Rows are content, so this is borderline, not a failure.
+- Empty and error messages are frameless and their button is pinned to the bottom: this is right for the phone and should stay.
+- Loading skeleton puts its rows at the same y as the ready list, so the list does not jump when it loads.
 
 ### library, 800x1280
-
-Zu viel auf dem Bildschirm? Nein: 1 control at rest in ready (⋮), 2 in empty and error, 4 in create; the medium budget is 12.
-Minimalismus 9/10, Gesamtwirkung hell 9/10, Gesamtwirkung dunkel 9/10, Praktikabilität 9/10
+Zu viel auf dem Bildschirm? Nein: 1 control at rest (ready), at most 4 (create, create-menu).
+Minimalismus 8/10, Gesamtwirkung hell 9/10, Gesamtwirkung dunkel 9/10, Praktikabilität 9/10
 Caps: none
 
 | Control | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | Reason |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| ⋮ (more.open) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | One button for three W/R actions. The menu has 48 px rows. |
-| Kurs anlegen (empty card) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | Inside the empty card, right where the eye goes. |
-| Name des Kurses (create) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | Inline at the top of the list card. |
-| Kurs anlegen (create submit) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | Next to "Abbrechen", 48 px. |
-| Abbrechen (create) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | Text button. |
-| Erneut versuchen (error) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | Inside the error card. |
+| ⋮ (more.open) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| Kurs anlegen (course.create, empty state) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | Inside the message card |
+| Name des Kurses (course.create, field) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | Field, hint and buttons form one block above the list |
+| Kurs anlegen (course.create, submit) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | 48 px |
+| Abbrechen | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| Erneut versuchen (error) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
 
-- No console errors, no overflow; targets 48 px, smallest font 14 px.
-- Create-menu: the inline form goes between the "7 Kurse" label and the rows, so the count no longer sits next to the list it counts. Cosmetic.
-- Slashed zeros in the dates and chevrons on every row, as on the phone.
+- Empty and error messages sit in a bordered card. A frame around a single message has no job here, and the phone has already dropped it.
+- The same hint ("Zum Beispiel Theoretische Informatik") and the same "7 Kurse" line as on the phone.
+- Placing the form above the list is right on this viewport; it is the fix that the phone create-menu still needs.
 
 ### library, 1280x800
-
-Zu viel auf dem Bildschirm? Nein: 1 control at rest in ready (⋮), 2 in empty and error, 4 in create; the expanded budget is 12.
-Minimalismus 9/10, Gesamtwirkung hell 9/10, Gesamtwirkung dunkel 9/10, Praktikabilität 9/10
+Zu viel auf dem Bildschirm? Nein: 1 control at rest (ready), at most 4 (create, create-menu).
+Minimalismus 8/10, Gesamtwirkung hell 9/10, Gesamtwirkung dunkel 9/10, Praktikabilität 8/10
 Caps: none
 
 | Control | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | Reason |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| ⋮ (more.open) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | The menu shows the shortcut "Strg+," for Einstellungen, which fits a fine pointer. |
-| Kurs anlegen (empty card) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | 40 px with a mouse, allowed. |
-| Name des Kurses (create) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | Inline form. |
-| Kurs anlegen (create submit) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | Clear primary. |
-| Abbrechen (create) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | Text button. |
-| Erneut versuchen (error) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | Inside the error card. |
+| ⋮ (more.open) | Ja | Nein | Ja | Ja | Nein | Nein | Ja | Ja | 40 px target; fine on a mouse, too small if this landscape size is a convertible used with fingers |
+| Kurs anlegen (course.create, empty state) | Ja | Nein | Ja | Ja | Nein | Nein | Ja | Ja | 40 px |
+| Name des Kurses (course.create, field) | Ja | Nein | Ja | Ja | Nein | Nein | Ja | Ja | 40 px field height |
+| Kurs anlegen (course.create, submit) | Ja | Nein | Ja | Ja | Nein | Nein | Ja | Ja | 40 px |
+| Abbrechen | Ja | Nein | Ja | Ja | Nein | Nein | Ja | Ja | 40 px |
+| Erneut versuchen (error) | Ja | Nein | Ja | Ja | Nein | Nein | Ja | Ja | 40 px |
 
-- No console errors, no overflow. The smallest target is 40 px (fine pointer, allowed).
-- The ⋮ menu adds a fourth type size: the 12 px shortcut "Strg+," (sizes 12/14/16/26). That is inside the limit of 5 and not under 12 px.
-- Create-menu: the inline form pushes "Programmieren" to the bottom edge, and the list moves down by about 190 px. Acceptable for a W action. The same label separation as at 800.
+- `smallestTarget` is 40 here, while r1 has 48. The capture measured a fine pointer. 1280x800 is also the landscape size of the tablets and convertibles Paigares is built for, so I count this check as borderline until this viewport is captured with a coarse pointer as well.
+- The ⋮ menu shows "Strg+," next to "Einstellungen…" at 12 px, which brings this viewport to 4 type sizes (12, 14, 16, 26). It is at the limit but passes.
+- The same framed empty and error cards, hint and "7 Kurse" line as on the other viewports.
 
 ### library, r1
-
-Zu viel auf dem Bildschirm? Nein: 1 control at rest in ready (⋮), 2 in empty and error, 4 in create; the expanded budget is 12.
-Minimalismus 9/10, Gesamtwirkung hell 9/10, Gesamtwirkung dunkel 9/10, Praktikabilität 9/10
+Zu viel auf dem Bildschirm? Nein: 1 control at rest (ready), at most 4 (create, create-menu).
+Minimalismus 8/10, Gesamtwirkung hell 9/10, Gesamtwirkung dunkel 9/10, Praktikabilität 9/10
 Caps: none
 
 | Control | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | Reason |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| ⋮ (more.open) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | 48 px, top right of the centred column. |
-| Kurs anlegen (empty card) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | 48 px. |
-| Name des Kurses (create) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | The field runs the full column width. |
-| Kurs anlegen (create submit) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | 48 px. |
-| Abbrechen (create) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | Text button. |
-| Erneut versuchen (error) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | 48 px. |
+| ⋮ (more.open) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | 48 px |
+| Kurs anlegen (course.create, empty state) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| Name des Kurses (course.create, field) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| Kurs anlegen (course.create, submit) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| Abbrechen | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| Erneut versuchen (error) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
 
-- No console errors, no overflow; targets 48 px. The 776 px column, the header and the list share one left edge.
-- On 1920 px the chevron sits about 740 px right of the course name. It is far from the text it belongs to and has no job. Cosmetic.
+- The 776 px centred column keeps the rows readable at 1920 px. The empty space on both sides is calm, not unfinished.
+- The same framed empty and error cards, hint and "7 Kurse" line as on the other viewports.
 
 **Five most important changes**
 
-1. Course rows, 412x915: put the most recently used course closest to the thumb. Either reverse the order in the bottom-anchored list, or drop the bottom anchoring and keep newest first at the top. Today the most likely next tap is the row farthest from the thumb.
-2. Long list, 412x915: capture a state with more courses than fit on screen and decide where scrolling starts, so the newest course is always visible without scrolling.
-3. Loading skeleton, all viewports: match the loaded list (row height, dividers, the slot for the "7 Kurse" label, and on the phone the bottom anchoring), so the list does not shift when it arrives.
-4. Inline create form, 800x1280, 1280x800, r1: put the form above the "7 Kurse" label or hide the label while the form is open, so the count stays next to its list.
-5. Row chevrons and slashed zeros, all viewports: remove the chevron from the course rows and turn off the slashed zero in the date meta line ("07.12.2026", not "Ø7.12.2026").
+1. Hint "Zum Beispiel Theoretische Informatik" under "Name des Kurses": remove it, or at least never show the name of a course that already exists. All viewports.
+2. "Kurs anlegen" submit in library-create-menu: move it next to its field. Either keep the form and its buttons together as one block above the list, as on 800x1280, or hide the list while the form is open. 412x915.
+3. Card frame around the "Noch keine Kurse" and "Die Kurse ließen sich nicht laden" messages: remove it, so they match the frameless phone version. 800x1280, 1280x800, r1.
+4. "7 Kurse" count line above the list: remove it (bring it back only if the list paginates above 50 rows). All viewports.
+5. ⋮, "Kurs anlegen", "Abbrechen", "Erneut versuchen" and the menu entries: enlarge them to 48 px when the pointer is coarse, and capture 1280x800 with a coarse pointer as well. 1280x800.

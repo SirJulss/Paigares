@@ -1,12 +1,12 @@
 Rubric ea3574be2877
-Anchors: none
+Anchors: none (the owner has not chosen anchors yet)
 
-Input notes: `metrics.json` lists controls by action id only, with no frequencies, contrast results or step counts. I took frequencies from the registry table in /home/user/paigares-next/docs/screens/editor.md. `consoleErrors` is empty, `overflow` is 0 and `unregistered` is empty in all 96 entries. The smallest font is 12 px (1280x800, redo and view and more), so nothing is under 12 px. No caps were passed, and I found none that apply.
+Evidence notes: I looked at all 12 states (ready, blank, redo, pen, eraser, selection, view, more, pages, toast, endless, error) in both themes on all four viewports. The light and dark metrics match. `consoleErrors` is empty everywhere, `overflow` is 0 everywhere and the smallest font is 12 px (the tooltip at 1280x800), so nothing is under 12 px. `metrics.json` has no labels, no frequencies, no contrast results and no step counts. I took labels and frequencies from `docs/screens/editor.md` (registry table). I could not check the Schritte and Kontrast caps from the metrics, so I applied neither. All 12 states the spec lists were captured.
 
 ### editor, 412x915
-Zu viel auf dem Bildschirm? Nein: 6 controls at rest (7 with Wiederholen), against a budget of 8. Every control at rest is M or L: Zurück, Stift 1, Stift 2, Radierer, Rückgängig, (Wiederholen), Mehr. The selection bar has 5 controls, inside the context limit of 6.
+Zu viel auf dem Bildschirm? Nein: 6 controls at rest (7 with Wiederholen), budget 8; only M and L actions in the bottom bar (Zurück L, Stift 1/2 M, Radierer M, Rückgängig M, Wiederholen L, Mehr L). Selection bar has 5, within the 6 for context surfaces.
 Minimalismus 9/10, Gesamtwirkung hell 9/10, Gesamtwirkung dunkel 9/10, Praktikabilität 8/10
-Caps: none (page share 0.93 against 80 %, smallest target 48, no errors, no overflow)
+Caps: none (page share 0.93 ≥ 0.80, all targets 48 px, no errors, no overflow)
 
 | Control | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | Reason |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -15,93 +15,89 @@ Caps: none (page share 0.93 against 80 %, smallest target 48, no errors, no over
 | Stift 2 (Marker) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
 | Radierer | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
 | Rückgängig | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
-| Wiederholen (after Undo) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
-| Mehr (⋮) | Ja | Ja | Nein | Ja | Ja | Ja | Nein | Ja | The menu holds a tool (Lasso), view entries (Seitenübersicht and three zoom steps), a setting and two trash actions, 9 rows. While Lasso is on, ⋮ shows as pressed (selection shots), and a newcomer will not see why. The menu grows with every later feature. |
+| Wiederholen (after Undo) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | Appears in its slot; nothing moves (redo shot) |
+| Mehr (⋮) | Ja | Nein | Ja | Ja | Ja | Ja | Nein | Ja | Already holds 7 rows (Lasso, Seitenübersicht, zoom row, Finger, two trash rows, Einstellungen) with a divider after almost every row; Einfügen and later functions make it longer still |
 
-- Selection toolbar (`sel.*`, 5 controls with the pressed Lasso): the selection sits in the upper half, so the bar follows the spec and sits below it, at about y 205 of 915. That is the top quarter, not the thumb's reach. These are L actions, so no cap, but the change named "thumb-side" does not reach the thumb here.
-- Pen popover: "Farbe Tinte". The grey word "Tinte" next to the heading does not say whether it is a colour name, a palette or a state. In "0,5 mm" the zero is slashed, so the value reads like "Ø,5".
-- Eraser popover: the heading "Radiert" over "Ganze Striche / Genau" reads as a past participle, not as a choice.
-- Pens 3 and 4 have no route on compact (the bar shows Stift 1 and 2 only). That is acceptable because the phone is mostly for reading, but on the phone a colour change means editing a preset.
-- States: the shots do not include `status.error` (the save-failure toast that stays), `status.warning` (ink on a trashed page) or `page.loading`. Blank and error are covered, and the error screen in dark is clean: heading, reassurance and one primary button.
-- Toast at the bottom above the bar, with Rückgängig and ×: fine. Seitenübersicht is full screen with ×. The "Leere Seite" tile with its dashed edge does not show whether tapping it adds a page or scrolls to one (per spec it scrolls).
+- The ⋮ menu (editor-more/view, 412) has a divider after Lasso, Seitenübersicht, Seitenbreite, Finger and Vorlesung in den Papierkorb. Most of them separate single rows and do nothing. The "Seitenbreite" label starts about 3 px right of the other labels.
+- At page width on the phone the ink is very small (x-height around 5 px in editor-ready-412). The phone is mostly for reading, so the default view needs a pinch before anything is legible. This affects use.
+- Selection bar: "Auf Seite verschieben…" uses the file-input icon. A newcomer cannot guess that it moves the selection to another page, and on touch the name only shows after a 500 ms long press. This affects use.
+- Good, and has to survive: every M action sits in the bottom 64 dp, the selection bar docks above the bottom bar within thumb reach, and the pen popover opens from the bottom.
+- The error state (editor-error) is calm and clear, with only Zurück left. The toast sits above the bar with Rückgängig.
 
 ### editor, 800x1280
-Zu viel auf dem Bildschirm? Nein: 10 controls at rest (11 with Wiederholen), against a budget of 12. All are M or L. The selection bar has 4 controls.
-Minimalismus 9/10, Gesamtwirkung hell 9/10, Gesamtwirkung dunkel 9/10, Praktikabilität 8/10
-Caps: none (page share 0.956 against 88 %, smallest target 48)
+Zu viel auf dem Bildschirm? Nein: 10 controls at rest (11 with Wiederholen), budget 12; all M or L. The selection bar has 4.
+Minimalismus 8/10, Gesamtwirkung hell 9/10, Gesamtwirkung dunkel 9/10, Praktikabilität 8/10
+Caps: none (page share 0.956 ≥ 0.88, targets 48 px)
 
 | Control | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | Reason |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Zurück (‹) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| Zurück (Theoretische Informatik) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | The course name is the only orientation on the screen |
 | Stift 1 | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
-| Stift 2 (Marker) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
-| Stift 3 | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
-| Stift 4 | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| Stift 2 | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| Stift 3 | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | Stift 1 and 3 differ only by the dot colour, which is acceptable for saved pens |
+| Stift 4 | Ja | Nein | Ja | Ja | Ja | Ja | Ja | Ja | The bar is at 11 of 12 with Wiederholen. Inhalt and + in Test 3 push it over budget, and Stift 4 is the first one squeezed |
 | Radierer | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
 | Lasso | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
 | Rückgängig | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
 | Wiederholen (after Undo) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
-| Ansicht (eye) | Ja | Nein | Nein | Ja | Ja | Nein | Ja | Ja | An eye means show/hide or preview. Today the menu holds Seitenübersicht and zoom, so a newcomer will not guess it. A tooltip does not help with pen or finger. |
+| Ansicht | Nein | Ja | Nein | Ja | Ja | Nein | Ja | Nein | Holds only Seitenübersicht (W) and the zoom row, which ⋮ could carry. Its file-search icon reads as "search in document" |
 | Mehr (⋮) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
 
-- Ansicht (eye icon): its meaning cannot be guessed (see the row above).
-- Toast in the toast state: centred at the top over the page and partly covering the first line of the formula, next to "Seite 1 von 2". The phone puts it at the bottom. Reading the toast and the ink at the same spot is a minor collision.
-- Pen popover: "Farbe Tinte" and the slashed zero in "0,5 mm", as on compact.
-- The same states are missing (`status.error`, `status.warning`, `page.loading`).
-- Layout holds: tools start at the same x in every state, Wiederholen takes its slot without moving the others, and the popovers anchor to their button. Dark keeps the hierarchy, and the highlighter is muted to olive without losing the ink.
+- Ansicht (view.menu) is a permanent control for two rows (editor-view-800). Its file-search icon does not say "view or zoom", so a newcomer will guess search. One control that could go, and a misleading icon. This affects use.
+- The selection bar's "Auf Seite verschieben…" icon (file-input) has the same guessing problem as on the phone.
+- In the Ansicht menu, "Seitenbreite" starts 4 px right of "Seitenübersicht" (563 vs 567 px). This is cosmetic.
+- The pen popover holds Stiftart as one 2×2 segment frame, 7 swatches in one row and the width slider. It is compact and covers only the top left of the page.
 
 ### editor, 1280x800
-Zu viel auf dem Bildschirm? Nein: 10 controls at rest (11 with Wiederholen), against a budget of 12. All are M or L. The course name is the label of Zurück, not a separate control.
-Minimalismus 9/10, Gesamtwirkung hell 9/10, Gesamtwirkung dunkel 9/10, Praktikabilität 8/10
-Caps: none (page share 0.93 against 90 %, smallest target 40, which is valid only with a fine pointer)
+Zu viel auf dem Bildschirm? Nein: 10 controls at rest (11 with Wiederholen), budget 12; all M or L.
+Minimalismus 8/10, Gesamtwirkung hell 9/10, Gesamtwirkung dunkel 9/10, Praktikabilität 8/10
+Caps: none (page share 0.93 ≥ 0.90, smallest target 40 px, fine pointer)
 
 | Control | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | Reason |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Zurück (‹ Theoretische Informatik) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| Zurück (Theoretische Informatik) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
 | Stift 1 | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
-| Stift 2 (Marker) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| Stift 2 | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
 | Stift 3 | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
 | Stift 4 | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
 | Radierer | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
 | Lasso | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
-| Rückgängig | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| Rückgängig | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | Tooltip "Rückgängig Strg+Z" at 12 px |
 | Wiederholen (after Undo) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
-| Ansicht (eye) | Ja | Nein | Nein | Ja | Ja | Nein | Ja | Ja | The eye does not say zoom or page overview (shortcuts G, Strg+-, Strg+0, Strg+= only show inside the open menu). |
+| Ansicht | Nein | Ja | Nein | Ja | Ja | Nein | Ja | Nein | Two rows only, and the file-search icon reads as search |
 | Mehr (⋮) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
 
-- `smallestTarget` is 40. That is fine for a mouse, but 1280x800 is also a convertible width, and acceptance criterion 7 requires 48 on touch. No shot shows this width with a coarse pointer, so the 48 dp check stays borderline.
-- Ansicht (eye icon): its meaning cannot be guessed.
-- Same missing states, and the same "Farbe Tinte" and slashed zero.
-- The fixed-width course name keeps Stift 1 to 4 at one x. It has to survive later changes.
+- Ansicht: same finding as on 800x1280. The menu shows the shortcut G for Seitenübersicht but no shortcuts for the zoom row (Strg+-, Strg+0, Strg+=), which is inconsistent and cosmetic.
+- "Auf Seite verschieben…" (file-input icon) in the selection bar cannot be guessed. Hover shows the tooltip, so the effect is smaller with a mouse.
+- The toast sits at the top centre and the page indicator at the top right. Both float without overlapping the bar. The Seitenübersicht slide-over (editor-pages) dims the page and marks the current page clearly.
 
 ### editor, r1
-Zu viel auf dem Bildschirm? Nein: 10 controls at rest (11 with Wiederholen), against a budget of 12. All are M or L.
-Minimalismus 9/10, Gesamtwirkung hell 9/10, Gesamtwirkung dunkel 9/10, Praktikabilität 8/10
-Caps: none (page share 0.948 against 90 %, smallest target 48)
+Zu viel auf dem Bildschirm? Nein: 10 controls at rest (11 with Wiederholen), budget 12; all M or L.
+Minimalismus 8/10, Gesamtwirkung hell 9/10, Gesamtwirkung dunkel 9/10, Praktikabilität 8/10
+Caps: none (page share 0.948 ≥ 0.90, targets 48 px)
 
 | Control | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | Reason |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Zurück (‹ Theoretische Informatik) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| Zurück (Theoretische Informatik) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
 | Stift 1 | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
-| Stift 2 (Marker) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
+| Stift 2 | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
 | Stift 3 | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
 | Stift 4 | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
 | Radierer | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
 | Lasso | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
 | Rückgängig | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
 | Wiederholen (after Undo) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
-| Ansicht (eye) | Ja | Nein | Nein | Ja | Ja | Nein | Ja | Ja | Same eye problem, now on the owner's main writing device with the pen. |
+| Ansicht | Nein | Ja | Nein | Ja | Ja | Nein | Ja | Nein | Two rows only, and the file-search icon reads as search |
 | Mehr (⋮) | Ja | Nein | Ja | Ja | Ja | Nein | Ja | Ja | |
 
-- Ansicht (eye icon): its meaning cannot be guessed, and with the pen on R1 there is no hover tooltip.
-- At Seitenbreite in landscape the A4 page spans about 1890 px, so one screen shows roughly a third of a page and the ink is drawn very large. That suits writing, but looking back across the page means a lot of scrolling. Ansicht › Verkleinern covers it, so this is borderline, not a failure.
-- In the toast state, the dark toast in light theme sits at the top centre beside "Seite 1 von 2", over the paper's top margin.
-- The Seitenübersicht slide-over (dark) dims the page and marks the current page with the accent edge. The "Leere Seite" tile is ambiguous, as on compact.
-- Same missing states, and the same "Farbe Tinte" and slashed zero.
+- Ansicht: same finding as on the other wide sizes. The tools are grouped left and Ansicht and ⋮ sit at the far right edge, about 1,250 px away. That is acceptable for L actions with a pen on R1, but every trip to zoom crosses the whole screen.
+- "Auf Seite verschieben…" (file-input icon): same as above.
+- At page width on 1920 px, one screen shows only about a third of an A4 page (editor-ready-r1), so the student scrolls often while reading back. Zoom is one tap away in Ansicht, so this is not a failure.
+- Dark: the toast is an inverted light chip (editor-toast-r1-dark). It is transient and reads as a toast. The selection frame crosses the unselected table rules without tinting them, as the spec intends.
 
-**Five most important changes**
-1. Ansicht (medium, expanded, r1): replace the eye icon with one that says zoom or page layout, at least until view modes arrive in Test 3. Today it hides Seitenübersicht and zoom behind a symbol for show/hide.
-2. Pen popover (all viewports): drop the slashed zero in the Breite value ("0,5 mm" reads as "Ø,5"), and rename or remove the grey "Tinte" next to Farbe. Rename the eraser heading "Radiert" so it reads as a choice.
-3. Lasso (412x915): move it out of ⋮ into the compact bar (7 at rest, 8 with Wiederholen, still within budget 8). Then ⋮ no longer needs its pressed look to say "Lasso ist an", and the menu drops from 9 rows to 8.
-4. Selection toolbar (412x915): anchor it to the bottom edge above the bar instead of under a selection in the upper half, so Farbe, Kopieren, Auf Seite verschieben… and Löschen are in thumb reach.
-5. Shots (all viewports): capture `status.error` (save-failure toast), `status.warning` and `page.loading`, and capture 1280x800 with a coarse pointer to show 48 px targets. Without them, the Robustheit and Ziele checks stay unverified.
+## Five most important changes
+1. Ansicht (view.menu), 800x1280, 1280x800, r1: replace the file-search icon with one that reads as view or zoom. If Test 3 does not add the reading modes to it, fold its two rows into ⋮ and remove the button.
+2. Selection bar "Auf Seite verschieben…" (sel.move), all viewports: replace the file-input icon with one that shows moving to another page. If no icon reads that way, put the action in a short overflow and keep Farbe, Kopieren and Löschen as icons.
+3. ⋮ menu on 412x915: move the zoom row (Verkleinern, Seitenbreite, Vergrößern) to the top. The phone is mostly for reading and the page-width ink is about 5 px high, so zoom must be the nearest entry.
+4. ⋮ menu on 412x915: remove the dividers between single rows. Keep only the group breaks (tools and view, input, trash, Einstellungen).
+5. The "Seitenbreite" row in Ansicht and ⋮ (412x915, 800x1280): align its label with the other labels (3 to 4 px off). Show the zoom shortcuts the same way as G for Seitenübersicht on 1280x800 and r1.
