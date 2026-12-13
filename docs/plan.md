@@ -232,6 +232,7 @@ Deine vier Beispiele:
 - **Diagramm prüfen:** ein Vollbild-Blatt (kompakt) oder Popover. Der Graph erscheint mindestens 1,5-fach, mit 48 dp pro Knoten, Kantenende und Beschriftung. Liegen zwei Treffer näher als 24 dp, fragt eine Auswahl. 2 Tipps plus 1 pro Änderung.
 - **Regeln:**
   - Ungelesenes exportiert als Vektortinte, ebenso jede unsichere Lesart, bis du sie bestätigst. Eine falsche, aber plausible Formel ist schlimmer als keine.
+  - Jede Lesart bleibt über den Regionen-Hash mit ihren Strichen verbunden. Das Block-Blatt zeigt ihre Herkunft (Seite, Modell, Zeitpunkt, bestätigt oder ungeprüft), und Antippen zeigt die Handschrift.
   - Keine Maschine überschreibt deine Korrektur. Neulesungen stehen in der Prüfliste und lassen sich zurücknehmen.
   - Korrekturen hängen an Fläche (≥ 50 %) und Strich-IDs. Ändert sich die Tinte, bleiben sie mit Hinweis erhalten.
   - Korrigieren zwei Personen gleichzeitig, gewinnt die neuere; die andere wird Alternative.
@@ -925,7 +926,7 @@ Paigares wächst in Releases. Am 1.1.2027 erscheint eine zuverlässige Basis (0.
 | Release | Ziel | Inhalt | Abnahme |
 |---|---|---|---|
 | Test 1 | 20.12.2026 | Schreiben und Speichern auf R1: Bibliothek, Kurs mit Vorlesungen, Editor mit 4 Stiften, Radierer, Lasso, Rückgängig über alle Seiten, Papierarten, Seitenübersicht, Papierkorb, Einstellungen, Hausthema hell und dunkel, Deutsch und Englisch; Linux-Stifthelfer mit Rückfall auf Pointer Events | 100 `kill -9` verlieren höchstens den letzten Strich; Runde ≥ 9 für jeden Screen; Zeilen 1, 2, 5, 9, 12; dein Test an R1 |
-| Test 2 | 27.12.2026 | Heimserver mit Konto, Koppeln, Sync und Backups; Android-App (Handy liest, Tablet schreibt); PDF-Folien mit Schreibplatz; Suche; alle 19 Themes; Import deiner 0.3-Notizen | 2 Geräte konvergieren nach einer Offline-Phase ohne Verlust (Property-Tests I1–I5, I12, I14); Backup, Restore, `verify`; Import deiner echten 0.3-Daten mit gleichen Zahlen; eine kleine Korrektur und eine kurze Notiz am Handy gehen bequem; dein Test an R1 und R2 |
+| Test 2 | 27.12.2026 | Heimserver mit Konto, Koppeln, Sync und Backups; Android-App (Handy liest, Tablet schreibt); PDF-Folien mit Schreibplatz; Suche; alle 19 Themes; Import deiner 0.3-Notizen | 2 Geräte konvergieren nach einer Offline-Phase ohne Verlust (Property-Tests I1–I5, I12, I14); Backup, Restore, `verify`; Import deiner echten 0.3-Daten: gleiche Anzahl und Reihenfolge von Kursen, Seiten und Strichen, jeder Punkt innerhalb der Quantisierung, Farben und Breiten zugeordnet, alle Bilder und PDF-Hintergründe da, und ein Bildvergleich je Seite zeigt keinen fehlenden oder verschobenen Strich. Der Test ist reproduzierbar: feste Quelldaten (synthetische 0.3-Daten im Repo, dazu eine eingefrorene Kopie deiner Daten nur auf deinem Gerät), feste Vergleichsregeln und ein Bericht, der jede Abweichung mit Seite und Strich nennt, ohne Notizinhalt; eine kleine Korrektur und eine kurze Notiz am Handy gehen bequem; dein Test an R1 und R2 |
 | Test 3 | 31.12.2026 | Lesen mit dem Modell aus 0.3 (Qwen3-VL-2B) am Heimserver oder auf R1; Ansichten Handschrift, Beides, Reinschrift; Prüfliste; Lern-PDF mit Typst und dem eigenen Formelkonverter aus SP-PDF; Handschrift-PDF; LaTeX-Projekt | Zeile 10; ≥ 99 % der Formeln wandeln; Korrektur ≤ 2 Tipps, Export ≤ 3; dein Test |
 | 0.4 Basis | 01.01.2027 | Test 1–3 | keine offenen P0- und P1-Fehler, deine Freigabe |
 | 0.5 | ~15.01. | Karteikarten (Block M6), Markierungen ★ ? ☐, Lernen-Tab | Abnahme M6 |
@@ -943,10 +944,13 @@ Paigares wächst in Releases. Am 1.1.2027 erscheint eine zuverlässige Basis (0.
   - Interviews, UX-Studien und Usability-Test 1 folgen nach 0.4, sobald du Zeit hast. Usability-Test 2 bleibt Teil der 1.0-Abnahme.
   - Testversionen gibt es als CI-Artefakte; Release-Tags `v0.x.0` setzt du.
   - **Benutzen vor Bauen:** Jede Version übersteht eine echte Vorlesung bei dir, bevor der nächste Funktionsblock beginnt. Dein Urteil danach zählt mehr als jede Bewertungsrunde.
+  - **Vorlesungstest wie ein normaler Student:** In der Vorlesung wird nur geschrieben, nicht debuggt. Was nicht funktioniert, ist ein Produktfehler; jeder verlorene Strich ist P0. Danach beantwortest du drei Fragen: Was hat beim Schreiben gestört? Ging etwas verloren? Hast du gefunden, was du gesucht hast?
   - **Keine Infrastruktur auf Vorrat:** Lab, `tools/devicecheck`, Kamera-Rig und Nachtläufe entstehen erst, wenn ein Release sie braucht.
   - **Inhaltsarten nach Nutzen:** 0.7 baut sie in der Reihenfolge der Tabelle oben; jede kommt erst, wenn die vorige in deinen Vorlesungen funktioniert. Was bis v1.0 nicht drankommt, bleibt eine Skizze mit gelesenen Beschriftungen und wandert nach v1.1.
   - **Modelle austauschbar:** Erkennung nur über die `Recognizer`-Schnittstelle; Prompts und Modelle stehen in `models/manifest.toml`; ein Modellwechsel ändert keinen Produktcode.
   - **Schreibweise:** Versionen immer mit v (v0.4, v1.0), Daten ausgeschrieben („1. Januar“).
+  - **Die drei größten Störungen zuerst:** Nach jedem Vorlesungstest sind die drei Dinge, die beim Schreiben am meisten stören, das nächste Release. Neue Funktionen warten so lange.
+  - **Abhängigkeiten nur mit Nutzen:** Eine Bibliothek kommt nur ins Produkt, wenn sie einen konkreten Bedarf besser löst als Eigenbau. Ihr ADR nennt den Bedarf und wie Updates, Fehlerfälle und Kompatibilität beherrscht werden.
 - **Versionen und App-ID:** 0.x installiert sich als „Paigares Next“ (`io.github.sirjulss.paigares.dev`) neben 0.3, damit 0.3 der Rückfall bleibt. 1.0 übernimmt `io.github.sirjulss.paigares`. Die versionCode-Formel gilt auch für 0.x.
 - **Deine Zeit bis 0.4:** drei Tests zu je etwa einer Stunde (um den 20.12., 27.12. und 31.12.), für Test 2 dazu ein Update des Heimservers.
 
@@ -1168,3 +1172,5 @@ Entscheidungen, die beim Bau fielen, wo der Plan schweigt oder die Entwürfe abw
 - **13.12.2026, Zusammenarbeit:** Konten für weitere Personen, Rollen, Präsenz und gemeinsames Schreiben kommen nach v1.0; v1.0 synchronisiert nur deine Geräte.
 - **13.12.2026, Schönheitsrunde gestaffelt:** Häufige Screens (Frequenz M oder L) brauchen ≥ 9, seltene ≥ 8 und blockieren nie ein Release.
 - **13.12.2026, Unsichere Lesarten:** Sie exportieren als Handschrift, bis du sie bestätigst.
+- **13.12.2026, Herkunft der Lesarten:** Jede Lesart zeigt, aus welcher Handschrift sie stammt, von welchem Modell, wann und ob du sie bestätigt hast. Der Regionen-Hash nutzt die eindeutigen Strich-IDs samt Transformation, nie die Strichform; gleich aussehende Striche an anderer Stelle haben andere IDs. Striche werden nie an Ort und Stelle verändert, daher macht jede Änderung an der Handschrift die Lesart sichtbar veraltet.
+- **13.12.2026, Ende-zu-Ende-Verschlüsselung:** Bleibt „später“. Nach v1.0 wird eine optionale Verschlüsselung für Modus (b) geprüft, in dem der Server nichts lesen muss. Sie muss auch Metadaten, Anhänge, Vorschaubilder und Sync-Daten abdecken und braucht eine Schlüsselverwaltung mit Wiederherstellung.

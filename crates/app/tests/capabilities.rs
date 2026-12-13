@@ -1,5 +1,6 @@
-//! The app's Tauri capabilities stay the least-privilege set of architecture §12: `call` and
-//! `subscribe`, dialogs, files from those dialogs, clipboard text, https links and deep links.
+//! The app's Tauri capabilities stay the least-privilege set of architecture §12: `call`,
+//! `call_bin`, `subscribe` and `unsubscribe`, dialogs, files from those dialogs, clipboard text,
+//! https links and deep links.
 //!
 //! Every permission is named on purpose. `core:default` alone would grant menus, the tray, event
 //! emit, path resolution, images and the window and webview getters, so no `core:` permission
@@ -12,7 +13,12 @@ use serde_json::Value;
 /// The permissions a capability may grant, with the reason.
 const ALLOWED: &[(&str, &str)] = &[
     ("allow-call", "the core's commands and queries"),
+    (
+        "allow-call-bin",
+        "core operations with bytes: ink batches in and out",
+    ),
     ("allow-subscribe", "core events on a channel"),
+    ("allow-unsubscribe", "ends a subscription"),
     ("dialog:allow-open", "open a file the person picks"),
     ("dialog:allow-save", "save to a file the person picks"),
     (

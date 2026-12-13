@@ -297,6 +297,14 @@ impl Engine {
         if let Some(e) = &self.batch.failed {
             return Err(e.clone());
         }
+        // An ink batch stays under the size limit of an update batch (4 MiB).
+        let limit = paigares_model::capabilities::Limits::default().update_batch as usize;
+        if request.payload.len() > limit {
+            return Err(ApiError::new(ErrorCode::PayloadTooLarge)
+                .with_key("error.batch_invalid")
+                .with_param("reason", "too_large")
+                .with_param("offset", limit));
+        }
         let call = Call::decode(&request.name, &request.args)
             .map_err(|e| e.into_api_error(&request.name))?;
         let mark = self.batch.mutations;
@@ -710,7 +718,8 @@ impl Engine {
         Ok(())
     }
 
-    /// Adds a new document, created by the session, to the transaction.
+    /// Adds a new document, created by the session under its peer (`txn.peer`), to the
+    /// transaction.
     pub(crate) fn create(
         &mut self,
         txn: &mut Txn,
@@ -719,7 +728,11 @@ impl Engine {
         parent: Option<DocId>,
         doc: LoroDoc,
     ) -> Result<(), ApiError> {
-        doc.set_peer_id(txn.peer).map_err(internal)?;
+        debug_assert_eq!(
+            doc.peer_id(),
+            txn.peer,
+            "a session writes under its own peer"
+        );
         let session = self
             .sessions
             .get_mut(&txn.session)

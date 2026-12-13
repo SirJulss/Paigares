@@ -287,6 +287,12 @@ fn bad_ink_is_rejected_with_the_contract_errors() {
         .encode(),
     );
     assert_eq!(key(&e), "error.stroke_invalid");
+    // More bytes than an update batch may have.
+    let e = call(vec![0u8; 4 * 1024 * 1024 + 1]);
+    assert_eq!(
+        (e.code, key(&e)),
+        (ErrorCode::PayloadTooLarge, "error.batch_invalid")
+    );
     // An unknown page, session and command.
     let e = w.add(s, DocId(w.id()), vec![]).unwrap_err();
     assert_eq!(

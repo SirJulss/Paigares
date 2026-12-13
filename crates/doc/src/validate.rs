@@ -519,7 +519,7 @@ mod tests {
 
     #[test]
     fn notebooks_and_libraries_check_their_entries() {
-        let nb = notebook::new_notebook("Analysis", Paper::default(), 1).unwrap();
+        let nb = notebook::new_notebook("Analysis", Paper::default(), 1, None).unwrap();
         assert!(check_doc(&nb, Some(DocKind::Notebook)).is_ok());
         assert!(matches!(
             check_doc(&nb, Some(DocKind::Page)),

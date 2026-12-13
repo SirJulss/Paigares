@@ -60,7 +60,6 @@ export class LiveLayer {
   #h = 0;
   /** The stroke in progress. */
   #matrix: PageMatrix | undefined;
-  #colour = '#000';
   #tip: Rect | undefined;
   #parked: Parked[] = [];
   /** Whether anything is drawn on the visible canvas. */
@@ -121,7 +120,6 @@ export class LiveLayer {
   /** Starts a stroke on the page with the given matrix. */
   begin(matrix: PageMatrix, colour: string): void {
     this.#matrix = matrix;
-    this.#colour = colour;
     this.#tip = undefined;
     this.#hctx.setTransform(matrix.scale, 0, 0, matrix.scale, matrix.ox, matrix.oy);
     this.#hctx.fillStyle = colour;

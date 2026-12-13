@@ -1,0 +1,144 @@
+<!--
+  A floating panel next to an anchor: the base of Menu, Popover and the selection toolbar's
+  sub-panels (ux-design §8.13). Non-modal: the page stays usable, a press outside or Esc closes
+  it, and focus returns to the trigger (vectorlab keyboard). It enters with opacity only, 150 ms,
+  and with reduced motion at once (vectorlab motion, reduced-motion).
+-->
+<script lang="ts">
+  import type { Snippet } from 'svelte';
+  import { onMount, tick } from 'svelte';
+  import { placeNear, type Placement, type Rect } from '../lib/position';
+
+  interface Props {
+    /** The trigger; focus returns to it. */
+    anchor: HTMLElement | undefined;
+    /** The rectangle to place against, when it is not the trigger's (a selection). */
+    rect?: Rect | undefined;
+    placement?: Placement | undefined;
+    role: 'menu' | 'dialog' | 'toolbar';
+    label: string;
+    onclose: (reason: 'escape' | 'outside' | 'select') => void;
+    /** Focus the first focusable element on open. */
+    autofocus?: boolean;
+    /** Return focus to the anchor on close. */
+    restoreFocus?: boolean;
+    onkeydown?: (event: KeyboardEvent) => void;
+    panel?: HTMLElement | undefined;
+    children: Snippet;
+  }
+
+  let {
+    anchor,
+    rect,
+    placement: preferred,
+    role,
+    label,
+    onclose,
+    autofocus = true,
+    restoreFocus = true,
+    onkeydown,
+    panel = $bindable(),
+    children,
+  }: Props = $props();
+
+  let x = $state(0);
+  let y = $state(0);
+  let placed = $state(false);
+
+  function measure() {
+    if (!panel) return;
+    const box = rect ?? anchor?.getBoundingClientRect();
+    if (!box) return;
+    const size = panel.getBoundingClientRect();
+    const at = placeNear(
+      { x: box.x, y: box.y, width: box.width, height: box.height },
+      { width: size.width, height: size.height },
+      { width: innerWidth, height: innerHeight },
+      preferred ?? { side: 'below', align: 'end' },
+    );
+    x = at.x;
+    y = at.y;
+    placed = true;
+  }
+
+  $effect(() => {
+    void rect;
+    measure();
+  });
+
+  onMount(() => {
+    const trigger = anchor;
+    const outside = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (panel?.contains(target) || trigger?.contains(target)) return;
+      onclose('outside');
+    };
+    document.addEventListener('pointerdown', outside, true);
+    addEventListener('resize', measure);
+    void tick().then(() => {
+      measure();
+      if (autofocus) {
+        panel
+          ?.querySelector<HTMLElement>(
+            '[role="menuitem"], [role="menuitemcheckbox"], button, input, select, [tabindex="0"]',
+          )
+          ?.focus();
+      }
+    });
+    return () => {
+      document.removeEventListener('pointerdown', outside, true);
+      removeEventListener('resize', measure);
+      if (restoreFocus && panel?.contains(document.activeElement)) trigger?.focus();
+    };
+  });
+
+  function keydown(event: KeyboardEvent) {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      onclose('escape');
+      return;
+    }
+    onkeydown?.(event);
+  }
+</script>
+
+<div
+  bind:this={panel}
+  class={['floating', { placed }]}
+  {role}
+  aria-label={label}
+  tabindex="-1"
+  style:left="{x}px"
+  style:top="{y}px"
+  onkeydown={keydown}
+>
+  {@render children()}
+</div>
+
+<style>
+  .floating {
+    position: fixed;
+    z-index: var(--z-menu);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-float);
+    background: var(--surface-raised);
+    box-shadow: var(--shadow-2), var(--edge-highlight);
+    opacity: 0;
+  }
+
+  .floating:focus {
+    outline: none;
+  }
+
+  .placed {
+    opacity: 1;
+    transition: opacity var(--motion-150) var(--ease-out);
+  }
+
+  @starting-style {
+    .placed {
+      opacity: 0;
+    }
+  }
+</style>

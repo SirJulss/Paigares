@@ -8,8 +8,7 @@
 
 import { PAGE_WIDTH, scaleOf, type ViewState } from '../units';
 import { boxesMeet, type Box } from '../wasm/core';
-import type { FromRenderer, PaintJob, Painted } from './protocol';
-import type { Renderer } from './renderer';
+import type { FromRenderer, PaintJob, Painted, ToRenderer } from './protocol';
 
 /** Edge of a tile in device px. */
 export const TILE_PX = 512;
@@ -17,6 +16,8 @@ export const TILE_PX = 512;
 export const TILE_BYTES = TILE_PX * TILE_PX * 4;
 /** The view has to be quiet this long before tiles are painted at a new zoom, in ms. */
 export const SETTLE_MS = 150;
+/** Prefix of the job keys of tiles. */
+export const TILE_KEY = 't:';
 /** Tiles this many device px above and below the screen are painted ahead. */
 const AHEAD_PX = 256;
 
@@ -52,7 +53,7 @@ export interface TileLayerOptions {
 
 export class TileLayer {
   readonly #stage: HTMLElement;
-  readonly #renderer: Renderer;
+  readonly #send: (message: ToRenderer) => void;
   readonly #options: TileLayerOptions;
   readonly #tiles = new Map<string, Tile>();
   #view: ViewState = { x: 0, y: 0, zoom: 1 };
@@ -68,15 +69,10 @@ export class TileLayer {
   #timer: ReturnType<typeof setTimeout> | undefined;
   #settlePending = false;
 
-  constructor(stage: HTMLElement, renderer: Renderer, options: TileLayerOptions) {
+  constructor(stage: HTMLElement, send: (message: ToRenderer) => void, options: TileLayerOptions) {
     this.#stage = stage;
-    this.#renderer = renderer;
+    this.#send = send;
     this.#options = options;
-    const earlier = renderer.onmessage;
-    renderer.onmessage = (message) => {
-      earlier?.(message);
-      this.#receive(message);
-    };
   }
 
   /** Device px per unit at the current zoom. */
@@ -139,11 +135,6 @@ export class TileLayer {
     else this.#request();
   }
 
-  /** The revision that the renderer has been told last. */
-  setRev(rev: number): void {
-    this.#rev = rev;
-  }
-
   /** The part of the column on screen, in units. */
   visible(): Box {
     const k = scaleOf(this.#view.zoom);
@@ -177,6 +168,10 @@ export class TileLayer {
     };
   }
 
+  #key(ix: number, iy: number): string {
+    return `${TILE_KEY}${this.#scale.toFixed(6)}:${ix}:${iy}`;
+  }
+
   #job(t: Tile): PaintJob {
     const size = TILE_PX / t.scale;
     return { key: t.key, x: t.ix * size, y: t.iy * size, scale: t.scale, w: TILE_PX, h: TILE_PX };
@@ -196,7 +191,7 @@ export class TileLayer {
       const doc = this.#stage.ownerDocument;
       for (let iy = range.y0; iy <= range.y1; iy++) {
         for (let ix = range.x0; ix <= range.x1; ix++) {
-          const key = `${this.#scale.toFixed(6)}:${ix}:${iy}`;
+          const key = this.#key(ix, iy);
           let tile = this.#tiles.get(key);
           if (!tile) {
             const canvas = doc.createElement('canvas');
@@ -232,7 +227,7 @@ export class TileLayer {
         }
       }
     }
-    if (jobs.length > 0) this.#renderer.send({ type: 'paint', jobs });
+    if (jobs.length > 0) this.#send({ type: 'paint', jobs });
     this.#prune(complete);
   }
 
@@ -256,7 +251,7 @@ export class TileLayer {
     }
     if (gone.length === 0) return;
     for (const t of gone) this.#remove(t);
-    this.#renderer.send({ type: 'cancel', keys: gone.map((t) => t.key) });
+    this.#send({ type: 'cancel', keys: gone.map((t) => t.key) });
   }
 
   #remove(t: Tile): void {
@@ -280,7 +275,7 @@ export class TileLayer {
       t.wanted = rev;
       jobs.push(this.#job(t));
     }
-    if (jobs.length > 0) this.#renderer.send({ type: 'paint', jobs });
+    if (jobs.length > 0) this.#send({ type: 'paint', jobs });
   }
 
   /**
@@ -301,14 +296,15 @@ export class TileLayer {
     if (!range) return true;
     for (let iy = range.y0; iy <= range.y1; iy++) {
       for (let ix = range.x0; ix <= range.x1; ix++) {
-        const tile = this.#tiles.get(`${this.#scale.toFixed(6)}:${ix}:${iy}`);
+        const tile = this.#tiles.get(this.#key(ix, iy));
         if (!tile || tile.applied < rev) return false;
       }
     }
     return true;
   }
 
-  #receive(message: FromRenderer): void {
+  /** Takes a finished tile from the renderer; the engine routes messages whose key starts with {@link TILE_KEY}. */
+  receive(message: FromRenderer): void {
     if (message.type !== 'painted') return;
     const tile = this.#tiles.get(message.key);
     const bitmap = 'close' in message.image ? message.image : undefined;

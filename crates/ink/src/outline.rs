@@ -20,8 +20,12 @@
 //! - Flat caps repeat their two corners instead of adding points 1 % away; a repeated corner
 //!   stays sharp under [`PathBuf::closed_smooth`].
 //! - The radius has a floor (`min_radius × width`) instead of 0.01 px.
+//! - The cap at a sharp corner is square to the direction in which the pen arrives at that
+//!   point (the original uses the direction one point earlier), and the outline leaves the cap
+//!   square to the direction of departure. The original pinches the piece between two sharp
+//!   corners in a row to nothing in its middle, which shows in strokes with few points.
 //!
-//! The corner rule, the miter-free offset (`lrp(nextVector, vector, dot)`), the minimum
+//! The corner test, the miter-free offset (`lrp(nextVector, vector, dot)`), the minimum
 //! distance between outline points and the sharp-corner caps with 13 steps are the original's.
 //!
 //! # Shape of the result
@@ -207,8 +211,10 @@ fn step(
     let next_sharp = next_dpr < 0.0;
 
     if sharp || next_sharp {
-        // A sharp corner gets a round cap on both sides.
-        let offset = core.prev_vector.per().times(radius);
+        // A sharp corner gets a round cap on both sides. The cap is square to the direction of
+        // arrival: this point's own when the turn is here, the earlier one when it was missed.
+        let arrive = if next_sharp { vector } else { core.prev_vector };
+        let offset = arrive.per().times(radius);
         for k in 0..=CORNER_STEPS {
             let t = f64::from(k) / f64::from(CORNER_STEPS);
             let tl = point.minus(offset).rot_around(point, FIXED_PI * t);
@@ -219,6 +225,13 @@ fn step(
             core.pr = tr;
         }
         if next_sharp {
+            // Leave the cap square to the direction of departure, so the piece up to the next
+            // point has its full width even when that point is a sharp corner too.
+            let leave = next_vector.per().times(radius);
+            core.pl = point.minus(leave);
+            left.push(core.pl);
+            core.pr = point.plus(leave);
+            right.push(core.pr);
             core.prev_sharp = true;
         }
         return;
@@ -689,6 +702,39 @@ mod tests {
         assert_eq!(width(Tool::Highlighter, 1.0), width(Tool::Highlighter, 0.1));
         // Never thinner than the floor.
         assert!(width(Tool::Fountain, 0.0) >= 2.0 * 0.05 * 2.0);
+    }
+
+    #[test]
+    fn a_sparse_zigzag_keeps_its_width_between_sharp_corners() {
+        // A "Z" of four points: both inner points are sharp corners.
+        let z = [
+            (P2::new(0.0, 0.0), 0.5),
+            (P2::new(40.0, 0.0), 0.5),
+            (P2::new(0.0, 60.0), 0.5),
+            (P2::new(40.0, 60.0), 0.5),
+        ];
+        let poly = outline_polygon(z, par(Tool::Ballpoint, 4.0));
+        // Half way along the diagonal the outline's edges are 2 away, not crossing there.
+        let mid = P2::new(20.0, 30.0);
+        let nearest = (0..poly.len())
+            .map(|i| {
+                let edge = crate::geom::Capsule {
+                    a: poly[i],
+                    b: poly[(i + 1) % poly.len()],
+                    r: 0.0,
+                };
+                edge.axis_dist(mid)
+            })
+            .fold(f64::MAX, f64::min);
+        assert!(
+            (nearest - 2.0).abs() < 0.05,
+            "half width at the middle of the diagonal: {nearest}"
+        );
+        // And the corner points are covered by their caps.
+        for corner in [P2::new(40.0, 0.0), P2::new(0.0, 60.0)] {
+            let reach = poly.iter().map(|p| p.dist(corner)).fold(f64::MAX, f64::min);
+            assert!((reach - 2.0).abs() < 1e-6, "{reach}");
+        }
     }
 
     #[test]

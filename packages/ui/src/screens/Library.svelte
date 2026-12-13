@@ -1,180 +1,216 @@
 <!--
-  Bibliothek, first start (plan: Oberfläche, "Erster Start"; ux-design §2 and §7).
-
-  Pattern 1, List / Index (vectorlab page-patterns; .ux-profile.md exception E3: no pagination
-  below 50 rows).
-  The empty state keeps the pattern's skeleton: the page heading and the visible L1 list frame,
-  with the empty state inside the frame where the course rows will be. No cards, no illustration.
-  Search and the filter appear with the first course: with nothing to search they would be dead
-  controls (plan, P3). The ⋮ menu arrives with Einstellungen (M1).
-
-  Behaves (ui-ux-behaves): table.empty. Heading, what belongs here and what is safe, the primary
-  action, and the ways in without typing: the home server and an example in the UI language.
-  The 0.3 import row shows only when ~/Paigares exists. Every control comes from the action
-  registry and carries its id as data-action. On phones held upright the frame fills the screen
-  and the actions sit at its foot, in reach of the thumb.
+  Bibliothek (docs/screens/library.md). Pattern 1, List / Index, with exception E3 of
+  .ux-profile.md: a count line, no pagination below 50 rows. The rows sit in the L1 list frame;
+  the first start is the empty state inside the same frame. Kurs anlegen is an inline form
+  (one field). ⋮ holds Kurs anlegen (once courses exist), Papierkorb and Einstellungen.
+  Behaves: table.loading (skeleton after 100 ms), table.empty, table.ready, table.loadError.
 -->
 <script lang="ts">
+  import type { Library } from '@paigares/api';
   import { m } from '@paigares/i18n/messages';
+  import { onMount } from 'svelte';
+  import { provide } from '../actions/handlers';
   import { actionById } from '../actions/registry';
-  import { placeOf, type Action, type ActionContext } from '../actions/types';
+  import { labelOf, menuItem } from '../actions/run';
+  import { placeOf, type ActionContext } from '../actions/types';
   import Button from '../components/Button.svelte';
+  import CourseCreateForm from '../components/CourseCreateForm.svelte';
+  import Icon from '../components/Icon.svelte';
+  import IconButton from '../components/IconButton.svelte';
+  import Menu from '../components/Menu.svelte';
+  import { app } from '../lib/app.svelte';
+  import { formatDate } from '../lib/format';
   import type { Locale } from '../lib/locale';
+  import { Resource } from '../lib/resource.svelte';
+  import { hashOf, router } from '../lib/router.svelte';
+  import { screen } from '../lib/screen.svelte';
 
-  interface Props {
-    ctx: ActionContext;
-    locale: Locale;
-  }
+  let { ctx, locale }: { ctx: ActionContext; locale: Locale } = $props();
 
-  let { ctx, locale }: Props = $props();
+  const library = new Resource<Library>(() => app.core.call('library.list', {}));
+  const courses = $derived(library.data?.courses ?? []);
+  const empty = $derived(library.data !== undefined && courses.length === 0);
 
+  let creating = $state(false);
+  let menuOpen = $state(false);
+  let moreButton: HTMLButtonElement | undefined = $state();
+
+  const more = actionById('more.open');
   const create = actionById('course.create');
-  const connect = actionById('server.connect');
-  const importV03 = actionById('import.v03');
-  const example = actionById('example.open');
 
-  const shown = (action: Action) => placeOf(action, ctx) === 'content';
-  const links = $derived([importV03, example].filter(shown));
+  $effect(() => {
+    screen.extras = { empty };
+  });
+
+  onMount(() => {
+    const stop = app.core.events([{ topic: 'library' }], () => void library.load());
+    void library.load();
+    const handlers = [
+      provide('more.open', () => {
+        menuOpen = !menuOpen;
+      }),
+      provide('course.create', () => {
+        creating = true;
+      }),
+      provide('trash.open', () => router.go({ name: 'trash' })),
+      provide('app.settings', () => router.go({ name: 'settings' })),
+    ];
+    return () => {
+      stop();
+      handlers.forEach((release) => release());
+      screen.extras = {};
+    };
+  });
+
+  const menuGroups = $derived([
+    [create].filter((a) => placeOf(a, ctx) === 'menu').map((a) => menuItem(a, ctx, locale)),
+    ['trash.open', 'app.settings'].map((id) => menuItem(actionById(id), ctx, locale)),
+  ]);
 </script>
 
-<main class="page" aria-labelledby="library-title">
-  <header class="header">
+<main class="screen-page library" aria-labelledby="library-title">
+  <header class="screen-header">
     <h1 id="library-title">{m.library_title()}</h1>
+    {#if placeOf(more, ctx) === 'header'}
+      <IconButton
+        bind:ref={moreButton}
+        label={labelOf(more, locale)}
+        icon="ellipsis-vertical"
+        action={more.id}
+        place="header"
+        haspopup="menu"
+        expanded={menuOpen}
+        onclick={() => void more.run(ctx)}
+      />
+    {/if}
   </header>
 
-  <section class="frame" aria-labelledby="library-empty-title">
-    <h2 id="library-empty-title">{m.library_empty_title()}</h2>
-    <p class="body">
-      <span>{m.library_empty_body()}</span>
-      <span>{m.library_empty_local()}</span>
-    </p>
-
-    <div class="actions">
-      {#if shown(create)}
-        <Button variant="primary" data-action={create.id} onclick={() => create.run(ctx)}>
-          {create.label[locale]}
-        </Button>
-      {/if}
-      {#if shown(connect)}
-        <Button variant="secondary" data-action={connect.id} onclick={() => connect.run(ctx)}>
-          {connect.label[locale]}
-        </Button>
-      {/if}
-    </div>
-
-    {#if links.length > 0}
-      <div class="links">
-        {#each links as link (link.id)}
-          <Button variant="link" data-action={link.id} onclick={() => link.run(ctx)}>
-            {link.label[locale]}
+  {#if library.failed}
+    <section class="screen-frame" aria-labelledby="library-error">
+      <div class="screen-message" role="alert" data-place="content">
+        <p id="library-error">{m.library_load_error()}</p>
+        <div class="actions">
+          <Button variant="secondary" onclick={() => void library.load()}>
+            {m.action_retry()}
           </Button>
-        {/each}
+        </div>
       </div>
-    {/if}
-  </section>
+    </section>
+  {:else if library.loading}
+    <section class="screen-frame" aria-busy="true" aria-label={m.library_list_label()}>
+      {#if library.slow}
+        {#each [0, 1, 2] as i (i)}<div class="screen-skeleton">
+            <span></span><span></span>
+          </div>{/each}
+      {/if}
+    </section>
+  {:else if empty}
+    <section class="screen-frame empty" aria-labelledby="library-empty-title">
+      <div class="screen-message">
+        <h2 id="library-empty-title">{m.library_empty_title()}</h2>
+        <p>
+          <span class="line">{m.library_empty_body()}</span>
+          <span class="line">{m.library_empty_local()}</span>
+        </p>
+        <div class="foot">
+          {#if creating}
+            <CourseCreateForm oncancel={() => (creating = false)} />
+          {:else if placeOf(create, ctx) === 'content'}
+            <Button
+              variant="primary"
+              data-action={create.id}
+              data-place="content"
+              onclick={() => void create.run(ctx)}
+            >
+              {labelOf(create, locale)}
+            </Button>
+          {/if}
+        </div>
+      </div>
+    </section>
+  {:else}
+    <p class="screen-count" aria-live="polite">{m.library_count({ count: courses.length })}</p>
+    <section class="screen-frame" aria-label={m.library_list_label()}>
+      {#if creating}
+        <div class="create-row">
+          <CourseCreateForm oncancel={() => (creating = false)} />
+        </div>
+      {/if}
+      <ul>
+        {#each courses as course (course.id)}
+          <li>
+            <a
+              class="screen-row"
+              href={hashOf({ name: 'course', course: course.id })}
+              data-place="row"
+            >
+              <span class="lines">
+                <span class="name">{course.title}</span>
+                <span class="meta">
+                  {m.course_meta({
+                    count: course.lectures,
+                    date: formatDate(course.updated_at, locale),
+                  })}
+                </span>
+              </span>
+              <span class="chevron"><Icon name="chevron-right" /></span>
+            </a>
+          </li>
+        {/each}
+      </ul>
+    </section>
+  {/if}
 </main>
 
+{#if menuOpen}
+  <Menu
+    anchor={moreButton}
+    label={labelOf(more, locale)}
+    groups={menuGroups}
+    onclose={() => (menuOpen = false)}
+  />
+{/if}
+
 <style>
-  /* The main column: centred and capped on wide screens (vectorlab viewports), with the page
-     margin of the width class and room for display cut-outs. */
-  .page {
-    max-width: var(--page-max);
-    margin-inline: auto;
-    padding-inline: max(var(--space-page), env(safe-area-inset-left))
-      max(var(--space-page), env(safe-area-inset-right));
-    padding-bottom: max(var(--space-page), env(safe-area-inset-bottom));
-  }
-
-  /* The header row keeps the page margin above the title; the ⋮ menu will sit at its end. */
-  .header {
-    display: flex;
-    align-items: center;
-    gap: var(--space-8);
-    padding-top: max(var(--space-page), env(safe-area-inset-top));
-  }
-
-  h1 {
-    font: var(--type-h1);
-  }
-
-  /* The list frame: an L1 surface with a hairline (vectorlab colour-palette). Course rows go
-     here; until then it holds the empty state. */
-  .frame {
-    --frame-pad: var(--space-24);
-    margin-top: var(--space-16);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-float);
-    /* The last row is a text action whose hit area is taller than its line; the bottom padding
-       gives that back, so the text sits as far from the bottom edge as the title from the top. */
-    padding: var(--frame-pad) var(--frame-pad)
-      calc(var(--frame-pad) - (var(--size-target) - var(--type-body-line)) / 2);
-    background: var(--surface);
-    box-shadow: var(--edge-highlight);
-  }
-
-  h2 {
-    font: var(--type-h3);
-  }
-
-  /* Two short sentences, each on its own line: what to do, then what is safe. Balanced wrapping
-     keeps a separable verb ("einen Kurs an.") from ending up alone on a phone. */
-  .body {
-    max-width: 65ch;
-    margin-top: var(--space-8);
-    color: var(--text-muted);
-  }
-
-  .body span {
+  .line {
     display: block;
     text-wrap: balance;
   }
 
-  .actions {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-12);
+  .foot {
     margin-top: var(--space-24);
   }
 
-  .links {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    margin-top: var(--space-8);
+  .create-row {
+    border-bottom: 1px solid var(--border);
+    padding: var(--space-16);
   }
 
-  /* Phones held upright: the frame fills the screen and the actions sit at its foot, in reach of
-     the thumb; the title and the two sentences stay at the top. */
+  /* Phones held upright: the frame fills the screen and the action sits at its foot, in reach
+     of the thumb; the title and the two sentences stay at the top. */
   @media (max-width: 599px) {
-    .page {
+    .library:has(.empty) {
       display: flex;
       flex-direction: column;
       min-height: 100dvh;
     }
 
-    .frame {
+    .empty {
       display: flex;
       flex: 1;
       flex-direction: column;
     }
 
-    .actions {
+    .empty .screen-message {
+      display: flex;
+      flex: 1;
+      flex-direction: column;
+    }
+
+    .empty .foot {
+      display: grid;
       margin-top: auto;
       padding-top: var(--space-24);
-    }
-  }
-
-  /* From 600 px of width (medium, expanded, and phones held sideways): the buttons side by side
-     at their own width, more air inside the frame. Full-width buttons only where the window is
-     narrow; the height-based compact class is for the bars, not for this content. */
-  @media (min-width: 600px) {
-    .frame {
-      --frame-pad: var(--space-32);
-    }
-
-    .actions {
-      flex-direction: row;
-      flex-wrap: wrap;
     }
   }
 </style>

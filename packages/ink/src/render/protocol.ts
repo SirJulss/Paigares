@@ -41,7 +41,7 @@ export interface PaintJob {
 
 /** Engine to renderer. Every message that changes what tiles show carries the new `rev`. */
 export type ToRenderer =
-  | { type: 'init'; wasm: Uint8Array }
+  | { type: 'init'; wasm: Uint8Array<ArrayBuffer> }
   | { type: 'theme'; rev: number; theme: InkTheme }
   | { type: 'layout'; rev: number; paper: Paper; pages: PageBox[] }
   | { type: 'strokes'; rev: number; page: number; put: StrokePut[]; remove: number[] }

@@ -1,2 +1,23 @@
-export * from './input/types';
-export * from './engine';
+// @paigares/ink: pen input and the ink engine. README.md documents the API.
+
+export { ERASER_RADIUS, InkEngine, PENCIL_OPACITY } from './engine';
+export type * from './types';
+export * from './units';
+export * from './input/source';
+export { createPointerSource, type PointerSourceOptions } from './input/pointer';
+export {
+  FREE_HAND_PX,
+  InputController,
+  MAX_CONTACT_PX,
+  PALM_QUIET_MS,
+  TAP_MS,
+  TAP_SLOP_PX,
+  guardTouches,
+  type InputActions,
+  type InputConfig,
+  type StrokeRole,
+} from './input/controller';
+export { DEFAULT_HIGHLIGHTER_ALPHA, themeFromCss, type InkTheme } from './render/theme';
+export { GRID_STEP, LINE_STEP, MARGIN_X } from './render/paper';
+export { InkCore, InkCoreError, replayPath, type Box, type Outline } from './wasm/core';
+export { wasmBytes } from './wasm/bytes';

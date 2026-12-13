@@ -1,0 +1,172 @@
+<!--
+  IconButton (ux-design §8.13, vectorlab icon-buttons): square, the hit area is --size-target
+  (48 px with touch or pen, 40 px with a mouse only). Its accessible name is the registry label;
+  a real tooltip shows the same label and the shortcut on hover and keyboard focus (never
+  `title`). Toggle buttons set aria-pressed; menu buttons aria-haspopup and aria-expanded.
+-->
+<script lang="ts">
+  import type { Snippet } from 'svelte';
+  import type { IconName } from '../actions/icons';
+  import Icon from './Icon.svelte';
+  import Kbd from './Kbd.svelte';
+
+  interface Props {
+    label: string;
+    icon?: IconName | undefined;
+    shortcut?: string | undefined;
+    /** The registry id, for the beauty metrics and the tests. */
+    action?: string;
+    /** Where the counting rule puts it (`bar`, `slot`, `header`, `context`, …). */
+    place?: string;
+    pressed?: boolean | undefined;
+    haspopup?: 'menu' | 'dialog' | undefined;
+    expanded?: boolean | undefined;
+    tooltip?: 'below' | 'above' | 'none';
+    /** Extra text for screen readers, such as the pen's tool and colour. */
+    description?: string | undefined;
+    onclick?: (event: MouseEvent) => void;
+    ref?: HTMLButtonElement | undefined;
+    children?: Snippet;
+  }
+
+  let {
+    label,
+    icon,
+    shortcut,
+    action,
+    place,
+    pressed,
+    haspopup,
+    expanded,
+    tooltip = 'below',
+    description,
+    onclick,
+    ref = $bindable(),
+    children,
+  }: Props = $props();
+
+  const uid = $props.id();
+</script>
+
+<span class="wrap">
+  <button
+    bind:this={ref}
+    type="button"
+    class="icon-button"
+    aria-label={label}
+    aria-pressed={pressed}
+    aria-haspopup={haspopup}
+    aria-expanded={haspopup ? (expanded ?? false) : undefined}
+    aria-describedby={description ? `${uid}-desc` : undefined}
+    aria-keyshortcuts={shortcut ? shortcut.replace('Mod', 'Control') : undefined}
+    data-action={action}
+    data-place={place}
+    {onclick}
+  >
+    {#if children}{@render children()}{:else if icon}<Icon name={icon} />{/if}
+  </button>
+  {#if description}<span id="{uid}-desc" class="visually-hidden">{description}</span>{/if}
+  {#if tooltip !== 'none'}
+    <span class={['tooltip', tooltip]} aria-hidden="true">
+      {label}{#if shortcut}<Kbd {shortcut} />{/if}
+    </span>
+  {/if}
+</span>
+
+<style>
+  .wrap {
+    position: relative;
+    display: inline-flex;
+  }
+
+  .icon-button {
+    display: inline-flex;
+    position: relative;
+    align-items: center;
+    justify-content: center;
+    width: var(--size-target);
+    height: var(--size-target);
+    margin: 0;
+    border: 0;
+    border-radius: var(--radius-control);
+    padding: 0;
+    background: none;
+    color: var(--text);
+    cursor: pointer;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .icon-button[aria-pressed='true'] {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+
+  .icon-button[aria-expanded='true'] {
+    background: var(--pressed-overlay);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .icon-button:hover {
+      background: var(--hover-overlay);
+    }
+
+    .icon-button[aria-pressed='true']:hover {
+      background: var(--accent-soft);
+    }
+  }
+
+  .icon-button:active {
+    background: var(--pressed-overlay);
+  }
+
+  /* The tooltip: on hover where a pointer can hover, and on keyboard focus. */
+  .tooltip {
+    position: absolute;
+    left: 50%;
+    z-index: var(--z-menu);
+    display: none;
+    align-items: center;
+    gap: var(--space-8);
+    border-radius: var(--radius-control);
+    padding: var(--space-4) var(--space-8);
+    background: var(--text);
+    color: var(--bg);
+    font: var(--type-secondary);
+    white-space: nowrap;
+    pointer-events: none;
+    transform: translateX(-50%);
+  }
+
+  .below {
+    top: calc(100% + var(--space-4));
+  }
+
+  .above {
+    bottom: calc(100% + var(--space-4));
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .wrap:hover .tooltip {
+      display: inline-flex;
+    }
+  }
+
+  .wrap:has(.icon-button:focus-visible) .tooltip {
+    display: inline-flex;
+  }
+
+  /* An open menu or popover replaces the tooltip. */
+  .wrap:has(.icon-button[aria-expanded='true']) .tooltip {
+    display: none;
+  }
+
+  .visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+</style>

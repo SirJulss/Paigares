@@ -3,10 +3,12 @@ import { checkRegistry, countControls, restingActions } from './budget';
 import { ICONS } from './icons';
 import { actionById, REGISTRY } from './registry';
 import { GESTURES, OPEN_VIOLATIONS, REST_STATES } from './states';
-import type { ActionContext } from './types';
+import { placeOf, type ActionContext } from './types';
 
 const resting = (ctx: ActionContext) =>
   restingActions(REGISTRY, ctx).map(({ action }) => action.id);
+const placed = (ctx: ActionContext, place: string) =>
+  REGISTRY.filter((a) => placeOf(a, ctx) === place).map((a) => a.id);
 
 describe('the registry', () => {
   it('passes every rule in every resting state, apart from the open decisions', () => {
@@ -14,40 +16,55 @@ describe('the registry', () => {
     expect(found).toEqual(OPEN_VIOLATIONS.map((v) => `${v.rule}@${v.state}`));
   });
 
-  it('has the plan’s compact write bar: 6 at rest, 7 with Redo', () => {
-    const write = { screen: 'editor', width: 'compact', mode: 'write' } as const;
-    expect(resting(write)).toEqual([
+  it('has the Test 1 compact editor bar: 6 at rest, 7 with Redo', () => {
+    const ctx = { screen: 'editor', width: 'compact' } as const;
+    expect(resting(ctx)).toEqual([
+      'nav.back',
       'pen.1',
       'pen.2',
       'tool.eraser',
       'edit.undo',
-      'mode.done',
       'more.open',
     ]);
-    expect(countControls(REGISTRY, write)).toBe(6);
-    expect(countControls(REGISTRY, { ...write, canRedo: true })).toBe(7);
+    expect(countControls(REGISTRY, ctx)).toBe(6);
+    expect(countControls(REGISTRY, { ...ctx, canRedo: true })).toBe(7);
   });
 
-  it('has the plan’s compact read bars: 7 controls', () => {
-    const read = { screen: 'editor', width: 'compact', mode: 'read' } as const;
-    expect(resting(read)).toEqual([
-      'nav.back',
-      'view.menu',
-      'nav.contents',
-      'find.open',
-      'photo.board',
-      'mode.write',
-      'more.open',
-    ]);
-    expect(countControls(REGISTRY, read)).toBe(7);
-  });
-
-  it('has the plan’s medium and expanded bar: 11 at rest, 12 with Redo', () => {
+  it('has the Test 1 medium and expanded bar: 10 at rest, 11 with Redo', () => {
     for (const width of ['medium', 'expanded'] as const) {
       const ctx = { screen: 'editor', width } as const;
-      expect(countControls(REGISTRY, ctx)).toBe(11);
-      expect(countControls(REGISTRY, { ...ctx, canRedo: true })).toBe(12);
+      expect(resting(ctx)).toEqual([
+        'nav.back',
+        'pen.1',
+        'pen.2',
+        'pen.3',
+        'pen.4',
+        'tool.eraser',
+        'tool.lasso',
+        'edit.undo',
+        'view.menu',
+        'more.open',
+      ]);
+      expect(countControls(REGISTRY, { ...ctx, canRedo: true })).toBe(11);
     }
+  });
+
+  it('puts Ansicht’s entries into ⋮ on phones', () => {
+    const compact = placed({ screen: 'editor', width: 'compact' }, 'menu');
+    expect(compact).toEqual(expect.arrayContaining(['tool.lasso', 'view.pages', 'zoom.in']));
+  });
+
+  it('keeps a selection toolbar of at most 6 controls', () => {
+    const ctx = { screen: 'editor', width: 'expanded' } as const;
+    const selection = REGISTRY.filter(
+      (a) => a.scope === 'selection' && placeOf(a, ctx) === 'context',
+    );
+    expect(selection.map((a) => a.id)).toEqual([
+      'sel.colour',
+      'sel.copy',
+      'sel.move',
+      'sel.delete',
+    ]);
   });
 
   it('hides every writing tool from a viewer', () => {
@@ -55,14 +72,52 @@ describe('the registry', () => {
     expect(resting(ctx)).toEqual(['nav.back', 'view.menu', 'more.open']);
   });
 
-  it('counts the first-start actions in the library frame: 3, or 4 with the 0.3 import', () => {
-    const ctx = { screen: 'library', width: 'compact', empty: true } as const;
-    expect(resting(ctx)).toEqual(['course.create', 'server.connect', 'example.open']);
-    expect(countControls(REGISTRY, ctx)).toBe(3);
-    expect(resting({ ...ctx, legacyNotes: true })).toContain('import.v03');
-    expect(countControls(REGISTRY, { ...ctx, legacyNotes: true })).toBe(4);
-    expect(resting({ ...ctx, webUi: true })).not.toContain('server.connect');
-    expect(resting({ ...ctx, empty: false })).toEqual([]);
+  it('counts the library: Kurs anlegen in the empty frame, ⋮ in the header', () => {
+    const empty = { screen: 'library', width: 'compact', empty: true } as const;
+    expect(resting(empty)).toEqual(['more.open', 'course.create']);
+    expect(resting({ ...empty, empty: false })).toEqual(['more.open']);
+    expect(placed({ ...empty, empty: false }, 'menu')).toEqual([
+      'app.settings',
+      'course.create',
+      'trash.open',
+    ]);
+  });
+
+  it('moves Mitschreiben into the empty lecture list', () => {
+    expect(resting({ screen: 'course', width: 'expanded', empty: true })).toEqual([
+      'nav.back',
+      'more.open',
+      'lecture.start',
+    ]);
+    expect(
+      placeOf(actionById('lecture.start'), { screen: 'course', width: 'expanded', empty: true }),
+    ).toBe('content');
+  });
+
+  it('moves Mitschreiben into the empty lecture list', () => {
+    const ctx = { screen: 'course', width: 'expanded', empty: true } as const;
+    expect(placeOf(actionById('lecture.start'), ctx)).toBe('content');
+  });
+
+  it('gives the course one primary action', () => {
+    for (const width of ['compact', 'medium', 'expanded'] as const) {
+      expect(resting({ screen: 'course', width })).toEqual([
+        'nav.back',
+        'more.open',
+        'lecture.start',
+      ]);
+    }
+  });
+
+  it('shows ⋮ in the trash only when there is something to empty', () => {
+    expect(resting({ screen: 'trash', width: 'expanded' })).toEqual(['nav.back', 'trash.restore']);
+    expect(resting({ screen: 'trash', width: 'expanded', hasItems: true })).toContain('more.open');
+  });
+
+  it('offers nothing of later releases', () => {
+    for (const id of ['insert.sheet', 'find.open', 'photo.board', 'sel.readas', 'sel.mark']) {
+      expect(() => actionById(id)).toThrow();
+    }
   });
 
   it('labels every action in German and English, with the plan’s terms', () => {
@@ -71,12 +126,12 @@ describe('the registry', () => {
       expect(action.label.en.trim(), action.id).not.toBe('');
     }
     expect(actionById('edit.redo').label).toEqual({ de: 'Wiederholen', en: 'Redo' });
-    expect(actionById('insert.sheet').label).toEqual({ de: 'Hinzufügen', en: 'Insert' });
+    expect(actionById('lecture.start').label).toEqual({ de: 'Mitschreiben', en: 'Take notes' });
     expect(actionById('pen.3').label).toEqual({ de: 'Stift 3', en: 'Pen 3' });
     expect(actionById('course.create').label).toEqual({ de: 'Kurs anlegen', en: 'Create course' });
   });
 
-  it('uses only icons from the sprite list', () => {
+  it('uses only icons from the icon list', () => {
     const icons = new Set<string>(ICONS);
     for (const action of REGISTRY)
       if (action.icon) expect(icons.has(action.icon), action.id).toBe(true);

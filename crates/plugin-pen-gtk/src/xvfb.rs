@@ -1,0 +1,169 @@
+//! Synthetic GDK events through the real handler, under a display (Xvfb in CI and in the
+//! sandbox: `xvfb-run cargo test -p tauri-plugin-paigares-pen`). Without a display the test
+//! returns early.
+//!
+//! GDK devices cannot be faked, so these events carry no axes and no coordinates (GDK leaves
+//! them 0 and the event has no window), and they reach the handler through the `event` signal,
+//! not through GTK's dispatch. What this checks: tool classification through a real
+//! `GdkDeviceTool`, phases and messages, the idle flush, swallowing of barrel buttons, the
+//! on/off switch, that a mouse is ignored, and that motion compression is off.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use gtk::prelude::*;
+use gtk::{gdk, glib};
+
+use crate::linux;
+
+fn tool(kind: gdk::DeviceToolType) -> gdk::DeviceTool {
+    glib::Object::builder::<gdk::DeviceTool>()
+        .property("tool-type", kind)
+        .build()
+}
+
+fn event(kind: gdk::EventType, tool: Option<&gdk::DeviceTool>) -> gdk::Event {
+    let mut ev = gdk::Event::new(kind);
+    ev.set_device_tool(tool);
+    if tool.is_none() {
+        let pointer = gdk::Display::default()
+            .and_then(|d| d.default_seat())
+            .and_then(|s| s.pointer());
+        ev.set_device(pointer.as_ref());
+        ev.set_source_device(pointer.as_ref());
+    }
+    ev
+}
+
+/// Emits the widget's `event` signal directly. `gtk_widget_event` would drop these events: they
+/// have no GdkWindow, and gdk-rs has no safe setter for one.
+fn emit(w: &gtk::DrawingArea, ev: &gdk::Event) -> bool {
+    w.emit_by_name::<bool>("event", &[ev])
+}
+
+fn pump() {
+    let ctx = glib::MainContext::default();
+    while ctx.iteration(false) {}
+}
+
+fn header(msg: &str) -> Vec<f64> {
+    let v: Vec<f64> = serde_json::from_str(msg).unwrap();
+    v[..8].to_vec()
+}
+
+#[test]
+fn synthetic_events_under_a_display() {
+    if std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
+        eprintln!("no display: skipped (run under xvfb-run)");
+        return;
+    }
+    if gtk::init().is_err() {
+        eprintln!("GTK could not open the display: skipped");
+        return;
+    }
+    let window = gtk::Window::new(gtk::WindowType::Toplevel);
+    let area = gtk::DrawingArea::new();
+    area.set_size_request(200, 100);
+    window.add(&area);
+    window.show_all();
+    pump();
+
+    let sent = Rc::new(RefCell::new(Vec::<String>::new()));
+    let sink = Rc::clone(&sent);
+    let enabled = Arc::new(AtomicBool::new(true));
+    let helper = linux::attach(
+        area.upcast_ref(),
+        Arc::clone(&enabled),
+        Rc::new(move |msgs| sink.borrow_mut().extend(msgs)),
+    );
+    let take = || std::mem::take(&mut *sent.borrow_mut());
+
+    // Compression is off on the whole chain.
+    let top = window.window().expect("realized");
+    assert!(!top.does_event_compression());
+    assert!(!area.window().expect("realized").does_event_compression());
+
+    let pen = tool(gdk::DeviceToolType::Pen);
+    let eraser = tool(gdk::DeviceToolType::Eraser);
+
+    // Proximity in goes out at once; the event propagates.
+    let stopped = emit(&area, &event(gdk::EventType::ProximityIn, Some(&pen)));
+    assert!(!stopped);
+    let msgs = take();
+    assert_eq!(msgs.len(), 1);
+    assert_eq!(header(&msgs[0])[1..5], [5.0, 0.0, 0.0, 1.0]);
+
+    // Motion waits for the idle flush.
+    assert!(!emit(
+        &area,
+        &event(gdk::EventType::MotionNotify, Some(&pen))
+    ));
+    assert!(take().is_empty());
+    assert!(linux::idle_pending(&helper));
+    pump();
+    assert!(!linux::idle_pending(&helper));
+    let msgs = take();
+    assert_eq!(msgs.len(), 1);
+    let h = header(&msgs[0]);
+    assert_eq!(h[1], 0.0, "hover");
+    assert_eq!(h[3], 0.0, "no axes on synthetic events");
+    assert_eq!(h[7], 1.0, "one sample");
+
+    // A synthetic press has button 0: a barrel button. WebKit must not see it.
+    assert!(emit(&area, &event(gdk::EventType::ButtonPress, Some(&pen))));
+    assert!(emit(
+        &area,
+        &event(gdk::EventType::DoubleButtonPress, Some(&pen))
+    ));
+    emit(&area, &event(gdk::EventType::MotionNotify, Some(&pen)));
+    pump();
+    let msgs = take();
+    assert_eq!(header(&msgs[0])[3], 1.0, "barrel flag");
+    assert!(emit(
+        &area,
+        &event(gdk::EventType::ButtonRelease, Some(&pen))
+    ));
+
+    // The eraser end is a new pointer.
+    emit(&area, &event(gdk::EventType::MotionNotify, Some(&eraser)));
+    pump();
+    let msgs = take();
+    let phases: Vec<(f64, f64, f64)> = msgs
+        .iter()
+        .map(|m| {
+            let h = header(m);
+            (h[1], h[2], h[4])
+        })
+        .collect();
+    assert_eq!(phases, [(6.0, 0.0, 1.0), (5.0, 1.0, 2.0), (0.0, 1.0, 2.0)]);
+
+    // A mouse is not ours.
+    assert!(!emit(&area, &event(gdk::EventType::MotionNotify, None)));
+    assert!(!emit(&area, &event(gdk::EventType::ButtonPress, None)));
+    pump();
+    assert!(take().is_empty());
+
+    // Switched off: nothing goes out and barrel buttons reach WebKit.
+    enabled.store(false, Ordering::Relaxed);
+    assert!(!emit(
+        &area,
+        &event(gdk::EventType::ButtonPress, Some(&pen))
+    ));
+    emit(&area, &event(gdk::EventType::MotionNotify, Some(&pen)));
+    pump();
+    assert!(take().is_empty());
+    enabled.store(true, Ordering::Relaxed);
+
+    // Proximity out, even without the pen's device on the event.
+    emit(&area, &event(gdk::EventType::ProximityOut, None));
+    let msgs = take();
+    assert_eq!(header(msgs.last().unwrap())[1], 6.0);
+
+    // Proximity out with nothing near changes nothing.
+    emit(&area, &event(gdk::EventType::ProximityOut, None));
+    assert!(take().is_empty());
+    window.close();
+    pump();
+}

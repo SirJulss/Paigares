@@ -1,0 +1,95 @@
+# Screen: Papierkorb (Trash)
+
+| Field | Value |
+| --- | --- |
+| Id | `trash` |
+| Milestone | Test 1 (20 December 2026) |
+| Scope tier | v1 |
+| Spec status | built; the official beauty round has not run |
+| Depends on | `library` |
+
+## Job
+
+Rarely, the student brings back a course, lecture or page they moved to the trash, or deletes it for good. Any input, mostly R1. A rare screen (tier 8).
+
+## Pattern
+
+- **Pattern:** List (Pattern 1) with E3 (count line, no pagination below 50 rows).
+- **Anatomy:** header: ‹ Zurück, H1 "Papierkorb", ⋮ (Papierkorb leeren; only with items). Count line "3 Einträge". L1 frame, newest first; 72 dp rows: name ("Seite 4, Vorlesung 3", "Vorlesung 9" or the course name), meta ("Programmieren, wird am 12.01.2027 gelöscht"), trailing Wiederherstellen (text button) and a row ⋮ with Endgültig löschen.
+- **Endgültig löschen** and **Papierkorb leeren** are irreversible: a confirmation dialog (`alertdialog`) that names the item ("„Vorlesung 9“ endgültig löschen?"), says it cannot be undone, Abbrechen focused, the danger button "Endgültig löschen".
+- **Wiederherstellen** is reversible: the row goes, a toast "„Vorlesung 9“ ist wiederhergestellt." with Rückgängig; focus moves to the next row.
+- **Narrow line:** the meta wraps; Wiederherstellen stays visible, ⋮ next to it.
+
+## Behaves
+
+| Container | Behave key | Trigger | What the user sees |
+| --- | --- | --- | --- |
+| List | `table.loading` | after 100 ms | skeleton rows |
+| | `table.empty` | nothing in the trash | "Der Papierkorb ist leer" and how long things stay |
+| | `table.ready` | items | count and rows |
+| | `table.loadError` | `trash.list` failed | message with Erneut versuchen |
+| Row | `action.undo` | Wiederherstellen | toast with Rückgängig |
+| Dialog | `dialog.confirm` | Endgültig löschen, Papierkorb leeren | named confirmation, Cancel focused |
+| | `dialog.error` | purge failed | message inside the dialog, it stays open |
+
+## Compare
+
+No real product opened (UXKIN unreachable). Desktop and phone trash conventions: items with the date they go, Restore per item, Empty trash in the overflow with a confirmation. Paigares follows them; the empty state says what happens after 30 days.
+
+## Copy
+
+| Key | Deutsch | English |
+| --- | --- | --- |
+| `trash_title` | Papierkorb | Trash |
+| `trash_count` | 3 Einträge | 3 items |
+| `trash_item_page` | Seite 4, Vorlesung 3 | Page 4, lecture 3 |
+| `trash_item_meta` | Programmieren, wird am 12.01.2027 gelöscht | Programming, deleted on 1/12/2027 |
+| `action_trash_restore` | Wiederherstellen | Restore |
+| `action_trash_purge` | Endgültig löschen | Delete permanently |
+| `purge_title` | „Vorlesung 9“ endgültig löschen? | Delete “Lecture 9” permanently? |
+| `trash_purge_body` | Das lässt sich nicht rückgängig machen. | This can’t be undone. |
+| `trash_empty_confirm_title` | 3 Einträge endgültig löschen? | Delete 3 items permanently? |
+| `trash_empty_title`, `trash_empty_body` | Der Papierkorb ist leer; Kurse, Vorlesungen und Seiten bleiben hier 30 Tage, danach löscht Paigares sie endgültig. | The trash is empty; … |
+
+## Registry actions
+
+| Action id | Label de / en | Icon | Shortcut | Frequency here | Compact | Medium | Expanded | Visible when |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `nav.back` | Zurück / Back | chevron-left | Alt+← | L | header | header | header | |
+| `more.open` | Mehr / More | ellipsis-vertical | – | L | header | header | header | items exist |
+| `trash.restore` | Wiederherstellen / Restore | rotate-ccw | – | R | row | row | row | |
+| `trash.purge` | Endgültig löschen / Delete permanently | trash-2 | – | R | context (row ⋮) | same | same | |
+| `trash.empty` | Papierkorb leeren / Empty trash | trash-2 | – | R | menu | menu | menu | items exist |
+
+Controls at rest: 2 (rows exempt). The dialog has 2 controls.
+
+## States
+
+| State | How to reach it | Screenshot name |
+| --- | --- | --- |
+| Ready | demo data (one lecture in the trash) plus a trashed page | `trash-ready` |
+| Empty | `?mock=empty` | `trash-empty` |
+| Confirm | row ⋮ › Endgültig löschen | `trash-confirm` |
+| Loading, Error | `latency=1500`; `?mock=fail` | `trash-loading`, `trash-error` |
+| Dark theme | all above | `*-dark` |
+
+## Acceptance criteria
+
+1. Restoring a lecture removes its row, shows the toast, and the lecture is back in its course.
+2. Endgültig löschen opens a dialog that names the item, with Abbrechen focused; Esc closes it without deleting.
+3. Papierkorb leeren names the count and empties the list.
+4. Keyboard alone: every row's Wiederherstellen and ⋮ are reachable with Tab.
+
+## Performance
+
+Row 5: one call per action.
+
+## Beauty round
+
+| Date | Loop | Minimalismus | Gesamtwirkung hell | Gesamtwirkung dunkel | Praktikabilität | Zu viel? | Result | Evidence |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| | 1 | | | | | | not run | none yet |
+
+## Open questions
+
+none

@@ -3318,7 +3318,9 @@ name = "paigares-app"
 version = "0.4.0-alpha.0"
 dependencies = [
  "paigares-core",
+ "paigares-ink",
  "paigares-model",
+ "paigares-testkit",
  "serde_json",
  "tauri",
  "tauri-build",
@@ -3475,8 +3477,10 @@ dependencies = [
 name = "paigares-testkit"
 version = "0.4.0-alpha.0"
 dependencies = [
+ "paigares-core",
  "paigares-ink",
  "paigares-model",
+ "tempfile",
 ]
 
 [[package]]
@@ -4939,8 +4943,13 @@ dependencies = [
 name = "tauri-plugin-paigares-pen"
 version = "0.4.0-alpha.0"
 dependencies = [
+ "gtk",
+ "proptest",
+ "serde",
+ "serde_json",
  "tauri",
  "tauri-plugin",
+ "webkit2gtk",
 ]
 
 [[package]]

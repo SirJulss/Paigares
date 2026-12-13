@@ -1,12 +1,31 @@
 # paigares-ink
 
-Stroke format v1, quantisation and (later) the ink geometry shared by screen, PDF and model crops.
+Stroke format v1, quantisation and the ink geometry shared by screen, PDF and model crops.
 `no_std` with `alloc`; maths only through `libm`, so native and wasm32 builds agree bit for bit.
 
 A stroke is one immutable binary value, stored in the page document under its UUIDv7
 (`ink: Map StrokeId -> Bytes`). Moving, scaling and recolouring never rewrite it; they live in the
 separate `ink_xf` and `ink_style` maps. Raw samples are stored; smoothing happens at render time
 under the render profile in byte 3, so a new profile never changes old strokes.
+
+## Modules
+
+| Module | What |
+|---|---|
+| `codec`, `stroke`, `varint`, `quant` | Stroke format v1 and its quantisation (below) |
+| `pipeline` | The one way from a stroke to a shape (ADR-0003): quanta, 1€ filter, transform, pressure curve, outline. `outline`, `outline_path`, `ink_bounds`, `centre_line`, and `LiveStroke` for the stroke under the pen |
+| `filter` | The 1€ filter on positions and the pressure curve; both causal |
+| `outline` | The outline polygon: a port of perfect-freehand 1.2.3 as a streaming state machine (`Outliner`: `push`, `commit`, `tip`, `finish`). MIT, notice in `LICENSE-perfect-freehand`; what differs from the original is listed at the top of the file |
+| `path` | Path commands (`move`, `line`, `quad`, `close` as `f32`) and the rule that turns a polygon into a smooth closed shape |
+| `profile` | Render profiles: the numbers behind byte 3, per tool. Profile 1 is pinned by a test |
+| `geom` | Points, rectangles, the affine transform of `ink_xf`, capsules (the eraser between two samples), point in polygon |
+| `grid`, `scene` | A page's strokes by handle with a uniform grid index: stroke eraser hit test, precise eraser, lasso, tap pick, bounds |
+| `erase` | The exact split of the precise eraser: cuts are new samples on the cut segment; what remains are new strokes |
+| `selftest` | A digest of the whole pipeline over generated strokes; equal on every platform |
+
+`docs/ink/engine.md` explains how the ink engine uses them. The WebAssembly interface for
+`@paigares/ink` is the crate in `wasm/` (`paigares-ink-wasm`): plain exports over two byte
+buffers, layouts in `wasm/src/lib.rs`.
 
 ## Stroke format v1
 
@@ -70,4 +89,16 @@ synthetic stroke; SP-LORO requires at most 6 bytes per point.
   a separate encoder. A change to the layout fails here; it needs format version 2.
 - `tests/reject.rs`: one test per validation rule.
 - `tests/size.rs`: the size check above.
+- `tests/engine.rs`: property tests for the engine. The outline is finite, closed and inside
+  `ink_bounds`; the pieces the live layer commits and its last tip hold exactly the curves of the
+  stored stroke's outline, whatever the batches; the precise eraser keeps every sample outside the
+  eraser, once and in order, reaches no deeper than its tolerance, yields valid strokes and cuts
+  nothing twice; the winding test agrees with rectangles; the page index answers like a search
+  through every stroke.
+- `tests/determinism.rs` and `tests/golden/pipeline-digests.txt`: the digest of `selftest` for
+  four seeds (4,800 generated strokes). `packages/ink/src/wasm/determinism.test.ts` holds the
+  wasm32 build to the same file, so native and wasm32 give identical output. A changed digest
+  means stored strokes would look different or the tools would decide differently; that needs a
+  new render profile or a deliberate new line (`PAIGARES_BLESS=1`).
+- `wasm/tests/abi.rs`: the WebAssembly interface, run natively through its buffers.
 - `fuzz/fuzz_targets/stroke_decode.rs` (nightly, cargo-fuzz).

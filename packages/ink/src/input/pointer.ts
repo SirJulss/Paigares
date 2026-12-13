@@ -70,14 +70,15 @@ class PointerSource implements InputSource {
     const useRaw = this.#options.raw === true && 'onpointerrawupdate' in target;
     const noPen = this.#options.noPen === true;
 
-    const learn = (change: Partial<InputCaps>) => {
-      let changed = false;
-      for (const key of Object.keys(change) as (keyof InputCaps)[]) {
-        if (change[key] === true && !this.caps[key]) changed = true;
+    /** Remembers what the hardware can do; a capability that was seen once stays. */
+    const learn = (seen: Partial<InputCaps>) => {
+      let next: InputCaps | undefined;
+      for (const key of Object.keys(seen) as (keyof InputCaps)[]) {
+        if (seen[key] === true && !this.caps[key]) next = { ...(next ?? this.caps), [key]: true };
       }
-      if (!changed) return;
-      this.caps = { ...this.caps, ...change };
-      sink.caps?.(this.caps);
+      if (!next) return;
+      this.caps = next;
+      sink.caps?.(next);
     };
 
     const pack = (events: readonly PointerEvent[], kind: SampleKind) => {

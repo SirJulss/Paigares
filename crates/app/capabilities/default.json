@@ -7,7 +7,9 @@
   ],
   "permissions": [
     "allow-call",
+    "allow-call-bin",
     "allow-subscribe",
+    "allow-unsubscribe",
     "dialog:allow-open",
     "dialog:allow-save",
     "fs:allow-read-file",

@@ -1,0 +1,465 @@
+<!--
+  Kurs (docs/screens/course.md). Pattern 2, Detail / Record: header with ‹, the name, the one
+  primary action Mitschreiben and ⋮ (Umbenennen, Papier…, Kurs in den Papierkorb); a meta line;
+  the Vorlesungen in an L1 list frame, newest first. Umbenennen edits the name in place with no
+  layout shift (vectorlab surfaces); Papier… is an anchored popover whose choices apply at once
+  and are undoable; the trash is reversible, so no dialog (E1) but a toast with Rückgängig.
+-->
+<script lang="ts">
+  import type { Course, PaperFormat, PaperPattern } from '@paigares/api';
+  import { LIMITS } from '@paigares/api';
+  import { m } from '@paigares/i18n/messages';
+  import { onMount, tick } from 'svelte';
+  import { provide } from '../actions/handlers';
+  import { actionById } from '../actions/registry';
+  import { labelOf, menuItem } from '../actions/run';
+  import { placeOf, type ActionContext } from '../actions/types';
+  import Button from '../components/Button.svelte';
+  import Icon from '../components/Icon.svelte';
+  import IconButton from '../components/IconButton.svelte';
+  import Menu from '../components/Menu.svelte';
+  import Popover from '../components/Popover.svelte';
+  import Segmented from '../components/Segmented.svelte';
+  import { app } from '../lib/app.svelte';
+  import { errorText, titleError } from '../lib/errors';
+  import { formatDate } from '../lib/format';
+  import type { Locale } from '../lib/locale';
+  import { Resource } from '../lib/resource.svelte';
+  import { hashOf, router } from '../lib/router.svelte';
+  import { screen } from '../lib/screen.svelte';
+  import { toasts } from '../lib/toast.svelte';
+
+  interface Props {
+    ctx: ActionContext;
+    locale: Locale;
+    course: string;
+  }
+
+  let { ctx, locale, course: id }: Props = $props();
+
+  const course = new Resource<Course>(() => app.core.call('course.get', { course: id }));
+  const lectures = $derived(
+    [...(course.data?.sections ?? [])]
+      .filter((s) => s.kind === 'lecture')
+      .sort((a, b) => b.number - a.number),
+  );
+
+  $effect(() => {
+    screen.extras = { empty: course.data !== undefined && lectures.length === 0 };
+  });
+
+  const back = actionById('nav.back');
+  const more = actionById('more.open');
+  const start = actionById('lecture.start');
+
+  let menuOpen = $state(false);
+  let paperOpen = $state(false);
+  let renaming = $state(false);
+  let draft = $state('');
+  let renameError: string | undefined = $state();
+  let starting = $state(false);
+  let moreButton: HTMLButtonElement | undefined = $state();
+  let nameInput: HTMLInputElement | undefined = $state();
+  const uid = $props.id();
+
+  const patterns = $derived<{ value: PaperPattern; label: string }[]>([
+    { value: 'grid', label: m.paper_grid() },
+    { value: 'lined', label: m.paper_lined() },
+    { value: 'dotted', label: m.paper_dotted() },
+    { value: 'blank', label: m.paper_blank() },
+  ]);
+  const formats = $derived<{ value: PaperFormat; label: string }[]>([
+    { value: 'a4', label: m.paper_a4() },
+    { value: 'endless', label: m.paper_endless() },
+  ]);
+
+  const paperName = (pattern: PaperPattern, format: PaperFormat) =>
+    `${patterns.find((p) => p.value === pattern)?.label}, ${formats.find((f) => f.value === format)?.label}`;
+
+  async function takeNotes() {
+    if (starting || !app.backend) return;
+    starting = true;
+    try {
+      const created = await app.backend.call('section.create', {
+        session: app.session,
+        id: app.ids.next(),
+        course: id,
+      });
+      app.noteUndo(created.undo);
+      router.go({ name: 'editor', course: id, section: created.section.id, page: created.page });
+    } catch (error) {
+      toasts.show({ message: errorText(error), error: true });
+    } finally {
+      starting = false;
+    }
+  }
+
+  async function startRename() {
+    draft = course.data?.title ?? '';
+    renameError = undefined;
+    renaming = true;
+    await tick();
+    nameInput?.select();
+  }
+
+  async function saveRename() {
+    if (!app.backend || !course.data) return;
+    if (draft.trim() === course.data.title) {
+      renaming = false;
+      return;
+    }
+    renameError = titleError(draft, LIMITS.titleMax);
+    if (renameError) return;
+    try {
+      const applied = await app.backend.call('course.rename', {
+        session: app.session,
+        course: id,
+        title: draft.trim(),
+      });
+      app.noteUndo(applied.undo);
+      renaming = false;
+      await course.load();
+    } catch (error) {
+      renameError = errorText(error);
+    }
+  }
+
+  async function setPaper(patch: { pattern?: PaperPattern; format?: PaperFormat }) {
+    if (!app.backend || !course.data) return;
+    try {
+      const applied = await app.backend.call('course.set_paper', {
+        session: app.session,
+        course: id,
+        paper: { ...course.data.paper, ...patch },
+      });
+      app.noteUndo(applied.undo);
+      await course.load();
+    } catch (error) {
+      toasts.show({ message: errorText(error), error: true });
+    }
+  }
+
+  async function trash() {
+    if (!app.backend || !course.data) return;
+    const name = course.data.title;
+    try {
+      const applied = await app.backend.call('course.trash', { session: app.session, course: id });
+      app.noteUndo(applied.undo);
+      router.go({ name: 'library' });
+      toasts.show({
+        message: m.toast_course_trashed({ name }),
+        action: { label: m.action_edit_undo(), run: () => app.step('undo') },
+      });
+    } catch (error) {
+      toasts.show({ message: errorText(error), error: true });
+    }
+  }
+
+  onMount(() => {
+    const stop = app.core.events([{ topic: 'course', course: id }], () => void course.load());
+    void course.load();
+    const handlers = [
+      provide('nav.back', () => router.back()),
+      provide('more.open', () => {
+        menuOpen = !menuOpen;
+      }),
+      provide('lecture.start', () => takeNotes()),
+      provide('course.rename', () => startRename()),
+      provide('course.paper', () => {
+        paperOpen = true;
+      }),
+      provide('course.trash', () => trash()),
+    ];
+    return () => {
+      stop();
+      handlers.forEach((release) => release());
+      screen.extras = {};
+    };
+  });
+
+  const menuGroups = $derived([
+    ['course.rename', 'course.paper'].map((a) => menuItem(actionById(a), ctx, locale)),
+    [menuItem(actionById('course.trash'), ctx, locale, { danger: true })],
+  ]);
+</script>
+
+<main
+  class={['screen-page', 'course', { compact: ctx.width === 'compact' }]}
+  aria-labelledby="{uid}-title"
+>
+  <header class="screen-header">
+    <span class="back">
+      <IconButton
+        label={labelOf(back, locale)}
+        icon="chevron-left"
+        shortcut={back.shortcut}
+        action={back.id}
+        place="header"
+        onclick={() => void back.run(ctx)}
+      />
+    </span>
+    <div class="title-box">
+      <h1 id="{uid}-title" class:hidden={renaming}>{course.data?.title ?? ''}</h1>
+      {#if renaming}
+        <input
+          bind:this={nameInput}
+          bind:value={draft}
+          class="title-input"
+          data-place="header"
+          aria-label={m.course_name_label()}
+          aria-invalid={renameError ? 'true' : undefined}
+          aria-describedby="{uid}-rename-help"
+          oninput={() => (renameError = undefined)}
+          onblur={() => void saveRename()}
+          onkeydown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              void saveRename();
+            } else if (event.key === 'Escape') {
+              event.preventDefault();
+              renaming = false;
+            }
+          }}
+        />
+      {/if}
+    </div>
+    {#if placeOf(start, ctx) === 'header'}
+      <Button
+        variant="primary"
+        data-action={start.id}
+        data-place="header"
+        aria-busy={starting}
+        aria-keyshortcuts="N"
+        onclick={() => void start.run(ctx)}
+      >
+        <Icon name="notebook-pen" />{labelOf(start, locale)}
+      </Button>
+    {/if}
+    <IconButton
+      bind:ref={moreButton}
+      label={labelOf(more, locale)}
+      icon="ellipsis-vertical"
+      action={more.id}
+      place="header"
+      haspopup="menu"
+      expanded={menuOpen}
+      onclick={() => void more.run(ctx)}
+    />
+  </header>
+
+  <!-- The line under the name: what the course holds, or the rename hint or error. -->
+  <p class="meta" id="{uid}-rename-help" class:error={renameError}>
+    {#if renaming}
+      {renameError ?? m.course_rename_hint()}
+    {:else if course.data}
+      {m.course_count_lectures({ count: lectures.length })}, {paperName(
+        course.data.paper.pattern,
+        course.data.paper.format,
+      )}
+    {/if}
+  </p>
+
+  {#if course.failed}
+    <section class="screen-frame">
+      <div class="screen-message" role="alert" data-place="content">
+        <p>{m.course_load_error()}</p>
+        <div class="actions">
+          <Button variant="secondary" onclick={() => router.go({ name: 'library' })}>
+            {m.action_nav_back()}
+          </Button>
+        </div>
+      </div>
+    </section>
+  {:else if course.loading}
+    <section class="screen-frame" aria-busy="true" aria-label={m.course_lectures_title()}>
+      {#if course.slow}
+        {#each [0, 1, 2] as i (i)}<div class="screen-skeleton">
+            <span></span><span></span>
+          </div>{/each}
+      {/if}
+    </section>
+  {:else}
+    <!-- The meta line already counts the lectures; the heading is for screen readers only
+         (ui-ux-behaves copy-check: no stuttering). -->
+    <h2 class="visually-hidden" id="{uid}-lectures">{m.course_lectures_title()}</h2>
+    <section class="screen-frame" aria-labelledby="{uid}-lectures">
+      {#if lectures.length === 0}
+        <div class="screen-message">
+          <h3>{m.course_empty_title()}</h3>
+          <p>{m.course_empty_body()}</p>
+          {#if ctx.width !== 'compact'}
+            <div class="actions">
+              <Button
+                variant="primary"
+                data-action={start.id}
+                data-place="content"
+                aria-busy={starting}
+                onclick={() => void start.run(ctx)}
+              >
+                <Icon name="notebook-pen" />{labelOf(start, locale)}
+              </Button>
+            </div>
+          {/if}
+        </div>
+      {:else}
+        <ul>
+          {#each lectures as lecture (lecture.id)}
+            <li>
+              <a
+                class="screen-row"
+                data-place="row"
+                href={hashOf({
+                  name: 'editor',
+                  course: id,
+                  section: lecture.id,
+                  ...(lecture.first_page ? { page: lecture.first_page } : {}),
+                })}
+              >
+                <span class="lines">
+                  <span class="name">{m.section_lecture({ number: lecture.number })}</span>
+                  <span class="meta-row">
+                    {m.lecture_meta({
+                      pages: lecture.pages,
+                      date: formatDate(lecture.created_at, locale),
+                    })}
+                  </span>
+                </span>
+                <span class="chevron"><Icon name="chevron-right" /></span>
+              </a>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </section>
+  {/if}
+
+  {#if placeOf(start, ctx) === 'content' && ctx.width === 'compact'}
+    <div class="thumb">
+      <Button
+        variant="primary"
+        data-action={start.id}
+        data-place="content"
+        aria-busy={starting}
+        onclick={() => void start.run(ctx)}
+      >
+        <Icon name="notebook-pen" />{labelOf(start, locale)}
+      </Button>
+    </div>
+  {/if}
+</main>
+
+{#if menuOpen}
+  <Menu
+    anchor={moreButton}
+    label={labelOf(more, locale)}
+    groups={menuGroups}
+    onclose={() => (menuOpen = false)}
+  />
+{/if}
+
+{#if paperOpen && course.data}
+  <Popover anchor={moreButton} label={m.paper_title()} onclose={() => (paperOpen = false)}>
+    <div class="paper">
+      <Segmented
+        label={m.paper_pattern()}
+        options={patterns}
+        value={course.data.paper.pattern}
+        onchange={(pattern) => void setPaper({ pattern })}
+      />
+      <Segmented
+        label={m.paper_format()}
+        options={formats}
+        value={course.data.paper.format}
+        onchange={(format) => void setPaper({ format })}
+      />
+      <p class="hint">{m.paper_hint()}</p>
+    </div>
+  </Popover>
+{/if}
+
+<style>
+  /* Name and field share one box, so entering the edit moves nothing (vectorlab surfaces). */
+  .title-box {
+    display: grid;
+    flex: 1;
+    align-items: center;
+    min-width: 0;
+    min-height: var(--size-target);
+  }
+
+  .title-box > * {
+    grid-area: 1 / 1;
+  }
+
+  .hidden {
+    visibility: hidden;
+  }
+
+  .title-input {
+    width: 100%;
+    min-width: 0;
+    margin: 0;
+    border: 0;
+    border-radius: var(--radius-control);
+    padding: 0;
+    min-height: var(--size-target);
+    background: var(--surface-raised);
+    color: var(--text);
+    font: var(--type-h1);
+    outline: var(--focus-width) solid var(--focus);
+    outline-offset: var(--focus-offset);
+  }
+
+  .title-input[aria-invalid='true'] {
+    outline-color: var(--danger);
+  }
+
+  .meta {
+    min-height: var(--type-secondary-line);
+    margin-bottom: var(--space-16);
+    color: var(--text-muted);
+    font: var(--type-secondary);
+  }
+
+  .meta.error {
+    color: var(--danger);
+  }
+
+  .screen-message h3 {
+    font: var(--type-h4);
+  }
+
+  .meta-row {
+    color: var(--text-muted);
+    font: var(--type-secondary);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .paper {
+    display: grid;
+    gap: var(--space-16);
+    max-width: calc(var(--space-64) * 6);
+  }
+
+  .hint {
+    color: var(--text-muted);
+    font: var(--type-secondary);
+  }
+
+  /* Phones: Mitschreiben at the foot of the screen, full width, in thumb reach. */
+  .compact {
+    padding-bottom: calc(var(--bar-bottom) + var(--space-24));
+  }
+
+  .thumb {
+    position: fixed;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    display: grid;
+    padding: var(--space-8) max(var(--space-page), env(safe-area-inset-right))
+      max(var(--space-8), env(safe-area-inset-bottom))
+      max(var(--space-page), env(safe-area-inset-left));
+    background: var(--bg);
+  }
+</style>

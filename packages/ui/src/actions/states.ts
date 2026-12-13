@@ -1,5 +1,5 @@
 // The resting states the registry gate covers, each in its fullest form: Redo already in its
-// reserved slot, the 0.3 import row shown. A new screen adds its states here.
+// reserved slot. A new screen adds its states here.
 
 import type { Gesture, Violation } from './budget';
 import type { RestState } from './types';
@@ -15,71 +15,32 @@ export interface OpenViolation {
  * Known violations, each waiting for a decision. The registry test fails on any other violation
  * and on an entry here that no longer occurs, so this list only shrinks.
  */
-export const OPEN_VIOLATIONS: readonly OpenViolation[] = [
-  {
-    rule: 'budget',
-    state: 'Übungsblatt, mittel',
-    reason:
-      'The plan gives the medium and expanded bar 11 controls at rest and 12 with Redo. ' +
-      '"Abgeben" in the sheet header counts too (Zählregel: every tappable element at rest), so ' +
-      'the exercise sheet has 13. Either one bar action moves into ⋮ on the sheet, or the owner ' +
-      'exempts the sheet header. Decided when the sheet screen is designed (block M4, release 0.6).',
-  },
-];
+export const OPEN_VIOLATIONS: readonly OpenViolation[] = [];
 
-export const REST_STATES: readonly RestState[] = [
-  {
-    name: 'Bibliothek, erster Start, kompakt',
-    ctx: { screen: 'library', width: 'compact', empty: true, legacyNotes: true },
-  },
-  {
-    name: 'Bibliothek, erster Start, mittel',
-    ctx: { screen: 'library', width: 'medium', empty: true, legacyNotes: true },
-  },
-  {
-    name: 'Bibliothek, erster Start, breit',
-    ctx: { screen: 'library', width: 'expanded', empty: true, legacyNotes: true },
-  },
-  {
-    name: 'Vorlesung, kompakt, Lesen',
-    ctx: { screen: 'editor', width: 'compact', mode: 'read' },
-  },
-  {
-    name: 'Vorlesung, kompakt, Schreiben',
-    ctx: { screen: 'editor', width: 'compact', mode: 'write', canRedo: true },
-  },
-  {
-    name: 'Vorlesung, mittel',
-    ctx: { screen: 'editor', width: 'medium', canRedo: true },
-  },
-  {
-    name: 'Vorlesung, breit',
-    ctx: { screen: 'editor', width: 'expanded', canRedo: true },
-  },
-  {
-    name: 'Übungsblatt, mittel',
-    ctx: { screen: 'sheet', width: 'medium', canRedo: true },
-  },
-  {
-    name: 'Karten lernen, Vorderseite',
-    ctx: { screen: 'study', width: 'compact' },
-  },
-  {
-    name: 'Karten lernen, Rückseite',
-    ctx: { screen: 'study', width: 'compact', revealed: true },
-  },
-];
+const widths = ['compact', 'medium', 'expanded'] as const;
+const names = { compact: 'kompakt', medium: 'mittel', expanded: 'breit' } as const;
 
-/** The plan's gestures and the action that is each one's visible alternative. */
+export const REST_STATES: readonly RestState[] = widths.flatMap((width) => [
+  {
+    name: `Bibliothek, erster Start, ${names[width]}`,
+    ctx: { screen: 'library', width, empty: true },
+  },
+  { name: `Bibliothek, ${names[width]}`, ctx: { screen: 'library', width } },
+  { name: `Kurs, ${names[width]}`, ctx: { screen: 'course', width } },
+  {
+    name: `Vorlesung, ${names[width]}`,
+    ctx: { screen: 'editor', width, canRedo: true, hasClipboard: true },
+  },
+  { name: `Einstellungen, ${names[width]}`, ctx: { screen: 'settings', width } },
+  { name: `Papierkorb, ${names[width]}`, ctx: { screen: 'trash', width, hasItems: true } },
+]);
+
+/** The plan's gestures in Test 1 and the action that is each one's visible alternative. */
 export const GESTURES: readonly Gesture[] = [
   { id: 'pinch', action: 'zoom.in' },
   { id: 'two-finger-tap', action: 'edit.undo' },
   { id: 'three-finger-tap', action: 'edit.redo' },
-  { id: 'scribble', action: 'tool.eraser' },
-  { id: 'hold-to-snap', action: 'sel.straighten' },
   { id: 'eraser-end', action: 'tool.eraser' },
   { id: 'barrel-button', action: 'tool.eraser' },
-  { id: 'margin-mark', action: 'sel.mark' },
-  { id: 'long-press', action: 'edit.paste' },
   { id: 'drag-selection', action: 'sel.move' },
 ];

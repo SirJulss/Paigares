@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-now"
+description = "Enables the now command without any pre-configured scope."
+commands.allow = ["now"]
+
+[[permission]]
+identifier = "deny-now"
+description = "Denies the now command without any pre-configured scope."
+commands.deny = ["now"]

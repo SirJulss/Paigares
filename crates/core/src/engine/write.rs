@@ -122,8 +122,8 @@ impl Engine {
                     let v = LoroValue::from(title.as_str());
                     e.set(txn, slot(a.id, key::META, notebook::TITLE), Some(v))?;
                 } else {
-                    let nb =
-                        notebook::new_notebook(&title, Paper::default(), now).map_err(internal)?;
+                    let nb = notebook::new_notebook(&title, Paper::default(), now, Some(txn.peer))
+                        .map_err(internal)?;
                     e.swept.insert(a.id);
                     e.create(txn, a.id, DocKind::Notebook, None, nb)?;
                 }
@@ -178,7 +178,7 @@ impl Engine {
         now: u64,
     ) -> Result<(), ApiError> {
         if !self.catalogue.contains_key(&page) {
-            let doc = new_page_at(course, now).map_err(internal)?;
+            let doc = new_page_at(course, now, Some(txn.peer)).map_err(internal)?;
             self.create(txn, page, DocKind::Page, Some(course), doc)?;
         }
         let entry = PageEntry {

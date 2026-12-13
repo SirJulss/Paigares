@@ -24,6 +24,8 @@ export const MAX_CONTACT_PX = 35;
 /** A tap lasts less than this, in ms, and moves less than {@link TAP_SLOP_PX}. */
 export const TAP_MS = 250;
 export const TAP_SLOP_PX = 10;
+/** Two fingers zoom once their distance changed by this share; until then they only scroll. */
+export const PINCH_SLOP = 0.08;
 
 /** What a contact does. `draw` uses the active tool; `erase` is the eraser end or barrel button. */
 export type StrokeRole = 'draw' | 'erase';
@@ -54,8 +56,13 @@ export interface InputActions {
   strokeCancel(): void;
   /** Fingers moved the page by (dx, dy). */
   pan(dx: number, dy: number): void;
-  /** Fingers scaled the page by `factor` around (x, y). */
+  /**
+   * Fingers scaled the page by `factor` around (x, y), relative to the step before. Two
+   * fingers report one at a time, so the factors of a plain two-finger scroll wobble around 1.
+   */
   zoom(factor: number, x: number, y: number): void;
+  /** One or two fingers start to move the page: the reference for the steps that follow. */
+  navStart?(): void;
   /** A tap with two or three fingers. */
   tap(fingers: 2 | 3): void;
   /** The first pen contact or hover on this device. */
@@ -131,6 +138,13 @@ export class InputController {
   #navY = 0;
   #navSpread = 0;
   #navCount = 0;
+  /** Fingers that have reported since the last navigation step. */
+  readonly #fresh = new Set<number>();
+  /** The finger that moves alone while the other one rests. */
+  #solo: number | undefined;
+  /** The spread when two fingers started to navigate; a pinch begins once it changed by 8 %. */
+  #pinchBase = 0;
+  #pinching = false;
 
   constructor(config: InputConfig, actions: InputActions) {
     this.#cfg = { ...config };
@@ -385,7 +399,7 @@ export class InputController {
           return;
         }
         if (this.#ended === id) return;
-        this.#navigate(time);
+        this.#navigate(time, id);
         break;
       }
       case 'up':
@@ -438,30 +452,60 @@ export class InputController {
   /** Forgets the reference of the navigating fingers, so a changed finger count does not jump. */
   #resetNav(): void {
     this.#navCount = 0;
+    this.#fresh.clear();
+    this.#solo = undefined;
   }
 
-  #navigate(time: number): void {
+  #navigate(time: number, id: number): void {
     const fingers = this.#accepted();
     if (fingers.length === 0) return;
     const a = fingers[0] as Touch;
     const b = fingers[1];
+    // Two fingers report one after the other. A step is taken when both have reported, or
+    // when one reports while the other rests; so a scroll with two fingers never looks like a
+    // pinch.
+    if (b) {
+      const other = a.id === id ? b.id : a.id;
+      if (this.#solo !== id) {
+        if (this.#fresh.has(other)) {
+          this.#solo = undefined;
+        } else if (this.#fresh.has(id)) {
+          // The second report in a row: the other finger rests.
+          this.#solo = id;
+        } else {
+          this.#fresh.add(id);
+          this.#solo = undefined;
+          return;
+        }
+      }
+    }
+    this.#fresh.clear();
     if (!this.#navigating) {
       const moved = fingers.some((t) => Math.hypot(t.x - t.x0, t.y - t.y0) >= TAP_SLOP_PX);
       if (!moved && time - this.#sessionStart < TAP_MS) return;
       this.#navigating = true;
       this.#sessionMoved = true;
-      this.#resetNav();
+      this.#navCount = 0;
     }
     const cx = b ? (a.x + b.x) / 2 : a.x;
     const cy = b ? (a.y + b.y) / 2 : a.y;
     const spread = b ? Math.hypot(a.x - b.x, a.y - b.y) : 0;
     const count = b ? 2 : 1;
-    if (this.#navCount === count && !this.#penDown) {
+    if (this.#navCount !== count) {
+      this.#pinchBase = spread;
+      this.#pinching = false;
+      this.#act.navStart?.();
+    } else if (!this.#penDown) {
       const dx = cx - this.#navX;
       const dy = cy - this.#navY;
       if (dx !== 0 || dy !== 0) this.#act.pan(dx, dy);
-      if (count === 2 && this.#navSpread > 0 && spread > 0 && spread !== this.#navSpread) {
-        this.#act.zoom(spread / this.#navSpread, cx, cy);
+      if (count === 2 && spread > 0 && this.#pinchBase > 0) {
+        if (this.#pinching) {
+          if (spread !== this.#navSpread) this.#act.zoom(spread / this.#navSpread, cx, cy);
+        } else if (Math.abs(spread / this.#pinchBase - 1) > PINCH_SLOP) {
+          // The zoom starts here, without a jump.
+          this.#pinching = true;
+        }
       }
     }
     this.#navX = cx;

@@ -1,0 +1,11 @@
+"$schema" = "schemas/schema.json"
+
+[default]
+description = "The Linux pen helper: subscribe a WebView to pen batches, read the status and the helper's clock, and switch it on or off."
+permissions = [
+    "allow-subscribe",
+    "allow-unsubscribe",
+    "allow-status",
+    "allow-now",
+    "allow-set-enabled",
+]

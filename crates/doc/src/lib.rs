@@ -191,7 +191,17 @@ pub enum DocError {
 /// A new, empty document of `kind` with `meta.kind` and `meta.schema` set and committed.
 /// Pages get their course with [`new_page`].
 pub fn new_doc(kind: DocKind) -> Result<LoroDoc, DocError> {
+    new_doc_as(kind, None)
+}
+
+/// Like [`new_doc`], written by the given Loro peer: a session that creates a document writes
+/// all of it, the header included, under its own peer, so every operation of the document
+/// belongs to a peer the `peers` map names.
+pub fn new_doc_as(kind: DocKind, peer: Option<u64>) -> Result<LoroDoc, DocError> {
     let doc = LoroDoc::new();
+    if let Some(peer) = peer {
+        doc.set_peer_id(peer)?;
+    }
     let meta = doc.get_map(key::META);
     meta.insert(key::KIND, kind.as_str())?;
     meta.insert(key::SCHEMA, i64::from(kind.schema()))?;
@@ -209,11 +219,13 @@ pub fn new_page(notebook: DocId) -> Result<LoroDoc, DocError> {
     Ok(doc)
 }
 
-/// A new page of the course `notebook`, created at `created` (ms since the Unix epoch).
-pub fn new_page_at(notebook: DocId, created: u64) -> Result<LoroDoc, DocError> {
-    let doc = new_page(notebook)?;
-    doc.get_map(key::META)
-        .insert(key::CREATED, created as i64)?;
+/// A new page of the course `notebook`, created at `created` (ms since the Unix epoch) and
+/// written by `peer` (see [`new_doc_as`]).
+pub fn new_page_at(notebook: DocId, created: u64, peer: Option<u64>) -> Result<LoroDoc, DocError> {
+    let doc = new_doc_as(DocKind::Page, peer)?;
+    let meta = doc.get_map(key::META);
+    meta.insert(key::NOTEBOOK, notebook.to_string())?;
+    meta.insert(key::CREATED, created as i64)?;
     doc.commit();
     Ok(doc)
 }

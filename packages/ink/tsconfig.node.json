@@ -1,0 +1,14 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "include": [
+    "bench/*.config.ts",
+    "bench/*.spec.ts",
+    "bench/main.ts",
+    "src",
+    "wasm/*.d.ts",
+    "vitest.config.ts"
+  ]
+}

@@ -14,6 +14,8 @@ export interface ThemeVariant {
   tone: Tone;
   /** Shown as "angepasst" in the picker: the resolver moved a colour to pass the contrast gate. */
   adjusted: boolean;
+  /** Opacity per highlighter colour (themes.json); the ink engine needs it, CSS does not carry it. */
+  highlighterAlpha?: Record<string, number>;
 }
 
 export interface ThemeIndex {

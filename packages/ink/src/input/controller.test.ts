@@ -1,0 +1,391 @@
+import { describe, expect, it } from 'vitest';
+import {
+  FREE_HAND_PX,
+  InputController,
+  PALM_QUIET_MS,
+  type InputActions,
+  type InputConfig,
+} from './controller';
+import { Buttons, packSamples, type Sample, type SampleBatch, type SamplePhase } from './source';
+
+const DEFAULTS: InputConfig = {
+  fingerMode: 'auto',
+  penSeen: false,
+  handedness: 'right',
+  twoFingerUndo: true,
+  barrelErase: true,
+};
+
+/** A controller whose actions are written down as short strings. */
+function setup(config: Partial<InputConfig> = {}) {
+  const log: string[] = [];
+  const actions: InputActions = {
+    strokeStart: (kind, role) => log.push(`start ${kind} ${role}`),
+    strokeMove: (batch) => log.push(`move ${batch.samples.length / 8}`),
+    strokeEnd: () => log.push('end'),
+    strokeCancel: () => log.push('cancel'),
+    pan: (dx, dy) => log.push(`pan ${dx} ${dy}`),
+    zoom: (factor) => log.push(`zoom ${factor.toFixed(4)}`),
+    tap: (fingers) => log.push(`tap ${fingers}`),
+    penSeen: () => log.push('penSeen'),
+  };
+  const controller = new InputController({ ...DEFAULTS, ...config }, actions);
+  const take = () => log.splice(0);
+  return { controller, log, take };
+}
+
+function batch(
+  kind: SampleBatch['kind'],
+  phase: SamplePhase,
+  pointerId: number,
+  samples: Sample[],
+  extra: Partial<SampleBatch> = {},
+): SampleBatch {
+  return {
+    pointerId,
+    kind,
+    phase,
+    buttons: phase === 'hover' || phase === 'leave' || phase === 'up' ? 0 : Buttons.contact,
+    pressure: kind === 'pen' || kind === 'eraser',
+    tilt: false,
+    contactSize: samples.some((s) => s.width !== undefined),
+    samples: packSamples(samples),
+    ...extra,
+  };
+}
+
+const pen = (
+  phase: SamplePhase,
+  x: number,
+  y: number,
+  time: number,
+  extra?: Partial<SampleBatch>,
+) => batch('pen', phase, 1, [{ x, y, time, pressure: 0.4 }], extra);
+const touch = (phase: SamplePhase, id: number, x: number, y: number, time: number, size?: number) =>
+  batch('touch', phase, id, [
+    size === undefined ? { x, y, time } : { x, y, time, width: size, height: size },
+  ]);
+
+describe('pen', () => {
+  it('draws from down to up and reports the first pen after its stroke', () => {
+    const { controller, take } = setup();
+    controller.batch(pen('down', 100, 100, 0));
+    controller.batch(pen('move', 110, 100, 8));
+    expect(take()).toEqual(['start pen draw', 'move 1']);
+    expect(controller.penDown).toBe(true);
+    controller.batch(pen('up', 110, 100, 16));
+    // The app stores `pen_seen` only now: never while the pen is down.
+    expect(take()).toEqual(['end', 'penSeen']);
+    expect(controller.penDown).toBe(false);
+    controller.batch(pen('down', 100, 100, 100));
+    controller.batch(pen('up', 100, 100, 110));
+    expect(take()).toEqual(['start pen draw', 'end']);
+  });
+
+  it('reports the first pen at its first hover', () => {
+    const { controller, take } = setup();
+    controller.batch(pen('hover', 100, 100, 0));
+    expect(take()).toEqual(['penSeen']);
+  });
+
+  it('erases with the eraser end and with the barrel button', () => {
+    const { controller, take } = setup();
+    controller.batch(batch('eraser', 'down', 1, [{ x: 0, y: 0, time: 0 }]));
+    controller.batch(batch('eraser', 'up', 1, [{ x: 0, y: 0, time: 8 }]));
+    controller.batch(pen('down', 0, 0, 20, { buttons: Buttons.eraser }));
+    controller.batch(pen('up', 0, 0, 28));
+    controller.batch(pen('down', 0, 0, 40, { buttons: Buttons.barrel }));
+    controller.batch(pen('up', 0, 0, 48));
+    expect(take().filter((l) => l.startsWith('start'))).toEqual([
+      'start pen erase',
+      'start pen erase',
+      'start pen erase',
+    ]);
+  });
+
+  it('writes with the eraser end and the barrel button when the gesture is off', () => {
+    const { controller, take } = setup({ barrelErase: false });
+    controller.batch(batch('eraser', 'down', 1, [{ x: 0, y: 0, time: 0 }]));
+    controller.batch(batch('eraser', 'up', 1, [{ x: 0, y: 0, time: 8 }]));
+    controller.batch(pen('down', 0, 0, 40, { buttons: Buttons.barrel }));
+    expect(take().filter((l) => l.startsWith('start'))).toEqual([
+      'start pen draw',
+      'start pen draw',
+    ]);
+  });
+
+  it('drops the stroke when the system takes the contact away', () => {
+    const { controller, take } = setup({ penSeen: true });
+    controller.batch(pen('down', 0, 0, 0));
+    controller.batch(pen('cancel', 0, 0, 8));
+    expect(take()).toEqual(['start pen draw', 'cancel']);
+  });
+
+  it('ends the stroke before a rotation and ignores the rest of the contact', () => {
+    const { controller, take } = setup({ penSeen: true });
+    controller.batch(pen('down', 0, 0, 0));
+    controller.batch(pen('move', 5, 0, 8));
+    controller.endStroke();
+    expect(take()).toEqual(['start pen draw', 'move 1', 'end']);
+    controller.batch(pen('move', 50, 0, 16));
+    controller.batch(pen('up', 50, 0, 24));
+    expect(take()).toEqual([]);
+    // The next contact writes again.
+    controller.batch(pen('down', 0, 0, 100));
+    expect(take()).toEqual(['start pen draw']);
+  });
+});
+
+describe('fingers without a pen', () => {
+  it('one finger writes', () => {
+    const { controller, take } = setup();
+    controller.batch(touch('down', 5, 100, 100, 0));
+    controller.batch(touch('move', 5, 120, 100, 16));
+    controller.batch(touch('up', 5, 120, 100, 32));
+    expect(take()).toEqual(['start touch draw', 'move 1', 'end']);
+  });
+
+  it('a second finger turns writing into scrolling', () => {
+    const { controller, take } = setup();
+    controller.batch(touch('down', 5, 100, 100, 0));
+    controller.batch(touch('down', 6, 200, 100, 30));
+    expect(take()).toEqual(['start touch draw', 'cancel']);
+    controller.batch(touch('move', 5, 100, 140, 60));
+    controller.batch(touch('move', 6, 200, 140, 60));
+    controller.batch(touch('move', 5, 100, 160, 80));
+    controller.batch(touch('move', 6, 200, 160, 80));
+    // Both fingers moved 60 px down. The fingers report one after the other; a step is taken
+    // when both have, so the scroll never zooms. The first step only sets the reference.
+    expect(take()).toEqual(['pan 0 20']);
+  });
+
+  it('two fingers pinch to zoom', () => {
+    const { controller, take } = setup({ penSeen: true });
+    controller.batch(touch('down', 5, 100, 100, 0));
+    controller.batch(touch('down', 6, 200, 100, 10));
+    // One finger rests, the other moves away: 100 px apart, then 120, 180 and 240.
+    controller.batch(touch('move', 6, 220, 100, 30));
+    controller.batch(touch('move', 6, 220, 100, 35));
+    controller.batch(touch('move', 6, 280, 100, 50));
+    expect(take().filter((a) => a.startsWith('zoom'))).toEqual([]);
+    controller.batch(touch('move', 6, 340, 100, 70));
+    expect(take()).toContain('zoom 1.3333');
+  });
+});
+
+describe('palm rejection (plan, "Handfläche")', () => {
+  it('after the first pen contact fingers never draw; they scroll', () => {
+    const { controller, take } = setup();
+    controller.batch(pen('down', 100, 100, 0));
+    controller.batch(pen('up', 100, 100, 10));
+    controller.batch(pen('leave', 100, 100, 20));
+    take();
+    expect(controller.config.penSeen).toBe(true);
+    // Long after the pen left: one finger pans.
+    controller.batch(touch('down', 5, 300, 300, 5000));
+    controller.batch(touch('move', 5, 300, 350, 5020));
+    controller.batch(touch('move', 5, 300, 380, 5040));
+    controller.batch(touch('up', 5, 300, 380, 5060));
+    expect(take()).toEqual(['pan 0 30']);
+  });
+
+  it('finger mode lets a finger write again', () => {
+    const { controller, take } = setup({ penSeen: true, fingerMode: 'on' });
+    controller.batch(touch('down', 5, 300, 300, 0));
+    expect(take()).toEqual(['start touch draw']);
+  });
+
+  it('drops every touch while the pen is in range', () => {
+    const { controller, take } = setup({ penSeen: true });
+    controller.batch(pen('hover', 400, 400, 0));
+    // The palm, below and right of the tip.
+    controller.batch(touch('down', 5, 460, 470, 100));
+    controller.batch(touch('move', 5, 460, 520, 120));
+    controller.batch(touch('up', 5, 460, 520, 140));
+    expect(take()).toEqual([]);
+  });
+
+  it('drops touches until 500 ms after the pen left, then takes them again', () => {
+    const { controller, take } = setup({ penSeen: true });
+    controller.batch(pen('hover', 400, 400, 0));
+    controller.batch(pen('leave', 400, 400, 1000));
+    expect(controller.touchBlocked(460, 470, 1000 + PALM_QUIET_MS - 1)).toBe(true);
+    controller.batch(touch('down', 5, 460, 470, 1000 + PALM_QUIET_MS - 1));
+    controller.batch(touch('move', 5, 460, 520, 1700));
+    // A touch that was dropped stays dropped, also after the 500 ms.
+    controller.batch(touch('move', 5, 460, 560, 2000));
+    controller.batch(touch('up', 5, 460, 560, 2020));
+    expect(take()).toEqual([]);
+    expect(controller.touchBlocked(460, 470, 1000 + PALM_QUIET_MS)).toBe(false);
+    controller.batch(touch('down', 6, 460, 470, 2100));
+    controller.batch(touch('move', 6, 460, 520, 2120));
+    controller.batch(touch('move', 6, 460, 540, 2140));
+    expect(take()).toEqual(['pan 0 20']);
+  });
+
+  it('lets the free hand through when it is more than 60 mm from the tip', () => {
+    const { controller, take } = setup({ penSeen: true });
+    controller.batch(pen('hover', 600, 400, 0));
+    // Left of the tip (the free hand of a right-hander), 60 mm and a bit away: scrolls.
+    const far = 600 - FREE_HAND_PX - 5;
+    expect(controller.touchBlocked(far, 400, 10)).toBe(false);
+    controller.batch(touch('down', 5, far, 400, 10));
+    controller.batch(touch('move', 5, far, 450, 30));
+    controller.batch(touch('move', 5, far, 470, 50));
+    expect(take()).toEqual(['pan 0 20']);
+    // Just inside 60 mm: dropped.
+    expect(controller.touchBlocked(600 - FREE_HAND_PX + 5, 400, 10)).toBe(true);
+    // As far away on the side of the writing hand: the forearm, dropped.
+    expect(controller.touchBlocked(600 + FREE_HAND_PX + 5, 400, 10)).toBe(true);
+  });
+
+  it('the free hand is on the right for left-handers', () => {
+    const { controller } = setup({ penSeen: true, handedness: 'left' });
+    controller.batch(pen('hover', 600, 400, 0));
+    expect(controller.touchBlocked(600 + FREE_HAND_PX + 5, 400, 10)).toBe(false);
+    expect(controller.touchBlocked(600 - FREE_HAND_PX - 5, 400, 10)).toBe(true);
+  });
+
+  it('contacts over 35 px never count', () => {
+    const { controller, take } = setup();
+    controller.batch(touch('down', 5, 300, 300, 0, 36));
+    controller.batch(touch('move', 5, 300, 350, 20, 36));
+    controller.batch(touch('up', 5, 300, 350, 40, 36));
+    expect(take()).toEqual([]);
+    // 35 px is still a finger.
+    controller.batch(touch('down', 6, 300, 300, 100, 35));
+    expect(take()).toEqual(['start touch draw']);
+    // A finger that flattens into a palm stops writing.
+    controller.batch(touch('move', 6, 300, 320, 120, 50));
+    controller.batch(touch('move', 6, 300, 340, 140, 20));
+    expect(take()).toEqual(['cancel']);
+  });
+
+  it('a pen that comes into range turns the fingers on the screen into a palm', () => {
+    const { controller, take } = setup({ fingerMode: 'on', penSeen: true });
+    controller.batch(touch('down', 5, 420, 430, 0));
+    controller.batch(touch('move', 5, 425, 430, 10));
+    expect(take()).toEqual(['start touch draw', 'move 1']);
+    controller.batch(pen('hover', 400, 400, 20));
+    expect(take()).toEqual(['cancel']);
+    controller.batch(touch('move', 5, 430, 430, 30));
+    expect(take()).toEqual([]);
+    // The pen writes.
+    controller.batch(pen('down', 400, 400, 40));
+    expect(take()).toEqual(['start pen draw']);
+  });
+
+  it('a pen without hover leaves range when it lifts', () => {
+    const { controller } = setup({ penSeen: true });
+    controller.batch(pen('down', 400, 400, 0));
+    expect(controller.touchBlocked(420, 420, 5)).toBe(true);
+    controller.batch(pen('up', 400, 400, 10));
+    expect(controller.touchBlocked(420, 420, 10 + PALM_QUIET_MS - 1)).toBe(true);
+    expect(controller.touchBlocked(420, 420, 10 + PALM_QUIET_MS)).toBe(false);
+  });
+
+  it('a pen with hover stays in range after it lifts, until it leaves', () => {
+    const { controller } = setup({ penSeen: true });
+    controller.batch(pen('hover', 400, 400, 0));
+    controller.batch(pen('down', 400, 400, 5));
+    controller.batch(pen('up', 400, 400, 10));
+    expect(controller.touchBlocked(420, 420, 5000)).toBe(true);
+    controller.batch(pen('leave', 400, 400, 6000));
+    expect(controller.touchBlocked(420, 420, 6000 + PALM_QUIET_MS)).toBe(false);
+  });
+
+  it('fingers do not move the page while the pen writes', () => {
+    const { controller, take } = setup({ penSeen: true });
+    const far = 600 - FREE_HAND_PX - 50;
+    controller.batch(pen('hover', 600, 400, 0));
+    controller.batch(touch('down', 5, far, 400, 10));
+    controller.batch(touch('move', 5, far, 450, 30));
+    controller.batch(pen('down', 600, 400, 40));
+    take();
+    controller.batch(touch('move', 5, far, 500, 60));
+    controller.batch(touch('move', 5, far, 550, 80));
+    expect(take()).toEqual([]);
+    // A touch that lands while the pen writes is dropped, wherever it is.
+    controller.batch(touch('down', 6, far, 300, 90));
+    controller.batch(pen('up', 600, 400, 100));
+    take();
+    controller.batch(touch('move', 6, far, 380, 120));
+    expect(take()).toEqual([]);
+  });
+});
+
+describe('taps', () => {
+  it('two fingers undo, three redo', () => {
+    const { controller, take } = setup({ penSeen: true });
+    controller.batch(touch('down', 5, 100, 100, 0));
+    controller.batch(touch('down', 6, 160, 100, 20));
+    controller.batch(touch('up', 5, 102, 101, 120));
+    controller.batch(touch('up', 6, 161, 100, 130));
+    expect(take()).toEqual(['tap 2']);
+    controller.batch(touch('down', 5, 100, 100, 1000));
+    controller.batch(touch('down', 6, 160, 100, 1010));
+    controller.batch(touch('down', 7, 220, 100, 1020));
+    controller.batch(touch('up', 5, 100, 100, 1100));
+    controller.batch(touch('up', 6, 160, 100, 1110));
+    controller.batch(touch('up', 7, 220, 100, 1120));
+    expect(take()).toEqual(['tap 3']);
+  });
+
+  it('a tap in finger mode cancels the dot the first finger began', () => {
+    const { controller, take } = setup();
+    controller.batch(touch('down', 5, 100, 100, 0));
+    controller.batch(touch('down', 6, 160, 100, 20));
+    controller.batch(touch('up', 5, 100, 100, 100));
+    controller.batch(touch('up', 6, 160, 100, 110));
+    expect(take()).toEqual(['start touch draw', 'cancel', 'tap 2']);
+  });
+
+  it('too slow, too far or switched off is no tap', () => {
+    const slow = setup({ penSeen: true });
+    slow.controller.batch(touch('down', 5, 100, 100, 0));
+    slow.controller.batch(touch('down', 6, 160, 100, 20));
+    slow.controller.batch(touch('up', 5, 100, 100, 250));
+    slow.controller.batch(touch('up', 6, 160, 100, 260));
+    expect(slow.take()).toEqual([]);
+
+    const far = setup({ penSeen: true });
+    far.controller.batch(touch('down', 5, 100, 100, 0));
+    far.controller.batch(touch('down', 6, 160, 100, 20));
+    far.controller.batch(touch('up', 5, 100, 100, 100));
+    far.controller.batch(touch('up', 6, 160, 110, 110));
+    expect(far.take().filter((a) => a.startsWith('tap'))).toEqual([]);
+
+    const off = setup({ penSeen: true, twoFingerUndo: false });
+    off.controller.batch(touch('down', 5, 100, 100, 0));
+    off.controller.batch(touch('down', 6, 160, 100, 20));
+    off.controller.batch(touch('up', 5, 100, 100, 100));
+    off.controller.batch(touch('up', 6, 160, 100, 110));
+    expect(off.take()).toEqual([]);
+  });
+
+  it('a palm next to the pen is no tap', () => {
+    const { controller, take } = setup({ penSeen: true });
+    controller.batch(pen('hover', 400, 400, 0));
+    controller.batch(touch('down', 5, 450, 450, 10));
+    controller.batch(touch('down', 6, 470, 460, 20));
+    controller.batch(touch('up', 5, 450, 450, 100));
+    controller.batch(touch('up', 6, 470, 460, 110));
+    expect(take()).toEqual([]);
+  });
+});
+
+describe('mouse', () => {
+  it('draws with the left button and erases with the right one', () => {
+    const { controller, take } = setup();
+    const mouse = (phase: SamplePhase, buttons: number, time: number) =>
+      batch('mouse', phase, 1, [{ x: 10, y: 10, time }], { buttons });
+    controller.batch(mouse('down', Buttons.contact, 0));
+    controller.batch(mouse('move', Buttons.contact, 8));
+    controller.batch(mouse('up', 0, 16));
+    controller.batch(mouse('down', Buttons.barrel, 100));
+    controller.batch(mouse('up', 0, 110));
+    expect(take()).toEqual(['start mouse draw', 'move 1', 'end', 'start mouse erase', 'end']);
+    // A mouse is no pen: fingers still write.
+    expect(controller.config.penSeen).toBe(false);
+  });
+});

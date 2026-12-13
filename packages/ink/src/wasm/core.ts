@@ -186,15 +186,6 @@ interface Exports {
   pg_selftest(seed: number, rounds: number): number;
 }
 
-/** The bytes of the module: decoded from the generated wasm/paigares_ink.wasm.js. */
-export async function wasmBytes(): Promise<Uint8Array<ArrayBuffer>> {
-  const { default: base64 } = await import('../../wasm/paigares_ink.wasm.js');
-  const text = atob(base64);
-  const bytes = new Uint8Array(text.length);
-  for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
-  return bytes;
-}
-
 function boxAt(f: Float32Array, at: number): Box {
   return {
     x0: f[at] as number,
@@ -215,12 +206,11 @@ export class InkCore {
   }
 
   /**
-   * Instantiates the module. Without `bytes` it loads the build of this package
-   * ({@link wasmBytes}); pass the same bytes to a worker so it does not decode them again.
+   * Instantiates the module from its bytes (`wasmBytes()` in `./bytes`). The engine passes
+   * the same bytes to its tile worker, which instantiates its own core.
    */
-  static async load(bytes?: BufferSource): Promise<InkCore> {
-    const source = bytes ?? (await wasmBytes());
-    const { instance } = await WebAssembly.instantiate(source, {});
+  static async load(bytes: BufferSource): Promise<InkCore> {
+    const { instance } = await WebAssembly.instantiate(bytes, {});
     const exports = instance.exports as unknown as Exports;
     const abi = exports.pg_abi();
     if (abi !== ABI) {
@@ -390,10 +380,7 @@ export class InkCore {
     r: number,
     next: number,
   ): Cut[] {
-    const count = this.#check(
-      'sceneErase',
-      this.#x.pg_scene_erase(page, ax, ay, bx, by, r, next),
-    );
+    const count = this.#check('sceneErase', this.#x.pg_scene_erase(page, ax, ay, bx, by, r, next));
     if (count === 0) return [];
     const out = this.#out();
     const data = new DataView(out);

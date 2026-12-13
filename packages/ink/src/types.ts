@@ -31,10 +31,7 @@ export interface PageLayout {
 }
 
 /** The tool a pen, a writing finger or the left mouse button uses. */
-export type Tool =
-  | { kind: 'pen'; pen: PenPreset }
-  | { kind: 'eraser' }
-  | { kind: 'lasso' };
+export type InkTool = { kind: 'pen'; pen: PenPreset } | { kind: 'eraser' } | { kind: 'lasso' };
 
 /** What is on screen. */
 export interface Viewport {
@@ -102,7 +99,10 @@ export interface InkEvents {
   selection: Selection | null;
   /** The input source learned about the hardware. */
   caps: InputCaps;
-  /** Tiles cannot be painted in a worker; the main thread paints them. */
+  /**
+   * The tile worker failed after it had started; the main thread paints tiles from now on.
+   * Whether a worker is used at all is in `engine.info().renderer` right after mounting.
+   */
   fallback: { reason: string };
 }
 
@@ -125,7 +125,7 @@ export interface EngineOptions {
   /** `eraser` of the preferences. Default: whole strokes, medium. */
   eraser?: EraserPrefs;
   /** The first tool. Default: the lasso is never the default; a black fountain pen. */
-  tool?: Tool;
+  tool?: InkTool;
   /** Where input comes from. Default: DOM Pointer Events. */
   source?: InputSource;
   /** Hands out stroke ids; pass the session's `IdGenerator` so ids rise across the app. */

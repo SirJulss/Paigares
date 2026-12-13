@@ -24,8 +24,8 @@ Changes from v1 in Paigares 0.3: control budgets 8/12/12 instead of 8/14/18, tar
 
 ## 3. Screenshots and metrics
 
-1. Start the demo server on a loopback port: `paigares serve --demo` (fixed fixture data; arrives with `tools/beauty-shots` v2 in M1).
-2. Run `tools/beauty-shots` v2 for the screen: house theme light and dark, at 412×915, 800×1280, 1280×800 and R1's resolution (`docs/devices.md`), plus `metrics.json`. Shots go to the scratch folder or a CI artifact, never into the repository.
+1. `tools/beauty-shots` v2 builds `@paigares/ui` and serves it with `vite preview` on a loopback port, with the MockBackend's fixed demo data (`?mock=demo`; `?mock=empty` and `?mock=fail` for the empty and error states). It stops the server itself.
+2. Run it for the screen (`node tools/beauty-shots/shoot.mjs --screens <id> --out <scratch folder>`): house theme light and dark, at 412×915, 800×1280, 1280×800 and R1's resolution (`docs/devices.md`), plus `metrics.json`. Shots go to the scratch folder or a CI artifact, never into the repository. The round measures at `--scale 1`; pictures for the owner use `--scale 2`.
 3. App-only states (edge-to-edge insets, pen hover, camera, model download, Linux helper) come from the owner's devices through `adb exec-out screencap` and `grim`. Ask the owner when a state needs one.
 4. **Full matrix** (milestone end, release): 360×800, 412×915, 915×412, 800×1280, 1280×800, R1 landscape and 1920×1080; about 30 screens and states, among them "Diagramm prüfen", "Blatt abgeben" and "Folie mit Tinte, dunkles Thema"; German, plus English and the 35 % longer pseudo-locale on two sizes; the 17 other themes on Bibliothek and Schreiben.
 

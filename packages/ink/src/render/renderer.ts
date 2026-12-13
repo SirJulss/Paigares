@@ -34,7 +34,10 @@ export function canRenderInWorker(): boolean {
 }
 
 /** A renderer in a worker. `wasm` are the module's bytes; the worker instantiates its own core. */
-export function workerRenderer(wasm: Uint8Array, onFailure: (reason: string) => void): Renderer {
+export function workerRenderer(
+  wasm: Uint8Array<ArrayBuffer>,
+  onFailure: (reason: string) => void,
+): Renderer {
   const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
   const renderer: Renderer = {
     mode: 'worker',

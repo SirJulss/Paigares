@@ -1,0 +1,145 @@
+# Screen: Vorlesung, Editor (Lecture editor)
+
+| Field | Value |
+| --- | --- |
+| Id | `editor` |
+| Milestone | Test 1 (20 December 2026) |
+| Scope tier | v1; Test 1: Handschrift only (no Beides, Reinschrift, Inhalt, +, search, photos) |
+| Spec status | built; the official beauty round has not run |
+| Depends on | `course`; the ink engine `@paigares/ink` (README is the API) |
+
+## Job
+
+The student writes during a 90-minute lecture with the pen on R1 (convertible, niri on Wayland), mostly expanded in landscape and medium upright: several pen switches and undos a minute, the eraser and the lasso a few times per lecture, the page overview and zoom now and then.
+
+## Pattern
+
+Skills: `vectorlab-ux-skills:page-patterns` (canvas exception E2), `vectorlab-ux-skills:surfaces`.
+
+- **Pattern:** canvas exception E2 of `.ux-profile.md`. No panels in Test 1.
+- **Anatomy, medium and expanded:** one 56 dp top bar: ‹ Kurs (course name on expanded), Stift 1–4 | Radierer, Lasso, Rückgängig, (Wiederholen) | Ansicht, ⋮. Below it the desk with the page stack (the ink engine's host). Transient: the page indicator "Seite 3 von 12" at the trailing edge while scrolling, the selection toolbar next to a lasso selection, popovers, the toast.
+- **Compact (phones, phones sideways):** Test 1 has no reading mode (it needs the Reinschrift), so the editor is always in write mode: a 64 dp bottom bar ‹, Stift 1, Stift 2, Radierer, Rückgängig, (Wiederholen), ⋮; Lasso, Seitenübersicht and zoom move into ⋮.
+- **Pen popover** (tap the active pen; anchored, non-modal): Stiftart (Füller, Kugelschreiber, Bleistift, Marker), Farbe (7 inks, or 5 highlighter colours for the Marker), Breite (slider with the value in mm). Changes apply at once to the preset (`prefs.set pens`); a pen-down on the page closes it.
+- **Eraser popover** (tap the active eraser): Radiert (Ganze Striche, Genau), Größe (Klein, Mittel, Groß).
+- **Selection toolbar** (≤ 6): Farbe, Kopieren, Auf Seite verschieben…, Löschen. It sits above the selection, flips below when there is no room, and aligns with the selection's edge on the side of the free hand (left edge for right-handers).
+- **Ansicht menu:** Seitenübersicht, then the zoom group (Verkleinern, Seitenbreite, Vergrößern). Zoom sits here, not in ⋮, because Ansicht would otherwise hold a single entry (deviation from the plan's ⋮ list, see Open questions).
+- **⋮ menu:** Einfügen (only with something copied), Mit dem Finger schreiben (a checkbox item), Seite in den Papierkorb, Vorlesung in den Papierkorb, Einstellungen….
+- **Seitenübersicht:** a full-height sheet (slide-over on medium and expanded, full screen on compact) with one thumbnail per page; tapping one scrolls there and closes the sheet; Esc closes.
+- **Page share:** compact ≥ 80 %, medium ≥ 88 %, expanded ≥ 90 %: only the bar is not page.
+
+## Behaves
+
+Skill: `ui-ux-behaves:ui-ux` with `ui-ux-active` and `ui-ux-passive`.
+
+| Container | Behave key | Trigger | What the user sees |
+| --- | --- | --- | --- |
+| Page stack | `page.loading` | open | the paper draws at once; ink fades in; no spinner over the page |
+| | `page.ready` | first page loaded | writable |
+| | `page.error` | `page.list` failed | "Die Vorlesung ließ sich nicht öffnen. …" with Zurück |
+| | `status.error` | a save failed with a retryable error | toast (stays): "Die letzte Änderung ist noch nicht gespeichert. Paigares versucht es weiter, die Tinte bleibt sichtbar."; the op is retried with the same ids |
+| | `status.warning` | ink went to a page in the trash (`in_trash`) | toast "Diese Seite liegt im Papierkorb. Die Tinte darauf ist gespeichert." with Seite wiederherstellen |
+| Undo | `action.undo` | Rückgängig, Ctrl+Z, two-finger tap | the change reverts and scrolls into view; another lecture or the course opens if the step happened there |
+| Trash | `action.undo` | Seite/Vorlesung in den Papierkorb | toast with Rückgängig, 10 s |
+
+P5: toasts wait while the pen is down and 2 s after; the UI writes nothing to the DOM while the pen is down.
+
+## Compare
+
+No real product opened (UXKIN unreachable). Conventions of pen note apps: a top toolbar of tools with colour dots, the active tool opens its options, undo and redo next to the tools. Paigares differs: four saved pens instead of a tool plus a colour picker (one tap switches tool, colour and width), Redo only after an Undo, and no page counter at rest.
+
+## Copy
+
+| Key | Deutsch | English | Note |
+| --- | --- | --- | --- |
+| `action_pen` | Stift 1 | Pen 1 | tooltip; the accessible description names tool and colour |
+| `pen_summary` | Füller, Tinte | Fountain pen, Ink | |
+| `action_pen_edit` | Stift anpassen | Edit pen | popover title |
+| `pen_type`, `pen_width` | Stiftart, Breite | Pen type, Width | |
+| `eraser_mode`, `eraser_stroke`, `eraser_precise` | Radiert: Ganze Striche, Genau | Erases: Whole strokes, Precisely | |
+| `editor_page_of` | Seite 3 von 12 | Page 3 of 12 | indicator, tabular figures |
+| `action_pages_overview` | Seitenübersicht | Page overview | |
+| `action_move_to_page` | Auf Seite verschieben… | Move to page… | |
+| `trash_page_moved` | Seite 4 liegt im Papierkorb. | Page 4 moved to trash. | toast |
+| `error_save_retry` | see above | | stays until saved |
+
+## Registry actions
+
+| Action id | Label de / en | Icon | Shortcut | Freq. | Compact | Medium | Expanded | Visible when |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `nav.back` | Zurück / Back | chevron-left | Alt+← | L | bar | bar | bar | |
+| `pen.1`–`pen.4` | Stift n / Pen n | by tool | 1–4 | M | bar (1–2) | bar | bar | |
+| `pen.edit` | Stift anpassen / Edit pen | – | tap active | W | context | context | context | |
+| `tool.eraser` | Radierer / Eraser | eraser | E | M | bar | bar | bar | |
+| `eraser.edit` | Radierer anpassen / Edit eraser | – | tap active | R | context | context | context | |
+| `tool.lasso` | Lasso / Lasso | lasso | L | L | menu | bar | bar | |
+| `edit.undo` | Rückgängig / Undo | undo-2 | Mod+Z | M | bar | bar | bar | |
+| `edit.redo` | Wiederholen / Redo | redo-2 | Mod+Shift+Z | L | slot | slot | slot | after an Undo |
+| `view.menu` | Ansicht / View | eye | V | L | – | bar | bar | |
+| `view.pages` | Seitenübersicht / Page overview | layout-grid | G | W | menu | menu | menu | |
+| `zoom.out`, `zoom.fit`, `zoom.in` | Verkleinern, Seitenbreite, Vergrößern | zoom-out, move-horizontal, zoom-in | Mod+-, Mod+0, Mod+= | L | menu | menu | menu | |
+| `more.open` | Mehr / More | ellipsis-vertical | – | L | bar | bar | bar | |
+| `edit.paste` | Einfügen / Paste | clipboard-paste | Mod+V | L | menu | menu | menu | something copied |
+| `input.finger` | Mit dem Finger schreiben / Write with finger | hand | – | R | menu | menu | menu | |
+| `page.trash` | Seite in den Papierkorb | trash-2 | – | W | menu | menu | menu | the page exists |
+| `lecture.trash` | Vorlesung in den Papierkorb | trash-2 | – | W | menu | menu | menu | |
+| `app.settings` | Einstellungen… / Settings… | settings | Mod+, | R | menu | menu | menu | |
+| `sel.colour`, `sel.copy`, `sel.move`, `sel.delete` | Farbe, Kopieren, Auf Seite verschieben…, Löschen | palette, copy, file-input, trash-2 | –, Mod+C, –, Delete | L | context | context | context | a selection |
+
+| Width class | Controls at rest | Budget |
+| --- | --- | --- |
+| Compact | 6, 7 with Wiederholen | ≤ 8 |
+| Medium | 10, 11 with Wiederholen | ≤ 12 |
+| Expanded | 10, 11 with Wiederholen | ≤ 12 |
+| Selection toolbar; pen popover; eraser popover; Ansicht; ⋮ | 4; 1 control + content choices; content choices; 4; ≤ 5 | ≤ 6 (menus exempt) |
+
+| Gesture | Action | Visible substitute |
+| --- | --- | --- |
+| Pinch, ctrl + wheel | zoom 0.25–6 | Ansicht › Vergrößern, Verkleinern |
+| Two-finger tap | Rückgängig | Rückgängig |
+| Three-finger tap | Wiederholen | Wiederholen |
+| Eraser end, barrel button | erase | Radierer |
+| Drag a selection or its corner | move, scale | Auf Seite verschieben… |
+
+## States
+
+| State | How to reach it | Screenshot name |
+| --- | --- | --- |
+| Ready, with ink | demo, Theoretische Informatik › Vorlesung 8 | `editor-ready` |
+| Blank lecture | Mitschreiben | `editor-blank` |
+| Redo visible | after one Undo | `editor-redo` |
+| Pen popover | tap the active pen | `editor-pen` |
+| Eraser popover | tap the active eraser | `editor-eraser` |
+| Lasso selection | lasso around the demo ink | `editor-selection` |
+| Ansicht menu | Ansicht | `editor-view` |
+| ⋮ menu | ⋮ | `editor-more` |
+| Seitenübersicht | Ansicht › Seitenübersicht | `editor-pages` |
+| Toast | Seite in den Papierkorb | `editor-toast` |
+| Endless paper | course paper Endlos | `editor-endless` |
+| Error | unknown lecture | `editor-error` |
+| Dark theme | all of the above | `*-dark` |
+
+## Acceptance criteria
+
+1. Given the demo lecture, when the student draws a stroke with the pen, `ink.add` is called once at pen-up and nothing in the DOM changes while the pen is down.
+2. Rückgängig removes the stroke, Wiederholen appears in its reserved slot without moving any other control, and Wiederholen brings the stroke back.
+3. Tapping the active pen opens its popover; picking Rot changes the pen's dot at once (2 steps).
+4. With the keyboard alone: 1–4, E, L switch tools; Ctrl+Z and Ctrl+Shift+Z undo and redo; G opens the page overview; Esc closes any popover and returns focus.
+5. With touch alone: a finger writes before any pen was seen; a two-finger tap undoes; a three-finger tap redoes.
+6. A lasso selection shows at most 4 controls, on the free-hand side.
+7. At every width class no control is smaller than 48 px on touch devices, and the page share meets 80/88/90 %.
+
+## Performance
+
+Rows 1, 2 (pen path) belong to the ink engine and its bench; the editor adds no DOM write while the pen is down. Row 5: tool switch to visible feedback ≤ 100 ms. Row 7: the first page is loaded before the other pages' ink. Row 12: at rest the editor runs no timer and no animation frame; the page indicator's one hide timer ends 800 ms after the last scroll.
+
+## Beauty round
+
+| Date | Loop | Minimalismus | Gesamtwirkung hell | Gesamtwirkung dunkel | Praktikabilität | Zu viel? | Result | Evidence |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| | 1 | | | | | | not run | none yet |
+
+## Open questions
+
+1. Zoom in Ansicht instead of ⋮ (plan lists it in ⋮). With only Seitenübersicht, Ansicht would be a one-entry menu. Options: keep zoom in Ansicht; move Seitenübersicht to ⋮ and drop Ansicht for Test 1. Recommendation: keep, revisit when Handschrift/Beides/Reinschrift arrive in Test 3.
+2. The pen popover has no pressure curve: `PenPreset` has no field for it and the ink engine has no setting. Needs a model field and an engine option first.
+3. Compact has no reading mode in Test 1 (no Reinschrift), so "Fertig" is replaced by ‹.

@@ -1,0 +1,72 @@
+import { describe, expect, it } from 'vitest';
+import { GRID_STEP, LINE_STEP } from './render/paper';
+import {
+  A4_HEIGHT,
+  MAX_ZOOM,
+  MIN_ZOOM,
+  PAGE_WIDTH,
+  PX_PER_UNIT,
+  clampView,
+  clampZoom,
+  fitWidthZoom,
+  panBy,
+  scaleOf,
+  zoomAround,
+} from './units';
+
+describe('units', () => {
+  it('a page is A4: 210 by 297 mm, and the rules are 5 and 8 mm', () => {
+    expect(PAGE_WIDTH * PX_PER_UNIT).toBeCloseTo((210 / 25.4) * 96, 6);
+    expect(A4_HEIGHT).toBeCloseTo(1414.2857, 3);
+    expect(GRID_STEP).toBeCloseTo(23.8095, 3);
+    expect(LINE_STEP).toBeCloseTo(38.0952, 3);
+  });
+
+  it('zoom stays between 0.25 and 6', () => {
+    expect(clampZoom(0.01)).toBe(MIN_ZOOM);
+    expect(clampZoom(99)).toBe(MAX_ZOOM);
+    expect(clampZoom(Number.NaN)).toBe(1);
+    expect(clampZoom(2)).toBe(2);
+    expect(fitWidthZoom(793.7007874 + 32, 16)).toBeCloseTo(1, 6);
+    expect(fitWidthZoom(10)).toBe(MIN_ZOOM);
+  });
+
+  it('zooming keeps the point under the fingers in place', () => {
+    const view = { x: 100, y: 200, zoom: 1 };
+    const next = zoomAround(view, 2, 300, 150);
+    const before = { x: view.x + 300 / scaleOf(1), y: view.y + 150 / scaleOf(1) };
+    const after = { x: next.x + 300 / scaleOf(2), y: next.y + 150 / scaleOf(2) };
+    expect(after.x).toBeCloseTo(before.x, 9);
+    expect(after.y).toBeCloseTo(before.y, 9);
+    // At the limit the view does not move.
+    expect(zoomAround({ ...view, zoom: MAX_ZOOM }, 2, 300, 150)).toEqual({
+      ...view,
+      zoom: MAX_ZOOM,
+    });
+  });
+
+  it('panning moves the content with the finger', () => {
+    const next = panBy({ x: 0, y: 100, zoom: 2 }, 0, 40);
+    expect(next.y).toBeCloseTo(100 - 40 / scaleOf(2), 9);
+  });
+
+  it('the column cannot leave the screen', () => {
+    const limits = { columnHeight: 3000, width: 1000, height: 800 };
+    // Narrower than the host: centred.
+    const centred = clampView({ x: 500, y: 0, zoom: 1 }, limits);
+    expect(centred.x).toBeCloseTo((PAGE_WIDTH - 1000 / PX_PER_UNIT) / 2, 6);
+    // Wider than the host: stops at the edges.
+    expect(clampView({ x: -500, y: 0, zoom: 4 }, limits).x).toBe(-24);
+    expect(clampView({ x: 5000, y: 0, zoom: 4 }, limits).x).toBeCloseTo(
+      PAGE_WIDTH + 24 - 1000 / scaleOf(4),
+      6,
+    );
+    expect(clampView({ x: 0, y: -900, zoom: 1 }, limits).y).toBe(-24);
+    expect(clampView({ x: 0, y: 9000, zoom: 1 }, limits).y).toBeCloseTo(
+      3000 + 24 - 800 / PX_PER_UNIT,
+      6,
+    );
+    // A column shorter than the screen stays at the top.
+    expect(clampView({ x: 0, y: 50, zoom: 1 }, { ...limits, columnHeight: 100 }).y).toBe(-24);
+  });
+});

@@ -1,16 +1,21 @@
-// The one list of actions (plan, Oberfläche: Aktionsregister, and ux-design §4). Bars, menus, the
-// command palette, the shortcut list and tooltips are generated from it. Labels come from
+// The one list of actions (plan, Oberfläche: Aktionsregister, and ux-design §4). Bars, menus,
+// popovers, the shortcut list and tooltips are generated from it. Labels come from
 // @paigares/i18n, so the glossary check covers them.
 //
-// Bars per width class (plan):
-//   compact, reading: ‹ Kurs, Ansicht | Schreiben, Inhalt, Suchen, Foto, Mehr       7 of 8
-//   compact, writing: Fertig, Stift 1, Stift 2, Radierer, Rückgängig, (Wiederholen), ⋮   6, 7 with Redo
-//   medium, expanded: ‹ Kurs | Stift 1–4 | Radierer, Lasso, Rückgängig, (Wiederholen) | +, Ansicht, ⋮
-//                                                                                     11, 12 with Redo
+// Test 1 (plan, "Releases statt großem Wurf") ships only what writing and saving need. Actions of
+// later releases (Ansicht's Handschrift/Beides/Reinschrift, Inhalt, +, Suchen, Tafelfoto,
+// Lesen als, Markieren, the study bar, the exercise sheet, the home server and the 0.3 import)
+// join this list with their features, so no dead control can appear.
+//
+// Bars per width class in Test 1:
+//   compact (always writing; no Reinschrift to read yet):
+//     ‹, Stift 1, Stift 2, Radierer, Rückgängig, (Wiederholen), ⋮               6, 7 with Redo
+//   medium, expanded:
+//     ‹ Kurs | Stift 1–4 | Radierer, Lasso, Rückgängig, (Wiederholen) | Ansicht, ⋮  10, 11 with Redo
 
 import { m } from '@paigares/i18n/messages';
 import { perform } from './handlers';
-import type { Action, ActionContext, Localized } from './types';
+import type { Action, ActionContext, Localized, ScreenId } from './types';
 import { everywhere } from './types';
 
 type Locale = keyof Localized;
@@ -26,40 +31,33 @@ function action(spec: Omit<Action, 'run'> & Partial<Pick<Action, 'run'>>): Actio
   return { ...spec, run: spec.run ?? ((ctx: ActionContext) => perform(spec.id, ctx)) };
 }
 
-const inEditor = (ctx: ActionContext) => ctx.screen === 'editor' || ctx.screen === 'sheet';
+const on =
+  (...screens: ScreenId[]) =>
+  (ctx: ActionContext) =>
+    screens.includes(ctx.screen);
+const inEditor = on('editor');
 const canWrite = (ctx: ActionContext) => inEditor(ctx) && !ctx.readOnly;
-/** Pens, eraser and undo: always on medium and expanded; on phones only in write mode. */
-const writing = (ctx: ActionContext) =>
-  canWrite(ctx) && (ctx.width !== 'compact' || ctx.mode === 'write');
-/** Back, view, contents, search, photo: hidden while a phone is in write mode. */
-const reading = (ctx: ActionContext) =>
-  inEditor(ctx) && !(ctx.width === 'compact' && ctx.mode === 'write');
-const firstStart = (ctx: ActionContext) => ctx.screen === 'library' && ctx.empty === true;
+/** Headers of the list and detail screens carry ‹ and ⋮ where the editor has its bar. */
+const headerOrBar = (ctx: ActionContext) => everywhere(ctx.screen === 'editor' ? 'bar' : 'header');
 
-const pens: Action[] = (
-  [
-    [1, 'pen-tool'],
-    [2, 'highlighter'],
-    [3, 'pen'],
-    [4, 'pen'],
-  ] as const
-).map(([n, icon]) =>
+const pens: Action[] = ([1, 2, 3, 4] as const).map((n) =>
   action({
     id: `pen.${n}`,
     label: both(m.action_pen, { number: n }),
-    icon,
+    // The bar draws the pen's own tool icon and ink dot; this is the fallback.
+    icon: 'pen-tool',
     shortcut: String(n),
     scope: 'device',
     frequency: 'M',
     priority: n <= 2 ? 2 : 3,
-    // Phones keep two pens (plan: "4 gespeicherte Stifte (Handy 2)").
+    // Phones keep two pens (plan: "kompakt 2 Stifte").
     placement: n <= 2 ? everywhere('bar') : { c: 'none', m: 'bar', e: 'bar' },
-    visibleWhen: writing,
+    visibleWhen: canWrite,
   }),
 );
 
 export const REGISTRY: readonly Action[] = [
-  // Editor bar
+  // Back: the editor's bar, the header of the other screens. Not on the library, the top level.
   action({
     id: 'nav.back',
     label: both(m.action_nav_back, {}),
@@ -68,10 +66,22 @@ export const REGISTRY: readonly Action[] = [
     scope: 'app',
     frequency: 'L',
     priority: 1,
-    placement: everywhere('bar'),
-    visibleWhen: (ctx) => reading(ctx) || ctx.screen === 'study',
+    placement: headerOrBar,
+    visibleWhen: on('editor', 'course', 'settings', 'trash'),
   }),
+
+  // Editor bar
   ...pens,
+  action({
+    id: 'pen.edit',
+    label: both(m.action_pen_edit, {}),
+    scope: 'device',
+    frequency: 'W',
+    priority: 5,
+    // Tapping the active pen opens its popover: colour, width and pen type.
+    placement: everywhere('context'),
+    visibleWhen: canWrite,
+  }),
   action({
     id: 'tool.eraser',
     label: both(m.action_tool_eraser, {}),
@@ -81,7 +91,16 @@ export const REGISTRY: readonly Action[] = [
     frequency: 'M',
     priority: 2,
     placement: everywhere('bar'),
-    visibleWhen: writing,
+    visibleWhen: canWrite,
+  }),
+  action({
+    id: 'eraser.edit',
+    label: both(m.action_eraser_edit, {}),
+    scope: 'device',
+    frequency: 'R',
+    priority: 5,
+    placement: everywhere('context'),
+    visibleWhen: canWrite,
   }),
   action({
     id: 'tool.lasso',
@@ -102,8 +121,9 @@ export const REGISTRY: readonly Action[] = [
     scope: 'lecture',
     frequency: 'M',
     priority: 2,
-    placement: everywhere('bar'),
-    visibleWhen: writing,
+    // One journal per window: Ctrl+Z also works on the other screens (keyboard only there).
+    placement: (ctx) => everywhere(ctx.screen === 'editor' ? 'bar' : 'palette'),
+    visibleWhen: (ctx) => ctx.screen !== 'editor' || canWrite(ctx),
   }),
   action({
     id: 'edit.redo',
@@ -114,87 +134,20 @@ export const REGISTRY: readonly Action[] = [
     frequency: 'L',
     priority: 3,
     // The reserved slot: empty until an Undo, so nothing shifts when Redo appears.
-    placement: everywhere('slot'),
-    visibleWhen: (ctx) => writing(ctx) && ctx.canRedo === true,
-  }),
-  action({
-    id: 'insert.sheet',
-    label: both(m.action_insert, {}),
-    icon: 'plus',
-    shortcut: 'I',
-    scope: 'lecture',
-    frequency: 'L',
-    priority: 4,
-    placement: { c: 'menu', m: 'bar', e: 'bar' },
-    visibleWhen: canWrite,
+    placement: (ctx) => everywhere(ctx.screen === 'editor' ? 'slot' : 'palette'),
+    visibleWhen: (ctx) => ctx.screen !== 'editor' || (canWrite(ctx) && ctx.canRedo === true),
   }),
   action({
     id: 'view.menu',
     label: both(m.action_view, {}),
-    icon: 'columns-2',
+    icon: 'eye',
     shortcut: 'V',
     scope: 'device',
     frequency: 'L',
     priority: 3,
-    // Compact: a toggle between Reinschrift and Handschrift; medium and expanded: a menu.
-    placement: everywhere('bar'),
-    visibleWhen: reading,
-  }),
-  action({
-    id: 'nav.contents',
-    label: both(m.action_contents, {}),
-    icon: 'list-tree',
-    shortcut: 'O',
-    scope: 'course',
-    frequency: 'L',
-    priority: 4,
-    placement: { c: 'bar', m: 'menu', e: 'menu' },
-    visibleWhen: reading,
-  }),
-  action({
-    id: 'find.open',
-    label: both(m.action_search, {}),
-    icon: 'search',
-    shortcut: 'Mod+K',
-    scope: 'course',
-    // Every lecture on a phone, weekly elsewhere (plan: "L am Handy, sonst W").
-    frequency: (ctx) => (ctx.width === 'compact' ? 'L' : 'W'),
-    priority: 4,
-    placement: { c: 'bar', m: 'menu', e: 'menu' },
-    visibleWhen: reading,
-  }),
-  action({
-    id: 'photo.board',
-    label: both(m.action_board_photo, {}),
-    icon: 'camera',
-    scope: 'lecture',
-    frequency: 'L',
-    priority: 4,
-    // Phones only in the bar; elsewhere inside the + sheet.
-    placement: { c: 'bar', m: 'menu', e: 'menu' },
-    visibleWhen: (ctx) => reading(ctx) && !ctx.readOnly,
-  }),
-  action({
-    id: 'mode.write',
-    label: both(m.action_write, {}),
-    icon: 'pen-line',
-    shortcut: 'W',
-    scope: 'device',
-    frequency: 'L',
-    priority: 2,
-    placement: { c: 'bar', m: 'none', e: 'none' },
-    visibleWhen: (ctx) => canWrite(ctx) && ctx.mode !== 'write',
-  }),
-  action({
-    id: 'mode.done',
-    label: both(m.action_write_done, {}),
-    icon: 'check',
-    shortcut: 'Escape',
-    scope: 'device',
-    frequency: 'L',
-    priority: 1,
-    placement: { c: 'bar', m: 'none', e: 'none' },
-    visibleWhen: (ctx) => canWrite(ctx) && ctx.mode === 'write',
+    // Phones have no Ansicht in Test 1: its entries sit in ⋮.
+    placement: { c: 'none', m: 'bar', e: 'bar' },
+    visibleWhen: inEditor,
   }),
   action({
     id: 'more.open',
@@ -203,113 +156,20 @@ export const REGISTRY: readonly Action[] = [
     scope: 'app',
     frequency: 'L',
     priority: 1,
-    placement: everywhere('bar'),
-    visibleWhen: inEditor,
+    placement: headerOrBar,
+    visibleWhen: (ctx) =>
+      ['editor', 'library', 'course'].includes(ctx.screen) ||
+      (ctx.screen === 'trash' && ctx.hasItems === true),
   }),
 
-  // Selection toolbar (at most 6) and the menus behind it
+  // Ansicht (medium, expanded) or ⋮ (compact)
   action({
-    id: 'sel.colour',
-    label: both(m.action_colour, {}),
-    icon: 'palette',
-    scope: 'selection',
-    frequency: 'L',
-    priority: 5,
-    placement: everywhere('context'),
-    visibleWhen: canWrite,
-  }),
-  action({
-    id: 'sel.readas',
-    label: both(m.action_read_as, {}),
-    icon: 'scan-text',
-    scope: 'selection',
-    frequency: 'L',
-    priority: 5,
-    placement: everywhere('context'),
-    visibleWhen: canWrite,
-  }),
-  action({
-    id: 'sel.mark',
-    label: both(m.action_mark, {}),
-    icon: 'star',
-    shortcut: 'M',
-    scope: 'block',
-    frequency: 'L',
-    priority: 5,
-    placement: everywhere('context'),
-    visibleWhen: inEditor,
-  }),
-  action({
-    id: 'sel.copy',
-    label: both(m.action_copy, {}),
-    icon: 'copy',
-    shortcut: 'Mod+C',
-    scope: 'selection',
-    frequency: 'L',
-    priority: 5,
-    placement: everywhere('context'),
-    visibleWhen: inEditor,
-  }),
-  action({
-    id: 'sel.delete',
-    label: both(m.action_delete, {}),
-    icon: 'trash',
-    shortcut: 'Delete',
-    scope: 'selection',
-    frequency: 'L',
-    priority: 5,
-    placement: everywhere('context'),
-    visibleWhen: canWrite,
-  }),
-  action({
-    id: 'sel.more',
-    label: both(m.action_more, {}),
-    icon: 'ellipsis-vertical',
-    scope: 'selection',
-    frequency: 'L',
-    priority: 5,
-    placement: everywhere('context'),
-    visibleWhen: inEditor,
-  }),
-  action({
-    id: 'sel.straighten',
-    label: both(m.action_straighten, {}),
-    icon: 'shapes',
-    scope: 'selection',
+    id: 'view.pages',
+    label: both(m.action_pages_overview, {}),
+    icon: 'layout-grid',
+    shortcut: 'G',
+    scope: 'lecture',
     frequency: 'W',
-    priority: 6,
-    placement: everywhere('menu'),
-    visibleWhen: canWrite,
-  }),
-  action({
-    id: 'sel.move',
-    label: both(m.action_move_to_page, {}),
-    icon: 'file-input',
-    scope: 'selection',
-    frequency: 'W',
-    priority: 6,
-    placement: everywhere('menu'),
-    visibleWhen: canWrite,
-  }),
-  action({
-    id: 'edit.paste',
-    label: both(m.action_edit_paste, {}),
-    icon: 'clipboard-paste',
-    shortcut: 'Mod+V',
-    scope: 'page',
-    frequency: 'L',
-    priority: 5,
-    // Long-press or right-click menu on the paper.
-    placement: everywhere('context'),
-    visibleWhen: canWrite,
-  }),
-  action({
-    id: 'zoom.in',
-    label: both(m.action_zoom_in, {}),
-    icon: 'zoom-in',
-    shortcut: 'Mod+=',
-    scope: 'device',
-    frequency: 'L',
     priority: 6,
     placement: everywhere('menu'),
     visibleWhen: inEditor,
@@ -336,48 +196,114 @@ export const REGISTRY: readonly Action[] = [
     placement: everywhere('menu'),
     visibleWhen: inEditor,
   }),
-
-  // Exercise sheet: "Abgeben" in the sheet header on the paper (content)
   action({
-    id: 'sheet.handin',
-    label: both(m.action_hand_in, {}),
+    id: 'zoom.in',
+    label: both(m.action_zoom_in, {}),
+    icon: 'zoom-in',
+    shortcut: 'Mod+=',
+    scope: 'device',
+    frequency: 'L',
+    priority: 6,
+    placement: everywhere('menu'),
+    visibleWhen: inEditor,
+  }),
+
+  // ⋮ of the editor
+  action({
+    id: 'edit.paste',
+    label: both(m.action_edit_paste, {}),
+    icon: 'clipboard-paste',
+    shortcut: 'Mod+V',
+    scope: 'page',
+    frequency: 'L',
+    priority: 5,
+    placement: everywhere('menu'),
+    visibleWhen: (ctx) => canWrite(ctx) && ctx.hasClipboard === true,
+  }),
+  action({
+    id: 'input.finger',
+    label: both(m.action_finger_mode, {}),
+    icon: 'hand',
+    scope: 'device',
+    frequency: 'R',
+    priority: 6,
+    placement: everywhere('menu'),
+    visibleWhen: canWrite,
+  }),
+  action({
+    id: 'page.trash',
+    label: both(m.action_page_trash, {}),
+    icon: 'trash-2',
+    scope: 'page',
+    frequency: 'W',
+    priority: 7,
+    placement: everywhere('menu'),
+    visibleWhen: canWrite,
+  }),
+  action({
+    id: 'lecture.trash',
+    label: both(m.action_lecture_trash, {}),
+    icon: 'trash-2',
     scope: 'lecture',
-    frequency: (ctx) => (ctx.screen === 'sheet' ? 'L' : 'W'),
-    priority: 3,
-    placement: everywhere('content'),
-    visibleWhen: (ctx) => ctx.screen === 'sheet' && !ctx.readOnly,
+    frequency: 'W',
+    priority: 7,
+    placement: everywhere('menu'),
+    visibleWhen: canWrite,
+  }),
+  action({
+    id: 'app.settings',
+    label: both(m.action_settings, {}),
+    icon: 'settings',
+    shortcut: 'Mod+,',
+    scope: 'device',
+    frequency: 'R',
+    priority: 8,
+    placement: everywhere('menu'),
+    visibleWhen: on('editor', 'library'),
   }),
 
-  // Study (Karten lernen): the study bar in the thumb zone
+  // Selection toolbar (at most 6), next to a lasso selection
   action({
-    id: 'card.reveal',
-    label: both(m.action_show_answer, {}),
-    shortcut: 'Space',
-    scope: 'card',
-    frequency: 'M',
-    priority: 1,
-    placement: everywhere('bar'),
-    visibleWhen: (ctx) => ctx.screen === 'study' && ctx.revealed !== true,
+    id: 'sel.colour',
+    label: both(m.action_colour, {}),
+    icon: 'palette',
+    scope: 'selection',
+    frequency: 'L',
+    priority: 5,
+    placement: everywhere('context'),
+    visibleWhen: canWrite,
   }),
   action({
-    id: 'card.rate.again',
-    label: both(m.action_rate_again, {}),
-    shortcut: '1',
-    scope: 'card',
-    frequency: 'M',
-    priority: 1,
-    placement: everywhere('bar'),
-    visibleWhen: (ctx) => ctx.screen === 'study' && ctx.revealed === true,
+    id: 'sel.copy',
+    label: both(m.action_copy, {}),
+    icon: 'copy',
+    shortcut: 'Mod+C',
+    scope: 'selection',
+    frequency: 'L',
+    priority: 5,
+    placement: everywhere('context'),
+    visibleWhen: inEditor,
   }),
   action({
-    id: 'card.rate.good',
-    label: both(m.action_rate_good, {}),
-    shortcut: '2',
-    scope: 'card',
-    frequency: 'M',
-    priority: 1,
-    placement: everywhere('bar'),
-    visibleWhen: (ctx) => ctx.screen === 'study' && ctx.revealed === true,
+    id: 'sel.move',
+    label: both(m.action_move_to_page, {}),
+    icon: 'file-input',
+    scope: 'selection',
+    frequency: 'W',
+    priority: 6,
+    placement: everywhere('context'),
+    visibleWhen: canWrite,
+  }),
+  action({
+    id: 'sel.delete',
+    label: both(m.action_delete, {}),
+    icon: 'trash-2',
+    shortcut: 'Delete',
+    scope: 'selection',
+    frequency: 'L',
+    priority: 5,
+    placement: everywhere('context'),
+    visibleWhen: canWrite,
   }),
 
   // Library. The first start is the empty state inside the list frame (plan: "Erster Start").
@@ -388,39 +314,99 @@ export const REGISTRY: readonly Action[] = [
     scope: 'library',
     frequency: 'R',
     priority: 2,
-    // Primary in the empty state; afterwards the last row of the start sheet.
+    // Primary in the empty state; afterwards the first row of ⋮.
     placement: (ctx) => everywhere(ctx.empty ? 'content' : 'menu'),
     visibleWhen: (ctx) => ctx.screen === 'library' && !ctx.readOnly,
   }),
   action({
-    id: 'server.connect',
-    label: both(m.action_server_connect, {}),
-    icon: 'server',
-    scope: 'device',
-    frequency: 'R',
-    priority: 3,
-    // In the apps only: the web UI is already on the home server. Later in Einstellungen too.
-    placement: everywhere('content'),
-    visibleWhen: (ctx) => firstStart(ctx) && !ctx.webUi,
-  }),
-  action({
-    id: 'import.v03',
-    label: both(m.action_import_v03, {}),
+    id: 'trash.open',
+    label: both(m.action_trash_open, {}),
+    icon: 'trash-2',
     scope: 'library',
     frequency: 'R',
-    priority: 4,
-    placement: everywhere('content'),
-    // Only when ~/Paigares exists on this device.
-    visibleWhen: (ctx) => firstStart(ctx) && ctx.legacyNotes === true && !ctx.readOnly,
+    priority: 7,
+    placement: everywhere('menu'),
+    visibleWhen: on('library'),
+  }),
+
+  // Kurs
+  action({
+    id: 'lecture.start',
+    label: both(m.action_take_notes, {}),
+    icon: 'notebook-pen',
+    shortcut: 'N',
+    scope: 'course',
+    frequency: 'L',
+    priority: 1,
+    // The primary action: in the header, on phones at the foot of the screen in thumb reach; in
+    // the empty lecture list it sits inside the frame (vectorlab empty-states).
+    placement: (ctx) =>
+      ctx.empty ? everywhere('content') : { c: 'content', m: 'header', e: 'header' },
+    visibleWhen: (ctx) => ctx.screen === 'course' && !ctx.readOnly,
   }),
   action({
-    id: 'example.open',
-    label: both(m.action_example_open, {}),
-    scope: 'library',
+    id: 'course.rename',
+    label: both(m.action_course_rename, {}),
+    icon: 'text-cursor-input',
+    scope: 'course',
     frequency: 'R',
     priority: 5,
-    placement: everywhere('content'),
-    visibleWhen: firstStart,
+    placement: everywhere('menu'),
+    visibleWhen: (ctx) => ctx.screen === 'course' && !ctx.readOnly,
+  }),
+  action({
+    id: 'course.paper',
+    label: both(m.action_course_paper, {}),
+    icon: 'grid-3x3',
+    scope: 'course',
+    frequency: 'R',
+    priority: 5,
+    placement: everywhere('menu'),
+    visibleWhen: (ctx) => ctx.screen === 'course' && !ctx.readOnly,
+  }),
+  action({
+    id: 'course.trash',
+    label: both(m.action_course_trash, {}),
+    icon: 'trash-2',
+    scope: 'course',
+    frequency: 'R',
+    priority: 7,
+    placement: everywhere('menu'),
+    visibleWhen: (ctx) => ctx.screen === 'course' && !ctx.readOnly,
+  }),
+
+  // Papierkorb
+  action({
+    id: 'trash.restore',
+    label: both(m.action_trash_restore, {}),
+    icon: 'rotate-ccw',
+    scope: 'library',
+    frequency: 'R',
+    priority: 1,
+    // One per row; list rows are content and do not count (plan, Zählregel).
+    placement: everywhere('row'),
+    visibleWhen: on('trash'),
+  }),
+  action({
+    id: 'trash.purge',
+    label: both(m.action_trash_purge, {}),
+    icon: 'trash-2',
+    scope: 'library',
+    frequency: 'R',
+    priority: 2,
+    // The row's ⋮; a named confirmation follows.
+    placement: everywhere('context'),
+    visibleWhen: on('trash'),
+  }),
+  action({
+    id: 'trash.empty',
+    label: both(m.action_trash_empty, {}),
+    icon: 'trash-2',
+    scope: 'library',
+    frequency: 'R',
+    priority: 7,
+    placement: everywhere('menu'),
+    visibleWhen: (ctx) => ctx.screen === 'trash' && ctx.hasItems === true,
   }),
 ];
 

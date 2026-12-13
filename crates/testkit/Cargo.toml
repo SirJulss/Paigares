@@ -12,5 +12,22 @@ publish.workspace = true
 paigares-ink.workspace = true
 paigares-model.workspace = true
 
+# The harnesses below drive the core; the library itself stays on `ink` and `model`, so every
+# crate can use it in its own tests.
+[dev-dependencies]
+paigares-core = { workspace = true, features = ["native"] }
+tempfile.workspace = true
+
+# 100 times `kill -9` while a child process writes through the core (plan, budget row 9;
+# docs/core/crash-safety.md). Its own `main`: the test binary is also the child.
+[[test]]
+name = "crash"
+harness = false
+
+# Measures budget rows 9 (save) and 7 (open a 100-page course) on a synthetic course:
+# `cargo run --release -p paigares-testkit --example budgets -- --check`.
+[[example]]
+name = "budgets"
+
 [lints]
 workspace = true

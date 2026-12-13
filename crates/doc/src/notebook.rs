@@ -18,7 +18,7 @@ use paigares_model::{DocId, Id, SectionId, SectionKind};
 use serde::{Deserialize, Serialize};
 
 use crate::value::{from_value, id_key, map_entries, map_get, parse_id_key, to_value};
-use crate::{DocError, DocKind, key, new_doc};
+use crate::{DocError, DocKind, key, new_doc_as};
 
 /// Root map: the sections of the course.
 pub const SECTIONS: &str = "sections";
@@ -63,9 +63,15 @@ pub struct TrashEntry {
     pub n: Option<u32>,
 }
 
-/// A new course document with its title and paper.
-pub fn new_notebook(title: &str, paper: Paper, created: u64) -> Result<LoroDoc, DocError> {
-    let doc = new_doc(DocKind::Notebook)?;
+/// A new course document with its title and paper, written by `peer` (see
+/// [`crate::new_doc_as`]).
+pub fn new_notebook(
+    title: &str,
+    paper: Paper,
+    created: u64,
+    peer: Option<u64>,
+) -> Result<LoroDoc, DocError> {
+    let doc = new_doc_as(DocKind::Notebook, peer)?;
     let meta = doc.get_map(key::META);
     meta.insert(key::CREATED, created as i64)?;
     meta.insert(TITLE, title)?;
@@ -150,7 +156,15 @@ mod tests {
             pattern: PaperPattern::Lined,
             format: PaperFormat::Endless,
         };
-        let doc = new_notebook("Theoretische Informatik", paper, 1_797_400_000_000).unwrap();
+        let doc = new_notebook(
+            "Theoretische Informatik",
+            paper,
+            1_797_400_000_000,
+            Some(77),
+        )
+        .unwrap();
+        assert_eq!(doc.peer_id(), 77);
+        assert_eq!(crate::value::last_editor(&doc, key::META, TITLE), Some(77));
         assert_eq!(title(&doc), "Theoretische Informatik");
         assert_eq!(super::paper(&doc), paper);
 

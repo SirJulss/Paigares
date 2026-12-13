@@ -11,8 +11,6 @@ const languages = [
     empty: 'Noch keine Kurse',
     body: 'Lege für jede Vorlesungsreihe einen Kurs an. Die Notizen bleiben auf diesem Gerät.',
     create: 'Kurs anlegen',
-    connect: 'Mit Heimserver verbinden',
-    example: 'Beispiel öffnen',
   },
   {
     locale: 'en-GB',
@@ -21,8 +19,6 @@ const languages = [
     empty: 'No courses yet',
     body: 'Create a course for each lecture series. Your notes stay on this device.',
     create: 'Create course',
-    connect: 'Connect home server',
-    example: 'Open example',
   },
 ] as const;
 
@@ -51,22 +47,16 @@ for (const l of languages) {
       await expect(frame.getByRole('heading', { level: 2 })).toHaveText(l.empty);
       await expect(frame.getByText(l.body)).toBeVisible();
 
+      // Test 1 offers only what works: no home server, no 0.3 import, no example yet.
       const buttons = frame.getByRole('button');
-      await expect(buttons).toHaveText([l.create, l.connect, l.example]);
+      await expect(buttons).toHaveText([l.create]);
       await expect(frame.getByRole('button', { name: l.create })).toHaveAttribute(
         'data-action',
         'course.create',
       );
-      await expect(frame.getByRole('button', { name: l.connect })).toHaveAttribute(
-        'data-action',
-        'server.connect',
-      );
-      await expect(frame.getByRole('button', { name: l.example })).toHaveAttribute(
-        'data-action',
-        'example.open',
-      );
 
-      // Keyboard alone: Tab reaches the primary action first.
+      // Keyboard alone: the header's ⋮ comes first, then the primary action.
+      await page.keyboard.press('Tab');
       await page.keyboard.press('Tab');
       await expect(frame.getByRole('button', { name: l.create })).toBeFocused();
 

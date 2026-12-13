@@ -1,0 +1,1149 @@
+<!--
+  Vorlesung, the editor (docs/screens/editor.md). The canvas exception E2 of .ux-profile.md: one
+  bar from the action registry (top on medium and expanded, bottom on phones) and the page stack
+  of the ink engine (@paigares/ink, README is its API). Transient: the page indicator while
+  scrolling, the selection toolbar next to a lasso selection (at most 6 controls, on the side of
+  the free hand), popovers for the active pen and the eraser, Ansicht and ⋮, the page overview
+  and the toast.
+
+  Pen down means no DOM write and no core call: the engine holds its events until the pen is up,
+  and this screen only sets plain flags in the `pen` listener. At rest it runs no timer and no
+  animation frame; the page indicator's hide timer and the reading position's debounce end
+  within 800 ms of the last scroll.
+-->
+<script lang="ts">
+  import {
+    BackendError,
+    decodeInkBatch,
+    encodeInkBatch,
+    type Course,
+    type DocId,
+    type InkRecord,
+    type PageSummary,
+    type Pages,
+    type PenColour,
+    type PenPreset,
+    type Prefs,
+    type UndoResult,
+  } from '@paigares/api';
+  import { A4_HEIGHT, InkEngine, themeFromCss, type InkOp, type Selection } from '@paigares/ink';
+  import { m } from '@paigares/i18n/messages';
+  import { onMount } from 'svelte';
+  import themeIndex from 'virtual:paigares/themes';
+  import { provide } from '../actions/handlers';
+  import { actionById } from '../actions/registry';
+  import { labelOf, menuItem, placed } from '../actions/run';
+  import { placeOf, type Action, type ActionContext } from '../actions/types';
+  import Button from '../components/Button.svelte';
+  import EraserEditor from '../components/EraserEditor.svelte';
+  import Icon from '../components/Icon.svelte';
+  import IconButton from '../components/IconButton.svelte';
+  import Menu, { type MenuItem } from '../components/Menu.svelte';
+  import PageOverview from '../components/PageOverview.svelte';
+  import PenEditor from '../components/PenEditor.svelte';
+  import Popover from '../components/Popover.svelte';
+  import { app } from '../lib/app.svelte';
+  import { errorText } from '../lib/errors';
+  import type { ThemeIndex } from '../lib/theme';
+  import type { Locale } from '../lib/locale';
+  import { colourName, colourToken, HIGHLIGHTERS, INKS, penSummary, toolIcon } from '../lib/pens';
+  import { placeNear } from '../lib/position';
+  import { router } from '../lib/router.svelte';
+  import { screen } from '../lib/screen.svelte';
+  import { toasts } from '../lib/toast.svelte';
+
+  interface Props {
+    ctx: ActionContext;
+    locale: Locale;
+    course: DocId;
+    section: DocId;
+    page?: DocId | undefined;
+  }
+
+  let { ctx, locale, course: courseId, section, page: startPage }: Props = $props();
+
+  const themes: ThemeIndex = themeIndex;
+
+  /** Desk between A4 pages, in page units. */
+  const PAGE_GAP = 24;
+  /** Room below the ink of an endless page, in page units. */
+  const ENDLESS_ROOM = A4_HEIGHT / 2;
+  /** The page indicator hides this long after the last scroll (budget row 12: < 1 s). */
+  const INDICATOR_MS = 800;
+  /** The reading position is sent this long after the last scroll. */
+  const POSITION_MS = 500;
+
+  type ToolState = { kind: 'pen'; index: number } | { kind: 'eraser' } | { kind: 'lasso' };
+
+  let host: HTMLDivElement | undefined = $state();
+  let engine: InkEngine | undefined = $state.raw();
+  let course: Course | undefined = $state.raw();
+  let pages: Pages | undefined = $state.raw();
+  /** The empty page after the last one on A4 paper; it becomes real with its first stroke. */
+  let extraPage: DocId = app.ids.next();
+  let failed = $state(false);
+  let ready = $state(false);
+  let tool: ToolState = $state({ kind: 'pen', index: 0 });
+  let selection: Selection | undefined = $state.raw();
+  let current: DocId | undefined = $state();
+  let indicator = $state(false);
+  let open:
+    | { kind: 'pen'; index: number }
+    | { kind: 'eraser' }
+    | { kind: 'view' }
+    | { kind: 'more' }
+    | { kind: 'colour' }
+    | { kind: 'move' }
+    | { kind: 'pages' }
+    | undefined = $state();
+  let saveError = false;
+  /** Set while the pen is down; acted on at pen-up. */
+  let closeOnPenUp = false;
+  let indicatorTimer: ReturnType<typeof setTimeout> | undefined;
+  let positionTimer: ReturnType<typeof setTimeout> | undefined;
+  let queue: Promise<void> = Promise.resolve();
+  const anchors: Record<string, HTMLButtonElement | undefined> = $state({});
+  let selectionBar: HTMLDivElement | undefined = $state();
+  let barPos = $state({ x: 0, y: 0 });
+
+  const prefs = $derived(app.prefs);
+  const realPages = $derived(pages?.pages ?? []);
+  const endless = $derived(pages?.paper.format === 'endless');
+  const lectureNumber = $derived(pages?.section.number ?? 0);
+  const compact = $derived(ctx.width === 'compact');
+
+  $effect(() => {
+    screen.extras = { canRedo: app.undo.can_redo, hasClipboard: app.clipboard !== undefined };
+  });
+
+  // ----- the bar, from the registry -----
+
+  const BAR = [
+    'nav.back',
+    'pen.1',
+    'pen.2',
+    'pen.3',
+    'pen.4',
+    'tool.eraser',
+    'tool.lasso',
+    'edit.undo',
+    'edit.redo',
+    'view.menu',
+    'more.open',
+  ];
+  const GROUP_START = new Set(['pen.1', 'tool.eraser', 'view.menu']);
+  const bar = $derived(
+    BAR.map((id) => actionById(id))
+      .map((action) => ({ action, place: placeOf(action, ctx) }))
+      // The reserved Redo slot exists wherever Rückgängig is in the bar, empty until an Undo.
+      .filter(
+        ({ action, place }) =>
+          place === 'bar' ||
+          (action.id === 'edit.redo' && placeOf(actionById('edit.undo'), ctx) === 'bar'),
+      ),
+  );
+  const redoShown = $derived(placeOf(actionById('edit.redo'), ctx) === 'slot');
+
+  function pressed(action: Action): boolean | undefined {
+    if (action.id.startsWith('pen.')) {
+      return tool.kind === 'pen' && tool.index === Number(action.id.slice(4)) - 1;
+    }
+    if (action.id === 'tool.eraser') return tool.kind === 'eraser';
+    if (action.id === 'tool.lasso') return tool.kind === 'lasso';
+    return undefined;
+  }
+
+  // ----- pages and layout -----
+
+  /** The pages the engine shows: the real ones, plus the extra one on A4 paper. */
+  function layoutPages(list: readonly PageSummary[]): { id: DocId; top: number; height: number }[] {
+    const out: { id: DocId; top: number; height: number }[] = [];
+    let top = 0;
+    if (endless) {
+      const ids = list.length > 0 ? list.map((p) => p.id) : [extraPage];
+      ids.forEach((id, i) => {
+        const bottom = engine?.inkBounds(id);
+        const inkBottom = Math.max(list[i]?.ink_bottom ?? 0, bottom ? bottom.y + bottom.h : 0);
+        const last = i === ids.length - 1;
+        const height = Math.max(A4_HEIGHT, inkBottom + (last ? ENDLESS_ROOM : PAGE_GAP));
+        out.push({ id, top, height });
+        top += height;
+      });
+      return out;
+    }
+    for (const p of [...list.map((p) => p.id), extraPage]) {
+      out.push({ id: p, top, height: A4_HEIGHT });
+      top += A4_HEIGHT + PAGE_GAP;
+    }
+    return out;
+  }
+
+  function applyLayout() {
+    if (!engine || !pages) return;
+    engine.setLayout(layoutPages(pages.pages));
+  }
+
+  async function loadPages(): Promise<Pages> {
+    const next = await app.core.call('page.list', { course: courseId, section });
+    if (pages && next.paper.format !== pages.paper.format) engine?.setPaper(next.paper);
+    if (pages && next.paper.pattern !== pages.paper.pattern) engine?.setPaper(next.paper);
+    // The extra page became real: the next stroke below goes to a new one.
+    if (next.pages.some((p) => p.id === extraPage)) extraPage = app.ids.next();
+    pages = next;
+    applyLayout();
+    return next;
+  }
+
+  async function loadInk(page: DocId) {
+    const bytes = await app.core.call('ink.page', { page });
+    engine?.setPageInk(page, decodeInkBatch(bytes).records);
+  }
+
+  async function fetchStrokes(page: DocId, ids: string[]): Promise<InkRecord[]> {
+    if (ids.length === 0) return [];
+    const bytes = await app.core.call('ink.strokes', { page, ids });
+    return decodeInkBatch(bytes).records;
+  }
+
+  // ----- operations to the core -----
+
+  const EMPTY_BATCH = (page: DocId) => encodeInkBatch({ page, rev: 0, records: [] });
+
+  async function send(op: InkOp) {
+    const backend = app.core;
+    const session = app.session;
+    switch (op.type) {
+      case 'add': {
+        const isNew = !realPages.some((p) => p.id === op.page);
+        const applied = await backend.call('ink.add', {
+          session,
+          page: op.page,
+          ...(isNew ? { new_page: { course: courseId, section } } : {}),
+          payload: encodeInkBatch({ page: op.page, rev: 0, records: op.records }),
+        });
+        app.noteUndo(applied.undo);
+        if (applied.in_trash) showInTrash(op.page);
+        if (isNew || endless) await loadPages();
+        return;
+      }
+      case 'erase': {
+        const applied = await backend.call('ink.erase', {
+          session,
+          page: op.page,
+          remove: op.remove,
+          parents: op.parents,
+          payload:
+            op.pieces.length > 0
+              ? encodeInkBatch({ page: op.page, rev: 0, records: op.pieces })
+              : EMPTY_BATCH(op.page),
+        });
+        app.noteUndo(applied.undo);
+        if (applied.in_trash) showInTrash(op.page);
+        return;
+      }
+      case 'transform':
+        app.noteUndo(
+          (
+            await backend.call('ink.transform', {
+              session,
+              page: op.page,
+              ids: op.ids,
+              matrix: op.matrix,
+            })
+          ).undo,
+        );
+        return;
+      case 'restyle':
+        app.noteUndo(
+          (
+            await backend.call('ink.restyle', {
+              session,
+              page: op.page,
+              ids: op.ids,
+              colour: op.colour,
+            })
+          ).undo,
+        );
+        return;
+      case 'move':
+        app.noteUndo(
+          (
+            await backend.call('ink.move_to_page', {
+              session,
+              from: op.from,
+              to: op.to,
+              ids: op.ids,
+              matrix: op.matrix,
+            })
+          ).undo,
+        );
+        return;
+    }
+  }
+
+  /** Sends operations in order; a retryable failure is sent again with the same ids. */
+  function enqueue(op: InkOp) {
+    queue = queue.then(async () => {
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await send(op);
+          if (saveError) {
+            saveError = false;
+            toasts.dismiss();
+          }
+          return;
+        } catch (error) {
+          const retry = error instanceof BackendError && error.retryable;
+          if (!retry) {
+            toasts.show({ message: errorText(error), error: true });
+            // The engine shows a change the core refused: load the page again.
+            const page = 'page' in op ? op.page : op.from;
+            await loadInk(page).catch(() => {});
+            return;
+          }
+          if (!saveError) {
+            saveError = true;
+            toasts.show({ message: m.error_save_retry(), error: true });
+          }
+          await new Promise((r) => setTimeout(r, Math.min(10_000, 500 * 2 ** attempt)));
+        }
+      }
+    });
+  }
+
+  function showInTrash(page: DocId) {
+    toasts.show({
+      message: m.trash_page_notice(),
+      action: {
+        label: m.action_trash_restore_page(),
+        run: async () => {
+          const restored = await app.core.call('trash.restore', {
+            session: app.session,
+            target: { kind: 'page', page },
+          });
+          app.noteUndo(restored.undo);
+        },
+      },
+    });
+  }
+
+  // ----- tools -----
+
+  function pen(index: number): PenPreset | undefined {
+    return prefs?.pens[index];
+  }
+
+  function choose(next: ToolState) {
+    const same =
+      next.kind === tool.kind &&
+      (next.kind !== 'pen' || (tool.kind === 'pen' && tool.index === next.index));
+    if (same && next.kind === 'pen') {
+      open = open?.kind === 'pen' ? undefined : { kind: 'pen', index: next.index };
+      return;
+    }
+    if (same && next.kind === 'eraser') {
+      open = open?.kind === 'eraser' ? undefined : { kind: 'eraser' };
+      return;
+    }
+    tool = next;
+    open = undefined;
+    applyTool();
+  }
+
+  function applyTool() {
+    if (!engine) return;
+    if (tool.kind === 'pen') {
+      const preset = pen(tool.index);
+      if (preset) engine.setTool({ kind: 'pen', pen: preset });
+    } else engine.setTool({ kind: tool.kind });
+  }
+
+  async function setPen(index: number, preset: PenPreset) {
+    if (!prefs) return;
+    const pens = [...prefs.pens] as Prefs['pens'];
+    pens[index] = preset;
+    try {
+      await app.setPrefs({ pens });
+      applyTool();
+    } catch (error) {
+      toasts.show({ message: errorText(error), error: true });
+    }
+  }
+
+  // ----- view -----
+
+  function zoomBy(factor: number) {
+    const view = engine?.viewport();
+    if (engine && view) engine.setZoom(view.zoom * factor);
+  }
+
+  function onViewport(page: DocId | undefined) {
+    current = page;
+    indicator = true;
+    clearTimeout(indicatorTimer);
+    indicatorTimer = setTimeout(() => (indicator = false), INDICATOR_MS);
+    clearTimeout(positionTimer);
+    positionTimer = setTimeout(() => {
+      const view = engine?.viewport();
+      if (!view?.page || !realPages.some((p) => p.id === view.page)) return;
+      void app.backend
+        ?.call('position.set', {
+          session: app.session,
+          course: courseId,
+          page: view.page,
+          y: view.y,
+        })
+        .catch(() => {});
+    }, POSITION_MS);
+  }
+
+  const pageNumber = $derived(realPages.find((p) => p.id === current)?.number);
+
+  // ----- selection -----
+
+  /** The selection toolbar sits above the selection, on the side of the free hand. */
+  $effect(() => {
+    if (!selection || !selectionBar || !host) return;
+    const box = host.getBoundingClientRect();
+    const size = selectionBar.getBoundingClientRect();
+    const at = placeNear(
+      {
+        x: box.x + selection.rect.x,
+        y: box.y + selection.rect.y,
+        width: selection.rect.width,
+        height: selection.rect.height,
+      },
+      { width: size.width, height: size.height },
+      { width: innerWidth, height: innerHeight },
+      { side: 'above', align: prefs?.handedness === 'left' ? 'end' : 'start' },
+      8,
+    );
+    barPos = { x: at.x, y: at.y };
+  });
+
+  function recolour(colour: PenColour) {
+    engine?.recolourSelection(colour);
+    open = undefined;
+  }
+
+  // ----- undo and redo -----
+
+  async function onUndo(result: UndoResult): Promise<boolean> {
+    if (!engine || !pages) return false;
+    const at = result.location;
+    if (at && at.at !== 'page') return false;
+    if (at && at.section !== section) return false;
+    // Pages may have come or gone (a new page, page trash), then the ink.
+    await loadPages();
+    for (const delta of result.ink) {
+      const upsert = await fetchStrokes(delta.page, delta.upserted).catch(() => []);
+      engine.applyInk(delta.page, { upsert, remove: delta.removed });
+    }
+    applyLayout();
+    if (at) engine.reveal(at.page, at.rect ?? undefined);
+    return true;
+  }
+
+  // ----- mount -----
+
+  onMount(() => {
+    let alive = true;
+    const stops: (() => void)[] = [];
+    const backend = app.core;
+
+    void (async () => {
+      try {
+        const [loadedCourse, loadedPages] = await Promise.all([
+          backend.call('course.get', { course: courseId }),
+          backend.call('page.list', { course: courseId, section }),
+        ]);
+        if (!alive || !host) return;
+        course = loadedCourse;
+        pages = loadedPages;
+        const variant = themes.variants.find(
+          (v) => v.id === document.documentElement.dataset['theme'],
+        );
+        const p = app.prefs;
+        engine = await InkEngine.mount(host, {
+          theme: themeFromCss(host, variant?.highlighterAlpha ?? {}),
+          paper: loadedPages.paper,
+          ids: app.ids,
+          ...(p
+            ? {
+                penSeen: p.pen_seen,
+                fingerMode: p.finger_mode,
+                handedness: p.handedness,
+                gestures: p.gestures,
+                eraser: p.eraser,
+                tool: { kind: 'pen', pen: p.pens[0] },
+              }
+            : {}),
+        });
+        if (!alive) {
+          engine.destroy();
+          return;
+        }
+        applyLayout();
+        engine.fitWidth();
+        stops.push(engine.guardTouches(document.body));
+
+        // The page to open first: an undo target, the route's page, or the first page.
+        const reveal = app.pendingReveal?.section === section ? app.pendingReveal : undefined;
+        app.pendingReveal = undefined;
+        const first = reveal?.page ?? startPage ?? loadedPages.pages[0]?.id;
+        if (first && loadedPages.pages.some((pg) => pg.id === first)) await loadInk(first);
+        if (!alive) return;
+        if (reveal) engine.reveal(reveal.page, reveal.rect ?? undefined);
+        else if (first) engine.scrollTo(first);
+        ready = true;
+        for (const pg of loadedPages.pages) {
+          if (pg.id !== first) await loadInk(pg.id).catch(() => {});
+        }
+        if (endless) applyLayout();
+
+        stops.push(
+          engine.on('op', enqueue),
+          engine.on('pen', ({ down }) => {
+            toasts.pen(down);
+            if (down) {
+              if (open) closeOnPenUp = true;
+            } else if (closeOnPenUp) {
+              closeOnPenUp = false;
+              open = undefined;
+            }
+          }),
+          engine.on('penSeen', () => void app.setPrefs({ pen_seen: true }).catch(() => {})),
+          engine.on('gesture', ({ action }) => void app.step(action)),
+          engine.on('viewport', (view) => onViewport(view.page)),
+          engine.on('selection', (next) => {
+            selection = next ?? undefined;
+            if (!next && (open?.kind === 'colour' || open?.kind === 'move')) open = undefined;
+          }),
+        );
+        current = engine.viewport().page;
+
+        stops.push(
+          backend.events(
+            [
+              { topic: 'course', course: courseId },
+              ...loadedPages.pages.map((pg) => ({ topic: 'page', page: pg.id }) as const),
+            ],
+            (event) => {
+              if (event.type === 'course_changed') void loadPages().catch(() => {});
+              if (event.type === 'ink_changed' && event.session !== app.session) {
+                const { page, upserted, removed } = event.delta;
+                void fetchStrokes(page, upserted).then((upsert) =>
+                  engine?.applyInk(page, { upsert, remove: removed }),
+                );
+              }
+            },
+          ),
+        );
+      } catch {
+        if (alive) failed = true;
+      }
+    })();
+
+    // The theme can change while the editor is open (Einstellungen in another window, the system).
+    const observer = new MutationObserver(() => {
+      if (!engine || !host) return;
+      const variant = themes.variants.find(
+        (v) => v.id === document.documentElement.dataset['theme'],
+      );
+      engine.setTheme(themeFromCss(host, variant?.highlighterAlpha ?? {}));
+    });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme'],
+    });
+
+    const handlers = [
+      app.handleUndo(onUndo),
+      provide('nav.back', () => router.back()),
+      provide('pen.1', () => choose({ kind: 'pen', index: 0 })),
+      provide('pen.2', () => choose({ kind: 'pen', index: 1 })),
+      provide('pen.3', () => choose({ kind: 'pen', index: 2 })),
+      provide('pen.4', () => choose({ kind: 'pen', index: 3 })),
+      provide('tool.eraser', () => choose({ kind: 'eraser' })),
+      provide('tool.lasso', () => choose({ kind: 'lasso' })),
+      provide('view.menu', () => {
+        open = open?.kind === 'view' ? undefined : { kind: 'view' };
+      }),
+      provide('more.open', () => {
+        open = open?.kind === 'more' ? undefined : { kind: 'more' };
+      }),
+      provide('view.pages', () => {
+        open = { kind: 'pages' };
+      }),
+      provide('zoom.in', () => zoomBy(1.25)),
+      provide('zoom.out', () => zoomBy(0.8)),
+      provide('zoom.fit', () => engine?.fitWidth()),
+      provide('edit.paste', () => {
+        const target = current ?? realPages[0]?.id ?? extraPage;
+        if (app.clipboard) engine?.paste(target, app.clipboard);
+      }),
+      provide('input.finger', async () => {
+        const next = prefs?.finger_mode === 'on' ? 'auto' : 'on';
+        await app.setPrefs({ finger_mode: next }).catch(() => {});
+      }),
+      provide('page.trash', async () => {
+        const page = realPages.find((p) => p.id === current);
+        if (!page) return;
+        try {
+          const applied = await app.core.call('page.trash', {
+            session: app.session,
+            page: page.id,
+          });
+          app.noteUndo(applied.undo);
+          await loadPages();
+          toasts.show({
+            message: m.trash_page_moved({ number: page.number }),
+            action: { label: m.action_edit_undo(), run: () => app.step('undo') },
+          });
+        } catch (error) {
+          toasts.show({ message: errorText(error), error: true });
+        }
+      }),
+      provide('lecture.trash', async () => {
+        try {
+          const applied = await app.core.call('section.trash', {
+            session: app.session,
+            course: courseId,
+            section,
+          });
+          app.noteUndo(applied.undo);
+          router.go({ name: 'course', course: courseId });
+          toasts.show({
+            message: m.toast_lecture_trashed({ number: lectureNumber }),
+            action: { label: m.action_edit_undo(), run: () => app.step('undo') },
+          });
+        } catch (error) {
+          toasts.show({ message: errorText(error), error: true });
+        }
+      }),
+      provide('app.settings', () => router.go({ name: 'settings' })),
+      provide('sel.colour', () => {
+        open = { kind: 'colour' };
+      }),
+      provide('sel.copy', () => {
+        if (engine?.selection()) app.clipboard = engine.copySelection();
+      }),
+      provide('sel.move', () => {
+        open = { kind: 'move' };
+      }),
+      provide('sel.delete', () => engine?.deleteSelection()),
+    ];
+
+    return () => {
+      alive = false;
+      observer.disconnect();
+      clearTimeout(indicatorTimer);
+      clearTimeout(positionTimer);
+      stops.forEach((stop) => stop());
+      handlers.forEach((release) => release());
+      engine?.destroy();
+      engine = undefined;
+      screen.extras = {};
+    };
+  });
+
+  // Preferences changed (Einstellungen in another window, a pen edited here).
+  $effect(() => {
+    const p = app.prefs;
+    if (!engine || !p) return;
+    engine.setInput({
+      fingerMode: p.finger_mode,
+      handedness: p.handedness,
+      gestures: p.gestures,
+      penSeen: p.pen_seen,
+    });
+    engine.setEraser(p.eraser);
+    applyTool();
+  });
+
+  // Esc: close what is open, else end the selection (ux-design §10: Esc never navigates).
+  function keydown(event: KeyboardEvent) {
+    if (event.key !== 'Escape' || event.defaultPrevented) return;
+    if (selection) {
+      event.preventDefault();
+      engine?.clearSelection();
+    }
+  }
+
+  // ----- menus -----
+
+  const viewItems = (ids: string[]): MenuItem[] =>
+    ids.map((id) => menuItem(actionById(id), ctx, locale));
+  const viewGroups = $derived([
+    viewItems(['view.pages']),
+    viewItems(['zoom.out', 'zoom.fit', 'zoom.in']),
+  ]);
+  const moreGroups = $derived.by(() => {
+    const inMenu = (ids: string[]) =>
+      placed(ids, ctx, 'menu').map((a) =>
+        menuItem(
+          a,
+          ctx,
+          locale,
+          a.id === 'input.finger' ? { checked: prefs?.finger_mode === 'on' } : {},
+        ),
+      );
+    return [
+      inMenu(['tool.lasso', 'edit.paste']),
+      compact ? inMenu(['view.pages', 'zoom.out', 'zoom.fit', 'zoom.in']) : [],
+      inMenu(['input.finger']),
+      inMenu(['page.trash', 'lecture.trash']),
+      inMenu(['app.settings']),
+    ];
+  });
+
+  const moveTargets = $derived(
+    realPages.filter((p) => p.id !== selection?.page).map((p) => ({ id: p.id, number: p.number })),
+  );
+
+  const overviewPages = $derived(
+    layoutPagesFor(realPages).map((p) => ({
+      id: p.id,
+      number: realPages.find((r) => r.id === p.id)?.number ?? 0,
+      ratio: p.height / 1000,
+    })),
+  );
+
+  function layoutPagesFor(list: readonly PageSummary[]) {
+    return layoutPages(list);
+  }
+</script>
+
+<svelte:window onkeydown={keydown} />
+
+<div class={['editor', ctx.width]}>
+  <div class="bar" role="toolbar" aria-label={m.editor_pages_label({ number: lectureNumber })}>
+    {#each bar as { action } (action.id)}
+      {#if GROUP_START.has(action.id)}<span class="group-gap" aria-hidden="true"></span>{/if}
+      {#if action.id === 'view.menu'}<span class="spacer" aria-hidden="true"></span>{/if}
+      {#if action.id === 'edit.redo'}
+        <span class="slot">
+          {#if redoShown}
+            <IconButton
+              label={labelOf(action, locale)}
+              icon={action.icon}
+              shortcut={action.shortcut}
+              action={action.id}
+              place="slot"
+              tooltip={compact ? 'above' : 'below'}
+              onclick={() => void action.run(ctx)}
+            />
+          {/if}
+        </span>
+      {:else if action.id.startsWith('pen.')}
+        {@const index = Number(action.id.slice(4)) - 1}
+        {@const preset = pen(index)}
+        <IconButton
+          bind:ref={anchors[action.id]}
+          label={labelOf(action, locale)}
+          description={preset ? penSummary(preset) : undefined}
+          shortcut={action.shortcut}
+          action={action.id}
+          place="bar"
+          pressed={pressed(action)}
+          haspopup={pressed(action) ? 'dialog' : undefined}
+          expanded={open?.kind === 'pen' && open.index === index}
+          tooltip={compact ? 'above' : 'below'}
+          onclick={() => void action.run(ctx)}
+        >
+          <span class="preset">
+            <Icon name={preset ? toolIcon(preset.tool) : 'pen-tool'} />
+            {#if preset}<span class="dot" style:background={colourToken(preset.colour)}></span>{/if}
+          </span>
+        </IconButton>
+      {:else if action.id === 'nav.back' && ctx.width === 'expanded' && course}
+        <button
+          type="button"
+          class="back-named"
+          aria-label={labelOf(action, locale)}
+          aria-keyshortcuts="Alt+ArrowLeft"
+          data-action={action.id}
+          data-place="bar"
+          onclick={() => void action.run(ctx)}
+        >
+          <Icon name="chevron-left" />
+          <span class="course-name">{course.title}</span>
+        </button>
+      {:else}
+        <IconButton
+          bind:ref={anchors[action.id]}
+          label={labelOf(action, locale)}
+          icon={action.icon}
+          shortcut={action.shortcut}
+          action={action.id}
+          place="bar"
+          pressed={pressed(action)}
+          haspopup={action.id === 'view.menu' || action.id === 'more.open'
+            ? 'menu'
+            : action.id === 'tool.eraser' && pressed(action)
+              ? 'dialog'
+              : undefined}
+          expanded={(action.id === 'view.menu' && open?.kind === 'view') ||
+            (action.id === 'more.open' && open?.kind === 'more') ||
+            (action.id === 'tool.eraser' && open?.kind === 'eraser')}
+          tooltip={compact ? 'above' : 'below'}
+          onclick={() => void action.run(ctx)}
+        />
+      {/if}
+    {/each}
+  </div>
+
+  <div
+    class="stage"
+    bind:this={host}
+    role="img"
+    aria-label={m.editor_pages_label({ number: lectureNumber })}
+    aria-busy={!ready}
+  ></div>
+
+  {#if failed}
+    <div class="failed" role="alert" data-place="content">
+      <p>{m.editor_load_error()}</p>
+      <Button variant="secondary" onclick={() => router.go({ name: 'course', course: courseId })}>
+        {m.action_nav_back()}
+      </Button>
+    </div>
+  {/if}
+
+  {#if indicator && ready}
+    <p class="indicator" aria-hidden="true">
+      {pageNumber
+        ? m.editor_page_of({ number: pageNumber, total: realPages.length })
+        : m.editor_new_page()}
+    </p>
+  {/if}
+
+  {#if selection}
+    <div
+      bind:this={selectionBar}
+      class="selection"
+      role="toolbar"
+      aria-label={m.selection_label()}
+      style:left="{barPos.x}px"
+      style:top="{barPos.y}px"
+    >
+      {#each ['sel.colour', 'sel.copy', 'sel.move', 'sel.delete'] as id (id)}
+        {@const action = actionById(id)}
+        {#if placeOf(action, ctx) === 'context'}
+          <IconButton
+            bind:ref={anchors[id]}
+            label={labelOf(action, locale)}
+            icon={action.icon}
+            shortcut={action.shortcut}
+            action={id}
+            place="context"
+            haspopup={id === 'sel.colour' || id === 'sel.move' ? 'dialog' : undefined}
+            expanded={(id === 'sel.colour' && open?.kind === 'colour') ||
+              (id === 'sel.move' && open?.kind === 'move')}
+            onclick={() => void action.run(ctx)}
+          />
+        {/if}
+      {/each}
+    </div>
+  {/if}
+</div>
+
+{#if open?.kind === 'pen' && prefs}
+  {@const index = open.index}
+  <Popover
+    anchor={anchors[`pen.${index + 1}`]}
+    label={m.action_pen_edit()}
+    placement={{ side: compact ? 'above' : 'below', align: 'start' }}
+    onclose={() => (open = undefined)}
+  >
+    <PenEditor
+      pen={prefs.pens[index] ?? prefs.pens[0]}
+      {locale}
+      onchange={(next) => void setPen(index, next)}
+    />
+  </Popover>
+{:else if open?.kind === 'eraser' && prefs}
+  <Popover
+    anchor={anchors['tool.eraser']}
+    label={m.action_eraser_edit()}
+    placement={{ side: compact ? 'above' : 'below', align: 'start' }}
+    onclose={() => (open = undefined)}
+  >
+    <EraserEditor
+      eraser={prefs.eraser}
+      onchange={(eraser) => void app.setPrefs({ eraser }).catch(() => {})}
+    />
+  </Popover>
+{:else if open?.kind === 'view'}
+  <Menu
+    anchor={anchors['view.menu']}
+    label={labelOf(actionById('view.menu'), locale)}
+    groups={viewGroups}
+    onclose={() => (open = undefined)}
+  />
+{:else if open?.kind === 'more'}
+  <Menu
+    anchor={anchors['more.open']}
+    label={labelOf(actionById('more.open'), locale)}
+    groups={moreGroups}
+    placement={{ side: compact ? 'above' : 'below', align: 'end' }}
+    onclose={() => (open = undefined)}
+  />
+{:else if open?.kind === 'colour' && selection}
+  <Popover
+    anchor={anchors['sel.colour']}
+    label={m.action_colour()}
+    onclose={() => (open = undefined)}
+  >
+    <div class="colours">
+      {#each [INKS.map((ink) => ({ ink }) as PenColour), HIGHLIGHTERS.map((highlighter) => ({ highlighter }) as PenColour)] as row, r (r)}
+        <div class="swatch-row">
+          {#each row as colour (JSON.stringify(colour))}
+            <button
+              type="button"
+              class="swatch"
+              aria-label={colourName(colour)}
+              onclick={() => recolour(colour)}
+            >
+              <span class="swatch-dot" style:background={colourToken(colour)}></span>
+            </button>
+          {/each}
+        </div>
+      {/each}
+    </div>
+  </Popover>
+{:else if open?.kind === 'move' && selection}
+  <Popover
+    anchor={anchors['sel.move']}
+    label={m.move_to_page_title()}
+    onclose={() => (open = undefined)}
+  >
+    {#if moveTargets.length === 0}
+      <p class="none">{m.move_to_page_none()}</p>
+    {:else}
+      <div class="targets" role="group" aria-label={m.move_to_page_title()}>
+        {#each moveTargets as target (target.id)}
+          <Button
+            variant="secondary"
+            onclick={() => {
+              engine?.moveSelectionToPage(target.id);
+              open = undefined;
+            }}
+          >
+            {m.page_number({ number: target.number })}
+          </Button>
+        {/each}
+      </div>
+    {/if}
+  </Popover>
+{:else if open?.kind === 'pages' && engine}
+  {@const live = engine}
+  <PageOverview
+    pages={overviewPages}
+    {current}
+    thumbnail={(page, width) => live.thumbnail(page, width)}
+    onpick={(page) => {
+      live.scrollTo(page);
+      open = undefined;
+    }}
+    onclose={() => (open = undefined)}
+  />
+{/if}
+
+<style>
+  .editor {
+    position: fixed;
+    inset: 0;
+    display: grid;
+    grid-template-rows: var(--bar-top) 1fr;
+    background: var(--desk);
+  }
+
+  .bar {
+    z-index: var(--z-sticky);
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    padding-inline: max(var(--space-8), env(safe-area-inset-left))
+      max(var(--space-8), env(safe-area-inset-right));
+    border-bottom: 1px solid var(--border);
+    background: var(--bg);
+  }
+
+  .group-gap {
+    flex: none;
+    width: var(--space-group);
+  }
+
+  .spacer {
+    flex: 1;
+  }
+
+  .slot {
+    display: inline-flex;
+    flex: none;
+    width: var(--size-target);
+    height: var(--size-target);
+  }
+
+  .stage {
+    position: relative;
+    min-height: 0;
+  }
+
+  /* Phones: the bar at the bottom, in thumb reach; seven even slots. */
+  .compact {
+    grid-template-rows: 1fr calc(var(--bar-bottom) + env(safe-area-inset-bottom));
+  }
+
+  .compact .bar {
+    order: 2;
+    justify-content: space-between;
+    padding-bottom: env(safe-area-inset-bottom);
+    border-top: 1px solid var(--border);
+    border-bottom: 0;
+  }
+
+  .compact .group-gap,
+  .compact .spacer {
+    display: none;
+  }
+
+  .compact .stage {
+    order: 1;
+  }
+
+  .preset {
+    position: relative;
+    display: inline-flex;
+  }
+
+  /* The ink dot: the pen's colour, the one filled mark in the bar (ux-design §8.11). */
+  .dot {
+    position: absolute;
+    right: calc(var(--space-4) * -1);
+    bottom: calc(var(--space-4) * -1);
+    width: var(--space-12);
+    height: var(--space-12);
+    border: 1px solid var(--bg);
+    border-radius: var(--radius-round);
+  }
+
+  .back-named {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-4);
+    max-width: calc(var(--space-64) * 3.5);
+    min-height: var(--size-target);
+    margin: 0;
+    border: 0;
+    border-radius: var(--radius-control);
+    padding: 0 var(--space-12) 0 var(--space-8);
+    background: none;
+    color: var(--text);
+    font: var(--type-label);
+    cursor: pointer;
+  }
+
+  .course-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .back-named:hover {
+      background: var(--hover-overlay);
+    }
+  }
+
+  .back-named:active {
+    background: var(--pressed-overlay);
+  }
+
+  /* The transient page indicator at the trailing edge, with tabular figures (UX-TNUM). */
+  .indicator {
+    position: fixed;
+    top: calc(var(--bar-top) + var(--space-12));
+    right: var(--space-16);
+    z-index: var(--z-sticky);
+    border-radius: var(--radius-control);
+    padding: var(--space-4) var(--space-12);
+    background: var(--surface-raised);
+    color: var(--text);
+    font: var(--type-secondary);
+    font-variant-numeric: tabular-nums;
+    box-shadow: var(--shadow-2), var(--edge-highlight);
+    pointer-events: none;
+  }
+
+  .compact .indicator {
+    top: var(--space-12);
+  }
+
+  .selection {
+    position: fixed;
+    z-index: var(--z-menu);
+    display: flex;
+    gap: var(--space-4);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-float);
+    padding: var(--space-4);
+    background: var(--surface-raised);
+    box-shadow: var(--shadow-2), var(--edge-highlight);
+  }
+
+  .failed {
+    position: fixed;
+    inset: var(--bar-top) 0 0;
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: var(--space-16);
+    padding: var(--space-24);
+    background: var(--bg);
+    text-align: center;
+  }
+
+  .colours {
+    display: grid;
+    gap: var(--space-8);
+  }
+
+  .swatch-row {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .swatch {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--size-target);
+    height: var(--size-target);
+    margin: 0;
+    border: 0;
+    border-radius: var(--radius-round);
+    padding: 0;
+    background: none;
+    cursor: pointer;
+  }
+
+  .swatch-dot {
+    width: var(--space-24);
+    height: var(--space-24);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-round);
+  }
+
+  .targets {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: var(--space-8);
+  }
+
+  .none {
+    max-width: 30ch;
+    color: var(--text-muted);
+  }
+</style>
