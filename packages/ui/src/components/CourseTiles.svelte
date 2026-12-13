@@ -1,7 +1,8 @@
 <!--
   The lectures of the Kurs screen as page previews (docs/screens/course.md, variant B): one grid
-  of 4, 3 or 2 equal columns; the first row shows the newest lecture's last pages, every older
-  lecture is a tile with its page 1 and up to two stack edges. One sheet size everywhere.
+  of 5 (wide), 4, 3 or 2 equal columns; the first row shows the newest lecture's last pages under
+  its caption, each page with its number, every older lecture is a tile with its page 1 and up to
+  two stack edges. One sheet size everywhere.
 
   Data from the Test 1 contract only: the screen passes `course.get`'s lectures; this grid loads
   `page.list` for each lecture near the viewport (newest first), `ink.page` only when the painter
@@ -378,12 +379,15 @@
     aria-labelledby={labelledby}
   >
     <li class="newest" aria-hidden="true">
-      {#each { length: columns } as _, i (i)}
-        <span class="cell"><PageThumb loading /></span>
-      {/each}
-      <span class="label">
+      <span class="label caption">
         <span class="bar title-bar"></span><span class="bar meta-bar"></span>
       </span>
+      {#each { length: columns } as _, i (i)}
+        <span class="cell">
+          <PageThumb loading />
+          <span class="page-label"><span class="bar page-bar"></span></span>
+        </span>
+      {/each}
     </li>
     {#each { length: columns * 2 } as _, i (i)}
       <li aria-hidden="true">
@@ -406,6 +410,12 @@
   >
     {#if newest}
       <li class="newest" use:watch={newest.id}>
+        <!-- One unit: the caption spans the row above the pages, and each page carries its
+             number, so no sheet stands without a label (fresh round, loop 0). -->
+        <span class="label caption">
+          <span class="title">{m.section_lecture({ number: newest.number })}</span>
+          <span class="meta">{metaOf(newest)}</span>
+        </span>
         {#each shown as number, i (number)}
           {@const key = pageKey(newest.id, number)}
           {@const p = summary(newest.id, number)}
@@ -428,12 +438,9 @@
               signal={jobs.signal}
               edges={i === 0 ? Math.min(2, newest.pages - shown.length) : 0}
             />
+            <span class="page-label" aria-hidden="true">{m.page_number({ number })}</span>
           </a>
         {/each}
-        <span class="label">
-          <span class="title">{m.section_lecture({ number: newest.number })}</span>
-          <span class="meta">{metaOf(newest)}</span>
-        </span>
       </li>
     {/if}
     {#each older as lecture, i (lecture.id)}
@@ -462,14 +469,16 @@
 {/if}
 
 <style>
-  /* 4 columns expanded, 3 medium, 2 compact; equal tracks. The grid starts on the page's content
-     edge (the left edge of ‹), so the sheets use the full measure. */
+  /* 5 columns wide, 4 expanded, 3 medium, 2 compact; equal tracks. The grid starts on the edge
+     the screen passes in --grid-edge (the Kurs screen: the H1's edge, so title, meta line and
+     sheets share one left edge). */
   .grid {
     display: grid;
     grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
     gap: var(--space-32) var(--space-16);
     margin: 0;
     padding: 0;
+    padding-inline-start: var(--grid-edge, 0);
     list-style: none;
   }
 
@@ -490,6 +499,7 @@
   .sheet-link {
     border-radius: var(--radius-control);
     color: var(--text);
+    text-decoration: none;
   }
 
   .sheet-link:focus-visible {
@@ -507,13 +517,23 @@
     opacity: 0.85;
   }
 
-  .newest .label {
-    grid-column: 1 / -1;
-  }
-
   .label {
     display: grid;
     margin-top: var(--space-16);
+  }
+
+  /* The newest lecture's caption spans its row above the pages. */
+  .caption {
+    grid-column: 1 / -1;
+    margin-block: var(--space-8) var(--space-12);
+  }
+
+  /* Under each page of the newest row: its number, where the tiles below have their title. */
+  .page-label {
+    display: block;
+    margin-top: var(--space-16);
+    color: var(--text-muted);
+    font: var(--type-secondary);
   }
 
   .title {
@@ -545,6 +565,21 @@
     width: 70%;
     height: var(--space-8);
     margin-block: var(--space-4);
+  }
+
+  .page-bar {
+    width: 40%;
+    height: var(--space-8);
+    margin-block: var(--space-8) var(--space-4);
+  }
+
+  /* The caption spans the row: its bars are as long as the text they stand for. */
+  .caption .title-bar {
+    width: 20%;
+  }
+
+  .caption .meta-bar {
+    width: 28%;
   }
 
   .grid.compact {

@@ -59,8 +59,26 @@
     void tick().then(() => performance.measure('course.open', { start: started }));
   });
 
-  /** 4 columns expanded, 3 medium, 2 compact (spec, Anatomy). */
-  const columns = $derived(ctx.width === 'expanded' ? 4 : ctx.width === 'medium' ? 3 : 2);
+  /** From this window width the page widens to 1.5 × --page-max and the grid gets a fifth column,
+   *  so a large screen shows more lectures and larger pages (spec, Anatomy). */
+  const WIDE = 1440;
+  let innerWidth = $state(globalThis.innerWidth ?? 0);
+  const wide = $derived(ctx.width === 'expanded' && innerWidth >= WIDE);
+
+  /** 5 columns wide, 4 expanded, 3 medium, 2 compact (spec, Anatomy). */
+  const columns = $derived(
+    wide ? 5 : ctx.width === 'expanded' ? 4 : ctx.width === 'medium' ? 3 : 2,
+  );
+
+  /** The tab names the course (WCAG 2.4.2); the shell's title comes back when the screen goes. */
+  $effect(() => {
+    const before = document.title;
+    const name = course.failed ? m.course_error_title() : course.data?.title;
+    if (name) document.title = `${name} – ${before}`;
+    return () => {
+      document.title = before;
+    };
+  });
 
   /** Above 50 lectures the grid pages (E3): the newest 50 first. */
   const PAGE_SIZE = 50;
@@ -83,12 +101,14 @@
   let starting = $state(false);
   let moreButton: HTMLButtonElement | undefined = $state();
   let nameInput: HTMLTextAreaElement | undefined = $state();
-  let metaLine: HTMLParagraphElement | undefined = $state();
-  /** Phones: the paper popover opens under the meta line, so the line that confirms each change
-   *  stays in view; wider screens keep it under ⋮. */
+  /** Phones: the paper popover opens above the foot bar, so the meta line and the newest row,
+   *  which confirm each change, stay in view; wider screens keep it under ⋮. */
   let paperRect = $state<DOMRect | undefined>();
-  /** Enter and Esc exist only with a keyboard; touch and pen save by tapping outside. */
+  /** Enter and Esc exist only with a keyboard: with touch or pen the meta line stays as it is, the
+   *  on-screen keyboard's Fertig or a tap outside saves, and the system back cancels. */
   let keyboardHint = $state(true);
+  /** The foot bar with Mitschreiben on phones: the paper popover opens above it. */
+  let footBar: HTMLDivElement | undefined = $state();
   /** The input that last acted on the screen; the rename hint follows the one that opened it. */
   let lastInput: 'keyboard' | 'mouse' | 'touch' | 'pen' | undefined;
   /** A save is on its way to the core: a blur or a second Enter does not send it twice. */
@@ -135,12 +155,9 @@
   async function startRename() {
     draft = course.data?.title ?? '';
     renameError = undefined;
-    // One hint per input kind: the input that chose Umbenennen decides; without one yet, the
-    // device's main pointer does.
-    keyboardHint =
-      lastInput === undefined
-        ? matchMedia('(hover: hover) and (pointer: fine)').matches
-        : lastInput === 'keyboard' || lastInput === 'mouse';
+    // The hint names keys, so it shows only where a keyboard is likely: a key chose Umbenennen,
+    // or the device has no touch or pen at all. Enter and Esc work either way.
+    keyboardHint = lastInput === 'keyboard' || !matchMedia('(any-pointer: coarse)').matches;
     renaming = true;
     await tick();
     nameInput?.select();
@@ -239,7 +256,7 @@
       provide('lecture.start', () => takeNotes()),
       provide('course.rename', () => startRename()),
       provide('course.paper', () => {
-        paperRect = ctx.width === 'compact' ? metaLine?.getBoundingClientRect() : undefined;
+        paperRect = ctx.width === 'compact' ? footBar?.getBoundingClientRect() : undefined;
         paperOpen = true;
       }),
       provide('course.trash', () => trash()),
@@ -264,10 +281,14 @@
   ]);
 </script>
 
-<svelte:window onpointerdowncapture={inputOf} onkeydowncapture={() => (lastInput = 'keyboard')} />
+<svelte:window
+  bind:innerWidth
+  onpointerdowncapture={inputOf}
+  onkeydowncapture={() => (lastInput = 'keyboard')}
+/>
 
 <main
-  class={['screen-page', 'course', { compact: ctx.width === 'compact' }]}
+  class={['screen-page', 'course', { compact: ctx.width === 'compact', wide }]}
   aria-labelledby="{uid}-title"
 >
   <header class="screen-header">
@@ -345,7 +366,7 @@
     <!-- Phones: the foot bar sits in the header's DOM between the name and ⋮, so Tab reaches
          Mitschreiben before ⋮ and the rows (spec AC6); CSS pins it to the foot. -->
     {#if placeOf(start, ctx) === 'content' && ctx.width === 'compact' && !course.failed}
-      <div class={['thumb', { waiting: !course.data }]}>
+      <div class={['thumb', { waiting: !course.data }]} bind:this={footBar}>
         <Button
           variant="primary"
           data-action={start.id}
@@ -373,31 +394,34 @@
     {/if}
   </header>
 
-  <!-- The line under the name: what the course holds, or the rename hint or error. -->
-  <p class="meta" id="{uid}-rename-help" class:error={renameError} bind:this={metaLine}>
-    {#if renaming}
-      {renameError ?? (keyboardHint ? m.course_rename_hint() : m.course_rename_hint_touch())}
-    {:else if course.loading && course.slow}
-      <span class="meta-skeleton" aria-hidden="true"></span>
-    {:else if course.data}
-      <!-- An empty course leaves out the count: the frame below says "Noch keine Vorlesung". -->
-      {lectures.length > 0
-        ? `${m.course_count_lectures({ count: lectures.length })}, `
-        : ''}{paperName(course.data.paper.pattern, course.data.paper.format)}
-    {/if}
-  </p>
+  {#if course.failed}
+    <!-- page.error: no frame. The H1 says what failed, the line under it what is safe, and
+         Erneut versuchen sits on the same edge. -->
+    <div class="failed" role="alert" data-place="content">
+      <p>{m.course_load_error()}</p>
+      <Button variant="primary" onclick={() => void course.load()}>
+        {m.action_retry()}
+      </Button>
+    </div>
+  {:else}
+    <!-- The line under the name: what the course holds, or the rename hint or error. With touch
+         or pen the rename has no hint: the line keeps what the course holds. -->
+    <p class="meta" id="{uid}-rename-help" class:error={renameError}>
+      {#if renaming && (renameError || keyboardHint)}
+        {renameError ?? m.course_rename_hint()}
+      {:else if course.loading && course.slow}
+        <span class="meta-skeleton" aria-hidden="true"></span>
+      {:else if course.data}
+        <!-- An empty course leaves out the count: the text below says "Noch keine Vorlesung". -->
+        {lectures.length > 0
+          ? `${m.course_count_lectures({ count: lectures.length })}, `
+          : ''}{paperName(course.data.paper.pattern, course.data.paper.format)}
+      {/if}
+    </p>
+  {/if}
 
   {#if course.failed}
-    <section class="screen-frame">
-      <div class="screen-message" role="alert" data-place="content">
-        <p>{m.course_load_error()}</p>
-        <div class="actions">
-          <Button variant="primary" onclick={() => void course.load()}>
-            {m.action_retry()}
-          </Button>
-        </div>
-      </div>
-    </section>
+    <!-- Nothing below the message. -->
   {:else if course.loading}
     {#if course.slow}
       <h2 class="visually-hidden" id="{uid}-lectures">{m.course_lectures_title()}</h2>
@@ -470,6 +494,7 @@
   <Popover
     anchor={moreButton}
     rect={paperRect}
+    placement={paperRect ? { side: 'above', align: 'end' } : undefined}
     label={m.paper_title()}
     onclose={() => (paperOpen = false)}
   >
@@ -501,14 +526,46 @@
     padding-top: max(var(--space-page), env(safe-area-inset-top));
   }
 
-  /* One left edge for the name, the meta line and the text in the frame: the H1's offset after
-     ‹ (half of ‹'s hit area plus half its icon, then the header gap), less the frame's hairline. */
+  /* One left edge for the name, the meta line, the grid, the empty and the error state: the H1's
+     offset after ‹ (half of ‹'s hit area plus half its icon, then the header gap). ‹ alone
+     stands out to the left. */
   .course {
     --title-edge: calc((var(--size-target) + var(--size-icon)) / 2 + var(--space-8));
+    --grid-edge: var(--title-edge);
   }
 
-  .course .screen-message {
-    padding-inline-start: calc(var(--title-edge) - 1px);
+  /* Wide screens: a wider page with five columns (spec, Anatomy). */
+  .course.wide {
+    max-width: calc(var(--page-max) * 1.5);
+  }
+
+  /* Medium and expanded: the header stays at the top while the sheets scroll under it, so
+     Mitschreiben and ⋮ are always in reach. Phones have Mitschreiben at the foot. */
+  .course:not(.compact) .screen-header {
+    position: sticky;
+    z-index: var(--z-sticky);
+    top: 0;
+    padding-bottom: var(--space-8);
+    background: var(--bg);
+  }
+
+  /* A focused sheet scrolls clear of the sticky header (WCAG 2.4.11). */
+  :global(html:has(.course:not(.compact))) {
+    scroll-padding-top: calc(var(--space-page) + var(--size-target) + var(--space-24));
+  }
+
+  /* page.error: the line that says what is safe, then Erneut versuchen, on the title's edge. */
+  .failed {
+    display: grid;
+    justify-items: start;
+    gap: var(--space-16);
+    margin-top: var(--space-4);
+    margin-inline-start: var(--title-edge);
+  }
+
+  .failed p {
+    color: var(--text-muted);
+    font: var(--type-secondary);
   }
 
   /* Mitschreiben and ⋮ keep their place while the course loads but are not there to press: no
@@ -623,6 +680,7 @@
   .empty {
     display: grid;
     gap: var(--space-4);
+    margin-inline-start: var(--grid-edge);
   }
 
   .empty h3 {
@@ -633,6 +691,7 @@
   .empty p {
     color: var(--text-muted);
     font: var(--type-secondary);
+    text-wrap: pretty;
   }
 
   /* table.scale: the range line and the two page buttons under the grid. */
@@ -642,6 +701,7 @@
     align-items: center;
     gap: var(--space-8) var(--space-16);
     margin-top: var(--space-32);
+    margin-inline-start: var(--grid-edge);
   }
 
   .range {
@@ -666,9 +726,11 @@
     padding-inline: var(--space-8);
   }
 
+  /* No single word on the last line ("… where it / is." at 412 in English). */
   .hint {
     color: var(--text-muted);
     font: var(--type-secondary);
+    text-wrap: pretty;
   }
 
   /* Phones: Mitschreiben at the foot of the screen, full width, in thumb reach. */

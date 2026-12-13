@@ -558,11 +558,14 @@
     gap: var(--space-4);
   }
 
-  /* A switch row is a full target with its label centred in it, so the label already sits a
-   * row's padding below the heading; with half the usual gap, Gesten keeps the distance Stifte
-   * has to its card. */
-  .section > .rows {
+  /* A group heading sits close to what it names: the Stifte card 8 px below it, and the first
+   * Gesten label as far, since a switch row is a full target with its label centred in it. */
+  .section > .pens {
     margin-top: var(--space-8);
+  }
+
+  .section > .rows {
+    margin-top: 0;
   }
 
   .rows :global(.text) {

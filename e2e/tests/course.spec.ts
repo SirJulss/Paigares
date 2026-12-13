@@ -104,7 +104,7 @@ test.describe('Kurs: page previews', () => {
       'Vorlesung 2, DATE, 1 Seite',
       'Vorlesung 1, DATE, 2 Seiten',
     ]);
-    // Under the newest row: its title and meta line, as text.
+    // Over the newest row: its title and meta line, as text.
     const newest = list.locator('li').first();
     await expect(newest.getByText('Vorlesung 8', { exact: true })).toBeVisible();
     await expect(newest.getByText(/^\d\d\.\d\d\.\d{4}, 3 Seiten$/)).toBeVisible();
@@ -131,7 +131,7 @@ test.describe('Kurs: page previews', () => {
         .evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON() as DOMRect));
       const widths = sheets.map((r) => r.width);
       expect(Math.max(...widths) - Math.min(...widths)).toBeLessThanOrEqual(0.5);
-      const columns = width < 600 ? 2 : width < 840 ? 3 : 4;
+      const columns = width < 600 ? 2 : width < 840 ? 3 : width < 1440 ? 4 : 5;
       const top = sheets[0]?.top ?? 0;
       const newest = sheets.filter((r) => Math.abs(r.top - top) < 1).map((r) => r.left);
       expect(newest).toHaveLength(Math.min(columns, 3));

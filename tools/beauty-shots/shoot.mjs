@@ -123,6 +123,8 @@ async function themeIds() {
 async function main() {
   const opts = args(process.argv.slice(2));
   if (!opts.url && opts.build) {
+    // Messages compiled before an edit of messages/{de,en}.json would show outdated texts.
+    await run('pnpm', ['--filter', '@paigares/i18n', 'run', 'compile:if-stale']);
     const build = opts.dist ? ['exec', 'vite', 'build', ...outDir(opts), '--emptyOutDir'] : ['build'];
     await run('pnpm', ['--filter', '@paigares/ui', ...build]);
   }

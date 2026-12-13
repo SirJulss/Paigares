@@ -100,7 +100,6 @@
   "course_name_hint": "For example, Linear Algebra",
   "course_name_label": "Course name",
   "course_rename_hint": "Enter saves, Esc cancels.",
-  "course_rename_hint_touch": "Tap outside to save.",
   "editor_back_named": "{course}, back",
   "editor_blank_page": "Blank page",
   "editor_error_title": "The lecture can’t be opened",

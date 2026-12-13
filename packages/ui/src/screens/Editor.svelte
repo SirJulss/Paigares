@@ -65,7 +65,7 @@
   import type { Locale } from '../lib/locale';
   import { penHelper } from '../lib/pen-source';
   import { colourName, dotColour, HIGHLIGHTERS, INKS, penSummary, toolIcon } from '../lib/pens';
-  import { placeNear } from '../lib/position';
+  import { placeNear, selectionSide } from '../lib/position';
   import { router } from '../lib/router.svelte';
   import { screen } from '../lib/screen.svelte';
   import { toasts } from '../lib/toast.svelte';
@@ -526,21 +526,29 @@
 
   // ----- selection -----
 
-  /** The selection toolbar sits above the selection, on the side of the free hand. */
+  /**
+   * The selection toolbar sits above the selection, on the side of the free hand; on a phone it
+   * takes the thumb's side (below a selection in the upper half).
+   */
   $effect(() => {
     if (!selection || !selectionBar || !host) return;
     const box = host.getBoundingClientRect();
     const size = selectionBar.getBoundingClientRect();
+    const anchor = {
+      x: box.x + selection.rect.x,
+      y: box.y + selection.rect.y,
+      width: selection.rect.width,
+      height: selection.rect.height,
+    };
+    const view = { width: innerWidth, height: innerHeight };
     const at = placeNear(
-      {
-        x: box.x + selection.rect.x,
-        y: box.y + selection.rect.y,
-        width: selection.rect.width,
-        height: selection.rect.height,
-      },
+      anchor,
       { width: size.width, height: size.height },
-      { width: innerWidth, height: innerHeight },
-      { side: 'above', align: prefs?.handedness === 'left' ? 'end' : 'start' },
+      view,
+      {
+        side: selectionSide(anchor, view, compact),
+        align: prefs?.handedness === 'left' ? 'end' : 'start',
+      },
       8,
     );
     barPos = { x: at.x, y: at.y };
@@ -1311,7 +1319,10 @@
     display: inline-flex;
     align-items: center;
     gap: var(--space-4);
-    max-width: calc(var(--space-64) * 3.5);
+    /* A fixed width, not a maximum: the pens (M targets) start at the same x in every course;
+       a longer name is cut with an ellipsis (fresh beauty round of 13 December 2026). */
+    flex: none;
+    width: calc(var(--space-64) * 3.5);
     min-height: var(--size-target);
     margin: 0;
     border: 0;

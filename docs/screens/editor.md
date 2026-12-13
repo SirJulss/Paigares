@@ -5,7 +5,7 @@
 | Id | `editor` |
 | Milestone | Test 1 (20 December 2026) |
 | Scope tier | v1; Test 1: Handschrift only (no Beides, Reinschrift, Inhalt, +, search, photos) |
-| Spec status | built; the official beauty round has not run |
+| Spec status | built; first round blocked on 13 December 2026, fresh round running (owner decision) |
 | Depends on | `course`; the ink engine `@paigares/ink` (README is the API) |
 
 ## Job
@@ -17,11 +17,11 @@ The student writes during a 90-minute lecture with the pen on R1 (convertible, n
 Skills: `vectorlab-ux-skills:page-patterns` (canvas exception E2), `vectorlab-ux-skills:surfaces`.
 
 - **Pattern:** canvas exception E2 of `.ux-profile.md`. No panels in Test 1.
-- **Anatomy, medium and expanded:** one 56 dp top bar: ‹ Kurs (course name on expanded), Stift 1–4 | Radierer, Lasso, Rückgängig, (Wiederholen) | Ansicht, ⋮. Below it the desk with the page stack (the ink engine's host). Transient: the page indicator "Seite 3 von 12" at the trailing edge while scrolling, the selection toolbar next to a lasso selection, popovers, the toast.
+- **Anatomy, medium and expanded:** one 56 dp top bar: ‹ Kurs (course name on expanded, in a fixed width with an ellipsis, so Stift 1–4 start at the same x in every course), Stift 1–4 | Radierer, Lasso, Rückgängig, (Wiederholen) | Ansicht, ⋮. Below it the desk with the page stack (the ink engine's host). Transient: the page indicator "Seite 3 von 12" at the trailing edge while scrolling, the selection toolbar next to a lasso selection, popovers, the toast.
 - **Compact (phones, phones sideways):** Test 1 has no reading mode (it needs the Reinschrift), so the editor is always in write mode: a 64 dp bottom bar ‹, Stift 1, Stift 2, Radierer, Rückgängig, (Wiederholen), ⋮; Lasso, Seitenübersicht and zoom move into ⋮. While the Lasso is the tool or a selection exists, ⋮ shows the pressed look (accent background; its description "Lasso ist an"), so the bar says which tool is active, and the selection toolbar starts with the Lasso, pressed: pressing it ends the selection and returns to the pen used before.
 - **Pen popover** (tap the active pen; anchored, non-modal): Stiftart as one segmented control (Füller, Kugelschreiber, Bleistift, Marker, two by two in one frame), Farbe (7 inks in one row at every width, down to 360 px, each a full target; or 5 highlighter colours for the Marker), Breite (slider with the value in mm). No hint text: the pressure note lives in Einstellungen. Changes apply at once to the preset (`prefs.set pens`); a pen-down on the page closes it.
 - **Eraser popover** (tap the active eraser): Radiert (Ganze Striche, Genau), Größe (Klein, Mittel, Groß).
-- **Selection toolbar** (≤ 6): Farbe, Kopieren, Auf Seite verschieben…, Löschen; on compact the pressed Lasso first (ends the selection). It sits above the selection, flips below when there is no room, and aligns with the selection's edge on the side of the free hand (left edge for right-handers).
+- **Selection toolbar** (≤ 6): Farbe, Kopieren, Auf Seite verschieben…, Löschen; on compact the pressed Lasso first (ends the selection). On medium and expanded it sits above the selection and flips below when there is no room; on compact it takes the thumb's side: below a selection in the upper half of the window, above one in the lower half. It aligns with the selection's edge on the side of the free hand (left edge for right-handers).
 - **Ansicht menu:** Seitenübersicht, then the zoom group (Verkleinern, Seitenbreite, Vergrößern). Zoom sits here, not in ⋮, because Ansicht would otherwise hold a single entry (deviation from the plan's ⋮ list, see Open questions).
 - **⋮ menu:** Einfügen (only with something copied), Mit dem Finger schreiben (a checkbox item: the hand icon, and its state as a box at the trailing edge, empty when off), Seite in den Papierkorb, Vorlesung in den Papierkorb, Einstellungen….
 - **Seitenübersicht:** a full-height sheet (slide-over on medium and expanded, full screen on compact) with one thumbnail per page, the blank page after the last one with a dashed edge and "Leere Seite"; tapping one scrolls there and closes the sheet; Esc closes.

@@ -14,6 +14,20 @@ export interface Placement {
   align: 'start' | 'end';
 }
 
+/**
+ * Which side of a lasso selection its toolbar takes. Medium and expanded: above, away from the
+ * writing hand. Compact: on the thumb's side, so below a selection in the upper half of the
+ * window and above one in the lower half.
+ */
+export function selectionSide(
+  selection: Rect,
+  view: { width: number; height: number },
+  compact: boolean,
+): Placement['side'] {
+  if (!compact) return 'above';
+  return selection.y + selection.height / 2 < view.height / 2 ? 'below' : 'above';
+}
+
 /** The top-left corner of a `panel` × `size` box next to `anchor` in a `view`. */
 export function placeNear(
   anchor: Rect,

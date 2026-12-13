@@ -100,7 +100,6 @@
   "course_name_hint": "Zum Beispiel Theoretische Informatik",
   "course_name_label": "Name des Kurses",
   "course_rename_hint": "Enter speichert, Esc bricht ab.",
-  "course_rename_hint_touch": "Tippe daneben, um zu speichern.",
   "editor_back_named": "{course}, zurück",
   "editor_blank_page": "Leere Seite",
   "editor_error_title": "Die Vorlesung lässt sich nicht öffnen",

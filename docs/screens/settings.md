@@ -87,6 +87,7 @@ Row 5: each change is one call.
 | Date | Loop | Minimalismus | Gesamtwirkung hell | Gesamtwirkung dunkel | Praktikabilität | Zu viel? | Result | Evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 13 December 2026 | 3 | 8 | 8 | 7 | 6 | Nein | pass (uncalibrated), tier 8, below the bar after three loops; open findings become issues | [docs/reviews/settings/2026-12-13/](../reviews/settings/2026-12-13/summary.md) |
+| 13 December 2026 (fresh round) | 2 | 8 | 8 | 8 | 8 | Nein | pass (uncalibrated), tier 8, every score at the bar; open findings become issues | [docs/reviews/settings/2026-12-13-2/](../reviews/settings/2026-12-13-2/summary.md) |
 
 ## Open questions
 

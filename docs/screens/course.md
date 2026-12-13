@@ -23,11 +23,11 @@ Skills: `vectorlab-ux-skills:page-patterns`, `vectorlab-ux-skills:surfaces`.
 
 ### Anatomy, top to bottom
 
-1. **Header** (unchanged): ‹ Zurück (to Kurse), the course name as H1, the primary button Mitschreiben, ⋮ (Umbenennen, Papier…, Kurs in den Papierkorb). Top padding equals the side gutter (`--space-page`: 16 compact, 24 medium, 32 expanded). Meta line under the name on the H1's left edge: "8 Vorlesungen, Kariert 5 mm, A4". The page is centred and capped at `--page-max` plus the gutters at every width; it never sits flush left.
+1. **Header** (unchanged): ‹ Zurück (to Kurse), the course name as H1, the primary button Mitschreiben, ⋮ (Umbenennen, Papier…, Kurs in den Papierkorb). Top padding equals the side gutter (`--space-page`: 16 compact, 24 medium, 32 expanded). Meta line under the name on the H1's left edge: "8 Vorlesungen, Kariert 5 mm, A4". The page is centred and capped at `--page-max` (from a 1440 px wide window: 1.5 × `--page-max`, the wide layout); it never sits flush left. On medium and expanded the header is sticky (`--z-sticky`, on `--bg`, `--space-8` below the controls): the sheets scroll under it, so Mitschreiben and ⋮ stay in reach after scrolling (fresh round, loop 0, rater 2), and `scroll-padding-top` keeps a focused sheet clear of it. The document title is "<course name> – Paigares" while the screen is shown (WCAG 2.4.2), and the shell's title comes back when it goes.
 2. **Lectures**, newest first, in one grid under the header. The H2 "Vorlesungen" is visually hidden (the meta line already counts them); the grid is a list labelled by it.
-   - **The grid** has a fixed column count per width class: **4 columns expanded, 3 medium, 2 compact.** Columns are equal (`minmax(0, 1fr)`), the column gap is `--space-16`, the row gap `--space-32` (`--space-24` compact). The grid starts on the page's content edge, the same left edge as ‹ (not the H1's), so the sheets use the full measure.
+   - **The grid** has a fixed column count per width class: **5 columns wide (expanded from 1440 px), 4 expanded, 3 medium, 2 compact.** Columns are equal (`minmax(0, 1fr)`), the column gap is `--space-16`, the row gap `--space-32` (`--space-24` compact). The grid starts on the H1's left edge, so the name, the meta line, the captions and the sheets share one edge and only ‹ stands out to the left (fresh round, loop 0: both raters asked for one edge; an earlier draft started the grid on ‹'s edge).
    - **One sheet size.** Every sheet on the screen, in the newest row and in the tiles, has the same width: the column width minus `--space-8`, the room the stack edges need. Its height follows A4 (210:297). So the newest row is never smaller than the tiles, and its sheets line up with the columns below to the pixel.
-   - **The newest lecture** fills the first grid row: its last pages side by side, one per column, at most as many as there are columns (4, 3, 2), ending on its last page. With fewer pages, the rest of the row stays empty. With more pages than columns, the leftmost shown sheet carries the stack edges (below), which say that earlier pages lie behind it. Under the row, on the first column's left edge: the title "Vorlesung 8" and the meta line "06.12.2026, 3 Seiten".
+   - **The newest lecture** fills the first grid row as one unit: its caption above, spanning the row (the title "Vorlesung 8" and the meta line "06.12.2026, 3 Seiten", `--space-12` above the sheets), then its last pages side by side, one per column, at most as many as there are columns (5, 4, 3, 2), ending on its last page, each with its page label "Seite 3" (`--type-secondary`, `--text-muted`) `--space-16` under the sheet, where the tiles below have their titles. With fewer pages, the rest of the row stays empty. With more pages than columns, the leftmost shown sheet carries the stack edges (below), which say that earlier pages lie behind it. (Fresh round, loop 0: a caption only under the first column left the second page of the 2-column row without a label; the owner's variant B keeps the row of pages, so the caption moved above and every page got its number.)
    - **Every older lecture** is a tile in one column: its page 1 as a sheet, and when the lecture has more pages, at most two stack edges behind it (2 pages: one edge; 3 or more: two edges). Each edge is a sheet outline offset by `--space-4` right and down from the one in front, in `--paper` with `--paper-edge`; nothing else marks the stack. Under the sheet: the title and the meta line.
    - **Sheets** are paper: `--paper` with a 1 px `--paper-edge` border, `--radius-paper`, **no shadow** in any theme. The thumbnail (`thumb.ready`) fills the sheet; the page's ink is painted as the editor paints it (same renderer, theme and paper tone, `packages/ink/src/thumbs/types.ts`).
    - **Title and meta:** the title in `--type-label` (16/24, 500) and `--text`; the meta line under it in `--type-secondary` (14/21) and `--text-muted`. The title is not in the link colour: the whole tile is the link. The space between sheet and title is `--space-16` under every sheet, with or without a stack: room for the stack edges, so the edges never touch the title and the titles of a row line up (built so on 13 December 2026; an earlier draft had `--space-12` without a stack).
@@ -36,14 +36,14 @@ Skills: `vectorlab-ux-skills:page-patterns`, `vectorlab-ux-skills:surfaces`.
 
 ### Narrow line
 
-- Below 600 px (or below 480 px height) the grid has 2 columns, the newest row shows the last 2 pages, and Mitschreiben moves to the foot of the screen, full width, in thumb reach, on `--surface` with a top `--border`. The page gets bottom padding of `--bar-bottom` plus `--space-24`, so the last tiles scroll clear of it. The header keeps ‹, name (H2 size) and ⋮. In the DOM Mitschreiben stays between the name and ⋮, so the Tab order is the same at every width (AC6).
-- At 360 px a sheet is about 152 px wide; titles and meta lines wrap rather than clip.
+- Below 600 px (or below 480 px height) the grid has 2 columns, the newest row shows the last 2 pages, the header is not sticky, and Mitschreiben moves to the foot of the screen, full width, in thumb reach, on `--surface` with a top `--border`. The page gets bottom padding of `--bar-bottom` plus `--space-24`, so the last tiles scroll clear of it. The header keeps ‹, name (H2 size) and ⋮. In the DOM Mitschreiben stays between the name and ⋮, so the Tab order is the same at every width (AC6).
+- At 360 px a sheet is about 126 px wide (the grid starts on the H1's edge); titles and meta lines wrap rather than clip.
 
 ### Interaction
 
 - **A page in the newest row opens that page** in the editor (`#/editor/<course>/<section>/<page>`), 1 step.
 - **A tile opens its lecture at its last position.** The contract has no position per lecture (`position.last` answers the most recent position of all), so the screen decides in this order: (1) when `position.last` names a page of this lecture, that page; (2) else the last page of the lecture that has ink (`PageSummary.strokes > 0`, highest `number`); (3) else `first_page`. The page opens at its top; opening at the stored `y` needs the editor route to carry `y` (request to the shell group, `router.svelte.ts`).
-- **Hit areas:** the whole tile (stack, sheet, title, meta) is one link; in the newest row each sheet is a link, and the title and meta under it are text. Only a pointerup without movement opens (the platform's tap slop), so a scroll that starts on a sheet never opens a page. Hover (mouse only): the sheet's border goes to `--border-strong`; press: the thumbnail at 0.85 opacity. No motion beyond that.
+- **Hit areas:** the whole tile (stack, sheet, title, meta) is one link; in the newest row each sheet with its page label is a link, and the caption above is text. Only a pointerup without movement opens (the platform's tap slop), so a scroll that starts on a sheet never opens a page. Hover (mouse only): the sheet's border goes to `--border-strong`; press: the thumbnail at 0.85 opacity. No motion beyond that.
 - **One tab stop for the whole grid** (roving `tabindex`). Tab lands on the item that last had focus, first time on the newest lecture's last page. In the grid:
   - ArrowLeft and ArrowRight move to the previous and next item in reading order (newest row pages, then the tiles);
   - ArrowUp and ArrowDown move to the item in the row above or below whose left edge is nearest; from the newest row down, the page in the same column;
@@ -75,7 +75,7 @@ Skill: `ui-ux-behaves:ui-ux` with `ui-ux-table`, `ui-ux-passive`, `ui-ux-form`, 
 | Container | Behave key | Trigger | What the user sees |
 | --- | --- | --- | --- |
 | Page | `page.loading` | `course.get` not answered after 100 ms | ‹; skeleton bars for the H1 and meta line; the grid with the newest row of empty sheets and two rows of tiles, every sheet static in `--surface` with a `--border` edge (not paper, no pattern, no stack edges) and two skeleton bars under it in place of title and meta. No shimmer, no animation. Mitschreiben and ⋮ keep their place but are hidden and not focusable. `aria-busy` on the grid. |
-| | `page.error` | `course.get` failed (also: course in the trash or gone) | The ready header: ‹ and the H1 "Der Kurs lässt sich nicht öffnen" on the same edge; under it "Deine Notizen sind auf diesem Gerät sicher." and Erneut versuchen only; no grid, no Mitschreiben, no ⋮. |
+| | `page.error` | `course.get` failed (also: course in the trash or gone) | The ready header: ‹ and the H1 "Der Kurs lässt sich nicht öffnen" (what failed); under it, in place of the meta line and on the H1's edge without a frame, "Deine Notizen sind auf diesem Gerät sicher." and Erneut versuchen only; no grid, no Mitschreiben, no ⋮. |
 | Lectures | `table.empty` | course without lectures (all in the trash) | In place of the newest row, on the grid's left edge: "Noch keine Vorlesung" (`--type-label`) and "Mitschreiben legt Vorlesung 1 an und öffnet die erste Seite." (`--text-muted`). The meta line names only the paper ("Kariert 5 mm, A4"). Mitschreiben stays in the header (foot on compact). |
 | | `table.ready` | loaded | the newest row and the tiles, with sheets pending or painted |
 | | `table.scale` | more than 50 lectures (E3) | the newest 50 lectures (the newest row and 49 tiles); under the grid a range line "Vorlesungen 1–50 von 63" and the buttons Ältere zeigen and Neuere zeigen (disabled with readable labels on the first and last page). With 50 or fewer, no range line: the header's meta line is the count. |
@@ -85,7 +85,8 @@ Skill: `ui-ux-behaves:ui-ux` with `ui-ux-table`, `ui-ux-passive`, `ui-ux-form`, 
 | | `thumb.failed` | `ink.page` or the painter failed | stays `thumb.pending`, without error text; the page still opens; the next load tries again |
 | | `status.stale` | `ink_changed` for a visible page from another session | the old thumbnail stays until that session ends (above); no hint, nothing moves |
 | Rename | `field.invalid` | Enter with an invalid name | message under the field, the edit stays open |
-| Paper popover | `status.success` | each change | the meta line changes at once; every visible thumbnail repaints with the new pattern (the paper pattern is part of the cache key); no toast |
+| | hint | Umbenennen | "Enter speichert, Esc bricht ab." in the meta line only where a keyboard is likely: a key chose Umbenennen, or the device has no coarse pointer. With touch or pen the meta line stays as it is; the on-screen keyboard's Fertig (`enterkeyhint="done"`) or a tap outside saves, the system back cancels (nothing is sent). |
+| Paper popover | `status.success` | each change | the meta line changes at once; every visible thumbnail repaints with the new pattern (the paper pattern is part of the cache key); no toast. On compact the popover opens above the foot bar, so the meta line and the newest row stay in view; wider screens open it under ⋮. |
 | Trash | `action.undo` | Kurs in den Papierkorb | the library with the toast and Rückgängig |
 
 Rules: nothing interrupts while the pen is down and for 2 s after (P5; the Kurs screen is never mounted while the pen writes on this device); status shows only when the user has to act (P7); the toast sits at the bottom at every width.
@@ -106,6 +107,7 @@ Skills: `design:ux-copy`, then an `unslop:unslop` pass on both languages; Vector
 | `section_lecture` | Vorlesung 8 | Lecture 8 | title under a tile and under the newest row; never "Termin" |
 | `lecture_meta` | 29.11.2026, 5 Seiten | 29 Nov 2026, 5 pages | `formatDate` writes "6 Dec 2026" in English (day without a leading zero); German keeps "06.12.2026"; the slashed zero is intended (E7) |
 | `lecture_page_open` (new) | Seite 2 von Vorlesung 8 | Page 2 of lecture 8 | accessible name of a sheet in the newest row |
+| `page_number` | Seite 2 | Page 2 | visible page label under a sheet of the newest row (existing key) |
 | `course_lectures_range` (new) | Vorlesungen 1–50 von 63 | Lectures 1–50 of 63 | only above 50 lectures |
 | `action_lectures_older` (new) | Ältere zeigen | Show older | only above 50 lectures |
 | `action_lectures_newer` (new) | Neuere zeigen | Show newer | only above 50 lectures |
@@ -115,8 +117,7 @@ Skills: `design:ux-copy`, then an `unslop:unslop` pass on both languages; Vector
 | `course_load_error` | Deine Notizen sind auf diesem Gerät sicher. | Your notes are safe on this device. | body of `page.error` |
 | `action_retry` | Erneut versuchen | Try again | the one button of `page.error` |
 | `action_course_rename` | Umbenennen | Rename | |
-| `course_rename_hint` | Enter speichert, Esc bricht ab. | Enter saves, Esc cancels. | keyboard and mouse |
-| `course_rename_hint_touch` | Tippe daneben, um zu speichern. | Tap outside to save. | touch and pen |
+| `course_rename_hint` | Enter speichert, Esc bricht ab. | Enter saves, Esc cancels. | only where a keyboard is likely; touch and pen get no hint (the key `course_rename_hint_touch` was removed in the fresh round, loop 1) |
 | `action_course_paper` | Papier… | Paper… | asks for more input |
 | `paper_hint` | Gilt für alle Seiten des Kurses. Die Tinte bleibt, wo sie ist. | Applies to every page of the course. The ink stays where it is. | |
 | `action_course_trash` | Kurs in den Papierkorb | Move course to trash | |
@@ -169,7 +170,7 @@ Gestures: none beyond tap and scroll. Keyboard: the grid keys above join the sho
 ## Acceptance criteria
 
 1. Given the demo course "Theoretische Informatik", the first grid row shows the last pages of Vorlesung 8 (3 pages: all three, at 1280 px in the first three of four columns), and below it Vorlesung 7 to 1 as tiles, newest first, each with title and "date, n Seiten".
-2. Every sheet on the screen has the same width at a given viewport (newest row and tiles), and the left edges of the newest row's sheets equal the left edges of the tile columns (± 0.5 px), at 360, 412, 800, 1280 and 1920 px.
+2. Every sheet on the screen has the same width at a given viewport (newest row and tiles), and the left edges of the newest row's sheets equal the left edges of the tile columns (± 0.5 px), at 360, 412, 800, 1280 and 1920 px. The first column's left edge equals the H1's (± 1 px).
 3. When the student renames the course, no other element moves (top and left of the first sheet unchanged), Enter saves, and Esc restores the old name without a call.
 4. When the student picks Liniert in Papier…, the meta line says Liniert at once, and Ctrl+Z, also with focus inside the popover, restores Kariert 5 mm.
 5. When the student moves the course to the trash, the library opens with the toast, and Rückgängig brings the course back (the library shows it again).
@@ -181,7 +182,8 @@ Gestures: none beyond tap and scroll. Keyboard: the grid keys above join the sho
 11. An `ink_changed` event for a visible page from another session neither paints nor writes to the DOM; the thumbnail repaints once at the next load, focus or visibility change.
 12. With 51 lectures, the grid shows 50 items and the range line "Vorlesungen 1–50 von 51" with Ältere zeigen; with 50, no range line.
 13. A screen reader reads the grid as the list "Vorlesungen", a tile as "Vorlesung 7, 29.11.2026, 5 Seiten, Link" and a sheet of the newest row as "Seite 2 von Vorlesung 8, Link".
-14. Targets are at least 48 px with touch or pen and 40 px with a mouse only; every sheet is larger than that at 360 px.
+14. Targets are at least 48 px with touch or pen and 40 px with a mouse only (E5; a convertible such as R1 reports a coarse pointer and gets 48); every sheet is larger than that at 360 px.
+15. On medium and expanded, after scrolling to the end, ‹, Mitschreiben and ⋮ are fully in the viewport.
 
 ## Performance
 

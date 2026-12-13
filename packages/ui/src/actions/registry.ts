@@ -142,9 +142,10 @@ export const REGISTRY: readonly Action[] = [
   action({
     id: 'view.menu',
     label: both(m.action_view, {}),
-    // The visible area: Ansicht holds zoom, Seitenübersicht and later the views. The eye read as
-    // visibility or as the Reinschrift; a magnifier would read as Suchen.
-    icon: 'scan',
+    // Ansicht holds zoom, Seitenübersicht and later the views: the eye the spec names. The
+    // corner brackets of `scan` read as Vollbild in the fresh round of 13 December 2026; a
+    // magnifier would read as Suchen.
+    icon: 'eye',
     shortcut: 'V',
     scope: 'device',
     frequency: 'L',
@@ -292,8 +293,9 @@ export const REGISTRY: readonly Action[] = [
   action({
     id: 'sel.move',
     label: both(m.action_move_to_page, {}),
-    // Verschieben; the page with an arrow next to Kopieren read as import.
-    icon: 'move',
+    // A page with an arrow: the action picks a page. The four arrows of `move` read as dragging
+    // (fresh beauty round of 13 December 2026); the label and tooltip say "Auf Seite verschieben".
+    icon: 'file-input',
     scope: 'selection',
     frequency: 'W',
     priority: 6,

@@ -35,3 +35,30 @@ test('Stift 1 starts at the same x in a short and a long course name at 1280x800
   const long = await penStart(browser, base, 'Theoretische Informatik und Logik für Lehramt');
   expect(Math.abs(short - long)).toBeLessThanOrEqual(0.5);
 });
+
+// The landscape pen tablet (1280x800, acceptance criterion 7): with touch or pen present every bar
+// target is 48 px (--size-target under any-pointer: coarse); with a mouse only it is 40 px.
+for (const touch of [true, false]) {
+  test(`the bar targets are ${touch ? 48 : 40} px at 1280x800 ${touch ? 'with' : 'without'} touch`, async ({
+    browser,
+    baseURL,
+  }) => {
+    const page = await browser.newPage({
+      baseURL: baseURL ?? '',
+      locale: 'de-DE',
+      viewport: { width: 1280, height: 800 },
+      hasTouch: touch,
+    });
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Kurs anlegen' }).click();
+    await page.getByLabel('Name des Kurses').fill('Analysis');
+    await page.getByLabel('Name des Kurses').press('Enter');
+    await editorReady(page);
+    const sizes = await page
+      .locator('.bar [data-place="bar"]:not(.back-named)')
+      .evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().height)));
+    await page.close();
+    expect(sizes.length).toBeGreaterThanOrEqual(8);
+    expect(new Set(sizes)).toEqual(new Set([touch ? 48 : 40]));
+  });
+}

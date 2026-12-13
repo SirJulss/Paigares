@@ -78,7 +78,9 @@ for (const { width, height, touch } of [
       await page.goto(`/?mock=demo#/course/${BOGUS}`);
       const h1 = await page.getByRole('heading', { level: 1 }).boundingBox();
       await expect(page.locator('.screen-frame')).toHaveCount(0);
-      const text = await page.getByText('Deine Notizen sind auf diesem Gerät sicher.').boundingBox();
+      const text = await page
+        .getByText('Deine Notizen sind auf diesem Gerät sicher.')
+        .boundingBox();
       const retry = await page.getByRole('button', { name: 'Erneut versuchen' }).boundingBox();
       expect(Math.abs((h1?.x ?? 0) - (text?.x ?? 99))).toBeLessThanOrEqual(1);
       expect(Math.abs((h1?.x ?? 0) - (retry?.x ?? 99))).toBeLessThanOrEqual(1);
@@ -132,6 +134,30 @@ test.describe('Kurs on a wide screen, 1920 × 1080', () => {
     await expect
       .poll(async () => (await list(page).locator('.sheet').first().boundingBox())?.width ?? 0)
       .toBeLessThan(wide - 20);
+  });
+});
+
+test.describe('Kurs rename on a touch tablet, 800 × 1280', () => {
+  test.use({ locale: 'de-DE', viewport: { width: 800, height: 1280 }, hasTouch: true });
+
+  test('a touch device shows no keyboard hint, also when a mouse opened the rename', async ({
+    page,
+  }) => {
+    await openCourse(page);
+    await page.locator('[data-action="more.open"]').click();
+    await page.getByRole('menu').locator('[data-action="course.rename"]').click();
+    await expect(page.getByRole('textbox', { name: 'Name des Kurses' })).toBeFocused();
+    await expect(page.getByText('Enter speichert, Esc bricht ab.')).toHaveCount(0);
+  });
+
+  test('a key pressed before the rename brings the hint back', async ({ page }) => {
+    await openCourse(page);
+    await page.locator('[data-action="more.open"]').focus();
+    await page.keyboard.press('Enter');
+    await page.getByRole('menu').locator('[data-action="course.rename"]').focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('textbox', { name: 'Name des Kurses' })).toBeFocused();
+    await expect(page.getByText('Enter speichert, Esc bricht ab.')).toBeVisible();
   });
 });
 
