@@ -519,7 +519,7 @@ class DemoBackend extends MockBackend {
 /**
  * A MockBackend with the demo data: seven courses with their lectures and synthetic ink
  * (Theoretische Informatik with 8 lectures and 24 pages first in the library), one lecture of
- * Programmieren and one page of Theoretische Informatik in the trash.
+ * Programmieren in the trash.
  *
  * Dates: the specs' dates (Vorlesung 8 of Theoretische Informatik on 6 December 2026) hold when
  * `now` is in the week from 13 December 2026, 09:00; at other times every date moves by whole
@@ -538,7 +538,6 @@ export function demoBackend(language: DemoLanguage, options: MockOptions = {}): 
 
   // Courses, lectures and the ink of first pages directly; later pages through `ink.add`.
   const later: { course: DocId; section: SectionId; at: number; ink: Uint8Array[] }[] = [];
-  let theory7: { course: DocId; section: SectionId; at: number } | undefined;
   PLANS.forEach((plan, c) => {
     const first = plan.lectures[0];
     const created = (first ? time(first.at) : now) - DAY_MS;
@@ -556,7 +555,6 @@ export function demoBackend(language: DemoLanguage, options: MockOptions = {}): 
           if (ink.length > 0) mock.seedInk(first, ink);
         } else later.push({ course, section, at: t0, ink });
       });
-      if (c === 0 && n === 7) theory7 = { course, section, at: start };
     });
     // Programmieren: one lecture in the trash, so lecture numbers stay unique.
     if (c === 1) {
@@ -582,15 +580,6 @@ export function demoBackend(language: DemoLanguage, options: MockOptions = {}): 
     };
     try {
       for (const p of later) await addPage(p.course, p.section, p.at, p.ink);
-      // Theoretische Informatik, Vorlesung 7: a sixth page with ink to 20 %, in the trash since
-      // 12 December 2026, 18:00. The Kurs screen still says 5 Seiten.
-      if (theory7) {
-        const t0 = theory7.at + 5 * 25 * 60_000;
-        const ink = drawPage(7 * 101 + 6 * 7919, 6, page(0.2), t0);
-        const id = await addPage(theory7.course, theory7.section, t0, ink);
-        at = time([2026, 12, 12, 18, 0]);
-        await call('page.trash', { session, page: id });
-      }
     } finally {
       at = undefined;
       await call('session.close', { session });
