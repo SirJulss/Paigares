@@ -547,7 +547,8 @@ export type Id = string;
  * in the same undo step. Adding a stroke id that is already on the page with the same bytes
  * changes nothing, so a repeated call is harmless: a call that changes nothing adds no undo
  * step and keeps redo. A page in the trash takes the ink and stays there
- * ([`Applied::in_trash`]); only a purged page is `not_found`.
+ * ([`Applied::in_trash`]); only a page that is gone (purged, or its creation undone) is
+ * `not_found`, and `new_page` makes that one again.
  */
 export type InkAdd = {
   /**

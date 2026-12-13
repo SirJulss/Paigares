@@ -645,3 +645,47 @@ fn a_course_change_names_the_session_that_caused_it() {
         .unwrap();
     assert_eq!(take(), vec![by(a)]);
 }
+
+/// Review finding core-2: nothing limits the strokes of a page (endless paper puts a whole
+/// lecture on one), but the answer of `ink.page` was read with the limit of a request, 10,000
+/// records. A page above it was saved and could no longer be read.
+#[test]
+fn a_page_with_more_than_ten_thousand_strokes_can_be_read() {
+    let w = World::new();
+    let s = w.session();
+    let c = w.course(s, "Analysis");
+    let total = IDS_MAX + 1;
+    let mut sent = Vec::with_capacity(total);
+    while sent.len() < total {
+        let records: Vec<InkRecord> = (0..(total - sent.len()).min(2_500))
+            .map(|i| w.stroke(10.0 + (i % 50) as f64, 20.0 + (i / 50) as f64))
+            .collect();
+        sent.extend(records.iter().map(|r| r.id));
+        w.add(s, c.page, records).unwrap();
+    }
+    assert_eq!(
+        w.pages(c.course, c.section).pages[0].strokes as usize,
+        total
+    );
+
+    let read = w.core.ink(&InkPage { page: c.page });
+    let read = read.unwrap_or_else(|e| panic!("ink.page of {total} strokes: {}", key(&e)));
+    let mut ids: Vec<StrokeId> = read.records.iter().map(|r| r.id).collect();
+    ids.sort();
+    sent.sort();
+    assert_eq!(ids, sent);
+
+    // A request keeps its limit: one stroke more than a batch may carry is refused whole.
+    let page2 = DocId(w.id());
+    let new_page = Some(NewPage {
+        course: c.course,
+        section: c.section,
+    });
+    let too_many: Vec<InkRecord> = (0..total).map(|_| w.stroke(10.0, 20.0)).collect();
+    let e = w.add_to(s, page2, new_page, too_many).unwrap_err();
+    assert_eq!(
+        (e.code, key(&e)),
+        (ErrorCode::PayloadTooLarge, "error.batch_invalid")
+    );
+    assert_eq!(w.pages(c.course, c.section).pages.len(), 1);
+}

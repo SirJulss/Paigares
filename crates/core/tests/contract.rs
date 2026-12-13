@@ -374,6 +374,60 @@ fn a_page_comes_into_being_with_its_first_stroke() {
     assert_eq!(key(&e), "error.section_not_found");
 }
 
+/// What the editor relies on since review finding core-1 of 13 December 2026: it names
+/// `new_page` with every `ink.add`, so a stroke sent behind the undo that removed its page makes
+/// the page again instead of being refused. (This test passed before that fix: the fix is in the
+/// editor, and `e2e/tests/save-undo.spec.ts` is the test that failed.)
+#[test]
+fn a_stroke_behind_the_undo_that_removed_its_page_makes_the_page_again() {
+    let w = World::new();
+    let s = w.session();
+    let c = w.course(s, "Analysis");
+    let page2 = DocId(w.id());
+    let new_page = Some(NewPage {
+        course: c.course,
+        section: c.section,
+    });
+    let first = w.stroke(100.0, 100.0);
+    w.add_to(s, page2, new_page, vec![first.clone()]).unwrap();
+    // A stroke on a page that is there: `new_page` changes nothing about the page.
+    let second = w.stroke(100.0, 150.0);
+    w.add_to(s, page2, new_page, vec![second.clone()]).unwrap();
+    assert_eq!(w.pages(c.course, c.section).pages.len(), 2);
+    assert_eq!(w.ids_on(page2).len(), 2);
+    w.undo(s);
+    assert_eq!(w.ids_on(page2), vec![first.id]);
+
+    // The undo of the page's first stroke takes the page along.
+    w.undo(s);
+    assert_eq!(w.pages(c.course, c.section).pages.len(), 1);
+    // Without `new_page` the core cannot tell where the page belongs: the stroke is refused.
+    let next = w.stroke(100.0, 200.0);
+    let e = w.add(s, page2, vec![next.clone()]).unwrap_err();
+    assert_eq!(
+        (e.code, key(&e), e.retryable),
+        (ErrorCode::NotFound, "error.page_not_found", false)
+    );
+    // With it the page is back under its id, at its place, with this stroke only.
+    let applied = w.add_to(s, page2, new_page, vec![next.clone()]).unwrap();
+    assert!(!applied.in_trash);
+    let pages = w.pages(c.course, c.section).pages;
+    assert_eq!(
+        pages
+            .iter()
+            .map(|p| (p.id, p.number, p.strokes))
+            .collect::<Vec<_>>(),
+        vec![(c.page, 1, 0), (page2, 2, 1)]
+    );
+    assert_eq!(w.ids_on(page2), vec![next.id]);
+    // The undone strokes stay undone, and the new stroke is one step with its page.
+    assert!(!w.redo(s).applied);
+    w.undo(s);
+    assert_eq!(w.pages(c.course, c.section).pages.len(), 1);
+    w.redo(s);
+    assert_eq!(w.ids_on(page2), vec![next.id]);
+}
+
 #[test]
 fn the_pen_never_loses_ink_on_a_trashed_page() {
     let w = World::new();

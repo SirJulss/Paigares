@@ -48,7 +48,7 @@
     type Viewport,
   } from '@paigares/ink';
   import { m } from '@paigares/i18n/messages';
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import themeIndex from 'virtual:paigares/themes';
   import { provide } from '../actions/handlers';
   import { actionById } from '../actions/registry';
@@ -84,6 +84,12 @@
   }
 
   let { ctx, locale, course: courseId, section, page: startPage }: Props = $props();
+  /**
+   * The lecture this editor shows, as it opened. An editor lives for one lecture (the key in
+   * App.svelte), but its properties follow the route: once the person has left they name no
+   * lecture any more, and the stroke of a contact that was still open then is sent after that.
+   */
+  const home = untrack(() => ({ course: courseId, section }));
 
   const themes: ThemeIndex = themeIndex;
 
@@ -322,19 +328,32 @@
     const session = app.session;
     switch (op.type) {
       case 'add': {
-        const isNew = !pages?.pages.some((p) => p.id === op.page);
+        const listed = () => pages?.pages.some((p) => p.id === op.page) ?? false;
+        const isNew = !listed();
+        // Every stroke says where its page belongs, also on a page this window has in its
+        // list: the undo of a page's first stroke takes the page along, and a stroke written
+        // on it meanwhile is sent before the list is read again. The core makes the page again
+        // for it and ignores `new_page` for a page it has (review finding core-1 of
+        // 13 December 2026: without it the stroke was refused and lost). `home`, not the
+        // properties: this may run after the editor has gone.
         const applied = await backend.call('ink.add', {
           session,
           page: op.page,
-          ...(isNew ? { new_page: { course: courseId, section } } : {}),
+          new_page: home,
           payload: encodeInkBatch({ page: op.page, rev: 0, records: op.records }),
         });
         return async () => {
           app.noteUndo(applied.undo);
           if (applied.in_trash) showInTrash(op.page);
-          // Only a stroke that made a page changes the page list.
-          if (isNew && alive) await loadPages();
+          // Only a stroke that made a page changes the page list: one on a page the list did
+          // not have when it was sent, or has lost since. The second case is a stroke whose
+          // save took another try behind such an undo: the list was read while the core had
+          // no such page, and the layout dropped the page with the ink on it.
+          const dropped = !isNew && !listed();
+          if ((isNew || dropped) && alive) await loadPages();
           else grow();
+          // The page is back in the list, so its ink shows again as the core has it.
+          if (dropped && alive && listed()) await loadInk(op.page);
         };
       }
       case 'erase': {
@@ -622,7 +641,12 @@
     if (!alive) return true;
     applyLayout();
     const target = pageTarget(result);
-    if (target) showTarget(target);
+    // The page that went with its first stroke is here again: a stroke written on it meanwhile
+    // made it once more. The view stays with that stroke.
+    const back =
+      target?.gone === true &&
+      result.ink.some((delta) => next.pages.some((p) => p.id === delta.page));
+    if (target && !back) showTarget(target);
     return true;
   }
 

@@ -46,7 +46,7 @@ fn check_matrix(m: Matrix) -> Result<(), ApiError> {
 /// Decodes the ink batch of a request and checks it: layout, page, no authors, UUIDv7 ids,
 /// and every stroke decodes and is no larger than a page may hold.
 fn request_batch(page_id: DocId, payload: &[u8]) -> Result<InkBatch, ApiError> {
-    let batch = InkBatch::decode(payload).map_err(|e| e.into_api_error())?;
+    let batch = InkBatch::decode_request(payload).map_err(|e| e.into_api_error())?;
     batch.check_request(page_id)?;
     for (index, r) in batch.records.iter().enumerate() {
         // The same limit as the check every loaded page goes through: a larger stroke would

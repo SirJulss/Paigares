@@ -69,3 +69,32 @@ test('leaving the lecture with a contact still open saves its stroke', async ({ 
     })
     .toEqual([1]);
 });
+
+// Found with review finding core-1 of 13 December 2026. The stroke of such a contact is sent
+// after the editor has gone, and a stroke that makes its page has to say where the page belongs
+// (`new_page`). The editor read that from its properties, which no longer name a lecture once
+// the route has changed: the core refused the stroke and it was lost.
+test('leaving the lecture with a contact still open on a new page saves its stroke', async ({
+  page,
+}) => {
+  const cdp = await page.context().newCDPSession(page);
+  await newCourse(page);
+  const place = placeOf(page);
+  await editorReady(page);
+  const stage = await page.locator('.stage').boundingBox();
+  if (!stage) throw new Error('no stage');
+  // The empty page after page 1: it comes into being with its first stroke.
+  await page.mouse.move(stage.x + stage.width * 0.3, stage.y + 300);
+  await page.mouse.wheel(0, stage.width * 1.45);
+  await page.waitForTimeout(300);
+  await pressAndHold(page, cdp);
+
+  await page.keyboard.press('Alt+ArrowLeft');
+  await expect(page).toHaveURL(new RegExp(`#/course/${place.course}$`));
+  await expect
+    .poll(async () => {
+      const list = await core<{ pages: { strokes: number }[] }>(page, 'page.list', place);
+      return list.pages.map((p) => p.strokes);
+    })
+    .toEqual([0, 1]);
+});

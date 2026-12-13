@@ -18,6 +18,7 @@ import {
   type LinuxHelperOptions,
   type PenHelperBridge,
 } from './linux-helper';
+import { InputController } from './controller';
 import {
   Buttons,
   packSamples,
@@ -178,7 +179,14 @@ function domBatch(
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 function setup(
-  opts: Partial<LinuxHelperOptions> & { status?: Partial<HelperStatus>; at?: number } = {},
+  opts: Partial<LinuxHelperOptions> & {
+    status?: Partial<HelperStatus>;
+    at?: number;
+    /** Whether the page has the target at a client position; default: no hit test at all. */
+    hit?: (x: number, y: number) => boolean;
+    /** The pen is in range already: the plugin says so while it handles `subscribe`. */
+    near?: boolean;
+  } = {},
 ) {
   let t = opts.at ?? 100;
   const timers: { at: number; fn: () => void; id: number }[] = [];
@@ -221,6 +229,8 @@ function setup(
         status = { ...status, enabled: args?.enabled === true && !status.forcedOff };
         return Promise.resolve(status as T);
       }
+      // The message is evaluated before the answer to `subscribe` is.
+      if (name === 'subscribe' && opts.near) onMessage?.([1, 5, 0, 0, 1, t + 4000, t + 4000, 0]);
       return Promise.resolve(undefined as T);
     },
     channel(fn) {
@@ -233,6 +243,15 @@ function setup(
   const view = new EventTarget();
   const doc = Object.assign(new EventTarget(), { defaultView: view, visibilityState: 'visible' });
   const target = Object.assign(new EventTarget(), { ownerDocument: doc });
+  const { hit } = opts;
+  if (hit) {
+    // Another element (a bar, a popover) is on top wherever the target is not hit.
+    const other = new EventTarget();
+    Object.assign(doc, {
+      elementFromPoint: (x: number, y: number) => (hit(x, y) ? target : other),
+    });
+    Object.assign(target, { contains: (node: unknown) => node === target });
+  }
   const batches: SampleBatch[] = [];
   const caps: InputCaps[] = [];
   const detach = source.attach(target as unknown as HTMLElement, {
@@ -240,8 +259,8 @@ function setup(
     caps: (c) => caps.push(c),
   });
   /** A helper message at helper time `at` (page time = at − 4000). */
-  const send = (phase: number, flags = 6, n = 1, tool = 0, at = t + 4000) => {
-    const samples = n === 1 ? [10, 20, 65535, 0, 0, 0] : [];
+  const send = (phase: number, flags = 6, n = 1, tool = 0, at = t + 4000, x = 10, y = 20) => {
+    const samples = n === 1 ? [x, y, 65535, 0, 0, 0] : [];
     onMessage?.([1, phase, tool, flags, 1, at, at, n, ...samples]);
   };
   const fire = (type: string, button = 0) => {
@@ -447,6 +466,161 @@ describe('linux helper source', () => {
       'pen up',
       'mouse down',
     ]);
+  });
+
+  it('a tap the helper finished before its DOM contact arrived is drawn once, also when the pen was near before the source subscribed', async () => {
+    // The pen opened the lecture: the helper announced it before this source subscribed and
+    // does not say so again. The source sees hover, down and up, and no proximity-in.
+    const s = setup();
+    await tick();
+    s.send(0);
+    s.send(1);
+    s.send(3);
+    s.dom.sink?.batch(domBatch('down'));
+    s.dom.sink?.batch(domBatch('move'));
+    s.dom.sink?.batch(domBatch('up'));
+    s.advance(WATCHDOG_MS);
+    expect(s.batches.map((b) => `${b.kind} ${b.phase}`)).toEqual([
+      'pen hover',
+      'pen down',
+      'pen up',
+    ]);
+    expect(s.source.state().degraded).toBe(0);
+    expect(s.timers).toHaveLength(0);
+  });
+
+  it('hears of a pen that was in range before it subscribed', async () => {
+    // The plugin answers a subscription with the pen's proximity at once. From then on the
+    // pen's emulated mouse is no mouse: a contact whose DOM down comes first waits for the
+    // helper's instead of being drawn twice.
+    const s = setup({ near: true });
+    await tick();
+    expect(s.source.state()).toMatchObject({ subscribed: true, active: true });
+    s.dom.sink?.batch(domBatch('down'));
+    expect(s.batches).toEqual([]);
+    s.send(1);
+    s.send(3);
+    s.dom.sink?.batch(domBatch('up'));
+    expect(s.batches.map((b) => `${b.kind} ${b.phase}`)).toEqual(['pen down', 'pen up']);
+    expect(s.source.state().degraded).toBe(0);
+    expect(s.timers).toHaveLength(0);
+  });
+
+  it('a pen tap the DOM never gave to the target starts no contact', async () => {
+    // The helper reports the pen over the whole WebView. The canvas lies below a 56 px bar; a
+    // tap on a button of the bar goes to that button in the DOM and is no contact on the page.
+    const s = setup({ hit: (_x, y) => y >= 56 });
+    await tick();
+    const at = s.now() + 4000;
+    s.send(5, 0, 0);
+    s.send(0, 6, 1, 0, at, 600, 20);
+    s.send(1, 6, 1, 0, at, 600, 20);
+    s.send(2, 6, 1, 0, at, 600, 70);
+    s.send(3, 6, 1, 0, at, 600, 70);
+    // The hover still reaches the sink: palm rejection needs the pen over the bars too.
+    expect(s.batches.map((b) => `${b.kind} ${b.phase}`)).toEqual(['pen hover']);
+
+    // Switching the helper off in the middle of such a contact has no stroke to end.
+    s.send(1, 6, 1, 0, at, 600, 20);
+    s.source.setMode('off');
+    expect(s.batches.map((b) => `${b.kind} ${b.phase}`)).toEqual(['pen hover']);
+    s.source.setMode('auto');
+    await tick();
+
+    // The next contact on the canvas is drawn, also when it leaves the canvas on its way.
+    s.send(1, 6, 1, 0, at, 600, 300);
+    s.send(2, 6, 1, 0, at, 600, 20);
+    s.send(3, 6, 1, 0, at, 600, 20);
+    expect(s.batches.map((b) => `${b.kind} ${b.phase}`).slice(1)).toEqual([
+      'pen down',
+      'pen move',
+      'pen up',
+    ]);
+    expect(s.source.state().degraded).toBe(0);
+    expect(s.timers).toHaveLength(0);
+  });
+
+  it('a contact the DOM gave to the target is drawn, whatever the hit test says', async () => {
+    // The page's own hit test decides: a DOM contact that reached the target is on it.
+    const s = setup({ hit: () => false });
+    await tick();
+    s.send(5, 0, 0);
+    // The DOM contact came first: the helper draws it.
+    s.dom.sink?.batch(domBatch('down', 'mouse', 1));
+    s.send(1);
+    s.send(3);
+    s.dom.sink?.batch(domBatch('up', 'mouse', 1));
+    expect(s.batches.map((b) => `${b.kind} ${b.phase}`)).toEqual(['pen down', 'pen up']);
+
+    // The helper's down came first and was taken for a contact beside the target: the DOM
+    // contact is drawn in its place, with the helper's pressure.
+    s.advance(LATE_DOM_MS + 1);
+    s.send(1);
+    s.dom.sink?.batch(domBatch('down', 'mouse', 2));
+    s.send(2);
+    s.dom.sink?.batch(domBatch('move', 'mouse', 2));
+    s.send(3);
+    s.dom.sink?.batch(domBatch('up', 'mouse', 2));
+    expect(s.batches.map((b) => `${b.kind} ${b.phase}`).slice(2)).toEqual([
+      'mouse down',
+      'mouse move',
+      'mouse up',
+    ]);
+    expect(s.batches[2]?.pressure).toBe(true);
+    expect(s.source.state().degraded).toBe(0);
+    expect(s.timers).toHaveLength(0);
+  });
+
+  it('a finger scrolls after the pen left, and not while the helper still reports it', async () => {
+    // Palm rejection listens to the helper alone for the pen's range: only its proximity-out
+    // lets a finger scroll again where the pen wrote (crates/plugin-pen-gtk sends it when GDK
+    // hands the toplevel the pen's proximity-out).
+    const drag = (leave: boolean) => {
+      const s = setup();
+      const pans: number[] = [];
+      const c = new InputController(
+        {
+          fingerMode: 'auto',
+          penSeen: true,
+          handedness: 'right',
+          twoFingerUndo: true,
+          barrelErase: true,
+        },
+        {
+          strokeStart() {},
+          strokeMove() {},
+          strokeEnd() {},
+          strokeCancel() {},
+          pan: (_dx, dy) => pans.push(dy),
+          zoom() {},
+          tap() {},
+          penSeen() {},
+        },
+      );
+      return tick().then(() => {
+        s.send(5, 0, 0);
+        s.send(0);
+        s.send(1);
+        s.send(3);
+        s.send(0);
+        if (leave) s.send(6, 0, 0);
+        for (const b of s.batches) c.batch(b);
+        const touch = (phase: SampleBatch['phase'], y: number, time: number): SampleBatch => ({
+          ...domBatch(phase, 'touch', 7),
+          buttons: 0,
+          samples: packSamples([{ x: 60, y, time }]),
+        });
+        // Ten seconds later a finger drags 100 px right where the pen wrote.
+        const t0 = s.now() + 10_000;
+        c.batch(touch('down', 300, t0));
+        c.batch(touch('move', 250, t0 + 300));
+        c.batch(touch('move', 200, t0 + 400));
+        c.batch(touch('up', 200, t0 + 500));
+        return pans.length;
+      });
+    };
+    expect(await drag(true)).toBeGreaterThan(0);
+    expect(await drag(false)).toBe(0);
   });
 
   it(`turns the helper off after ${MAX_DEGRADED} missed contacts`, async () => {

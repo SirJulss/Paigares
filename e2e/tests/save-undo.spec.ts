@@ -11,6 +11,10 @@
 // - while a stroke waits for its save nothing on the screen answers a press, so people press
 //   again: several presses of Rückgängig are one undo (of that stroke, and nothing older), a
 //   Wiederholen takes the waiting undo back, and a page is sent to the trash once.
+// - a stroke written on a new page while the undo of that page's first stroke is under way is
+//   saved: the undo takes the page along, and the stroke behind it makes the page again (review
+//   finding core-1 of 13 December 2026). The view stays with it, and it is on the screen also
+//   when its save needed a second try.
 // Each of these tests failed before its fix. One more is a check without a fix: ink that
 // Wiederholen brings back while the pen is down again appears at the lift (the ink engine holds
 // it back itself). `editor-probe.ts` holds the pen and the probe between the UI and the mock.
@@ -325,6 +329,77 @@ test.describe('with a pen', () => {
     await expect(toast).toContainText('Seite 2 liegt im Papierkorb.');
     await toast.getByRole('button', { name: 'Rückgängig' }).click();
     await expect.poll(() => saved(page)).toEqual([1, 2]);
+    expect(errors).toEqual([]);
+  });
+
+  // ----- a stroke behind the undo that takes its page along -----
+
+  test("a stroke written on a new page while the undo of that page's first stroke is under way is saved", async ({
+    page,
+  }) => {
+    const errors = watchErrors(page);
+    const cdp = await page.context().newCDPSession(page);
+    await newCourse(page);
+    const stage = await stageOf(page);
+    await path(cdp, dash(stage.left, stage.y + 250));
+    await expect.poll(() => saved(page)).toEqual([1]);
+    await writeSecondPage(page, cdp, stage);
+    const before = await pagesOf(page);
+    const paper = await stillShot(page, around(stage.left, stage.y + 420));
+
+    await probe(page);
+    // The pen is down for the next stroke on page 2 when the other hand presses Rückgängig. The
+    // undo waits for the lift and takes back the page's first stroke; the core removes the
+    // empty page with it, and the stroke of this contact is sent right behind.
+    await hold(page, cdp, stage.left, stage.y + 420, 900, async () => {
+      await page.locator('[data-action="edit.undo"]').focus();
+      await page.keyboard.press('Enter');
+    });
+    await expect.poll(() => count(page, 'edit.undo')).toBe(1);
+    await expect.poll(async () => (await calls(page)).some((c) => c.op === 'page.list')).toBe(true);
+    await page.waitForTimeout(400);
+
+    // The first stroke of page 2 is undone and the stroke of this contact is saved: page 2 is
+    // there again under its id, with that one stroke, and page 1 is as it was.
+    const after = await pagesOf(page);
+    expect(after.map((p) => [p.id, p.strokes])).toEqual([
+      [before[0]?.id, 1],
+      [before[1]?.id, 1],
+    ]);
+    expect(after[1]?.ink_bottom).not.toBe(before[1]?.ink_bottom);
+    // No notice about a change that was not saved. The view stays with the stroke: it is still
+    // where it was written, and the next stroke below it goes to the same page.
+    await expect(page.locator('.toast')).toHaveCount(0);
+    expect((await shot(page, around(stage.left, stage.y + 420))).equals(paper)).toBe(false);
+    await path(cdp, dash(stage.left, stage.y + 520));
+    await expect.poll(() => saved(page)).toEqual([1, 2]);
+    expect(errors).toEqual([]);
+  });
+
+  test('such a stroke is on its page again when its save needed a second try', async ({ page }) => {
+    test.setTimeout(60_000);
+    const errors = watchErrors(page);
+    const cdp = await page.context().newCDPSession(page);
+    await newCourse(page);
+    const stage = await stageOf(page);
+    await path(cdp, dash(stage.left, stage.y + 250));
+    await expect.poll(() => saved(page)).toEqual([1]);
+    await writeSecondPage(page, cdp, stage);
+    const paper = await stillShot(page, around(stage.left, stage.y + 420));
+
+    // The first try to save the stroke fails. Meanwhile the page list is read behind the undo:
+    // the core has no page 2 at that moment, and the editor takes the page off the screen.
+    await probe(page, { firstAdd: 'retry' });
+    await hold(page, cdp, stage.left, stage.y + 420, 900, async () => {
+      await page.locator('[data-action="edit.undo"]').focus();
+      await page.keyboard.press('Enter');
+    });
+    // The second try saves the stroke and makes page 2 again, and the stroke shows on it.
+    await expect.poll(() => saved(page), { timeout: 20_000 }).toEqual([1, 1]);
+    await expect
+      .poll(async () => (await shot(page, around(stage.left, stage.y + 420))).equals(paper))
+      .toBe(false);
+    await expect(page.locator('.toast')).toHaveCount(0);
     expect(errors).toEqual([]);
   });
 });

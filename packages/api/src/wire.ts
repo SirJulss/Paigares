@@ -13,7 +13,7 @@ export const BATCH_MAGIC = 'PGIB';
 export const BATCH_VERSION = 1;
 /** Bytes before the first record of an ink batch. */
 export const BATCH_HEADER_LEN = 36;
-/** Most records in a batch (`LIMITS.idsMax`). */
+/** Most records in the batch of a request (`LIMITS.idsMax`); an answer may hold more. */
 export const BATCH_RECORDS_MAX = 10_000;
 /** Longest operation name in a call frame. */
 export const FRAME_NAME_MAX = 64;
@@ -151,8 +151,23 @@ export function encodeInkBatch(batch: InkBatch): Uint8Array {
   return out;
 }
 
-/** Decodes and checks an ink batch, with the same rules as the Rust decoder. */
+/**
+ * Decodes and checks an ink batch, with the same rules as the Rust decoder. The record count is
+ * open: the answer of `ink.page` holds every stroke of its page, and nothing limits those.
+ */
 export function decodeInkBatch(bytes: Uint8Array): InkBatch {
+  return decodeBatch(bytes, Infinity);
+}
+
+/**
+ * Decodes and checks the ink batch of a request (`ink.add`, `ink.erase`), as the core does: as
+ * {@link decodeInkBatch}, with at most {@link BATCH_RECORDS_MAX} records (`too_many`).
+ */
+export function decodeInkRequest(bytes: Uint8Array): InkBatch {
+  return decodeBatch(bytes, BATCH_RECORDS_MAX);
+}
+
+function decodeBatch(bytes: Uint8Array, max: number): InkBatch {
   const r = new Reader(bytes);
   if (r.text(4) !== BATCH_MAGIC) throw r.error('magic', 0);
   if (r.u8() !== BATCH_VERSION) throw r.error('version', 0);
@@ -160,7 +175,7 @@ export function decodeInkBatch(bytes: Uint8Array): InkBatch {
   const page = idFromBytes(r.take(16));
   const rev = Number(r.u64());
   const count = r.u32();
-  if (count > BATCH_RECORDS_MAX) throw r.error('too_many', 0);
+  if (count > max) throw r.error('too_many', 0);
   const records: InkRecord[] = [];
   for (let i = 0; i < count; i++) {
     const id = idFromBytes(r.take(16));

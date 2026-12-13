@@ -7,6 +7,7 @@ import {
   FRAME_MAX,
   decodeCallFrame,
   decodeInkBatch,
+  decodeInkRequest,
   encodeCallFrame,
   encodeInkBatch,
   isValidMatrix,
@@ -71,6 +72,17 @@ describe('ink batch', () => {
     expect(encodeInkBatch({ page, rev: 0, records: [] }).length).toBe(BATCH_HEADER_LEN);
   });
 
+  // Review finding core-2 of 13 December 2026: the answer of `ink.page` holds every stroke of
+  // its page, however many; only a request is limited to 10,000 records.
+  it('reads an answer with more records than a request may carry', () => {
+    const records = Array.from({ length: 10_001 }, () => ({ id: ids.next(), stroke }));
+    const answer = encodeInkBatch({ page, rev: 3, records });
+    expect(decodeInkBatch(answer).records).toEqual(records);
+    expect(() => decodeInkRequest(answer)).toThrow(WireError);
+    const most = encodeInkBatch({ page, rev: 0, records: records.slice(1) });
+    expect(decodeInkRequest(most).records).toHaveLength(10_000);
+  });
+
   it('rejects what the Rust decoder rejects', () => {
     const good = encodeInkBatch(sample());
     expect(kind(good.slice(0, -1))).toBe('truncated');
@@ -109,7 +121,7 @@ describe('ink batch', () => {
 
     const many = encodeInkBatch({ page, rev: 0, records: [] });
     new DataView(many.buffer).setUint32(32, 10_001, true);
-    expect(kind(many)).toBe('too_many');
+    expect(() => decodeInkRequest(many)).toThrow('too_many');
   });
 
   it('never throws anything but WireError on random bytes', () => {

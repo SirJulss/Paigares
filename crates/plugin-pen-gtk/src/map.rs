@@ -392,6 +392,14 @@ impl Batcher {
         self.ready.drain(..).map(|b| b.encode(now)).collect()
     }
 
+    /// Says once more that the pen is in range, for a receiver that subscribed after the
+    /// proximity-in went out; nothing while no pen is near. Motion that waits goes out first.
+    pub fn announce(&mut self, time: f64) {
+        if self.near {
+            self.empty(Phase::ProximityIn, time);
+        }
+    }
+
     /// The batches to send now, unencoded (tests and the synthetic path).
     pub fn drain_batches(&mut self) -> Vec<Batch> {
         std::mem::take(&mut self.ready)

@@ -24,7 +24,8 @@ webkit2gtk.workspace = true
 proptest.workspace = true
 serde_json.workspace = true
 
-# Everything the helper needs is safe in gtk-rs; no item allows unsafe.
+# Everything the helper needs is safe in gtk-rs. One test helper (src/xvfb.rs) expects unsafe:
+# gdk-rs has no setter for an event's window.
 [lints.rust]
 unsafe_code = "deny"
 

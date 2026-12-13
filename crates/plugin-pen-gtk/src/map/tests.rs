@@ -286,6 +286,44 @@ fn missing_axes_clear_the_flags() {
     assert_eq!(msg.samples[0][2], 0.0);
 }
 
+#[test]
+fn a_late_subscriber_is_told_that_the_pen_is_near() {
+    let mut b = Batcher::new(90.0);
+    // No pen in range: nothing to tell.
+    b.announce(1.0);
+    assert!(b.drain_batches().is_empty());
+
+    // The pen came into range before anyone subscribed; its proximity-in went to nobody.
+    b.push(motion(1.0, 2.0, 10.0));
+    b.flush();
+    b.drain_batches();
+    b.announce(20.0);
+    let out = b.drain_batches();
+    assert_eq!(phases(&out), [Phase::ProximityIn]);
+    assert_eq!((out[0].id, out[0].tool, out[0].t0), (1, Tool::Pen, 20.0));
+    assert!(out[0].samples.is_empty());
+    // It is the same pointer: the hover that follows carries the same id.
+    b.push(motion(2.0, 2.0, 21.0));
+    b.flush();
+    let out = b.drain_batches();
+    assert_eq!(phases(&out), [Phase::Hover]);
+    assert_eq!(out[0].id, 1);
+
+    // Motion that waits for its flush stays in order behind nothing: it goes out first.
+    b.push(motion(3.0, 2.0, 22.0));
+    b.announce(23.0);
+    assert_eq!(
+        phases(&b.drain_batches()),
+        [Phase::Hover, Phase::ProximityIn]
+    );
+
+    // Out of range again: nothing to tell.
+    b.push(ev(Kind::ProximityOut, None, 30.0));
+    b.drain_batches();
+    b.announce(31.0);
+    assert!(b.drain_batches().is_empty());
+}
+
 // ----- batching -----
 
 #[test]
@@ -303,6 +341,19 @@ fn a_batch_spans_less_than_8_ms() {
         let span = m.samples.last().unwrap().time - m.t0;
         assert!(span < MAX_SPAN_MS);
     }
+}
+
+#[test]
+fn a_span_just_below_8_ms_is_written_as_8() {
+    // The wire keeps three decimals, so the last sample of a batch may read exactly 8 ms.
+    let mut b = Batcher::new(90.0);
+    b.push(motion(0.0, 0.0, 1.0e8));
+    b.push(motion(1.0, 0.0, 1.0e8 + 7.9998));
+    b.flush();
+    let out = b.drain_batches();
+    assert_eq!(phases(&out), [Phase::ProximityIn, Phase::Hover]);
+    assert_eq!(out[1].samples.len(), 2);
+    assert_eq!(decode(&out[1].encode(1.0e8 + 8.0)).samples[1][5], 8.0);
 }
 
 #[test]
@@ -454,7 +505,8 @@ proptest! {
                 for (s, got) in batch.samples.iter().zip(&d.samples) {
                     prop_assert!((got[0] - s.x.clamp(-1.0e6, 1.0e6)).abs() <= 0.0005 + 1e-6);
                     prop_assert!((got[5] - (s.time - batch.t0)).abs() <= 0.0005 + 1e-6);
-                    prop_assert!(got[5] >= 0.0 && got[5] < MAX_SPAN_MS);
+                    // The span is checked before the wire rounds it: 7.9998 ms is written as 8.
+                    prop_assert!(got[5] >= 0.0 && s.time - batch.t0 < MAX_SPAN_MS);
                 }
                 match batch.phase {
                     Phase::Down => {

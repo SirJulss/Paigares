@@ -242,10 +242,22 @@ impl InkBatch {
         out
     }
 
-    /// Decodes and checks a batch: layout, reserved bits, lengths, at most [`IDS_MAX`] records,
-    /// no id twice, finite and invertible transforms, valid colours. The stroke bytes are not
-    /// decoded here; the core checks them with `paigares_ink::decode`.
+    /// Decodes and checks a batch: layout, reserved bits, lengths, no id twice, finite and
+    /// invertible transforms, valid colours. The stroke bytes are not decoded here; the core
+    /// checks them with `paigares_ink::decode`. The record count is open: the answer of
+    /// `ink.page` holds every stroke of its page, and nothing limits those. A request goes
+    /// through [`InkBatch::decode_request`].
     pub fn decode(bytes: &[u8]) -> Result<InkBatch, WireError> {
+        Self::decode_up_to(bytes, usize::MAX)
+    }
+
+    /// Decodes and checks the batch of a request (`ink.add`, `ink.erase`): as
+    /// [`InkBatch::decode`], with at most [`IDS_MAX`] records.
+    pub fn decode_request(bytes: &[u8]) -> Result<InkBatch, WireError> {
+        Self::decode_up_to(bytes, IDS_MAX)
+    }
+
+    fn decode_up_to(bytes: &[u8], max: usize) -> Result<InkBatch, WireError> {
         let mut r = Reader::new(bytes);
         if r.take(4)? != BATCH_MAGIC {
             return Err(r.err(WireErrorKind::Magic));
@@ -259,7 +271,7 @@ impl InkBatch {
         let page = DocId(r.id()?);
         let rev = r.u64()?;
         let count = r.u32()? as usize;
-        if count > IDS_MAX {
+        if count > max {
             return Err(r.err(WireErrorKind::TooMany));
         }
         let mut records = Vec::with_capacity(count.min(bytes.len() / 24));
@@ -453,7 +465,7 @@ pub enum WireErrorKind {
     Reserved,
     /// The operation name is empty, too long or not `noun.verb` characters.
     Name,
-    /// More than [`IDS_MAX`] records.
+    /// More than [`IDS_MAX`] records in a request.
     TooMany,
     /// A frame above [`FRAME_MAX`], or arguments above [`ARGS_MAX`].
     TooLarge,
@@ -659,6 +671,25 @@ mod tests {
         assert_eq!(InkBatch::decode(&empty).unwrap(), InkBatch::default());
     }
 
+    /// Review finding core-2 of 13 December 2026: the answer of `ink.page` holds every stroke
+    /// of its page, however many; only a request is limited to [`IDS_MAX`] records.
+    #[test]
+    fn an_answer_holds_more_records_than_a_request_may_carry() {
+        let mut b = sample();
+        let stroke = b.records[0].stroke.clone();
+        b.records = (0..IDS_MAX as u128 + 1)
+            .map(|i| InkRecord::new(sid(i + 1), stroke.clone()))
+            .collect();
+        let bytes = b.encode();
+        assert_eq!(InkBatch::decode(&bytes).unwrap(), b);
+        assert_eq!(
+            InkBatch::decode_request(&bytes).unwrap_err().kind,
+            WireErrorKind::TooMany
+        );
+        b.records.pop();
+        assert_eq!(InkBatch::decode_request(&b.encode()).unwrap(), b);
+    }
+
     #[test]
     fn batch_rejects() {
         let good = sample().encode();
@@ -701,7 +732,7 @@ mod tests {
 
         let mut many = InkBatch::default().encode();
         many[32..36].copy_from_slice(&(IDS_MAX as u32 + 1).to_le_bytes());
-        let err = InkBatch::decode(&many).unwrap_err();
+        let err = InkBatch::decode_request(&many).unwrap_err();
         assert_eq!(err.kind, WireErrorKind::TooMany);
         assert_eq!(err.into_api_error().code, ErrorCode::PayloadTooLarge);
         let api = WireError {

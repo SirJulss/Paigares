@@ -44,7 +44,7 @@ import type {
 } from './model';
 import { strokeBounds, unionRect } from './stroke';
 import {
-  decodeInkBatch,
+  decodeInkRequest,
   encodeInkBatch,
   isValidMatrix,
   penColourCode,
@@ -714,7 +714,7 @@ export class MockBackend implements Backend {
   #records(page: DocId, payload: Uint8Array): InkRecord[] {
     let batch;
     try {
-      batch = decodeInkBatch(payload);
+      batch = decodeInkRequest(payload);
     } catch (e) {
       if (e instanceof WireError) {
         throw fail(

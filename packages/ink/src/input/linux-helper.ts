@@ -444,6 +444,16 @@ class GtkSource implements LinuxHelperSource {
     let matched = false;
     /** When the helper finished a contact that no DOM contact was matched to. */
     let unmatchedEnd = Number.NEGATIVE_INFINITY;
+    /** The helper's current contact began beside the target: on a bar or a popover over it. */
+    let outside = false;
+
+    /** Whether the page has the target, or something inside it, at a client position. */
+    const onTarget = (x: number, y: number): boolean => {
+      // Without a position or a hit test (not in a browser) every contact counts.
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return true;
+      const hit = doc?.elementFromPoint?.(x, y);
+      return hit === undefined || (hit !== null && target.contains(hit));
+    };
 
     const withHelperPressure = (b: SampleBatch): SampleBatch => {
       // Plan fallback 1: positions from the DOM, pressure from the helper while it has some.
@@ -501,6 +511,11 @@ class GtkSource implements LinuxHelperSource {
           if (this.#stroke) {
             dropped.add(id);
             matched = true;
+          } else if (outside) {
+            // The helper's contact was taken for one beside the target, but the page gave it
+            // to the target. The page's hit test decides: this contact is drawn from the DOM.
+            degradedId = id;
+            sink.batch(withHelperPressure(b));
           } else if (this.#clock.now() - unmatchedEnd <= LATE_DOM_MS) {
             // The helper drew this tap already and its up came before this down. One helper
             // contact takes one DOM contact: the next one waits for its own.
@@ -571,12 +586,30 @@ class GtkSource implements LinuxHelperSource {
       if (msg.phase === WirePhase.proximityOut) {
         this.#near = false;
         this.#lastOut = now;
+      } else {
+        // Anything else comes from a pen in range. The helper announces a pen once: a source
+        // that subscribed later (the pen opened the lecture) never saw that proximity-in.
+        this.#near = true;
       }
+      const batch = toBatch(msg, this.#sync.offset, vvOf(), this.#last);
+      if (!batch) return;
+      const ends = msg.phase === WirePhase.up || msg.phase === WirePhase.cancel;
       if (msg.phase === WirePhase.down) {
+        // The helper sees the pen over the whole WebView, the page only where the target is
+        // on top. A contact is on the page when the DOM gave it to the target already (it
+        // waits here) or the page has the target under it; a tap on a bar or in a popover is
+        // none. One hit test, at pen-down only.
+        outside =
+          waiting === undefined &&
+          !onTarget(batch.samples[SampleField.x] as number, batch.samples[SampleField.y] as number);
+      }
+      /** A message of a contact beside the target: nothing of it reaches the sink. */
+      const beside = outside && (ends || batch.phase === 'down' || batch.phase === 'move');
+      if (batch.phase !== 'down' && batch.phase !== 'move') outside = false;
+      if (msg.phase === WirePhase.down && !beside) {
         this.#stroke = true;
         helperDown();
       }
-      const ends = msg.phase === WirePhase.up || msg.phase === WirePhase.cancel;
       // A contact the watchdog gave to the DOM stays with the DOM.
       const skip = degradedId !== undefined && (msg.phase !== WirePhase.hover || this.#stroke);
       if (ends && this.#stroke) {
@@ -585,8 +618,6 @@ class GtkSource implements LinuxHelperSource {
         matched = false;
       }
       if (ends) this.#stroke = false;
-      const batch = toBatch(msg, this.#sync.offset, vvOf(), this.#last);
-      if (!batch) return;
       const n = batch.samples.length / SAMPLE_STRIDE;
       if (n > 0) {
         const o = (n - 1) * SAMPLE_STRIDE;
@@ -599,7 +630,7 @@ class GtkSource implements LinuxHelperSource {
           this.#lastPressureAt = now;
         }
       }
-      if (skip && batch.phase !== 'leave') return;
+      if (beside || (skip && batch.phase !== 'leave')) return;
       sink.batch(batch);
       if (batch.phase === 'down') {
         const { pointerId, kind } = batch;
@@ -693,12 +724,11 @@ class GtkSource implements LinuxHelperSource {
       if (this.#clock.now() - this.#sync.syncedAt > RESYNC_MS) await this.#measure(generation);
       if (!live()) return;
       const channel = this.#bridge.channel((m) => this.#onMessage?.(m));
-      await this.#bridge.invoke(CMD.subscribe, { channel });
-      if (!live()) {
-        void this.#bridge.invoke(CMD.unsubscribe).catch(() => undefined);
-        return;
-      }
+      // Messages count from here on. The plugin answers a subscription with the proximity of
+      // a pen that is in range already, and that message is evaluated before the answer.
       this.#subscribed = true;
+      await this.#bridge.invoke(CMD.subscribe, { channel });
+      if (!live()) void this.#bridge.invoke(CMD.unsubscribe).catch(() => undefined);
     };
     // Not inside the app, or the plugin is missing: Pointer Events only.
     run().catch(() => {

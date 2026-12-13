@@ -6,7 +6,8 @@
 //! architecture §10, ADR-0002; spike SP-PEN-LINUX, `docs/spikes/sp-pen-linux.md`):
 //!
 //! - one GTK `event` handler on the `webkit2gtk::WebView` (through `with_webview`) that lets
-//!   every event propagate except the pen's barrel buttons;
+//!   every event propagate except the pen's barrel buttons, and one on its toplevel for the
+//!   pen's proximity, which GTK delivers only there;
 //! - GDK motion compression off on the whole window chain, so no sample is merged;
 //! - pressure, tilt, the eraser end, barrel buttons and proximity from the raw `GdkEvent`;
 //! - batches over a Tauri `Channel`: phase changes at once, motion after the current burst of
@@ -112,6 +113,14 @@ fn subscribe<R: Runtime>(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .insert(webview.label().to_owned(), channel);
+    // The helper announces a pen once. A subscriber that comes while the pen is in range (it
+    // opened the lecture) hears of it now, or it would take the pen's emulated mouse for a
+    // real one between contacts.
+    #[cfg(target_os = "linux")]
+    {
+        let label = webview.label().to_owned();
+        let _ = webview.run_on_main_thread(move || linux::announce(&label));
+    }
 }
 
 /// Stops sending this WebView's pen batches.
@@ -183,6 +192,7 @@ fn on_webview_ready<R: Runtime>(webview: Webview<R>) {
             .tablet_seat
             .store(linux::tablet_seat(), Ordering::Relaxed);
         let app = app.clone();
+        let of = label.clone();
         let send: linux::Sender = Rc::new(move |msgs: Vec<String>| {
             let Some(shared) = app.try_state::<Shared>() else {
                 return;
@@ -196,11 +206,12 @@ fn on_webview_ready<R: Runtime>(webview: Webview<R>) {
                 }
             }
         });
-        linux::attach(
+        let helper = linux::attach(
             gtk::prelude::Cast::upcast_ref(&wv),
             Arc::clone(&shared.enabled),
             send,
         );
+        linux::register(&of, &helper);
     });
 }
 

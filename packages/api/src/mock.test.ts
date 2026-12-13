@@ -488,6 +488,43 @@ describe('MockBackend', () => {
     expect((await api.call('edit.undo', { session })).location).toEqual({ at: 'course', course });
   });
 
+  // The twin of `a_stroke_behind_the_undo_that_removed_its_page_makes_the_page_again` in
+  // crates/core/tests/contract.rs: the editor names `new_page` with every `ink.add`.
+  it('makes a page again for a stroke sent behind the undo that removed it', async () => {
+    const { api, session, course, section, page } = await setup();
+    const page2 = ids.next();
+    const new_page = { course, section };
+    const add = (id: string, where?: typeof new_page) =>
+      api.call('ink.add', {
+        session,
+        page: page2,
+        ...(where ? { new_page: where } : {}),
+        payload: batch(page2, [{ id, stroke: stroke() }]),
+      });
+    await add(ids.next(), new_page);
+    await api.call('edit.undo', { session });
+    const pages = async () =>
+      (await api.call('page.list', { course, section })).pages.map((p) => [p.id, p.strokes]);
+    expect(await pages()).toEqual([[page, 0]]);
+
+    const next = ids.next();
+    const refused = await rejects(add(next));
+    expect([refused.code, refused.msgKey]).toEqual(['not_found', 'error.page_not_found']);
+    await add(next, new_page);
+    expect(await pages()).toEqual([
+      [page, 0],
+      [page2, 1],
+    ]);
+    const ink = decodeInkBatch(await api.call('ink.page', { page: page2 }));
+    expect(ink.records.map((r) => r.id)).toEqual([next]);
+    // On the page that is there again `new_page` changes nothing.
+    await add(ids.next(), new_page);
+    expect(await pages()).toEqual([
+      [page, 0],
+      [page2, 2],
+    ]);
+  });
+
   it('keeps a created course live when another window wrote on it', async () => {
     const api = new MockBackend();
     const a = (await api.call('session.open', {})).session;

@@ -7,6 +7,11 @@
 //! not through GTK's dispatch. What this checks: tool classification through a real
 //! `GdkDeviceTool`, phases and messages, the idle flush, swallowing of barrel buttons, the
 //! on/off switch, that a mouse is ignored, and that motion compression is off.
+//!
+//! Proximity is the exception: those events get the GdkWindow GDK gives them (the toplevel's)
+//! and go through `gtk_main_do_event`, because where GTK delivers them is what is checked.
+//!
+//! GTK belongs to one thread, so everything runs in one `#[test]`.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -41,6 +46,30 @@ fn event(kind: gdk::EventType, tool: Option<&gdk::DeviceTool>) -> gdk::Event {
 /// have no GdkWindow, and gdk-rs has no safe setter for one.
 fn emit(w: &gtk::DrawingArea, ev: &gdk::Event) -> bool {
     w.emit_by_name::<bool>("event", &[ev])
+}
+
+/// The event on a GdkWindow and with a device, as GDK creates it and as GTK's dispatch needs
+/// it. gdk-rs has no setter for an event's window.
+#[expect(
+    unsafe_code,
+    reason = "gdk-rs has no safe setter for an event's window"
+)]
+fn on_window(mut ev: gdk::Event, win: &gdk::Window) -> gdk::Event {
+    use glib::translate::{ToGlibPtr, ToGlibPtrMut};
+    let pointer = gdk::Display::default()
+        .and_then(|d| d.default_seat())
+        .and_then(|s| s.pointer());
+    ev.set_device(pointer.as_ref());
+    // SAFETY: `ev` is a valid, uniquely owned GdkEvent made by `gdk_event_new`, whose
+    // `any.window` is null. The field owns one reference, which `gdk_event_free` drops; the
+    // reference taken here is that one.
+    unsafe {
+        let raw: *mut gdk::ffi::GdkEvent = ev.to_glib_none_mut().0;
+        let win: *mut gdk::ffi::GdkWindow = win.to_glib_none().0;
+        glib::gobject_ffi::g_object_ref(win.cast());
+        (*raw).any.window = win;
+    }
+    ev
 }
 
 fn pump() {
@@ -164,6 +193,130 @@ fn synthetic_events_under_a_display() {
     // Proximity out with nothing near changes nothing.
     emit(&area, &event(gdk::EventType::ProximityOut, None));
     assert!(take().is_empty());
+
+    proximity_through_the_toplevel(&window, &area, &take);
+    a_new_subscriber_hears_of_a_pen_in_range(&area, &helper, &take);
     window.close();
+    pump();
+}
+
+/// The helper announces a pen once. Whoever subscribes while the pen is already in range (the
+/// pen opened the lecture) is told so at once, through the helper registered for its WebView.
+fn a_new_subscriber_hears_of_a_pen_in_range(
+    area: &gtk::DrawingArea,
+    helper: &Rc<RefCell<linux::Helper>>,
+    take: &dyn Fn() -> Vec<String>,
+) {
+    let pen = tool(gdk::DeviceToolType::Pen);
+    linux::register("main", helper);
+    // Nothing in range (the pen left the window above): nothing to tell.
+    emit(area, &event(gdk::EventType::ProximityOut, None));
+    take();
+    linux::announce("main");
+    assert!(take().is_empty());
+
+    emit(area, &event(gdk::EventType::MotionNotify, Some(&pen)));
+    pump();
+    let msgs = take();
+    assert_eq!(phases(&msgs), [5.0, 0.0]);
+    let id = header(&msgs[0])[4];
+
+    linux::announce("main");
+    let msgs = take();
+    assert_eq!(phases(&msgs), [5.0], "the subscriber's first message");
+    assert_eq!(header(&msgs[0])[4], id, "the same pointer");
+
+    // Another WebView's subscriber hears nothing of this one's pen.
+    linux::announce("other");
+    assert!(take().is_empty());
+    emit(area, &event(gdk::EventType::ProximityOut, None));
+    take();
+}
+
+fn phases(msgs: &[String]) -> Vec<f64> {
+    msgs.iter().map(|m| header(m)[1]).collect()
+}
+
+/// GDK puts a pen's proximity events on the GdkWindow of the surface (the toplevel's) and
+/// retargets only button, motion and touch events to child windows; GTK then hands them to the
+/// toplevel widget alone. The helper has to hear them there, or the pen never leaves.
+fn proximity_through_the_toplevel(
+    window: &gtk::Window,
+    area: &gtk::DrawingArea,
+    take: &dyn Fn() -> Vec<String>,
+) {
+    let pen = tool(gdk::DeviceToolType::Pen);
+    let top = window.window().expect("realized");
+    let child = area.window().expect("realized");
+    assert_ne!(
+        top, child,
+        "the area has a GdkWindow of its own, like the WebView"
+    );
+
+    // The pen hovers: the helper announces it.
+    emit(area, &event(gdk::EventType::MotionNotify, Some(&pen)));
+    pump();
+    assert_eq!(phases(&take()), [5.0, 0.0]);
+
+    // The pen leaves range. The event belongs to the toplevel's window.
+    let mut out = on_window(event(gdk::EventType::ProximityOut, Some(&pen)), &top);
+    gtk::main_do_event(&mut out);
+    pump();
+    assert_eq!(
+        phases(&take()),
+        [6.0],
+        "a proximity-out GDK delivers to the toplevel reaches the helper"
+    );
+
+    // It comes back: the proximity-in arrives the same way, before any motion.
+    let mut back = on_window(event(gdk::EventType::ProximityIn, Some(&pen)), &top);
+    gtk::main_do_event(&mut back);
+    pump();
+    assert_eq!(phases(&take()), [5.0]);
+
+    // A backend that puts the event on the widget's own window: GTK hands it to the widget
+    // and then to the toplevel, and the helper says it once.
+    let mut out = on_window(event(gdk::EventType::ProximityOut, Some(&pen)), &child);
+    gtk::main_do_event(&mut out);
+    pump();
+    assert_eq!(phases(&take()), [6.0]);
+
+    // Nothing but proximity is read from the toplevel: motion that bubbles up from the widget
+    // is not taken a second time.
+    window.emit_by_name::<bool>("event", &[&event(gdk::EventType::MotionNotify, Some(&pen))]);
+    pump();
+    assert!(take().is_empty());
+
+    // A widget that joins its window after the helper was attached is heard as well, and each
+    // helper listens to its own toplevel only.
+    let late = gtk::DrawingArea::new();
+    let sent = Rc::new(RefCell::new(Vec::<String>::new()));
+    let sink = Rc::clone(&sent);
+    let _helper = linux::attach(
+        late.upcast_ref(),
+        Arc::new(AtomicBool::new(true)),
+        Rc::new(move |msgs| sink.borrow_mut().extend(msgs)),
+    );
+    let other = gtk::Window::new(gtk::WindowType::Toplevel);
+    other.add(&late);
+    other.show_all();
+    pump();
+    emit(&late, &event(gdk::EventType::MotionNotify, Some(&pen)));
+    emit(area, &event(gdk::EventType::MotionNotify, Some(&pen)));
+    pump();
+    sent.borrow_mut().clear();
+    take();
+    let mut out = on_window(
+        event(gdk::EventType::ProximityOut, Some(&pen)),
+        &other.window().expect("realized"),
+    );
+    gtk::main_do_event(&mut out);
+    pump();
+    assert_eq!(phases(&sent.borrow()), [6.0]);
+    assert!(
+        take().is_empty(),
+        "the pen left the other window, not this one"
+    );
+    other.close();
     pump();
 }

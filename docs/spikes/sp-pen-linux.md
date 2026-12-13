@@ -13,6 +13,10 @@ ADR-0002.
   `with_webview`. It lets every event through to WebKit except the pen's barrel buttons (any pen
   button other than 1), which it stops, so WebKit and wry see no right click, middle click or
   button 8 (`history.back()`).
+- A second `event` handler on the WebView's toplevel, for the pen's proximity only. GDK puts
+  proximity events on the toplevel's GdkWindow and retargets only button, motion and touch
+  events to child windows, so GTK delivers proximity to the toplevel widget alone. Without it the
+  receiver never hears that the pen left, and fingers stay blocked by palm rejection.
 - GDK motion compression off on every GdkWindow from the WebView up to the toplevel, again on
   `realize`.
 - Pen or eraser from the GDK device tool, else from the device source (X11 with the libinput
@@ -30,6 +34,14 @@ ADR-0002.
   Every message stays far below the 8 KiB direct-eval limit of Tauri's Channel.
 - Commands: `subscribe`, `unsubscribe`, `status`, `now`, `set_enabled`. Default permission
   `paigares-pen:default` allows all five. `PAIGARES_PEN_GTK=0` forces the helper off.
+  `subscribe` answers with a proximity-in when the pen is in range already (it opened the
+  lecture); the receiver counts channel messages from the moment it asks, and takes every
+  message but a proximity-out as a pen in range.
+- The helper sees the pen over the whole WebView, the page only where the canvas is on top. The
+  receiver takes a helper contact for a stroke when the page has the canvas under its first
+  point (one `elementFromPoint` at pen-down) or the DOM gave the same contact to the canvas
+  already. A pen tap on a bar, in a popover or on a dialog draws and erases nothing; hover is
+  passed on everywhere, for palm rejection.
 - The receiver wraps the Pointer Events source. While the helper reports the pen (in range,
   touching, or less than 150 ms since it left) it drops the pen's emulated mouse events on the
   ink path and prevents `contextmenu`, `auxclick`, middle-button down and the mouseups 3 and 4.
@@ -48,6 +60,8 @@ ADR-0002.
 | Clock mapping: minimum filter, never in the future, u32 wrap, forgetting a clock jump | Rust unit tests | pass |
 | The Rust encoder and the TypeScript decoder agree | golden file `crates/plugin-pen-gtk/fixtures/wire-v1.json`, read by both test suites | pass |
 | Real GTK handler: classification through a real `GdkDeviceTool`, idle flush, barrel buttons stopped, mouse ignored, off switch, compression off on the window chain | `xvfb-run cargo test -p tauri-plugin-paigares-pen` (synthetic events through the `event` signal) | pass |
+| Proximity events on the toplevel's GdkWindow reach the helper through `gtk_main_do_event`, once, and only the helper of that toplevel; a late subscriber is told of a pen in range | the same test | pass |
+| A helper contact on a bar above the canvas draws and erases nothing, in a real browser | `packages/ink/bench/regressions.spec.ts` with `?helper=1` (Chromium) | pass |
 | Receiver: mapping through the visual viewport, ping offset, suppression only while active, 150 ms tail, watchdog and degrade, `Aus`, forced off, missing plugin | Vitest, `linux-helper.test.ts` | pass |
 
 ## Not verified here
@@ -62,6 +76,10 @@ ADR-0002.
   (the watchdog covers the other order), and whether it sets `pointerType: 'pen'`.
 - Whether proximity-out events carry the pen's device on every compositor (the handler accepts
   them without one).
+- X11: GDK's XInput2 backend sends no proximity events at all. The helper announces the pen at
+  its first motion and never hears it leave, so palm rejection keeps fingers away from the pen's
+  last place and a real mouse counts as a contact the helper missed. Open until the X11 session
+  is tested with a pen; it needs a rule for when a silent pen has left.
 - Helper to JS latency and the share of libinput samples that reach JS.
 - The app wiring: the integration step registers the plugin and passes the bridge.
 

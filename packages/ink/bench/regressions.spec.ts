@@ -433,3 +433,72 @@ test('a contact that goes on after the window lost the focus writes on in a new 
   });
   expect(widths[0]).toBeGreaterThan(120);
 });
+
+/**
+ * One pen contact along `points` (CSS px of the WebView) as the Linux helper reports it: wire
+ * messages of version 1 (crates/plugin-pen-gtk/src/map.rs), one per animation frame.
+ */
+async function helperStroke(page: Page, points: [number, number][]): Promise<void> {
+  await page.evaluate(async (list) => {
+    const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    const send = (phase: number, [x, y]: [number, number]) => {
+      const t = performance.now();
+      window.bench?.helper?.([1, phase, 0, 2, 1, t, t, 1, x, y, phase === 3 ? 0 : 30000, 0, 0, 0]);
+    };
+    const last = list[list.length - 1] as [number, number];
+    send(0, list[0] as [number, number]);
+    send(1, list[0] as [number, number]);
+    for (const p of list.slice(1)) {
+      await frame();
+      send(2, p);
+    }
+    send(3, last);
+    await frame();
+  }, points);
+}
+
+test('a pen the Linux helper reports on a bar above the page draws nothing and erases nothing', async ({
+  page,
+}) => {
+  const ops = () => page.evaluate(() => (window.bench?.ops ?? []).map((op) => op.type));
+  const tap = (x: number, y: number) =>
+    helperStroke(page, [
+      [x, y],
+      [x, y],
+    ]);
+  await open(page, '?helper=1');
+  await page.waitForFunction(() => window.bench?.helper !== undefined);
+  // The person wrote two lines below the bar and scrolled on: the first one now lies under
+  // the bar, 20 px below the top of the window.
+  await helperStroke(page, line(500, 100, 700, 100));
+  await helperStroke(page, line(500, 300, 700, 300));
+  await settle(page);
+  expect(await ops()).toEqual(['add', 'add']);
+  await page.evaluate(() => {
+    document
+      .getElementById('host')
+      ?.dispatchEvent(new WheelEvent('wheel', { deltaY: 80, bubbles: true, cancelable: true }));
+  });
+  await settle(page);
+
+  // A pen tap on a button of the bar is no contact on the page: no dot under the bar.
+  await tap(600, 20);
+  await settle(page);
+  expect(await ops()).toEqual(['add', 'add']);
+  expect((await counts(page))[0]).toBe(2);
+
+  // With the eraser chosen the same tap erases nothing of the line it cannot see, and the
+  // engine reports no pen contact (the editor closes an open menu at the next pen-up).
+  await page.evaluate(() => window.bench?.engine.setTool({ kind: 'eraser' }));
+  await tap(600, 20);
+  await settle(page);
+  expect(await ops()).toEqual(['add', 'add']);
+  expect((await counts(page))[0]).toBe(2);
+  expect(await page.evaluate(() => window.bench?.events)).toEqual(['down', 'up', 'down', 'up']);
+
+  // Below the bar the helper's pen works as before: the eraser takes the second line.
+  await tap(600, 220);
+  await settle(page);
+  expect(await ops()).toEqual(['add', 'add', 'erase']);
+  expect((await counts(page))[0]).toBe(1);
+});
