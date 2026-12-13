@@ -17,15 +17,15 @@ The student writes during a 90-minute lecture with the pen on R1 (convertible, n
 Skills: `vectorlab-ux-skills:page-patterns` (canvas exception E2), `vectorlab-ux-skills:surfaces`.
 
 - **Pattern:** canvas exception E2 of `.ux-profile.md`. No panels in Test 1.
-- **Anatomy, medium and expanded:** one 56 dp top bar: ‹ Kurs (the course name, as in the plan's tablet bar "[‹ ThI]", in a fixed width with an ellipsis, so Stift 1–4 start at the same x in every course; on a medium window too narrow for the whole bar the width gives way, never for a longer name), Stift 1–4 | Radierer, Lasso, Rückgängig, (Wiederholen) | Ansicht, ⋮. Below it the desk with the page stack (the ink engine's host). Transient: the page indicator "Vorlesung 8, Seite 3 von 12" at the trailing edge while scrolling (it names the lecture, which no other visible text does on a phone), the selection toolbar next to a lasso selection, popovers, the toast.
-- **Compact (phones, phones sideways):** Test 1 has no reading mode (it needs the Reinschrift), so the editor is always in write mode: a 64 dp bottom bar ‹, Stift 1, Stift 2, Radierer, Rückgängig, (Wiederholen), ⋮; Lasso, Seitenübersicht and zoom move into ⋮. While the Lasso is the tool and nothing is selected, ⋮ shows the pressed look (accent background; its description "Lasso ist an"), so the bar says which tool is active. Once a selection exists, the selection toolbar starts with the Lasso, pressed (pressing it ends the selection and returns to the pen used before), and ⋮ is plain again: one pressed Lasso on screen, not two.
+- **Anatomy, medium and expanded:** one 56 dp top bar: ‹ Kurs (the course name, as in the plan's tablet bar "[‹ ThI]", in a fixed width with an ellipsis, so Stift 1–4 start at the same x in every course; on a medium window too narrow for the whole bar the width gives way, never for a longer name), Stift 1–4 | Radierer, Lasso, Rückgängig, (Wiederholen) | ⋮: 9 controls at rest, 10 with Wiederholen. Until Test 3 brings the Reinschrift views the bar has no Ansicht (plan, "Ansicht bis Test 3"); zoom and Seitenübersicht are in ⋮, and Ansicht comes back to the bar with Handschrift, Beides and Reinschrift. Below it the desk with the page stack (the ink engine's host). Transient: the page indicator "Vorlesung 8, Seite 3 von 12" at the trailing edge while scrolling (it names the lecture, which no other visible text does on a phone), the selection toolbar next to a lasso selection, popovers, the toast.
+- **Compact (phones, phones sideways):** Test 1 has no reading mode (it needs the Reinschrift), so the editor is always in write mode: a 64 dp bottom bar ‹, Stift 1, Stift 2, Radierer, Rückgängig, (Wiederholen), ⋮ (6 at rest, 7 with Wiederholen); Lasso, Seitenübersicht and zoom move into ⋮. While the Lasso is the tool and nothing is selected, ⋮ shows the pressed look (accent background; its description "Lasso ist an"), so the bar says which tool is active. Once a selection exists, the selection toolbar starts with the Lasso, pressed (pressing it ends the selection and returns to the pen used before), and ⋮ is plain again: one pressed Lasso on screen, not two.
 - **Pen popover** (tap the active pen; anchored, non-modal): Stiftart as one segmented control (Füller, Kugelschreiber, Bleistift, Marker, two by two in one frame), Farbe (7 inks in one row at every width, down to 360 px, each a full target; or 5 highlighter colours for the Marker; no colour name beside the heading, the chosen swatch shows it), Breite (slider with the value in mm). No hint text: the pressure note lives in Einstellungen. Changes apply at once to the preset (`prefs.set pens`); a pen-down on the page closes it.
 - **Eraser popover** (tap the active eraser): Radierart (Ganze Striche, Genau), Größe (Klein, Mittel, Groß).
 - **Selection:** the selected strokes carry a 2 px outline in the lasso colour at 45 % under the ink, and a dashed frame with four corner handles shows their box (for dragging and scaling); no tint fills the box, so unselected ink that crosses it does not look selected.
 - **Selection toolbar** (≤ 6): Farbe, Kopieren, Auf Seite verschieben…, Löschen; on compact the pressed Lasso first (ends the selection). On medium and expanded it sits above the selection and flips below when there is no room; on compact it docks 8 px above the bottom bar, in thumb reach, and where it would cover the selection there it sits above the selection. It aligns with the selection's edge on the side of the free hand (left edge for right-handers).
 - **Names on touch:** every icon control shows its tooltip (label and shortcut) on mouse and pen hover and on keyboard focus; on touch a long press (500 ms) shows it, and the lift does not run the action. A tap runs at once; nothing shows while the pen is down.
-- **Ansicht menu:** Seitenübersicht, then the zoom row (ux-design §8.13): Verkleinern and Vergrößern as icons with their names as tooltips, Seitenbreite as text between them; one row, each a full target. On compact ⋮ holds the same row. Zoom sits here, not in ⋮, because Ansicht would otherwise hold a single entry (deviation from the plan's ⋮ list, see Open questions).
-- **⋮ menu:** Einfügen (only with something copied), Mit dem Finger schreiben (a checkbox item: the hand icon, and its state as a box at the trailing edge, empty when off), Seite in den Papierkorb, Vorlesung in den Papierkorb, Einstellungen….
+- **View block in ⋮** (until Test 3): Seitenübersicht, then the zoom row (ux-design §8.13): Verkleinern and Vergrößern as icons with their names as tooltips, Seitenbreite as text between them; one row, each a full target. The same entries, order and wording at every width. Ansicht (`view.menu`) stays in the registry for Test 3 with no place at any width, and its shortcut V does nothing until then, so no key opens an empty menu.
+- **⋮ menu:** medium and expanded: the view block first, then Einfügen (only with something copied); compact: Lasso and Einfügen first (so ⋮ shows the tool it stands for at its top), then the view block. Then at every width Mit dem Finger schreiben (a checkbox item: the hand icon, and its state as a box at the trailing edge, empty when off), Seite in den Papierkorb, Vorlesung in den Papierkorb, Einstellungen….
 - **Seitenübersicht:** a full-height sheet (slide-over on medium and expanded, full screen on compact) with one thumbnail per page, the blank page after the last one with a dashed edge and "Leere Seite"; tapping one scrolls there and closes the sheet; Esc closes.
 - **Page share:** compact ≥ 80 %, medium ≥ 88 %, expanded ≥ 90 %: only the bar is not page.
 
@@ -85,7 +85,7 @@ No real product opened (UXKIN unreachable). Conventions of pen note apps: a top 
 | `tool.lasso` | Lasso / Lasso | lasso | L | L | menu | bar | bar | |
 | `edit.undo` | Rückgängig / Undo | undo-2 | Mod+Z | M | bar | bar | bar | |
 | `edit.redo` | Wiederholen / Redo | redo-2 | Mod+Shift+Z | L | slot | slot | slot | after an Undo |
-| `view.menu` | Ansicht / View | file-search | V | L | – | bar | bar | |
+| `view.menu` | Ansicht / View | file-search | V (inert until Test 3) | L | – | – | – | from Test 3 (Reinschrift views) |
 | `view.pages` | Seitenübersicht / Page overview | layout-grid | G | W | menu | menu | menu | |
 | `zoom.out`, `zoom.fit`, `zoom.in` | Verkleinern, Seitenbreite, Vergrößern | zoom-out, move-horizontal, zoom-in | Mod+-, Mod+0, Mod+= | L | menu | menu | menu | |
 | `more.open` | Mehr / More | ellipsis-vertical | – | L | bar | bar | bar | |
@@ -99,13 +99,13 @@ No real product opened (UXKIN unreachable). Conventions of pen note apps: a top 
 | Width class | Controls at rest | Budget |
 | --- | --- | --- |
 | Compact | 6, 7 with Wiederholen | ≤ 8 |
-| Medium | 10, 11 with Wiederholen | ≤ 12 |
-| Expanded | 10, 11 with Wiederholen | ≤ 12 |
-| Selection toolbar; pen popover; eraser popover; Ansicht; ⋮ | 4 (5 on compact with the Lasso); 1 control + content choices; content choices; 4; ≤ 5 | ≤ 6 (menus exempt) |
+| Medium | 9, 10 with Wiederholen | ≤ 12 |
+| Expanded | 9, 10 with Wiederholen | ≤ 12 |
+| Selection toolbar; pen popover; eraser popover; ⋮ | 4 (5 on compact with the Lasso); 1 control + content choices; content choices; ≤ 9 (view block 4, Einfügen, Mit dem Finger schreiben, two trash entries, Einstellungen; 10 on compact with the Lasso) | ≤ 6 (menus exempt) |
 
 | Gesture | Action | Visible substitute |
 | --- | --- | --- |
-| Pinch, ctrl + wheel | zoom 0.25–6 | Ansicht › Vergrößern, Verkleinern |
+| Pinch, ctrl + wheel | zoom 0.25–6 | ⋮ › Vergrößern, Verkleinern |
 | Two-finger tap | Rückgängig | Rückgängig |
 | Three-finger tap | Wiederholen | Wiederholen |
 | Eraser end, barrel button | erase | Radierer |
@@ -121,9 +121,8 @@ No real product opened (UXKIN unreachable). Conventions of pen note apps: a top 
 | Pen popover | tap the active pen | `editor-pen` |
 | Eraser popover | tap the active eraser | `editor-eraser` |
 | Lasso selection | lasso around the demo ink | `editor-selection` |
-| Ansicht menu | Ansicht | `editor-view` |
-| ⋮ menu | ⋮ | `editor-more` |
-| Seitenübersicht | Ansicht › Seitenübersicht | `editor-pages` |
+| ⋮ menu, with the view block | ⋮ | `editor-more` |
+| Seitenübersicht | ⋮ › Seitenübersicht | `editor-pages` |
 | Toast | Seite in den Papierkorb | `editor-toast` |
 | Endless paper | course paper Endlos | `editor-endless` |
 | Error | unknown lecture | `editor-error` |
@@ -134,11 +133,12 @@ No real product opened (UXKIN unreachable). Conventions of pen note apps: a top 
 1. Given the demo lecture, when the student draws a stroke with the pen, `ink.add` is called once at pen-up and nothing in the DOM changes while the pen is down.
 2. Rückgängig removes the stroke, Wiederholen appears in its reserved slot without moving any other control, and Wiederholen brings the stroke back.
 3. Tapping the active pen opens its popover; picking Rot changes the pen's dot at once (2 steps).
-4. With the keyboard alone: 1–4, E, L switch tools; Ctrl+Z and Ctrl+Shift+Z undo and redo; G opens the page overview; Esc closes any popover and returns focus.
+4. With the keyboard alone: 1–4, E, L switch tools; Ctrl+Z and Ctrl+Shift+Z undo and redo; G opens the page overview; Ctrl+−, Ctrl+0 and Ctrl+= zoom; V opens nothing until Test 3; Esc closes any popover and returns focus.
 5. With touch alone: a finger writes before any pen was seen; a two-finger tap undoes; a three-finger tap redoes.
 6. A lasso selection shows at most 4 controls, on the free-hand side (5 on compact, where the pressed Lasso ends the selection).
 7. At every width class no control is smaller than 48 px on touch devices, and the page share meets 80/88/90 %.
 8. Given an unknown lecture, the screen shows the heading "Die Vorlesung lässt sich nicht öffnen" and Erneut versuchen, and no label names "Vorlesung 0".
+9. Until Test 3, at 800x1280 and 1280x800 the bar has no Ansicht (9 controls at rest), and ⋮ starts with Seitenübersicht and the zoom row Verkleinern, Seitenbreite, Vergrößern, in the same order and wording as on compact.
 
 ## Performance
 
@@ -153,6 +153,6 @@ Rows 1, 2 (pen path) belong to the ink engine and its bench; the editor adds no 
 
 ## Open questions
 
-1. Zoom in Ansicht instead of ⋮ (plan lists it in ⋮). With only Seitenübersicht, Ansicht would be a one-entry menu. Options: keep zoom in Ansicht; move Seitenübersicht to ⋮ and drop Ansicht for Test 1. Recommendation: keep, revisit when Handschrift/Beides/Reinschrift arrive in Test 3.
+1. Decided on 13 December 2026 (plan, "Ansicht bis Test 3"): until Test 3 the bar has no Ansicht, and zoom and Seitenübersicht are in ⋮ at every width. Ansicht returns to the bar with the Reinschrift views; a short round checks the editor after the change (`docs/reviews/editor/2026-12-13-3/`).
 2. The pen popover has no pressure curve: `PenPreset` has no field for it and the ink engine has no setting. Needs a model field and an engine option first.
 3. Compact has no reading mode in Test 1 (no Reinschrift), so "Fertig" is replaced by ‹.

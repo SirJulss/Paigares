@@ -236,6 +236,11 @@ export class App {
   async pressHref(part: string): Promise<void> {
     const css = `a[href*=${JSON.stringify(part)}]`;
     const element = await waitFor(`a link to ${part}`, () => this.session.find(css));
+    // The driver scrolls a target only to the top edge, where the course's sticky header lies
+    // over it ("element click intercepted"); a person scrolls it into the middle first.
+    await this.session.execute(
+      `document.querySelector(${JSON.stringify(css)})?.scrollIntoView({ block: 'center' });`,
+    );
     if (element) await this.session.click(element);
   }
 

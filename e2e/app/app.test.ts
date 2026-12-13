@@ -16,6 +16,7 @@ import { waitFor, type Point, type PointerKind } from './webdriver.ts';
 
 const COURSE = 'Theoretische Informatik';
 const ENTER = '';
+const ESCAPE = '';
 /** Rounds of the kill test; `PAIGARES_KILL_ROUNDS=50` for a longer run. */
 const KILL_ROUNDS = Number(process.env['PAIGARES_KILL_ROUNDS'] ?? 5);
 const SHOTS = join(import.meta.dirname, 'test-results');
@@ -194,6 +195,25 @@ test('first start, a course, a stroke, undo and redo, trash and restore', async 
       await waitForStrokes(app, at, 0);
       await app.act('edit.redo');
       await waitForStrokes(app, at, 1);
+
+      // Until Test 3 the bar has no Ansicht (plan, "Ansicht bis Test 3"): ⋮ starts with
+      // Seitenübersicht and the zoom row.
+      assert.equal(await app.session.find('.bar [data-action="view.menu"]'), undefined);
+      await app.act('more.open');
+      const items = await waitFor(
+        'the menu ⋮',
+        () =>
+          app.session.execute<string[]>(
+            `return [...document.querySelectorAll('[role="menu"] [data-action]')]
+               .map((el) => el.getAttribute('data-action'));`,
+          ),
+        (ids) => ids.length > 0,
+      );
+      assert.deepEqual(items.slice(0, 4), ['view.pages', 'zoom.out', 'zoom.fit', 'zoom.in']);
+      await app.session.keys(ESCAPE);
+      await waitFor('the menu to close', () =>
+        app.session.execute<boolean>(`return document.querySelector('[role="menu"]') === null;`),
+      );
 
       // Up to the course, then the course goes to the trash: the library is empty again.
       await app.act('nav.back');

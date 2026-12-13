@@ -1,9 +1,24 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { checkRegistry, countControls, restingActions } from './budget';
 import { ICONS } from './icons';
 import { actionById, REGISTRY } from './registry';
+import { shortcutAction } from './run';
 import { GESTURES, OPEN_VIOLATIONS, REST_STATES } from './states';
 import { placeOf, type ActionContext } from './types';
+
+/** A key press on the page (the unit tests run in Node, which has no DOM classes). */
+function key(name: string, mods: Partial<KeyboardEvent> = {}): KeyboardEvent {
+  vi.stubGlobal('HTMLElement', function HTMLElement() {});
+  return {
+    key: name,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    shiftKey: false,
+    target: null,
+    ...mods,
+  } as KeyboardEvent;
+}
 
 const resting = (ctx: ActionContext) =>
   restingActions(REGISTRY, ctx).map(({ action }) => action.id);
@@ -38,7 +53,7 @@ describe('the registry', () => {
     expect(countControls(REGISTRY, { ...ctx, canRedo: true })).toBe(7);
   });
 
-  it('has the Test 1 medium and expanded bar: 10 at rest, 11 with Redo', () => {
+  it('has the Test 1 medium and expanded bar: 9 at rest, 10 with Redo', () => {
     for (const width of ['medium', 'expanded'] as const) {
       const ctx = { screen: 'editor', width } as const;
       expect(resting(ctx)).toEqual([
@@ -50,16 +65,33 @@ describe('the registry', () => {
         'tool.eraser',
         'tool.lasso',
         'edit.undo',
-        'view.menu',
         'more.open',
       ]);
-      expect(countControls(REGISTRY, { ...ctx, canRedo: true })).toBe(11);
+      expect(countControls(REGISTRY, ctx)).toBe(9);
+      expect(countControls(REGISTRY, { ...ctx, canRedo: true })).toBe(10);
     }
   });
 
   it('puts Ansicht’s entries into ⋮ on phones', () => {
     const compact = placed({ screen: 'editor', width: 'compact' }, 'menu');
     expect(compact).toEqual(expect.arrayContaining(['tool.lasso', 'view.pages', 'zoom.in']));
+  });
+
+  // Plan, "Ansicht bis Test 3": until the Reinschrift views arrive, no width has Ansicht; zoom
+  // and Seitenübersicht are in ⋮ everywhere, and V opens nothing.
+  it('has no Ansicht until Test 3: zoom and Seitenübersicht in ⋮ at every width', () => {
+    for (const width of ['compact', 'medium', 'expanded'] as const) {
+      const ctx = { screen: 'editor', width, canRedo: true, hasClipboard: true } as const;
+      expect(placeOf(actionById('view.menu'), ctx), width).toBe('none');
+      expect(placed(ctx, 'menu'), width).toEqual(
+        expect.arrayContaining(['view.pages', 'zoom.out', 'zoom.fit', 'zoom.in']),
+      );
+      expect(shortcutAction(key('v'), ctx), width).toBeUndefined();
+      expect(shortcutAction(key('g'), ctx)?.id, width).toBe('view.pages');
+      expect(shortcutAction(key('0', { ctrlKey: true }), ctx)?.id, width).toBe('zoom.fit');
+      expect(shortcutAction(key('=', { ctrlKey: true }), ctx)?.id, width).toBe('zoom.in');
+      expect(shortcutAction(key('-', { ctrlKey: true }), ctx)?.id, width).toBe('zoom.out');
+    }
   });
 
   it('keeps a selection toolbar of at most 6 controls', () => {
@@ -77,7 +109,7 @@ describe('the registry', () => {
 
   it('hides every writing tool from a viewer', () => {
     const ctx = { screen: 'editor', width: 'expanded', readOnly: true } as const;
-    expect(resting(ctx)).toEqual(['nav.back', 'view.menu', 'more.open']);
+    expect(resting(ctx)).toEqual(['nav.back', 'more.open']);
   });
 
   it('counts the library: Kurs anlegen in the empty frame, ⋮ in the header', () => {
@@ -150,7 +182,18 @@ describe('the registry', () => {
     const groups = [
       ['pen.1', 'tool.eraser', 'tool.lasso', 'edit.undo', 'edit.redo', 'view.menu', 'more.open'],
       ['view.pages', 'zoom.out', 'zoom.fit', 'zoom.in', 'view.menu'],
-      ['edit.paste', 'input.finger', 'page.trash', 'lecture.trash', 'app.settings'],
+      [
+        'view.pages',
+        'zoom.out',
+        'zoom.fit',
+        'zoom.in',
+        'tool.lasso',
+        'edit.paste',
+        'input.finger',
+        'page.trash',
+        'lecture.trash',
+        'app.settings',
+      ],
       ['sel.colour', 'sel.copy', 'sel.move', 'sel.delete', 'edit.redo'],
     ];
     for (const ids of groups) {

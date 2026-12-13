@@ -26,5 +26,6 @@ Notable changes to Paigares, newest first. The format follows [Keep a Changelog]
 - A pen contact whose end is lost does not freeze the editor: the next press closes it, its ink is kept, and a window that loses focus ends the stroke and saves it.
 - Dates in English read "6 Dec 2026"; German keeps "06.12.2026". Pen summaries in English read "Highlighter, yellow".
 - Courses and Trash fit phones: messages sit right under the title, and in Trash "Restore" and the row menu get their own line under the name. Settings shows its title and back button while the data loads, and Courses its title, menu and a placeholder.
-- Clear icons for Lasso, View, the two trash entries, moving to a page and the pencil; the pen popover shows its seven colours in one row. Highlighter dots show the bright colour on dark paper, and the bands on the page stay dark and saturated so every ink keeps its contrast.
+- Clear icons for Lasso, the two trash entries, moving to a page and the pencil; the pen popover shows its seven colours in one row. Highlighter dots show the bright colour on dark paper, and the bands on the page stay dark and saturated so every ink keeps its contrast.
+- In the editor, zoom and the page overview are in the menu ⋮ at every window size; the bar has no View button until the typeset views arrive.
 - Ctrl+Z in the paper popover undoes the paper change, and Esc in the rename field of a course keeps the old name.

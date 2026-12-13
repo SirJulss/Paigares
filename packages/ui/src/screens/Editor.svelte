@@ -3,8 +3,9 @@
   bar from the action registry (top on medium and expanded, bottom on phones) and the page stack
   of the ink engine (@paigares/ink, README is its API). Transient: the page indicator while
   scrolling, the selection toolbar next to a lasso selection (at most 6 controls, on the side of
-  the free hand), popovers for the active pen and the eraser, Ansicht and ⋮, the page overview
-  and the toast.
+  the free hand), popovers for the active pen and the eraser, ⋮, the page overview and the
+  toast. Until Test 3 brings the Reinschrift views the bar has no Ansicht: zoom and the page
+  overview are the first groups of ⋮ at every width (plan, "Ansicht bis Test 3").
 
   Pen down means no DOM write and no core call: the engine holds its events until the pen is up,
   and this screen passes the pen gate (lib/ink-saver.ts) before every call to the core and before
@@ -118,7 +119,6 @@
   let open:
     | { kind: 'pen'; index: number }
     | { kind: 'eraser' }
-    | { kind: 'view' }
     | { kind: 'more' }
     | { kind: 'colour' }
     | { kind: 'move' }
@@ -177,10 +177,9 @@
     'tool.lasso',
     'edit.undo',
     'edit.redo',
-    'view.menu',
     'more.open',
   ];
-  const GROUP_START = new Set(['pen.1', 'tool.eraser', 'view.menu']);
+  const GROUP_START = new Set(['pen.1', 'tool.eraser', 'more.open']);
   const bar = $derived(
     // A lecture that did not open keeps only the way back: no tool acts on a page that is not
     // there, and the back button keeps its place (and the course name on medium and expanded).
@@ -834,9 +833,6 @@
       provide('pen.4', () => choose({ kind: 'pen', index: 3 })),
       provide('tool.eraser', () => choose({ kind: 'eraser' })),
       provide('tool.lasso', () => choose({ kind: 'lasso' })),
-      provide('view.menu', () => {
-        open = open?.kind === 'view' ? undefined : { kind: 'view' };
-      }),
       provide('more.open', () => {
         open = open?.kind === 'more' ? undefined : { kind: 'more' };
       }),
@@ -958,9 +954,7 @@
 
   // ----- menus -----
 
-  const viewItems = (ids: string[]): MenuItem[] =>
-    ids.map((id) => menuItem(actionById(id), ctx, locale));
-  /** The zoom in one row, − Seitenbreite + (ux-design §8.13), in Ansicht and on phones in ⋮. */
+  /** The zoom in one row, − Seitenbreite + (ux-design §8.13), in ⋮ (in Ansicht from Test 3). */
   const ROW: Record<string, MenuItem['row']> = {
     'zoom.out': 'icon',
     'zoom.fit': 'label',
@@ -968,10 +962,6 @@
   };
   const zoomRow = (actions: readonly Action[]): MenuItem[] =>
     actions.map((a) => menuItem(a, ctx, locale, { row: ROW[a.id] }));
-  const viewGroups = $derived([
-    viewItems(['view.pages']),
-    zoomRow(['zoom.out', 'zoom.fit', 'zoom.in'].map((id) => actionById(id))),
-  ]);
   const moreGroups = $derived.by(() => {
     const inMenu = (ids: string[]) =>
       placed(ids, ctx, 'menu').map((a) =>
@@ -982,10 +972,16 @@
           a.id === 'input.finger' ? { checked: prefs?.finger_mode === 'on' } : {},
         ),
       );
+    // The view block, Seitenübersicht and then the zoom row, is the same at every width. On
+    // phones the Lasso (and Einfügen) come first, so ⋮ shows the tool it stands for at its top;
+    // on medium and expanded the Lasso is in the bar and the view block leads.
+    const view = [
+      inMenu(['view.pages']),
+      zoomRow(placed(['zoom.out', 'zoom.fit', 'zoom.in'], ctx, 'menu')),
+    ];
+    const tools = inMenu(['tool.lasso', 'edit.paste']);
     return [
-      inMenu(['tool.lasso', 'edit.paste']),
-      compact ? inMenu(['view.pages']) : [],
-      compact ? zoomRow(placed(['zoom.out', 'zoom.fit', 'zoom.in'], ctx, 'menu')) : [],
+      ...(compact ? [tools, ...view] : [...view, tools]),
       inMenu(['input.finger']),
       inMenu(['page.trash', 'lecture.trash']),
       inMenu(['app.settings']),
@@ -1024,7 +1020,7 @@
   <div class="bar" role="toolbar" aria-label={m.editor_tools_label()} bind:this={toolBar}>
     {#each bar as { action } (action.id)}
       {#if GROUP_START.has(action.id)}<span class="group-gap" aria-hidden="true"></span>{/if}
-      {#if action.id === 'view.menu'}<span class="spacer" aria-hidden="true"></span>{/if}
+      {#if action.id === 'more.open'}<span class="spacer" aria-hidden="true"></span>{/if}
       {#if action.id === 'edit.redo'}
         <span class="slot">
           {#if redoShown}
@@ -1089,13 +1085,12 @@
           description={action.id === 'more.open' && moreShowsLasso
             ? m.editor_lasso_active()
             : undefined}
-          haspopup={action.id === 'view.menu' || action.id === 'more.open'
+          haspopup={action.id === 'more.open'
             ? 'menu'
             : action.id === 'tool.eraser' && pressed(action)
               ? 'dialog'
               : undefined}
-          expanded={(action.id === 'view.menu' && open?.kind === 'view') ||
-            (action.id === 'more.open' && open?.kind === 'more') ||
+          expanded={(action.id === 'more.open' && open?.kind === 'more') ||
             (action.id === 'tool.eraser' && open?.kind === 'eraser')}
           tooltip={compact ? 'above' : 'below'}
           onclick={() => void action.run(ctx)}
@@ -1218,13 +1213,6 @@
         onchange={(eraser) => void app.setPrefs({ eraser }).catch(() => {})}
       />
     </Popover>
-  {:else if open?.kind === 'view'}
-    <Menu
-      anchor={anchors['view.menu']}
-      label={labelOf(actionById('view.menu'), locale)}
-      groups={viewGroups}
-      onclose={() => (open = undefined)}
-    />
   {:else if open?.kind === 'more'}
     <Menu
       anchor={anchors['more.open']}

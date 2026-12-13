@@ -67,8 +67,6 @@ async function lassoDemoInk(page) {
   await page.locator('.selection[role="toolbar"]').waitFor();
 }
 
-const compact = (size) => size.width < 600 || size.height < 480;
-
 /** The latency of the loading states (specs: `latency=1500`); shots wait less than this. */
 const LATENCY = 1500;
 const LOADING_SETTLE = 400;
@@ -85,13 +83,9 @@ async function reloadSlow(page, hash) {
   await page.waitForTimeout(LOADING_SETTLE);
 }
 
-async function menuEntry(page, size, action) {
-  const menu = compact(size) ? 'more.open' : 'view.menu';
-  if (['view.pages', 'zoom.in', 'zoom.out', 'zoom.fit'].includes(action)) {
-    await page.locator(`[data-action="${menu}"]`).click();
-  } else {
-    await page.locator('[data-action="more.open"]').click();
-  }
+/** Runs an entry of the editor's ⋮; until Test 3 it holds zoom and Seitenübersicht too. */
+async function menuEntry(page, action) {
+  await page.locator('[data-action="more.open"]').click();
   await page.locator(`[role="menu"] [data-action="${action}"]`).click();
 }
 
@@ -304,14 +298,8 @@ export const STATES = [
       await lassoDemoInk(page);
     },
   },
-  {
-    screen: 'editor',
-    name: 'editor-view',
-    setup: async (page, size) => {
-      await openLecture(page);
-      await page.locator(`[data-action="${compact(size) ? 'more.open' : 'view.menu'}"]`).click();
-    },
-  },
+  // No `editor-view` until Test 3: the bar has no Ansicht, and `editor-more` shows ⋮ with
+  // Seitenübersicht and the zoom row (plan, "Ansicht bis Test 3").
   {
     screen: 'editor',
     name: 'editor-more',
@@ -324,17 +312,17 @@ export const STATES = [
     screen: 'editor',
     name: 'editor-pages',
     settle: 600,
-    setup: async (page, size) => {
+    setup: async (page) => {
       await openLecture(page);
-      await menuEntry(page, size, 'view.pages');
+      await menuEntry(page, 'view.pages');
     },
   },
   {
     screen: 'editor',
     name: 'editor-toast',
-    setup: async (page, size) => {
+    setup: async (page) => {
       await openLecture(page);
-      await menuEntry(page, size, 'page.trash');
+      await menuEntry(page, 'page.trash');
       await page.getByRole('status').locator('p').waitFor();
     },
   },

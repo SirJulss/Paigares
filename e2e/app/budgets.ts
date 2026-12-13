@@ -253,24 +253,25 @@ try {
       tools.push(await bench.timed(pressedIs(action), () => app.act(action)));
     }
   }
+  // Opening a menu: ⋮, 30 times. Until Test 3 the bar has no Ansicht (plan, "Ansicht bis
+  // Test 3"), so ⋮ is the editor's only menu; it was 15 times ⋮ and 15 times Ansicht before.
   const menus: number[] = [];
-  for (let i = 0; i < 15; i++) {
-    for (const action of ['more.open', 'view.menu']) {
-      menus.push(
-        await bench.timed(`document.querySelector('[role="menu"]') !== null`, () =>
-          app.act(action),
-        ),
-      );
-      await app.session.keys(ESCAPE);
-      await waitFor('the menu to close', () =>
-        app.session.execute<boolean>(`return document.querySelector('[role="menu"]') === null;`),
-      );
-    }
+  for (let i = 0; i < 30; i++) {
+    menus.push(
+      await bench.timed(`document.querySelector('[role="menu"]') !== null`, () =>
+        app.act('more.open'),
+      ),
+    );
+    await app.session.keys(ESCAPE);
+    await waitFor('the menu to close', () =>
+      app.session.execute<boolean>(`return document.querySelector('[role="menu"]') === null;`),
+    );
   }
   const overview: number[] = [];
   const jumps: number[] = [];
   for (let i = 0; i < 15; i++) {
-    await app.act('view.menu');
+    // Seitenübersicht is in ⋮ until Test 3 (it was in Ansicht).
+    await app.act('more.open');
     overview.push(
       await bench.timed(`document.querySelector('dialog[open] .page') !== null`, () =>
         app.pressItem('Page overview'),
