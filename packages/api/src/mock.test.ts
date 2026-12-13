@@ -653,6 +653,45 @@ describe('MockBackend', () => {
     expect(got).toHaveLength(0);
   });
 
+  it('names the session that caused a course change', async () => {
+    // The same scenario as `a_course_change_names_the_session_that_caused_it` in
+    // crates/core/tests/regressions.rs.
+    const { api, session: a, course, section, page } = await setup();
+    const { session: b } = await api.call('session.open', {});
+    const got: ApiEvent[] = [];
+    api.events([{ topic: 'course', course }], (e) => got.push(e));
+    const take = async () => {
+      await flush();
+      return got.splice(0);
+    };
+    const by = (session: string) => [{ type: 'course_changed', course, session }];
+
+    await api.call('ink.add', {
+      session: a,
+      page,
+      payload: batch(page, [{ id: ids.next(), stroke: stroke() }]),
+    });
+    expect(await take()).toEqual(by(a));
+    const page2 = ids.next();
+    await api.call('ink.add', {
+      session: b,
+      page: page2,
+      new_page: { course, section },
+      payload: batch(page2, [{ id: ids.next(), stroke: stroke() }]),
+    });
+    expect(await take()).toEqual(by(b));
+
+    expect((await api.call('edit.undo', { session: a })).applied).toBe(true);
+    expect(await take()).toEqual(by(a));
+    expect((await api.call('edit.redo', { session: a })).applied).toBe(true);
+    expect(await take()).toEqual(by(a));
+
+    await api.call('page.trash', { session: b, page: page2 });
+    expect(await take()).toEqual(by(b));
+    await api.call('trash.purge', { session: a, targets: [{ kind: 'page', page: page2 }] });
+    expect(await take()).toEqual(by(a));
+  });
+
   it('keeps preferences and announces changes', async () => {
     const api = new MockBackend();
     const prefs = await api.call('prefs.get', {});

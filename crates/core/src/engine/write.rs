@@ -427,9 +427,9 @@ impl Engine {
     }
 
     /// Deletes items for good: their documents, their entries, and every journal step that
-    /// touches them, in every session. `session` is the one that asked, or nobody when the 30
-    /// days of the trash are over; the events name it.
-    fn purge(&mut self, session: Option<SessionId>, targets: &[TrashRef]) -> Result<(), ApiError> {
+    /// touches them, in every session. `by` is the session that asked, or nobody when the 30 days
+    /// of the trash are over; the events name it.
+    fn purge(&mut self, by: Option<SessionId>, targets: &[TrashRef]) -> Result<(), ApiError> {
         if targets.is_empty() {
             return Ok(());
         }
@@ -459,7 +459,10 @@ impl Engine {
                     })?;
                     self.direct(self.private, |d| private::set_position(d, course, None))?;
                     dead_keys.insert(k);
-                    self.emit(Event::CourseChanged { course, session });
+                    self.emit(Event::CourseChanged {
+                        course,
+                        session: by,
+                    });
                 }
                 TrashRef::Section { course, section } => {
                     if !self.catalogue.contains_key(&course) {
@@ -526,7 +529,10 @@ impl Engine {
         self.emit(Event::LibraryChanged);
         for course in courses {
             if self.catalogue.contains_key(&course) {
-                self.emit(Event::CourseChanged { course, session });
+                self.emit(Event::CourseChanged {
+                    course,
+                    session: by,
+                });
             }
         }
         Ok(())

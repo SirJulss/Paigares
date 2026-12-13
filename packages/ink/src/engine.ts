@@ -39,6 +39,7 @@ import {
   type SampleKind,
 } from './input/source';
 import { Metrics } from './metrics';
+import { opStrokes } from './ops';
 import { LiveLayer, type PageMatrix, type Parked } from './render/live';
 import { HANDLE_PX, Overlay } from './render/overlay';
 import type { PageBox } from './render/paper';
@@ -554,24 +555,7 @@ export class InkEngine {
   #heldStrokes(page: DocId): Set<StrokeId> {
     const ids = new Set<StrokeId>();
     for (const op of this.#heldOps) {
-      switch (op.type) {
-        case 'add':
-          if (op.page === page) for (const r of op.records) ids.add(r.id);
-          break;
-        case 'erase':
-          if (op.page === page) {
-            for (const id of op.remove) ids.add(id);
-            for (const r of op.pieces) ids.add(r.id);
-          }
-          break;
-        case 'transform':
-        case 'restyle':
-          if (op.page === page) for (const id of op.ids) ids.add(id);
-          break;
-        case 'move':
-          if (op.from === page || op.to === page) for (const id of op.ids) ids.add(id);
-          break;
-      }
+      for (const id of opStrokes(op, page)) ids.add(id);
     }
     return ids;
   }
@@ -810,13 +794,19 @@ export class InkEngine {
   // ----- ink from the core -----
 
   /**
-   * Replaces the ink of a page with the records of `ink.page`. Strokes that an operation
-   * touched which no listener has taken yet keep the state the engine shows: the core cannot
-   * know them, and the operation reaches it later (see {@link InkEngine.on}).
+   * Replaces the ink of a page with the records of `ink.page`, except for two kinds of strokes,
+   * which keep the state the engine shows (they are neither replaced nor removed):
+   * - strokes that an operation touched which no listener has taken yet: the core cannot know
+   *   them, and the operation reaches it later (see {@link InkEngine.on});
+   * - the strokes in `keep`: the ones touched by operations the editor has taken but the core
+   *   had not answered when the `ink.page` call started, or that came after it
+   *   ({@link opStrokes}). The answer may be older than those operations, and a stroke the
+   *   person just wrote never leaves the screen because of it.
    */
-  setPageInk(page: DocId, records: readonly InkRecord[]): void {
+  setPageInk(page: DocId, records: readonly InkRecord[], keep?: Iterable<StrokeId>): void {
     const state = this.#page(page);
     const held = this.#heldStrokes(page);
+    if (keep) for (const id of keep) held.add(id);
     const keep = new Set(records.map((r) => r.id));
     const remove = [...state.strokes.keys()].filter((id) => !keep.has(id) && !held.has(id));
     const upsert = held.size > 0 ? records.filter((r) => !held.has(r.id)) : records;

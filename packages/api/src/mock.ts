@@ -585,13 +585,13 @@ export class MockBackend implements Backend {
     'trash.purge': ({ session, targets }) => {
       this.#session(session);
       for (const t of targets) if (!this.#inTrash(t)) throw fail('conflict', 'error.not_in_trash');
-      this.#purge(targets);
+      this.#purge(targets, session);
       return { items: targets.length };
     },
     'trash.empty': ({ session }) => {
       this.#session(session);
       const targets = this.#trashItems().map((i) => i.target);
-      this.#purge(targets);
+      this.#purge(targets, session);
       return { items: targets.length };
     },
   };
@@ -879,7 +879,12 @@ export class MockBackend implements Backend {
       this.#updated.set(course, now);
       if (section) this.#updated.set(section, now);
       events.set('library', { type: 'library_changed' });
-      events.set(`course/${course}`, { type: 'course_changed', course });
+      // The event names the session that caused it; its editor skips the reload.
+      events.set(`course/${course}`, {
+        type: 'course_changed',
+        course,
+        ...(session ? { session } : {}),
+      });
     };
     for (const c of step.values()) {
       const row = (c.after ?? c.before) as Rows[Table];
@@ -1204,14 +1209,26 @@ export class MockBackend implements Backend {
     return location;
   }
 
-  #purge(targets: readonly TrashRef[]): void {
+  #purge(targets: readonly TrashRef[], session: SessionId): void {
     const pages = new Set<DocId>();
     const sections = new Set<SectionId>();
     const courses = new Set<DocId>();
+    /** The courses whose lists change, as the core announces them. */
+    const changed = new Set<DocId>();
     for (const t of targets) {
-      if (t.kind === 'course') courses.add(t.course);
-      if (t.kind === 'section') sections.add(t.section);
-      if (t.kind === 'page') pages.add(t.page);
+      if (t.kind === 'course') {
+        courses.add(t.course);
+        changed.add(t.course);
+      }
+      if (t.kind === 'section') {
+        sections.add(t.section);
+        changed.add(t.course);
+      }
+      if (t.kind === 'page') {
+        pages.add(t.page);
+        const course = this.#pages.get(t.page)?.course;
+        if (course) changed.add(course);
+      }
     }
     for (const s of this.#sections.values()) if (courses.has(s.course)) sections.add(s.id);
     for (const p of this.#pages.values()) if (sections.has(p.section)) pages.add(p.id);
@@ -1238,7 +1255,11 @@ export class MockBackend implements Backend {
       s.redo = clean(s.redo);
       this.#emit([{ type: 'undo_changed', session: id, undo: undoState(s) }]);
     }
-    this.#emit([{ type: 'trash_changed' }, { type: 'library_changed' }]);
+    this.#emit([
+      { type: 'trash_changed' },
+      { type: 'library_changed' },
+      ...[...changed].map((course): ApiEvent => ({ type: 'course_changed', course, session })),
+    ]);
   }
 
   // -------------------------------------------------------------------------------------------

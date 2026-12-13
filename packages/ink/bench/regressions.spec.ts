@@ -117,6 +117,42 @@ test('a stroke written before anyone listens reaches the first listener and surv
   expect(await page.evaluate(() => window.bench?.ops.length)).toBe(3);
 });
 
+test('ink loaded from the core leaves the strokes the editor names as the engine shows them', async ({
+  page,
+}) => {
+  await open(page);
+  // The editor listens, so the engine holds nothing back. It wrote two strokes.
+  await stroke(page, line(300, 300, 500, 300));
+  await stroke(page, line(300, 360, 500, 360));
+  await settle(page);
+  expect(await counts(page)).toEqual([2, 0, 0]);
+
+  // An `ink.page` answer that left the core before the second stroke arrived there knows
+  // only the first. The editor names the second as not answered yet: it stays on the page.
+  const after = await page.evaluate(() => {
+    const bench = window.bench;
+    if (!bench) return undefined;
+    const [first, second] = bench.ops.flatMap((op) => (op.type === 'add' ? op.records : []));
+    if (!first || !second) return undefined;
+    const pageId = bench.pages[0] ?? '';
+    const out: number[] = [];
+    bench.engine.setPageInk(pageId, [first], new Set([second.id]));
+    out.push(bench.engine.strokeCount(pageId));
+    // The same holds the other way round: an erase the core has not answered yet. The answer
+    // still lists the stroke, and it does not come back.
+    bench.engine.applyInk(pageId, { remove: [second.id] });
+    bench.engine.setPageInk(pageId, [first, second], [second.id]);
+    out.push(bench.engine.strokeCount(pageId));
+    // Without a name the answer replaces the page, as before.
+    bench.engine.setPageInk(pageId, [second]);
+    out.push(bench.engine.strokeCount(pageId));
+    bench.engine.setPageInk(pageId, []);
+    out.push(bench.engine.strokeCount(pageId));
+    return out;
+  });
+  expect(after).toEqual([2, 1, 1, 0]);
+});
+
 /** Scrolls to the foot of page 1, writes a stroke there and selects it with the lasso. */
 async function selectAtFootOfPageOne(page: Page): Promise<{ dy: number; x: number; y: number }> {
   await page.evaluate((y) => {

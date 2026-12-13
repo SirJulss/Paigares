@@ -2,6 +2,7 @@
 
 export { ERASER_RADIUS, InkEngine, PENCIL_OPACITY } from './engine';
 export type * from './types';
+export { opPages, opStrokes } from './ops';
 export * from './units';
 export * from './input/source';
 export { createPointerSource, type PointerSourceOptions } from './input/pointer';

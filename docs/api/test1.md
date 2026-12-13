@@ -242,13 +242,15 @@ The editor sends `position.set` when the page at the top of the view changes and
 | Event (`type`) | Topic | Meaning |
 | --- | --- | --- |
 | `library_changed` | library | Reload `library.list` |
-| `course_changed {course}` | course | Reload `course.get` or `page.list` |
+| `course_changed {course, session?}` | course | Reload `course.get` or `page.list`. `session` is the session whose command caused it; it is absent when no session did (the purge after 30 days in the trash) |
 | `ink_changed {session?, delta: InkDelta}` | page | Ink changed; skip if `session` is your own, else fetch `delta.upserted` with `ink.strokes` and drop `delta.removed` |
 | `undo_changed {session, undo}` | session | Enable or disable Rückgängig and Wiederholen |
 | `prefs_changed {prefs}` | prefs | Apply the preferences |
 | `trash_changed` | trash | Reload `trash.list` |
 | `save_failed {error}` | status | Background saving failed (compaction, `storage_full`); the core retries; the UI shows it quietly |
 | `saved` | status | Saving works again |
+
+**The editor and its own changes.** Every ink command changes its course (stroke counts, the time of the last change), so the core sends `course_changed` after each stroke. The editor skips the ones that name its own session: the answer to its command already told it what changed, and a `page.list` per stroke would lay out the page stack again while the person writes. It calls `page.list` itself after the commands whose answer does not list the pages: an `ink.add` that made a page (`new_page`), `page.trash`, `trash.restore`, undo and redo. On endless paper it grows the page from the ink it shows, without a call. A `course_changed` of another session, or of none, reloads the page list as before. Other screens (Bibliothek, Kurs) reload on every `course_changed`, their own included.
 
 Events are hints to reload; a missed event is repaired by the next query. A screen subscribes first and loads after the subscription resolved, so no change falls between the two; it applies only events whose `rev` is newer than the `rev` of what it loaded, and drops an `ink.page` answer that is older than an event it already applied. While the pen is down, events wait in a queue (§1). `save_failed` and `saved` concern background work only (compaction, the retry after `storage_full`): a command that could not be saved rejects instead (§1, "Durability").
 

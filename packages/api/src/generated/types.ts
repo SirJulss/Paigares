@@ -45,6 +45,12 @@ export type ApiEvent =
        * The course.
        */
       course: DocId;
+      /**
+       * The session whose command changed it; absent when no session did (the purge of
+       * what was 30 days in the trash; later: sync). The editor of that session skips the
+       * event: the answer to its command already told it what changed.
+       */
+      session?: SessionId | null;
     }
   | {
       type: 'ink_changed';
