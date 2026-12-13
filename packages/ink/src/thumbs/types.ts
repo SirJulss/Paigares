@@ -55,13 +55,22 @@ export type ThumbInk = Uint8Array | (() => Promise<Uint8Array>);
  */
 export type WidthBucket = 160 | 240 | 320 | 400 | 480 | 640;
 
-/** One cache entry's key. Two paints with equal keys return the same bitmap. */
+/**
+ * One cache entry's key. Two paints with equal keys return the same bitmap. The cache keeps one
+ * bitmap per key without `rev`, the newest rev painted (cache.ts).
+ */
 export interface ThumbKey {
   page: DocId;
+  /**
+   * The rev of the ink that was painted: the rev in the header of the ink batch, which is the
+   * page's change counter like `PageSummary.rev`; `ThumbPage.rev` for a page without strokes.
+   */
   rev: number;
   width: WidthBucket;
   tone: PaperTone;
   pattern: Paper['pattern'];
+  /** A4 and endless paper draw different edges and start ruled lines differently (paper.ts). */
+  format: Paper['format'];
 }
 
 /** Options for {@link CreateThumbnailPainter}. */

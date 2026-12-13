@@ -1,0 +1,254 @@
+import type { InkRecord } from '@paigares/api';
+import type { InkOp } from '@paigares/ink';
+import { describe, expect, it } from 'vitest';
+import { InkSaver, PenGate, RETRY_FIRST_MS, RETRY_MAX_MS, type SaverHost } from './ink-saver';
+
+const record = (id: string): InkRecord => ({ id, stroke: new Uint8Array([1]) });
+const add = (page: string, ...ids: string[]): InkOp => ({
+  type: 'add',
+  page,
+  records: ids.map(record),
+});
+
+/** Lets every promise that is ready run. */
+const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+interface Sent {
+  op: InkOp;
+  /** Whether the pen was down when the core was called. */
+  penDown: boolean;
+  answer: () => void;
+  fail: (error: unknown) => void;
+}
+
+/** A host whose core answers when the test says so, and which notes what happened when. */
+function world() {
+  const gate = new PenGate();
+  const sent: Sent[] = [];
+  const log: string[] = [];
+  const waits: { ms: number; done: () => void }[] = [];
+  const note = (what: string) => log.push(gate.down ? `${what} (pen down)` : what);
+  const host: SaverHost = {
+    send: (op) =>
+      new Promise((resolve, reject) => {
+        const id = op.type === 'add' ? (op.records[0]?.id ?? '') : op.type;
+        sent.push({
+          op,
+          penDown: gate.down,
+          answer: () => resolve(() => note(`follow ${id}`)),
+          fail: reject,
+        });
+      }),
+    retryable: (error) => error === 'later',
+    failing: (failing) => note(failing ? 'failing' : 'works again'),
+    refused: (op) => note(`refused ${op.type === 'add' ? op.records[0]?.id : op.type}`),
+    wait: (ms) => new Promise((done) => waits.push({ ms, done })),
+  };
+  return { gate, sent, log, waits, saver: new InkSaver(gate, host) };
+}
+
+describe('PenGate', () => {
+  it('lets code through at once while the pen is up', async () => {
+    const gate = new PenGate();
+    let through = false;
+    void gate.up().then(() => (through = true));
+    await Promise.resolve();
+    expect(through).toBe(true);
+  });
+
+  it('holds code back until the pen lifts, in the order it came', async () => {
+    const gate = new PenGate();
+    gate.set(true);
+    expect(gate.down).toBe(true);
+    const order: number[] = [];
+    void gate.up().then(() => order.push(1));
+    void gate.up().then(() => order.push(2));
+    await tick();
+    expect(order).toEqual([]);
+    gate.set(false);
+    // Before the browser handles the next input: in the microtasks of the lift.
+    await Promise.resolve();
+    expect(order).toEqual([1, 2]);
+  });
+});
+
+describe('InkSaver', () => {
+  it('sends a stroke at the pen-up that made it and never while the pen is down', async () => {
+    const { gate, sent, saver } = world();
+    // The engine emits the operation at the end of the contact, before its `pen` up event.
+    gate.set(true);
+    saver.enqueue(add('p', 'a'));
+    await tick();
+    expect(sent).toHaveLength(0);
+    gate.set(false);
+    await Promise.resolve();
+    await Promise.resolve();
+    // Sent in the microtasks of the lift: no timer, no frame in between.
+    expect(sent.map((s) => s.penDown)).toEqual([false]);
+  });
+
+  it('sends one operation at a time, in order, each only with the pen up', async () => {
+    const { gate, sent, log, saver } = world();
+    saver.enqueue(add('p', 'a'));
+    await tick();
+    expect(sent).toHaveLength(1);
+    // The next stroke starts before the core answered the first, and ends.
+    gate.set(true);
+    saver.enqueue(add('p', 'b'));
+    sent[0]?.answer();
+    await tick();
+    // The answer arrived during the stroke: nothing follows from it, and nothing is sent.
+    expect(log).toEqual([]);
+    expect(sent).toHaveLength(1);
+    gate.set(false);
+    await tick();
+    expect(log).toEqual(['follow a']);
+    expect(sent.map((s) => (s.op.type === 'add' ? s.op.records[0]?.id : ''))).toEqual(['a', 'b']);
+    expect(sent.every((s) => !s.penDown)).toBe(true);
+    sent[1]?.answer();
+    await saver.settled();
+    expect(log).toEqual(['follow a', 'follow b']);
+    expect(saver.open).toBe(0);
+  });
+
+  it('tries a failed save again with the same operation, after the pause and with the pen up', async () => {
+    const { gate, sent, log, waits, saver } = world();
+    const op = add('p', 'a');
+    saver.enqueue(op);
+    await tick();
+    sent[0]?.fail('later');
+    await tick();
+    expect(log).toEqual(['failing']);
+    expect(waits.map((w) => w.ms)).toEqual([RETRY_FIRST_MS]);
+
+    // The pause ends while the pen is down again: the retry waits for the lift.
+    gate.set(true);
+    waits[0]?.done();
+    await tick();
+    expect(sent).toHaveLength(1);
+    gate.set(false);
+    await tick();
+    expect(sent).toHaveLength(2);
+    expect(sent[1]?.op).toBe(op);
+    expect(sent[1]?.penDown).toBe(false);
+
+    // It fails again: the pause doubles, and the person is told only once.
+    sent[1]?.fail('later');
+    await tick();
+    expect(waits.map((w) => w.ms)).toEqual([RETRY_FIRST_MS, 2 * RETRY_FIRST_MS]);
+    expect(log).toEqual(['failing']);
+    waits[1]?.done();
+    await tick();
+
+    // The third try goes through while the pen is down: the news waits for the lift too.
+    gate.set(true);
+    sent[2]?.answer();
+    await tick();
+    expect(log).toEqual(['failing']);
+    gate.set(false);
+    await saver.settled();
+    expect(log).toEqual(['failing', 'follow a', 'works again']);
+  });
+
+  it('never pauses longer than 10 s between two tries', async () => {
+    const { sent, waits, saver } = world();
+    saver.enqueue(add('p', 'a'));
+    for (let i = 0; i < 8; i++) {
+      await tick();
+      sent[i]?.fail('later');
+      await tick();
+      waits[i]?.done();
+    }
+    expect(Math.max(...waits.map((w) => w.ms))).toBe(RETRY_MAX_MS);
+    expect(waits.at(-1)?.ms).toBe(RETRY_MAX_MS);
+  });
+
+  it('hands a refused operation back and goes on with the next one', async () => {
+    const { gate, sent, log, saver } = world();
+    saver.enqueue(add('p', 'a'));
+    saver.enqueue(add('p', 'b'));
+    await tick();
+    // Refused while the pen is down: the person hears of it at the lift.
+    gate.set(true);
+    sent[0]?.fail('never');
+    await tick();
+    expect(log).toEqual([]);
+    expect(sent).toHaveLength(1);
+    gate.set(false);
+    await tick();
+    expect(log).toEqual(['refused a']);
+    expect(sent).toHaveLength(2);
+    sent[1]?.answer();
+    await saver.settled();
+    expect(log).toEqual(['refused a', 'follow b']);
+  });
+
+  it('goes on when what follows an answer fails: the stroke is saved', async () => {
+    const gate = new PenGate();
+    const calls: string[] = [];
+    const saver = new InkSaver(gate, {
+      send: async (op) => {
+        calls.push(op.type === 'add' ? (op.records[0]?.id ?? '') : op.type);
+        return () => {
+          throw new Error('page.list failed');
+        };
+      },
+      retryable: () => true,
+      failing: () => calls.push('failing'),
+      refused: () => calls.push('refused'),
+    });
+    saver.enqueue(add('p', 'a'));
+    saver.enqueue(add('p', 'b'));
+    await saver.settled();
+    expect(calls).toEqual(['a', 'b']);
+  });
+
+  describe('watch', () => {
+    it('names the strokes of operations the core has not answered when a load starts', async () => {
+      const { sent, saver } = world();
+      saver.enqueue(add('p', 'a'));
+      await tick();
+      sent[0]?.answer();
+      await saver.settled();
+      // `a` is answered: an `ink.page` call that starts now has it. `b` is on its way, `c`
+      // waits behind it, `d` is on another page.
+      saver.enqueue(add('p', 'b'));
+      saver.enqueue(add('p', 'c'));
+      saver.enqueue(add('q', 'd'));
+      await tick();
+      const watch = saver.watch('p');
+      expect([...watch.keep].sort()).toEqual(['b', 'c']);
+
+      // `b` is answered while the load runs: the answer may still be older, `b` stays named.
+      sent[1]?.answer();
+      await tick();
+      expect([...watch.keep].sort()).toEqual(['b', 'c']);
+      watch.close();
+    });
+
+    it('takes in what is written while the load runs, until it is closed', () => {
+      const { saver } = world();
+      const watch = saver.watch('p');
+      expect(watch.keep.size).toBe(0);
+      saver.enqueue(add('p', 'a'));
+      saver.enqueue({ type: 'erase', page: 'p', remove: ['x'], pieces: [record('x1')], parents: ['x'] });
+      saver.enqueue({ type: 'move', from: 'q', to: 'p', ids: ['m'], matrix: [1, 0, 0, 1, 0, 0] });
+      saver.enqueue(add('q', 'other'));
+      expect([...watch.keep].sort()).toEqual(['a', 'm', 'x', 'x1']);
+      watch.close();
+      saver.enqueue(add('p', 'late'));
+      expect(watch.keep.has('late')).toBe(false);
+    });
+
+    it('lets go of a refused operation: the next load shows what the core has', async () => {
+      const { sent, saver } = world();
+      saver.enqueue(add('p', 'a'));
+      saver.enqueue(add('p', 'b'));
+      await tick();
+      sent[0]?.fail('never');
+      await tick();
+      // The reload after the refusal: `a` is the core's to decide, `b` is still on its way.
+      expect([...saver.watch('p').keep]).toEqual(['b']);
+    });
+  });
+});

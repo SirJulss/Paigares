@@ -807,8 +807,8 @@ export class InkEngine {
     const state = this.#page(page);
     const held = this.#heldStrokes(page);
     if (keep) for (const id of keep) held.add(id);
-    const keep = new Set(records.map((r) => r.id));
-    const remove = [...state.strokes.keys()].filter((id) => !keep.has(id) && !held.has(id));
+    const loaded = new Set(records.map((r) => r.id));
+    const remove = [...state.strokes.keys()].filter((id) => !loaded.has(id) && !held.has(id));
     const upsert = held.size > 0 ? records.filter((r) => !held.has(r.id)) : records;
     state.known = true;
     this.applyInk(page, { upsert, remove });

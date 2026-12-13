@@ -34,3 +34,6 @@ export { DEFAULT_HIGHLIGHTER_ALPHA, themeFromCss, type InkTheme } from './render
 export { GRID_STEP, LINE_STEP, MARGIN_X } from './render/paper';
 export { InkCore, InkCoreError, replayPath, type Box, type Outline } from './wasm/core';
 export { wasmBytes } from './wasm/bytes';
+export { createThumbnailPainter } from './thumbs/painter';
+export { WIDTH_BUCKETS, bucketOf } from './thumbs/cache';
+export type * from './thumbs/types';

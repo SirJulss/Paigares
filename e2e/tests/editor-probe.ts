@@ -1,0 +1,255 @@
+// Helpers for the editor specs against the MockBackend: a pen through CDP, and a probe inside
+// the page that sits between the UI and the mock. The probe notes every call to the core and
+// every change of the DOM together with whether the pen was down at that moment, and it can make
+// the core slow or make it fail, which is how the specs open the windows the review findings of
+// 13 December 2026 are about.
+
+import { expect, type CDPSession, type Page } from '@playwright/test';
+
+export const mockOf = 'paigaresMock';
+const probeOf = 'paigaresProbe';
+
+type Call = (name: string, args: object) => Promise<unknown>;
+
+/** What the probe does to the core's answers. */
+export interface Faults {
+  /** The first `ink.add` fails: `retry` with a retryable error, `refuse` for good. */
+  firstAdd?: 'retry' | 'refuse';
+  /** Milliseconds an answer takes to arrive, per operation. The core has done the work by then. */
+  slow?: Record<string, number>;
+}
+
+interface ProbeState {
+  raw: Call;
+  calls: { op: string; down: boolean }[];
+  mutations: string[];
+  down: boolean;
+  faults: Faults;
+}
+
+/**
+ * Installs the probe. From then on `calls(page)` and `mutations(page)` tell what the UI did,
+ * and `core(page, …)` reaches the mock without being counted.
+ */
+export async function probe(page: Page, faults: Faults = {}): Promise<void> {
+  await page.evaluate(
+    async ([mockName, probeName, initial]) => {
+      const w = globalThis as unknown as Record<string, unknown>;
+      const mock = w[mockName as string] as { call: Call };
+      const raw = mock.call.bind(mock);
+      const state: ProbeState = {
+        raw,
+        calls: [],
+        mutations: [],
+        down: false,
+        faults: initial as Faults,
+      };
+      w[probeName as string] = state;
+      // The class of the UI's own errors, so a made-up failure is one the UI may retry.
+      const BackendError: new (error: object) => Error = await raw('no.such.operation', {}).then(
+        () => Error as never,
+        (e: Error) => e.constructor as never,
+      );
+      // Capture on the window: the pen counts as down before the ink engine sees the contact
+      // and as up before the engine handles the lift.
+      for (const [type, down] of [
+        ['pointerdown', true],
+        ['pointerup', false],
+        ['pointercancel', false],
+      ] as const) {
+        addEventListener(type, () => (state.down = down), true);
+      }
+      mock.call = async (op, args) => {
+        state.calls.push({ op, down: state.down });
+        if (op === 'ink.add' && state.faults.firstAdd) {
+          const kind = state.faults.firstAdd;
+          delete state.faults.firstAdd;
+          throw kind === 'retry'
+            ? new BackendError({ code: 'internal', msg_key: 'error.internal', retryable: true })
+            : new Error('refused by the probe');
+        }
+        const answer = raw(op, args);
+        const ms = state.faults.slow?.[op] ?? 0;
+        if (ms > 0) {
+          answer.catch(() => {});
+          await new Promise((resolve) => setTimeout(resolve, ms));
+        }
+        return answer;
+      };
+      new MutationObserver((records) => {
+        if (!state.down) return;
+        for (const r of records) {
+          const el = (r.target.nodeType === 1 ? r.target : r.target.parentElement) as Element;
+          const cls = typeof el?.className === 'string' ? el.className : '';
+          state.mutations.push(
+            `${r.type} ${el?.nodeName.toLowerCase() ?? '?'}.${cls} ${r.attributeName ?? ''}`.trim(),
+          );
+        }
+      }).observe(document.documentElement, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        characterData: true,
+      });
+    },
+    [mockOf, probeOf, faults] as const,
+  );
+}
+
+/** The UI's calls to the core since the probe was installed, oldest first. */
+export function calls(page: Page): Promise<{ op: string; down: boolean }[]> {
+  return page.evaluate(
+    (name) => (globalThis as unknown as Record<string, ProbeState>)[name]?.calls ?? [],
+    probeOf,
+  );
+}
+
+/** How often the UI called `op`. */
+export async function count(page: Page, op: string): Promise<number> {
+  return (await calls(page)).filter((c) => c.op === op).length;
+}
+
+/** The DOM changes that happened while the pen was down. */
+export function mutations(page: Page): Promise<string[]> {
+  return page.evaluate(
+    (name) => (globalThis as unknown as Record<string, ProbeState>)[name]?.mutations ?? [],
+    probeOf,
+  );
+}
+
+/** A call to the mock that the probe neither counts nor slows down. */
+export function core<T>(page: Page, op: string, args: object = {}): Promise<T> {
+  return page.evaluate(
+    ([mockName, probeName, o, a]) => {
+      const w = globalThis as unknown as Record<string, unknown>;
+      const state = w[probeName] as ProbeState | undefined;
+      const mock = w[mockName] as { call: Call };
+      return state ? state.raw(o, a) : mock.call(o, a);
+    },
+    [mockOf, probeOf, op, args] as const,
+  ) as Promise<T>;
+}
+
+/** The course and lecture in the editor's address. */
+export function placeOf(page: Page): { course: string; section: string } {
+  const match = /\/course\/([0-9A-Z]{26})\/(?:lecture|section)\/([0-9A-Z]{26})/.exec(
+    new URL(page.url()).hash,
+  );
+  if (!match?.[1] || !match[2]) throw new Error(`no lecture in ${page.url()}`);
+  return { course: match[1], section: match[2] };
+}
+
+export interface PageRow {
+  id: string;
+  number: number;
+  strokes: number;
+}
+
+/** The pages of the lecture in the editor, as the core has them. */
+export async function pagesOf(page: Page): Promise<PageRow[]> {
+  const list = await core<{ pages: PageRow[] }>(page, 'page.list', placeOf(page));
+  return list.pages;
+}
+
+/** Strokes per page of the lecture in the editor, as the core has them saved. */
+export async function saved(page: Page): Promise<number[]> {
+  return (await pagesOf(page)).map((p) => p.strokes);
+}
+
+export async function editorReady(page: Page): Promise<void> {
+  await expect(page.locator('.stage')).toHaveAttribute('aria-busy', 'false');
+}
+
+/** Bibliothek → Kurs anlegen → name → Enter: Vorlesung 1 opens with its empty first page. */
+export async function newCourse(page: Page, query = ''): Promise<void> {
+  await page.goto(`/${query}`);
+  await page.getByRole('button', { name: 'Kurs anlegen' }).click();
+  await page.getByLabel('Name des Kurses').fill('Analysis');
+  await page.getByLabel('Name des Kurses').press('Enter');
+  await editorReady(page);
+}
+
+export type Pen = (
+  type: 'mousePressed' | 'mouseMoved' | 'mouseReleased',
+  x: number,
+  y: number,
+) => Promise<unknown>;
+
+/** Pen events through CDP (Chromium): mouse events with pointer type pen. */
+export function pen(cdp: CDPSession): Pen {
+  return (type, x, y) =>
+    cdp.send('Input.dispatchMouseEvent', {
+      type,
+      x,
+      y,
+      pointerType: 'pen',
+      button: 'left',
+      buttons: type === 'mouseReleased' ? 0 : 1,
+      clickCount: 1,
+      force: 0.5,
+    });
+}
+
+/** One pen contact along `points`. */
+export async function path(cdp: CDPSession, points: [number, number][]): Promise<void> {
+  const send = pen(cdp);
+  const [first, ...rest] = points;
+  if (!first) return;
+  await send('mousePressed', first[0], first[1]);
+  for (const [x, y] of rest) await send('mouseMoved', x, y);
+  const last = rest.at(-1) ?? first;
+  await send('mouseReleased', last[0], last[1]);
+}
+
+/** A short, slightly wavy line to the right of (x, y). */
+export const dash = (x: number, y: number): [number, number][] => [
+  [x, y],
+  [x + 30, y + 4],
+  [x + 60, y - 3],
+  [x + 90, y + 2],
+];
+
+/**
+ * One pen contact that starts at (x, y), stays down for `ms` while it moves slowly to the
+ * right, and lifts. `during` runs once the pen is down.
+ */
+export async function hold(
+  page: Page,
+  cdp: CDPSession,
+  x: number,
+  y: number,
+  ms: number,
+  during?: () => Promise<void>,
+): Promise<void> {
+  const send = pen(cdp);
+  await send('mousePressed', x, y);
+  const end = Date.now() + ms;
+  if (during) await during();
+  let i = 0;
+  while (Date.now() < end) {
+    i += 1;
+    await send('mouseMoved', x + i * 3, y + (i % 2) * 3);
+    await page.waitForTimeout(50);
+  }
+  await send('mouseReleased', x + i * 3, y);
+}
+
+export interface Clip {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** The pixels of a part of the screen. */
+export function shot(page: Page, clip: Clip): Promise<Buffer> {
+  return page.screenshot({ clip, animations: 'disabled' });
+}
+
+/** The part of the screen a `dash` at (x, y) covers. */
+export const around = (x: number, y: number): Clip => ({
+  x: x - 10,
+  y: y - 16,
+  width: 110,
+  height: 32,
+});

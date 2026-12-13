@@ -28,6 +28,8 @@
   "action_invite": "Invite",
   "action_lecture_start": "Start lecture",
   "action_lecture_trash": "Move lecture to trash",
+  "action_lectures_newer": "Show newer",
+  "action_lectures_older": "Show older",
   "action_mark": "Mark",
   "action_model_download": "Download model",
   "action_more": "More",
@@ -83,6 +85,7 @@
   "course_empty_title": "No lectures yet",
   "course_error_title": "The course can’t be opened",
   "course_lectures_title": "Lectures",
+  "course_lectures_range": "Lectures {from}–{to} of {total}",
   "course_load_error": "Your notes are safe on this device.",
   "course_meta": [
     {
@@ -162,6 +165,7 @@
       }
     }
   ],
+  "lecture_page_open": "Page {page} of lecture {lecture}",
   "library_count": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],

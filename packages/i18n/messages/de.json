@@ -28,6 +28,8 @@
   "action_invite": "Einladen",
   "action_lecture_start": "Vorlesung starten",
   "action_lecture_trash": "Vorlesung in den Papierkorb",
+  "action_lectures_newer": "Neuere zeigen",
+  "action_lectures_older": "Ältere zeigen",
   "action_mark": "Markieren",
   "action_model_download": "Modell laden",
   "action_more": "Mehr",
@@ -83,6 +85,7 @@
   "course_empty_title": "Noch keine Vorlesung",
   "course_error_title": "Der Kurs lässt sich nicht öffnen",
   "course_lectures_title": "Vorlesungen",
+  "course_lectures_range": "Vorlesungen {from}–{to} von {total}",
   "course_load_error": "Deine Notizen sind auf diesem Gerät sicher.",
   "course_meta": [
     {
@@ -162,6 +165,7 @@
       }
     }
   ],
+  "lecture_page_open": "Seite {page} von Vorlesung {lecture}",
   "library_count": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],
