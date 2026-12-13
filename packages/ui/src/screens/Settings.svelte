@@ -559,10 +559,10 @@
   }
 
   /* A switch row is a full target with its label centred in it, so the label already sits a
-   * row's padding below the heading; without the usual gap, Gesten keeps the distance Stifte
+   * row's padding below the heading; with half the usual gap, Gesten keeps the distance Stifte
    * has to its card. */
   .section > .rows {
-    margin-top: 0;
+    margin-top: var(--space-8);
   }
 
   .rows :global(.text) {

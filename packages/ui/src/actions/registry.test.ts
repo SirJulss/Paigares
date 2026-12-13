@@ -11,6 +11,13 @@ const placed = (ctx: ActionContext, place: string) =>
   REGISTRY.filter((a) => placeOf(a, ctx) === place).map((a) => a.id);
 
 describe('the registry', () => {
+  // Beauty round of 13 December 2026 (fresh, loop 0): `scan` read as Vollbild, `move` as
+  // dragging. Ansicht takes the eye the spec names; Auf Seite verschieben a page with an arrow.
+  it('gives Ansicht the eye and Auf Seite verschieben the page with an arrow', () => {
+    expect(actionById('view.menu').icon).toBe('eye');
+    expect(actionById('sel.move').icon).toBe('file-input');
+  });
+
   it('passes every rule in every resting state, apart from the open decisions', () => {
     const found = checkRegistry(REGISTRY, REST_STATES, GESTURES).map((v) => `${v.rule}@${v.state}`);
     expect(found).toEqual(OPEN_VIOLATIONS.map((v) => `${v.rule}@${v.state}`));
