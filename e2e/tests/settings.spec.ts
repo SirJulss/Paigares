@@ -90,10 +90,18 @@ test.describe('Einstellungen, polish round 1', () => {
     expect(serious.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
   });
 
-  test('the Linux pen helper stays hidden in the browser', async ({ page }) => {
+  test('the Linux pen helper stays hidden in the browser, even on Linux', async ({ browser }) => {
+    // Only the desktop app on Linux runs the helper; a Linux browser has nothing to set.
+    const context = await browser.newContext({
+      locale: 'de-DE',
+      userAgent:
+        'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36',
+    });
+    const page = await context.newPage();
     await page.goto('/?mock=demo#/settings');
     await expect(page.getByText('Mit dem Finger schreiben')).toBeVisible();
     await expect(page.getByText('Linux-Stifthelfer')).toHaveCount(0);
+    await context.close();
   });
 
   test('only the theme the chosen appearance uses is offered', async ({ page }) => {
