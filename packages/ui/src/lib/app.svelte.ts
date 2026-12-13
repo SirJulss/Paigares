@@ -7,7 +7,6 @@ import {
   IdGenerator,
   type Backend,
   type InkRecord,
-  type Location,
   type Prefs,
   type PrefsSet,
   type SessionId,
@@ -16,6 +15,7 @@ import {
 } from '@paigares/api';
 import { LOCALE_STORAGE_KEY, type Locale } from './locale';
 import { router } from './router.svelte';
+import { pageTarget, type PageTarget } from './undo-target';
 import {
   readThemePrefs,
   resolveTheme,
@@ -53,7 +53,7 @@ class AppState {
   /** Strokes copied with the lasso; Einfügen pastes them. */
   clipboard: InkRecord[] | undefined = $state.raw();
   /** The scroll target of an undo that opened another lecture. */
-  pendingReveal: Extract<Location, { at: 'page' }> | undefined;
+  pendingReveal: PageTarget | undefined;
   readonly ids = new IdGenerator();
 
   /** The backend; the screens mount only after {@link start}, so it is always there for them. */
@@ -126,7 +126,7 @@ class AppState {
     if (at.at === 'library') router.go({ name: 'library' });
     else if (at.at === 'course') router.go({ name: 'course', course: at.course });
     else {
-      this.pendingReveal = at;
+      this.pendingReveal = pageTarget(result);
       router.go({ name: 'editor', course: at.course, section: at.section, page: at.page });
     }
   }
