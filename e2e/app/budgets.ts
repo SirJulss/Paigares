@@ -280,8 +280,26 @@ try {
       app.session.findXPath(`(//dialog//button[contains(@class, "page")])[${(i % 6) + 1}]`),
     );
     if (!target) throw new Error('the overview shows no page');
-    // The sheet slides in for 200 ms; a click on a moving target is refused by the driver.
-    await sleep(350);
+    // The sheet slides in for 200 ms, longer on a busy machine, and the driver refuses a click
+    // on a target that moves or lies under something else. So wait until the page stands
+    // still and is the topmost element at its centre; a timeout names what covers it.
+    await waitFor(
+      'the page in the overview to stand still within reach',
+      () =>
+        app.session.execute<string>(
+          `const el = document.querySelectorAll('dialog[open] button.page')[${i % 6}];
+           if (!el) return 'no page';
+           el.scrollIntoView({ block: 'nearest' });
+           const r = el.getBoundingClientRect();
+           const at = Math.round(r.x) + ',' + Math.round(r.y);
+           const still = window.__paigaresLastAt === at;
+           window.__paigaresLastAt = at;
+           const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+           if (!el.contains(top)) return 'under ' + (top ? top.tagName + '.' + top.className : 'nothing');
+           return still ? 'ok' : 'moving';`,
+        ),
+      (state) => state === 'ok',
+    );
     jumps.push(
       await bench.timed(`document.querySelector('dialog[open]') === null`, () =>
         app.session.click(target),
