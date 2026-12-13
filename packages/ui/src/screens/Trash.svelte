@@ -207,16 +207,18 @@
     </span>
     <h1 id="{uid}-title" tabindex="-1">{m.trash_title()}</h1>
     {#if placeOf(more, ctx) === 'header'}
-      <IconButton
-        bind:ref={moreButton}
-        label={labelOf(more, locale)}
-        icon="ellipsis-vertical"
-        action={more.id}
-        place="header"
-        haspopup="menu"
-        expanded={menuOpen}
-        onclick={() => void more.run(ctx)}
-      />
+      <span class="more">
+        <IconButton
+          bind:ref={moreButton}
+          label={m.trash_more()}
+          icon="ellipsis-vertical"
+          action={more.id}
+          place="header"
+          haspopup="menu"
+          expanded={menuOpen}
+          onclick={() => void more.run(ctx)}
+        />
+      </span>
     {/if}
   </header>
 
@@ -231,11 +233,22 @@
       </div>
     </section>
   {:else if trash.loading}
-    <section class="screen-frame" aria-busy="true" aria-label={m.trash_title()}>
+    <!-- The skeleton takes the ready layout: a count line, then rows with the name, meta and
+         action column at the real row height, so nothing moves when the list arrives. -->
+    <section aria-busy="true" aria-label={m.trash_title()}>
       {#if trash.slow}
-        {#each [0, 1, 2] as i (i)}<div class="screen-skeleton">
-            <span></span><span></span>
-          </div>{/each}
+        <p class="screen-count" aria-hidden="true"><span class="bar count-bar"></span></p>
+        <div class="screen-frame" aria-hidden="true">
+          <ul>
+            {#each [0, 1, 2] as i (i)}
+              <li class="screen-row">
+                <span class="item-name"><span class="bar name-bar"></span></span>
+                <span class="meta"><span class="bar meta-bar"></span></span>
+                <span class="row-actions skeleton-actions"></span>
+              </li>
+            {/each}
+          </ul>
+        </div>
       {/if}
     </section>
   {:else if items.length === 0}
@@ -282,7 +295,7 @@
 {#if menuOpen}
   <Menu
     anchor={moreButton}
-    label={labelOf(more, locale)}
+    label={m.trash_more()}
     groups={[[menuItem(actionById('trash.empty'), ctx, locale, { danger: true })]]}
     onclose={() => (menuOpen = false)}
   />
@@ -308,24 +321,71 @@
 {/if}
 
 <style>
-  /* Empty and error messages sit on the background, without a frame, with their text at the
-   * rows' inset, so the text edge stays put from state to state. */
+  /* The header ⋮ sits on the row ⋮ axis: the rows' end padding plus the frame's hairline. */
+  .more {
+    display: inline-flex;
+    margin-inline-end: calc(var(--space-8) + 1px);
+  }
+
+  /* Empty and error messages sit on the background, without a frame, on the left edge of the
+   * title, the count line and the list frame. The heading takes the row name's style, so no
+   * state adds a type size. */
   .plain {
-    margin-top: var(--space-8);
+    margin-top: var(--space-16);
   }
 
   .plain .screen-message {
-    padding: var(--space-16);
+    padding: 0;
+  }
+
+  .plain .screen-message h2 {
+    font: var(--type-label);
+  }
+
+  /* Dates in the meta line and the count are prose: proportional figures, like the text around
+   * them. */
+  .screen-row .meta,
+  .screen-count {
+    font-variant-numeric: normal;
+  }
+
+  /* Skeleton blocks sit in line boxes of the real type, so each row has the ready height. */
+  .bar {
+    display: inline-block;
+    height: var(--space-12);
+    border-radius: var(--space-4);
+    background: var(--border);
+    vertical-align: middle;
+  }
+
+  .count-bar {
+    width: calc(var(--space-16) * 4);
+  }
+
+  .name-bar {
+    width: 40%;
+  }
+
+  .meta-bar {
+    width: 60%;
+  }
+
+  .skeleton-actions {
+    width: calc(var(--size-target) * 4);
+    height: var(--size-target);
   }
 
   /* The row ⋮ shows its tooltip, which may reach past the frame. Trash rows are not links, so
    * nothing needs the frame to clip a hover fill. */
   .screen-frame {
     overflow: visible;
+    container-type: inline-size;
   }
 
-  /* Name and actions share the first line on every width; the meta goes under the name and, on
-   * compact widths, under the actions too, so Wiederherstellen never takes a line of its own. */
+  /* Name and meta stacked tightly on the left, Wiederherstellen and the row ⋮ centred on the
+   * right across both lines; the meta wraps in its column. Only when the list is narrower than
+   * 360 px (a 360 px phone) does the meta go under the actions too, so it keeps a readable
+   * measure; Wiederherstellen never takes a line of its own. */
   .screen-row {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
@@ -345,6 +405,7 @@
 
   .screen-row .meta {
     grid-area: meta;
+    overflow-wrap: anywhere;
   }
 
   .row-actions {
@@ -353,11 +414,12 @@
     align-items: center;
   }
 
-  @media (max-width: 599px) {
+  @container (max-width: 359px) {
     .screen-row {
       grid-template-areas:
         'name actions'
         'meta meta';
+      gap: 0 var(--space-8);
     }
   }
 </style>

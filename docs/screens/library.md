@@ -17,11 +17,11 @@ Every lecture the student opens the app on the convertible (expanded, landscape;
 Skills: `vectorlab-ux-skills:page-patterns`, `vectorlab-ux-skills:surfaces`.
 
 - **Pattern:** List (Pattern 1, List / Index) with exception E3 of `.ux-profile.md`: a count line instead of pagination below 50 rows.
-- **Anatomy:** header row with the H1 "Kurse" and ⋮ (Kurs anlegen, Papierkorb, Einstellungen…); the count line ("7 Kurse"); the L1 list frame with hairlines and one 72 dp row per course: name (body, link colour), meta line "8 Vorlesungen, zuletzt am 12.12.2026" (proportional figures, so the date reads as text), trailing chevron as the resting affordance. Newest change first (the core's default sort; there is no other sort in Test 1).
+- **Anatomy:** header row with the H1 "Kurse" and ⋮ (Kurs anlegen, Papierkorb, Einstellungen…); the count line ("7 Kurse"); the L1 list frame with hairlines and one 72 dp row per course: name (label, text colour; the chevron is the one resting affordance), meta line "8 Vorlesungen, zuletzt am 12.12.2026" (proportional figures, so the date reads as text), trailing chevron as the resting affordance. Newest change first (the core's default sort; there is no other sort in Test 1).
 - **First start:** the same header; inside the frame the empty state: title "Noch keine Kurse", two sentences, the primary action Kurs anlegen.
 - **Kurs anlegen** is a single field plus one action, so it is an inline form (surfaces: one field = inline, never a dialog): in the empty state the button becomes the labelled field "Name des Kurses" with the button below it; from ⋮ the same form appears as the first row of the list frame. Enter creates, Esc cancels. The course opens in Vorlesung 1 (plan flow "Kurs anlegen und schreiben": 2 steps + typing).
 - **Left out in Test 1:** search, the filter, the Jetzt-Karte, "Mit Heimserver verbinden", "Notizen aus Paigares 0.3 übernehmen" and "Beispiel öffnen". Their features ship in Test 2 or later; a button without a feature would be dead (task rule, plan P3). This breaks the List rule "search is always present" until search ships in Test 2.
-- **Narrow line:** below 600 px the page margin is 16 px; rows keep two lines; the empty-state frame hugs its two sentences instead of filling the screen, and Kurs anlegen (and the form) sits full width at the foot of the page, outside the frame, in thumb reach. The ⋮ menu hides shortcut hints where the main pointer is coarse.
+- **Narrow line:** below 600 px the page margin is 16 px; rows keep two lines; the empty-state frame hugs its two sentences instead of filling the screen, and Kurs anlegen (and the form) sits full width at the foot of the page, outside the frame, in thumb reach. The text block sits directly above it, so the explanation and the action stay one group; the free space is between the header and the block. The error state uses the same placement, with Erneut versuchen full width at the foot. In the form, Kurs anlegen keeps the full width of the button before the tap, and Abbrechen sits under it as a text button (the same in the form opened from ⋮). The ⋮ menu hides shortcut hints where the main pointer is coarse.
 - **Page share:** not applicable.
 
 ## Behaves
@@ -33,7 +33,7 @@ Skill: `ui-ux-behaves:ui-ux` with `ui-ux-table` and `ui-ux-form`.
 | Course list | `table.loading` | on-async, after 100 ms | Three skeleton rows in the frame; nothing before 100 ms; the count line's place is kept empty, so nothing moves when the list arrives |
 | | `table.empty` | no course | The empty state inside the frame |
 | | `table.ready` | list loaded | Count line and rows |
-| | `table.loadError` | `library.list` failed | "Die Kurse ließen sich nicht laden. Deine Notizen sind auf diesem Gerät sicher." with Erneut versuchen, inside the frame |
+| | `table.loadError` | `library.list` failed | Heading "Die Kurse ließen sich nicht laden", the sentence "Deine Notizen sind auf diesem Gerät sicher." and the primary action Erneut versuchen, inside the frame (parallel to the empty state; below 600 px at the foot of the page like the empty state) |
 | Create form | `field.invalid` | on-blur and on-submit | The core's message key under the field (empty, too long, control characters), `aria-invalid`; cleared on the next keystroke |
 | | `form.submitting` | on-submit | The button stays, a second press does nothing |
 | | `form.submitFailed` | call failed | The name stays in the field; the message under it |
@@ -61,7 +61,8 @@ Skills: `design:ux-copy`, `unslop:unslop`.
 | `course_name_label` | Name des Kurses | Course name | visible label |
 | `course_name_hint` | Zum Beispiel Theoretische Informatik | For example, Linear Algebra | helper text, not a placeholder |
 | `error_title_empty` | Gib dem Kurs einen Namen. | Give the course a name. | |
-| `library_load_error` | Die Kurse ließen sich nicht laden. Deine Notizen sind auf diesem Gerät sicher. | The courses could not be loaded. Your notes are safe on this device. | with Erneut versuchen |
+| `library_error_title` | Die Kurse ließen sich nicht laden | The courses could not be loaded | heading of the error state |
+| `library_load_error` | Deine Notizen sind auf diesem Gerät sicher. | Your notes are safe on this device. | what is safe; with Erneut versuchen (primary) |
 
 ## Registry actions
 
@@ -88,6 +89,8 @@ Skills: `design:ux-copy`, `unslop:unslop`.
 | Ready | `?mock=demo` | `library-ready` |
 | Empty (first start) | `?mock=empty` | `library-empty` |
 | Creating | first start, Kurs anlegen | `library-create` |
+| Creating from ⋮ | `?mock=demo`, ⋮, Kurs anlegen | `library-create-menu` |
+| Creating with the keyboard open | phone, first start, Kurs anlegen, viewport 412 × 585 (915 minus a 330 px keyboard) | `library-create-keyboard` |
 | Menu open | ⋮ | `library-menu` |
 | Loading | `?mock=demo&latency=1500` | `library-loading` |
 | Error | `?mock=fail` | `library-error` |
@@ -111,7 +114,7 @@ Budget row 5 (UI action p95 ≤ 100 ms): opening a course is one `course.get`. R
 
 | Date | Loop | Minimalismus | Gesamtwirkung hell | Gesamtwirkung dunkel | Praktikabilität | Zu viel? | Result | Evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| | 1 | | | | | | not run | none yet |
+| 13 December 2026 | 3 | 8 (412x915) | 8 (412x915) | 8 (412x915) | 8 (1280x800) | Nein | blocked (frequent tier, bar 9, uncalibrated) | [docs/reviews/library/2026-12-13/](../reviews/library/2026-12-13/summary.md) |
 
 ## Open questions
 

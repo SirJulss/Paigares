@@ -768,8 +768,14 @@
 
 <svelte:window onkeydown={keydown} />
 
-<div class={['editor', ctx.width]}>
-  <div class="bar" role="toolbar" aria-label={m.editor_pages_label({ number: lectureNumber })}>
+<main class={['editor', ctx.width]} aria-labelledby="editor-title">
+  <!-- The page is the content; the heading names it for screen readers and landmarks. -->
+  <h1 id="editor-title" class="visually-hidden">
+    {lectureNumber > 0
+      ? m.section_lecture({ number: lectureNumber })
+      : (course?.title ?? m.editor_title_fallback())}
+  </h1>
+  <div class="bar" role="toolbar" aria-label={m.editor_tools_label()}>
     {#each bar as { action } (action.id)}
       {#if GROUP_START.has(action.id)}<span class="group-gap" aria-hidden="true"></span>{/if}
       {#if action.id === 'view.menu'}<span class="spacer" aria-hidden="true"></span>{/if}
@@ -805,7 +811,10 @@
         >
           <span class="preset">
             <Icon name={preset ? toolIcon(preset.tool) : 'pen-tool'} />
-            {#if preset}<span class="dot" style:background={colourToken(preset.colour)}></span>{/if}
+            {#if preset}<span
+                class={['dot', 'highlighter' in preset.colour && 'band']}
+                style:background={colourToken(preset.colour)}
+              ></span>{/if}
           </span>
         </IconButton>
       {:else if action.id === 'nav.back' && ctx.width === 'expanded' && course}
@@ -864,7 +873,7 @@
     <p class="indicator" aria-hidden="true">
       {pageNumber
         ? m.editor_page_of({ number: pageNumber, total: realPages.length })
-        : m.editor_new_page()}
+        : m.editor_blank_page()}
     </p>
   {/if}
 
@@ -896,109 +905,110 @@
       {/each}
     </div>
   {/if}
-</div>
 
-{#if open?.kind === 'pen' && prefs}
-  {@const index = open.index}
-  <Popover
-    anchor={anchors[`pen.${index + 1}`]}
-    label={m.action_pen_edit()}
-    placement={{ side: compact ? 'above' : 'below', align: 'start' }}
-    onclose={() => (open = undefined)}
-  >
-    <PenEditor
-      pen={prefs.pens[index] ?? prefs.pens[0]}
-      {locale}
-      onchange={(next) => void setPen(index, next)}
+  <!-- Popovers, menus and the page overview stay inside the main landmark (axe region). -->
+  {#if open?.kind === 'pen' && prefs}
+    {@const index = open.index}
+    <Popover
+      anchor={anchors[`pen.${index + 1}`]}
+      label={m.action_pen_edit()}
+      placement={{ side: compact ? 'above' : 'below', align: 'start' }}
+      onclose={() => (open = undefined)}
+    >
+      <PenEditor
+        pen={prefs.pens[index] ?? prefs.pens[0]}
+        {locale}
+        onchange={(next) => void setPen(index, next)}
+      />
+    </Popover>
+  {:else if open?.kind === 'eraser' && prefs}
+    <Popover
+      anchor={anchors['tool.eraser']}
+      label={m.action_eraser_edit()}
+      placement={{ side: compact ? 'above' : 'below', align: 'start' }}
+      onclose={() => (open = undefined)}
+    >
+      <EraserEditor
+        eraser={prefs.eraser}
+        onchange={(eraser) => void app.setPrefs({ eraser }).catch(() => {})}
+      />
+    </Popover>
+  {:else if open?.kind === 'view'}
+    <Menu
+      anchor={anchors['view.menu']}
+      label={labelOf(actionById('view.menu'), locale)}
+      groups={viewGroups}
+      onclose={() => (open = undefined)}
     />
-  </Popover>
-{:else if open?.kind === 'eraser' && prefs}
-  <Popover
-    anchor={anchors['tool.eraser']}
-    label={m.action_eraser_edit()}
-    placement={{ side: compact ? 'above' : 'below', align: 'start' }}
-    onclose={() => (open = undefined)}
-  >
-    <EraserEditor
-      eraser={prefs.eraser}
-      onchange={(eraser) => void app.setPrefs({ eraser }).catch(() => {})}
+  {:else if open?.kind === 'more'}
+    <Menu
+      anchor={anchors['more.open']}
+      label={labelOf(actionById('more.open'), locale)}
+      groups={moreGroups}
+      placement={{ side: compact ? 'above' : 'below', align: 'end' }}
+      onclose={() => (open = undefined)}
     />
-  </Popover>
-{:else if open?.kind === 'view'}
-  <Menu
-    anchor={anchors['view.menu']}
-    label={labelOf(actionById('view.menu'), locale)}
-    groups={viewGroups}
-    onclose={() => (open = undefined)}
-  />
-{:else if open?.kind === 'more'}
-  <Menu
-    anchor={anchors['more.open']}
-    label={labelOf(actionById('more.open'), locale)}
-    groups={moreGroups}
-    placement={{ side: compact ? 'above' : 'below', align: 'end' }}
-    onclose={() => (open = undefined)}
-  />
-{:else if open?.kind === 'colour' && selection}
-  <Popover
-    anchor={anchors['sel.colour']}
-    label={m.action_colour()}
-    onclose={() => (open = undefined)}
-  >
-    <div class="colours">
-      {#each [INKS.map((ink) => ({ ink }) as PenColour), HIGHLIGHTERS.map((highlighter) => ({ highlighter }) as PenColour)] as row, r (r)}
-        <div class="swatch-row">
-          {#each row as colour (JSON.stringify(colour))}
-            <button
-              type="button"
-              class="swatch"
-              aria-label={colourName(colour)}
-              onclick={() => recolour(colour)}
-            >
-              <span class="swatch-dot" style:background={colourToken(colour)}></span>
-            </button>
-          {/each}
-        </div>
-      {/each}
-    </div>
-  </Popover>
-{:else if open?.kind === 'move' && selection}
-  <Popover
-    anchor={anchors['sel.move']}
-    label={m.move_to_page_title()}
-    onclose={() => (open = undefined)}
-  >
-    {#if moveTargets.length === 0}
-      <p class="none">{m.move_to_page_none()}</p>
-    {:else}
-      <div class="targets" role="group" aria-label={m.move_to_page_title()}>
-        {#each moveTargets as target (target.id)}
-          <Button
-            variant="secondary"
-            onclick={() => {
-              engine?.moveSelectionToPage(target.id);
-              open = undefined;
-            }}
-          >
-            {m.page_number({ number: target.number })}
-          </Button>
+  {:else if open?.kind === 'colour' && selection}
+    <Popover
+      anchor={anchors['sel.colour']}
+      label={m.action_colour()}
+      onclose={() => (open = undefined)}
+    >
+      <div class="colours">
+        {#each [INKS.map((ink) => ({ ink }) as PenColour), HIGHLIGHTERS.map((highlighter) => ({ highlighter }) as PenColour)] as row, r (r)}
+          <div class="swatch-row">
+            {#each row as colour (JSON.stringify(colour))}
+              <button
+                type="button"
+                class="swatch"
+                aria-label={colourName(colour)}
+                onclick={() => recolour(colour)}
+              >
+                <span class="swatch-dot" style:background={colourToken(colour)}></span>
+              </button>
+            {/each}
+          </div>
         {/each}
       </div>
-    {/if}
-  </Popover>
-{:else if open?.kind === 'pages' && engine}
-  {@const live = engine}
-  <PageOverview
-    pages={overviewPages}
-    {current}
-    thumbnail={(page, width) => live.thumbnail(page, width)}
-    onpick={(page) => {
-      live.scrollTo(page);
-      open = undefined;
-    }}
-    onclose={() => (open = undefined)}
-  />
-{/if}
+    </Popover>
+  {:else if open?.kind === 'move' && selection}
+    <Popover
+      anchor={anchors['sel.move']}
+      label={m.move_to_page_title()}
+      onclose={() => (open = undefined)}
+    >
+      {#if moveTargets.length === 0}
+        <p class="none">{m.move_to_page_none()}</p>
+      {:else}
+        <div class="targets" role="group" aria-label={m.move_to_page_title()}>
+          {#each moveTargets as target (target.id)}
+            <Button
+              variant="secondary"
+              onclick={() => {
+                engine?.moveSelectionToPage(target.id);
+                open = undefined;
+              }}
+            >
+              {m.page_number({ number: target.number })}
+            </Button>
+          {/each}
+        </div>
+      {/if}
+    </Popover>
+  {:else if open?.kind === 'pages' && engine}
+    {@const live = engine}
+    <PageOverview
+      pages={overviewPages}
+      {current}
+      thumbnail={(page, width) => live.thumbnail(page, width)}
+      onpick={(page) => {
+        live.scrollTo(page);
+        open = undefined;
+      }}
+      onclose={() => (open = undefined)}
+    />
+  {/if}
+</main>
 
 <style>
   .editor {
@@ -1081,11 +1091,17 @@
     width: var(--space-12);
     height: var(--space-12);
     border-radius: var(--radius-round);
-    /* A ring in the bar's contrast colour, so a dark ink (the Marker in the dark theme) still
-       reads as a dot against the bar; the gap keeps it apart from the icon. */
-    box-shadow:
-      0 0 0 1px var(--bg),
-      0 0 0 2px var(--border-strong);
+    /* A hairline gap in the bar colour keeps the dot apart from the icon; a hairline ring just
+       outside it in the bar's contrast colour lets a dark ink still read as a dot. */
+    box-shadow: 0 0 0 1px var(--bg);
+    outline: 1px solid var(--border-strong);
+    outline-offset: 1px;
+  }
+
+  /* Highlighter colours are bands, deliberately low in contrast (the dark themes' olive Marker
+     nearly matches the bar): their ring takes the muted text colour, so the dot always reads. */
+  .dot.band {
+    outline-color: var(--text-muted);
   }
 
   .back-named {

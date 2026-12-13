@@ -1,7 +1,8 @@
 <!--
   Menu (ux-design §8.13): role=menu with arrow keys, Home, End and typeahead (vectorlab keyboard).
   Items come from the action registry: icon 20 px, verb-first label, shortcut. Groups are split by
-  hairlines (scope groups of ⋮). A checkbox item (Mit dem Finger schreiben) shows its state.
+  hairlines (scope groups of ⋮). A checkbox item (Mit dem Finger schreiben) keeps its icon and shows
+  its state as a box at the trailing edge, on and off.
 -->
 <script lang="ts" module>
   import type { IconName } from '../actions/icons';
@@ -96,12 +97,14 @@
         onclick={() => choose(item)}
       >
         <span class="lead">
-          {#if item.checked !== undefined}
-            <span class={['check', { on: item.checked }]}><Icon name="check" size="menu" /></span>
-          {:else if item.icon}<Icon name={item.icon} size="menu" />{/if}
+          {#if item.icon}<Icon name={item.icon} size="menu" />{/if}
         </span>
         <span class="text">{item.label}</span>
         {#if item.shortcut}<span class="kbd"><Kbd shortcut={item.shortcut} /></span>{/if}
+        {#if item.checked !== undefined}
+          <!-- The state at the trailing edge, on and off alike, so the item reads as a checkbox. -->
+          <span class={['check', { on: item.checked }]}><Icon name="check" size="menu" /></span>
+        {/if}
       </button>
     {/each}
   {/each}
@@ -169,14 +172,28 @@
     color: inherit;
   }
 
+  /* A checkbox: an empty box when off, the accent with a check when on (never colour alone). */
   .check {
     display: inline-flex;
-    visibility: hidden;
-    color: var(--accent);
+    flex: none;
+    box-sizing: border-box;
+    width: var(--size-icon-menu);
+    height: var(--size-icon-menu);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-paper);
+    color: transparent;
   }
 
   .check.on {
-    visibility: visible;
+    border-color: var(--accent);
+    background: var(--accent);
+    color: var(--text-on-accent);
+  }
+
+  /* The check fills the box inside its border. */
+  .check :global(.icon) {
+    width: 100%;
+    height: 100%;
   }
 
   .text {

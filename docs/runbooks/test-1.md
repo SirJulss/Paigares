@@ -21,6 +21,19 @@ Test versions are CI artefacts of `.github/workflows/test-build.yml`, built on e
 
 Test builds are only for your own devices. They can still contain licence exceptions and theme entries that wait for your decision; a release cannot (`.github/scripts/release-gates.sh`).
 
+### Where your notes are
+
+The app keeps everything in one SQLite database, `library.sqlite`, in the platform's data directory of `io.github.sirjulss.paigares.dev`. On Linux that is `~/.local/share/io.github.sirjulss.paigares.dev/` (or under `$XDG_DATA_HOME`). Paigares 0.3 has its own directory and is not touched.
+
+Two environment variables help when something goes wrong; neither is needed for the test:
+
+| Variable | What it does |
+| --- | --- |
+| `PAIGARES_DATA_DIR=/some/dir paigares-next` | Uses that directory instead of the platform's (it is created if missing). The automated tests give every run its own. To look at a problem without risk, copy the data directory and start the app on the copy. |
+| `PAIGARES_PEN_GTK=0 paigares-next` | Switches the Linux pen helper off for this start, whatever Einstellungen says. Writing then goes through Pointer Events: no pressure, no tilt, the eraser end writes. |
+
+Only one running app can use a data directory. A second start brings the first window to the front.
+
 ## 2. Ready for you when
 
 The agents tick these before they ask you to test.
@@ -28,6 +41,7 @@ The agents tick these before they ask you to test.
 - [ ] Every screen of Test 1 passed its beauty round (≥ 9, "zu viel?" Nein) with reports in `docs/reviews/<id>/<date>/`: Bibliothek, Kurs, Editor, Seitenübersicht, Papierkorb, Einstellungen.
 - [ ] Budget rows 1, 2, 5, 9 and 12 (`docs/budgets.md`) are measured and inside their budget.
 - [ ] 100 runs of `kill -9` while writing lose at most the last stroke.
+- [ ] The real-app tests pass on the tested commit (section 5).
 - [ ] `ci-ok` is green on the tested commit.
 - [ ] The test build's commit is named in the request to you.
 
@@ -56,3 +70,31 @@ Write with the pen as in a lecture. For each row: pass or fail, and a note when 
 ## 4. Afterwards
 
 Tell the agent pass or fail per row. It records your answers in `docs/reviews/milestone-test-1/<YYYY-MM-DD>/hand-checklist.md` and opens an issue for every fail (P0 for data loss or a crash on the pen path). Test 1 passes when every row passes and the acceptance of the plan holds: 100 `kill -9` lose at most the last stroke, every screen ≥ 9, budget rows 1, 2, 5, 9 and 12, and your test on R1.
+
+## 5. The automated tests of the real app
+
+These run the app itself, not the UI in a browser: the `paigares-app` binary with the UI it embeds, the core on SQLite and the pen plugin, on a virtual display (Xvfb), driven through `tauri-driver` and WebKitWebDriver by a small WebDriver client of our own (`e2e/app/webdriver.ts`). They are for the agents and for CI; you do not need them for your test on R1.
+
+```sh
+bash e2e/app/run.sh               # builds the UI and the app, then runs e2e/app/app.test.ts (about 25 s after the build)
+bash e2e/app/run.sh --no-build    # the same with the binary of the last run
+PAIGARES_KILL_ROUNDS=50 bash e2e/app/run.sh --no-build   # more rounds of the kill test
+bash e2e/app/run.sh budgets       # release build, then budget rows 5, 7, 9 and 12 in the app (about 1 min after the build)
+```
+
+They need `xvfb-run`, `WebKitWebDriver` (Debian and Ubuntu: the package `webkit2gtk-driver`; other distributions often ship it with WebKitGTK itself) and `tauri-driver` (`cargo install --locked tauri-driver`), next to what `cargo build -p paigares-app` needs. The script builds with `--features tauri/custom-protocol`: a plain `cargo build -p paigares-app` makes the development variant, which loads the UI from `http://localhost:5173` and shows an empty window without the dev server.
+
+Every test starts the app on its own empty data directory (`PAIGARES_DATA_DIR`) and removes it afterwards. Screenshots of each run land in `e2e/app/test-results/` (not committed).
+
+| Test | What it shows |
+| --- | --- |
+| First start, a course, a stroke, undo and redo, trash and restore | The first start shows the empty Bibliothek. "Create course" opens Vorlesung 1. A stroke drawn with pointer actions is saved by the core. Rückgängig and Wiederholen change the saved ink. The course goes to the Papierkorb and comes back with its ink. |
+| Quit and start again | Two strokes, a scroll, the window is closed. The next start opens the page it was closed on, with both strokes, and takes a third. |
+| `kill -9` right after an acknowledged stroke | Five rounds on one library (more with `PAIGARES_KILL_ROUNDS`): a stroke, `SIGKILL` as soon as the core has answered for it, a new start. Every acknowledged stroke is there and the library, the page list and the ink read. One more kill while the last stroke's call is still on its way: that stroke is kept or lost whole, nothing else changes. |
+| Undoing the stroke that made a page | The first stroke on the empty page after page 1 makes page 2. Rückgängig takes the page away again and the view stays where it is; Wiederholen brings it back with the same id. |
+| Core events over the channel | Another session creates a course and the open Bibliothek lists it without a reload. A reloaded window loses its old session. |
+| The Linux pen helper follows its setting | The plugin answers the window. "Linux-Stifthelfer: Aus" switches the native helper off through the open editor, "Automatisch" switches it on again. |
+
+What they cannot show: a pen. WebKitWebDriver can name a pointer "pen", but it then sends the contact without its end, so the tests write with the mouse; the virtual display has no tablet either. Pressure, tilt, the eraser end, the barrel button, palm rejection and the helper's own fallback are yours to check in rows 3, 4, 13 and 15 above. A power cut is not `kill -9`: the kill leaves the operating system's cache intact (`docs/core/crash-safety.md`).
+
+`bash e2e/app/run.sh budgets` writes a 100-page course through the core (`crates/testkit/examples/budgets.rs`), opens it in the release build and measures on the page's own clock: row 5 (a click until the paint that shows its effect), row 7 (the click on a lecture until its first page takes ink), row 9 (`ink.add` over IPC until the answer after the commit) and row 12 (timers, animation frames and CPU time from 1 s to 6 s after the last input). The virtual display renders in software and has no GPU, so R1 has to confirm rows 5 and 7; row 9 depends on the SSD's sync time, which is 0.1 ms in the container.

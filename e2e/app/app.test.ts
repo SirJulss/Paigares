@@ -12,10 +12,12 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { App, freshDataDir, removeDir } from './harness.ts';
-import { waitFor, type PointerKind } from './webdriver.ts';
+import { waitFor, type Point, type PointerKind } from './webdriver.ts';
 
 const COURSE = 'Theoretische Informatik';
 const ENTER = '';
+/** Rounds of the kill test; `PAIGARES_KILL_ROUNDS=50` for a longer run. */
+const KILL_ROUNDS = Number(process.env['PAIGARES_KILL_ROUNDS'] ?? 5);
 const SHOTS = join(import.meta.dirname, 'test-results');
 mkdirSync(SHOTS, { recursive: true });
 
@@ -240,6 +242,13 @@ test('quit and start again: the stroke is there', async (t) => {
       at = await createCourse(first, COURSE);
       await writeStroke(t, first, at, 0.3);
       await writeStroke(t, first, at, 0.4);
+      // Scrolling records the reading position (docs/api/test1.md §6.8).
+      await first.session.wheel((await first.onPage([{ x: 0.5, y: 0.3 }]))[0] as Point, 120);
+      await waitFor(
+        'the reading position',
+        () => first.core<{ position?: { page: string } }>('position.last'),
+        (last) => last.position?.page === at?.page,
+      );
       await first.quit();
     } finally {
       await first.stop();
@@ -248,7 +257,9 @@ test('quit and start again: the stroke is there', async (t) => {
     await withApp(dir, async (app) => {
       assert.equal(await strokes(app, where), 2);
       assert.equal((await app.inkPage(where.page)).records, 2);
-      await openLecture(app, where);
+      // Closed less than 2 h ago: the app opens the page it was closed on (plan, "Start").
+      assert.deepEqual(await place(app), where);
+      await app.editorReady();
       await shot(app, '5-after-a-restart');
       // And the page takes ink again.
       await writeStroke(t, app, where, 0.5);
@@ -261,8 +272,8 @@ test('kill -9 right after an acknowledged stroke: nothing saved is lost', async 
   await withDataDir(async (dir) => {
     let at: Place | undefined;
     let written = 0;
-    // Five rounds on the same library: write, kill at once, start again, look.
-    for (let round = 0; round < 5; round++) {
+    // Rounds on the same library: write, kill at once, start again, look.
+    for (let round = 0; round < KILL_ROUNDS; round++) {
       const app = await App.start(dir);
       try {
         if (!at) at = await createCourse(app, COURSE);
@@ -279,7 +290,7 @@ test('kill -9 right after an acknowledged stroke: nothing saved is lost', async 
           await openLecture(app, at);
         }
         // `writeStroke` returns as soon as the core answers with the stroke saved.
-        await writeStroke(t, app, at, 0.2 + written * 0.04);
+        await writeStroke(t, app, at, 0.1 + (written % 10) * 0.04);
         written += 1;
         await app.kill();
       } finally {
@@ -287,13 +298,86 @@ test('kill -9 right after an acknowledged stroke: nothing saved is lost', async 
       }
     }
     const where = at as Place;
+    // One more kill, this time with the last stroke's call still on its way: that stroke may
+    // be lost or kept, whole either way, and nothing else changes (plan: "kill -9 verliert
+    // höchstens den letzten Strich").
+    const racing = await App.start(dir);
+    try {
+      assert.equal(await strokes(racing, where), written);
+      await openLecture(racing, where);
+      await racing.session.stroke(await pointerKind(t), await strokePoints(racing, 0.52));
+      await racing.kill();
+    } finally {
+      await racing.stop();
+    }
     await withApp(dir, async (app) => {
-      assert.equal(await strokes(app, where), written);
-      assert.equal((await app.inkPage(where.page)).records, written);
+      const saved = await strokes(app, where);
+      assert.ok(saved === written || saved === written + 1, `${saved} strokes after the kill`);
+      t.diagnostic(
+        `the stroke in flight at the last kill was ${saved === written ? 'lost' : 'kept'}`,
+      );
+      assert.equal((await app.inkPage(where.page)).records, saved);
       await openLecture(app, where);
-      await shot(app, '6-after-five-kills');
+      await shot(app, '6-after-the-kills');
     });
   });
+});
+
+test('undoing the stroke that made a page takes the page away and leaves the view', async (t) => {
+  await withDataDir((dir) =>
+    withApp(dir, async (app) => {
+      const at = await createCourse(app, COURSE);
+      const kind = await pointerKind(t);
+      const pages = async () =>
+        (await app.core<PageList>('page.list', { course: at.course, section: at.section })).pages;
+      // Scroll down until the top of page 1 is gone and the empty page after it is on screen.
+      const stage = await app.onPage([{ x: 0.5, y: 0.3 }]);
+      for (let i = 0; i < 3; i++) await app.session.wheel(stage[0] as Point, 500);
+      const sheets = () =>
+        app.session.execute<{ x: number; y: number; width: number; height: number }[]>(
+          `return [...document.querySelectorAll('.stage > div > div')]
+             .map((sheet) => sheet.getBoundingClientRect())
+             .map((r) => ({ x: r.x, y: r.y, width: r.width, height: r.height }))
+             .sort((a, b) => a.y - b.y);`,
+        );
+      const view = () =>
+        app.session.execute<string>(
+          `return document.querySelector('.stage > div').style.transform;`,
+        );
+      const [first, second] = await waitFor('the scrolled pages', sheets, (list) =>
+        Boolean(list[0] && list[1] && list[0].y < 0 && list[1].y + 80 < 800),
+      );
+      assert.ok(first && second);
+
+      // The first stroke on it makes it page 2.
+      const y = second.y + 40;
+      await app.session.stroke(
+        kind,
+        [0.2, 0.4, 0.6, 0.8].map((f, i) => ({
+          x: second.x + f * second.width,
+          y: y + (i % 2) * 6,
+        })),
+      );
+      const made = await waitFor('page 2', pages, (list) => list.length === 2);
+      assert.equal(made[1]?.strokes, 1);
+      const before = await view();
+
+      // Undo: the page is gone again. The core names page 1 (the last page of the lecture);
+      // the editor keeps showing the empty page that stands for page 2 and does not jump to
+      // the top of page 1.
+      await app.act('edit.undo');
+      await waitFor('page 2 to go', pages, (list) => list.length === 1);
+      assert.equal((await pages())[0]?.id, at.page);
+      await waitFor('the layout', sheets, (list) => list.length === 2);
+      assert.equal(await view(), before);
+
+      // Redo brings page 2 back with its stroke, under the same id.
+      await app.act('edit.redo');
+      const again = await waitFor('page 2 again', pages, (list) => list.length === 2);
+      assert.deepEqual([again[1]?.id, again[1]?.strokes], [made[1]?.id, 1]);
+      await shot(app, '7-page-two-after-undo-and-redo');
+    }),
+  );
 });
 
 test('core events reach the screens over the channel', async () => {

@@ -72,7 +72,7 @@
       <li>
         <button
           type="button"
-          class="page"
+          class={['page', page.number === 0 && 'blank']}
           aria-current={page.id === current ? 'page' : undefined}
           onclick={() => onpick(page.id)}
         >
@@ -83,7 +83,7 @@
             aria-hidden="true"
           ></canvas>
           <span class="label">
-            {page.number > 0 ? m.page_number({ number: page.number }) : m.editor_new_page()}
+            {page.number > 0 ? m.page_number({ number: page.number }) : m.editor_blank_page()}
           </span>
         </button>
       </li>
@@ -163,6 +163,17 @@
     border: 1px solid var(--paper-edge);
     border-radius: var(--radius-paper);
     background: var(--paper);
+  }
+
+  /* The blank page after the last one becomes real with its first stroke: a dashed edge marks it
+     as not yet there, unlike the numbered pages. */
+  .blank .thumb {
+    border-style: dashed;
+    border-color: var(--border-strong);
+  }
+
+  .blank .label {
+    color: var(--text-muted);
   }
 
   .page[aria-current='page'] .thumb {

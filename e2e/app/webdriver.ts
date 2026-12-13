@@ -185,6 +185,30 @@ export class Session {
     await request('DELETE', `${this.#base}/actions`);
   }
 
+  /** Turns the wheel at `at` (viewport CSS px) by `deltaY` px: scrolls what is under it. */
+  async wheel(at: Point, deltaY: number): Promise<void> {
+    await request('POST', `${this.#base}/actions`, {
+      actions: [
+        {
+          type: 'wheel',
+          id: 'wheel-1',
+          actions: [
+            {
+              type: 'scroll',
+              duration: 0,
+              origin: 'viewport',
+              x: Math.round(at.x),
+              y: Math.round(at.y),
+              deltaX: 0,
+              deltaY: Math.round(deltaY),
+            },
+          ],
+        },
+      ],
+    });
+    await request('DELETE', `${this.#base}/actions`);
+  }
+
   /** A PNG of the window. */
   async screenshot(): Promise<Buffer> {
     return Buffer.from((await request('GET', `${this.#base}/screenshot`)) as string, 'base64');

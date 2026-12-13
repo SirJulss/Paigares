@@ -16,19 +16,20 @@ A few times per semester the student changes the theme, the language, a saved pe
 
 - **Pattern:** Settings (Pattern 5). One column capped at the page width, stacked sections; no section nav (three sections fit on one screen at 1280 × 800).
 - **Anatomy:** header: ‹ Zurück, H1 "Einstellungen". Sections:
-  1. **Darstellung:** Hell oder dunkel (System, Hell, Dunkel as a segmented control); two theme cards, Helles Thema and Dunkles Thema, each on the current surface with a page sample (paper and three inks) rendered in that theme, the sample of the tone in use ringed in the accent, and a select with the variants of its tone (19 in total; "angepasst" marks adjusted ones).
+  1. **Darstellung:** System, Hell, Dunkel as a segmented control (its name "Hell oder dunkel" is for assistive technology only; the section heading names it on screen); two theme cards, Helles Thema and Dunkles Thema, each on the current surface and read top to bottom as one unit: the name (the select's label), a page sample (paper and three inks) rendered in that theme, and a select with the variants of its tone (19 in total; "angepasst" marks adjusted ones), drawn as the app's field with the rows' chevron turned down instead of the native arrow. No ring marks the tone in use: the segmented control above already says it. The sample is a picture, not a control: tapping it does nothing. Stacked cards sit 32 px apart, the parts of one card 8 px.
   2. **Sprache:** System, Deutsch, English (radio group; "System" as in Darstellung); a hint that the app reloads.
-  3. **Schreiben:** Stifte (four rows: dot with a ring in the strong border colour, name "Füller, Tinte", a chevron; each opens the same pen editor as the editor's popover); Gesten (two switches); Schreibhand (Rechts, Links); Mit dem Finger schreiben (Automatisch, Immer); Linux-Stifthelfer (Automatisch, Aus), shown only on Linux.
+  3. **Schreiben:** Stifte (four rows: dot with a ring in the strong border colour, name "Füller, Tinte", a chevron; each row unfolds the same pen editor as the editor's popover in place below it, as a disclosure, so it never covers another section; one row open at a time, the chevron turns down, the opened editor scrolls just into view, Escape folds it and returns focus to the row); Gesten (two switches, each row capped at the hints' measure of 65ch so the switch stays next to its sentence on wide windows); Schreibhand (Rechts, Links); Mit dem Finger schreiben (Automatisch, Immer); Linux-Stifthelfer (Automatisch, Aus), shown only on Linux.
 - Every control saves itself (`prefs.set`), no save button; a failure shows under the control and the old value returns.
 - **Narrow line:** one column at full width; theme cards stack.
+- **Headings:** section headings in `type-h3`; the group headings Stifte and Gesten in `type-label`, like the field labels, with extra space above. Four type sizes on the screen.
 
 ## Behaves
 
 | Container | Behave key | Trigger | What the user sees |
 | --- | --- | --- | --- |
-| Page | `page.loading` | `prefs.get` after 100 ms | skeleton sections |
+| Page | `page.loading` | `prefs.get` after 100 ms | the header with Zurück at once; three skeleton sections (a heading bar over a control-sized block) after 100 ms |
 | | `page.ready` | loaded | the form |
-| | `page.error` | `prefs.get` failed | message with Erneut versuchen |
+| | `page.error` | `prefs.get` failed | "Die Einstellungen ließen sich nicht laden. Deine Notizen sind auf diesem Gerät sicher." with Erneut versuchen, no card around it |
 | Control | `status.error` | `prefs.set` failed | "Die Einstellung ließ sich nicht speichern. Versuche es erneut." under the control |
 
 ## Compare
@@ -40,6 +41,7 @@ No real product opened (UXKIN unreachable). Platform settings lists group by top
 | Key | Deutsch | English |
 | --- | --- | --- |
 | `settings_title` | Einstellungen | Settings |
+| `settings_load_error` | Die Einstellungen ließen sich nicht laden. Deine Notizen sind auf diesem Gerät sicher. | Settings could not be loaded. Your notes are safe on this device. |
 | `settings_appearance`, `appearance_mode` | Darstellung; Hell oder dunkel | Appearance; Light or dark |
 | `theme_light`, `theme_dark` | Helles Thema; Dunkles Thema | Light theme; Dark theme |
 | `settings_language`, `language_hint` | Sprache; Paigares lädt neu, sobald du die Sprache wechselst. | Language; Paigares reloads when you switch the language. |
@@ -47,7 +49,7 @@ No real product opened (UXKIN unreachable). Platform settings lists group by top
 | `gesture_taps` | Mit zwei Fingern tippen macht rückgängig, mit drei wiederholt | Two-finger tap undoes, three-finger tap redoes |
 | `gesture_barrel` | Radierende und Seitentaste radieren | Eraser end and barrel button erase |
 | `settings_hand`, `hand_hint` | Schreibhand; Die Auswahlleiste erscheint auf der Seite der freien Hand. | Writing hand; The selection bar appears on the side of your free hand. |
-| `settings_finger`, `finger_hint` | Mit dem Finger schreiben; Automatisch: Ein Finger schreibt, bis Paigares einen Stift erkennt. Danach scrollen Finger nur. | Write with finger; Automatic: … |
+| `settings_finger`, `finger_hint` | Mit dem Finger schreiben; Ein Finger schreibt, bis Paigares einen Stift erkennt. Danach scrollen Finger nur. | Write with finger; A finger writes until Paigares detects a pen. … |
 | `settings_pen_helper`, `helper_hint` | Linux-Stifthelfer; Liefert Druck, Neigung und das Radierende. … | Linux pen helper; … |
 
 ## Registry actions
@@ -63,7 +65,7 @@ The form controls are the rows of the Settings pattern (list content); they carr
 | State | How to reach it | Screenshot name |
 | --- | --- | --- |
 | Ready | `#/settings` | `settings-ready` |
-| Pen editor open | Stifte › Stift 2 | `settings-pen` |
+| Pen editor open (in place) | Stifte › Stift 2 | `settings-pen` |
 | Loading | `latency=1500` | `settings-loading` |
 | Error | `?mock=fail` | `settings-error` |
 | Dark theme | all above | `*-dark` |
@@ -84,8 +86,9 @@ Row 5: each change is one call.
 
 | Date | Loop | Minimalismus | Gesamtwirkung hell | Gesamtwirkung dunkel | Praktikabilität | Zu viel? | Result | Evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| | 1 | | | | | | not run | none yet |
+| 13 December 2026 | 3 | 8 | 8 | 7 | 6 | Nein | pass (uncalibrated), tier 8, below the bar after three loops; open findings become issues | [docs/reviews/settings/2026-12-13/](../reviews/settings/2026-12-13/summary.md) |
 
 ## Open questions
 
-1. The Linux pen helper row is decided by `navigator.userAgent`; the app shell could report the platform instead.
+1. The loading state shows only once the app shell mounts the screen before `prefs.get` returns; today `packages/ui/src/main.ts` waits for it, so the page stays blank (app-integration workflow).
+2. The Linux pen helper row is decided by `navigator.userAgent`; the app shell could report the platform instead.

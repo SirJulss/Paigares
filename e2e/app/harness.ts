@@ -115,7 +115,7 @@ export class App {
       const session = await Session.start(server, binary);
       const pid = await waitFor('the app process', async () => appPid(binary, dataDir));
       app = new App(session, dataDir, pid as number, driver);
-      if (process.env['PAIGARES_APP_TEST_NO_WAIT'] !== '1') await app.waitForScreen();
+      await app.waitForScreen();
       return app;
     } catch (error) {
       if (app) await app.stop();
@@ -219,6 +219,13 @@ export class App {
       `//*[self::button or self::a or @role="menuitem" or @role="menuitemcheckbox"]` +
       `[normalize-space(.)=${literal} or @aria-label=${literal}]`;
     const element = await waitFor(`"${name}"`, () => this.session.findXPath(xpath));
+    if (element) await this.session.click(element);
+  }
+
+  /** Clicks the menu item whose text starts with `name` (its shortcut may follow). */
+  async pressItem(name: string): Promise<void> {
+    const xpath = `//*[@role="menuitem" or @role="menuitemcheckbox"][starts-with(normalize-space(.), ${JSON.stringify(name)})]`;
+    const element = await waitFor(`the menu item "${name}"`, () => this.session.findXPath(xpath));
     if (element) await this.session.click(element);
   }
 

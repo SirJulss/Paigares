@@ -15,19 +15,23 @@ Rarely, the student brings back a course, lecture or page they moved to the tras
 ## Pattern
 
 - **Pattern:** List (Pattern 1) with E3 (count line, no pagination below 50 rows).
-- **Anatomy:** header: ‹ Zurück, H1 "Papierkorb", ⋮ (Papierkorb leeren; only with items). Count line "3 Einträge". L1 frame, newest first; 72 dp rows: name ("Seite 4, Vorlesung 3", "Vorlesung 9" or the course name), meta ("Programmieren, wird am 12.01.2027 gelöscht"), trailing Wiederherstellen (text button) and a row ⋮ with Endgültig löschen.
+- **Anatomy:** header: ‹ Zurück, H1 "Papierkorb", ⋮ with the tooltip "Mehr zum Papierkorb" (Papierkorb leeren; only with items), on the same vertical axis as the row ⋮. Count line "3 Einträge". L1 frame, newest first; 72 dp rows: name ("Seite 4, Vorlesung 3", "Vorlesung 9" or the course name), meta ("Programmieren, wird am 12. Januar 2027 gelöscht"; the day written out, never 12/01/2027), trailing Wiederherstellen (text button) and a row ⋮ with Endgültig löschen; the row ⋮ has a tooltip like every icon button.
 - **Endgültig löschen** and **Papierkorb leeren** are irreversible: a confirmation dialog (`alertdialog`) that names the item ("„Vorlesung 9“ endgültig löschen?"), says it cannot be undone, Abbrechen focused, the danger button "Endgültig löschen".
 - **Wiederherstellen** is reversible: the row goes, a toast "„Vorlesung 9“ ist wiederhergestellt." with Rückgängig; focus moves to the next row.
-- **Narrow line:** the meta wraps; Wiederherstellen stays visible, ⋮ next to it.
+- **Narrow line:** name, Wiederherstellen and ⋮ share the first line; on compact widths the meta goes under both and wraps.
+- **Empty and error:** a heading in the row name's style and a line of text on the background, no frame, on the left edge of the count line and the list frame; the error adds Erneut versuchen.
+- **Loading:** after 100 ms a count line placeholder and three skeleton rows with the ready rows' height and action column, so the list does not move when it arrives.
+- **Figures:** dates in the meta line use proportional figures, like the text around them.
+- **Focus after a dialog:** Abbrechen or Esc returns focus to the ⋮ that opened it; after a purge, to the row in its place, or the heading.
 
 ## Behaves
 
 | Container | Behave key | Trigger | What the user sees |
 | --- | --- | --- | --- |
-| List | `table.loading` | after 100 ms | skeleton rows |
+| List | `table.loading` | after 100 ms | count placeholder and skeleton rows in the ready layout |
 | | `table.empty` | nothing in the trash | "Der Papierkorb ist leer" and how long things stay |
 | | `table.ready` | items | count and rows |
-| | `table.loadError` | `trash.list` failed | message with Erneut versuchen |
+| | `table.loadError` | `trash.list` failed | "Der Papierkorb lässt sich nicht laden", notes are safe, Erneut versuchen |
 | Row | `action.undo` | Wiederherstellen | toast with Rückgängig |
 | Dialog | `dialog.confirm` | Endgültig löschen, Papierkorb leeren | named confirmation, Cancel focused |
 | | `dialog.error` | purge failed | message inside the dialog, it stays open |
@@ -41,9 +45,11 @@ No real product opened (UXKIN unreachable). Desktop and phone trash conventions:
 | Key | Deutsch | English |
 | --- | --- | --- |
 | `trash_title` | Papierkorb | Trash |
+| `trash_more` | Mehr zum Papierkorb | More for the trash |
 | `trash_count` | 3 Einträge | 3 items |
 | `trash_item_page` | Seite 4, Vorlesung 3 | Page 4, lecture 3 |
-| `trash_item_meta` | Programmieren, wird am 12.01.2027 gelöscht | Programming, deleted on 1/12/2027 |
+| `trash_item_meta` | Programmieren, wird am 12. Januar 2027 gelöscht | Programming, will be deleted on 12 January 2027 |
+| `trash_load_error_title`, `trash_load_error` | Der Papierkorb lässt sich nicht laden; Deine Notizen sind auf diesem Gerät sicher. | The trash can’t be loaded; Your notes are safe on this device. |
 | `action_trash_restore` | Wiederherstellen | Restore |
 | `action_trash_purge` | Endgültig löschen | Delete permanently |
 | `purge_title` | „Vorlesung 9“ endgültig löschen? | Delete “Lecture 9” permanently? |

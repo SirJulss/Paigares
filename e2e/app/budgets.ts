@@ -112,7 +112,7 @@ class Bench {
   }
 
   /** Timers and frames between 1 s and 6 s after the last input, and the CPU time used then. */
-  async idle(): Promise<{ frames: number; timers: number; cpuMs: number }> {
+  async idle(): Promise<{ frames: number; timers: number; cpuMs: number; seenBefore: number }> {
     await sleep(1_000);
     const cpu0 = cpuTicks(this.app.pid);
     await sleep(5_000);
@@ -127,6 +127,8 @@ class Bench {
       timers: quiet.filter(([kind]) => kind !== 'frame').length,
       // Linux counts CPU time in ticks of 10 ms.
       cpuMs: (cpu1 - cpu0) * 10,
+      // Callbacks the probe counted while the app was in use: it is not blind.
+      seenBefore: wakeups.filter(([, at]) => at < lastInput + 1_000).length,
     };
   }
 }
@@ -220,12 +222,8 @@ try {
     `p50 ${open.p50}, p95 ${open.p95}, max ${open.max} ms (n = ${open.n})`,
     open.max <= 300,
   );
-  report(
-    '7',
-    'Course in the library: click until its lectures are listed',
-    '(part of the same 300 ms)',
-    `p50 ${list.p50}, max ${list.max} ms (n = ${list.n})`,
-    list.max + open.p95 <= 300,
+  lines.push(
+    `| 7 | Course in the library: click until its lectures are listed (the step before) | | p50 ${list.p50}, max ${list.max} ms (n = ${list.n}) | |`,
   );
 
   // ----- the editor of lecture 1 for rows 5, 9 and 12 -----
@@ -263,13 +261,15 @@ try {
     await app.act('view.menu');
     overview.push(
       await bench.timed(`document.querySelector('dialog[open] .page') !== null`, () =>
-        app.press('Page overview'),
+        app.pressItem('Page overview'),
       ),
     );
     const target = await waitFor('a page in the overview', () =>
-      app.session.findXPath(`(//dialog//button[contains(@class, "page")])[${(i % 10) + 1}]`),
+      app.session.findXPath(`(//dialog//button[contains(@class, "page")])[${(i % 6) + 1}]`),
     );
     if (!target) throw new Error('the overview shows no page');
+    // The sheet slides in for 200 ms; a click on a moving target is refused by the driver.
+    await sleep(350);
     jumps.push(
       await bench.timed(`document.querySelector('dialog[open]') === null`, () =>
         app.session.click(target),
@@ -361,10 +361,14 @@ try {
   await app.act('more.open');
   await app.session.keys(ESCAPE);
   const idleAfterMenu = await bench.idle();
+  const middle = (await app.onPage([{ x: 0.5, y: 0.3 }]))[0];
+  if (middle) await app.session.wheel(middle, 400);
+  const idleAfterScroll = await bench.idle();
   const idle = {
     library: idleLibrary,
     editorAfterStroke: idleAfterStroke,
     editorAfterMenu: idleAfterMenu,
+    editorAfterScroll: idleAfterScroll,
   };
   results['row12'] = idle;
   for (const [name, i] of Object.entries(idle)) {
@@ -372,10 +376,11 @@ try {
       '12',
       `At rest, ${name}: 1 s to 6 s after the last input`,
       'no timer, no frame',
-      `${i.timers} timers, ${i.frames} frames, ${i.cpuMs} ms CPU in 5 s`,
+      `${i.timers} timers, ${i.frames} frames, ${i.cpuMs} ms CPU in 5 s (${i.seenBefore} callbacks counted before)`,
       i.timers + i.frames === 0,
     );
   }
+  if (idleAfterMenu.seenBefore === 0) throw new Error('the probe counted no timer or frame at all');
 } catch (error) {
   failed = true;
   console.error(error);

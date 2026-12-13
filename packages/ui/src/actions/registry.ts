@@ -338,10 +338,9 @@ export const REGISTRY: readonly Action[] = [
     scope: 'course',
     frequency: 'L',
     priority: 1,
-    // The primary action: in the header, on phones at the foot of the screen in thumb reach; in
-    // the empty lecture list it sits inside the frame (vectorlab empty-states).
-    placement: (ctx) =>
-      ctx.empty ? everywhere('content') : { c: 'content', m: 'header', e: 'header' },
+    // The primary action: in the header, on phones at the foot of the screen in thumb reach. It
+    // keeps that place in the empty lecture list too, so it never jumps between states.
+    placement: { c: 'content', m: 'header', e: 'header' },
     visibleWhen: (ctx) => ctx.screen === 'course' && !ctx.readOnly,
   }),
   action({

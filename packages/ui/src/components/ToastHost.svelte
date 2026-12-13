@@ -1,19 +1,23 @@
 <!--
   The one toast (plan, Designsystem; ui-ux-passive): a polite live region that exists before the
   text, never takes focus, holds while hovered or focused, and has its action and a close button.
-  Compact (by CSS, whatever the host asks): above the bottom bar; medium and expanded: top
-  centre, below the bar. Errors stay.
+  Compact (by CSS, whatever the host asks): above the bottom bar. Medium and expanded: top
+  centre below the editor's bar; on every other screen at the bottom, because their header's
+  meta line sits where a top toast would land and is often what the toast is about. Errors
+  stay.
 -->
 <script lang="ts">
   import { m } from '@paigares/i18n/messages';
+  import { router } from '../lib/router.svelte';
   import { toasts } from '../lib/toast.svelte';
   import Icon from './Icon.svelte';
 
   let { position = 'top' }: { position?: 'top' | 'bottom' } = $props();
   const toast = $derived(toasts.current);
+  const place = $derived(router.route.name === 'editor' ? position : 'bottom');
 </script>
 
-<div class={['region', position]} role="status" aria-live="polite">
+<div class={['region', place]} role="status" aria-live="polite">
   {#if toast}
     {#key toast.id}
       <div

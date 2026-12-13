@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ApiEvent, Topic } from './model';
+import type { ApiError, ApiEvent, Topic } from './model';
 
 const calls: { cmd: string; args: unknown }[] = [];
 let answer: unknown = null;
@@ -96,7 +96,11 @@ describe('TauriBackend', () => {
     const sent = calls[0]?.args as { topics: Topic[]; events: { onmessage(m: unknown): void } };
     expect(sent.topics).toEqual(topics);
     // What the shell sends over the channel: the events of docs/api/test1.md §7 as JSON.
-    const error = { code: 'storage_full', msg_key: 'error.storage_full', retryable: true };
+    const error: ApiError = {
+      code: 'storage_full',
+      msg_key: 'error.storage_full',
+      retryable: true,
+    };
     const events: ApiEvent[] = [
       { type: 'save_failed', error },
       { type: 'saved' },

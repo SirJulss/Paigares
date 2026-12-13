@@ -132,4 +132,13 @@
     gap: var(--space-12);
     margin-top: var(--space-8);
   }
+
+  /* Phones held upright: Kurs anlegen keeps the full width the button had before the tap, and
+     Abbrechen sits under it as a text button, both in reach of the thumb. */
+  @media (max-width: 599px) {
+    .buttons {
+      display: grid;
+      gap: var(--space-8);
+    }
+  }
 </style>

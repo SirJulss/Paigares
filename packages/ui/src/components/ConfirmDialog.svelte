@@ -2,7 +2,8 @@
   The confirmation for what cannot be undone (plan: "Dialoge gibt es nur für Unumkehrbares";
   vectorlab surfaces): the title names the item, the text says it cannot be undone, Abbrechen
   has the first focus, the danger button names the action. A native modal <dialog> traps focus
-  and closes on Esc; focus returns to the trigger. An error stays inside the dialog.
+  and closes on Esc; focus returns to the trigger. An error stays inside the dialog. Centred from
+  600 px up; a bottom sheet below.
 -->
 <script lang="ts">
   import { m } from '@paigares/i18n/messages';
@@ -106,10 +107,37 @@
     margin-top: var(--space-24);
   }
 
+  /* Compact widths: a bottom sheet, so both buttons sit within thumb reach (plan: on compact
+   * widths a panel becomes a sheet). The danger action stacks on top, Abbrechen sits lowest,
+   * nearest the thumb. */
   @media (max-width: 599px) {
+    dialog {
+      width: 100%;
+      max-width: none;
+      margin: auto 0 0;
+      border-width: 1px 0 0;
+      border-radius: var(--radius-float) var(--radius-float) 0 0;
+      padding-bottom: max(var(--space-24), env(safe-area-inset-bottom));
+      box-shadow: var(--edge-highlight);
+      animation: rise var(--motion-200) var(--ease-out);
+    }
+
     .buttons {
       flex-direction: column-reverse;
       align-items: stretch;
+    }
+  }
+
+  @keyframes rise {
+    from {
+      transform: translateY(var(--space-24));
+      opacity: 0;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    dialog {
+      animation: none;
     }
   }
 </style>

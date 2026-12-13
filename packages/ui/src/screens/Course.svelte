@@ -60,6 +60,10 @@
   let starting = $state(false);
   let moreButton: HTMLButtonElement | undefined = $state();
   let nameInput: HTMLTextAreaElement | undefined = $state();
+  let metaLine: HTMLParagraphElement | undefined = $state();
+  /** Phones: the paper popover opens under the meta line, so the line that confirms each change
+   *  stays in view; wider screens keep it under ⋮. */
+  let paperRect = $state<DOMRect | undefined>();
   /** Enter and Esc exist only with a keyboard; touch and pen save by tapping outside. */
   let keyboardHint = $state(true);
   const uid = $props.id();
@@ -169,6 +173,7 @@
       provide('lecture.start', () => takeNotes()),
       provide('course.rename', () => startRename()),
       provide('course.paper', () => {
+        paperRect = ctx.width === 'compact' ? metaLine?.getBoundingClientRect() : undefined;
         paperOpen = true;
       }),
       provide('course.trash', () => trash()),
@@ -191,8 +196,8 @@
   aria-labelledby="{uid}-title"
 >
   <header class="screen-header">
-    <!-- The error card holds the one way back; the header offers nothing for a course that
-         could not be opened. -->
+    <!-- A course that could not be opened: the H1 says so, and the error card holds the ways
+         out (Erneut versuchen, Zurück), so the header offers no ‹, Mitschreiben or ⋮. -->
     <span class="back" hidden={course.failed}>
       <IconButton
         label={labelOf(back, locale)}
@@ -203,40 +208,47 @@
         onclick={() => void back.run(ctx)}
       />
     </span>
-    <div class="title-box">
+    <div class={['title-box', { renaming, invalid: renaming && renameError }]}>
       <!-- While renaming, the hidden H1 holds the draft and sizes the field, so a long name
-           wraps to a second line like the title instead of being clipped. -->
-      <h1 id="{uid}-title" class:hidden={renaming}>
-        {renaming ? draft || '\u00a0' : (course.data?.title ?? '')}
-      </h1>
+           wraps to a second line like the title instead of being clipped. The field's frame is
+           the title's resting box, so the text sits centred with equal padding above and below. -->
+      <div class="name">
+        <h1 id="{uid}-title" class:hidden={renaming}>
+          {renaming
+            ? draft || '\u00a0'
+            : course.failed
+              ? m.course_error_title()
+              : (course.data?.title ?? '')}
+        </h1>
+        {#if renaming}
+          <textarea
+            bind:this={nameInput}
+            bind:value={draft}
+            class="title-input"
+            rows="1"
+            enterkeyhint="done"
+            data-place="header"
+            aria-label={m.course_name_label()}
+            aria-invalid={renameError ? 'true' : undefined}
+            aria-describedby="{uid}-rename-help"
+            oninput={() => {
+              renameError = undefined;
+              draft = draft.replace(/\s*\n\s*/g, ' ');
+            }}
+            onblur={() => void saveRename()}
+            onkeydown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                void saveRename();
+              } else if (event.key === 'Escape') {
+                event.preventDefault();
+                renaming = false;
+              }
+            }}></textarea>
+        {/if}
+      </div>
       {#if course.loading && course.slow}
         <span class="title-skeleton" aria-hidden="true"></span>
-      {/if}
-      {#if renaming}
-        <textarea
-          bind:this={nameInput}
-          bind:value={draft}
-          class="title-input"
-          rows="1"
-          enterkeyhint="done"
-          data-place="header"
-          aria-label={m.course_name_label()}
-          aria-invalid={renameError ? 'true' : undefined}
-          aria-describedby="{uid}-rename-help"
-          oninput={() => {
-            renameError = undefined;
-            draft = draft.replace(/\s*\n\s*/g, ' ');
-          }}
-          onblur={() => void saveRename()}
-          onkeydown={(event) => {
-            if (event.key === 'Enter') {
-              event.preventDefault();
-              void saveRename();
-            } else if (event.key === 'Escape') {
-              event.preventDefault();
-              renaming = false;
-            }
-          }}></textarea>
       {/if}
     </div>
     {#if placeOf(start, ctx) === 'header' && !course.failed}
@@ -250,6 +262,21 @@
       >
         <Icon name="notebook-pen" />{labelOf(start, locale)}
       </Button>
+    {/if}
+    <!-- Phones: the foot bar sits in the header's DOM between the name and ⋮, so Tab reaches
+         Mitschreiben before ⋮ and the rows (spec AC6); CSS pins it to the foot. -->
+    {#if placeOf(start, ctx) === 'content' && ctx.width === 'compact' && !course.failed}
+      <div class="thumb">
+        <Button
+          variant="primary"
+          data-action={start.id}
+          data-place="content"
+          aria-busy={starting}
+          onclick={() => void start.run(ctx)}
+        >
+          <Icon name="notebook-pen" />{labelOf(start, locale)}
+        </Button>
+      </div>
     {/if}
     {#if !course.failed}
       <IconButton
@@ -266,16 +293,16 @@
   </header>
 
   <!-- The line under the name: what the course holds, or the rename hint or error. -->
-  <p class="meta" id="{uid}-rename-help" class:error={renameError}>
+  <p class="meta" id="{uid}-rename-help" class:error={renameError} bind:this={metaLine}>
     {#if renaming}
       {renameError ?? (keyboardHint ? m.course_rename_hint() : m.course_rename_hint_touch())}
     {:else if course.loading && course.slow}
       <span class="meta-skeleton" aria-hidden="true"></span>
     {:else if course.data}
-      {m.course_count_lectures({ count: lectures.length })}, {paperName(
-        course.data.paper.pattern,
-        course.data.paper.format,
-      )}
+      <!-- An empty course leaves out the count: the frame below says "Noch keine Vorlesung". -->
+      {lectures.length > 0
+        ? `${m.course_count_lectures({ count: lectures.length })}, `
+        : ''}{paperName(course.data.paper.pattern, course.data.paper.format)}
     {/if}
   </p>
 
@@ -284,6 +311,9 @@
       <div class="screen-message" role="alert" data-place="content">
         <p>{m.course_load_error()}</p>
         <div class="actions">
+          <Button variant="primary" onclick={() => void course.load()}>
+            {m.action_retry()}
+          </Button>
           <Button variant="secondary" onclick={() => router.go({ name: 'library' })}>
             {m.action_nav_back()}
           </Button>
@@ -307,19 +337,6 @@
         <div class="screen-message">
           <h3>{m.course_empty_title()}</h3>
           <p>{m.course_empty_body()}</p>
-          {#if ctx.width !== 'compact'}
-            <div class="actions">
-              <Button
-                variant="primary"
-                data-action={start.id}
-                data-place="content"
-                aria-busy={starting}
-                onclick={() => void start.run(ctx)}
-              >
-                <Icon name="notebook-pen" />{labelOf(start, locale)}
-              </Button>
-            </div>
-          {/if}
         </div>
       {:else}
         <ul>
@@ -352,20 +369,6 @@
       {/if}
     </section>
   {/if}
-
-  {#if placeOf(start, ctx) === 'content' && ctx.width === 'compact' && !course.failed}
-    <div class="thumb">
-      <Button
-        variant="primary"
-        data-action={start.id}
-        data-place="content"
-        aria-busy={starting}
-        onclick={() => void start.run(ctx)}
-      >
-        <Icon name="notebook-pen" />{labelOf(start, locale)}
-      </Button>
-    </div>
-  {/if}
 </main>
 
 {#if menuOpen}
@@ -378,7 +381,12 @@
 {/if}
 
 {#if paperOpen && course.data}
-  <Popover anchor={moreButton} label={m.paper_title()} onclose={() => (paperOpen = false)}>
+  <Popover
+    anchor={moreButton}
+    rect={paperRect}
+    label={m.paper_title()}
+    onclose={() => (paperOpen = false)}
+  >
     <div class="paper">
       <Segmented
         label={m.paper_pattern()}
@@ -407,35 +415,55 @@
     min-height: var(--size-target);
   }
 
-  .title-box > * {
+  .title-box > *,
+  .name > * {
     grid-area: 1 / 1;
+  }
+
+  .name {
+    display: grid;
+    min-width: 0;
   }
 
   .hidden {
     visibility: hidden;
   }
 
+  /* While renaming, the title's resting box becomes the field: same top, same height as
+     Mitschreiben (--size-target), the text centred in it with equal padding above and below.
+     It reaches --space-8 before the name, so the text does not move, and ends --space-8 before
+     Mitschreiben and ⋮, so its outline stays clear of them. */
+  .renaming {
+    margin-inline: calc(var(--space-8) * -1) var(--space-8);
+    border-radius: var(--radius-control);
+    padding-inline: var(--space-8);
+    background: var(--surface-raised);
+    outline: var(--focus-width) solid var(--focus);
+    outline-offset: var(--focus-offset);
+  }
+
+  .invalid {
+    outline-color: var(--danger);
+  }
+
+  /* The field is exactly as tall as the hidden H1 (one or more lines); the box around it draws
+     the frame and the focus outline. */
   .title-input {
-    align-self: stretch;
     width: 100%;
     min-width: 0;
     margin: 0;
     border: 0;
-    border-radius: var(--radius-control);
     padding: 0;
-    min-height: var(--size-target);
-    background: var(--surface-raised);
+    background: transparent;
     color: var(--text);
     font: var(--type-h1);
     overflow: hidden;
     overflow-wrap: anywhere;
     resize: none;
-    outline: var(--focus-width) solid var(--focus);
-    outline-offset: var(--focus-offset);
   }
 
-  .title-input[aria-invalid='true'] {
-    outline-color: var(--danger);
+  .title-input:focus-visible {
+    outline: none;
   }
 
   /* The meta line starts on the H1's left edge (after ‹ and the header gap) and keeps a gap
@@ -475,16 +503,28 @@
     font: var(--type-h4);
   }
 
+  /* Proportional figures: the tabular cut of Atkinson Hyperlegible Next has a foot on the 1 and
+     reads like a monospace label (profile: no monospace for small labels). One date per row,
+     so nothing needs to line up in columns. */
   .meta-row {
     color: var(--text-muted);
     font: var(--type-secondary);
-    font-variant-numeric: tabular-nums;
   }
 
   .paper {
     display: grid;
     gap: var(--space-16);
     max-width: calc(var(--space-64) * 6);
+  }
+
+  /* Both groups fill the popover's width, so Muster and Format line up, and the four Muster
+     segments keep one row on a 360 px phone (each segment still grows to fill its share). */
+  .paper :global(.track) {
+    display: flex;
+  }
+
+  .paper :global(.segment) {
+    padding-inline: var(--space-8);
   }
 
   .hint {

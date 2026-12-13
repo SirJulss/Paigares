@@ -36,11 +36,12 @@ Everything here is Test 1 only. Sync, server, Android, PDFs, search, recognition
 | `unsubscribe` | `{ id }` | null | Ends a subscription; unknown ids are ignored |
 
 - `OPS[name]` in `generated/api.ts` says how an operation travels: `bytesIn` (a `command_bin`: the request carries an ink batch), `bytesOut` (a `query_bin`: the answer is an ink batch). `TauriBackend` picks the command from it.
-- **Raw bodies.** Tauri sends a `Uint8Array` argument as the raw body of the IPC request on Linux, Windows and macOS (custom protocol). The shell reads it with `tauri::ipc::Request::body()` (`InvokeBody::Raw`) and answers bytes with `tauri::ipc::Response`, which the UI receives as an `ArrayBuffer`.
+- **Raw bodies.** Tauri sends a `Uint8Array` argument as the raw body of the IPC request on Linux, Windows and macOS (custom protocol). The shell reads it with `tauri::ipc::Request::body()` (`InvokeBody::Raw`) and answers bytes with `tauri::ipc::Response`, which the UI receives as an `ArrayBuffer`. On Linux this is checked in the real app (WebKitGTK, `e2e/app`): frames go in as raw bodies and ink batches come back as `ArrayBuffer`s. Where the WebView cannot send a body, Tauri falls back to `postMessage` and the frame arrives as a JSON array of numbers; the shell accepts that form too.
 - **Surface.** The shell exposes exactly these four commands. `call_bin` carries bytes, which ADR-0017's `call`/`subscribe` pair cannot; `unsubscribe` ends a subscription before its window closes. Android has no raw request bodies (Tauri's `ipc-protocol.js`); its transport is decided by SP-IPC-ANDROID (ADR-0017, Proposed) and is not part of Test 1. Whatever it decides carries the same call frame, so the core keeps one decoder.
 - **Errors** reject the `invoke` promise with an `ApiError` (`{code, msg_key, params?, retryable}`); `BackendError.from` wraps it.
 - **Events** travel as JSON over the Tauri `Channel`. They never carry stroke bytes, so they stay far below Tauri's 8 KiB direct-eval limit; the UI fetches bytes with `ink.strokes`.
 - **Windows.** The shell remembers which window opened which session and subscription, and closes them when the window closes or reloads.
+- **Data.** One core per app process, on `library.sqlite` in the platform's data directory of the app id; the environment variable `PAIGARES_DATA_DIR` names another directory (tests, support; `docs/runbooks/test-1.md`).
 
 ### 2.2 MockBackend
 

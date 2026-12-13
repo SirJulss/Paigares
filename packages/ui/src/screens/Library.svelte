@@ -94,11 +94,14 @@
   </header>
 
   {#if library.failed}
-    <section class="screen-frame" aria-labelledby="library-error">
+    <section class="screen-frame anchored" aria-labelledby="library-error">
       <div class="screen-message" role="alert" data-place="content">
-        <p id="library-error">{m.library_load_error()}</p>
-        <div class="actions">
-          <Button variant="secondary" onclick={() => void library.load()}>
+        <div class="copy">
+          <h2 id="library-error">{m.library_error_title()}</h2>
+          <p>{m.library_load_error()}</p>
+        </div>
+        <div class="foot">
+          <Button variant="primary" onclick={() => void library.load()}>
             {m.action_retry()}
           </Button>
         </div>
@@ -115,7 +118,7 @@
       {/if}
     </section>
   {:else if empty}
-    <section class="screen-frame empty" aria-labelledby="library-empty-title">
+    <section class="screen-frame anchored empty" aria-labelledby="library-empty-title">
       <div class="screen-message">
         <div class="copy">
           <h2 id="library-empty-title">{m.library_empty_title()}</h2>
@@ -200,22 +203,32 @@
     font-variant-numeric: proportional-nums;
   }
 
+  /* One resting affordance per row: the chevron (page-patterns, List). The course name is a
+     title, so it takes the text colour instead of the link colour. Scoped to the Library while
+     the Kurs and Papierkorb rounds run; base.css keeps the shared default. */
+  .screen-row .name {
+    color: var(--text);
+  }
+
   .create-row {
     border-bottom: 1px solid var(--border);
     padding: var(--space-16);
   }
 
-  /* Phones held upright: the frame hugs its two sentences instead of filling the screen, and the
-     action (or the form) sits at the foot of the page, outside the frame, in reach of the thumb.
+  /* Phones held upright: the frame hugs its text instead of filling the screen, and the action
+     (or the form) sits at the foot of the page, outside the frame, full width, in reach of the
+     thumb. The text block sits right above the action, so the explanation and the button (or the
+     form) read as one group; the free space stays between the header and the block. The empty
+     state and the error state use the same placement (.anchored).
      The frame's look moves from the section to the text block; the tokens stay the same. */
   @media (max-width: 599px) {
-    .library:has(.empty) {
+    .library:has(.anchored) {
       display: flex;
       flex-direction: column;
       min-height: 100dvh;
     }
 
-    .empty {
+    .anchored {
       display: flex;
       flex: 1;
       flex-direction: column;
@@ -225,14 +238,15 @@
       overflow: visible;
     }
 
-    .empty .screen-message {
+    .anchored .screen-message {
       display: flex;
       flex: 1;
       flex-direction: column;
       padding: 0;
     }
 
-    .empty .copy {
+    .anchored .copy {
+      margin-top: auto;
       border: 1px solid var(--border);
       border-radius: var(--radius-float);
       padding: var(--space-24);
@@ -240,9 +254,9 @@
       box-shadow: var(--edge-highlight);
     }
 
-    .empty .foot {
+    .anchored .foot {
       display: grid;
-      margin-top: auto;
+      margin-top: 0;
       padding-top: var(--space-24);
     }
   }

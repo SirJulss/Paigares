@@ -6,7 +6,7 @@
 <script lang="ts">
   import type { PenPreset, Prefs, PrefsSet } from '@paigares/api';
   import { m } from '@paigares/i18n/messages';
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import themeIndex from 'virtual:paigares/themes';
   import { provide } from '../actions/handlers';
   import { actionById } from '../actions/registry';
@@ -15,7 +15,6 @@
   import Button from '../components/Button.svelte';
   import IconButton from '../components/IconButton.svelte';
   import PenEditor from '../components/PenEditor.svelte';
-  import Popover from '../components/Popover.svelte';
   import Segmented from '../components/Segmented.svelte';
   import Switch from '../components/Switch.svelte';
   import { app } from '../lib/app.svelte';
@@ -36,17 +35,8 @@
   let failedAt: string | undefined = $state();
   let loadFailed = $state(false);
   let editing: number | undefined = $state();
-  let systemDark = $state(matchMedia('(prefers-color-scheme: dark)').matches);
   const penButtons: (HTMLButtonElement | undefined)[] = $state([]);
 
-  // The tone in use now: the card for it carries the accent ring.
-  const activeTone = $derived(
-    prefs?.appearance === 'light' || prefs?.appearance === 'dark'
-      ? prefs.appearance
-      : systemDark
-        ? 'dark'
-        : 'light',
-  );
   const themeCards = $derived(
     prefs
       ? ([
@@ -75,6 +65,18 @@
     void set('pens', { pens });
   }
 
+  // One row open at a time. An opened editor scrolls just far enough to show all of it (on a
+  // phone it unfolds below the fold); 'nearest' does nothing when it is already in view, and the
+  // jump is instant, so reduced motion needs no branch.
+  async function toggle(index: number) {
+    editing = editing === index ? undefined : index;
+    if (editing === undefined) return;
+    await tick();
+    document
+      .getElementById(`${uid}-pen-${index}`)
+      ?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+  }
+
   async function retry() {
     loadFailed = false;
     try {
@@ -84,18 +86,26 @@
     }
   }
 
+  // Escape on the open row or inside its pen editor folds it and returns focus to its row.
+  function foldOnEscape(event: KeyboardEvent) {
+    if (event.key !== 'Escape' || editing === undefined) return;
+    const target = event.target as HTMLElement | null;
+    const inside =
+      target === penButtons[editing] ||
+      target?.closest?.(`#${CSS.escape(`${uid}-pen-${editing}`)}`);
+    if (!inside) return;
+    event.preventDefault();
+    penButtons[editing]?.focus();
+    editing = undefined;
+  }
+
   onMount(() => {
     if (!app.prefs) void retry();
-    const scheme = matchMedia('(prefers-color-scheme: dark)');
-    const follow = (event: MediaQueryListEvent) => (systemDark = event.matches);
-    scheme.addEventListener('change', follow);
-    const unprovide = provide('nav.back', () => router.back());
-    return () => {
-      scheme.removeEventListener('change', follow);
-      unprovide();
-    };
+    return provide('nav.back', () => router.back());
   });
 </script>
+
+<svelte:window onkeydown={foldOnEscape} />
 
 {#snippet error(key: string)}
   {#if failedAt === key}<p class="error" role="alert">{m.settings_save_error()}</p>{/if}
@@ -117,19 +127,17 @@
   </header>
 
   {#if loadFailed}
-    <section class="screen-frame">
-      <div class="screen-message" role="alert" data-place="content">
-        <p>{m.error_generic()}</p>
-        <div class="actions">
-          <Button variant="secondary" onclick={retry}>{m.action_retry()}</Button>
-        </div>
-      </div>
-    </section>
+    <!-- page.error: one sentence that names what failed, and one way out; no card around it. -->
+    <div class="load-error" role="alert" data-place="content">
+      <p>{m.settings_load_error()}</p>
+      <Button variant="secondary" onclick={retry}>{m.action_retry()}</Button>
+    </div>
   {:else if prefs}
     <section class="section" aria-labelledby="{uid}-appearance">
       <h2 id="{uid}-appearance">{m.settings_appearance()}</h2>
       <Segmented
         label={m.appearance_mode()}
+        hideLabel
         options={[
           { value: 'auto', label: m.appearance_system() },
           { value: 'light', label: m.appearance_light() },
@@ -142,16 +150,20 @@
       <div class="themes">
         {#each themeCards as { tone, current } (tone)}
           <div class="theme-card">
-            <div class={['sample', { active: activeTone === tone }]} aria-hidden="true">
+            <label class="theme-name" for="{uid}-theme-{tone}">
+              {tone === 'light' ? m.theme_light() : m.theme_dark()}
+            </label>
+            <div class="sample" aria-hidden="true">
               <span class="paper" data-theme={current}>
                 <span class="stroke ink"></span>
                 <span class="stroke blue"></span>
                 <span class="stroke red"></span>
               </span>
             </div>
-            <label class="theme-field">
-              <span>{tone === 'light' ? m.theme_light() : m.theme_dark()}</span>
+            <!-- The app's own field: the native arrow gives way to the chevron the pen rows use. -->
+            <span class="select">
               <select
+                id="{uid}-theme-{tone}"
                 value={current}
                 data-place="row"
                 onchange={(event) =>
@@ -166,7 +178,8 @@
                   <option value={variant.id}>{themeLabel(variant)}</option>
                 {/each}
               </select>
-            </label>
+              <span class="select-chevron"><Icon name="chevron-right" /></span>
+            </span>
           </div>
         {/each}
       </div>
@@ -203,9 +216,9 @@
               type="button"
               class="pen-row"
               data-place="row"
-              aria-haspopup="dialog"
+              aria-controls="{uid}-pen-{i}"
               aria-expanded={editing === i}
-              onclick={() => (editing = editing === i ? undefined : i)}
+              onclick={() => void toggle(i)}
             >
               <span class="pen-icon">
                 <Icon name={toolIcon(pen.tool)} />
@@ -215,8 +228,22 @@
                 <span class="pen-name">{m.action_pen({ number: i + 1 })}</span>
                 <span class="pen-meta">{penSummary(pen)}</span>
               </span>
-              <span class="chevron"><Icon name="chevron-right" /></span>
+              <span class={['chevron', { open: editing === i }]}>
+                <Icon name="chevron-right" />
+              </span>
             </button>
+            {#if editing === i}
+              <!-- The pen editor opens in place under its row (disclosure), so it never covers
+                   another section; Escape folds it and returns focus to the row. -->
+              <div
+                class="pen-editor"
+                id="{uid}-pen-{i}"
+                role="group"
+                aria-label={m.action_pen({ number: i + 1 })}
+              >
+                <PenEditor {pen} {locale} onchange={(next) => setPen(i, next)} />
+              </div>
+            {/if}
           </li>
         {/each}
       </ul>
@@ -287,25 +314,18 @@
       {/if}
     </section>
   {:else}
-    <div class="screen-frame" aria-busy="true"></div>
+    <!-- page.loading: the header stays usable; skeleton sections appear after 100 ms (CSS delay,
+         no timer), each a heading bar over one control-sized block. -->
+    <div class="loading" aria-busy="true" aria-label={m.settings_title()}>
+      {#each [0, 1, 2] as i (i)}
+        <div class="skeleton-section">
+          <span class="bar"></span>
+          <span class="block"></span>
+        </div>
+      {/each}
+    </div>
   {/if}
 </main>
-
-{#if editing !== undefined && prefs}
-  {@const index = editing}
-  <Popover
-    anchor={penButtons[index]}
-    label={m.action_pen({ number: index + 1 })}
-    placement={{ side: 'below', align: 'start' }}
-    onclose={() => (editing = undefined)}
-  >
-    <PenEditor
-      pen={prefs.pens[index] ?? prefs.pens[0]}
-      {locale}
-      onchange={(pen) => setPen(index, pen)}
-    />
-  </Popover>
-{/if}
 
 <style>
   .section {
@@ -321,10 +341,11 @@
     font: var(--type-h3);
   }
 
-  /* Group headings one step above the field labels (type-label), one below the section h2. */
+  /* Group headings (Stifte, Gesten) share the field labels' type (Schreibhand, Mit dem Finger
+   * schreiben); the extra space above them marks the group. Four type sizes on the screen. */
   h3 {
     padding-top: var(--space-8);
-    font: var(--type-h4);
+    font: var(--type-label);
   }
 
   .hint {
@@ -342,22 +363,29 @@
     font: var(--type-secondary);
   }
 
+  /* Each card reads top to bottom as one unit: name, sample, select. Stacked cards sit further
+   * apart than the parts of one card. */
   .themes {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(calc(var(--space-64) * 4), 1fr));
-    gap: var(--space-16);
+    gap: var(--space-32) var(--space-16);
+  }
+
+  .theme-card {
+    display: grid;
+    gap: var(--space-8);
+  }
+
+  .theme-name {
+    font: var(--type-label);
   }
 
   /* The card sits on the current surface; only its page sample renders the chosen theme's
-   * tokens (paper, three inks). The sample of the tone in use carries the accent ring. */
+   * tokens (paper, three inks). No ring: the segmented control above already says which tone
+   * is in use, and a second accent ring read as focus. */
   .sample {
     display: flex;
     border-radius: var(--radius-paper);
-  }
-
-  .sample.active {
-    outline: var(--focus-width) solid var(--accent);
-    outline-offset: var(--focus-offset);
   }
 
   .sample .paper {
@@ -390,21 +418,40 @@
     background: var(--ink-red);
   }
 
-  .theme-field {
+  /* The theme field: the native arrow is replaced by the app's chevron, turned down, at the
+   * field's end; the whole field stays the native select (keyboard, screen readers, the
+   * platform's own list). */
+  .select {
+    position: relative;
     display: grid;
-    gap: var(--space-8);
-    margin-top: var(--space-12);
-    font: var(--type-label);
   }
 
   select {
+    appearance: none;
     min-height: var(--size-target);
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-control);
-    padding: 0 var(--space-8);
+    padding: 0 calc(var(--space-16) + var(--size-icon)) 0 var(--space-12);
     background: var(--surface-raised);
     color: var(--text);
     font: var(--type-body);
+    cursor: pointer;
+  }
+
+  select:focus-visible {
+    outline: var(--focus-width) solid var(--focus);
+    outline-offset: var(--focus-offset);
+  }
+
+  .select-chevron {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-end: var(--space-8);
+    display: inline-flex;
+    align-items: center;
+    color: var(--text-muted);
+    pointer-events: none;
+    transform: rotate(90deg);
   }
 
   .pens {
@@ -484,8 +531,61 @@
     font: var(--type-secondary);
   }
 
+  /* A switch sits at the end of its label's line, so the row keeps the hints' measure: on wide
+   * windows the switch stays next to the sentence it belongs to. */
   .rows {
     display: grid;
+    max-width: 65ch;
     gap: var(--space-4);
+  }
+
+  .load-error {
+    margin-top: var(--space-32);
+  }
+
+  .load-error p {
+    max-width: 65ch;
+    margin-bottom: var(--space-16);
+    text-wrap: pretty;
+  }
+
+  .chevron.open {
+    transform: rotate(90deg);
+  }
+
+  .pen-editor {
+    border-top: 1px solid var(--border);
+    padding: var(--space-16);
+  }
+
+  .loading {
+    animation: settings-appear 0s linear var(--motion-100) both;
+  }
+
+  .skeleton-section {
+    display: grid;
+    gap: var(--space-16);
+    margin-top: var(--space-32);
+  }
+
+  .skeleton-section span {
+    display: block;
+    border-radius: var(--radius-control);
+    background: var(--border);
+  }
+
+  .skeleton-section .bar {
+    width: 25%;
+    height: var(--space-16);
+  }
+
+  .skeleton-section .block {
+    height: var(--size-target);
+  }
+
+  @keyframes settings-appear {
+    from {
+      opacity: 0;
+    }
   }
 </style>

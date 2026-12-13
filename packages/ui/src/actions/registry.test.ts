@@ -83,20 +83,16 @@ describe('the registry', () => {
     ]);
   });
 
-  it('moves Mitschreiben into the empty lecture list', () => {
-    expect(resting({ screen: 'course', width: 'expanded', empty: true })).toEqual([
-      'nav.back',
-      'more.open',
-      'lecture.start',
-    ]);
+  it('keeps Mitschreiben in one place when the lecture list is empty', () => {
+    for (const width of ['compact', 'medium', 'expanded'] as const) {
+      const ctx = { screen: 'course', width } as const;
+      expect(placeOf(actionById('lecture.start'), { ...ctx, empty: true })).toBe(
+        placeOf(actionById('lecture.start'), ctx),
+      );
+    }
     expect(
       placeOf(actionById('lecture.start'), { screen: 'course', width: 'expanded', empty: true }),
-    ).toBe('content');
-  });
-
-  it('moves Mitschreiben into the empty lecture list', () => {
-    const ctx = { screen: 'course', width: 'expanded', empty: true } as const;
-    expect(placeOf(actionById('lecture.start'), ctx)).toBe('content');
+    ).toBe('header');
   });
 
   it('gives the course one primary action', () => {

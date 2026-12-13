@@ -23,8 +23,8 @@ Skills: `vectorlab-ux-skills:page-patterns` (canvas exception E2), `vectorlab-ux
 - **Eraser popover** (tap the active eraser): Radiert (Ganze Striche, Genau), Größe (Klein, Mittel, Groß).
 - **Selection toolbar** (≤ 6): Farbe, Kopieren, Auf Seite verschieben…, Löschen. It sits above the selection, flips below when there is no room, and aligns with the selection's edge on the side of the free hand (left edge for right-handers).
 - **Ansicht menu:** Seitenübersicht, then the zoom group (Verkleinern, Seitenbreite, Vergrößern). Zoom sits here, not in ⋮, because Ansicht would otherwise hold a single entry (deviation from the plan's ⋮ list, see Open questions).
-- **⋮ menu:** Einfügen (only with something copied), Mit dem Finger schreiben (a checkbox item), Seite in den Papierkorb, Vorlesung in den Papierkorb, Einstellungen….
-- **Seitenübersicht:** a full-height sheet (slide-over on medium and expanded, full screen on compact) with one thumbnail per page; tapping one scrolls there and closes the sheet; Esc closes.
+- **⋮ menu:** Einfügen (only with something copied), Mit dem Finger schreiben (a checkbox item: the hand icon, and its state as a box at the trailing edge, empty when off), Seite in den Papierkorb, Vorlesung in den Papierkorb, Einstellungen….
+- **Seitenübersicht:** a full-height sheet (slide-over on medium and expanded, full screen on compact) with one thumbnail per page, the blank page after the last one with a dashed edge and "Leere Seite"; tapping one scrolls there and closes the sheet; Esc closes.
 - **Page share:** compact ≥ 80 %, medium ≥ 88 %, expanded ≥ 90 %: only the bar is not page.
 
 ## Behaves
@@ -57,6 +57,9 @@ No real product opened (UXKIN unreachable). Conventions of pen note apps: a top 
 | `pen_type`, `pen_width` | Stiftart, Breite | Pen type, Width | |
 | `eraser_mode`, `eraser_stroke`, `eraser_precise` | Radiert: Ganze Striche, Genau | Erases: Whole strokes, Precisely | |
 | `editor_page_of` | Seite 3 von 12 | Page 3 of 12 | indicator, tabular figures |
+| `editor_blank_page` | Leere Seite | Blank page | the empty page after the last one (A4): indicator and its Seitenübersicht tile, which has a dashed edge; it becomes Seite n with its first stroke |
+| `editor_tools_label`, `editor_pages_label` | Werkzeuge; Seiten von Vorlesung 8 | Tools; Lecture 8 pages | accessible names of the bar and the page stack; the screen is the `main` landmark with a hidden h1 "Vorlesung 8" |
+| `editor_title_fallback` | Vorlesung | Lecture | the hidden h1 when neither the lecture nor its course opened (error state); popovers, menus and the page overview sit inside the `main` landmark |
 | `editor_back_named` | Theoretische Informatik, zurück | Theoretische Informatik, back | accessible name of Zurück on expanded, where it shows the course name (WCAG 2.5.3: the name starts with the visible text) |
 | `action_pages_overview` | Seitenübersicht | Page overview | |
 | `action_move_to_page` | Auf Seite verschieben… | Move to page… | |
@@ -137,7 +140,7 @@ Rows 1, 2 (pen path) belong to the ink engine and its bench; the editor adds no 
 
 | Date | Loop | Minimalismus | Gesamtwirkung hell | Gesamtwirkung dunkel | Praktikabilität | Zu viel? | Result | Evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| | 1 | | | | | | not run | none yet |
+| 13 December 2026 | 3 | 9 | 8 | 8 | 8 | Nein | blocked (uncalibrated; Gesamtwirkung and Praktikabilität stay at 8, bar 9) | [docs/reviews/editor/2026-12-13/](../reviews/editor/2026-12-13/summary.md) |
 
 ## Open questions
 
