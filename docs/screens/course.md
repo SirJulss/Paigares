@@ -30,7 +30,7 @@ Skills: `vectorlab-ux-skills:page-patterns`, `vectorlab-ux-skills:surfaces`.
    - **The newest lecture** fills the first grid row: its last pages side by side, one per column, at most as many as there are columns (4, 3, 2), ending on its last page. With fewer pages, the rest of the row stays empty. With more pages than columns, the leftmost shown sheet carries the stack edges (below), which say that earlier pages lie behind it. Under the row, on the first column's left edge: the title "Vorlesung 8" and the meta line "06.12.2026, 3 Seiten".
    - **Every older lecture** is a tile in one column: its page 1 as a sheet, and when the lecture has more pages, at most two stack edges behind it (2 pages: one edge; 3 or more: two edges). Each edge is a sheet outline offset by `--space-4` right and down from the one in front, in `--paper` with `--paper-edge`; nothing else marks the stack. Under the sheet: the title and the meta line.
    - **Sheets** are paper: `--paper` with a 1 px `--paper-edge` border, `--radius-paper`, **no shadow** in any theme. The thumbnail (`thumb.ready`) fills the sheet; the page's ink is painted as the editor paints it (same renderer, theme and paper tone, `packages/ink/src/thumbs/types.ts`).
-   - **Title and meta:** the title in `--type-label` (16/24, 500) and `--text`; the meta line under it in `--type-secondary` (14/21) and `--text-muted`. The title is not in the link colour: the whole tile is the link. The space between sheet and title is `--space-12` (`--space-16` under a stack, so the edges never touch the title).
+   - **Title and meta:** the title in `--type-label` (16/24, 500) and `--text`; the meta line under it in `--type-secondary` (14/21) and `--text-muted`. The title is not in the link colour: the whole tile is the link. The space between sheet and title is `--space-16` under every sheet, with or without a stack: room for the stack edges, so the edges never touch the title and the titles of a row line up (built so on 13 December 2026; an earlier draft had `--space-12` without a stack).
    - **Colour:** only Mitschreiben uses the accent. Focus rings use `--focus`. The ink in the thumbnails is the only other colour on the screen.
 3. **Mitschreiben at the foot** on compact (unchanged, below).
 
@@ -145,6 +145,8 @@ Unchanged: three controls at rest. The sheets and tiles are page content, not co
 | Expanded | 3 | ≤ 12 |
 | ⋮ menu; paper popover | 3; 2 groups of content choices | ≤ 6 |
 
+The two pager buttons render through the registry: until `lectures.older` and `lectures.newer` are registered (shell group), the screen shows the range line and the newest 50 lectures only.
+
 Gestures: none beyond tap and scroll. Keyboard: the grid keys above join the shortcut list (`shortcut.ts`, shell group).
 
 ## States
@@ -185,7 +187,7 @@ Gestures: none beyond tap and scroll. Keyboard: the grid keys above join the sho
 
 | What | Target | How it is measured |
 | --- | --- | --- |
-| Open the course (row 5) | p95 ≤ 100 ms from the tap to the paint with header, titles and pending sheets | `performance.measure('course.open')`, e2e on the demo data and the long course |
+| Open the course (row 5) | p95 ≤ 100 ms from the tap to the paint with header, titles and pending sheets | `performance.measure('course.open')` (built from the screen's start to that paint; the tap itself lies in the library), e2e on the demo data and the long course |
 | A cached thumbnail | painted within 100 ms of the course open, every visible one | `course.thumbs.cached`, back from the editor with no change |
 | A thumbnail not cached | first paint within 300 ms on a desktop, per visible tile (≤ 700 ms Android, measured from Test 2) | `course.thumbs.first-screen`, cold painter, the long course |
 | Idle (row 12) | 0 timers, intervals, animation frames and idle callbacks over 3 s once the thumbnails are painted | the wake-up counter of the test build |
@@ -244,7 +246,7 @@ A page is filled top to bottom from y = 95 (page 1: the heading first, then y = 
 | Vorlesung 2 | 25.10.2026 | 1 | page 1 to 70 % |
 | Vorlesung 1 | 18.10.2026 | 2 | page 1 full, page 2 to 30 % |
 
-That is 24 pages, 23 with ink, about 1,900 strokes in all; the mock holds them in memory (about 300 KB).
+That is 24 pages, 23 with ink, about 5,000 strokes (about 600 KB of stroke bytes); with the other courses the demo holds about 6,400 strokes and 780 KB in memory and seeds in about 150 ms in Node.
 
 ### The other courses (lighter)
 
@@ -266,6 +268,8 @@ The English demo uses the course names of `DEMO_COURSES.en` with the same data.
 - One lecture of Programmieren in the trash, as today (Vorlesung 15, trashed one hour before `now`), so lecture numbers stay unique.
 - **One page in the trash:** Vorlesung 7 of Theoretische Informatik had a sixth page, with ink to 20 %, trashed on 12 December 2026 at 18:00. The Papierkorb lists it as "Seite 6, Vorlesung 7, Theoretische Informatik"; the Kurs screen still says 5 Seiten.
 
-### What the mock needs
+### How the demo is seeded
 
-`MockBackend` can seed a course, a lecture with its first page and ink today. The demo also needs to seed further pages of a lecture and a trashed page: a `seedPage(course, section, number, createdAt, trashedAt?)` next to `seedLecture` (in `packages/api/src/mock.ts`, outside this group's paths; requested). The thumbnails-pending state needs the painter to be held in tests (a query flag the Kurs screen passes to the painter, `?thumbs=hold`), not a delay in the backend.
+`demoBackend` (in `packages/api/src/demo.ts`) seeds courses, lectures and the ink of first pages directly (`seedCourse`, `seedLecture`, `seedInk`). Every further page comes into being the way the contract makes pages, with its first ink: `ink.add` with `new_page`, in a seeding session that is closed afterwards; the trashed page goes through `page.trash`. The backend answers calls from outside only once the seed is in, and its latency (`latency=1500`) applies to those calls only. No `seedPage` in `mock.ts` is needed. Dates: the dates above hold when `now` is in the week from 13 December 2026, 09:00; at other times every date moves by whole weeks. Theoretische Informatik is first in the library because the trashed page (12 December 2026, 18:00) is its latest change.
+
+The thumbnails-pending state holds the painter (`?thumbs=hold`, `ThumbnailPainterOptions.hold`), not the backend.

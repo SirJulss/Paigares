@@ -12,6 +12,7 @@
 import { decodeInkBatch, type DocId } from '@paigares/api';
 import type { FromRenderer, Painted, PaintJob, StrokePut, ToRenderer } from '../render/protocol';
 import {
+  SLICE_MS,
   canRenderInWorker,
   mainRenderer,
   workerRenderer,
@@ -135,6 +136,10 @@ class Painter implements ThumbnailPainter {
   #inflight:
     | { key: string; resolve: (image: Painted) => void; reject: (reason: unknown) => void }
     | undefined;
+
+  /** Yields between slices of work on this thread; made by the first slice that is over. */
+  #tick: MessageChannel | undefined;
+  readonly #resumes: (() => void)[] = [];
 
   #painted = 0;
   #hits = 0;
@@ -278,6 +283,11 @@ class Painter implements ThumbnailPainter {
     this.#cache.clear();
     this.#renderer?.destroy();
     this.#renderer = undefined;
+    // A load that waits between two slices ends at its next step.
+    for (const resume of this.#resumes.splice(0)) resume();
+    this.#tick?.port1.close();
+    this.#tick?.port2.close();
+    this.#tick = undefined;
   }
 
   // ----- the queue -----
@@ -408,7 +418,35 @@ class Painter implements ThumbnailPainter {
       throw new Error('the ink batch belongs to another page');
     }
     if (batch.records.length === 0) return { rev: batch.rev, put: [] };
-    return { rev: batch.rev, put: strokesOf(await this.#mainCore(), batch.records) };
+    // The stroke boxes, on this thread in slices, so a full page never holds up a tap.
+    const core = await this.#mainCore();
+    let start = performance.now();
+    const steps = strokesOf(core, batch.records, () => performance.now() - start >= SLICE_MS);
+    for (;;) {
+      if (this.#disposed) {
+        steps.return([]);
+        throw abortError();
+      }
+      const step = steps.next();
+      if (step.done) return { rev: batch.rev, put: step.value };
+      await this.#breathe();
+      start = performance.now();
+    }
+  }
+
+  /** A turn of the event loop without a timer, so input and painting get in between slices. */
+  #breathe(): Promise<void> {
+    if (!this.#tick) {
+      this.#tick = new MessageChannel();
+      // One message per waiting slice; two loads can take turns (the job in line and one that
+      // was replaced meanwhile).
+      this.#tick.port1.onmessage = () => this.#resumes.shift()?.();
+    }
+    const tick = this.#tick;
+    return new Promise((resolve) => {
+      this.#resumes.push(resolve);
+      tick.port2.postMessage(0);
+    });
   }
 
   // ----- the renderer -----
@@ -419,7 +457,8 @@ class Painter implements ThumbnailPainter {
     let renderer: Renderer | undefined;
     if (!this.#mainOnly) {
       try {
-        if (this.#workerFactory) renderer = rendererOf(this.#workerFactory(), this.#wasm, onFailure);
+        if (this.#workerFactory)
+          renderer = rendererOf(this.#workerFactory(), this.#wasm, onFailure);
         else if (canRenderInWorker()) renderer = workerRenderer(this.#wasm, onFailure);
       } catch {
         // No worker under this page (its script was refused, for example): the main thread paints.

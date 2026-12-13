@@ -150,7 +150,7 @@ test('a fresh stroke stays on the screen when the ink of its page arrives from t
 
   // The core refuses the first stroke for good, so the editor loads the page again, and that
   // answer is 700 ms on its way: it shows the page before the second stroke.
-  await probe(page, { firstAdd: 'refuse', slow: { 'ink.page': 700 } });
+  await probe(page, { firstAdd: 'refuse', late: { 'ink.page': 700 } });
   await path(cdp, dash(x, stage.y + 250));
   await expect.poll(() => count(page, 'ink.page')).toBe(1);
   await path(cdp, dash(x, stage.y + 420));
@@ -187,7 +187,7 @@ test('a stroke written before the ink of its own page arrived stays on the scree
   const inked = await shot(page, first);
 
   // Every `ink.page` answer takes 600 ms from now on. Leave and open the lecture again.
-  await probe(page, { slow: { 'ink.page': 600 } });
+  await probe(page, { late: { 'ink.page': 600 } });
   const hash = new URL(page.url()).hash;
   await page.evaluate(() => (location.hash = '#/'));
   await expect(page.locator('.stage')).toHaveCount(0);
@@ -350,7 +350,9 @@ test('writing on A4 paper reads the page list only when a stroke made a page', a
   }
   // The core's events of the last stroke have arrived by now.
   await page.waitForTimeout(200);
-  expect(await count(page, 'ink.add')).toBe(6);
+  // Each stroke went to the core in the task of its own pen-up (budget row 9 starts there).
+  const adds = (await calls(page)).filter((c) => c.op === 'ink.add');
+  expect(adds.map((c) => c.atLift)).toEqual([true, true, true, true, true, true]);
   expect(await count(page, 'page.list')).toBe(0);
   expect(await sheetHeights(page)).toHaveLength(2);
 

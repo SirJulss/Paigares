@@ -36,6 +36,8 @@ export interface ThumbPage {
   /**
    * The course's paper. The pattern is part of the cache key. With `format: 'endless'` the
    * thumbnail shows the top of the page in A4 proportions; `inkBottom` is not needed for that.
+   * Its pattern starts at the top of the sheet, as on the first page of a strip; on a later page
+   * the editor continues the strip's pattern, which can sit up to one grid step differently.
    */
   paper: Paper;
 }
@@ -89,7 +91,10 @@ export interface ThumbnailPainterOptions {
    * in idle slices, whose canvas the painter turns into an ImageBitmap. Tests pass a fake.
    */
   renderer?: () => Worker;
-  /** Cache limits; evicted bitmaps are closed. Defaults: 64 entries and 32 MiB (row 8). */
+  /**
+   * Cache limits; evicted bitmaps are closed. Defaults: 64 entries and 32 MiB (row 8). The
+   * bitmap painted last always stays, also when it alone is over the byte limit.
+   */
   cache?: { entries?: number; bytes?: number };
   /**
    * Holds every paint until `release()` (state `course-thumbs-pending` in screenshots and
@@ -102,20 +107,25 @@ export interface ThumbnailPainterOptions {
 export interface PaintOptions {
   /**
    * Aborts a waiting job: the promise rejects with an `AbortError` and the worker skips the job.
-   * The screen aborts every waiting job when it navigates (row 7).
+   * The screen aborts every waiting job when it navigates (row 7). The one job the renderer
+   * already has cannot stop: it is finished off the main thread and cached, and only its
+   * promise rejects.
    */
   signal?: AbortSignal;
-  /** Lower runs first; the screen passes the item's index, so the newest lecture paints first. */
+  /**
+   * Lower runs first; the screen passes the item's index, so the newest lecture paints first.
+   * Default 0. Jobs of equal priority run in the order they were asked for.
+   */
   priority?: number;
 }
 
 /** Counters for tests and the budget runs (docs/screens/course.md, "Performance"). */
 export interface ThumbStats {
-  /** Paints the worker finished since creation. */
+  /** Paints the renderer finished since creation, those thrown away as stale included. */
   painted: number;
-  /** Calls answered from the cache. */
+  /** Calls of `paint` and `peek` answered from the cache. */
   hits: number;
-  /** Jobs waiting now. */
+  /** Jobs waiting or being painted now; 0 means the painter has nothing to do. */
   queued: number;
   /** Bitmaps in the cache and their size in bytes (width × height × 4). */
   entries: number;

@@ -7,6 +7,7 @@ import {
   core,
   dash,
   editorReady,
+  mockOf,
   newCourse,
   pagesOf,
   path,
@@ -44,6 +45,12 @@ test('opening a lecture records the reading position without showing the page in
   await expect.poll(async () => (await pagesOf(page))[0]?.strokes).toBe(1);
   await expect(page.locator('.indicator')).toHaveCount(0);
 
+  // A scroll shows the indicator, as before, and it goes again by itself.
+  await page.mouse.move(stage.x + stage.width * 0.5, stage.y + 300);
+  await page.mouse.wheel(0, 300);
+  await expect(page.locator('.indicator')).toHaveText('Seite 1 von 1');
+  await expect(page.locator('.indicator')).toHaveCount(0);
+
   // Opening it again from the course records it again, once per opening.
   await probe(page);
   const hash = new URL(page.url()).hash;
@@ -66,10 +73,16 @@ test('picking Rot in the pen popover turns the pen red, in the demo too', async 
   page.on('console', (m) => {
     if (m.type() === 'error') errors.push(m.text());
   });
+  // The first lecture of the demo's first course, by its address.
   await page.goto('/?mock=demo');
-  await page.locator('.screen-row').first().click();
-  await expect(page.locator('[data-action="lecture.start"]').first()).toBeVisible();
-  await page.locator('.screen-row').first().click();
+  await page.waitForFunction((name) => name in globalThis, mockOf);
+  const { courses } = await core<{ courses: { id: string }[] }>(page, 'library.list');
+  const course = courses[0]?.id ?? '';
+  const { sections } = await core<{ sections: { id: string }[] }>(page, 'course.get', { course });
+  await page.evaluate(
+    (hash) => (location.hash = hash),
+    `#/course/${course}/lecture/${sections[0]?.id ?? ''}`,
+  );
   await editorReady(page);
 
   // The colour of a token, as the browser resolves it.

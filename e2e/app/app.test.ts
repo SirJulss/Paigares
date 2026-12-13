@@ -268,6 +268,33 @@ test('quit and start again: the stroke is there', async (t) => {
   });
 });
 
+test('written without scrolling, quit and start again: the lecture reopens', async (t) => {
+  await withDataDir(async (dir) => {
+    let at: Place | undefined;
+    const first = await App.start(dir);
+    try {
+      at = await createCourse(first, COURSE);
+      await writeStroke(t, first, at, 0.3);
+      // No scroll: opening the lecture told the core where the person reads.
+      await waitFor(
+        'the reading position of the opened lecture',
+        () => first.core<{ position?: { page: string } }>('position.last'),
+        (last) => last.position?.page === at?.page,
+      );
+      await first.quit();
+    } finally {
+      await first.stop();
+    }
+    const where = at;
+    await withApp(dir, async (app) => {
+      // Closed less than 2 h ago: the app opens the lecture, not the Bibliothek.
+      assert.deepEqual(await place(app), where);
+      await app.editorReady();
+      assert.equal(await strokes(app, where), 1);
+    });
+  });
+});
+
 test('kill -9 right after an acknowledged stroke: nothing saved is lost', async (t) => {
   await withDataDir(async (dir) => {
     let at: Place | undefined;

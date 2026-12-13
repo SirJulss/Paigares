@@ -6,14 +6,37 @@
 
 const BOGUS = '00000000000000000000000000';
 
-async function openCourse(page, index = 0) {
-  await page.locator('.screen-row').nth(index).click();
+/** Opens a course of the library: by its row index, or by a pattern of its name. */
+async function openCourse(page, which = 0) {
+  if (which instanceof RegExp) await page.getByRole('link', { name: which }).first().click();
+  else await page.locator('.screen-row').nth(which).click();
   await page.locator('[data-action="lecture.start"]').first().waitFor();
 }
 
+/** The demo course with one lecture and no ink (packages/api/src/demo.ts). */
+const ONE_LECTURE = /^(Interkulturelle Kommunikation|Intercultural Communication)/;
+/** The long demo course: 14 lectures. */
+const LONG = /^(Programmieren|Programming)/;
+
+/**
+ * Waits until every sheet of the Kurs grid within the viewport shows its preview (sheets further
+ * down are painted only when they come near).
+ */
+async function thumbsPainted(page) {
+  await page.locator('[data-thumb]').first().waitFor();
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll('[data-thumb]')].every((el) => {
+      const r = el.getBoundingClientRect();
+      const visible = r.bottom > 0 && r.top < innerHeight;
+      return !visible || el.getAttribute('data-thumb') === 'ready';
+    }),
+  );
+}
+
+/** Opens the newest lecture's first shown page from the Kurs grid. */
 async function openLecture(page, course = 0) {
   await openCourse(page, course);
-  await page.locator('.screen-row').first().click();
+  await page.locator('.grid-item').first().click();
   await page.locator('.stage canvas').first().waitFor();
   await page.waitForTimeout(300);
 }
@@ -121,12 +144,49 @@ export const STATES = [
   { screen: 'library', name: 'library-error', query: '?mock=fail', setup: async () => {} },
 
   // Kurs
-  { screen: 'course', name: 'course-ready', setup: (page) => openCourse(page) },
+  {
+    screen: 'course',
+    name: 'course-ready',
+    allThemes: true,
+    setup: async (page) => {
+      await openCourse(page);
+      await thumbsPainted(page);
+    },
+  },
+  {
+    // The painter held back: every sheet is plain paper (thumb.pending).
+    screen: 'course',
+    name: 'course-thumbs-pending',
+    query: '?mock=demo&thumbs=hold',
+    setup: async (page) => {
+      await openCourse(page);
+      await page.locator('[data-thumb="pending"]').first().waitFor();
+    },
+  },
+  {
+    // Vorlesung 3 of the first course has no ink: a blank sheet with the course's grid.
+    screen: 'course',
+    name: 'course-lecture-blank',
+    setup: async (page) => {
+      await openCourse(page);
+      await page.getByRole('link', { name: /^(Vorlesung|Lecture) 3, / }).scrollIntoViewIfNeeded();
+      await thumbsPainted(page);
+    },
+  },
+  {
+    screen: 'course',
+    name: 'course-long',
+    setup: async (page) => {
+      await openCourse(page, LONG);
+      await thumbsPainted(page);
+    },
+  },
   {
     screen: 'course',
     name: 'course-menu',
     setup: async (page) => {
       await openCourse(page);
+      await thumbsPainted(page);
       await page.locator('[data-action="more.open"]').click();
     },
   },
@@ -135,6 +195,7 @@ export const STATES = [
     name: 'course-rename',
     setup: async (page) => {
       await openCourse(page);
+      await thumbsPainted(page);
       await page.locator('[data-action="more.open"]').click();
       await page.locator('[role="menu"] [data-action="course.rename"]').click();
     },
@@ -145,6 +206,7 @@ export const STATES = [
     name: 'course-rename-invalid',
     setup: async (page) => {
       await openCourse(page);
+      await thumbsPainted(page);
       await page.locator('[data-action="more.open"]').click();
       await page.locator('[role="menu"] [data-action="course.rename"]').click();
       const field = page.getByRole('textbox').first();
@@ -157,6 +219,7 @@ export const STATES = [
     name: 'course-paper',
     setup: async (page) => {
       await openCourse(page);
+      await thumbsPainted(page);
       await page.locator('[data-action="more.open"]').click();
       await page.locator('[role="menu"] [data-action="course.paper"]').click();
     },
@@ -165,8 +228,8 @@ export const STATES = [
     screen: 'course',
     name: 'course-empty',
     setup: async (page) => {
-      // The last demo course has one lecture; moving it to the trash empties the course.
-      await openLecture(page, 6);
+      // The demo course with one lecture; moving it to the trash empties the course.
+      await openLecture(page, ONE_LECTURE);
       await page.locator('[data-action="more.open"]').click();
       await page.locator('[role="menu"] [data-action="lecture.trash"]').click();
       await page.locator('[data-action="lecture.start"]').first().waitFor();
@@ -284,7 +347,7 @@ export const STATES = [
       await page.locator('[role="menu"] [data-action="course.paper"]').click();
       await page.getByRole('radio', { name: /Endlos|Endless/ }).check();
       await page.keyboard.press('Escape');
-      await page.locator('.screen-row').first().click();
+      await page.locator('.grid-item').first().click();
       await page.locator('.stage canvas').first().waitFor();
       await page.waitForTimeout(300);
     },

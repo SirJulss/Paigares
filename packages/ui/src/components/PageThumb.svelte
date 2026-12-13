@@ -9,50 +9,35 @@
   tile near the viewport. Nothing here runs a timer or an animation frame.
 -->
 <script lang="ts" module>
-  import type { DocId, Paper } from '@paigares/api';
-  import type { InkTheme } from '@paigares/ink';
+  import {
+    createThumbnailPainter,
+    wasmBytes,
+    type InkTheme,
+    type PaperTone,
+    type ThumbnailPainter,
+    type ThumbPage,
+  } from '@paigares/ink';
 
-  /** The paper tone a preview is painted for. */
-  export type PaperTone = InkTheme['tone'];
-
-  /** A page to preview: `PageSummary` and the course's paper (ink/src/thumbs/types.ts). */
-  export interface ThumbPage {
-    id: DocId;
-    rev: number;
-    strokes: number;
-    paper: Paper;
-  }
-
-  /**
-   * What the screen needs of the thumbnail painter (packages/ink/src/thumbs/types.ts,
-   * `ThumbnailPainter`).
-   */
-  export interface Painter {
-    paint(
-      page: ThumbPage,
-      ink: () => Promise<Uint8Array>,
-      width: number,
-      tone: PaperTone,
-      options?: { signal?: AbortSignal; priority?: number; dpr?: number },
-    ): Promise<ImageBitmap>;
-    peek(page: ThumbPage, width: number, tone: PaperTone, dpr?: number): ImageBitmap | undefined;
-    invalidate(page: DocId, rev?: number): void;
-    setThemes(themes: Record<PaperTone, InkTheme>): void;
-    release(): void;
-  }
+  export type { PaperTone, ThumbPage };
+  export type Painter = ThumbnailPainter;
 
   let painter: Promise<Painter> | undefined;
   let painterThemes: string | undefined;
 
   /**
-   * The app's one painter. `key` names the theme the colours come from: a different key repaints
-   * every preview (a theme change clears the cache), the same key keeps the cache.
+   * The app's one painter (packages/ink/src/thumbs). `key` names the theme the colours come
+   * from: a different key repaints every preview (a theme change clears the cache), the same key
+   * keeps the cache, so the way back from the editor shows cached previews at once. `?thumbs=hold`
+   * holds every paint (the thumbnails-pending state of tests and screenshots).
    */
   export function thumbPainter(themes: () => Record<PaperTone, InkTheme>, key: string) {
     if (!painter) {
       painterThemes = key;
       const hold = new URLSearchParams(location.search).get('thumbs') === 'hold';
-      painter = createPainter(themes(), hold);
+      const start = themes();
+      painter = wasmBytes().then((wasm) =>
+        createThumbnailPainter({ themes: start, wasm, ...(hold ? { hold } : {}) }),
+      );
     } else if (painterThemes !== key) {
       painterThemes = key;
       const next = themes();
@@ -61,82 +46,10 @@
     return painter;
   }
 
-  async function createPainter(
-    themes: Record<PaperTone, InkTheme>,
-    hold: boolean,
-  ): Promise<Painter> {
-    return stubPainter(themes, hold);
-  }
+  /** How close to the viewport a sheet or tile counts as near: 200 CSS px (spec). */
+  const NEAR_PX = 200;
 
-  /**
-   * Stand-in until the painter of packages/ink/src/thumbs lands: paper and its pattern only.
-   * Same contract: cache by page, rev, width bucket, tone and paper; `hold` until `release()`.
-   */
-  function stubPainter(start: Record<PaperTone, InkTheme>, hold: boolean): Painter {
-    let themes = start;
-    let held: (() => void)[] | undefined = hold ? [] : undefined;
-    const cache = new Map<string, ImageBitmap>();
-    const bucket = (px: number) => [160, 240, 320, 400, 480, 640].find((b) => px <= b) ?? 640;
-    const keyOf = (page: ThumbPage, width: number, tone: PaperTone, dpr = 1) =>
-      `${page.id}|${page.rev}|${bucket(width * dpr)}|${tone}|${page.paper.pattern}|${page.paper.format}`;
-    return {
-      async paint(page, _ink, width, tone, options = {}) {
-        const key = keyOf(page, width, tone, options.dpr);
-        const hit = cache.get(key);
-        if (hit) return hit;
-        if (held) await new Promise<void>((resolve) => held?.push(resolve));
-        if (options.signal?.aborted) throw new DOMException('aborted', 'AbortError');
-        const theme = themes[tone];
-        const w = bucket(width * (options.dpr ?? 1));
-        const h = Math.round((w * 297) / 210);
-        const canvas = new OffscreenCanvas(w, h);
-        const ctx = canvas.getContext('2d');
-        if (!ctx) throw new Error('no 2d context');
-        ctx.fillStyle = theme.paper;
-        ctx.fillRect(0, 0, w, h);
-        const mm = w / 210;
-        ctx.strokeStyle = theme.ruleMinor;
-        ctx.fillStyle = theme.ruleDot;
-        ctx.lineWidth = Math.max(1, 0.12 * mm);
-        const pattern = page.paper.pattern;
-        ctx.beginPath();
-        if (pattern === 'grid') {
-          for (let x = 5; x < 210; x += 5) ctx.rect(Math.round(x * mm), 0, 0, h);
-          for (let y = 5; y < 297; y += 5) ctx.rect(0, Math.round(y * mm), w, 0);
-        } else if (pattern === 'lined') {
-          for (let y = 16; y < 297; y += 8) ctx.rect(0, Math.round(y * mm), w, 0);
-        }
-        ctx.stroke();
-        if (pattern === 'dotted') {
-          for (let x = 5; x < 210; x += 5)
-            for (let y = 5; y < 297; y += 5) ctx.fillRect(x * mm, y * mm, 1, 1);
-        }
-        const bitmap = canvas.transferToImageBitmap();
-        cache.set(key, bitmap);
-        return bitmap;
-      },
-      peek: (page, width, tone, dpr) => cache.get(keyOf(page, width, tone, dpr)),
-      invalidate(page) {
-        for (const [key, bitmap] of cache) {
-          if (key.startsWith(`${page}|`)) {
-            bitmap.close();
-            cache.delete(key);
-          }
-        }
-      },
-      setThemes(next) {
-        themes = next;
-        for (const bitmap of cache.values()) bitmap.close();
-        cache.clear();
-      },
-      release() {
-        const waiting = held ?? [];
-        held = undefined;
-        waiting.forEach((go) => go());
-      },
-    };
-  }
-
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never rendered
   const watchers = new Map<Element, (near: boolean) => void>();
   let observer: IntersectionObserver | undefined;
 
@@ -149,7 +62,7 @@
       (entries) => {
         for (const entry of entries) watchers.get(entry.target)?.(entry.isIntersecting);
       },
-      { rootMargin: '200px' },
+      { rootMargin: `${NEAR_PX}px` },
     );
     watchers.set(node, change);
     observer.observe(node);
@@ -167,13 +80,13 @@
     /** The page; undefined while its summary is not loaded (the sheet stays pending). */
     page?: ThumbPage | undefined;
     /** Fetches the page's ink batch; called by the painter on a cache miss only. */
-    ink?: () => Promise<Uint8Array>;
+    ink?: (() => Promise<Uint8Array>) | undefined;
     painter?: Painter | undefined;
-    tone?: PaperTone;
+    tone?: PaperTone | undefined;
     /** Changes when the theme's colours change, so the sheet asks for its preview again. */
-    theme?: string;
+    theme?: string | undefined;
     /** Lower paints first. */
-    priority?: number;
+    priority?: number | undefined;
     /** Aborts the waiting paint when the screen goes. */
     signal?: AbortSignal | undefined;
     /** Stack edges behind the sheet: 0, 1 or 2. */
@@ -236,13 +149,21 @@
       priority,
       dpr,
     }));
-    draw.paint(p, untrack(() => ink), w, t, options).then(
-      (bitmap) => {
-        if (live) show(bitmap, w, dpr);
-      },
-      // thumb.failed: the sheet stays pending; the page still opens.
-      () => {},
-    );
+    draw
+      .paint(
+        p,
+        untrack(() => ink),
+        w,
+        t,
+        options,
+      )
+      .then(
+        (bitmap) => {
+          if (live) show(bitmap, w, dpr);
+        },
+        // thumb.failed: the sheet stays pending; the page still opens.
+        () => {},
+      );
     return () => {
       live = false;
     };
@@ -267,7 +188,11 @@
     {#if edges >= 2}<span class="edge two"></span>{/if}
     {#if edges >= 1}<span class="edge one"></span>{/if}
   {/if}
-  <span class={['sheet', { ready }]} bind:this={sheet} data-thumb={loading ? 'loading' : ready ? 'ready' : 'pending'}>
+  <span
+    class={['sheet', { ready }]}
+    bind:this={sheet}
+    data-thumb={loading ? 'loading' : ready ? 'ready' : 'pending'}
+  >
     {#if !loading}<canvas bind:this={canvas} aria-hidden="true"></canvas>{/if}
   </span>
 </span>

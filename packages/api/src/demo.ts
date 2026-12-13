@@ -89,7 +89,11 @@ function weekly(
 
 /** Theoretische Informatik: 8 lectures, 24 pages, 23 with ink (the Kurs screen's ready state). */
 const THEORY: Record<number, readonly PagePlan[]> = {
-  8: [page(1, 'automaton', 'table'), page(1, 'formula', 'band'), page(0.45, 'table', 'definition', 'formula')],
+  8: [
+    page(1, 'automaton', 'table'),
+    page(1, 'formula', 'band'),
+    page(0.45, 'table', 'definition', 'formula'),
+  ],
   7: [page(1, 'formula', 'table', 'automaton'), FULL, FULL, FULL, FULL],
   6: [page(1, 'automaton'), FULL, FULL, FULL],
   5: [FULL, FULL, FULL, FULL, FULL, FULL],
@@ -185,7 +189,10 @@ class Pen {
     for (let i = 1; i <= n; i++) {
       const t = i / n;
       const u = 1 - t;
-      this.#points.push([u * u * x0 + 2 * u * t * cx + t * t * x, u * u * y0 + 2 * u * t * cy + t * t * y]);
+      this.#points.push([
+        u * u * x0 + 2 * u * t * cx + t * t * x,
+        u * u * y0 + 2 * u * t * cy + t * t * y,
+      ]);
     }
     return this;
   }
@@ -266,7 +273,10 @@ function drawPage(seed: number, number: number, plan: PagePlan, t0: number): Uin
     return cx;
   };
   const band = (x: number, y: number, w: number) => {
-    pen.begin(BAND, x, y).line(x + w, y + 0.1).end();
+    pen
+      .begin(BAND, x, y)
+      .line(x + w, y + 0.1)
+      .end();
   };
   const arrowHead = (x: number, y: number, ang: number) => {
     pen
@@ -294,7 +304,10 @@ function drawPage(seed: number, number: number, plan: PagePlan, t0: number): Uin
     // A heading in blue, underlined, with a short grey date at the right.
     const end = word(L, y + 4, 4, 3.6, HEAD);
     word(end + 4, y + 4, 7, 3.6, HEAD);
-    pen.begin(BLUE, L, y + 7).quad(L + 45, y + 7.6, end + 40, y + 6.8, 8).end();
+    pen
+      .begin(BLUE, L, y + 7)
+      .quad(L + 45, y + 7.6, end + 40, y + 6.8, 8)
+      .end();
     word(166, y + 3, 6, 2, GREY);
     y += 18;
   }
@@ -322,15 +335,30 @@ function drawPage(seed: number, number: number, plan: PagePlan, t0: number): Uin
       let x = 60 + R() * 20;
       const by = y + 4;
       x = word(x, by, 1, 3) + 1.5;
-      pen.begin(INK, x + 1.6, by - 5).quad(x - 0.4, by - 1.5, x + 1.6, by + 2).end();
+      pen
+        .begin(INK, x + 1.6, by - 5)
+        .quad(x - 0.4, by - 1.5, x + 1.6, by + 2)
+        .end();
       x = word(x + 3, by, 2, 2.6) + 1;
-      pen.begin(INK, x, by - 5).quad(x + 2, by - 1.5, x, by + 2).end();
+      pen
+        .begin(INK, x, by - 5)
+        .quad(x + 2, by - 1.5, x, by + 2)
+        .end();
       x += 6;
-      pen.begin(INK, x, by - 2.6).line(x + 5, by - 2.7).end();
-      pen.begin(INK, x, by - 0.4).line(x + 5, by - 0.5).end();
+      pen
+        .begin(INK, x, by - 2.6)
+        .line(x + 5, by - 2.7)
+        .end();
+      pen
+        .begin(INK, x, by - 0.4)
+        .line(x + 5, by - 0.5)
+        .end();
       x += 9;
       word(x + 3, by - 4.5, 3, 2.4);
-      pen.begin(INK, x, by - 2).line(x + 20, by - 1.8).end();
+      pen
+        .begin(INK, x, by - 2)
+        .line(x + 20, by - 1.8)
+        .end();
       word(x + 1, by + 4.2, 4, 2.4);
       y += 18;
     },
@@ -338,7 +366,10 @@ function drawPage(seed: number, number: number, plan: PagePlan, t0: number): Uin
       const cy = y + 12;
       const xs = [42, 82, 122] as const;
       const r = 5.5;
-      pen.begin(INK, xs[0] - r - 12, cy).line(xs[0] - r - 1, cy).end();
+      pen
+        .begin(INK, xs[0] - r - 12, cy)
+        .line(xs[0] - r - 1, cy)
+        .end();
       arrowHead(xs[0] - r - 1, cy, 0);
       xs.forEach((x, k) => {
         circle(x, cy, r);
@@ -348,7 +379,10 @@ function drawPage(seed: number, number: number, plan: PagePlan, t0: number): Uin
       for (let k = 0; k < 2; k++) {
         const x0 = (xs[k] ?? 0) + r + 0.5;
         const x1 = (xs[k + 1] ?? 0) - r - 0.5;
-        pen.begin(INK, x0, cy - 1).quad((x0 + x1) / 2, cy - 6, x1, cy - 1, 8).end();
+        pen
+          .begin(INK, x0, cy - 1)
+          .quad((x0 + x1) / 2, cy - 6, x1, cy - 1, 8)
+          .end();
         arrowHead(x1, cy - 1, 0.5);
         word((x0 + x1) / 2 - 1, cy - 6.5, 1, 1.8, LABEL);
       }
@@ -357,7 +391,10 @@ function drawPage(seed: number, number: number, plan: PagePlan, t0: number): Uin
         .cubic(xs[1] - 7, cy - r - 11, xs[1] + 7, cy - r - 11, xs[1] + 2.5, cy - r)
         .end();
       arrowHead(xs[1] + 2.5, cy - r, 1.9);
-      pen.begin(INK, xs[2] - 2, cy + r).quad(xs[1], cy + r + 12, xs[0] + 2, cy + r, 10).end();
+      pen
+        .begin(INK, xs[2] - 2, cy + r)
+        .quad(xs[1], cy + r + 12, xs[0] + 2, cy + r, 10)
+        .end();
       arrowHead(xs[0] + 2, cy + r, -2.2);
       word(xs[1] - 2, cy + r + 10.5, 1, 1.8, LABEL);
       y += 32;
@@ -368,22 +405,37 @@ function drawPage(seed: number, number: number, plan: PagePlan, t0: number): Uin
       const c0 = cols[0] ?? 0;
       const c4 = cols[4] ?? 0;
       for (const ry of rows.slice(1, 4)) {
-        pen.begin(RULE, c0 - 2, ry + R() * 0.4).line(c4, ry + R() * 0.4).end();
+        pen
+          .begin(RULE, c0 - 2, ry + R() * 0.4)
+          .line(c4, ry + R() * 0.4)
+          .end();
       }
       for (const cx of cols.slice(1, 4)) {
-        pen.begin(RULE, cx + R() * 0.4, rows[0] ?? 0).line(cx + R() * 0.4, rows[4] ?? 0).end();
+        pen
+          .begin(RULE, cx + R() * 0.4, rows[0] ?? 0)
+          .line(cx + R() * 0.4, rows[4] ?? 0)
+          .end();
       }
       for (let r = 0; r < 4; r++) {
         for (let c = 0; c < 4; c++) {
           const head = r === 0;
-          word((cols[c] ?? 0) + 4, (rows[r] ?? 0) + 5.2, head ? 3 : 1 + Math.floor(R() * 3), 2.1, head ? LABEL : INK);
+          word(
+            (cols[c] ?? 0) + 4,
+            (rows[r] ?? 0) + 5.2,
+            head ? 3 : 1 + Math.floor(R() * 3),
+            2.1,
+            head ? LABEL : INK,
+          );
         }
       }
       y += 36;
     },
     bullets: () => {
       for (let k = 0; k < 3 && y < limit; k++) {
-        pen.begin(DOT, L + 3, y - 1.4).line(L + 3.2, y - 1.3).end();
+        pen
+          .begin(DOT, L + 3, y - 1.4)
+          .line(L + 3.2, y - 1.3)
+          .end();
         textLine(L + 9, y, RM - 70 * R());
         y += 10;
       }
@@ -480,7 +532,8 @@ export function demoBackend(language: DemoLanguage, options: MockOptions = {}): 
   const mock = new DemoBackend({ ...options, now: () => at ?? base() });
   const now = base();
   const shift = Math.floor((now - ANCHOR()) / WEEK_MS) * WEEK_MS;
-  const time = ([y, mo, d, h, mi]: LecturePlan['at']) => new Date(y, mo - 1, d, h, mi).getTime() + shift;
+  const time = ([y, mo, d, h, mi]: LecturePlan['at']) =>
+    new Date(y, mo - 1, d, h, mi).getTime() + shift;
   const names = DEMO_COURSES[language];
 
   // Courses, lectures and the ink of first pages directly; later pages through `ink.add`.

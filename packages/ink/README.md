@@ -118,7 +118,7 @@ The engine calls `getComputedStyle` only inside `themeFromCss`, never on its own
 
 | Call                                   | When                                                                                                                                           |
 | -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `setPageInk(page, records)`            | After `ink.page`: replaces the page's ink                                                                                                      |
+| `setPageInk(page, records, keep?)`     | After `ink.page`: replaces the page's ink, except the strokes in `keep` (see below)                                                            |
 | `applyInk(page, { upsert?, remove? })` | After `ink_changed` from another session and after undo or redo: `upsert` are the records of `ink.strokes`, `remove` the ids of the `InkDelta` |
 | `dropPage(page)`                       | The page is gone for good                                                                                                                      |
 | `inkBounds(page)`                      | Box around a page's ink (`PageRect`), for endless paper                                                                                        |
@@ -127,6 +127,14 @@ The engine calls `getComputedStyle` only inside `themeFromCss`, never on its own
 Records are `InkRecord` of `@paigares/api` (`decodeInkBatch`). A stroke that does not decode is
 skipped. The engine does not apply its own operations twice: skip `ink_changed` events of your own
 session, as the contract says.
+
+An `ink.page` answer shows the page as it was at some moment after the call started. An operation
+the core has not answered by then may be missing from it, so the answer must not undo what the
+person sees. Pass `keep`: the ids of the strokes of that page touched by every operation that
+was not answered when the call started, and by every operation emitted since
+(`opStrokes(op, page)`; `opPages(op)` names the pages of an operation). `setPageInk` neither
+replaces nor removes those strokes. Without `keep`, a stroke written while the call was on its
+way leaves the screen although it is saved.
 
 A page counts as known to the core once its ink was set (`setPageInk`, `applyInk`) or the engine
 emitted an `add` for it. The extra empty page of the layout is not known until then; the
@@ -199,7 +207,12 @@ Operations are never dropped. The engine takes the pen from the moment it is mou
 (and `penSeen`) emitted while nobody listens waits and goes to the first listener, oldest first.
 Until then `setPageInk` leaves the strokes those waiting operations touched as the engine shows
 them, because the core cannot know them yet. Listen right after `mount`, before the first
-`ink.page` call, so nothing has to wait.
+`ink.page` call, so nothing has to wait; from then on the listener keeps track of the operations
+the core has not answered and names their strokes as `keep` (see "Ink from the core").
+
+`op` is emitted at the end of a contact, just before the `pen` event with `down: false`. A
+listener that must not call the core while the pen is down sends the operation when that `pen`
+event arrives, in the same task.
 
 ## View
 

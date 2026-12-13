@@ -1,9 +1,11 @@
 <!--
   Kurs (docs/screens/course.md). Pattern 2, Detail / Record: header with ‹, the name, the one
   primary action Mitschreiben and ⋮ (Umbenennen, Papier…, Kurs in den Papierkorb); a meta line;
-  the Vorlesungen in an L1 list frame, newest first. Umbenennen edits the name in place with no
-  layout shift (vectorlab surfaces); Papier… is an anchored popover whose choices apply at once
-  and are undoable; the trash is reversible, so no dialog (E1) but a toast with Rückgängig.
+  the Vorlesungen as page previews, newest first (CourseTiles, variant B: the newest lecture's
+  last pages in the first row, every older lecture a tile). Umbenennen edits the name in place
+  with no layout shift (vectorlab surfaces); Papier… is an anchored popover whose choices apply
+  at once and are undoable (Ctrl+Z works inside it too); the trash is reversible, so no dialog
+  (E1) but a toast with Rückgängig.
 -->
 <script lang="ts">
   import type { Course, PaperFormat, PaperPattern } from '@paigares/api';
@@ -11,10 +13,11 @@
   import { m } from '@paigares/i18n/messages';
   import { onMount, tick } from 'svelte';
   import { provide } from '../actions/handlers';
-  import { actionById } from '../actions/registry';
-  import { labelOf, menuItem } from '../actions/run';
+  import { REGISTRY, actionById } from '../actions/registry';
+  import { labelOf, menuItem, shortcutAction } from '../actions/run';
   import { placeOf, type ActionContext } from '../actions/types';
   import Button from '../components/Button.svelte';
+  import CourseTiles from '../components/CourseTiles.svelte';
   import Icon from '../components/Icon.svelte';
   import IconButton from '../components/IconButton.svelte';
   import Menu from '../components/Menu.svelte';
@@ -22,10 +25,9 @@
   import Segmented from '../components/Segmented.svelte';
   import { app } from '../lib/app.svelte';
   import { errorText, titleError } from '../lib/errors';
-  import { formatDate } from '../lib/format';
   import type { Locale } from '../lib/locale';
   import { Resource } from '../lib/resource.svelte';
-  import { hashOf, router } from '../lib/router.svelte';
+  import { router } from '../lib/router.svelte';
   import { screen } from '../lib/screen.svelte';
   import { toasts } from '../lib/toast.svelte';
 
@@ -47,6 +49,27 @@
   $effect(() => {
     screen.extras = { empty: course.data !== undefined && lectures.length === 0 };
   });
+
+  // Row 5: from the screen's start to the paint with header, titles and pending sheets.
+  const started = performance.now();
+  let measured = false;
+  $effect(() => {
+    if (measured || !course.data) return;
+    measured = true;
+    void tick().then(() => performance.measure('course.open', { start: started }));
+  });
+
+  /** 4 columns expanded, 3 medium, 2 compact (spec, Anatomy). */
+  const columns = $derived(ctx.width === 'expanded' ? 4 : ctx.width === 'medium' ? 3 : 2);
+
+  /** Above 50 lectures the grid pages (E3): the newest 50 first. */
+  const PAGE_SIZE = 50;
+  let offset = $state(0);
+  const shownLectures = $derived(lectures.slice(offset, offset + PAGE_SIZE));
+  /** Ältere zeigen and Neuere zeigen, once the registry has them (shell group). */
+  const pager = ['lectures.newer', 'lectures.older']
+    .map((pid) => REGISTRY.find((a) => a.id === pid))
+    .filter((a) => a !== undefined);
 
   const back = actionById('nav.back');
   const more = actionById('more.open');
@@ -179,6 +202,16 @@
     }
   }
 
+  /** Ctrl+Z and Ctrl+Shift+Z inside the paper popover act on the course, as everywhere else. */
+  function undoInPopover(event: KeyboardEvent) {
+    if (event.defaultPrevented || event.repeat) return;
+    const action = shortcutAction(event, ctx);
+    if (action?.id !== 'edit.undo' && action?.id !== 'edit.redo') return;
+    event.preventDefault();
+    event.stopPropagation();
+    void action.run(ctx);
+  }
+
   async function trash() {
     if (!app.backend || !course.data) return;
     const name = course.data.title;
@@ -210,6 +243,13 @@
         paperOpen = true;
       }),
       provide('course.trash', () => trash()),
+      ...pager.map((action) =>
+        provide(action.id, () => {
+          const step = action.id === 'lectures.older' ? PAGE_SIZE : -PAGE_SIZE;
+          offset = Math.min(Math.max(0, offset + step), Math.max(0, lectures.length - 1));
+          scrollTo({ top: 0 });
+        }),
+      ),
     ];
     return () => {
       stop();
@@ -359,53 +399,61 @@
       </div>
     </section>
   {:else if course.loading}
-    <section class="screen-frame" aria-busy="true" aria-label={m.course_lectures_title()}>
-      {#if course.slow}
-        {#each [0, 1, 2] as i (i)}<div class="screen-skeleton">
-            <span></span><span></span>
-          </div>{/each}
-      {/if}
-    </section>
-  {:else}
+    {#if course.slow}
+      <h2 class="visually-hidden" id="{uid}-lectures">{m.course_lectures_title()}</h2>
+      <CourseTiles
+        courseId={id}
+        lectures={[]}
+        newestRow
+        {columns}
+        {locale}
+        labelledby="{uid}-lectures"
+      />
+    {/if}
+  {:else if course.data}
     <!-- The meta line already counts the lectures; the heading is for screen readers only
          (ui-ux-behaves copy-check: no stuttering). -->
     <h2 class="visually-hidden" id="{uid}-lectures">{m.course_lectures_title()}</h2>
-    <section class="screen-frame" aria-labelledby="{uid}-lectures">
-      {#if lectures.length === 0}
-        <div class="screen-message">
-          <h3>{m.course_empty_title()}</h3>
-          <p>{m.course_empty_body()}</p>
-        </div>
-      {:else}
-        <ul>
-          {#each lectures as lecture (lecture.id)}
-            <li>
-              <a
-                class="screen-row"
-                data-place="row"
-                href={hashOf({
-                  name: 'editor',
-                  course: id,
-                  section: lecture.id,
-                  ...(lecture.first_page ? { page: lecture.first_page } : {}),
-                })}
-              >
-                <span class="lines">
-                  <span class="name">{m.section_lecture({ number: lecture.number })}</span>
-                  <span class="meta-row">
-                    {m.lecture_meta({
-                      pages: lecture.pages,
-                      date: formatDate(lecture.created_at, locale),
-                    })}
-                  </span>
-                </span>
-                <span class="chevron"><Icon name="chevron-right" /></span>
-              </a>
-            </li>
+    {#if lectures.length === 0}
+      <div class="empty">
+        <h3>{m.course_empty_title()}</h3>
+        <p>{m.course_empty_body()}</p>
+      </div>
+    {:else}
+      <CourseTiles
+        courseId={id}
+        course={course.data}
+        lectures={shownLectures}
+        newestRow={offset === 0}
+        {columns}
+        {locale}
+        labelledby="{uid}-lectures"
+      />
+      {#if lectures.length > PAGE_SIZE}
+        <!-- table.scale (E3): the newest 50, a range line and the two page buttons. -->
+        <div class="pager" data-place="content">
+          <p class="range">
+            {m.course_lectures_range({
+              from: offset + 1,
+              to: Math.min(offset + PAGE_SIZE, lectures.length),
+              total: lectures.length,
+            })}
+          </p>
+          {#each pager as action (action.id)}
+            <Button
+              variant="secondary"
+              data-action={action.id}
+              disabled={action.id === 'lectures.newer'
+                ? offset === 0
+                : offset + PAGE_SIZE >= lectures.length}
+              onclick={() => void action.run(ctx)}
+            >
+              {labelOf(action, locale)}
+            </Button>
           {/each}
-        </ul>
+        </div>
       {/if}
-    </section>
+    {/if}
   {/if}
 </main>
 
@@ -425,7 +473,10 @@
     label={m.paper_title()}
     onclose={() => (paperOpen = false)}
   >
-    <div class="paper">
+    <!-- An open dialog owns the keyboard (App.svelte), so the popover passes Rückgängig and
+         Wiederholen on to the window's journal itself (spec AC4). -->
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="paper" onkeydown={undoInPopover}>
       <Segmented
         label={m.paper_pattern()}
         options={patterns}
@@ -456,8 +507,6 @@
     --title-edge: calc((var(--size-target) + var(--size-icon)) / 2 + var(--space-8));
   }
 
-  .course .screen-row,
-  .course .screen-skeleton,
   .course .screen-message {
     padding-inline-start: calc(var(--title-edge) - 1px);
   }
@@ -570,14 +619,33 @@
     color: var(--danger);
   }
 
-  .screen-message h3 {
-    font: var(--type-h4);
+  /* table.empty: in place of the newest row, on the grid's left edge. */
+  .empty {
+    display: grid;
+    gap: var(--space-4);
   }
 
-  /* Proportional figures: the tabular cut of Atkinson Hyperlegible Next has a foot on the 1 and
-     reads like a monospace label (profile: no monospace for small labels). One date per row,
-     so nothing needs to line up in columns. */
-  .meta-row {
+  .empty h3 {
+    color: var(--text);
+    font: var(--type-label);
+  }
+
+  .empty p {
+    color: var(--text-muted);
+    font: var(--type-secondary);
+  }
+
+  /* table.scale: the range line and the two page buttons under the grid. */
+  .pager {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-8) var(--space-16);
+    margin-top: var(--space-32);
+  }
+
+  .range {
+    flex: 1;
     color: var(--text-muted);
     font: var(--type-secondary);
   }
@@ -608,8 +676,10 @@
     padding-bottom: calc(var(--bar-bottom) + var(--space-24));
   }
 
+  /* Above the sheets, which scroll under it. */
   .thumb {
     position: fixed;
+    z-index: var(--z-sticky);
     right: 0;
     bottom: 0;
     left: 0;

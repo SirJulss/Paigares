@@ -27,7 +27,9 @@ function world() {
   const sent: Sent[] = [];
   const log: string[] = [];
   const waits: { ms: number; done: () => void }[] = [];
-  const note = (what: string) => log.push(gate.down ? `${what} (pen down)` : what);
+  const note = (what: string) => {
+    log.push(gate.down ? `${what} (pen down)` : what);
+  };
   const host: SaverHost = {
     send: (op) =>
       new Promise((resolve, reject) => {
@@ -231,7 +233,13 @@ describe('InkSaver', () => {
       const watch = saver.watch('p');
       expect(watch.keep.size).toBe(0);
       saver.enqueue(add('p', 'a'));
-      saver.enqueue({ type: 'erase', page: 'p', remove: ['x'], pieces: [record('x1')], parents: ['x'] });
+      saver.enqueue({
+        type: 'erase',
+        page: 'p',
+        remove: ['x'],
+        pieces: [record('x1')],
+        parents: ['x'],
+      });
       saver.enqueue({ type: 'move', from: 'q', to: 'p', ids: ['m'], matrix: [1, 0, 0, 1, 0, 0] });
       saver.enqueue(add('q', 'other'));
       expect([...watch.keep].sort()).toEqual(['a', 'm', 'x', 'x1']);

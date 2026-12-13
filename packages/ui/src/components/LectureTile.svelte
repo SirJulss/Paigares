@@ -49,7 +49,7 @@
   {href}
   {tabindex}
   data-key={key}
-  data-place="content"
+  data-place="row"
   aria-label="{title}, {meta}"
   onclick={() => onopen?.(key)}
 >

@@ -7,9 +7,14 @@
   and the toast.
 
   Pen down means no DOM write and no core call: the engine holds its events until the pen is up,
-  and this screen only sets plain flags in the `pen` listener. At rest it runs no timer and no
-  animation frame; the page indicator's hide timer and the reading position's debounce end
-  within 800 ms of the last scroll.
+  and this screen passes the pen gate (lib/ink-saver.ts) before every call to the core and before
+  whatever follows an answer or an event of the core. In the `pen` listener it only sets plain
+  flags. At rest it runs no timer and no animation frame; the page indicator's hide timer and
+  the reading position's debounce end within 800 ms of the last scroll.
+
+  Ink goes to the core through the save queue of lib/ink-saver.ts: each stroke at its pen-up, in
+  order, one call at a time. The person's own strokes never make the editor read the page list
+  again; only a stroke that made a page does (docs/api/test1.md §7).
 -->
 <script lang="ts">
   import {
@@ -18,6 +23,7 @@
     encodeInkBatch,
     type Course,
     type DocId,
+    type InkDelta,
     type InkRecord,
     type PageSummary,
     type Pages,
@@ -29,11 +35,13 @@
   import {
     A4_HEIGHT,
     InkEngine,
+    opPages,
     scaleOf,
     themeFromCss,
     type InkOp,
     type LinuxHelperSource,
     type Selection,
+    type Viewport,
   } from '@paigares/ink';
   import { m } from '@paigares/i18n/messages';
   import { onMount } from 'svelte';
@@ -52,6 +60,7 @@
   import Popover from '../components/Popover.svelte';
   import { app } from '../lib/app.svelte';
   import { errorText } from '../lib/errors';
+  import { InkSaver, PenGate } from '../lib/ink-saver';
   import type { ThemeIndex } from '../lib/theme';
   import type { Locale } from '../lib/locale';
   import { penHelper } from '../lib/pen-source';
@@ -112,12 +121,19 @@
     | { kind: 'move' }
     | { kind: 'pages' }
     | undefined = $state();
-  let saveError = false;
+  /** False once the screen is gone: what an answer brings after that is dropped. */
+  let alive = true;
+  /**
+   * Whether the pen is down. Every call to the core and every change of the screen that does
+   * not come from the person's own hand waits here for the pen to lift.
+   */
+  const gate = new PenGate();
   /** Set while the pen is down; acted on at pen-up. */
   let closeOnPenUp = false;
   let indicatorTimer: ReturnType<typeof setTimeout> | undefined;
   let positionTimer: ReturnType<typeof setTimeout> | undefined;
-  let queue: Promise<void> = Promise.resolve();
+  /** The view the page indicator last answered to: page, offset and zoom. */
+  let lastView = '';
   const anchors: Record<string, HTMLButtonElement | undefined> = $state({});
   let selectionBar: HTMLDivElement | undefined = $state();
   let barPos = $state({ x: 0, y: 0 });
@@ -128,8 +144,13 @@
   const lectureNumber = $derived(pages?.section.number ?? 0);
   const compact = $derived(ctx.width === 'compact');
 
+  // The bar follows the undo state and the clipboard, but never under the pen: the core's
+  // `undo_changed` for one stroke may arrive in the middle of the next.
   $effect(() => {
-    screen.extras = { canRedo: app.undo.can_redo, hasClipboard: app.clipboard !== undefined };
+    const extras = { canRedo: app.undo.can_redo, hasClipboard: app.clipboard !== undefined };
+    void gate.up().then(() => {
+      if (alive) screen.extras = extras;
+    });
   });
 
   // ----- the bar, from the registry -----
@@ -208,20 +229,62 @@
     engine.setLayout(layoutPages(pages.pages));
   }
 
-  async function loadPages(): Promise<Pages> {
-    const next = await app.core.call('page.list', { course: courseId, section });
-    if (pages && next.paper.format !== pages.paper.format) engine?.setPaper(next.paper);
-    if (pages && next.paper.pattern !== pages.paper.pattern) engine?.setPaper(next.paper);
-    // The extra page became real: the next stroke below goes to a new one.
-    if (next.pages.some((p) => p.id === extraPage)) extraPage = app.ids.next();
-    pages = next;
-    applyLayout();
-    return next;
+  /** Endless paper grows with its ink, from what the engine shows; A4 pages keep their size. */
+  function grow() {
+    if (alive && endless) applyLayout();
   }
 
+  /** The `page.list` call that has not started yet; whoever asks meanwhile shares it. */
+  let pagesWaiting: Promise<Pages> | undefined;
+  let pagesChain: Promise<unknown> = Promise.resolve();
+
+  /**
+   * Reads the page list again: after a stroke made a page, after an undo or redo, after a page
+   * went to the trash or came back, and when another window changed the course. Never for a
+   * stroke on a page that exists (docs/api/test1.md §7). One call at a time, never under the
+   * pen, and several changes that arrive during one stroke share one call.
+   */
+  function loadPages(): Promise<Pages> {
+    if (pagesWaiting) return pagesWaiting;
+    const run = pagesChain.then(async () => {
+      await gate.up();
+      // The answer may miss whatever changes from here on: who asks now gets a call of their own.
+      pagesWaiting = undefined;
+      const next = await app.core.call('page.list', { course: courseId, section });
+      await gate.up();
+      if (!alive) return next;
+      if (
+        pages &&
+        (next.paper.format !== pages.paper.format || next.paper.pattern !== pages.paper.pattern)
+      ) {
+        engine?.setPaper(next.paper);
+      }
+      // The extra page became real: the next stroke below goes to a new one.
+      if (next.pages.some((p) => p.id === extraPage)) extraPage = app.ids.next();
+      pages = next;
+      applyLayout();
+      return next;
+    });
+    pagesWaiting = run;
+    pagesChain = run.catch(() => undefined);
+    return run;
+  }
+
+  /**
+   * Shows a page's ink as the core has it. The answer never changes a stroke whose operation
+   * the core had not answered when the call started, nor one written since: such a stroke
+   * stays as the person sees it (review finding 1 of 13 December 2026).
+   */
   async function loadInk(page: DocId) {
-    const bytes = await app.core.call('ink.page', { page });
-    engine?.setPageInk(page, decodeInkBatch(bytes).records);
+    await gate.up();
+    const watch = saver.watch(page);
+    try {
+      const bytes = await app.core.call('ink.page', { page });
+      await gate.up();
+      if (alive) engine?.setPageInk(page, decodeInkBatch(bytes).records, watch.keep);
+    } finally {
+      watch.close();
+    }
   }
 
   async function fetchStrokes(page: DocId, ids: string[]): Promise<InkRecord[]> {
@@ -234,22 +297,29 @@
 
   const EMPTY_BATCH = (page: DocId) => encodeInkBatch({ page, rev: 0, records: [] });
 
-  async function send(op: InkOp) {
+  /**
+   * Sends one operation to the core. It resolves, after the core's answer, with what follows
+   * from it; the save queue runs that once the pen is up.
+   */
+  async function send(op: InkOp): Promise<() => void | Promise<void>> {
     const backend = app.core;
     const session = app.session;
     switch (op.type) {
       case 'add': {
-        const isNew = !realPages.some((p) => p.id === op.page);
+        const isNew = !pages?.pages.some((p) => p.id === op.page);
         const applied = await backend.call('ink.add', {
           session,
           page: op.page,
           ...(isNew ? { new_page: { course: courseId, section } } : {}),
           payload: encodeInkBatch({ page: op.page, rev: 0, records: op.records }),
         });
-        app.noteUndo(applied.undo);
-        if (applied.in_trash) showInTrash(op.page);
-        if (isNew || endless) await loadPages();
-        return;
+        return async () => {
+          app.noteUndo(applied.undo);
+          if (applied.in_trash) showInTrash(op.page);
+          // Only a stroke that made a page changes the page list.
+          if (isNew && alive) await loadPages();
+          else grow();
+        };
       }
       case 'erase': {
         const applied = await backend.call('ink.erase', {
@@ -262,79 +332,66 @@
               ? encodeInkBatch({ page: op.page, rev: 0, records: op.pieces })
               : EMPTY_BATCH(op.page),
         });
-        app.noteUndo(applied.undo);
-        if (applied.in_trash) showInTrash(op.page);
-        return;
+        return () => {
+          app.noteUndo(applied.undo);
+          if (applied.in_trash) showInTrash(op.page);
+          grow();
+        };
       }
-      case 'transform':
-        app.noteUndo(
-          (
-            await backend.call('ink.transform', {
-              session,
-              page: op.page,
-              ids: op.ids,
-              matrix: op.matrix,
-            })
-          ).undo,
-        );
-        return;
-      case 'restyle':
-        app.noteUndo(
-          (
-            await backend.call('ink.restyle', {
-              session,
-              page: op.page,
-              ids: op.ids,
-              colour: op.colour,
-            })
-          ).undo,
-        );
-        return;
-      case 'move':
-        app.noteUndo(
-          (
-            await backend.call('ink.move_to_page', {
-              session,
-              from: op.from,
-              to: op.to,
-              ids: op.ids,
-              matrix: op.matrix,
-            })
-          ).undo,
-        );
-        return;
+      case 'transform': {
+        const applied = await backend.call('ink.transform', {
+          session,
+          page: op.page,
+          ids: op.ids,
+          matrix: op.matrix,
+        });
+        return () => {
+          app.noteUndo(applied.undo);
+          grow();
+        };
+      }
+      case 'restyle': {
+        const applied = await backend.call('ink.restyle', {
+          session,
+          page: op.page,
+          ids: op.ids,
+          colour: op.colour,
+        });
+        return () => app.noteUndo(applied.undo);
+      }
+      case 'move': {
+        const applied = await backend.call('ink.move_to_page', {
+          session,
+          from: op.from,
+          to: op.to,
+          ids: op.ids,
+          matrix: op.matrix,
+        });
+        return () => {
+          app.noteUndo(applied.undo);
+          grow();
+        };
+      }
     }
   }
 
-  /** Sends operations in order; a retryable failure is sent again with the same ids. */
-  function enqueue(op: InkOp) {
-    queue = queue.then(async () => {
-      for (let attempt = 0; ; attempt++) {
-        try {
-          await send(op);
-          if (saveError) {
-            saveError = false;
-            toasts.dismiss();
-          }
-          return;
-        } catch (error) {
-          const retry = error instanceof BackendError && error.retryable;
-          if (!retry) {
-            toasts.show({ message: errorText(error), error: true });
-            // The engine shows a change the core refused: load the page again.
-            const page = 'page' in op ? op.page : op.from;
-            await loadInk(page).catch(() => {});
-            return;
-          }
-          if (!saveError) {
-            saveError = true;
-            toasts.show({ message: m.error_save_retry(), error: true });
-          }
-          await new Promise((r) => setTimeout(r, Math.min(10_000, 500 * 2 ** attempt)));
-        }
-      }
-    });
-  }
+  /**
+   * The save queue: every operation of the engine goes to the core at its pen-up, in order. A
+   * failure that may pass is tried again with the same ids, never under the pen.
+   */
+  const saver = new InkSaver(gate, {
+    send,
+    retryable: (error) => error instanceof BackendError && error.retryable,
+    failing: (failing) => {
+      if (failing) toasts.show({ message: m.error_save_retry(), error: true });
+      else toasts.dismiss();
+    },
+    refused: (op, error) => {
+      toasts.show({ message: errorText(error), error: true });
+      // The engine shows a change the core refused: show the core's ink again.
+      for (const page of opPages(op)) void loadInk(page).catch(() => {});
+    },
+  });
 
   function showInTrash(page: DocId) {
     toasts.show({
@@ -346,7 +403,10 @@
             session: app.session,
             target: { kind: 'page', page },
           });
+          await gate.up();
           app.noteUndo(restored.undo);
+          // This window's own change: its event is skipped, so read the page list here.
+          if (alive) await loadPages();
         },
       },
     });
@@ -392,8 +452,10 @@
 
   async function setPen(index: number, preset: PenPreset) {
     if (!prefs) return;
-    const pens = [...prefs.pens] as Prefs['pens'];
-    pens[index] = preset;
+    // Plain data for the core: the preferences are Svelte state, and a state proxy inside the
+    // request cannot be cloned on its way there (the pen pick failed with a DataCloneError).
+    const pens = $state.snapshot(prefs.pens) as Prefs['pens'];
+    pens[index] = $state.snapshot(preset) as PenPreset;
     try {
       await app.setPrefs({ pens });
       applyTool();
@@ -409,24 +471,42 @@
     if (engine && view) engine.setZoom(view.zoom * factor);
   }
 
-  function onViewport(page: DocId | undefined) {
-    current = page;
+  const viewKey = (view: Viewport) => `${view.page} ${view.y} ${view.zoom}`;
+
+  function onViewport(view: Viewport) {
+    current = view.page;
+    // A new layout reports the view too. The indicator is for scrolling and zooming only.
+    const key = viewKey(view);
+    if (key === lastView) return;
+    lastView = key;
     indicator = true;
     clearTimeout(indicatorTimer);
-    indicatorTimer = setTimeout(() => (indicator = false), INDICATOR_MS);
+    indicatorTimer = setTimeout(() => {
+      indicatorTimer = undefined;
+      // Under the pen nothing changes on screen: the indicator goes at the lift.
+      void gate.up().then(() => {
+        if (indicatorTimer === undefined) indicator = false;
+      });
+    }, INDICATOR_MS);
     clearTimeout(positionTimer);
-    positionTimer = setTimeout(() => {
-      const view = engine?.viewport();
-      if (!view?.page || !realPages.some((p) => p.id === view.page)) return;
-      void app.backend
-        ?.call('position.set', {
-          session: app.session,
-          course: courseId,
-          page: view.page,
-          y: view.y,
-        })
-        .catch(() => {});
-    }, POSITION_MS);
+    positionTimer = setTimeout(() => void gate.up().then(sendPosition), POSITION_MS);
+  }
+
+  /**
+   * Tells the core where the person reads: the page at the top of the view. Sent when a lecture
+   * opens and after every scroll, so the app can reopen the page (plan, "Start").
+   */
+  function sendPosition() {
+    const view = engine?.viewport();
+    if (!alive || !view?.page || !pages?.pages.some((p) => p.id === view.page)) return;
+    void app.core
+      .call('position.set', {
+        session: app.session,
+        course: courseId,
+        page: view.page,
+        y: view.y,
+      })
+      .catch(() => {});
   }
 
   const pageNumber = $derived(realPages.find((p) => p.id === current)?.number);
@@ -470,13 +550,35 @@
     for (const delta of result.ink) {
       // A page that went took its ink along: the layout forgot both.
       if (!next.pages.some((p) => p.id === delta.page)) continue;
+      await gate.up();
       const upsert = await fetchStrokes(delta.page, delta.upserted).catch(() => []);
-      engine.applyInk(delta.page, { upsert, remove: delta.removed });
+      engine?.applyInk(delta.page, { upsert, remove: delta.removed });
     }
+    await gate.up();
+    if (!alive) return true;
     applyLayout();
     const target = pageTarget(result);
     if (target) showTarget(target);
     return true;
+  }
+
+  // ----- changes from other windows -----
+
+  let remote: Promise<void> = Promise.resolve();
+
+  /** Ink another window changed: applied in the order it happened, never under the pen. */
+  function remoteInk(delta: InkDelta) {
+    remote = remote
+      .then(async () => {
+        await gate.up();
+        if (!alive) return;
+        const upsert = await fetchStrokes(delta.page, delta.upserted);
+        await gate.up();
+        if (!alive) return;
+        engine?.applyInk(delta.page, { upsert, remove: delta.removed });
+        grow();
+      })
+      .catch(() => {});
   }
 
   /**
@@ -500,7 +602,6 @@
   // ----- mount -----
 
   onMount(() => {
-    let alive = true;
     const stops: (() => void)[] = [];
     const backend = app.core;
 
@@ -550,27 +651,13 @@
           engine.destroy();
           return;
         }
-        applyLayout();
-        engine.fitWidth();
-        stops.push(engine.guardTouches(document.body));
-
-        // The page to open first: an undo target, the route's page, or the first page.
-        const reveal = app.pendingReveal?.section === section ? app.pendingReveal : undefined;
-        app.pendingReveal = undefined;
-        const first = reveal?.page ?? startPage ?? loadedPages.pages[0]?.id;
-        if (first && loadedPages.pages.some((pg) => pg.id === first)) await loadInk(first);
-        if (!alive) return;
-        if (reveal) showTarget(reveal);
-        else if (first) engine.scrollTo(first);
-        ready = true;
-        for (const pg of loadedPages.pages) {
-          if (pg.id !== first) await loadInk(pg.id).catch(() => {});
-        }
-        if (endless) applyLayout();
-
+        const live = engine;
+        // Listen before any ink is asked for. The engine takes the pen from now on: a stroke
+        // written while the pages still load goes to the core at its pen-up, and the loads
+        // leave it on the screen (review finding 1 of 13 December 2026).
         stops.push(
-          engine.on('op', enqueue),
-          engine.on('pen', ({ down }) => {
+          live.on('pen', ({ down }) => {
+            gate.set(down);
             toasts.pen(down);
             if (down) {
               if (open) closeOnPenUp = true;
@@ -579,15 +666,44 @@
               open = undefined;
             }
           }),
-          engine.on('penSeen', () => void app.setPrefs({ pen_seen: true }).catch(() => {})),
-          engine.on('gesture', ({ action }) => void app.step(action)),
-          engine.on('viewport', (view) => onViewport(view.page)),
-          engine.on('selection', (next) => {
+          live.on('op', (op) => saver.enqueue(op)),
+          live.on('penSeen', () => void app.setPrefs({ pen_seen: true }).catch(() => {})),
+          live.on('gesture', ({ action }) => void gate.up().then(() => app.step(action))),
+          live.on('selection', (next) => {
             selection = next ?? undefined;
             if (!next && (open?.kind === 'colour' || open?.kind === 'move')) open = undefined;
           }),
         );
-        current = engine.viewport().page;
+        applyLayout();
+        live.fitWidth();
+        stops.push(live.guardTouches(document.body));
+
+        // The page to open first: an undo target, the route's page, or the first page.
+        const reveal = app.pendingReveal?.section === section ? app.pendingReveal : undefined;
+        app.pendingReveal = undefined;
+        const first = reveal?.page ?? startPage ?? loadedPages.pages[0]?.id;
+        // Show the place first and ask for its ink then: what the person writes while the ink
+        // is on its way stays where they wrote it. The page indicator stays hidden for this
+        // view; it answers to the scrolls and zooms that follow.
+        if (reveal) showTarget(reveal);
+        else if (first) live.scrollTo(first);
+        current = live.viewport().page;
+        lastView = viewKey(live.viewport());
+        stops.push(live.on('viewport', onViewport));
+        if (first && loadedPages.pages.some((pg) => pg.id === first)) await loadInk(first);
+        await gate.up();
+        if (!alive) return;
+        ready = true;
+        // The lecture is open: this is where the person reads, also when they never scroll, so
+        // the app reopens it within 2 h (plan, "Start").
+        sendPosition();
+
+        for (const pg of loadedPages.pages) {
+          if (pg.id !== first) await loadInk(pg.id).catch(() => {});
+        }
+        await gate.up();
+        if (!alive) return;
+        grow();
 
         stops.push(
           backend.events(
@@ -596,12 +712,13 @@
               ...loadedPages.pages.map((pg) => ({ topic: 'page', page: pg.id }) as const),
             ],
             (event) => {
-              if (event.type === 'course_changed') void loadPages().catch(() => {});
+              // This window's own commands: their answers already told it what changed, and a
+              // `page.list` per stroke would lay out the page stack while the person writes.
+              if (event.type === 'course_changed' && event.session !== app.session) {
+                void loadPages().catch(() => {});
+              }
               if (event.type === 'ink_changed' && event.session !== app.session) {
-                const { page, upserted, removed } = event.delta;
-                void fetchStrokes(page, upserted).then((upsert) =>
-                  engine?.applyInk(page, { upsert, remove: removed }),
-                );
+                remoteInk(event.delta);
               }
             },
           ),
@@ -615,6 +732,8 @@
       stops.splice(0).forEach((stop) => stop());
       engine?.destroy();
       engine = undefined;
+      // No pen lifts on an engine that is gone.
+      gate.set(false);
       ready = false;
       failed = false;
       void start();
@@ -670,6 +789,7 @@
             session: app.session,
             page: page.id,
           });
+          await gate.up();
           app.noteUndo(applied.undo);
           await loadPages();
           toasts.show({
@@ -687,6 +807,7 @@
             course: courseId,
             section,
           });
+          await gate.up();
           app.noteUndo(applied.undo);
           router.go({ name: 'course', course: courseId });
           toasts.show({
@@ -721,6 +842,9 @@
       engine?.destroy();
       engine = undefined;
       helper = undefined;
+      // No pen lifts on an engine that is gone: what waited for the lift goes on now, so a
+      // stroke that is still on its way to the core is sent.
+      gate.set(false);
       screen.extras = {};
     };
   });

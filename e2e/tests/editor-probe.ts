@@ -15,15 +15,33 @@ type Call = (name: string, args: object) => Promise<unknown>;
 export interface Faults {
   /** The first `ink.add` fails: `retry` with a retryable error, `refuse` for good. */
   firstAdd?: 'retry' | 'refuse';
-  /** Milliseconds an answer takes to arrive, per operation. The core has done the work by then. */
+  /**
+   * A slow disk: milliseconds until the core does the work of an operation. Its answer and its
+   * events come after that, together.
+   */
   slow?: Record<string, number>;
+  /**
+   * A late answer: the core does the work at once, and the answer takes this many milliseconds
+   * to arrive. It shows the core as it was when the call started.
+   */
+  late?: Record<string, number>;
+}
+
+/** One call of the UI to the core, as the probe saw it. */
+export interface Seen {
+  op: string;
+  /** The pen was down when the call was made. */
+  down: boolean;
+  /** The call was made in the task of a pen-up: by its handlers or their microtasks. */
+  atLift: boolean;
 }
 
 interface ProbeState {
   raw: Call;
-  calls: { op: string; down: boolean }[];
+  calls: Seen[];
   mutations: string[];
   down: boolean;
+  lifting: boolean;
   faults: Faults;
 }
 
@@ -42,6 +60,7 @@ export async function probe(page: Page, faults: Faults = {}): Promise<void> {
         calls: [],
         mutations: [],
         down: false,
+        lifting: false,
         faults: initial as Faults,
       };
       w[probeName as string] = state;
@@ -57,10 +76,20 @@ export async function probe(page: Page, faults: Faults = {}): Promise<void> {
         ['pointerup', false],
         ['pointercancel', false],
       ] as const) {
-        addEventListener(type, () => (state.down = down), true);
+        addEventListener(
+          type,
+          () => {
+            state.down = down;
+            if (down) return;
+            // True for the rest of this task, microtasks included; a timer is a later task.
+            state.lifting = true;
+            setTimeout(() => (state.lifting = false), 0);
+          },
+          true,
+        );
       }
       mock.call = async (op, args) => {
-        state.calls.push({ op, down: state.down });
+        state.calls.push({ op, down: state.down, atLift: state.lifting });
         if (op === 'ink.add' && state.faults.firstAdd) {
           const kind = state.faults.firstAdd;
           delete state.faults.firstAdd;
@@ -68,11 +97,14 @@ export async function probe(page: Page, faults: Faults = {}): Promise<void> {
             ? new BackendError({ code: 'internal', msg_key: 'error.internal', retryable: true })
             : new Error('refused by the probe');
         }
+        const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+        const slow = state.faults.slow?.[op] ?? 0;
+        if (slow > 0) await sleep(slow);
         const answer = raw(op, args);
-        const ms = state.faults.slow?.[op] ?? 0;
-        if (ms > 0) {
+        const late = state.faults.late?.[op] ?? 0;
+        if (late > 0) {
           answer.catch(() => {});
-          await new Promise((resolve) => setTimeout(resolve, ms));
+          await sleep(late);
         }
         return answer;
       };
@@ -97,7 +129,7 @@ export async function probe(page: Page, faults: Faults = {}): Promise<void> {
 }
 
 /** The UI's calls to the core since the probe was installed, oldest first. */
-export function calls(page: Page): Promise<{ op: string; down: boolean }[]> {
+export function calls(page: Page): Promise<Seen[]> {
   return page.evaluate(
     (name) => (globalThis as unknown as Record<string, ProbeState>)[name]?.calls ?? [],
     probeOf,
