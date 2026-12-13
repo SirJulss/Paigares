@@ -136,6 +136,27 @@ describe('toast actions', () => {
     expect(toasts.current).toBeUndefined();
   });
 
+  it('runs the action once when the toast stays under the pen and its button is pressed again', () => {
+    const run = vi.fn();
+    toasts.show({ message: 'Seite 2 liegt im Papierkorb', action: { label: 'Rückgängig', run } });
+    const id = toasts.current?.id ?? -1;
+    // The pen rests on the page; a finger presses the toast's button, twice.
+    toasts.pen(true);
+    toasts.act(id);
+    // Nothing changes on screen under the pen: the toast is still there, with its button.
+    expect(toasts.current?.id).toBe(id);
+    toasts.act(id);
+    toasts.act(id);
+    expect(run).toHaveBeenCalledTimes(1);
+    // It goes when the pen has been up for the quiet time, and its action stays run once.
+    toasts.pen(false);
+    toasts.act(id);
+    vi.advanceTimersByTime(PEN_QUIET_MS);
+    expect(toasts.current).toBeUndefined();
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('ignores a toast that is no longer the shown one', () => {
     const run = vi.fn();
     toasts.show({ message: 'a', action: { label: 'x', run } });
@@ -144,5 +165,69 @@ describe('toast actions', () => {
     toasts.act(id);
     expect(run).not.toHaveBeenCalled();
     expect(toasts.current?.message).toBe('b');
+  });
+});
+
+describe('closing a toast by its id', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    toasts.pen(true);
+    toasts.pen(false);
+    vi.advanceTimersByTime(PEN_QUIET_MS);
+  });
+  afterEach(() => {
+    toasts.dismiss();
+    vi.useRealTimers();
+  });
+
+  it('leaves the toast of someone else alone', () => {
+    // Saving fails; then a page goes to the trash and its undo chip takes the place.
+    const saving = toasts.show({ message: 'save failed', error: true });
+    expect(toasts.current?.id).toBe(saving);
+    const chip = toasts.show({ message: 'in the trash', action: { label: 'x', run: () => {} } });
+    // Saving works again: its notice is closed, and that is not the one on screen.
+    toasts.dismiss(saving);
+    expect(toasts.current?.id).toBe(chip);
+    expect(toasts.current?.message).toBe('in the trash');
+    // The chip keeps its own 10 s.
+    vi.advanceTimersByTime(TOAST_MS);
+    expect(toasts.current).toBeUndefined();
+  });
+
+  it('closes its own toast, shown or still waiting for the pen', () => {
+    const shown = toasts.show({ message: 'save failed', error: true });
+    toasts.dismiss(shown);
+    expect(toasts.current).toBeUndefined();
+
+    // Under the pen the notice only waits; saving works again before it ever showed.
+    toasts.pen(true);
+    const waiting = toasts.show({ message: 'save failed', error: true });
+    expect(waiting).not.toBe(shown);
+    toasts.dismiss(waiting);
+    toasts.pen(false);
+    vi.advanceTimersByTime(PEN_QUIET_MS + TOAST_MS);
+    expect(toasts.current).toBeUndefined();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('leaves a waiting toast of someone else alone, and runs no timer for nothing', () => {
+    toasts.pen(true);
+    const saving = toasts.show({ message: 'save failed', error: true });
+    const hint = toasts.show({ message: 'the pen helper is off' });
+    toasts.dismiss(saving);
+    toasts.pen(false);
+    vi.advanceTimersByTime(PEN_QUIET_MS);
+    expect(toasts.current?.id).toBe(hint);
+
+    // Within the quiet time after a lift: the one waiting toast is closed, the timer goes too.
+    toasts.dismiss();
+    toasts.pen(true);
+    toasts.pen(false);
+    const late = toasts.show({ message: 'save failed', error: true });
+    expect(vi.getTimerCount()).toBe(1);
+    toasts.dismiss(late);
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(PEN_QUIET_MS);
+    expect(toasts.current).toBeUndefined();
   });
 });

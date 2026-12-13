@@ -16,6 +16,13 @@ export interface Faults {
   /** The first `ink.add` fails: `retry` with a retryable error, `refuse` for good. */
   firstAdd?: 'retry' | 'refuse';
   /**
+   * Saving is down: every `ink.add` fails with an error that allows a retry, until
+   * `setFaults` takes this back.
+   */
+  adds?: 'retry';
+  /** Operations the core refuses for good, every time. */
+  refuse?: string[];
+  /**
    * A slow disk: milliseconds until the core does the work of an operation. Its answer and its
    * events come after that, together.
    */
@@ -90,13 +97,14 @@ export async function probe(page: Page, faults: Faults = {}): Promise<void> {
       }
       mock.call = async (op, args) => {
         state.calls.push({ op, down: state.down, atLift: state.lifting });
-        if (op === 'ink.add' && state.faults.firstAdd) {
-          const kind = state.faults.firstAdd;
+        if (op === 'ink.add' && (state.faults.firstAdd || state.faults.adds)) {
+          const kind = state.faults.firstAdd ?? state.faults.adds;
           delete state.faults.firstAdd;
           throw kind === 'retry'
             ? new BackendError({ code: 'internal', msg_key: 'error.internal', retryable: true })
             : new Error('refused by the probe');
         }
+        if (state.faults.refuse?.includes(op)) throw new Error('refused by the probe');
         const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
         const slow = state.faults.slow?.[op] ?? 0;
         if (slow > 0) await sleep(slow);
@@ -125,6 +133,18 @@ export async function probe(page: Page, faults: Faults = {}): Promise<void> {
       });
     },
     [mockOf, probeOf, faults] as const,
+  );
+}
+
+/** Changes what the installed probe does to the core's answers, from the next call on. */
+export async function setFaults(page: Page, faults: Faults): Promise<void> {
+  await page.evaluate(
+    ([name, next]) => {
+      const state = (globalThis as unknown as Record<string, ProbeState>)[name];
+      if (!state) throw new Error('the probe is not installed');
+      state.faults = next;
+    },
+    [probeOf, faults] as const,
   );
 }
 
@@ -175,6 +195,8 @@ export interface PageRow {
   id: string;
   number: number;
   strokes: number;
+  /** The lower edge of the page's ink in page units: which strokes it has, not only how many. */
+  ink_bottom: number;
 }
 
 /** The pages of the lecture in the editor, as the core has them. */
@@ -186,6 +208,11 @@ export async function pagesOf(page: Page): Promise<PageRow[]> {
 /** Strokes per page of the lecture in the editor, as the core has them saved. */
 export async function saved(page: Page): Promise<number[]> {
   return (await pagesOf(page)).map((p) => p.strokes);
+}
+
+/** Strokes and lower ink edge per page of the lecture in the editor, as the core has them. */
+export async function inkOf(page: Page): Promise<{ strokes: number; bottom: number }[]> {
+  return (await pagesOf(page)).map((p) => ({ strokes: p.strokes, bottom: p.ink_bottom }));
 }
 
 export async function editorReady(page: Page): Promise<void> {
@@ -266,6 +293,24 @@ export async function hold(
   await send('mouseReleased', x + i * 3, y);
 }
 
+/** A tap with `fingers` fingers side by side at (x, y), through CDP touch events (Chromium). */
+export async function fingerTap(
+  cdp: CDPSession,
+  x: number,
+  y: number,
+  fingers: 2 | 3,
+): Promise<void> {
+  const touchPoints = Array.from({ length: fingers }, (_, id) => ({
+    x: x + id * 60,
+    y,
+    id,
+    radiusX: 4,
+    radiusY: 4,
+  }));
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+}
+
 export interface Clip {
   x: number;
   y: number;
@@ -276,6 +321,24 @@ export interface Clip {
 /** The pixels of a part of the screen. */
 export function shot(page: Page, clip: Clip): Promise<Buffer> {
   return page.screenshot({ clip, animations: 'disabled' });
+}
+
+/**
+ * The pixels of a part of the screen once they have stood still for 300 ms. Use it for the
+ * picture of the empty paper a test compares with later: on a busy machine the paper's pattern
+ * is painted, and the view settles, a moment after the editor says it is ready.
+ */
+export async function stillShot(page: Page, clip: Clip): Promise<Buffer> {
+  let last = await shot(page, clip);
+  let same = 0;
+  for (let tries = 0; same < 2; tries++) {
+    if (tries >= 40) throw new Error('the screen does not stand still');
+    await page.waitForTimeout(150);
+    const next = await shot(page, clip);
+    same = next.equals(last) ? same + 1 : 0;
+    last = next;
+  }
+  return last;
 }
 
 /** The part of the screen a `dash` at (x, y) covers. */

@@ -205,6 +205,95 @@ describe('InkSaver', () => {
     expect(calls).toEqual(['a', 'b']);
   });
 
+  describe('turn (the place of an undo or redo in the queue)', () => {
+    it('is ready at once when nothing is on its way', async () => {
+      const { saver } = world();
+      const turn = saver.turn();
+      expect(await turn.ready).toBe(true);
+      turn.done();
+      await saver.settled();
+    });
+
+    it('comes after the strokes taken before it, and the strokes after it wait for its end', async () => {
+      const { sent, saver } = world();
+      saver.enqueue(add('p', 'a'));
+      await tick();
+      let ready: boolean | undefined;
+      const turn = saver.turn();
+      void turn.ready.then((saved) => (ready = saved));
+      saver.enqueue(add('p', 'b'));
+      await tick();
+      // `a` is on its way: the turn waits, and so does `b` behind it.
+      expect(ready).toBeUndefined();
+      expect(sent).toHaveLength(1);
+      sent[0]?.answer();
+      await tick();
+      expect(ready).toBe(true);
+      // The undo is with the core now; `b` must not overtake it.
+      expect(sent).toHaveLength(1);
+      turn.done();
+      await tick();
+      expect(sent).toHaveLength(2);
+      sent[1]?.answer();
+      await saver.settled();
+      expect(saver.open).toBe(0);
+    });
+
+    it('waits through the tries of a save that fails, however long they take', async () => {
+      const { sent, waits, log, saver } = world();
+      saver.enqueue(add('p', 'a'));
+      await tick();
+      let ready: boolean | undefined;
+      const turn = saver.turn();
+      void turn.ready.then((saved) => (ready = saved));
+      for (let i = 0; i < 3; i++) {
+        sent[i]?.fail('later');
+        await tick();
+        expect(ready).toBeUndefined();
+        waits[i]?.done();
+        await tick();
+      }
+      expect(log).toEqual(['failing']);
+      expect(ready).toBeUndefined();
+      sent[3]?.answer();
+      await tick();
+      expect(ready).toBe(true);
+      expect(log).toEqual(['failing', 'follow a', 'works again']);
+      turn.done();
+    });
+
+    it('says so when the core refused an operation taken before it, once', async () => {
+      const { sent, log, saver } = world();
+      saver.enqueue(add('p', 'a'));
+      await tick();
+      const turn = saver.turn();
+      sent[0]?.fail('never');
+      expect(await turn.ready).toBe(false);
+      expect(log).toEqual(['refused a']);
+      turn.done();
+      // The refusal is history: the next turn is an ordinary one.
+      const next = saver.turn();
+      expect(await next.ready).toBe(true);
+      next.done();
+    });
+
+    it('keeps two turns in the order they were taken', async () => {
+      const { saver } = world();
+      const order: string[] = [];
+      const first = saver.turn();
+      const second = saver.turn();
+      void second.ready.then(() => order.push('second'));
+      void first.ready.then(() => order.push('first'));
+      await tick();
+      expect(order).toEqual(['first']);
+      first.done();
+      await tick();
+      expect(order).toEqual(['first', 'second']);
+      second.done();
+      await saver.settled();
+    });
+  });
+
   describe('watch', () => {
     it('names the strokes of operations the core has not answered when a load starts', async () => {
       const { sent, saver } = world();

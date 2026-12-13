@@ -7,6 +7,12 @@
 //   time. Each one is sent at the pen-up that made it (budget row 9), or at the next pen-up when
 //   the one before it is still on its way. A send that failed but may work later is sent again
 //   with the same ids, after a pause that grows to 10 s and never while the pen is down.
+// - An undo, a redo or another command of the journal (a page to the trash) takes a turn in the
+//   same queue (`InkSaver.turn`): it goes to the core after every operation taken before it is
+//   saved, and the operations taken after it wait until the core has answered it. A stroke that
+//   is still on its way, or waits for another try, is not yet a step in the core, and commands
+//   sent at the same time are not ordered with each other: without the turn an undo would take
+//   back the step before the stroke the person sees as last.
 // - A watch names the strokes of a page whose operations the core had not answered when an
 //   `ink.page` call started, or that came while it ran. Its answer may be older than they are:
 //   `InkEngine.setPageInk` keeps those strokes as the screen shows them, so ink a person just
@@ -84,7 +90,24 @@ export interface InkWatch {
   close(): void;
 }
 
-export class InkSaver {
+/** A place in a save queue, taken by a command of the journal; see {@link InkSaver.turn}. */
+export interface SaveTurn {
+  /**
+   * Resolves when every operation taken before the turn has been answered: true when all of
+   * them are saved, false when the core refused one for good. Then the page the person saw is
+   * not the one the core has, and an undo or redo meant for it must not run. Never rejects.
+   */
+  readonly ready: Promise<boolean>;
+  /** Ends the turn: the operations taken after it go on. Must be called, also after a failure. */
+  done(): void;
+}
+
+/** What the window's journal commands need from a save queue (lib/app.svelte.ts). */
+export interface SaveQueue {
+  turn(): SaveTurn;
+}
+
+export class InkSaver implements SaveQueue {
   readonly #gate: PenGate;
   readonly #host: SaverHost;
   /** Operations taken from the engine that the core has neither answered nor refused. */
@@ -92,6 +115,8 @@ export class InkSaver {
   #watches = new Set<{ page: DocId; keep: Set<StrokeId> }>();
   #chain: Promise<void> = Promise.resolve();
   #failing = false;
+  /** How many operations the core has refused for good. */
+  #refused = 0;
 
   constructor(gate: PenGate, host: SaverHost) {
     this.#gate = gate;
@@ -123,12 +148,30 @@ export class InkSaver {
     return { keep, close: () => void this.#watches.delete(watch) };
   }
 
+  /**
+   * Takes the next place in the queue for an undo, a redo or another command of the journal.
+   * `ready` resolves once everything taken before is saved, however long the tries take; what
+   * is taken after waits for `done`. The place is taken now, so the order is the order in
+   * which the person acted.
+   */
+  turn(): SaveTurn {
+    const refused = this.#refused;
+    let done = () => {};
+    const held = new Promise<void>((resolve) => (done = resolve));
+    const ready = this.#chain.then(() => this.#refused === refused);
+    this.#chain = ready.then(() => held);
+    return { ready, done };
+  }
+
   /** How many operations the core has not answered yet. */
   get open(): number {
     return this.#open.length;
   }
 
-  /** Resolves when everything taken so far has been answered or refused. */
+  /**
+   * Resolves when everything taken so far has been answered or refused, and every turn taken
+   * so far has ended.
+   */
   settled(): Promise<void> {
     return this.#chain;
   }
@@ -151,6 +194,7 @@ export class InkSaver {
         await this.#gate.up();
         if (!this.#host.retryable(error)) {
           this.#closed(op);
+          this.#refused += 1;
           try {
             this.#host.refused(op, error);
           } catch {

@@ -21,50 +21,55 @@ interface LastPosition {
 
 test.use({ locale: 'de-DE', viewport: { width: 1280, height: 800 } });
 
-test('opening a lecture records the reading position without showing the page indicator', async ({
-  page,
-}) => {
-  const errors: string[] = [];
-  page.on('pageerror', (e) => errors.push(e.message));
-  const cdp = await page.context().newCDPSession(page);
-  await newCourse(page);
-  const { course, section } = placeOf(page);
-  const first = (await pagesOf(page))[0]?.id;
+test.describe('with a pen', () => {
+  // The pen comes through CDP, which only Chromium has.
+  test.skip(({ browserName }) => browserName !== 'chromium', 'pen input through CDP');
 
-  // No scroll: the lecture opened, and that alone is a place to come back to (plan, "Start":
-  // the app reopens the last page when it was left less than 2 h ago).
-  await expect
-    .poll(async () => (await core<LastPosition>(page, 'position.last')).position)
-    .toMatchObject({ course, section, page: first });
-  await expect(page.locator('.indicator')).toHaveCount(0);
+  test('opening a lecture records the reading position without showing the page indicator', async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    const cdp = await page.context().newCDPSession(page);
+    await newCourse(page);
+    const { course, section } = placeOf(page);
+    const first = (await pagesOf(page))[0]?.id;
 
-  // Writing without scrolling keeps it, and still no indicator.
-  const stage = await page.locator('.stage').boundingBox();
-  if (!stage) throw new Error('no stage');
-  await path(cdp, dash(stage.x + stage.width * 0.3, stage.y + 250));
-  await expect.poll(async () => (await pagesOf(page))[0]?.strokes).toBe(1);
-  await expect(page.locator('.indicator')).toHaveCount(0);
+    // No scroll: the lecture opened, and that alone is a place to come back to (plan, "Start":
+    // the app reopens the last page when it was left less than 2 h ago).
+    await expect
+      .poll(async () => (await core<LastPosition>(page, 'position.last')).position)
+      .toMatchObject({ course, section, page: first });
+    await expect(page.locator('.indicator')).toHaveCount(0);
 
-  // A scroll shows the indicator, as before, and it goes again by itself.
-  await page.mouse.move(stage.x + stage.width * 0.5, stage.y + 300);
-  await page.mouse.wheel(0, 300);
-  await expect(page.locator('.indicator')).toHaveText('Vorlesung 1, Seite 1 von 1');
-  await expect(page.locator('.indicator')).toHaveCount(0);
+    // Writing without scrolling keeps it, and still no indicator.
+    const stage = await page.locator('.stage').boundingBox();
+    if (!stage) throw new Error('no stage');
+    await path(cdp, dash(stage.x + stage.width * 0.3, stage.y + 250));
+    await expect.poll(async () => (await pagesOf(page))[0]?.strokes).toBe(1);
+    await expect(page.locator('.indicator')).toHaveCount(0);
 
-  // Opening it again from the course records it again, once per opening.
-  await probe(page);
-  const hash = new URL(page.url()).hash;
-  await page.evaluate(() => (location.hash = '#/'));
-  await expect(page.locator('.stage')).toHaveCount(0);
-  await page.evaluate((h) => (location.hash = h), hash);
-  await editorReady(page);
-  await expect
-    .poll(async () => (await calls(page)).filter((c) => c.op === 'position.set').length)
-    .toBe(1);
-  await page.waitForTimeout(700);
-  expect((await calls(page)).filter((c) => c.op === 'position.set')).toHaveLength(1);
-  await expect(page.locator('.indicator')).toHaveCount(0);
-  expect(errors).toEqual([]);
+    // A scroll shows the indicator, as before, and it goes again by itself.
+    await page.mouse.move(stage.x + stage.width * 0.5, stage.y + 300);
+    await page.mouse.wheel(0, 300);
+    await expect(page.locator('.indicator')).toHaveText('Vorlesung 1, Seite 1 von 1');
+    await expect(page.locator('.indicator')).toHaveCount(0);
+
+    // Opening it again from the course records it again, once per opening.
+    await probe(page);
+    const hash = new URL(page.url()).hash;
+    await page.evaluate(() => (location.hash = '#/'));
+    await expect(page.locator('.stage')).toHaveCount(0);
+    await page.evaluate((h) => (location.hash = h), hash);
+    await editorReady(page);
+    await expect
+      .poll(async () => (await calls(page)).filter((c) => c.op === 'position.set').length)
+      .toBe(1);
+    await page.waitForTimeout(700);
+    expect((await calls(page)).filter((c) => c.op === 'position.set')).toHaveLength(1);
+    await expect(page.locator('.indicator')).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
 });
 
 test('picking Rot in the pen popover turns the pen red, in the demo too', async ({ page }) => {

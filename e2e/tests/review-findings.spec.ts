@@ -27,6 +27,7 @@ import {
   probe,
   saved,
   shot,
+  stillShot,
 } from './editor-probe';
 
 type Mock = {
@@ -51,6 +52,8 @@ async function quietWhileDown(page: Page) {
 const QUIET = { calls: [], mutations: [] };
 
 test.use({ locale: 'de-DE', viewport: { width: 1280, height: 1000 } });
+// The pen comes through CDP, which only Chromium has.
+test.skip(({ browserName }) => browserName !== 'chromium', 'pen input through CDP');
 
 test('a stroke written while the other pages of the lecture still load is saved', async ({
   page,
@@ -146,7 +149,7 @@ test('a fresh stroke stays on the screen when the ink of its page arrives from t
   const stage = await stageOf(page);
   const x = stage.left;
   const [first, second] = [around(x, stage.y + 250), around(x, stage.y + 420)];
-  const blank = [await shot(page, first), await shot(page, second)];
+  const blank = [await stillShot(page, first), await stillShot(page, second)];
 
   // The core refuses the first stroke for good, so the editor loads the page again, and that
   // answer is 700 ms on its way: it shows the page before the second stroke.
@@ -179,7 +182,7 @@ test('a stroke written before the ink of its own page arrived stays on the scree
   const stage = await stageOf(page);
   const x = stage.left;
   const [first, second] = [around(x, stage.y + 250), around(x, stage.y + 420)];
-  const blank = await shot(page, second);
+  const blank = await stillShot(page, second);
   await path(cdp, dash(x, stage.y + 250));
   await expect.poll(() => saved(page)).toEqual([1]);
   // Painted from the tiles, as it will be after the lecture opens again.
@@ -272,7 +275,7 @@ test('what another window changes waits for the pen to lift', async ({ page }) =
   const { course } = placeOf(page);
   const pageId = (await pagesOf(page))[0]?.id ?? '';
   const first = around(x, stage.y + 250);
-  const blank = await shot(page, first);
+  const blank = await stillShot(page, first);
 
   // A second window on the same core. It listens to the page, so it knows the stroke's id.
   const other = await page.evaluate(

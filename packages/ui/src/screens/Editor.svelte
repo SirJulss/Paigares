@@ -14,7 +14,10 @@
 
   Ink goes to the core through the save queue of lib/ink-saver.ts: each stroke at its pen-up, in
   order, one call at a time. The person's own strokes never make the editor read the page list
-  again; only a stroke that made a page does (docs/api/test1.md §7).
+  again; only a stroke that made a page does (docs/api/test1.md §7). Rückgängig and Wiederholen,
+  from the bar, the keyboard or a finger tap, pass the same queue (lib/app.svelte.ts): they act
+  on the stroke the person sees as last, also while it is still on its way to the core. So do
+  the commands that put a page or the lecture into the trash or take a page out of it.
 -->
 <script lang="ts">
   import {
@@ -60,7 +63,7 @@
   import Popover from '../components/Popover.svelte';
   import { app } from '../lib/app.svelte';
   import { errorText } from '../lib/errors';
-  import { InkSaver, PenGate } from '../lib/ink-saver';
+  import { InkSaver } from '../lib/ink-saver';
   import type { ThemeIndex } from '../lib/theme';
   import type { Locale } from '../lib/locale';
   import { penHelper } from '../lib/pen-source';
@@ -124,10 +127,12 @@
   /** False once the screen is gone: what an answer brings after that is dropped. */
   let alive = true;
   /**
-   * Whether the pen is down. Every call to the core and every change of the screen that does
-   * not come from the person's own hand waits here for the pen to lift.
+   * Whether the pen is down: the window's one gate, which this screen feeds from the engine's
+   * `pen` event. Every call to the core and every change of the screen that does not come from
+   * the person's own hand waits here for the pen to lift, and so does what the window's state
+   * takes from the core (lib/app.svelte.ts).
    */
-  const gate = new PenGate();
+  const gate = app.pen;
   /** Set while the pen is down; acted on at pen-up. */
   let closeOnPenUp = false;
   let indicatorTimer: ReturnType<typeof setTimeout> | undefined;
@@ -387,6 +392,9 @@
     }
   }
 
+  /** The toast that says saving fails and is tried again, while this editor showed one. */
+  let saveToast: number | undefined;
+
   /**
    * The save queue: every operation of the engine goes to the core at its pen-up, in order. A
    * failure that may pass is tried again with the same ids, never under the pen.
@@ -395,8 +403,11 @@
     send,
     retryable: (error) => error instanceof BackendError && error.retryable,
     failing: (failing) => {
-      if (failing) toasts.show({ message: m.error_save_retry(), error: true });
-      else toasts.dismiss();
+      if (failing) saveToast = toasts.show({ message: m.error_save_retry(), error: true });
+      // Saving works again: only this notice goes. A toast that took its place meanwhile (an
+      // undo chip, the pen helper's hint) is someone else's and stays.
+      else if (saveToast !== undefined) toasts.dismiss(saveToast);
+      if (!failing) saveToast = undefined;
     },
     refused: (op, error) => {
       toasts.show({ message: errorText(error), error: true });
@@ -405,16 +416,37 @@
     },
   });
 
+  /** The journal commands of this editor that wait for their turn or for the core's answer. */
+  let asked: string[] = [];
+
+  /**
+   * Runs a command the person chose, unless the same one is still under way. Behind a stroke
+   * that waits for its save a command can wait long and nothing shows, so people choose it
+   * again; that is the same wish, not a second command (the core would refuse the second one,
+   * and its error would cover the first one's toast).
+   */
+  async function once(key: string, run: () => Promise<void>): Promise<void> {
+    if (asked.includes(key)) return;
+    asked.push(key);
+    try {
+      await run();
+    } finally {
+      asked = asked.filter((other) => other !== key);
+    }
+  }
+
   function showInTrash(page: DocId) {
     toasts.show({
       message: m.trash_page_notice(),
       action: {
         label: m.action_trash_restore_page(),
         run: async () => {
-          const restored = await app.core.call('trash.restore', {
-            session: app.session,
-            target: { kind: 'page', page },
-          });
+          const restored = await app.inTurn(() =>
+            app.core.call('trash.restore', {
+              session: app.session,
+              target: { kind: 'page', page },
+            }),
+          );
           await gate.up();
           app.noteUndo(restored.undo);
           // This window's own change: its event is skipped, so read the page list here.
@@ -701,7 +733,9 @@
           }),
           live.on('op', (op) => saver.enqueue(op)),
           live.on('penSeen', () => void app.setPrefs({ pen_seen: true }).catch(() => {})),
-          live.on('gesture', ({ action }) => void gate.up().then(() => app.step(action))),
+          // A finger tap is the same step as the button: it takes its place behind the
+          // strokes written so far now, and goes to the core with the pen up.
+          live.on('gesture', ({ action }) => void app.step(action)),
           live.on('selection', (next) => {
             selection = next ?? undefined;
             if (!next && (open?.kind === 'colour' || open?.kind === 'move')) open = undefined;
@@ -788,6 +822,9 @@
       attributeFilter: ['data-theme'],
     });
 
+    // Undo and redo of this window pass this editor's save queue from now on.
+    const leaveSaves = app.behindSaves(saver);
+
     const handlers = [
       app.handleUndo(onUndo),
       provide('nav.back', () => router.back()),
@@ -820,40 +857,45 @@
       provide('page.trash', async () => {
         const page = realPages.find((p) => p.id === current);
         if (!page) return;
-        try {
-          const applied = await app.core.call('page.trash', {
-            session: app.session,
-            page: page.id,
-          });
-          await gate.up();
-          app.noteUndo(applied.undo);
-          await loadPages();
-          toasts.show({
-            message: m.trash_page_moved({ number: page.number }),
-            action: { label: m.action_edit_undo(), run: () => app.step('undo') },
-          });
-        } catch (error) {
-          toasts.show({ message: errorText(error), error: true });
-        }
+        await once(`page.trash ${page.id}`, async () => {
+          try {
+            // In its turn behind the strokes written so far, like an undo: the journal keeps
+            // the order the person acted in, so the toast's Rückgängig brings this page back.
+            const applied = await app.inTurn(() =>
+              app.core.call('page.trash', { session: app.session, page: page.id }),
+            );
+            await gate.up();
+            app.noteUndo(applied.undo);
+            await loadPages();
+            toasts.show({
+              message: m.trash_page_moved({ number: page.number }),
+              action: { label: m.action_edit_undo(), run: () => app.step('undo') },
+            });
+          } catch (error) {
+            toasts.show({ message: errorText(error), error: true });
+          }
+        });
       }),
-      provide('lecture.trash', async () => {
-        try {
-          const applied = await app.core.call('section.trash', {
-            session: app.session,
-            course: courseId,
-            section,
-          });
-          await gate.up();
-          app.noteUndo(applied.undo);
-          router.go({ name: 'course', course: courseId });
-          toasts.show({
-            message: m.toast_lecture_trashed({ number: lectureNumber }),
-            action: { label: m.action_edit_undo(), run: () => app.step('undo') },
-          });
-        } catch (error) {
-          toasts.show({ message: errorText(error), error: true });
-        }
-      }),
+      provide('lecture.trash', () =>
+        once('lecture.trash', async () => {
+          try {
+            const applied = await app.inTurn(() =>
+              app.core.call('section.trash', { session: app.session, course: courseId, section }),
+            );
+            await gate.up();
+            app.noteUndo(applied.undo);
+            // The command may have waited for a save: someone who went elsewhere meanwhile
+            // stays.
+            if (alive) router.go({ name: 'course', course: courseId });
+            toasts.show({
+              message: m.toast_lecture_trashed({ number: lectureNumber }),
+              action: { label: m.action_edit_undo(), run: () => app.step('undo') },
+            });
+          } catch (error) {
+            toasts.show({ message: errorText(error), error: true });
+          }
+        }),
+      ),
       provide('app.settings', () => router.go({ name: 'settings' })),
       provide('sel.colour', () => {
         open = { kind: 'colour' };
@@ -884,6 +926,8 @@
       // No pen lifts on an engine that is gone: what waited for the lift goes on now, so a
       // stroke that is still on its way to the core is sent.
       gate.set(false);
+      // An undo on the next screen still waits for the strokes that are on their way.
+      void saver.settled().then(leaveSaves);
       screen.extras = {};
     };
   });

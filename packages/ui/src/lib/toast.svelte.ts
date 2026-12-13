@@ -5,7 +5,11 @@
 //
 // Nothing changes on screen while the pen is down (CLAUDE.md §3): a toast neither appears nor
 // goes then. One whose 10 s end during a stroke, or that is closed during one (a save that
-// went through at last), goes when the quiet time after the lift is over.
+// went through at last), goes when the quiet time after the lift is over. Its action still runs
+// only once, however often its button is pressed while it stays.
+//
+// `show` answers with the toast's id, also for one that waits: whoever showed a toast closes
+// that one with `dismiss(id)` and leaves a toast of someone else alone.
 
 export const TOAST_MS = 10_000;
 export const PEN_QUIET_MS = 2_000;
@@ -25,7 +29,7 @@ export interface Toast {
 
 class Toaster {
   current: Toast | undefined = $state();
-  #pending: Omit<Toast, 'id'> | undefined;
+  #pending: Toast | undefined;
   #next = 1;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #penDown = false;
@@ -35,8 +39,20 @@ class Toaster {
   #paused = false;
   /** The shown toast that is to go once the pen has been up for the quiet time. */
   #leaving: number | undefined;
+  /** The toast whose action has run; it may still be on screen under the pen. */
+  #acted: number | undefined;
 
-  show(toast: Omit<Toast, 'id'>) {
+  /**
+   * Shows a toast, now or once the pen has been up for the quiet time, in place of whatever is
+   * shown or waits. Answers with its id, for {@link dismiss}.
+   */
+  show(toast: Omit<Toast, 'id'>): number {
+    const next = { ...toast, id: this.#next++ };
+    this.#place(next);
+    return next.id;
+  }
+
+  #place(toast: Toast) {
     const quiet = this.#liftedAt + PEN_QUIET_MS - performance.now();
     if (this.#penDown || quiet > 0) {
       this.#pending = toast;
@@ -45,26 +61,39 @@ class Toaster {
     }
     this.#clear();
     this.#leaving = undefined;
-    this.current = { ...toast, id: this.#next++ };
+    this.current = toast;
     this.#arm();
   }
 
   /**
-   * The toast's action was chosen: the toast closes and the action runs. The action is taken
-   * before the toast goes, because closing clears `current` (a click handler reading it afterwards
-   * finds nothing).
+   * The toast's action was chosen: the toast closes and the action runs, once. Under the pen
+   * the toast stays on screen until the lift (nothing changes there), and a second press of its
+   * button does nothing. The action is taken before the toast goes, because closing clears
+   * `current` (a click handler reading it afterwards finds nothing).
    */
   act(id: number): void | Promise<void> {
-    if (this.current?.id !== id) return;
+    if (this.current?.id !== id || this.#acted === id) return;
+    this.#acted = id;
     const action = this.current.action;
     this.dismiss(id);
     return action?.run();
   }
 
-  /** Closes the toast with this id, or whatever is shown or still waiting to be shown. */
+  /**
+   * Closes the toast with this id, shown or still waiting to be shown; any other toast stays.
+   * Without an id it closes whatever is shown or waits.
+   */
   dismiss(id?: number) {
+    if (id !== undefined && this.#pending?.id === id) {
+      // Closed before it ever showed: it does not show later either. Without it the quiet
+      // time has nothing to wait for, unless a shown toast is to go then.
+      this.#pending = undefined;
+      if (this.#leaving === undefined && this.#penTimer !== undefined) {
+        clearTimeout(this.#penTimer);
+        this.#penTimer = undefined;
+      }
+    }
     if (id !== undefined && this.current?.id !== id) return;
-    // Closed before it ever showed: it does not show later either.
     if (id === undefined) this.#pending = undefined;
     this.#clear();
     if (this.#penDown) {
@@ -103,7 +132,7 @@ class Toaster {
       this.#pending = undefined;
       const leaving = this.#leaving;
       this.#leaving = undefined;
-      if (pending) this.show(pending);
+      if (pending) this.#place(pending);
       else if (leaving !== undefined) this.dismiss(leaving);
     }, ms);
   }

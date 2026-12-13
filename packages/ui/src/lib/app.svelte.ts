@@ -1,6 +1,16 @@
 // The state one window shares across its screens: the backend and its session (one undo journal
 // per window, docs/api/test1.md §5), the preferences, the undo state, and the app's clipboard of
 // copied strokes. Screens read it; only this module talks to the core about these.
+//
+// Two rules of the pen path live here as well (CLAUDE.md §3):
+// - Nothing the core answers or announces is written to the state while the pen is down
+//   (`AppState.pen`, which the editor feeds): the bars and the theme follow at the lift, in the
+//   order the news came. Outside the editor there is no pen and nothing waits.
+// - Rückgängig, Wiederholen and the editor's other journal commands go to the core one at a
+//   time and behind the save queues of the editor (lib/ink-saver.ts), so the journal has the
+//   steps in the order the person acted and an undo takes back what the person sees as last.
+//   For the same reason a press made before the screen has followed the press before it is
+//   not a second step (`AppState.step`).
 
 import {
   BackendError,
@@ -18,6 +28,7 @@ import {
   type UndoResult,
   type UndoState,
 } from '@paigares/api';
+import { PenGate, type SaveQueue } from './ink-saver';
 import { LOCALE_STORAGE_KEY, type Locale } from './locale';
 import { router } from './router.svelte';
 import { pageTarget, type PageTarget } from './undo-target';
@@ -34,6 +45,17 @@ export const REOPEN_MS = 2 * 60 * 60 * 1000;
 
 /** Handles the result of an undo or redo where it happened; false to let the app navigate. */
 export type UndoHandler = (result: UndoResult) => boolean | Promise<boolean>;
+
+/** An undo or redo the person asked for, until the screen has followed it. */
+interface Step {
+  readonly kind: 'undo' | 'redo';
+  /** It has gone to the core and cannot be taken back any more. */
+  sent: boolean;
+  /** The other button was pressed while it waited: it does not run. */
+  takenBack: boolean;
+  /** Ends when the screen has followed the step, or when it turned out not to run. */
+  shown: Promise<void>;
+}
 
 function storage(): Storage | undefined {
   try {
@@ -109,6 +131,11 @@ export class AppState {
   /** The scroll target of an undo that opened another lecture. */
   pendingReveal: PageTarget | undefined;
   readonly ids = new IdGenerator();
+  /**
+   * Whether the pen is on the page. The editor sets it from the ink engine's `pen` event and
+   * lifts it when it closes; every other screen has no pen, so there it is always up.
+   */
+  readonly pen = new PenGate();
 
   /** The backend; main.ts connects it before the screens mount, so it is always there for them. */
   get core(): Backend {
@@ -121,6 +148,16 @@ export class AppState {
   #locale: Locale = 'en';
   #undoHandler: UndoHandler | undefined;
   #prefsLoad: Promise<void> | undefined;
+  /** State writes that arrived while the pen was down, oldest first. */
+  #held: (() => void)[] = [];
+  /** The save queues a step of the journal has to pass; see {@link behindSaves}. */
+  #queues: SaveQueue[] = [];
+  /** Ends when the core has answered the last command sent in its turn. Never rejects. */
+  #turns: Promise<void> = Promise.resolve();
+  /** Ends when the screen has followed that step. Never rejects. */
+  #stepsShown: Promise<void> = Promise.resolve();
+  /** The latest undo or redo the screen has not followed yet; see {@link step}. */
+  #stepping: Step | undefined;
 
   /**
    * Connects the backend at once and then opens the session and loads the preferences. The
@@ -141,8 +178,13 @@ export class AppState {
       return prefs;
     }
     backend.events([{ topic: 'prefs' }, { topic: 'session', session: this.session }], (event) => {
-      if (event.type === 'prefs_changed') this.#applyPrefs(event.prefs, true);
-      if (event.type === 'undo_changed' && event.session === this.session) this.undo = event.undo;
+      // An event of one stroke may arrive in the middle of the next: it waits for the lift.
+      if (event.type === 'prefs_changed') {
+        this.#whenUp(() => this.#applyPrefs(event.prefs, true));
+      }
+      if (event.type === 'undo_changed' && event.session === this.session) {
+        this.#whenUp(() => (this.undo = event.undo));
+      }
     });
     addEventListener('pagehide', () => {
       void backend.call('session.close', { session: this.session }).catch(() => {});
@@ -162,12 +204,14 @@ export class AppState {
   }
 
   async #loadPrefs(): Promise<void> {
+    // Asked for at the start and from Einstellungen, where no pen is down; the answer may
+    // still arrive after the editor opened and a stroke began.
     this.prefsFailed = false;
     try {
-      const prefs = await this.core.call('prefs.get', {});
-      this.#applyPrefs(await this.#reconcile(prefs), false);
+      const prefs = await this.#reconcile(await this.core.call('prefs.get', {}));
+      await this.#written(() => this.#applyPrefs(prefs, false));
     } catch {
-      this.prefsFailed = this.prefs === undefined;
+      await this.#written(() => (this.prefsFailed = this.prefs === undefined));
     }
   }
 
@@ -192,30 +236,127 @@ export class AppState {
     }
   }
 
-  /** Changes preferences; the answer is the whole new set. */
+  /**
+   * Changes preferences; the answer is the whole new set. It resolves once the new set is the
+   * window's state, which is at the lift when the answer arrives under the pen.
+   */
   async setPrefs(patch: PrefsSet): Promise<void> {
     if (!this.backend) return;
+    await this.pen.up();
     const prefs = await this.backend.call('prefs.set', patch);
-    this.#applyPrefs(prefs, true);
+    await this.#written(() => this.#applyPrefs(prefs, true));
   }
 
-  /** Rückgängig and Wiederholen for the whole window. */
-  async step(kind: 'undo' | 'redo'): Promise<void> {
-    if (!this.backend) return;
-    const result = await this.backend.call(kind === 'undo' ? 'edit.undo' : 'edit.redo', {
-      session: this.session,
+  /**
+   * Rückgängig and Wiederholen for the whole window. A step takes its place now
+   * ({@link inTurn}): it goes to the core when everything written before it is saved, and it
+   * waits with that while saving fails (the editor's toast says so). What is written after the
+   * step is sent after the core answered it. A step behind an operation the core refused does
+   * not run: the refusal already took back what the person meant, and the step would take back
+   * something older.
+   *
+   * One press takes back one thing the person sees. Until the screen has followed a step it
+   * shows what it showed at the press, and a step that waits for a save can wait long, so a
+   * press in that time is not a new step:
+   * - the same button again joins the step that is under way. Three presses while a stroke
+   *   waits for its save are one undo, of that stroke, and nothing older goes with it;
+   * - the other button takes a step back that has not gone to the core yet, and neither runs
+   *   (Rückgängig, then Wiederholen: the stroke stays). When the step is already at the core,
+   *   the other button is a step of its own behind it.
+   *
+   * The screen follows each step after the one before it. The save queues wait only for the
+   * core's answer, never for the screen.
+   */
+  step(kind: 'undo' | 'redo'): Promise<void> {
+    const backend = this.backend;
+    if (!backend) return Promise.resolve();
+    const under = this.#stepping;
+    if (under?.kind === kind) return under.shown;
+    if (under && !under.sent) {
+      under.takenBack = true;
+      this.#stepping = undefined;
+      return Promise.resolve();
+    }
+    const step: Step = { kind, sent: false, takenBack: false, shown: Promise.resolve() };
+    const answer = this.#inTurn(async (saved) => {
+      if (!saved || step.takenBack) return undefined;
+      step.sent = true;
+      const result = await backend.call(kind === 'undo' ? 'edit.undo' : 'edit.redo', {
+        session: this.session,
+      });
+      await this.#written(() => (this.undo = result.undo));
+      return result;
     });
-    this.undo = result.undo;
-    if (!result.applied) return;
+    step.shown = this.#showStep(answer, this.#stepsShown).finally(() => {
+      if (this.#stepping === step) this.#stepping = undefined;
+    });
+    this.#stepping = step;
+    this.#stepsShown = step.shown.catch(() => {});
+    return step.shown;
+  }
+
+  /**
+   * Sends a command that becomes a step of the journal (a page to the trash, a restore) in its
+   * turn: after the steps and commands asked for before it, and after every operation the save
+   * queues hold at this moment. So the journal has the steps in the order the person acted,
+   * and the undo that follows takes back the right one. Commands sent at the same time are not
+   * ordered with each other, and a stroke that waits for another try is not in the journal yet.
+   * The call is made with the pen up; what is written after it is sent after its answer.
+   */
+  inTurn<T>(call: () => Promise<T>): Promise<T> {
+    return this.#inTurn(() => call());
+  }
+
+  /** {@link inTurn}; `saved` is false when the core refused an operation taken before the turn. */
+  #inTurn<T>(call: (saved: boolean) => Promise<T>): Promise<T> {
+    // The places are taken now, in every queue and among the window's own commands.
+    const turns = this.#queues.map((queue) => queue.turn());
+    const before = this.#turns;
+    const answer = (async () => {
+      try {
+        await before;
+        const saved = await Promise.all(turns.map((turn) => turn.ready));
+        await this.pen.up();
+        return await call(!saved.includes(false));
+      } finally {
+        // Whatever happened, the save queues go on.
+        for (const turn of turns) turn.done();
+      }
+    })();
+    this.#turns = answer.then(
+      () => {},
+      () => {},
+    );
+    return answer;
+  }
+
+  /** Shows what a step changed: where it happened, or on the screen it leads to. */
+  async #showStep(answer: Promise<UndoResult | undefined>, before: Promise<void>): Promise<void> {
+    const result = await answer;
+    await before;
+    if (!result?.applied) return;
     if (this.#undoHandler && (await this.#undoHandler(result))) return;
     const at = result.location;
     if (!at) return;
+    await this.pen.up();
     if (at.at === 'library') router.go({ name: 'library' });
     else if (at.at === 'course') router.go({ name: 'course', course: at.course });
     else {
       this.pendingReveal = pageTarget(result);
       router.go({ name: 'editor', course: at.course, section: at.section, page: at.page });
     }
+  }
+
+  /**
+   * Puts the window's journal commands behind a save queue (the editor's, for its ink). The
+   * returned function takes the queue out again; the editor calls it once the queue is empty,
+   * which can be after it closed.
+   */
+  behindSaves(queue: SaveQueue): () => void {
+    this.#queues = [...this.#queues, queue];
+    return () => {
+      this.#queues = this.#queues.filter((other) => other !== queue);
+    };
   }
 
   /** The editor takes undo results of its own lecture; the returned function releases it. */
@@ -228,7 +369,51 @@ export class AppState {
 
   /** Remembers the undo state a command answered with. */
   noteUndo(undo: UndoState) {
-    this.undo = undo;
+    this.#whenUp(() => (this.undo = undo));
+  }
+
+  /**
+   * Runs `write` at once while the pen is up and nothing waits, else at the lift, after the
+   * writes that came before it.
+   */
+  #whenUp(write: () => void): void {
+    if (!this.pen.down && this.#held.length === 0) {
+      write();
+      return;
+    }
+    this.#held.push(write);
+    if (this.#held.length === 1) void this.pen.up().then(() => this.#release());
+  }
+
+  #release(): void {
+    if (this.pen.down) {
+      // Down again before the turn came: the next lift.
+      void this.pen.up().then(() => this.#release());
+      return;
+    }
+    const held = this.#held;
+    this.#held = [];
+    for (const write of held) {
+      try {
+        write();
+      } catch {
+        // One write that fails does not keep back the ones behind it.
+      }
+    }
+  }
+
+  /** {@link #whenUp}, as a promise that resolves after the write ran (and rejects if it threw). */
+  #written(write: () => void): Promise<void> {
+    return new Promise((resolve, reject) => {
+      this.#whenUp(() => {
+        try {
+          write();
+          resolve();
+        } catch (error) {
+          reject(error instanceof Error ? error : new Error(String(error)));
+        }
+      });
+    });
   }
 
   /**
