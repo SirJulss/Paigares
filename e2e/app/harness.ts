@@ -96,6 +96,11 @@ export class App {
           LANG: 'C.UTF-8',
           // Software rendering: Xvfb has no GPU, and the DMA-BUF renderer needs one.
           WEBKIT_DISABLE_DMABUF_RENDERER: '1',
+          // No session bus for the app, as in a container. Some tests start a second app on its
+          // own data directory while the first one runs; on a desktop session bus the
+          // single-instance plugin would hand that launch to the first app, and the second one
+          // would never start (seen on the CI runner, 14 December 2026).
+          DBUS_SESSION_BUS_ADDRESS: 'unix:path=/nonexistent/paigares-e2e-session-bus',
           ...env,
         },
         stdio: ['ignore', 'ignore', 'inherit'],
