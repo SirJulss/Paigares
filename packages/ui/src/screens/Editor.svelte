@@ -318,14 +318,25 @@
    * Shows a page's ink as the core has it. The answer never changes a stroke whose operation
    * the core had not answered when the call started, nor one written since: such a stroke
    * stays as the person sees it (review finding 1 of 13 December 2026).
+   *
+   * With `unknown: 'empty'` a page the core does not know shows no ink: the stroke that was to
+   * make it, on the empty page after the last one, was refused. That answer is as old as any
+   * other, so it passes the same watch, which stays open until the pen is up and the page is
+   * cleared: the stroke written right after the refused one makes the page and may be saved
+   * before then, and it stays on the screen (the recheck of review finding ui-save-6 of
+   * 14 December 2026: a second watch, opened after the answer, no longer held it).
    */
-  async function loadInk(page: DocId) {
+  async function loadInk(page: DocId, unknown: 'fail' | 'empty' = 'fail') {
     await gate.up();
     const watch = saver.watch(page);
     try {
-      const bytes = await app.core.call('ink.page', { page });
+      const bytes = await app.core.call('ink.page', { page }).catch((error: unknown) => {
+        const noPage = error instanceof BackendError && error.msgKey === 'error.page_not_found';
+        if (unknown === 'empty' && noPage) return undefined;
+        throw error;
+      });
       await gate.up();
-      if (alive) engine?.setPageInk(page, decodeInkBatch(bytes).records, watch.keep);
+      if (alive) engine?.setPageInk(page, bytes ? decodeInkBatch(bytes).records : [], watch.keep);
     } finally {
       watch.close();
     }
@@ -471,24 +482,11 @@
       // Not the general message: it calls the notes safe, and this change is not saved
       // (review finding ui-save-6 of 14 December 2026).
       toasts.show({ message: m.error_change_refused(), error: true });
-      // The engine shows a change the core refused: show the core's ink again.
-      for (const page of opPages(op)) {
-        void loadInk(page).catch((error: unknown) => clearUnknown(page, error));
-      }
+      // The engine shows a change the core refused: show the core's ink again, and none on a
+      // page the core does not have.
+      for (const page of opPages(op)) void loadInk(page, 'empty').catch(() => {});
     },
   });
-
-  /**
-   * The core has no such page: the stroke that was to make it, on the empty page after the last
-   * one, was refused. The page shows no ink then, except what still waits in the save queue.
-   */
-  async function clearUnknown(page: DocId, error: unknown) {
-    if (!(error instanceof BackendError) || error.msgKey !== 'error.page_not_found') return;
-    await gate.up();
-    const watch = saver.watch(page);
-    if (alive) engine?.setPageInk(page, [], watch.keep);
-    watch.close();
-  }
 
   /**
    * Shows what the save queue of an editor that closed has saved on these pages of this lecture

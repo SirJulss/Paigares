@@ -20,6 +20,9 @@
 //   back from the trash shows its ink; a stroke saved after its editor closed shows in the one
 //   that is open; the notice that saving fails comes back while strokes queue unsaved; a stroke
 //   the core refused leaves the screen and is not called safe.
+// - the recheck of that review: when the refused stroke was to make the page, the stroke written
+//   right after it makes the page instead and is saved while the core's "no such page" is still
+//   on its way or waits for the pen to lift. It stays on the screen; only the refused one goes.
 // Each of these tests failed before its fix. One more is a check without a fix: ink that
 // Wiederholen brings back while the pen is down again appears at the lift (the ink engine holds
 // it back itself). `editor-probe.ts` holds the pen and the probe between the UI and the mock.
@@ -45,6 +48,7 @@ import {
   setFaults,
   shot,
   stillShot,
+  type Clip,
 } from './editor-probe';
 
 // The pen and the fingers come through CDP, which only Chromium has.
@@ -674,10 +678,9 @@ for (const way of WAYS) {
 
 // ----- review of 14 December 2026: the save path and undo (ui-save-1, 2, 4, 5 and 6) -----
 
-/** Dark pixels (ink) in the middle of the stage, clear of the bar and the toast. */
-async function inkPixels(page: Page, s: Stage): Promise<number> {
-  const clip = { x: s.x + 150, y: s.y + 60, width: s.width - 300, height: s.height - 260 };
-  const png = (await page.screenshot({ clip, animations: 'disabled' })).toString('base64');
+/** Dark pixels (ink) in a part of the screen. */
+async function darkPixels(page: Page, clip: Clip): Promise<number> {
+  const png = (await shot(page, clip)).toString('base64');
   return page.evaluate(async (b64) => {
     const bitmap = await createImageBitmap(
       await (await fetch(`data:image/png;base64,${b64}`)).blob(),
@@ -693,6 +696,16 @@ async function inkPixels(page: Page, s: Stage): Promise<number> {
     }
     return dark;
   }, png);
+}
+
+/** Dark pixels (ink) in the middle of the stage, clear of the bar and the toast. */
+function inkPixels(page: Page, s: Stage): Promise<number> {
+  return darkPixels(page, {
+    x: s.x + 150,
+    y: s.y + 60,
+    width: s.width - 300,
+    height: s.height - 260,
+  });
 }
 
 /** Rückgängig from the keyboard, for the time the pen is down. */
@@ -887,6 +900,96 @@ test.describe('review of 14 December 2026', () => {
     await path(cdp, dash(stage.left, stage.y + 300));
     await expect.poll(() => saved(page)).toEqual([1, 1]);
     await expect.poll(() => inkPixels(page, stage)).toBeGreaterThan(100);
+    expect(errors).toEqual([]);
+  });
+
+  // The recheck of ui-save-6: the stroke written right after the refused one makes the page and
+  // is saved before the core's "no such page" for the refused one is applied. It was wiped from
+  // the screen with the refused one, saved but not to be seen until the lecture was opened again.
+
+  /** The empty page after page 1 at the top of the view, and where three strokes go on it. */
+  async function emptySecondPage(
+    page: Page,
+    cdp: CDPSession,
+  ): Promise<Record<'a' | 'b' | 'c', Clip> & Stage> {
+    await newCourse(page);
+    const stage = await stageOf(page);
+    await path(cdp, dash(stage.left, stage.y + 250));
+    await expect.poll(() => saved(page)).toEqual([1]);
+    await page.mouse.move(stage.left, stage.y + 300);
+    await page.mouse.wheel(0, stage.width * 1.45);
+    await page.waitForTimeout(700);
+    expect(await inkPixels(page, stage)).toBe(0);
+    return {
+      ...stage,
+      a: around(stage.left, stage.y + 250),
+      b: around(stage.left, stage.y + 350),
+      c: around(stage.left, stage.y + 450),
+    };
+  }
+
+  test('the stroke after a refused one, saved while the refused one is read back, stays on the screen', async ({
+    page,
+  }) => {
+    const errors = watchErrors(page);
+    const cdp = await page.context().newCDPSession(page);
+    const at = await emptySecondPage(page, cdp);
+    // The first stroke on the empty page is refused. The read that follows is answered late,
+    // with the core as it was at the call: no such page.
+    await probe(page, { firstAdd: 'refuse', late: { 'ink.page': 2500 } });
+    await path(cdp, dash(at.left, at.y + 250));
+    // The person writes on: this stroke makes the page and is saved.
+    await path(cdp, dash(at.left, at.y + 350));
+    await expect.poll(() => saved(page)).toEqual([1, 1]);
+    expect(await count(page, 'ink.page')).toBe(1);
+    // The read is still on its way: both strokes are on the screen as written.
+    expect(await darkPixels(page, at.a)).toBeGreaterThan(20);
+    expect(await darkPixels(page, at.b)).toBeGreaterThan(20);
+    // The late answer takes the refused stroke away, and only that one.
+    await expect.poll(() => darkPixels(page, at.a), { timeout: 8000 }).toBe(0);
+    expect(await darkPixels(page, at.b)).toBeGreaterThan(20);
+    await expect(page.locator('.toast')).toContainText(
+      'Die letzte Änderung ließ sich nicht speichern',
+    );
+    // A third stroke on that page is saved and stays with the second.
+    await path(cdp, dash(at.left, at.y + 450));
+    await expect.poll(() => saved(page)).toEqual([1, 2]);
+    await page.waitForTimeout(300);
+    expect(await darkPixels(page, at.a)).toBe(0);
+    expect(await darkPixels(page, at.b)).toBeGreaterThan(20);
+    expect(await darkPixels(page, at.c)).toBeGreaterThan(20);
+    expect(errors).toEqual([]);
+  });
+
+  test('the stroke after a refused one, saved under the pen of a third, stays on the screen at the lift', async ({
+    page,
+  }) => {
+    const errors = watchErrors(page);
+    const cdp = await page.context().newCDPSession(page);
+    const at = await emptySecondPage(page, cdp);
+    const NO_PAGE_MS = 1500;
+    // The first stroke is refused; "no such page" for it arrives after 1.5 s, the answer to the
+    // save of the second stroke after 2.5 s: both while the pen is down for the third.
+    await probe(page, { firstAdd: 'refuse', late: { 'ink.page': NO_PAGE_MS, 'ink.add': 2500 } });
+    const start = Date.now();
+    await path(cdp, dash(at.left, at.y + 250));
+    await path(cdp, dash(at.left, at.y + 350));
+    await hold(page, cdp, at.left, at.y + 450, 3500, async () => {
+      // The pen is down before the first of the two answers: else this is the test above.
+      expect(Date.now() - start).toBeLessThan(NO_PAGE_MS);
+    });
+    // At the lift the refused stroke goes. The second is saved and stays, and so does the third.
+    await expect.poll(() => darkPixels(page, at.a), { timeout: 5000 }).toBe(0);
+    expect(await darkPixels(page, at.b)).toBeGreaterThan(20);
+    expect(await darkPixels(page, at.c)).toBeGreaterThan(20);
+    await expect.poll(() => saved(page), { timeout: 10_000 }).toEqual([1, 2]);
+    await page.waitForTimeout(300);
+    expect(await darkPixels(page, at.a)).toBe(0);
+    expect(await darkPixels(page, at.b)).toBeGreaterThan(20);
+    expect(await darkPixels(page, at.c)).toBeGreaterThan(20);
+    // Nothing reached the core or the DOM while the pen was down.
+    expect((await calls(page)).filter((c) => c.down)).toEqual([]);
+    expect(await mutations(page)).toEqual([]);
     expect(errors).toEqual([]);
   });
 });
