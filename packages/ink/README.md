@@ -403,7 +403,11 @@ with other time stamps, and orders the grid does not hold). The grid test does n
   9,787 orders, 17 draw more than 20 ms twice and more than the revision before, by this and
   by other causes (stalls, a busy page, bursts), and 10 lose over 300 ms more, all after a
   lost capture.
-- **Switched off means no pressure, tilt or eraser end** until the app restarts. That also
+- **Switched off means no pressure, tilt or eraser end** until the app restarts, and palm
+  rejection then rests on the touchscreen alone: the controller knows a pen only by its kind,
+  so a resting palm can pan the page or tap an undo unless libinput's touch arbitration drops
+  touches near the pen (bug hunt finding pen-1 of 14 December 2026; the R1 checklist tests it
+  in step 10). Switching off also
   happens to a helper that was only held up: for more than 250 ms after a lift, with no new
   press of the mouse meanwhile, or for more than 50 ms at three pen downs. A helper whose
   lift was lost and that says nothing after it is switched off at that lift.
