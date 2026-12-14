@@ -1,27 +1,38 @@
 <!--
-  Button (ux-design §8.13): primary, secondary, or link. One primary per area; labels are verb and
-  object. The hit area is --size-target: 48 px with touch or pen, 40 px with a mouse only. State
-  changes are instant: only transform and opacity may animate, and nothing here needs to.
+  Button (ux-design §8.13): primary, secondary, danger, ghost or link. One primary per area;
+  labels are verb and object. The hit area is --size-target: 48 px with touch or pen, 40 px with
+  a mouse only. State changes are instant: only transform and opacity may animate, and nothing
+  here needs to.
 -->
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import type { HTMLButtonAttributes } from 'svelte/elements';
 
   interface Props extends HTMLButtonAttributes {
-    variant?: 'primary' | 'secondary' | 'link';
+    variant?: 'primary' | 'secondary' | 'danger' | 'ghost' | 'link';
+    ref?: HTMLButtonElement | undefined;
     children: Snippet;
   }
 
-  let { variant = 'secondary', type = 'button', children, ...rest }: Props = $props();
+  let {
+    variant = 'secondary',
+    type = 'button',
+    ref = $bindable(),
+    children,
+    ...rest
+  }: Props = $props();
 </script>
 
-<button {...rest} {type} class={['button', variant]}>{@render children()}</button>
+<button bind:this={ref} {...rest} {type} class={['button', variant, rest.class]}>
+  {@render children()}
+</button>
 
 <style>
   .button {
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    gap: var(--space-8);
     min-height: var(--size-target);
     margin: 0;
     border: 1px solid transparent;
@@ -45,6 +56,15 @@
     color: var(--text);
   }
 
+  .danger {
+    background: var(--danger);
+    color: var(--text-on-danger);
+  }
+
+  .ghost {
+    color: var(--link);
+  }
+
   /* A text action: the link colour, always underlined. The hit area keeps the target height;
      the text lines up with the text above it. */
   .link {
@@ -62,7 +82,8 @@
       background: var(--accent-hover);
     }
 
-    .secondary:hover {
+    .secondary:hover,
+    .ghost:hover {
       background: var(--hover-overlay);
     }
 
@@ -76,7 +97,8 @@
     background: var(--accent-pressed);
   }
 
-  .secondary:active {
+  .secondary:active,
+  .ghost:active {
     background: var(--pressed-overlay);
   }
 

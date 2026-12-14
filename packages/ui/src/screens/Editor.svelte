@@ -1,0 +1,1676 @@
+<!--
+  Vorlesung, the editor (docs/screens/editor.md). The canvas exception E2 of .ux-profile.md: one
+  bar from the action registry (top on medium and expanded, bottom on phones) and the page stack
+  of the ink engine (@paigares/ink, README is its API). Transient: the page indicator while
+  scrolling, the selection toolbar next to a lasso selection (at most 6 controls, on the side of
+  the free hand), popovers for the active pen and the eraser, ⋮, the page overview and the
+  toast. Until Test 3 brings the Reinschrift views the bar has no Ansicht: zoom and the page
+  overview are the first groups of ⋮ at every width (plan, "Ansicht bis Test 3").
+
+  Pen down means no DOM write and no core call: the engine holds its events until the pen is up,
+  and this screen passes the pen gate (lib/ink-saver.ts) before every call to the core and before
+  whatever follows an answer or an event of the core. In the `pen` listener it only sets plain
+  flags. At rest it runs no timer and no animation frame; the page indicator's hide timer and
+  the reading position's debounce end within 800 ms of the last scroll.
+
+  Ink goes to the core through the save queue of lib/ink-saver.ts: each stroke at its pen-up, in
+  order, one call at a time. The person's own strokes never make the editor read the page list
+  again; only a stroke that made a page does (docs/api/test1.md §7). Rückgängig and Wiederholen,
+  from the bar, the keyboard or a finger tap, pass the same queue (lib/app.svelte.ts): they act
+  on the stroke the person sees as last, also while it is still on its way to the core. So do
+  the commands that put a page or the lecture into the trash or take a page out of it.
+-->
+<script module lang="ts">
+  import type { DocId as Id } from '@paigares/api';
+
+  /**
+   * The editor that is open hears what the save queue of an editor that has closed saved since.
+   * A stroke that waited for another try when the person left reaches the core after the
+   * lecture was read again; without this it stayed off the screen until the next opening
+   * (review finding ui-save-4 of 14 December 2026).
+   */
+  let savedLate: ((section: Id, pages: readonly Id[]) => void) | undefined;
+</script>
+
+<script lang="ts">
+  import {
+    BackendError,
+    decodeInkBatch,
+    encodeInkBatch,
+    type Course,
+    type DocId,
+    type InkDelta,
+    type InkRecord,
+    type PageSummary,
+    type Pages,
+    type PenColour,
+    type PenPreset,
+    type Prefs,
+    type UndoResult,
+  } from '@paigares/api';
+  import {
+    A4_HEIGHT,
+    InkEngine,
+    opPages,
+    scaleOf,
+    themeFromCss,
+    type InkOp,
+    type LinuxHelperSource,
+    type Selection,
+    type Viewport,
+  } from '@paigares/ink';
+  import { m } from '@paigares/i18n/messages';
+  import { onMount, untrack } from 'svelte';
+  import themeIndex from 'virtual:paigares/themes';
+  import { provide } from '../actions/handlers';
+  import { actionById } from '../actions/registry';
+  import { labelOf, menuItem, placed } from '../actions/run';
+  import { placeOf, type Action, type ActionContext } from '../actions/types';
+  import Button from '../components/Button.svelte';
+  import EraserEditor from '../components/EraserEditor.svelte';
+  import Icon from '../components/Icon.svelte';
+  import IconButton from '../components/IconButton.svelte';
+  import Menu, { type MenuItem } from '../components/Menu.svelte';
+  import PageOverview from '../components/PageOverview.svelte';
+  import PenEditor from '../components/PenEditor.svelte';
+  import Popover from '../components/Popover.svelte';
+  import { app } from '../lib/app.svelte';
+  import { errorText } from '../lib/errors';
+  import { InkSaver } from '../lib/ink-saver';
+  import type { ThemeIndex } from '../lib/theme';
+  import type { Locale } from '../lib/locale';
+  import { penHelper } from '../lib/pen-source';
+  import { colourName, dotColour, HIGHLIGHTERS, INKS, penSummary, toolIcon } from '../lib/pens';
+  import { dockAboveBar, placeNear, selectionSide } from '../lib/position';
+  import { router } from '../lib/router.svelte';
+  import { screen } from '../lib/screen.svelte';
+  import { toasts } from '../lib/toast.svelte';
+  import { pageTarget, type PageTarget } from '../lib/undo-target';
+
+  interface Props {
+    ctx: ActionContext;
+    locale: Locale;
+    course: DocId;
+    section: DocId;
+    page?: DocId | undefined;
+  }
+
+  let { ctx, locale, course: courseId, section, page: startPage }: Props = $props();
+  /**
+   * The lecture this editor shows, as it opened. An editor lives for one lecture (the key in
+   * App.svelte), but its properties follow the route: once the person has left they name no
+   * lecture any more, and the stroke of a contact that was still open then is sent after that.
+   */
+  const home = untrack(() => ({ course: courseId, section }));
+
+  const themes: ThemeIndex = themeIndex;
+
+  /** Desk between A4 pages, in page units. */
+  const PAGE_GAP = 24;
+  /** Room below the ink of an endless page, in page units. */
+  const ENDLESS_ROOM = A4_HEIGHT / 2;
+  /** The page indicator hides this long after the last scroll (budget row 12: < 1 s). */
+  const INDICATOR_MS = 800;
+  /** The reading position is sent this long after the last scroll. */
+  const POSITION_MS = 500;
+
+  type ToolState = { kind: 'pen'; index: number } | { kind: 'eraser' } | { kind: 'lasso' };
+
+  let host: HTMLDivElement | undefined = $state();
+  let engine: InkEngine | undefined = $state.raw();
+  /** The Linux pen helper's source while this editor uses it (lib/pen-source.ts). */
+  let helper: LinuxHelperSource | undefined;
+  let course: Course | undefined = $state.raw();
+  let pages: Pages | undefined = $state.raw();
+  /** The empty page after the last one on A4 paper; it becomes real with its first stroke. */
+  let extraPage: DocId = app.ids.next();
+  let failed = $state(false);
+  let ready = $state(false);
+  /** Erneut versuchen after a failed open: runs the open again (set on mount). */
+  let reload: (() => void) | undefined;
+  /** The pen the lasso took over from; ending the lasso on a phone goes back to it. */
+  let lastPen = 0;
+  let tool: ToolState = $state({ kind: 'pen', index: 0 });
+  let selection: Selection | undefined = $state.raw();
+  let current: DocId | undefined = $state();
+  let indicator = $state(false);
+  let open:
+    | { kind: 'pen'; index: number }
+    | { kind: 'eraser' }
+    | { kind: 'more' }
+    | { kind: 'colour' }
+    | { kind: 'move' }
+    | { kind: 'pages' }
+    | undefined = $state();
+  /** False once the screen is gone: what an answer brings after that is dropped. */
+  let alive = true;
+  /**
+   * Whether the pen is down: the window's one gate, which this screen feeds from the engine's
+   * `pen` event. Every call to the core and every change of the screen that does not come from
+   * the person's own hand waits here for the pen to lift, and so does what the window's state
+   * takes from the core (lib/app.svelte.ts).
+   */
+  const gate = app.pen;
+  /** Set while the pen is down; acted on at pen-up. */
+  let closeOnPenUp = false;
+  let indicatorTimer: ReturnType<typeof setTimeout> | undefined;
+  let positionTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The view the page indicator last answered to: page, offset and zoom. */
+  let lastView = '';
+  /**
+   * The desk above and right of the page in CSS px. The page indicator sits inside the page's
+   * corner, wherever the page is: centred with desk beside it, or filling the width.
+   */
+  let desk = $state.raw({ top: 0, right: 0 });
+  const anchors: Record<string, HTMLButtonElement | undefined> = $state({});
+  let selectionBar: HTMLDivElement | undefined = $state();
+  /** The tool bar; on a phone the selection toolbar docks just above it. */
+  let toolBar: HTMLDivElement | undefined = $state();
+  let barPos = $state({ x: 0, y: 0 });
+
+  const prefs = $derived(app.prefs);
+  const realPages = $derived(pages?.pages ?? []);
+  const endless = $derived(pages?.paper.format === 'endless');
+  const lectureNumber = $derived(pages?.section.number ?? 0);
+  const compact = $derived(ctx.width === 'compact');
+
+  // The bar follows the undo state and the clipboard, but never under the pen: the core's
+  // `undo_changed` for one stroke may arrive in the middle of the next.
+  $effect(() => {
+    const extras = { canRedo: app.undo.can_redo, hasClipboard: app.clipboard !== undefined };
+    void gate.up().then(() => {
+      if (alive) screen.extras = extras;
+    });
+  });
+
+  // ----- the bar, from the registry -----
+
+  const BAR = [
+    'nav.back',
+    'pen.1',
+    'pen.2',
+    'pen.3',
+    'pen.4',
+    'tool.eraser',
+    'tool.lasso',
+    'edit.undo',
+    'edit.redo',
+    'more.open',
+  ];
+  const GROUP_START = new Set(['pen.1', 'tool.eraser', 'more.open']);
+  const bar = $derived(
+    // A lecture that did not open keeps only the way back: no tool acts on a page that is not
+    // there, and the back button keeps its place (and the course name on medium and expanded).
+    (failed ? ['nav.back'] : BAR)
+      .map((id) => actionById(id))
+      .map((action) => ({ action, place: placeOf(action, ctx) }))
+      // The reserved Redo slot exists wherever Rückgängig is in the bar, empty until an Undo.
+      .filter(
+        ({ action, place }) =>
+          place === 'bar' ||
+          (action.id === 'edit.redo' && placeOf(actionById('edit.undo'), ctx) === 'bar'),
+      ),
+  );
+  const redoShown = $derived(placeOf(actionById('edit.redo'), ctx) === 'slot');
+  /** Phones keep the Lasso in ⋮: while it is the tool or a selection exists, ⋮ shows it. */
+  const lassoInMenu = $derived.by(
+    () =>
+      placeOf(actionById('tool.lasso'), ctx) === 'menu' &&
+      (tool.kind === 'lasso' || selection !== undefined),
+  );
+  /**
+   * ⋮ shows the pressed look while the Lasso is the tool and nothing is selected; with a
+   * selection the selection toolbar's pressed Lasso says it, and ⋮ is plain again (loop 2).
+   */
+  const moreShowsLasso = $derived(lassoInMenu && selection === undefined);
+
+  function pressed(action: Action): boolean | undefined {
+    if (action.id.startsWith('pen.')) {
+      return tool.kind === 'pen' && tool.index === Number(action.id.slice(4)) - 1;
+    }
+    if (action.id === 'tool.eraser') return tool.kind === 'eraser';
+    if (action.id === 'tool.lasso') return tool.kind === 'lasso';
+    return undefined;
+  }
+
+  // ----- pages and layout -----
+
+  /** The pages the engine shows: the real ones, plus the extra one on A4 paper. */
+  function layoutPages(list: readonly PageSummary[]): { id: DocId; top: number; height: number }[] {
+    const out: { id: DocId; top: number; height: number }[] = [];
+    let top = 0;
+    if (endless) {
+      const ids = list.length > 0 ? list.map((p) => p.id) : [extraPage];
+      ids.forEach((id, i) => {
+        const bottom = engine?.inkBounds(id);
+        const inkBottom = Math.max(list[i]?.ink_bottom ?? 0, bottom ? bottom.y + bottom.h : 0);
+        const last = i === ids.length - 1;
+        const height = Math.max(A4_HEIGHT, inkBottom + (last ? ENDLESS_ROOM : PAGE_GAP));
+        out.push({ id, top, height });
+        top += height;
+      });
+      return out;
+    }
+    for (const p of [...list.map((p) => p.id), extraPage]) {
+      out.push({ id: p, top, height: A4_HEIGHT });
+      top += A4_HEIGHT + PAGE_GAP;
+    }
+    return out;
+  }
+
+  function applyLayout() {
+    if (!engine || !pages) return;
+    engine.setLayout(layoutPages(pages.pages));
+  }
+
+  /** Endless paper grows with its ink, from what the engine shows; A4 pages keep their size. */
+  function grow() {
+    if (alive && endless) applyLayout();
+  }
+
+  /** The `page.list` call that has not started yet; whoever asks meanwhile shares it. */
+  let pagesWaiting: Promise<Pages> | undefined;
+  let pagesChain: Promise<unknown> = Promise.resolve();
+
+  /**
+   * Reads the page list again: after a stroke made a page, after an undo or redo, after a page
+   * went to the trash or came back, and when another window changed the course. Never for a
+   * stroke on a page that exists (docs/api/test1.md §7). One call at a time, never under the
+   * pen, and several changes that arrive during one stroke share one call.
+   */
+  function loadPages(): Promise<Pages> {
+    if (pagesWaiting) return pagesWaiting;
+    const run = pagesChain.then(async () => {
+      await gate.up();
+      // The answer may miss whatever changes from here on: who asks now gets a call of their own.
+      pagesWaiting = undefined;
+      const next = await app.core.call('page.list', { course: courseId, section });
+      await gate.up();
+      if (!alive) return next;
+      if (
+        pages &&
+        (next.paper.format !== pages.paper.format || next.paper.pattern !== pages.paper.pattern)
+      ) {
+        engine?.setPaper(next.paper);
+      }
+      // Pages the list did not have before, other than the empty page a stroke of this screen
+      // just made real: back from the trash (the layout dropped them with their ink when they
+      // went), or made elsewhere. Nothing else reads their ink (review finding ui-save-2 of
+      // 14 December 2026: a page that came back showed empty).
+      const before = pages?.pages;
+      const standIn = extraPage;
+      const came = before
+        ? next.pages.filter((p) => p.id !== standIn && !before.some((old) => old.id === p.id))
+        : [];
+      // The extra page became real: the next stroke below goes to a new one.
+      if (next.pages.some((p) => p.id === extraPage)) extraPage = app.ids.next();
+      pages = next;
+      applyLayout();
+      for (const p of came) await loadInk(p.id).catch(() => {});
+      return next;
+    });
+    pagesWaiting = run;
+    pagesChain = run.catch(() => undefined);
+    return run;
+  }
+
+  /**
+   * Shows a page's ink as the core has it. The answer never changes a stroke whose operation
+   * the core had not answered when the call started, nor one written since: such a stroke
+   * stays as the person sees it (review finding 1 of 13 December 2026).
+   *
+   * With `unknown: 'empty'` a page the core does not know shows no ink: the stroke that was to
+   * make it, on the empty page after the last one, was refused. That answer is as old as any
+   * other, so it passes the same watch, which stays open until the pen is up and the page is
+   * cleared: the stroke written right after the refused one makes the page and may be saved
+   * before then, and it stays on the screen (the recheck of review finding ui-save-6 of
+   * 14 December 2026: a second watch, opened after the answer, no longer held it).
+   */
+  async function loadInk(page: DocId, unknown: 'fail' | 'empty' = 'fail') {
+    await gate.up();
+    const watch = saver.watch(page);
+    try {
+      const bytes = await app.core.call('ink.page', { page }).catch((error: unknown) => {
+        const noPage = error instanceof BackendError && error.msgKey === 'error.page_not_found';
+        if (unknown === 'empty' && noPage) return undefined;
+        throw error;
+      });
+      await gate.up();
+      if (alive) engine?.setPageInk(page, bytes ? decodeInkBatch(bytes).records : [], watch.keep);
+    } finally {
+      watch.close();
+    }
+  }
+
+  async function fetchStrokes(page: DocId, ids: string[]): Promise<InkRecord[]> {
+    if (ids.length === 0) return [];
+    const bytes = await app.core.call('ink.strokes', { page, ids });
+    return decodeInkBatch(bytes).records;
+  }
+
+  // ----- operations to the core -----
+
+  const EMPTY_BATCH = (page: DocId) => encodeInkBatch({ page, rev: 0, records: [] });
+
+  /**
+   * Sends one operation to the core. It resolves, after the core's answer, with what follows
+   * from it; the save queue runs that once the pen is up.
+   */
+  async function send(op: InkOp): Promise<() => void | Promise<void>> {
+    const backend = app.core;
+    const session = app.session;
+    switch (op.type) {
+      case 'add': {
+        const listed = () => pages?.pages.some((p) => p.id === op.page) ?? false;
+        const isNew = !listed();
+        // Every stroke says where its page belongs, also on a page this window has in its
+        // list: the undo of a page's first stroke takes the page along, and a stroke written
+        // on it meanwhile is sent before the list is read again. The core makes the page again
+        // for it and ignores `new_page` for a page it has (review finding core-1 of
+        // 13 December 2026: without it the stroke was refused and lost). `home`, not the
+        // properties: this may run after the editor has gone.
+        const applied = await backend.call('ink.add', {
+          session,
+          page: op.page,
+          new_page: home,
+          payload: encodeInkBatch({ page: op.page, rev: 0, records: op.records }),
+        });
+        return async () => {
+          app.noteUndo(applied.undo);
+          if (applied.in_trash) showInTrash(op.page);
+          // Only a stroke that made a page changes the page list: one on a page the list did
+          // not have when it was sent, or does not have now.
+          const unlisted = !listed();
+          // Neither in the list nor the empty page after the last one: the page is not on the
+          // screen. The list was read while the core had no such page (behind such an undo,
+          // when this stroke's save took another try), and the layout dropped the page with
+          // the ink on it.
+          const dropped = unlisted && op.page !== extraPage;
+          if ((isNew || unlisted) && alive) await loadPages();
+          else grow();
+          // The page is in the list again, so its ink shows again, as the core has it.
+          if (dropped && alive && listed()) await loadInk(op.page);
+        };
+      }
+      case 'erase': {
+        const applied = await backend.call('ink.erase', {
+          session,
+          page: op.page,
+          remove: op.remove,
+          parents: op.parents,
+          payload:
+            op.pieces.length > 0
+              ? encodeInkBatch({ page: op.page, rev: 0, records: op.pieces })
+              : EMPTY_BATCH(op.page),
+        });
+        return () => {
+          app.noteUndo(applied.undo);
+          if (applied.in_trash) showInTrash(op.page);
+          grow();
+        };
+      }
+      case 'transform': {
+        const applied = await backend.call('ink.transform', {
+          session,
+          page: op.page,
+          ids: op.ids,
+          matrix: op.matrix,
+        });
+        return () => {
+          app.noteUndo(applied.undo);
+          grow();
+        };
+      }
+      case 'restyle': {
+        const applied = await backend.call('ink.restyle', {
+          session,
+          page: op.page,
+          ids: op.ids,
+          colour: op.colour,
+        });
+        return () => app.noteUndo(applied.undo);
+      }
+      case 'move': {
+        const applied = await backend.call('ink.move_to_page', {
+          session,
+          from: op.from,
+          to: op.to,
+          ids: op.ids,
+          matrix: op.matrix,
+        });
+        return () => {
+          app.noteUndo(applied.undo);
+          grow();
+        };
+      }
+    }
+  }
+
+  /** The toast that says saving fails and is tried again, while this editor showed one. */
+  let saveToast: number | undefined;
+
+  /**
+   * The save queue: every operation of the engine goes to the core at its pen-up, in order. A
+   * failure that may pass is tried again with the same ids, never under the pen.
+   */
+  const saver = new InkSaver(gate, {
+    send: async (op) => {
+      const follow = await send(op);
+      return async () => {
+        await follow();
+        // Saved after this editor closed: the editor that is open now shows it.
+        if (!alive) savedLate?.(home.section, opPages(op));
+      };
+    },
+    retryable: (error) => error instanceof BackendError && error.retryable,
+    failing: (failing) => {
+      if (failing) {
+        // Said again with every change made while saving still fails, so the notice is back
+        // once the person closed it or another toast took its place (review finding ui-save-5
+        // of 14 December 2026). While it shows or waits to show, it stays as it is.
+        if (saveToast === undefined || !toasts.has(saveToast)) {
+          saveToast = toasts.show({ message: m.error_save_retry(), error: true });
+        }
+        return;
+      }
+      // Saving works again: only this notice goes. A toast that took its place meanwhile (an
+      // undo chip, the pen helper's hint) is someone else's and stays.
+      if (saveToast !== undefined) toasts.dismiss(saveToast);
+      saveToast = undefined;
+    },
+    refused: (op) => {
+      // Not the general message: it calls the notes safe, and this change is not saved
+      // (review finding ui-save-6 of 14 December 2026).
+      toasts.show({ message: m.error_change_refused(), error: true });
+      // The engine shows a change the core refused: show the core's ink again, and none on a
+      // page the core does not have.
+      for (const page of opPages(op)) void loadInk(page, 'empty').catch(() => {});
+    },
+  });
+
+  /**
+   * Shows what the save queue of an editor that closed has saved on these pages of this lecture
+   * since this one read them. A page such a stroke made is new in the list, and the list reads
+   * its ink itself.
+   */
+  async function showSavedLate(changed: readonly DocId[]) {
+    if (!alive || !pages) return;
+    const had = new Set(pages.pages.map((p) => p.id));
+    const next = await loadPages();
+    for (const page of changed) {
+      if (had.has(page) && next.pages.some((p) => p.id === page)) await loadInk(page);
+    }
+    await gate.up();
+    grow();
+  }
+
+  /** The journal commands of this editor that wait for their turn or for the core's answer. */
+  let asked: string[] = [];
+
+  /**
+   * Runs a command the person chose, unless the same one is still under way. Behind a stroke
+   * that waits for its save a command can wait long and nothing shows, so people choose it
+   * again; that is the same wish, not a second command (the core would refuse the second one,
+   * and its error would cover the first one's toast).
+   */
+  async function once(key: string, run: () => Promise<void>): Promise<void> {
+    if (asked.includes(key)) return;
+    asked.push(key);
+    try {
+      await run();
+    } finally {
+      asked = asked.filter((other) => other !== key);
+    }
+  }
+
+  function showInTrash(page: DocId) {
+    toasts.show({
+      message: m.trash_page_notice(),
+      action: {
+        label: m.action_trash_restore_page(),
+        run: async () => {
+          const restored = await app.inTurn(() =>
+            app.core.call('trash.restore', {
+              session: app.session,
+              target: { kind: 'page', page },
+            }),
+          );
+          await gate.up();
+          app.noteUndo(restored.undo);
+          // This window's own change: its event is skipped, so read the page list here.
+          if (alive) await loadPages();
+        },
+      },
+    });
+  }
+
+  // ----- tools -----
+
+  function pen(index: number): PenPreset | undefined {
+    return prefs?.pens[index];
+  }
+
+  function choose(next: ToolState) {
+    const same =
+      next.kind === tool.kind &&
+      (next.kind !== 'pen' || (tool.kind === 'pen' && tool.index === next.index));
+    if (same && next.kind === 'pen') {
+      open = open?.kind === 'pen' ? undefined : { kind: 'pen', index: next.index };
+      return;
+    }
+    if (same && next.kind === 'eraser') {
+      open = open?.kind === 'eraser' ? undefined : { kind: 'eraser' };
+      return;
+    }
+    if (next.kind === 'pen') lastPen = next.index;
+    tool = next;
+    open = undefined;
+    applyTool();
+  }
+
+  /** Phones: the selection bar's Lasso ends the selection and goes back to the pen before it. */
+  function endLasso() {
+    engine?.clearSelection();
+    choose({ kind: 'pen', index: lastPen });
+  }
+
+  function applyTool() {
+    if (!engine) return;
+    if (tool.kind === 'pen') {
+      const preset = pen(tool.index);
+      if (preset) engine.setTool({ kind: 'pen', pen: preset });
+    } else engine.setTool({ kind: tool.kind });
+  }
+
+  async function setPen(index: number, preset: PenPreset) {
+    if (!prefs) return;
+    // Plain data for the core: the preferences are Svelte state, and a state proxy inside the
+    // request cannot be cloned on its way there (the pen pick failed with a DataCloneError).
+    const pens = $state.snapshot(prefs.pens) as Prefs['pens'];
+    pens[index] = $state.snapshot(preset) as PenPreset;
+    try {
+      await app.setPrefs({ pens });
+      applyTool();
+    } catch (error) {
+      toasts.show({ message: errorText(error), error: true });
+    }
+  }
+
+  // ----- view -----
+
+  function zoomBy(factor: number) {
+    const view = engine?.viewport();
+    if (engine && view) engine.setZoom(view.zoom * factor);
+  }
+
+  const viewKey = (view: Viewport) => `${view.page} ${view.y} ${view.zoom}`;
+
+  /** Follows the page's corner. No DOM changes unless the indicator shows. */
+  function followDesk(view: Viewport) {
+    const top = Math.round(view.desk.top);
+    const right = Math.round(view.desk.right);
+    if (top !== desk.top || right !== desk.right) desk = { top, right };
+  }
+
+  function onViewport(view: Viewport) {
+    current = view.page;
+    followDesk(view);
+    // A new layout reports the view too. The indicator is for scrolling and zooming only.
+    const key = viewKey(view);
+    if (key === lastView) return;
+    lastView = key;
+    indicator = true;
+    clearTimeout(indicatorTimer);
+    indicatorTimer = setTimeout(() => {
+      indicatorTimer = undefined;
+      // Under the pen nothing changes on screen: the indicator goes at the lift.
+      void gate.up().then(() => {
+        if (indicatorTimer === undefined) indicator = false;
+      });
+    }, INDICATOR_MS);
+    clearTimeout(positionTimer);
+    positionTimer = setTimeout(() => void gate.up().then(sendPosition), POSITION_MS);
+  }
+
+  /**
+   * Tells the core where the person reads: the page at the top of the view. Sent when a lecture
+   * opens and after every scroll, so the app can reopen the page (plan, "Start").
+   */
+  function sendPosition() {
+    const view = engine?.viewport();
+    if (!alive || !view?.page || !pages?.pages.some((p) => p.id === view.page)) return;
+    void app.core
+      .call('position.set', {
+        session: app.session,
+        course: courseId,
+        page: view.page,
+        y: view.y,
+      })
+      .catch(() => {});
+  }
+
+  const pageNumber = $derived(realPages.find((p) => p.id === current)?.number);
+
+  // ----- selection -----
+
+  /**
+   * The selection toolbar sits above the selection, on the side of the free hand. On a phone it
+   * docks just above the bottom bar, in thumb reach; where it would cover the selection there, it
+   * takes the thumb's side of the selection (above one in the lower half).
+   */
+  $effect(() => {
+    if (!selection || !selectionBar || !host) return;
+    const box = host.getBoundingClientRect();
+    const size = selectionBar.getBoundingClientRect();
+    const anchor = {
+      x: box.x + selection.rect.x,
+      y: box.y + selection.rect.y,
+      width: selection.rect.width,
+      height: selection.rect.height,
+    };
+    const view = { width: innerWidth, height: innerHeight };
+    const at = placeNear(
+      anchor,
+      { width: size.width, height: size.height },
+      view,
+      {
+        side: selectionSide(anchor, view, compact),
+        align: prefs?.handedness === 'left' ? 'end' : 'start',
+      },
+      8,
+    );
+    const docked =
+      compact && toolBar
+        ? dockAboveBar(anchor, size, toolBar.getBoundingClientRect().top, 8)
+        : undefined;
+    barPos = { x: at.x, y: docked ?? at.y };
+  });
+
+  function recolour(colour: PenColour) {
+    engine?.recolourSelection(colour);
+    open = undefined;
+  }
+
+  // ----- undo and redo -----
+
+  async function onUndo(result: UndoResult): Promise<boolean> {
+    if (!engine || !pages) return false;
+    const at = result.location;
+    if (at && at.at !== 'page') return false;
+    if (at && at.section !== section) return false;
+    // Pages may have come or gone (a new page, page trash), then the ink.
+    const next = await loadPages();
+    for (const delta of result.ink) {
+      // A page that went took its ink along: the layout forgot both.
+      if (!next.pages.some((p) => p.id === delta.page)) continue;
+      await gate.up();
+      const upsert = await fetchStrokes(delta.page, delta.upserted).catch(() => []);
+      engine?.applyInk(delta.page, { upsert, remove: delta.removed });
+    }
+    await gate.up();
+    if (!alive) return true;
+    applyLayout();
+    const target = pageTarget(result);
+    // The page that went with its first stroke is here again: a stroke written on it meanwhile
+    // made it once more. The view stays with that stroke.
+    const back =
+      target?.gone === true &&
+      result.ink.some((delta) => next.pages.some((p) => p.id === delta.page));
+    if (target && !back) showTarget(target);
+    return true;
+  }
+
+  // ----- changes from other windows -----
+
+  let remote: Promise<void> = Promise.resolve();
+
+  /** Ink another window changed: applied in the order it happened, never under the pen. */
+  function remoteInk(delta: InkDelta) {
+    remote = remote
+      .then(async () => {
+        await gate.up();
+        if (!alive) return;
+        const upsert = await fetchStrokes(delta.page, delta.upserted);
+        await gate.up();
+        if (!alive) return;
+        engine?.applyInk(delta.page, { upsert, remove: delta.removed });
+        grow();
+      })
+      .catch(() => {});
+  }
+
+  /**
+   * Shows the page an undo or redo leads to. When the step's own page is gone again (the stroke
+   * that made it was undone), the core names the last page of the lecture and the empty page
+   * after it stands for the one that went: the view stays if that page is on screen and goes to
+   * its top otherwise (docs/api/test1.md §6.6).
+   */
+  function showTarget(target: PageTarget) {
+    if (!engine || !host) return;
+    if (!target.gone || endless) {
+      engine.reveal(target.page, target.rect ?? undefined);
+      return;
+    }
+    const standIn = layoutPages(realPages).find((p) => p.id === extraPage);
+    const view = engine.viewport();
+    const bottom = view.column.y + host.clientHeight / scaleOf(view.zoom);
+    if (standIn && standIn.top >= bottom) engine.reveal(extraPage);
+  }
+
+  // ----- mount -----
+
+  onMount(() => {
+    const stops: (() => void)[] = [];
+    const backend = app.core;
+
+    const start = async () => {
+      try {
+        // The course name shows on its own, so a lecture that fails to open keeps it in the bar.
+        const courseCall = backend.call('course.get', { course: courseId });
+        void courseCall.then(
+          (loaded) => {
+            if (alive) course = loaded;
+          },
+          () => {},
+        );
+        const [loadedCourse, loadedPages] = await Promise.all([
+          courseCall,
+          backend.call('page.list', { course: courseId, section }),
+        ]);
+        if (!alive || !host) return;
+        course = loadedCourse;
+        pages = loadedPages;
+        const variant = themes.variants.find(
+          (v) => v.id === document.documentElement.dataset['theme'],
+        );
+        const p = app.prefs;
+        // Inside the Linux app the pen comes from the GTK helper; elsewhere, and when the
+        // helper is off or has failed, the engine reads Pointer Events itself.
+        const source = await penHelper.source(p?.pen_helper ?? 'auto');
+        if (!alive || !host) return;
+        helper = source;
+        engine = await InkEngine.mount(host, {
+          theme: themeFromCss(host, variant?.highlighterAlpha ?? {}),
+          paper: loadedPages.paper,
+          ids: app.ids,
+          ...(source ? { source } : {}),
+          ...(p
+            ? {
+                penSeen: p.pen_seen,
+                fingerMode: p.finger_mode,
+                handedness: p.handedness,
+                gestures: p.gestures,
+                eraser: p.eraser,
+                tool: { kind: 'pen', pen: p.pens[0] },
+              }
+            : {}),
+        });
+        if (!alive) {
+          engine.destroy();
+          return;
+        }
+        const live = engine;
+        // Listen before any ink is asked for. The engine takes the pen from now on: a stroke
+        // written while the pages still load goes to the core at its pen-up, and the loads
+        // leave it on the screen (review finding 1 of 13 December 2026).
+        stops.push(
+          live.on('pen', ({ down }) => {
+            gate.set(down);
+            toasts.pen(down);
+            if (down) {
+              if (open) closeOnPenUp = true;
+            } else if (closeOnPenUp) {
+              closeOnPenUp = false;
+              open = undefined;
+            }
+          }),
+          live.on('op', (op) => saver.enqueue(op)),
+          live.on('penSeen', () => void app.setPrefs({ pen_seen: true }).catch(() => {})),
+          // A finger tap is the same step as the button: it takes its place behind the
+          // strokes written so far now, and goes to the core with the pen up.
+          live.on('gesture', ({ action }) => void app.step(action)),
+          live.on('selection', (next) => {
+            selection = next ?? undefined;
+            if (!next && (open?.kind === 'colour' || open?.kind === 'move')) open = undefined;
+          }),
+        );
+        applyLayout();
+        live.fitWidth();
+        stops.push(live.guardTouches(document.body));
+
+        // The page to open first: an undo target, the route's page, or the first page.
+        const reveal = app.pendingReveal?.section === section ? app.pendingReveal : undefined;
+        app.pendingReveal = undefined;
+        const first = reveal?.page ?? startPage ?? loadedPages.pages[0]?.id;
+        // Show the place first and ask for its ink then: what the person writes while the ink
+        // is on its way stays where they wrote it. The page indicator stays hidden for this
+        // view; it answers to the scrolls and zooms that follow.
+        if (reveal) showTarget(reveal);
+        else if (first) live.scrollTo(first);
+        const shown = live.viewport();
+        current = shown.page;
+        followDesk(shown);
+        lastView = viewKey(shown);
+        stops.push(live.on('viewport', onViewport));
+        if (first && loadedPages.pages.some((pg) => pg.id === first)) await loadInk(first);
+        await gate.up();
+        if (!alive) return;
+        ready = true;
+        // The lecture is open: this is where the person reads, also when they never scroll, so
+        // the app reopens it within 2 h (plan, "Start").
+        sendPosition();
+
+        for (const pg of loadedPages.pages) {
+          if (pg.id !== first) await loadInk(pg.id).catch(() => {});
+        }
+        await gate.up();
+        if (!alive) return;
+        grow();
+
+        stops.push(
+          backend.events(
+            [
+              { topic: 'course', course: courseId },
+              ...loadedPages.pages.map((pg) => ({ topic: 'page', page: pg.id }) as const),
+            ],
+            (event) => {
+              // This window's own commands: their answers already told it what changed, and a
+              // `page.list` per stroke would lay out the page stack while the person writes.
+              if (event.type === 'course_changed' && event.session !== app.session) {
+                void loadPages().catch(() => {});
+              }
+              if (event.type === 'ink_changed' && event.session !== app.session) {
+                remoteInk(event.delta);
+              }
+            },
+          ),
+        );
+      } catch {
+        if (alive) failed = true;
+      }
+    };
+    // Ends when the lecture is read, or failed to open.
+    let opening = start();
+    // What an editor that closed saves from now on is shown once this one has read the lecture.
+    const late = (lateSection: DocId, changed: readonly DocId[]) => {
+      if (lateSection !== home.section) return;
+      void opening.then(() => showSavedLate(changed)).catch(() => {});
+    };
+    savedLate = late;
+    reload = () => {
+      engine?.finishStroke();
+      stops.splice(0).forEach((stop) => stop());
+      engine?.destroy();
+      engine = undefined;
+      // No pen lifts on an engine that is gone.
+      gate.set(false);
+      ready = false;
+      failed = false;
+      opening = start();
+    };
+
+    // The theme can change while the editor is open (Einstellungen in another window, the system).
+    const observer = new MutationObserver(() => {
+      if (!engine || !host) return;
+      const variant = themes.variants.find(
+        (v) => v.id === document.documentElement.dataset['theme'],
+      );
+      engine.setTheme(themeFromCss(host, variant?.highlighterAlpha ?? {}));
+    });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme'],
+    });
+
+    // Undo and redo of this window pass this editor's save queue from now on.
+    const leaveSaves = app.behindSaves(saver);
+
+    const handlers = [
+      app.handleUndo(onUndo),
+      provide('nav.back', () => router.back()),
+      provide('pen.1', () => choose({ kind: 'pen', index: 0 })),
+      provide('pen.2', () => choose({ kind: 'pen', index: 1 })),
+      provide('pen.3', () => choose({ kind: 'pen', index: 2 })),
+      provide('pen.4', () => choose({ kind: 'pen', index: 3 })),
+      provide('tool.eraser', () => choose({ kind: 'eraser' })),
+      provide('tool.lasso', () => choose({ kind: 'lasso' })),
+      provide('more.open', () => {
+        open = open?.kind === 'more' ? undefined : { kind: 'more' };
+      }),
+      provide('view.pages', () => {
+        open = { kind: 'pages' };
+      }),
+      provide('zoom.in', () => zoomBy(1.25)),
+      provide('zoom.out', () => zoomBy(0.8)),
+      provide('zoom.fit', () => engine?.fitWidth()),
+      provide('edit.paste', () => {
+        const target = current ?? realPages[0]?.id ?? extraPage;
+        if (app.clipboard) engine?.paste(target, app.clipboard);
+      }),
+      provide('input.finger', async () => {
+        const next = prefs?.finger_mode === 'on' ? 'auto' : 'on';
+        await app.setPrefs({ finger_mode: next }).catch(() => {});
+      }),
+      provide('page.trash', async () => {
+        const page = realPages.find((p) => p.id === current);
+        if (!page) return;
+        await once(`page.trash ${page.id}`, async () => {
+          try {
+            // In its turn behind the strokes written so far, like an undo: the journal keeps
+            // the order the person acted in, so the toast's Rückgängig brings this page back.
+            // The journal's mark is taken in the turn: a stroke written meanwhile waits for it.
+            const { applied, mark } = await app.inTurn(async () => {
+              const applied = await app.core.call('page.trash', {
+                session: app.session,
+                page: page.id,
+              });
+              return { applied, mark: app.journalMark };
+            });
+            await gate.up();
+            app.noteUndo(applied.undo);
+            await loadPages();
+            toasts.show({
+              message: m.trash_page_moved({ number: page.number }),
+              action: {
+                label: m.action_edit_undo(),
+                run: async () => {
+                  // After a newer step (a stroke) the page is restored instead, and this
+                  // window's own change is not announced to it: read the page list here.
+                  let restored = false;
+                  try {
+                    await app.undoStep(mark, async () => {
+                      await app.restore({ kind: 'page', page: page.id });
+                      restored = true;
+                    });
+                    if (restored && alive) {
+                      await gate.up();
+                      await loadPages();
+                    }
+                  } catch (error) {
+                    toasts.show({ message: errorText(error), error: true });
+                  }
+                },
+              },
+            });
+          } catch (error) {
+            toasts.show({ message: errorText(error), error: true });
+          }
+        });
+      }),
+      provide('lecture.trash', () =>
+        once('lecture.trash', async () => {
+          try {
+            // Taken now: the toast outlives this editor, and its properties with it.
+            const course = courseId;
+            const lecture = section;
+            const { applied, mark } = await app.inTurn(async () => {
+              const applied = await app.core.call('section.trash', {
+                session: app.session,
+                course,
+                section: lecture,
+              });
+              return { applied, mark: app.journalMark };
+            });
+            await gate.up();
+            app.noteUndo(applied.undo);
+            // The command may have waited for a save: someone who went elsewhere meanwhile
+            // stays.
+            if (alive) router.go({ name: 'course', course });
+            toasts.show({
+              message: m.toast_lecture_trashed({ number: lectureNumber }),
+              action: {
+                label: m.action_edit_undo(),
+                // After a newer step (Mitschreiben) the lecture is restored instead; the Kurs
+                // screen follows the core's event.
+                run: () =>
+                  app
+                    .undoStep(mark, () =>
+                      app.restore({ kind: 'section', course, section: lecture }),
+                    )
+                    .catch((error: unknown) => {
+                      toasts.show({ message: errorText(error), error: true });
+                    }),
+              },
+            });
+          } catch (error) {
+            toasts.show({ message: errorText(error), error: true });
+          }
+        }),
+      ),
+      provide('app.settings', () => router.go({ name: 'settings' })),
+      provide('sel.colour', () => {
+        open = { kind: 'colour' };
+      }),
+      provide('sel.copy', () => {
+        if (engine?.selection()) app.clipboard = engine.copySelection();
+      }),
+      provide('sel.move', () => {
+        open = { kind: 'move' };
+      }),
+      provide('sel.delete', () => engine?.deleteSelection()),
+    ];
+
+    return () => {
+      alive = false;
+      reload = undefined;
+      if (savedLate === late) savedLate = undefined;
+      observer.disconnect();
+      clearTimeout(indicatorTimer);
+      clearTimeout(positionTimer);
+      // A contact that is still open (its lift never came, or the person leaves mid-stroke)
+      // ends here: its stroke goes to the save queue while the queue still listens.
+      engine?.finishStroke();
+      stops.forEach((stop) => stop());
+      handlers.forEach((release) => release());
+      engine?.destroy();
+      engine = undefined;
+      helper = undefined;
+      // No pen lifts on an engine that is gone: what waited for the lift goes on now, so a
+      // stroke that is still on its way to the core is sent.
+      gate.set(false);
+      // An undo on the next screen still waits for the strokes that are on their way.
+      void saver.settled().then(leaveSaves);
+      screen.extras = {};
+    };
+  });
+
+  // Preferences changed (Einstellungen in another window, a pen edited here).
+  $effect(() => {
+    const p = app.prefs;
+    if (!engine || !p) return;
+    engine.setInput({
+      fingerMode: p.finger_mode,
+      handedness: p.handedness,
+      gestures: p.gestures,
+      penSeen: p.pen_seen,
+    });
+    engine.setEraser(p.eraser);
+    helper?.setMode(p.pen_helper);
+    applyTool();
+  });
+
+  // Esc: close what is open, else end the selection (ux-design §10: Esc never navigates).
+  function keydown(event: KeyboardEvent) {
+    if (event.key !== 'Escape' || event.defaultPrevented) return;
+    if (selection) {
+      event.preventDefault();
+      engine?.clearSelection();
+    }
+  }
+
+  // ----- menus -----
+
+  /** The zoom in one row, − Seitenbreite + (ux-design §8.13), in ⋮ (in Ansicht from Test 3). */
+  const ROW: Record<string, MenuItem['row']> = {
+    'zoom.out': 'icon',
+    'zoom.fit': 'label',
+    'zoom.in': 'icon',
+  };
+  const zoomRow = (actions: readonly Action[]): MenuItem[] =>
+    actions.map((a) => menuItem(a, ctx, locale, { row: ROW[a.id] }));
+  const moreGroups = $derived.by(() => {
+    const inMenu = (ids: string[]) =>
+      placed(ids, ctx, 'menu').map((a) =>
+        menuItem(
+          a,
+          ctx,
+          locale,
+          a.id === 'input.finger' ? { checked: prefs?.finger_mode === 'on' } : {},
+        ),
+      );
+    // The view block, Seitenübersicht and then the zoom row, is the same at every width. On
+    // phones the Lasso (and Einfügen) come first, so ⋮ shows the tool it stands for at its top;
+    // on medium and expanded the Lasso is in the bar and the view block leads.
+    const view = [
+      inMenu(['view.pages']),
+      zoomRow(placed(['zoom.out', 'zoom.fit', 'zoom.in'], ctx, 'menu')),
+    ];
+    const tools = inMenu(['tool.lasso', 'edit.paste']);
+    return [
+      ...(compact ? [tools, ...view] : [...view, tools]),
+      inMenu(['input.finger']),
+      inMenu(['page.trash']),
+      inMenu(['app.settings']),
+      // The lecture goes last, behind its own separator, away from Seite in den Papierkorb: one
+      // mis-tap there would take the whole lecture away (round of 13 December 2026).
+      inMenu(['lecture.trash']),
+    ];
+  });
+
+  const moveTargets = $derived(
+    realPages.filter((p) => p.id !== selection?.page).map((p) => ({ id: p.id, number: p.number })),
+  );
+
+  const overviewPages = $derived(
+    layoutPagesFor(realPages).map((p) => ({
+      id: p.id,
+      number: realPages.find((r) => r.id === p.id)?.number ?? 0,
+      ratio: p.height / 1000,
+    })),
+  );
+
+  function layoutPagesFor(list: readonly PageSummary[]) {
+    return layoutPages(list);
+  }
+</script>
+
+<svelte:window onkeydown={keydown} />
+
+<main class={['editor', ctx.width]} aria-labelledby="editor-title">
+  <!-- The page is the content; the heading names it for screen readers and landmarks. A lecture
+       that did not open has a visible heading in its message instead. -->
+  {#if !failed}
+    <h1 id="editor-title" class="visually-hidden">
+      {lectureNumber > 0
+        ? m.section_lecture({ number: lectureNumber })
+        : (course?.title ?? m.editor_title_fallback())}
+    </h1>
+  {/if}
+  <!-- On phones the bar sits at the bottom; the toast host reads data-bottom-bar to sit above it. -->
+  <div
+    class="bar"
+    role="toolbar"
+    aria-label={m.editor_tools_label()}
+    data-bottom-bar={compact || undefined}
+    bind:this={toolBar}
+  >
+    {#each bar as { action } (action.id)}
+      {#if GROUP_START.has(action.id)}<span class="group-gap" aria-hidden="true"></span>{/if}
+      {#if action.id === 'more.open'}<span class="spacer" aria-hidden="true"></span>{/if}
+      {#if action.id === 'edit.redo'}
+        <span class="slot">
+          {#if redoShown}
+            <IconButton
+              label={labelOf(action, locale)}
+              icon={action.icon}
+              shortcut={action.shortcut}
+              action={action.id}
+              place="slot"
+              tooltip={compact ? 'above' : 'below'}
+              onclick={() => void action.run(ctx)}
+            />
+          {/if}
+        </span>
+      {:else if action.id.startsWith('pen.')}
+        {@const index = Number(action.id.slice(4)) - 1}
+        {@const preset = pen(index)}
+        <IconButton
+          bind:ref={anchors[action.id]}
+          label={labelOf(action, locale)}
+          description={preset ? penSummary(preset) : undefined}
+          shortcut={action.shortcut}
+          action={action.id}
+          place="bar"
+          pressed={pressed(action)}
+          haspopup={pressed(action) ? 'dialog' : undefined}
+          expanded={open?.kind === 'pen' && open.index === index}
+          tooltip={compact ? 'above' : 'below'}
+          onclick={() => void action.run(ctx)}
+        >
+          <span class="preset">
+            <Icon name={preset ? toolIcon(preset.tool) : 'pen-tool'} />
+            {#if preset}<span
+                class={['dot', 'highlighter' in preset.colour && 'band']}
+                style:background={dotColour(preset.colour)}
+              ></span>{/if}
+          </span>
+        </IconButton>
+      {:else if action.id === 'nav.back' && !compact && course}
+        <button
+          type="button"
+          class="back-named"
+          aria-label={m.editor_back_named({ course: course.title })}
+          aria-keyshortcuts="Alt+ArrowLeft"
+          data-action={action.id}
+          data-place="bar"
+          onclick={() => void action.run(ctx)}
+        >
+          <Icon name="chevron-left" />
+          <span class="course-name">{course.title}</span>
+        </button>
+      {:else}
+        <IconButton
+          bind:ref={anchors[action.id]}
+          label={labelOf(action, locale)}
+          icon={action.icon}
+          shortcut={action.shortcut}
+          action={action.id}
+          place="bar"
+          pressed={pressed(action)}
+          active={action.id === 'more.open' && moreShowsLasso}
+          description={action.id === 'more.open' && moreShowsLasso
+            ? m.editor_lasso_active()
+            : undefined}
+          haspopup={action.id === 'more.open'
+            ? 'menu'
+            : action.id === 'tool.eraser' && pressed(action)
+              ? 'dialog'
+              : undefined}
+          expanded={(action.id === 'more.open' && open?.kind === 'more') ||
+            (action.id === 'tool.eraser' && open?.kind === 'eraser')}
+          tooltip={compact ? 'above' : 'below'}
+          onclick={() => void action.run(ctx)}
+        />
+      {/if}
+    {/each}
+  </div>
+
+  <div
+    class="stage"
+    bind:this={host}
+    role="img"
+    aria-label={lectureNumber > 0
+      ? m.editor_pages_label({ number: lectureNumber })
+      : m.editor_title_fallback()}
+    aria-hidden={failed || undefined}
+    aria-busy={!ready}
+  ></div>
+
+  {#if failed}
+    <!-- page.error: what failed, what is safe, one way to try again; Zurück stays in the bar. -->
+    <div class="failed" role="alert" data-place="content">
+      <h1 id="editor-title">{m.editor_error_title()}</h1>
+      <p>{m.editor_load_error()}</p>
+      <Button variant="primary" onclick={() => reload?.()}>{m.action_retry()}</Button>
+    </div>
+  {/if}
+
+  {#if indicator && ready}
+    <p
+      class="indicator"
+      aria-hidden="true"
+      style:--desk-top="{desk.top}px"
+      style:--desk-right="{desk.right}px"
+    >
+      <!-- It names the lecture too: on a phone nothing else on screen says what is open. -->
+      {lectureNumber > 0
+        ? pageNumber
+          ? m.editor_lecture_page_of({
+              lecture: lectureNumber,
+              number: pageNumber,
+              total: realPages.length,
+            })
+          : m.editor_lecture_blank_page({ lecture: lectureNumber })
+        : pageNumber
+          ? m.editor_page_of({ number: pageNumber, total: realPages.length })
+          : m.editor_blank_page()}
+    </p>
+  {/if}
+
+  {#if selection}
+    <div
+      bind:this={selectionBar}
+      class="selection"
+      role="toolbar"
+      aria-label={m.selection_label()}
+      style:left="{barPos.x}px"
+      style:top="{barPos.y}px"
+    >
+      {#if lassoInMenu}
+        <!-- Phones: the Lasso, pressed, at the start of the bar; pressing it ends the selection
+             and returns to the pen before it (desktop ends it with Esc or a tap outside). -->
+        {@const lasso = actionById('tool.lasso')}
+        <IconButton
+          label={labelOf(lasso, locale)}
+          icon={lasso.icon}
+          action={lasso.id}
+          place="context"
+          pressed={true}
+          tooltip="above"
+          description={m.editor_lasso_end()}
+          onclick={endLasso}
+        />
+      {/if}
+      {#each ['sel.colour', 'sel.copy', 'sel.move', 'sel.delete'] as id (id)}
+        {@const action = actionById(id)}
+        {#if placeOf(action, ctx) === 'context'}
+          <IconButton
+            bind:ref={anchors[id]}
+            label={labelOf(action, locale)}
+            icon={action.icon}
+            shortcut={action.shortcut}
+            action={id}
+            place="context"
+            tooltip={compact ? 'above' : 'below'}
+            haspopup={id === 'sel.colour' || id === 'sel.move' ? 'dialog' : undefined}
+            expanded={(id === 'sel.colour' && open?.kind === 'colour') ||
+              (id === 'sel.move' && open?.kind === 'move')}
+            onclick={() => void action.run(ctx)}
+          />
+        {/if}
+      {/each}
+    </div>
+  {/if}
+
+  <!-- Popovers, menus and the page overview stay inside the main landmark (axe region). -->
+  {#if open?.kind === 'pen' && prefs}
+    {@const index = open.index}
+    <Popover
+      anchor={anchors[`pen.${index + 1}`]}
+      label={m.action_pen_edit()}
+      placement={{ side: compact ? 'above' : 'below', align: 'start' }}
+      onclose={() => (open = undefined)}
+    >
+      <PenEditor
+        pen={prefs.pens[index] ?? prefs.pens[0]}
+        {locale}
+        onchange={(next) => void setPen(index, next)}
+      />
+    </Popover>
+  {:else if open?.kind === 'eraser' && prefs}
+    <Popover
+      anchor={anchors['tool.eraser']}
+      label={m.action_eraser_edit()}
+      placement={{ side: compact ? 'above' : 'below', align: 'start' }}
+      onclose={() => (open = undefined)}
+    >
+      <EraserEditor
+        eraser={prefs.eraser}
+        onchange={(eraser) => void app.setPrefs({ eraser }).catch(() => {})}
+      />
+    </Popover>
+  {:else if open?.kind === 'more'}
+    <Menu
+      anchor={anchors['more.open']}
+      label={labelOf(actionById('more.open'), locale)}
+      groups={moreGroups}
+      placement={{ side: compact ? 'above' : 'below', align: 'end' }}
+      onclose={() => (open = undefined)}
+    />
+  {:else if open?.kind === 'colour' && selection}
+    <Popover
+      anchor={anchors['sel.colour']}
+      label={m.action_colour()}
+      onclose={() => (open = undefined)}
+    >
+      <div class="colours">
+        {#each [INKS.map((ink) => ({ ink }) as PenColour), HIGHLIGHTERS.map((highlighter) => ({ highlighter }) as PenColour)] as row, r (r)}
+          <div class="swatch-row">
+            {#each row as colour (JSON.stringify(colour))}
+              <button
+                type="button"
+                class="swatch"
+                aria-label={colourName(colour)}
+                onclick={() => recolour(colour)}
+              >
+                <span class="swatch-dot" style:background={dotColour(colour)}></span>
+              </button>
+            {/each}
+          </div>
+        {/each}
+      </div>
+    </Popover>
+  {:else if open?.kind === 'move' && selection}
+    <Popover
+      anchor={anchors['sel.move']}
+      label={m.move_to_page_title()}
+      onclose={() => (open = undefined)}
+    >
+      {#if moveTargets.length === 0}
+        <p class="none">{m.move_to_page_none()}</p>
+      {:else}
+        <div class="targets" role="group" aria-label={m.move_to_page_title()}>
+          {#each moveTargets as target (target.id)}
+            <Button
+              variant="secondary"
+              onclick={() => {
+                engine?.moveSelectionToPage(target.id);
+                open = undefined;
+              }}
+            >
+              {m.page_number({ number: target.number })}
+            </Button>
+          {/each}
+        </div>
+      {/if}
+    </Popover>
+  {:else if open?.kind === 'pages' && engine}
+    {@const live = engine}
+    <PageOverview
+      pages={overviewPages}
+      {current}
+      thumbnail={(page, width) => live.thumbnail(page, width)}
+      onpick={(page) => {
+        live.scrollTo(page);
+        open = undefined;
+      }}
+      onclose={() => (open = undefined)}
+    />
+  {/if}
+</main>
+
+<style>
+  .editor {
+    position: fixed;
+    inset: 0;
+    display: grid;
+    grid-template-rows: var(--bar-top) 1fr;
+    background: var(--desk);
+  }
+
+  .bar {
+    z-index: var(--z-sticky);
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    padding-inline: max(var(--space-8), env(safe-area-inset-left))
+      max(var(--space-8), env(safe-area-inset-right));
+    border-bottom: 1px solid var(--border);
+    background: var(--bg);
+  }
+
+  .group-gap {
+    flex: none;
+    width: var(--space-group);
+  }
+
+  .spacer {
+    flex: 1;
+  }
+
+  .slot {
+    display: inline-flex;
+    flex: none;
+    width: var(--size-target);
+    height: var(--size-target);
+  }
+
+  .stage {
+    position: relative;
+    min-height: 0;
+  }
+
+  /* Phones: the bar at the bottom, in thumb reach; seven even slots. */
+  .compact {
+    grid-template-rows: 1fr calc(var(--bar-bottom) + env(safe-area-inset-bottom));
+  }
+
+  .compact .bar {
+    order: 2;
+    justify-content: space-between;
+    padding-bottom: env(safe-area-inset-bottom);
+    border-top: 1px solid var(--border);
+    border-bottom: 0;
+  }
+
+  .compact .group-gap,
+  .compact .spacer {
+    display: none;
+  }
+
+  .compact .stage {
+    order: 1;
+  }
+
+  /* The way back sits in the bar at the bottom on phones: the message leaves it free. */
+  .compact .failed {
+    inset: 0 0 calc(var(--bar-bottom) + env(safe-area-inset-bottom));
+  }
+
+  .preset {
+    position: relative;
+    display: inline-flex;
+  }
+
+  /* The ink dot: the pen's colour, the one filled mark in the bar (ux-design §8.11). */
+  .dot {
+    position: absolute;
+    right: calc(var(--space-4) * -1);
+    bottom: calc(var(--space-4) * -1);
+    width: var(--space-12);
+    height: var(--space-12);
+    border-radius: var(--radius-round);
+    /* A hairline gap in the bar colour keeps the dot apart from the icon; a hairline ring just
+       outside it in the bar's contrast colour lets a dark ink still read as a dot. */
+    box-shadow: 0 0 0 1px var(--bg);
+    outline: 1px solid var(--border-strong);
+    outline-offset: 1px;
+  }
+
+  /* A highlighter's dot shows its bright base colour, the same on light and dark paper (owner
+     decision E8), which is pale on a light bar: its ring takes the muted text colour, so the
+     dot always reads. */
+  .dot.band {
+    outline-color: var(--text-muted);
+  }
+
+  .back-named {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-4);
+    /* A fixed width, not a maximum: the pens (M targets) start at the same x in every course;
+       a longer name is cut with an ellipsis (fresh beauty round of 13 December 2026). */
+    flex: none;
+    width: calc(var(--space-64) * 3.5);
+    min-height: var(--size-target);
+    margin: 0;
+    border: 0;
+    border-radius: var(--radius-control);
+    padding: 0 var(--space-12) 0 var(--space-8);
+    background: none;
+    color: var(--text);
+    font: var(--type-label);
+    cursor: pointer;
+  }
+
+  /* The upright tablet ("[‹ ThI]" in the plan's tablet bar): the same fixed width, which gives
+     way only where the window is too narrow for the whole bar, never for a longer name. */
+  .medium .back-named {
+    flex-shrink: 1;
+    min-width: var(--size-target);
+  }
+
+  .course-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .back-named:hover {
+      background: var(--hover-overlay);
+    }
+  }
+
+  .back-named:active {
+    background: var(--pressed-overlay);
+  }
+
+  /* The transient page indicator in the page's trailing top corner, inside the page's edges
+     wherever the page sits (the desk around it comes from the engine), with tabular figures
+     (UX-TNUM). */
+  .indicator {
+    position: fixed;
+    top: calc(var(--bar-top) + var(--desk-top, 0px) + var(--space-12));
+    right: calc(var(--desk-right, 0px) + var(--space-12));
+    z-index: var(--z-sticky);
+    border-radius: var(--radius-control);
+    padding: var(--space-4) var(--space-12);
+    background: var(--surface-raised);
+    color: var(--text);
+    font: var(--type-secondary);
+    font-variant-numeric: tabular-nums;
+    box-shadow: var(--shadow-2), var(--edge-highlight);
+    pointer-events: none;
+  }
+
+  .compact .indicator {
+    top: calc(var(--desk-top, 0px) + var(--space-12));
+  }
+
+  .selection {
+    position: fixed;
+    z-index: var(--z-menu);
+    display: flex;
+    gap: var(--space-4);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-float);
+    padding: var(--space-4);
+    background: var(--surface-raised);
+    box-shadow: var(--shadow-2), var(--edge-highlight);
+  }
+
+  .failed {
+    position: fixed;
+    inset: var(--bar-top) 0 0;
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: var(--space-16);
+    padding: var(--space-24);
+    background: var(--bg);
+    text-align: center;
+  }
+
+  .failed h1 {
+    font: var(--type-h3);
+  }
+
+  .failed p {
+    max-width: 45ch;
+    color: var(--text-muted);
+    text-wrap: pretty;
+  }
+
+  .colours {
+    display: grid;
+    gap: var(--space-8);
+  }
+
+  .swatch-row {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .swatch {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--size-target);
+    height: var(--size-target);
+    margin: 0;
+    border: 0;
+    border-radius: var(--radius-round);
+    padding: 0;
+    background: none;
+    cursor: pointer;
+  }
+
+  .swatch-dot {
+    width: var(--space-24);
+    height: var(--space-24);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-round);
+  }
+
+  .targets {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: var(--space-8);
+  }
+
+  .none {
+    max-width: 30ch;
+    color: var(--text-muted);
+  }
+</style>

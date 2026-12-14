@@ -38,6 +38,12 @@ interface Variant {
   name: { de: string; en: string };
   tone: 'light' | 'dark';
   adjusted: boolean;
+  /** Opacity per highlighter colour; the colours themselves are CSS tokens. */
+  highlighterAlpha?: Record<string, number>;
+}
+
+interface VariantData extends Variant {
+  highlighters?: Record<string, { alpha?: number }>;
 }
 
 /** The house theme alone, used when @paigares/design has not generated its files yet. */
@@ -64,16 +70,19 @@ const FALLBACK = {
 /** Reduces themes.json (about 100 KB of colours) to what the UI needs at runtime (about 2 KB). */
 export function indexOfThemes(data: {
   default: { light: string; dark: string };
-  variants: Variant[];
+  variants: VariantData[];
 }) {
   return {
     defaults: { light: data.default.light, dark: data.default.dark },
-    variants: data.variants.map(({ id, family, name, tone, adjusted }) => ({
+    variants: data.variants.map(({ id, family, name, tone, adjusted, highlighters }) => ({
       id,
       family,
       name,
       tone,
       adjusted,
+      highlighterAlpha: Object.fromEntries(
+        Object.entries(highlighters ?? {}).map(([colour, h]) => [colour, h.alpha ?? 0.35]),
+      ),
     })),
   };
 }
@@ -134,6 +143,56 @@ export function preloadFonts(
             injectTo: 'head' as const,
           }));
       },
+    },
+  };
+}
+
+/** The virtual module with the icon shapes: `{ name: [[tag, attributes], …] }`. */
+export const ICON_SET = 'virtual:paigares/icons';
+
+/** The child elements of a Lucide SVG file as `[tag, attributes]` pairs. */
+export function shapesOfSvg(svg: string): [string, Record<string, string>][] {
+  const body = svg.slice(svg.indexOf('>', svg.indexOf('<svg')) + 1, svg.lastIndexOf('</svg>'));
+  const shapes: [string, Record<string, string>][] = [];
+  for (const element of body.matchAll(/<([a-z]+)\b([^>]*?)\/?>/g)) {
+    const attributes: Record<string, string> = {};
+    for (const [, name, value] of (element[2] ?? '').matchAll(
+      /([a-zA-Z][a-zA-Z0-9:-]*)="([^"]*)"/g,
+    )) {
+      attributes[name as string] = value as string;
+    }
+    shapes.push([element[1] as string, attributes]);
+  }
+  return shapes;
+}
+
+/**
+ * Serves `virtual:paigares/icons`: the shapes of every icon named in src/actions/icons.ts, read
+ * from lucide-static 1.91.0 (ISC). Components draw them as SVG elements, so no markup string is
+ * ever parsed at runtime and only the listed icons ship.
+ */
+export function iconSet(
+  list = fileURLToPath(new URL('./src/actions/icons.ts', import.meta.url)),
+): Plugin {
+  const resolved = `\0${ICON_SET}`;
+  return {
+    name: 'paigares:icon-set',
+    resolveId(id) {
+      return id === ICON_SET ? resolved : null;
+    },
+    async load(id) {
+      if (id !== resolved) return null;
+      this.addWatchFile(list);
+      const source = await readFile(list, 'utf8');
+      const array = source.slice(source.indexOf('['), source.indexOf(']'));
+      const names = [...array.matchAll(/'([a-z0-9-]+)'/g)].map((match) => match[1] as string);
+      const require = createRequire(import.meta.url);
+      const icons: Record<string, [string, Record<string, string>][]> = {};
+      for (const name of names) {
+        const file = require.resolve(`lucide-static/icons/${name}.svg`);
+        icons[name] = shapesOfSvg(await readFile(file, 'utf8'));
+      }
+      return `export default ${JSON.stringify(icons)};`;
     },
   };
 }

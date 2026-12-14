@@ -13,6 +13,7 @@
 #   toward(a, b, r)    a mixed toward b in steps of 0.001 until its contrast against a reaches r
 #   alpha(a, x)        a at opacity x, written as rgba(); only for kind = "alpha"
 #   ink(id), hl(id)    the house ink or highlighter colour for the variant's paper tone
+#   swatch(id)         the house highlighter's bright base colour, the same in every tone (pickers)
 #   #000000, #ffffff   neutral black and white; no other hex literal is allowed outside palettes
 # A list of names is a list of palette steps: the resolver takes the first one that passes the gate
 # and only then shifts lightness (plan, Designsystem: next palette step first, then OKLCH lightness).
@@ -364,6 +365,36 @@ kind = "colour"
 paper = true
 help = "Highlighter id 20"
 default = "hl(orange)"
+
+[token.hl-yellow-swatch]
+group = "highlighter"
+kind = "colour"
+help = "Highlighter id 16 in pickers: the bright base colour, the same on light and dark (E8); keeps its border-strong ring"
+default = "swatch(yellow)"
+
+[token.hl-green-swatch]
+group = "highlighter"
+kind = "colour"
+help = "Highlighter id 17 in pickers: the bright base colour, the same on light and dark (E8); keeps its border-strong ring"
+default = "swatch(green)"
+
+[token.hl-blue-swatch]
+group = "highlighter"
+kind = "colour"
+help = "Highlighter id 18 in pickers: the bright base colour, the same on light and dark (E8); keeps its border-strong ring"
+default = "swatch(blue)"
+
+[token.hl-pink-swatch]
+group = "highlighter"
+kind = "colour"
+help = "Highlighter id 19 in pickers: the bright base colour, the same on light and dark (E8); keeps its border-strong ring"
+default = "swatch(pink)"
+
+[token.hl-orange-swatch]
+group = "highlighter"
+kind = "colour"
+help = "Highlighter id 20 in pickers: the bright base colour, the same on light and dark (E8); keeps its border-strong ring"
+default = "swatch(orange)"
 
 [token.hl-mode]
 group = "highlighter"

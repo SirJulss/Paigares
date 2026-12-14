@@ -1,52 +1,26 @@
-// The one seam between the Svelte UI and the Rust core (architecture §3).
+// The one seam between the Svelte UI and the Rust core (architecture §3; docs/api/test1.md).
 //
-// Implementations: TauriBackend (src/tauri.ts, Tauri IPC `call` and `subscribe`, blobs over the
-// GET-only `pg://` scheme) and WsBackend (browsers: `wss://<host>/api/v1/rpc` plus HTTPS for
-// blobs). Only src/tauri.ts may import @tauri-apps/api; eslint.config.js enforces that.
+// Implementations: TauriBackend (src/tauri.ts: Tauri IPC `call`, `call_bin`, `subscribe`) and
+// MockBackend (src/mock.ts: in memory, for UI work and browser e2e). Only src/tauri.ts may import
+// @tauri-apps/api; eslint.config.js enforces that.
 
-import type { ApiError, Capabilities, ErrorCode, ErrorParam, Hash } from './model';
+import type { Api, OpName } from './generated/api';
+import type { ApiError, ApiEvent, ErrorCode, ErrorParam, Topic } from './model';
 
-/**
- * Every command and query of the core: name -> request and response. `cargo xtask codegen`
- * writes this map from the Rust `api!` list (M1). Until then the core answers every name with
- * `not_implemented`, so the map is empty and `call` accepts no name.
- */
-// eslint-disable-next-line @typescript-eslint/no-empty-object-type -- filled by codegen in M1
-export interface Api {}
+/** The request of an operation: its JSON arguments, plus `payload` for a `command_bin`. */
+export type Req<K extends OpName> = Api[K]['req'];
+/** The response of an operation: JSON, or the ink batch bytes of a `query_bin`. */
+export type Res<K extends OpName> = Api[K]['res'];
 
-/** One entry of {@link Api}. */
-export interface ApiEntry<Req, Res> {
-  req: Req;
-  res: Res;
-}
-
-/** What a subscription listens to: a topic of the core's event bus (typed by codegen in M1). */
-export type Topic = string;
-
-/** An event from the core. */
-export interface ApiEvent {
-  topic: Topic;
-  data: unknown;
-}
-
-/** A blob as stored, or its thumbnail (240 px, rendered by the core). */
-export type BlobVariant = 'raw' | 'thumb';
-
-/** The typed connection to a core: in this app (Tauri) or on the home server (browser). */
+/** The typed connection to a core. */
 export interface Backend {
   /** Runs a command or query. Rejects with a {@link BackendError}. */
-  call<K extends keyof Api>(
-    name: K,
-    args: Api[K] extends ApiEntry<infer Req, unknown> ? Req : never,
-  ): Promise<Api[K] extends ApiEntry<unknown, infer Res> ? Res : never>;
-  /** Subscribes to events; the returned function unsubscribes. */
+  call<K extends OpName>(name: K, args: Req<K>): Promise<Res<K>>;
+  /**
+   * Subscribes to events of the given topics; the returned function unsubscribes. Events of a
+   * session's own commands arrive too; ink events carry the session id so it can skip them.
+   */
   events(topics: Topic[], onEvent: (event: ApiEvent) => void): () => void;
-  /** A URL the WebView may load directly: `pg://` in the apps, `/api/v1/blobs/…` in browsers. */
-  blobUrl(hash: Hash, variant?: BlobVariant): string;
-  /** Stores a file in the blob store and resolves with its hash. `onProgress` gets bytes sent. */
-  upload(blob: Blob, onProgress?: (bytes: number) => void): Promise<Hash>;
-  /** What the core can do right now. */
-  capabilities(): Promise<Capabilities>;
 }
 
 /** A failed call. Carries the API error; the UI shows `msgKey` through the i18n messages. */
@@ -63,7 +37,7 @@ export class BackendError extends Error {
     this.code = error.code;
     this.msgKey = error.msg_key;
     this.params = error.params ?? {};
-    this.requestId = error.request_id;
+    this.requestId = error.request_id ?? undefined;
     this.retryable = error.retryable;
   }
 

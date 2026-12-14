@@ -21,6 +21,7 @@
   "scripts": {
     "prepare": "node scripts/compile.mjs",
     "build": "node scripts/compile.mjs",
+    "compile:if-stale": "node scripts/compile.mjs --if-stale",
     "dev": "node scripts/compile.mjs --watch",
     "check": "node scripts/check-i18n.mjs",
     "test": "vitest run"

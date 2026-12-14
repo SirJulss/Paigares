@@ -1,0 +1,62 @@
+// Which core the UI talks to. Inside the Tauri apps: the core over IPC (TauriBackend). In a plain
+// browser (development, e2e, beauty shots): the MockBackend of @paigares/api, chosen by the URL:
+//
+//   ?mock=empty      a fresh profile (the default): the first start
+//   ?mock=demo       seven courses with lectures and a little ink, in the UI language
+//   ?mock=fail       every call fails, to show the error states
+//   &latency=1500    every call waits this long, to show the loading states
+//
+// Each backend is loaded only when it is used, so the app build never carries the mock's demo
+// data into the Tauri shell's hot path.
+
+import type { ApiEvent, Backend, OpName, Req, Res, Topic } from '@paigares/api';
+import { BackendError } from '@paigares/api';
+import type { Locale } from './locale';
+
+export type MockKind = 'empty' | 'demo' | 'fail';
+
+/** What the URL asks for; anything unknown falls back to the first start. */
+export function mockOptions(search: string): { kind: MockKind; latencyMs: number } {
+  const params = new URLSearchParams(search);
+  const kind = params.get('mock');
+  const latency = Number(params.get('latency') ?? 0);
+  return {
+    kind: kind === 'demo' || kind === 'fail' ? kind : 'empty',
+    latencyMs: Number.isFinite(latency) && latency > 0 ? Math.min(latency, 10_000) : 0,
+  };
+}
+
+/** A backend whose every call fails after the session opened: the error states. */
+class FailingBackend implements Backend {
+  readonly #inner: Backend;
+  constructor(inner: Backend) {
+    this.#inner = inner;
+  }
+  async call<K extends OpName>(name: K, args: Req<K>): Promise<Res<K>> {
+    if (name === 'session.open' || name === 'session.close') return this.#inner.call(name, args);
+    throw new BackendError({ code: 'internal', msg_key: 'error.internal', retryable: true });
+  }
+  events(topics: Topic[], onEvent: (event: ApiEvent) => void): () => void {
+    return this.#inner.events(topics, onEvent);
+  }
+}
+
+/** Whether the page runs inside a Tauri shell. */
+export function inTauri(): boolean {
+  return '__TAURI_INTERNALS__' in globalThis;
+}
+
+/** The backend for this window. */
+export async function createBackend(locale: Locale, search = location.search): Promise<Backend> {
+  if (inTauri()) {
+    const { TauriBackend } = await import('@paigares/api/tauri');
+    return new TauriBackend();
+  }
+  const { MockBackend, demoBackend } = await import('@paigares/api/mock');
+  const { kind, latencyMs } = mockOptions(search);
+  const mock =
+    kind === 'demo' ? demoBackend(locale, { latencyMs }) : new MockBackend({ latencyMs });
+  // Browser e2e reads what the UI stored through the same contract (e2e/tests/flows.spec.ts).
+  Object.assign(globalThis, { paigaresMock: mock });
+  return kind === 'fail' ? new FailingBackend(mock) : mock;
+}

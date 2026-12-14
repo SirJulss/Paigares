@@ -8,3 +8,9 @@ declare module 'virtual:paigares/themes' {
   const index: ThemeIndex;
   export default index;
 }
+
+declare module 'virtual:paigares/icons' {
+  /** The shapes of every icon in src/actions/icons.ts (vite-plugins.ts, `iconSet`). */
+  const icons: Record<string, [string, Record<string, string>][]>;
+  export default icons;
+}

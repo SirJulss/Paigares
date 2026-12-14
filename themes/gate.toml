@@ -22,62 +22,62 @@ reason = "Comment reaches 2.5 to 3.4:1 as secondary text; the plan lists Dracula
 variant = "catppuccin-latte"
 token = "syn-*"
 delta-l = 0.186
-status = "pending"
-reason = "green, peach, yellow and sky reach 2.2 to 2.8:1 on mantle; 4.5:1 for code darkens them, hues kept"
+status = "approved"
+reason = "green, peach, yellow and sky reach 2.2 to 2.8:1 on mantle; 4.5:1 for code darkens them, hues kept; approved by the owner on 2026-12-13"
 
 [[shift]]
 variant = "nord"
 token = "danger"
 delta-l = 0.099
-status = "pending"
-reason = "nord11 reaches 2.1:1 as an icon on nord2, and neither dark (3.1:1) nor light text (3.6:1) reaches 4.5:1 on it; it gets lighter and keeps dark text"
+status = "approved"
+reason = "nord11 reaches 2.1:1 as an icon on nord2, and neither dark (3.1:1) nor light text (3.6:1) reaches 4.5:1 on it; it gets lighter and keeps dark text; approved by the owner on 2026-12-13"
 
 [[shift]]
 variant = "nord"
 token = "hl-*"
 delta-l = 0.137
-status = "pending"
-reason = "nord0 paper (Y 0.034) is too light for the house marker tints: lighter tints would push the dark inks below 4.5:1, so the tints get darker than the paper"
+status = "approved"
+reason = "nord0 paper (Y 0.034) is too light for the house marker tints: lighter tints would push the dark inks below 4.5:1, so the tints get darker than the paper; approved by the owner on 2026-12-13"
 
 [[shift]]
 variant = "rose-pine"
 token = "syn-keyword"
 delta-l = 0.087
-status = "pending"
-reason = "pine reaches 3.2:1 as keyword colour on surface; 4.5:1 needs a lighter pine, close to the pine of Moon"
+status = "approved"
+reason = "pine reaches 3.2:1 as keyword colour on surface; 4.5:1 needs a lighter pine, close to the pine of Moon; approved by the owner on 2026-12-13"
 
 [[shift]]
 variant = "rose-pine-dawn"
 token = "warning"
 delta-l = 0.112
-status = "pending"
-reason = "gold reaches 1.9 to 2.2:1 on the Dawn backgrounds; a 3:1 warning icon needs a darker gold"
+status = "approved"
+reason = "gold reaches 1.9 to 2.2:1 on the Dawn backgrounds; a 3:1 warning icon needs a darker gold; approved by the owner on 2026-12-13"
 
 [[shift]]
 variant = "rose-pine-dawn"
 token = "syn-*"
 delta-l = 0.204
-status = "pending"
-reason = "gold, rose and foam reach 2.1 to 3.1:1 on base; 4.5:1 for code darkens them, hues kept"
+status = "approved"
+reason = "gold, rose and foam reach 2.1 to 3.1:1 on base; 4.5:1 for code darkens them, hues kept; approved by the owner on 2026-12-13"
 
 [[shift]]
 variant = "kanagawa-lotus"
 token = "syn-*"
 delta-l = 0.111
-status = "pending"
-reason = "lotusGreen reaches 2.9:1 as string colour on lotusWhite2; 4.5:1 needs a darker green"
+status = "approved"
+reason = "lotusGreen reaches 2.9:1 as string colour on lotusWhite2; 4.5:1 needs a darker green; approved by the owner on 2026-12-13"
 
 [[band]]
 variant = "catppuccin-latte"
-status = "pending"
-reason = "paper base has Y 0.879; the bands reach about 1.2:1"
+status = "approved"
+reason = "paper base has Y 0.879; the bands reach about 1.2:1; approved by the owner on 2026-12-13"
 
 [[band]]
 variant = "gruvbox-light"
-status = "pending"
-reason = "paper light0 has Y 0.875; the bands reach about 1.2:1"
+status = "approved"
+reason = "paper light0 has Y 0.875; the bands reach about 1.2:1; approved by the owner on 2026-12-13"
 
 [[band]]
 variant = "kanagawa-lotus"
-status = "pending"
-reason = "paper lotusWhite3 has Y 0.825; the bands reach about 1.13:1"
+status = "approved"
+reason = "paper lotusWhite3 has Y 0.825; the bands reach about 1.13:1; approved by the owner on 2026-12-13"

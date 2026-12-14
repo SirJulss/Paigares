@@ -164,6 +164,11 @@
     {"name": "hl-blue", "group": "highlighter", "kind": "colour", "paper": true},
     {"name": "hl-pink", "group": "highlighter", "kind": "colour", "paper": true},
     {"name": "hl-orange", "group": "highlighter", "kind": "colour", "paper": true},
+    {"name": "hl-yellow-swatch", "group": "highlighter", "kind": "colour", "paper": false},
+    {"name": "hl-green-swatch", "group": "highlighter", "kind": "colour", "paper": false},
+    {"name": "hl-blue-swatch", "group": "highlighter", "kind": "colour", "paper": false},
+    {"name": "hl-pink-swatch", "group": "highlighter", "kind": "colour", "paper": false},
+    {"name": "hl-orange-swatch", "group": "highlighter", "kind": "colour", "paper": false},
     {"name": "hl-mode", "group": "highlighter", "kind": "css", "paper": true},
     {"name": "pv-paper", "group": "tex", "kind": "colour", "paper": true},
     {"name": "pv-text", "group": "tex", "kind": "colour", "paper": true},
@@ -207,7 +212,7 @@
     },
     "dark": {
       "mode": "opaque",
-      "colours": {"yellow": "#494003", "green": "#1e4b2a", "blue": "#1d4266", "pink": "#5d2e45", "orange": "#5c3510"}
+      "colours": {"yellow": "#514000", "green": "#084c1c", "blue": "#034474", "pink": "#71224e", "orange": "#683400"}
     }
   },
   "papers": {
@@ -297,11 +302,11 @@
         "ink-violet": "#c9a9ff",
         "ink-teal": "#6fd3da",
         "ink-grey": "#a9afb9",
-        "hl-yellow": "#494003",
-        "hl-green": "#1e4b2a",
-        "hl-blue": "#1d4266",
-        "hl-pink": "#5d2e45",
-        "hl-orange": "#5c3510",
+        "hl-yellow": "#514000",
+        "hl-green": "#084c1c",
+        "hl-blue": "#034474",
+        "hl-pink": "#71224e",
+        "hl-orange": "#683400",
         "hl-mode": "opaque",
         "pv-paper": "#1f2125",
         "pv-text": "#e6e4df",
@@ -326,11 +331,11 @@
         "dg-series-4": "#c9a9ff"
       },
       "highlighters": {
-        "yellow": {"colour": "#494003", "alpha": 1, "band": "#494003"},
-        "green": {"colour": "#1e4b2a", "alpha": 1, "band": "#1e4b2a"},
-        "blue": {"colour": "#1d4266", "alpha": 1, "band": "#1d4266"},
-        "pink": {"colour": "#5d2e45", "alpha": 1, "band": "#5d2e45"},
-        "orange": {"colour": "#5c3510", "alpha": 1, "band": "#5c3510"}
+        "yellow": {"colour": "#514000", "alpha": 1, "band": "#514000"},
+        "green": {"colour": "#084c1c", "alpha": 1, "band": "#084c1c"},
+        "blue": {"colour": "#034474", "alpha": 1, "band": "#034474"},
+        "pink": {"colour": "#71224e", "alpha": 1, "band": "#71224e"},
+        "orange": {"colour": "#683400", "alpha": 1, "band": "#683400"}
       }
     }
   },
@@ -395,6 +400,11 @@
         "hl-blue": "#7cc0ff",
         "hl-pink": "#ff8fc6",
         "hl-orange": "#ffaa55",
+        "hl-yellow-swatch": "#ffd83d",
+        "hl-green-swatch": "#7ee08f",
+        "hl-blue-swatch": "#7cc0ff",
+        "hl-pink-swatch": "#ff8fc6",
+        "hl-orange-swatch": "#ffaa55",
         "hl-mode": "multiply",
         "pv-paper": "#fffdf8",
         "pv-text": "#1d2433",
@@ -494,11 +504,16 @@
         "ink-violet": "#c9a9ff",
         "ink-teal": "#6fd3da",
         "ink-grey": "#a9afb9",
-        "hl-yellow": "#494003",
-        "hl-green": "#1e4b2a",
-        "hl-blue": "#1d4266",
-        "hl-pink": "#5d2e45",
-        "hl-orange": "#5c3510",
+        "hl-yellow": "#514000",
+        "hl-green": "#084c1c",
+        "hl-blue": "#034474",
+        "hl-pink": "#71224e",
+        "hl-orange": "#683400",
+        "hl-yellow-swatch": "#ffd83d",
+        "hl-green-swatch": "#7ee08f",
+        "hl-blue-swatch": "#7cc0ff",
+        "hl-pink-swatch": "#ff8fc6",
+        "hl-orange-swatch": "#ffaa55",
         "hl-mode": "opaque",
         "pv-paper": "#1f2125",
         "pv-text": "#e6e4df",
@@ -527,15 +542,15 @@
         "edge-highlight": "inset 0 1px 0 rgba(255, 255, 255, 0.06)"
       },
       "highlighters": {
-        "yellow": {"colour": "#494003", "alpha": 1, "band": "#494003"},
-        "green": {"colour": "#1e4b2a", "alpha": 1, "band": "#1e4b2a"},
-        "blue": {"colour": "#1d4266", "alpha": 1, "band": "#1d4266"},
-        "pink": {"colour": "#5d2e45", "alpha": 1, "band": "#5d2e45"},
-        "orange": {"colour": "#5c3510", "alpha": 1, "band": "#5c3510"}
+        "yellow": {"colour": "#514000", "alpha": 1, "band": "#514000"},
+        "green": {"colour": "#084c1c", "alpha": 1, "band": "#084c1c"},
+        "blue": {"colour": "#034474", "alpha": 1, "band": "#034474"},
+        "pink": {"colour": "#71224e", "alpha": 1, "band": "#71224e"},
+        "orange": {"colour": "#683400", "alpha": 1, "band": "#683400"}
       },
       "changes": [],
       "decisions": [],
-      "contrast": {"text": 5.23, "on-fill": 6.41, "graphic": 3.09, "ink": 4.54, "band": 1.49, "rule": 1.31, "edge": 2.22, "syntax": 5.75, "paper": 0.0151, "cvd": 15.75}
+      "contrast": {"text": 5.23, "on-fill": 6.41, "graphic": 3.09, "ink": 4.57, "band": 1.57, "rule": 1.31, "edge": 2.22, "syntax": 5.75, "paper": 0.0151, "cvd": 15.75}
     },
     {
       "id": "catppuccin-latte",
@@ -597,6 +612,11 @@
         "hl-blue": "#7cc0ff",
         "hl-pink": "#ff8fc6",
         "hl-orange": "#ffaa55",
+        "hl-yellow-swatch": "#ffd83d",
+        "hl-green-swatch": "#7ee08f",
+        "hl-blue-swatch": "#7cc0ff",
+        "hl-pink-swatch": "#ff8fc6",
+        "hl-orange-swatch": "#ffaa55",
         "hl-mode": "multiply",
         "pv-paper": "#eff1f5",
         "pv-text": "#4c4f69",
@@ -654,8 +674,8 @@
         {"kind": "highlighter-alpha", "highlighter": "orange", "from": 0.35, "to": 0.29}
       ],
       "decisions": [
-        {"what": "syn-* moves by ΔL 0.186: green, peach, yellow and sky reach 2.2 to 2.8:1 on mantle; 4.5:1 for code darkens them, hues kept", "status": "pending"},
-        {"what": "highlighter bands below 1.3:1: paper base has Y 0.879; the bands reach about 1.2:1", "status": "pending"}
+        {"what": "syn-* moves by ΔL 0.186: green, peach, yellow and sky reach 2.2 to 2.8:1 on mantle; 4.5:1 for code darkens them, hues kept; approved by the owner on 2026-12-13", "status": "approved"},
+        {"what": "highlighter bands below 1.3:1: paper base has Y 0.879; the bands reach about 1.2:1; approved by the owner on 2026-12-13", "status": "approved"}
       ],
       "contrast": {"text": 4.52, "on-fill": 4.8, "graphic": 3, "ink": 4.5, "rule": 1.26, "edge": 1.63, "syntax": 4.51, "paper": 0.8785, "cvd": 18.55}
     },
@@ -714,11 +734,16 @@
         "ink-violet": "#c9a9ff",
         "ink-teal": "#6fd3da",
         "ink-grey": "#a9afb9",
-        "hl-yellow": "#494003",
-        "hl-green": "#1e4b2a",
-        "hl-blue": "#1d4266",
-        "hl-pink": "#5f3047",
-        "hl-orange": "#5d3611",
+        "hl-yellow": "#514000",
+        "hl-green": "#084c1c",
+        "hl-blue": "#034474",
+        "hl-pink": "#71224e",
+        "hl-orange": "#683400",
+        "hl-yellow-swatch": "#ffd83d",
+        "hl-green-swatch": "#7ee08f",
+        "hl-blue-swatch": "#7cc0ff",
+        "hl-pink-swatch": "#ff8fc6",
+        "hl-orange-swatch": "#ffaa55",
         "hl-mode": "opaque",
         "pv-paper": "#292c3c",
         "pv-text": "#c6d0f5",
@@ -747,22 +772,20 @@
         "edge-highlight": "inset 0 1px 0 rgba(255, 255, 255, 0.06)"
       },
       "highlighters": {
-        "yellow": {"colour": "#494003", "alpha": 1, "band": "#494003"},
-        "green": {"colour": "#1e4b2a", "alpha": 1, "band": "#1e4b2a"},
-        "blue": {"colour": "#1d4266", "alpha": 1, "band": "#1d4266"},
-        "pink": {"colour": "#5f3047", "alpha": 1, "band": "#5f3047"},
-        "orange": {"colour": "#5d3611", "alpha": 1, "band": "#5d3611"}
+        "yellow": {"colour": "#514000", "alpha": 1, "band": "#514000"},
+        "green": {"colour": "#084c1c", "alpha": 1, "band": "#084c1c"},
+        "blue": {"colour": "#034474", "alpha": 1, "band": "#034474"},
+        "pink": {"colour": "#71224e", "alpha": 1, "band": "#71224e"},
+        "orange": {"colour": "#683400", "alpha": 1, "band": "#683400"}
       },
       "changes": [
         {"kind": "palette-step", "token": "paper", "from": "base", "to": "mantle"},
         {"kind": "palette-step", "token": "border-strong", "from": "overlay1", "to": "overlay2"},
         {"kind": "palette-step", "token": "text-muted", "from": "subtext0", "to": "subtext1"},
-        {"kind": "lightness", "token": "accent", "slot": "mauve", "from": "#ca9ee6", "to": "#cfa2eb", "delta_l": 0.014},
-        {"kind": "highlighter-tint", "highlighter": "pink", "from": "#5d2e45", "to": "#5f3047", "delta_l": 0.007},
-        {"kind": "highlighter-tint", "highlighter": "orange", "from": "#5c3510", "to": "#5d3611", "delta_l": 0.004}
+        {"kind": "lightness", "token": "accent", "slot": "mauve", "from": "#ca9ee6", "to": "#cfa2eb", "delta_l": 0.014}
       ],
       "decisions": [],
-      "contrast": {"text": 4.51, "on-fill": 4.65, "graphic": 3.48, "ink": 4.54, "band": 1.32, "rule": 1.25, "edge": 2.1, "syntax": 5.53, "paper": 0.026, "cvd": 15.75}
+      "contrast": {"text": 4.51, "on-fill": 4.65, "graphic": 3.48, "ink": 4.57, "band": 1.34, "rule": 1.25, "edge": 2.1, "syntax": 5.53, "paper": 0.026, "cvd": 15.75}
     },
     {
       "id": "catppuccin-macchiato",
@@ -819,11 +842,16 @@
         "ink-violet": "#c9a9ff",
         "ink-teal": "#6fd3da",
         "ink-grey": "#a9afb9",
-        "hl-yellow": "#494003",
-        "hl-green": "#1e4b2a",
-        "hl-blue": "#1d4266",
-        "hl-pink": "#5d2e45",
-        "hl-orange": "#5c3510",
+        "hl-yellow": "#514000",
+        "hl-green": "#084c1c",
+        "hl-blue": "#034474",
+        "hl-pink": "#71224e",
+        "hl-orange": "#683400",
+        "hl-yellow-swatch": "#ffd83d",
+        "hl-green-swatch": "#7ee08f",
+        "hl-blue-swatch": "#7cc0ff",
+        "hl-pink-swatch": "#ff8fc6",
+        "hl-orange-swatch": "#ffaa55",
         "hl-mode": "opaque",
         "pv-paper": "#24273a",
         "pv-text": "#cad3f5",
@@ -852,15 +880,15 @@
         "edge-highlight": "inset 0 1px 0 rgba(255, 255, 255, 0.06)"
       },
       "highlighters": {
-        "yellow": {"colour": "#494003", "alpha": 1, "band": "#494003"},
-        "green": {"colour": "#1e4b2a", "alpha": 1, "band": "#1e4b2a"},
-        "blue": {"colour": "#1d4266", "alpha": 1, "band": "#1d4266"},
-        "pink": {"colour": "#5d2e45", "alpha": 1, "band": "#5d2e45"},
-        "orange": {"colour": "#5c3510", "alpha": 1, "band": "#5c3510"}
+        "yellow": {"colour": "#514000", "alpha": 1, "band": "#514000"},
+        "green": {"colour": "#084c1c", "alpha": 1, "band": "#084c1c"},
+        "blue": {"colour": "#034474", "alpha": 1, "band": "#034474"},
+        "pink": {"colour": "#71224e", "alpha": 1, "band": "#71224e"},
+        "orange": {"colour": "#683400", "alpha": 1, "band": "#683400"}
       },
       "changes": [],
       "decisions": [],
-      "contrast": {"text": 5.03, "on-fill": 5.96, "graphic": 3.15, "ink": 4.54, "band": 1.36, "rule": 1.25, "edge": 2.1, "syntax": 5.79, "paper": 0.0213, "cvd": 15.75}
+      "contrast": {"text": 5.03, "on-fill": 5.96, "graphic": 3.15, "ink": 4.57, "band": 1.43, "rule": 1.25, "edge": 2.1, "syntax": 5.79, "paper": 0.0213, "cvd": 15.75}
     },
     {
       "id": "catppuccin-mocha",
@@ -917,11 +945,16 @@
         "ink-violet": "#c9a9ff",
         "ink-teal": "#6fd3da",
         "ink-grey": "#a9afb9",
-        "hl-yellow": "#494003",
-        "hl-green": "#1e4b2a",
-        "hl-blue": "#1d4266",
-        "hl-pink": "#5d2e45",
-        "hl-orange": "#5c3510",
+        "hl-yellow": "#514000",
+        "hl-green": "#084c1c",
+        "hl-blue": "#034474",
+        "hl-pink": "#71224e",
+        "hl-orange": "#683400",
+        "hl-yellow-swatch": "#ffd83d",
+        "hl-green-swatch": "#7ee08f",
+        "hl-blue-swatch": "#7cc0ff",
+        "hl-pink-swatch": "#ff8fc6",
+        "hl-orange-swatch": "#ffaa55",
         "hl-mode": "opaque",
         "pv-paper": "#1e1e2e",
         "pv-text": "#cdd6f4",
@@ -950,15 +983,15 @@
         "edge-highlight": "inset 0 1px 0 rgba(255, 255, 255, 0.06)"
       },
       "highlighters": {
-        "yellow": {"colour": "#494003", "alpha": 1, "band": "#494003"},
-        "green": {"colour": "#1e4b2a", "alpha": 1, "band": "#1e4b2a"},
-        "blue": {"colour": "#1d4266", "alpha": 1, "band": "#1d4266"},
-        "pink": {"colour": "#5d2e45", "alpha": 1, "band": "#5d2e45"},
-        "orange": {"colour": "#5c3510", "alpha": 1, "band": "#5c3510"}
+        "yellow": {"colour": "#514000", "alpha": 1, "band": "#514000"},
+        "green": {"colour": "#084c1c", "alpha": 1, "band": "#084c1c"},
+        "blue": {"colour": "#034474", "alpha": 1, "band": "#034474"},
+        "pink": {"colour": "#71224e", "alpha": 1, "band": "#71224e"},
+        "orange": {"colour": "#683400", "alpha": 1, "band": "#683400"}
       },
       "changes": [],
       "decisions": [],
-      "contrast": {"text": 5.55, "on-fill": 7.08, "graphic": 3.4, "ink": 4.54, "band": 1.52, "rule": 1.25, "edge": 2.06, "syntax": 6.22, "paper": 0.014, "cvd": 15.75}
+      "contrast": {"text": 5.55, "on-fill": 7.08, "graphic": 3.4, "ink": 4.57, "band": 1.59, "rule": 1.25, "edge": 2.06, "syntax": 6.22, "paper": 0.014, "cvd": 15.75}
     },
     {
       "id": "gruvbox-light",
@@ -1020,6 +1053,11 @@
         "hl-blue": "#7cc0ff",
         "hl-pink": "#ff8fc6",
         "hl-orange": "#ffaa55",
+        "hl-yellow-swatch": "#ffd83d",
+        "hl-green-swatch": "#7ee08f",
+        "hl-blue-swatch": "#7cc0ff",
+        "hl-pink-swatch": "#ff8fc6",
+        "hl-orange-swatch": "#ffaa55",
         "hl-mode": "multiply",
         "pv-paper": "#fbf1c7",
         "pv-text": "#3c3836",
@@ -1070,7 +1108,7 @@
         {"kind": "highlighter-alpha", "highlighter": "orange", "from": 0.35, "to": 0.31}
       ],
       "decisions": [
-        {"what": "highlighter bands below 1.3:1: paper light0 has Y 0.875; the bands reach about 1.2:1", "status": "pending"}
+        {"what": "highlighter bands below 1.3:1: paper light0 has Y 0.875; the bands reach about 1.2:1; approved by the owner on 2026-12-13", "status": "approved"}
       ],
       "contrast": {"text": 4.64, "on-fill": 5.82, "graphic": 3.87, "ink": 4.5, "rule": 1.26, "edge": 1.59, "syntax": 4.54, "paper": 0.8754, "cvd": 18.55}
     },
@@ -1129,11 +1167,16 @@
         "ink-violet": "#c9a9ff",
         "ink-teal": "#6fd3da",
         "ink-grey": "#a9afb9",
-        "hl-yellow": "#494003",
-        "hl-green": "#1e4b2a",
-        "hl-blue": "#1d4266",
-        "hl-pink": "#5d2e45",
-        "hl-orange": "#5c3510",
+        "hl-yellow": "#514000",
+        "hl-green": "#084c1c",
+        "hl-blue": "#034474",
+        "hl-pink": "#71224e",
+        "hl-orange": "#683400",
+        "hl-yellow-swatch": "#ffd83d",
+        "hl-green-swatch": "#7ee08f",
+        "hl-blue-swatch": "#7cc0ff",
+        "hl-pink-swatch": "#ff8fc6",
+        "hl-orange-swatch": "#ffaa55",
         "hl-mode": "opaque",
         "pv-paper": "#282828",
         "pv-text": "#ebdbb2",
@@ -1162,11 +1205,11 @@
         "edge-highlight": "inset 0 1px 0 rgba(255, 255, 255, 0.06)"
       },
       "highlighters": {
-        "yellow": {"colour": "#494003", "alpha": 1, "band": "#494003"},
-        "green": {"colour": "#1e4b2a", "alpha": 1, "band": "#1e4b2a"},
-        "blue": {"colour": "#1d4266", "alpha": 1, "band": "#1d4266"},
-        "pink": {"colour": "#5d2e45", "alpha": 1, "band": "#5d2e45"},
-        "orange": {"colour": "#5c3510", "alpha": 1, "band": "#5c3510"}
+        "yellow": {"colour": "#514000", "alpha": 1, "band": "#514000"},
+        "green": {"colour": "#084c1c", "alpha": 1, "band": "#084c1c"},
+        "blue": {"colour": "#034474", "alpha": 1, "band": "#034474"},
+        "pink": {"colour": "#71224e", "alpha": 1, "band": "#71224e"},
+        "orange": {"colour": "#683400", "alpha": 1, "band": "#683400"}
       },
       "changes": [
         {"kind": "palette-step", "token": "text-muted", "from": "fg4", "to": "fg3"},
@@ -1175,7 +1218,7 @@
         {"kind": "palette-step", "token": "syn-comment", "from": "gray", "to": "fg4"}
       ],
       "decisions": [],
-      "contrast": {"text": 4.75, "on-fill": 4.52, "graphic": 3.16, "ink": 4.54, "band": 1.36, "rule": 1.26, "edge": 1.86, "syntax": 4.77, "paper": 0.0212, "cvd": 15.75}
+      "contrast": {"text": 4.75, "on-fill": 4.52, "graphic": 3.16, "ink": 4.57, "band": 1.43, "rule": 1.26, "edge": 1.86, "syntax": 4.77, "paper": 0.0212, "cvd": 15.75}
     },
     {
       "id": "nord",
@@ -1232,11 +1275,16 @@
         "ink-violet": "#c9a9ff",
         "ink-teal": "#6fd3da",
         "ink-grey": "#a9afb9",
-        "hl-yellow": "#262000",
-        "hl-green": "#00260c",
-        "hl-blue": "#002140",
-        "hl-pink": "#3b1027",
-        "hl-orange": "#351900",
+        "hl-yellow": "#291f00",
+        "hl-green": "#002609",
+        "hl-blue": "#00213e",
+        "hl-pink": "#45002b",
+        "hl-orange": "#371800",
+        "hl-yellow-swatch": "#ffd83d",
+        "hl-green-swatch": "#7ee08f",
+        "hl-blue-swatch": "#7cc0ff",
+        "hl-pink-swatch": "#ff8fc6",
+        "hl-orange-swatch": "#ffaa55",
         "hl-mode": "opaque",
         "pv-paper": "#2e3440",
         "pv-text": "#eceff4",
@@ -1265,11 +1313,11 @@
         "edge-highlight": "inset 0 1px 0 rgba(255, 255, 255, 0.06)"
       },
       "highlighters": {
-        "yellow": {"colour": "#262000", "alpha": 1, "band": "#262000"},
-        "green": {"colour": "#00260c", "alpha": 1, "band": "#00260c"},
-        "blue": {"colour": "#002140", "alpha": 1, "band": "#002140"},
-        "pink": {"colour": "#3b1027", "alpha": 1, "band": "#3b1027"},
-        "orange": {"colour": "#351900", "alpha": 1, "band": "#351900"}
+        "yellow": {"colour": "#291f00", "alpha": 1, "band": "#291f00"},
+        "green": {"colour": "#002609", "alpha": 1, "band": "#002609"},
+        "blue": {"colour": "#00213e", "alpha": 1, "band": "#00213e"},
+        "pink": {"colour": "#45002b", "alpha": 1, "band": "#45002b"},
+        "orange": {"colour": "#371800", "alpha": 1, "band": "#371800"}
       },
       "changes": [
         {"kind": "palette-step", "token": "border-strong", "from": "nord3", "to": "nord4"},
@@ -1281,15 +1329,15 @@
         {"kind": "lightness", "token": "syn-number", "slot": "nord15", "from": "#b48ead", "to": "#c9a2c1", "delta_l": 0.065},
         {"kind": "palette-step", "token": "syn-comment", "from": "nord3", "to": "nord4"},
         {"kind": "lightness", "token": "syn-operator", "slot": "nord9", "from": "#81a1c1", "to": "#90b1d1", "delta_l": 0.051},
-        {"kind": "highlighter-tint", "highlighter": "yellow", "from": "#494003", "to": "#262000", "delta_l": 0.127},
-        {"kind": "highlighter-tint", "highlighter": "green", "from": "#1e4b2a", "to": "#00260c", "delta_l": 0.137},
-        {"kind": "highlighter-tint", "highlighter": "blue", "from": "#1d4266", "to": "#002140", "delta_l": 0.126},
-        {"kind": "highlighter-tint", "highlighter": "pink", "from": "#5d2e45", "to": "#3b1027", "delta_l": 0.118},
-        {"kind": "highlighter-tint", "highlighter": "orange", "from": "#5c3510", "to": "#351900", "delta_l": 0.122}
+        {"kind": "highlighter-tint", "highlighter": "yellow", "from": "#514000", "to": "#291f00", "delta_l": 0.135},
+        {"kind": "highlighter-tint", "highlighter": "green", "from": "#084c1c", "to": "#002609", "delta_l": 0.131},
+        {"kind": "highlighter-tint", "highlighter": "blue", "from": "#034474", "to": "#00213e", "delta_l": 0.135},
+        {"kind": "highlighter-tint", "highlighter": "pink", "from": "#71224e", "to": "#45002b", "delta_l": 0.132},
+        {"kind": "highlighter-tint", "highlighter": "orange", "from": "#683400", "to": "#371800", "delta_l": 0.136}
       ],
       "decisions": [
-        {"what": "danger moves by ΔL 0.099: nord11 reaches 2.1:1 as an icon on nord2, and neither dark (3.1:1) nor light text (3.6:1) reaches 4.5:1 on it; it gets lighter and keeps dark text", "status": "pending"},
-        {"what": "hl-* moves by ΔL 0.137: nord0 paper (Y 0.034) is too light for the house marker tints: lighter tints would push the dark inks below 4.5:1, so the tints get darker than the paper", "status": "pending"}
+        {"what": "danger moves by ΔL 0.099: nord11 reaches 2.1:1 as an icon on nord2, and neither dark (3.1:1) nor light text (3.6:1) reaches 4.5:1 on it; it gets lighter and keeps dark text; approved by the owner on 2026-12-13", "status": "approved"},
+        {"what": "hl-* moves by ΔL 0.136: nord0 paper (Y 0.034) is too light for the house marker tints: lighter tints would push the dark inks below 4.5:1, so the tints get darker than the paper; approved by the owner on 2026-12-13", "status": "approved"}
       ],
       "contrast": {"text": 4.5, "on-fill": 4.51, "graphic": 3.12, "ink": 5.66, "band": 1.3, "rule": 1.26, "edge": 1.69, "syntax": 4.5, "paper": 0.0341, "cvd": 15.75}
     },
@@ -1348,11 +1396,16 @@
         "ink-violet": "#c9a9ff",
         "ink-teal": "#6fd3da",
         "ink-grey": "#a9afb9",
-        "hl-yellow": "#494003",
-        "hl-green": "#1e4b2a",
-        "hl-blue": "#1d4266",
-        "hl-pink": "#5d2e45",
-        "hl-orange": "#5c3510",
+        "hl-yellow": "#514000",
+        "hl-green": "#084c1c",
+        "hl-blue": "#034474",
+        "hl-pink": "#71224e",
+        "hl-orange": "#683400",
+        "hl-yellow-swatch": "#ffd83d",
+        "hl-green-swatch": "#7ee08f",
+        "hl-blue-swatch": "#7cc0ff",
+        "hl-pink-swatch": "#ff8fc6",
+        "hl-orange-swatch": "#ffaa55",
         "hl-mode": "opaque",
         "pv-paper": "#191724",
         "pv-text": "#e0def4",
@@ -1381,11 +1434,11 @@
         "edge-highlight": "inset 0 1px 0 rgba(255, 255, 255, 0.06)"
       },
       "highlighters": {
-        "yellow": {"colour": "#494003", "alpha": 1, "band": "#494003"},
-        "green": {"colour": "#1e4b2a", "alpha": 1, "band": "#1e4b2a"},
-        "blue": {"colour": "#1d4266", "alpha": 1, "band": "#1d4266"},
-        "pink": {"colour": "#5d2e45", "alpha": 1, "band": "#5d2e45"},
-        "orange": {"colour": "#5c3510", "alpha": 1, "band": "#5c3510"}
+        "yellow": {"colour": "#514000", "alpha": 1, "band": "#514000"},
+        "green": {"colour": "#084c1c", "alpha": 1, "band": "#084c1c"},
+        "blue": {"colour": "#034474", "alpha": 1, "band": "#034474"},
+        "pink": {"colour": "#71224e", "alpha": 1, "band": "#71224e"},
+        "orange": {"colour": "#683400", "alpha": 1, "band": "#683400"}
       },
       "changes": [
         {"kind": "palette-step", "token": "border-strong", "from": "muted", "to": "subtle"},
@@ -1395,9 +1448,9 @@
         {"kind": "palette-step", "token": "syn-comment", "from": "muted", "to": "subtle"}
       ],
       "decisions": [
-        {"what": "syn-keyword moves by ΔL 0.087: pine reaches 3.2:1 as keyword colour on surface; 4.5:1 needs a lighter pine, close to the pine of Moon", "status": "pending"}
+        {"what": "syn-keyword moves by ΔL 0.087: pine reaches 3.2:1 as keyword colour on surface; 4.5:1 needs a lighter pine, close to the pine of Moon; approved by the owner on 2026-12-13", "status": "approved"}
       ],
-      "contrast": {"text": 4.52, "on-fill": 6.07, "graphic": 4.63, "ink": 4.54, "band": 1.63, "rule": 1.26, "edge": 2.25, "syntax": 4.52, "paper": 0.0095, "cvd": 15.75}
+      "contrast": {"text": 4.52, "on-fill": 6.07, "graphic": 4.63, "ink": 4.57, "band": 1.72, "rule": 1.26, "edge": 2.25, "syntax": 4.52, "paper": 0.0095, "cvd": 15.75}
     },
     {
       "id": "rose-pine-moon",
@@ -1454,11 +1507,16 @@
         "ink-violet": "#c9a9ff",
         "ink-teal": "#6fd3da",
         "ink-grey": "#a9afb9",
-        "hl-yellow": "#494003",
-        "hl-green": "#1e4b2a",
-        "hl-blue": "#1d4266",
-        "hl-pink": "#5d2e45",
-        "hl-orange": "#5c3510",
+        "hl-yellow": "#514000",
+        "hl-green": "#084c1c",
+        "hl-blue": "#034474",
+        "hl-pink": "#71224e",
+        "hl-orange": "#683400",
+        "hl-yellow-swatch": "#ffd83d",
+        "hl-green-swatch": "#7ee08f",
+        "hl-blue-swatch": "#7cc0ff",
+        "hl-pink-swatch": "#ff8fc6",
+        "hl-orange-swatch": "#ffaa55",
         "hl-mode": "opaque",
         "pv-paper": "#232136",
         "pv-text": "#e0def4",
@@ -1487,11 +1545,11 @@
         "edge-highlight": "inset 0 1px 0 rgba(255, 255, 255, 0.06)"
       },
       "highlighters": {
-        "yellow": {"colour": "#494003", "alpha": 1, "band": "#494003"},
-        "green": {"colour": "#1e4b2a", "alpha": 1, "band": "#1e4b2a"},
-        "blue": {"colour": "#1d4266", "alpha": 1, "band": "#1d4266"},
-        "pink": {"colour": "#5d2e45", "alpha": 1, "band": "#5d2e45"},
-        "orange": {"colour": "#5c3510", "alpha": 1, "band": "#5c3510"}
+        "yellow": {"colour": "#514000", "alpha": 1, "band": "#514000"},
+        "green": {"colour": "#084c1c", "alpha": 1, "band": "#084c1c"},
+        "blue": {"colour": "#034474", "alpha": 1, "band": "#034474"},
+        "pink": {"colour": "#71224e", "alpha": 1, "band": "#71224e"},
+        "orange": {"colour": "#683400", "alpha": 1, "band": "#683400"}
       },
       "changes": [
         {"kind": "palette-step", "token": "border-strong", "from": "muted", "to": "subtle"},
@@ -1503,7 +1561,7 @@
         {"kind": "lightness", "token": "syn-operator", "slot": "subtle", "from": "#908caa", "to": "#918dab", "delta_l": 0.003}
       ],
       "decisions": [],
-      "contrast": {"text": 4.52, "on-fill": 5.38, "graphic": 3.61, "ink": 4.54, "band": 1.45, "rule": 1.26, "edge": 2.11, "syntax": 4.52, "paper": 0.0171, "cvd": 15.75}
+      "contrast": {"text": 4.52, "on-fill": 5.38, "graphic": 3.61, "ink": 4.57, "band": 1.52, "rule": 1.26, "edge": 2.11, "syntax": 4.52, "paper": 0.0171, "cvd": 15.75}
     },
     {
       "id": "rose-pine-dawn",
@@ -1565,6 +1623,11 @@
         "hl-blue": "#7cc0ff",
         "hl-pink": "#ff8fc6",
         "hl-orange": "#ffaa55",
+        "hl-yellow-swatch": "#ffd83d",
+        "hl-green-swatch": "#7ee08f",
+        "hl-blue-swatch": "#7cc0ff",
+        "hl-pink-swatch": "#ff8fc6",
+        "hl-orange-swatch": "#ffaa55",
         "hl-mode": "multiply",
         "pv-paper": "#fffaf3",
         "pv-text": "#575279",
@@ -1622,8 +1685,8 @@
         {"kind": "highlighter-alpha", "highlighter": "orange", "from": 0.35, "to": 0.43}
       ],
       "decisions": [
-        {"what": "warning moves by ΔL 0.112: gold reaches 1.9 to 2.2:1 on the Dawn backgrounds; a 3:1 warning icon needs a darker gold", "status": "pending"},
-        {"what": "syn-* moves by ΔL 0.204: gold, rose and foam reach 2.1 to 3.1:1 on base; 4.5:1 for code darkens them, hues kept", "status": "pending"}
+        {"what": "warning moves by ΔL 0.112: gold reaches 1.9 to 2.2:1 on the Dawn backgrounds; a 3:1 warning icon needs a darker gold; approved by the owner on 2026-12-13", "status": "approved"},
+        {"what": "syn-* moves by ΔL 0.204: gold, rose and foam reach 2.1 to 3.1:1 on base; 4.5:1 for code darkens them, hues kept; approved by the owner on 2026-12-13", "status": "approved"}
       ],
       "contrast": {"text": 4.56, "on-fill": 4.5, "graphic": 3.02, "ink": 4.51, "band": 1.3, "rule": 1.26, "edge": 2.48, "syntax": 4.51, "paper": 0.961, "cvd": 18.55}
     },
@@ -1682,11 +1745,16 @@
         "ink-violet": "#c9a9ff",
         "ink-teal": "#6fd3da",
         "ink-grey": "#a9afb9",
-        "hl-yellow": "#494003",
-        "hl-green": "#1e4b2a",
-        "hl-blue": "#1d4266",
-        "hl-pink": "#5d2e45",
-        "hl-orange": "#5c3510",
+        "hl-yellow": "#514000",
+        "hl-green": "#084c1c",
+        "hl-blue": "#034474",
+        "hl-pink": "#71224e",
+        "hl-orange": "#683400",
+        "hl-yellow-swatch": "#ffd83d",
+        "hl-green-swatch": "#7ee08f",
+        "hl-blue-swatch": "#7cc0ff",
+        "hl-pink-swatch": "#ff8fc6",
+        "hl-orange-swatch": "#ffaa55",
         "hl-mode": "opaque",
         "pv-paper": "#1a1b26",
         "pv-text": "#c0caf5",
@@ -1715,18 +1783,18 @@
         "edge-highlight": "inset 0 1px 0 rgba(255, 255, 255, 0.06)"
       },
       "highlighters": {
-        "yellow": {"colour": "#494003", "alpha": 1, "band": "#494003"},
-        "green": {"colour": "#1e4b2a", "alpha": 1, "band": "#1e4b2a"},
-        "blue": {"colour": "#1d4266", "alpha": 1, "band": "#1d4266"},
-        "pink": {"colour": "#5d2e45", "alpha": 1, "band": "#5d2e45"},
-        "orange": {"colour": "#5c3510", "alpha": 1, "band": "#5c3510"}
+        "yellow": {"colour": "#514000", "alpha": 1, "band": "#514000"},
+        "green": {"colour": "#084c1c", "alpha": 1, "band": "#084c1c"},
+        "blue": {"colour": "#034474", "alpha": 1, "band": "#034474"},
+        "pink": {"colour": "#71224e", "alpha": 1, "band": "#71224e"},
+        "orange": {"colour": "#683400", "alpha": 1, "band": "#683400"}
       },
       "changes": [
         {"kind": "palette-step", "token": "danger", "from": "red1", "to": "red"},
         {"kind": "palette-step", "token": "syn-comment", "from": "comment", "to": "fg_dark"}
       ],
       "decisions": [],
-      "contrast": {"text": 5.33, "on-fill": 6.46, "graphic": 3.22, "ink": 4.54, "band": 1.58, "rule": 1.25, "edge": 1.96, "syntax": 5.4, "paper": 0.0114, "cvd": 15.75}
+      "contrast": {"text": 5.33, "on-fill": 6.46, "graphic": 3.22, "ink": 4.57, "band": 1.66, "rule": 1.25, "edge": 1.96, "syntax": 5.4, "paper": 0.0114, "cvd": 15.75}
     },
     {
       "id": "tokyo-night-storm",
@@ -1783,11 +1851,16 @@
         "ink-violet": "#c9a9ff",
         "ink-teal": "#6fd3da",
         "ink-grey": "#a9afb9",
-        "hl-yellow": "#494003",
-        "hl-green": "#1e4b2a",
-        "hl-blue": "#1d4266",
-        "hl-pink": "#5d2e45",
-        "hl-orange": "#5c3510",
+        "hl-yellow": "#514000",
+        "hl-green": "#084c1c",
+        "hl-blue": "#034474",
+        "hl-pink": "#71224e",
+        "hl-orange": "#683400",
+        "hl-yellow-swatch": "#ffd83d",
+        "hl-green-swatch": "#7ee08f",
+        "hl-blue-swatch": "#7cc0ff",
+        "hl-pink-swatch": "#ff8fc6",
+        "hl-orange-swatch": "#ffaa55",
         "hl-mode": "opaque",
         "pv-paper": "#24283b",
         "pv-text": "#c0caf5",
@@ -1816,18 +1889,18 @@
         "edge-highlight": "inset 0 1px 0 rgba(255, 255, 255, 0.06)"
       },
       "highlighters": {
-        "yellow": {"colour": "#494003", "alpha": 1, "band": "#494003"},
-        "green": {"colour": "#1e4b2a", "alpha": 1, "band": "#1e4b2a"},
-        "blue": {"colour": "#1d4266", "alpha": 1, "band": "#1d4266"},
-        "pink": {"colour": "#5d2e45", "alpha": 1, "band": "#5d2e45"},
-        "orange": {"colour": "#5c3510", "alpha": 1, "band": "#5c3510"}
+        "yellow": {"colour": "#514000", "alpha": 1, "band": "#514000"},
+        "green": {"colour": "#084c1c", "alpha": 1, "band": "#084c1c"},
+        "blue": {"colour": "#034474", "alpha": 1, "band": "#034474"},
+        "pink": {"colour": "#71224e", "alpha": 1, "band": "#71224e"},
+        "orange": {"colour": "#683400", "alpha": 1, "band": "#683400"}
       },
       "changes": [
         {"kind": "palette-step", "token": "danger", "from": "red1", "to": "red"},
         {"kind": "palette-step", "token": "syn-comment", "from": "comment", "to": "fg_dark"}
       ],
       "decisions": [],
-      "contrast": {"text": 4.81, "on-fill": 5.51, "graphic": 3.22, "ink": 4.54, "band": 1.35, "rule": 1.26, "edge": 1.68, "syntax": 4.67, "paper": 0.0221, "cvd": 15.75}
+      "contrast": {"text": 4.81, "on-fill": 5.51, "graphic": 3.22, "ink": 4.57, "band": 1.42, "rule": 1.26, "edge": 1.68, "syntax": 4.67, "paper": 0.0221, "cvd": 15.75}
     },
     {
       "id": "dracula",
@@ -1884,11 +1957,16 @@
         "ink-violet": "#c9a9ff",
         "ink-teal": "#6fd3da",
         "ink-grey": "#a9afb9",
-        "hl-yellow": "#494003",
-        "hl-green": "#1e4b2a",
-        "hl-blue": "#1d4266",
-        "hl-pink": "#5d2e45",
-        "hl-orange": "#5c3510",
+        "hl-yellow": "#514000",
+        "hl-green": "#084c1c",
+        "hl-blue": "#034474",
+        "hl-pink": "#71224e",
+        "hl-orange": "#683400",
+        "hl-yellow-swatch": "#ffd83d",
+        "hl-green-swatch": "#7ee08f",
+        "hl-blue-swatch": "#7cc0ff",
+        "hl-pink-swatch": "#ff8fc6",
+        "hl-orange-swatch": "#ffaa55",
         "hl-mode": "opaque",
         "pv-paper": "#282a36",
         "pv-text": "#f8f8f2",
@@ -1917,11 +1995,11 @@
         "edge-highlight": "inset 0 1px 0 rgba(255, 255, 255, 0.06)"
       },
       "highlighters": {
-        "yellow": {"colour": "#494003", "alpha": 1, "band": "#494003"},
-        "green": {"colour": "#1e4b2a", "alpha": 1, "band": "#1e4b2a"},
-        "blue": {"colour": "#1d4266", "alpha": 1, "band": "#1d4266"},
-        "pink": {"colour": "#5d2e45", "alpha": 1, "band": "#5d2e45"},
-        "orange": {"colour": "#5c3510", "alpha": 1, "band": "#5c3510"}
+        "yellow": {"colour": "#514000", "alpha": 1, "band": "#514000"},
+        "green": {"colour": "#084c1c", "alpha": 1, "band": "#084c1c"},
+        "blue": {"colour": "#034474", "alpha": 1, "band": "#034474"},
+        "pink": {"colour": "#71224e", "alpha": 1, "band": "#71224e"},
+        "orange": {"colour": "#683400", "alpha": 1, "band": "#683400"}
       },
       "changes": [
         {"kind": "lightness", "token": "border-strong", "slot": "Comment", "from": "#6272a4", "to": "#6f7fb2", "delta_l": 0.044},
@@ -1932,7 +2010,7 @@
       "decisions": [
         {"what": "text-muted moves by ΔL 0.148: Comment reaches 2.5 to 3.4:1 as secondary text; the plan lists Dracula as angepasst and ux-design §8.3 derives its muted colour", "status": "approved"}
       ],
-      "contrast": {"text": 4.52, "on-fill": 4.53, "graphic": 3.01, "ink": 4.54, "band": 1.32, "rule": 1.26, "edge": 1.8, "syntax": 4.53, "paper": 0.0237, "cvd": 15.75}
+      "contrast": {"text": 4.52, "on-fill": 4.53, "graphic": 3.01, "ink": 4.57, "band": 1.38, "rule": 1.26, "edge": 1.8, "syntax": 4.53, "paper": 0.0237, "cvd": 15.75}
     },
     {
       "id": "alucard",
@@ -1994,6 +2072,11 @@
         "hl-blue": "#7cc0ff",
         "hl-pink": "#ff8fc6",
         "hl-orange": "#ffaa55",
+        "hl-yellow-swatch": "#ffd83d",
+        "hl-green-swatch": "#7ee08f",
+        "hl-blue-swatch": "#7cc0ff",
+        "hl-pink-swatch": "#ff8fc6",
+        "hl-orange-swatch": "#ffaa55",
         "hl-mode": "multiply",
         "pv-paper": "#fffbeb",
         "pv-text": "#1f1f1f",
@@ -2096,11 +2179,16 @@
         "ink-violet": "#c9a9ff",
         "ink-teal": "#6fd3da",
         "ink-grey": "#a9afb9",
-        "hl-yellow": "#494003",
-        "hl-green": "#1e4b2a",
-        "hl-blue": "#1d4266",
-        "hl-pink": "#5d2e45",
-        "hl-orange": "#5c3510",
+        "hl-yellow": "#514000",
+        "hl-green": "#084c1c",
+        "hl-blue": "#034474",
+        "hl-pink": "#71224e",
+        "hl-orange": "#683400",
+        "hl-yellow-swatch": "#ffd83d",
+        "hl-green-swatch": "#7ee08f",
+        "hl-blue-swatch": "#7cc0ff",
+        "hl-pink-swatch": "#ff8fc6",
+        "hl-orange-swatch": "#ffaa55",
         "hl-mode": "opaque",
         "pv-paper": "#1f1f28",
         "pv-text": "#dcd7ba",
@@ -2129,11 +2217,11 @@
         "edge-highlight": "inset 0 1px 0 rgba(255, 255, 255, 0.06)"
       },
       "highlighters": {
-        "yellow": {"colour": "#494003", "alpha": 1, "band": "#494003"},
-        "green": {"colour": "#1e4b2a", "alpha": 1, "band": "#1e4b2a"},
-        "blue": {"colour": "#1d4266", "alpha": 1, "band": "#1d4266"},
-        "pink": {"colour": "#5d2e45", "alpha": 1, "band": "#5d2e45"},
-        "orange": {"colour": "#5c3510", "alpha": 1, "band": "#5c3510"}
+        "yellow": {"colour": "#514000", "alpha": 1, "band": "#514000"},
+        "green": {"colour": "#084c1c", "alpha": 1, "band": "#084c1c"},
+        "blue": {"colour": "#034474", "alpha": 1, "band": "#034474"},
+        "pink": {"colour": "#71224e", "alpha": 1, "band": "#71224e"},
+        "orange": {"colour": "#683400", "alpha": 1, "band": "#683400"}
       },
       "changes": [
         {"kind": "palette-step", "token": "border-strong", "from": "ui.nontext", "to": "ui.special"},
@@ -2141,7 +2229,7 @@
         {"kind": "lightness", "token": "syn-comment", "slot": "syn.comment", "from": "#727169", "to": "#84837a", "delta_l": 0.061}
       ],
       "decisions": [],
-      "contrast": {"text": 5.04, "on-fill": 5.44, "graphic": 4.34, "ink": 4.54, "band": 1.51, "rule": 1.25, "edge": 1.52, "syntax": 4.53, "paper": 0.0142, "cvd": 15.75}
+      "contrast": {"text": 5.04, "on-fill": 5.44, "graphic": 4.34, "ink": 4.57, "band": 1.59, "rule": 1.25, "edge": 1.52, "syntax": 4.53, "paper": 0.0142, "cvd": 15.75}
     },
     {
       "id": "kanagawa-dragon",
@@ -2198,11 +2286,16 @@
         "ink-violet": "#c9a9ff",
         "ink-teal": "#6fd3da",
         "ink-grey": "#a9afb9",
-        "hl-yellow": "#494003",
-        "hl-green": "#1e4b2a",
-        "hl-blue": "#1d4266",
-        "hl-pink": "#5d2e45",
-        "hl-orange": "#5c3510",
+        "hl-yellow": "#514000",
+        "hl-green": "#084c1c",
+        "hl-blue": "#034474",
+        "hl-pink": "#71224e",
+        "hl-orange": "#683400",
+        "hl-yellow-swatch": "#ffd83d",
+        "hl-green-swatch": "#7ee08f",
+        "hl-blue-swatch": "#7cc0ff",
+        "hl-pink-swatch": "#ff8fc6",
+        "hl-orange-swatch": "#ffaa55",
         "hl-mode": "opaque",
         "pv-paper": "#181616",
         "pv-text": "#c5c9c5",
@@ -2231,11 +2324,11 @@
         "edge-highlight": "inset 0 1px 0 rgba(255, 255, 255, 0.06)"
       },
       "highlighters": {
-        "yellow": {"colour": "#494003", "alpha": 1, "band": "#494003"},
-        "green": {"colour": "#1e4b2a", "alpha": 1, "band": "#1e4b2a"},
-        "blue": {"colour": "#1d4266", "alpha": 1, "band": "#1d4266"},
-        "pink": {"colour": "#5d2e45", "alpha": 1, "band": "#5d2e45"},
-        "orange": {"colour": "#5c3510", "alpha": 1, "band": "#5c3510"}
+        "yellow": {"colour": "#514000", "alpha": 1, "band": "#514000"},
+        "green": {"colour": "#084c1c", "alpha": 1, "band": "#084c1c"},
+        "blue": {"colour": "#034474", "alpha": 1, "band": "#034474"},
+        "pink": {"colour": "#71224e", "alpha": 1, "band": "#71224e"},
+        "orange": {"colour": "#683400", "alpha": 1, "band": "#683400"}
       },
       "changes": [
         {"kind": "palette-step", "token": "border-strong", "from": "ui.nontext", "to": "ui.special"},
@@ -2243,7 +2336,7 @@
         {"kind": "lightness", "token": "syn-comment", "slot": "syn.comment", "from": "#737c73", "to": "#7d867d", "delta_l": 0.034}
       ],
       "decisions": [],
-      "contrast": {"text": 4.95, "on-fill": 6, "graphic": 3.83, "ink": 4.54, "band": 1.67, "rule": 1.26, "edge": 1.67, "syntax": 4.53, "paper": 0.0083, "cvd": 15.75}
+      "contrast": {"text": 4.95, "on-fill": 6, "graphic": 3.83, "ink": 4.57, "band": 1.75, "rule": 1.26, "edge": 1.67, "syntax": 4.53, "paper": 0.0083, "cvd": 15.75}
     },
     {
       "id": "kanagawa-lotus",
@@ -2305,6 +2398,11 @@
         "hl-blue": "#7cc0ff",
         "hl-pink": "#ff8fc6",
         "hl-orange": "#ffaa55",
+        "hl-yellow-swatch": "#ffd83d",
+        "hl-green-swatch": "#7ee08f",
+        "hl-blue-swatch": "#7cc0ff",
+        "hl-pink-swatch": "#ff8fc6",
+        "hl-orange-swatch": "#ffaa55",
         "hl-mode": "multiply",
         "pv-paper": "#f2ecbc",
         "pv-text": "#545464",
@@ -2366,8 +2464,8 @@
         {"kind": "highlighter-alpha", "highlighter": "orange", "from": 0.35, "to": 0.21}
       ],
       "decisions": [
-        {"what": "syn-* moves by ΔL 0.111: lotusGreen reaches 2.9:1 as string colour on lotusWhite2; 4.5:1 needs a darker green", "status": "pending"},
-        {"what": "highlighter bands below 1.3:1: paper lotusWhite3 has Y 0.825; the bands reach about 1.13:1", "status": "pending"}
+        {"what": "syn-* moves by ΔL 0.111: lotusGreen reaches 2.9:1 as string colour on lotusWhite2; 4.5:1 needs a darker green; approved by the owner on 2026-12-13", "status": "approved"},
+        {"what": "highlighter bands below 1.3:1: paper lotusWhite3 has Y 0.825; the bands reach about 1.13:1; approved by the owner on 2026-12-13", "status": "approved"}
       ],
       "contrast": {"text": 4.54, "on-fill": 4.53, "graphic": 3, "ink": 4.5, "rule": 1.25, "edge": 1.68, "syntax": 4.51, "paper": 0.825, "cvd": 18.55}
     }
@@ -2376,15 +2474,15 @@
     "rows": [
       {"id": "text", "rule": "Text, muted text, links, accent as text (on bg, surface, raised, accent-soft, selection, banners, paper)", "threshold": ">= 4.5:1", "checks": 456, "waived": 0, "worst": 4.5, "at": "nord: link on surface-raised"},
       {"id": "on-fill", "rule": "Text on accent (also hover and pressed) and on danger", "threshold": ">= 4.5:1", "checks": 76, "waived": 0, "worst": 4.5, "at": "rose-pine-dawn: text-on-danger on danger"},
-      {"id": "graphic", "rule": "Borders, focus, status icons, lasso, uncertainty marks, axes against their backgrounds and paper", "threshold": ">= 3:1", "checks": 475, "waived": 0, "worst": 3, "at": "catppuccin-latte: success on surface"},
+      {"id": "graphic", "rule": "Borders, focus, status icons, lasso, uncertainty marks, axes against their backgrounds and paper", "threshold": ">= 3:1", "checks": 665, "waived": 0, "worst": 3, "at": "catppuccin-latte: success on surface"},
       {"id": "ink", "rule": "Each of the 7 inks and legacy teal on the paper, on #ffffff (light) and on every highlighter band or tint", "threshold": ">= 4.5:1", "checks": 1200, "waived": 0, "worst": 4.5, "at": "gruvbox-light: ink-grey on hl-orange band on paper"},
-      {"id": "band", "rule": "Highlighter band or tint against the paper (and #ffffff)", "threshold": ">= 1.3:1", "checks": 125, "waived": 30, "worst": 1.3, "at": "rose-pine-dawn: hl-yellow band on paper"},
+      {"id": "band", "rule": "Highlighter band or tint against the paper (and #ffffff)", "threshold": ">= 1.3:1", "checks": 125, "waived": 30, "worst": 1.3, "at": "nord: hl-orange tint on paper"},
       {"id": "rule", "rule": "Grid rules against paper: minor 1.15-1.35, major 1.4-1.8, margin 1.4-2.0, dots 1.5-2.0", "threshold": "<= 2.0:1", "checks": 76, "waived": 0, "worst": 1.43, "at": "paigares-light: rule-major on paper"},
       {"id": "edge", "rule": "Paper edge against the desk", "threshold": ">= 1.5:1", "checks": 19, "waived": 0, "worst": 1.52, "at": "kanagawa-wave: paper-edge on desk"},
       {"id": "syntax", "rule": "Syntax colours on the code background", "threshold": ">= 4.5:1", "checks": 133, "waived": 0, "worst": 4.5, "at": "nord: syn-keyword on pv-code-bg"},
       {"id": "paper", "rule": "Theme paper luminance: light Y >= 0.76, dark Y <= 0.035", "threshold": "Y >= 0.76 / <= 0.035", "checks": 19, "waived": 0, "worst": 0.0341, "at": "nord: paper luminance Y"},
       {"id": "cvd", "rule": "Default pens (ink, blue, red, yellow marker) pairwise, with normal vision and under protanopia, deuteranopia, tritanopia", "threshold": "ΔE >= 8", "checks": 76, "waived": 0, "worst": 15.75, "at": "paigares-dark: ink-ink / ink-red with deuteranopia"}
     ],
-    "pending": ["catppuccin-latte: syn-* moves by ΔL 0.186: green, peach, yellow and sky reach 2.2 to 2.8:1 on mantle; 4.5:1 for code darkens them, hues kept", "catppuccin-latte: highlighter bands below 1.3:1: paper base has Y 0.879; the bands reach about 1.2:1", "gruvbox-light: highlighter bands below 1.3:1: paper light0 has Y 0.875; the bands reach about 1.2:1", "nord: danger moves by ΔL 0.099: nord11 reaches 2.1:1 as an icon on nord2, and neither dark (3.1:1) nor light text (3.6:1) reaches 4.5:1 on it; it gets lighter and keeps dark text", "nord: hl-* moves by ΔL 0.137: nord0 paper (Y 0.034) is too light for the house marker tints: lighter tints would push the dark inks below 4.5:1, so the tints get darker than the paper", "rose-pine: syn-keyword moves by ΔL 0.087: pine reaches 3.2:1 as keyword colour on surface; 4.5:1 needs a lighter pine, close to the pine of Moon", "rose-pine-dawn: warning moves by ΔL 0.112: gold reaches 1.9 to 2.2:1 on the Dawn backgrounds; a 3:1 warning icon needs a darker gold", "rose-pine-dawn: syn-* moves by ΔL 0.204: gold, rose and foam reach 2.1 to 3.1:1 on base; 4.5:1 for code darkens them, hues kept", "kanagawa-lotus: syn-* moves by ΔL 0.111: lotusGreen reaches 2.9:1 as string colour on lotusWhite2; 4.5:1 needs a darker green", "kanagawa-lotus: highlighter bands below 1.3:1: paper lotusWhite3 has Y 0.825; the bands reach about 1.13:1"]
+    "pending": []
   }
 }

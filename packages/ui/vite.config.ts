@@ -1,12 +1,12 @@
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { defineConfig } from 'vitest/config';
-import { appIcon, preloadFonts, themeIndex } from './vite-plugins.ts';
+import { appIcon, iconSet, preloadFonts, themeIndex } from './vite-plugins.ts';
 
 // One build for every shell: the Tauri apps load dist/ from their own scheme, the home server
 // serves it to browsers. Relative asset paths keep it independent of where it is mounted.
 export default defineConfig({
   base: './',
-  plugins: [svelte(), themeIndex(), preloadFonts(), appIcon()],
+  plugins: [svelte(), themeIndex(), iconSet(), preloadFonts(), appIcon()],
   build: {
     outDir: 'dist',
     emptyOutDir: true,

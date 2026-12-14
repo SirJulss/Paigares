@@ -46,17 +46,14 @@ export interface RestException {
  * entry needs the owner's decision; budget.test.ts lists them, so none slips in unnoticed.
  */
 export const REST_EXCEPTIONS: readonly RestException[] = [
-  'course.create',
-  'server.connect',
-  'import.v03',
-  'example.open',
-].map((id) => ({
-  id,
-  when: (ctx: ActionContext) => ctx.screen === 'library' && ctx.empty === true,
-  reason:
-    'The first start of the library offers its only actions in the empty list frame, although ' +
-    'each is used rarely (decision of 13.12.2026, docs/status/m0-scaffold.md).',
-}));
+  {
+    id: 'course.create',
+    when: (ctx: ActionContext) => ctx.screen === 'library' && ctx.empty === true,
+    reason:
+      'The first start of the library offers its only action in the empty list frame, although ' +
+      'it is used rarely (decision of 13.12.2026, docs/status/m0-scaffold.md).',
+  },
+];
 
 function excepted(action: Action, ctx: ActionContext): boolean {
   return REST_EXCEPTIONS.some((e) => e.id === action.id && e.when(ctx));
