@@ -1,0 +1,2702 @@
+[
+  {
+    "name": "course-ready-412x915-paigares-light",
+    "screen": "course",
+    "state": "course-ready",
+    "size": "412x915",
+    "theme": "paigares-light",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      23
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-ready-412x915-paigares-dark",
+    "screen": "course",
+    "state": "course-ready",
+    "size": "412x915",
+    "theme": "paigares-dark",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      23
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-thumbs-pending-412x915-paigares-light",
+    "screen": "course",
+    "state": "course-thumbs-pending",
+    "size": "412x915",
+    "theme": "paigares-light",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      23
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-thumbs-pending-412x915-paigares-dark",
+    "screen": "course",
+    "state": "course-thumbs-pending",
+    "size": "412x915",
+    "theme": "paigares-dark",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      23
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-lecture-blank-412x915-paigares-light",
+    "screen": "course",
+    "state": "course-lecture-blank",
+    "size": "412x915",
+    "theme": "paigares-light",
+    "controlsAtRest": 1,
+    "counted": [
+      "lecture.start"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16
+    ],
+    "fontWeights": [
+      "400",
+      "500"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-lecture-blank-412x915-paigares-dark",
+    "screen": "course",
+    "state": "course-lecture-blank",
+    "size": "412x915",
+    "theme": "paigares-dark",
+    "controlsAtRest": 1,
+    "counted": [
+      "lecture.start"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16
+    ],
+    "fontWeights": [
+      "400",
+      "500"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-long-412x915-paigares-light",
+    "screen": "course",
+    "state": "course-long",
+    "size": "412x915",
+    "theme": "paigares-light",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      23
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-long-412x915-paigares-dark",
+    "screen": "course",
+    "state": "course-long",
+    "size": "412x915",
+    "theme": "paigares-dark",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      23
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-menu-412x915-paigares-light",
+    "screen": "course",
+    "state": "course-menu",
+    "size": "412x915",
+    "theme": "paigares-light",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      23
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-menu-412x915-paigares-dark",
+    "screen": "course",
+    "state": "course-menu",
+    "size": "412x915",
+    "theme": "paigares-dark",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      23
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-rename-412x915-paigares-light",
+    "screen": "course",
+    "state": "course-rename",
+    "size": "412x915",
+    "theme": "paigares-light",
+    "controlsAtRest": 4,
+    "counted": [
+      "nav.back",
+      "Name des Kurses",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      23
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-rename-412x915-paigares-dark",
+    "screen": "course",
+    "state": "course-rename",
+    "size": "412x915",
+    "theme": "paigares-dark",
+    "controlsAtRest": 4,
+    "counted": [
+      "nav.back",
+      "Name des Kurses",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      23
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-rename-invalid-412x915-paigares-light",
+    "screen": "course",
+    "state": "course-rename-invalid",
+    "size": "412x915",
+    "theme": "paigares-light",
+    "controlsAtRest": 4,
+    "counted": [
+      "nav.back",
+      "Name des Kurses",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-rename-invalid-412x915-paigares-dark",
+    "screen": "course",
+    "state": "course-rename-invalid",
+    "size": "412x915",
+    "theme": "paigares-dark",
+    "controlsAtRest": 4,
+    "counted": [
+      "nav.back",
+      "Name des Kurses",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-paper-412x915-paigares-light",
+    "screen": "course",
+    "state": "course-paper",
+    "size": "412x915",
+    "theme": "paigares-light",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      23
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-paper-412x915-paigares-dark",
+    "screen": "course",
+    "state": "course-paper",
+    "size": "412x915",
+    "theme": "paigares-dark",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      23
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-empty-412x915-paigares-light",
+    "screen": "course",
+    "state": "course-empty",
+    "size": "412x915",
+    "theme": "paigares-light",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      23
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-empty-412x915-paigares-dark",
+    "screen": "course",
+    "state": "course-empty",
+    "size": "412x915",
+    "theme": "paigares-dark",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      23
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-loading-412x915-paigares-light",
+    "screen": "course",
+    "state": "course-loading",
+    "size": "412x915",
+    "theme": "paigares-light",
+    "controlsAtRest": 1,
+    "counted": [
+      "nav.back"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": null,
+    "overflow": 0,
+    "typeSizes": [],
+    "fontWeights": [],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-loading-412x915-paigares-dark",
+    "screen": "course",
+    "state": "course-loading",
+    "size": "412x915",
+    "theme": "paigares-dark",
+    "controlsAtRest": 1,
+    "counted": [
+      "nav.back"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": null,
+    "overflow": 0,
+    "typeSizes": [],
+    "fontWeights": [],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-error-412x915-paigares-light",
+    "screen": "course",
+    "state": "course-error",
+    "size": "412x915",
+    "theme": "paigares-light",
+    "controlsAtRest": 2,
+    "counted": [
+      "nav.back",
+      "Erneut versuchen"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      23
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-error-412x915-paigares-dark",
+    "screen": "course",
+    "state": "course-error",
+    "size": "412x915",
+    "theme": "paigares-dark",
+    "controlsAtRest": 2,
+    "counted": [
+      "nav.back",
+      "Erneut versuchen"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      23
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-ready-800x1280-paigares-light",
+    "screen": "course",
+    "state": "course-ready",
+    "size": "800x1280",
+    "theme": "paigares-light",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-ready-800x1280-paigares-dark",
+    "screen": "course",
+    "state": "course-ready",
+    "size": "800x1280",
+    "theme": "paigares-dark",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-thumbs-pending-800x1280-paigares-light",
+    "screen": "course",
+    "state": "course-thumbs-pending",
+    "size": "800x1280",
+    "theme": "paigares-light",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-thumbs-pending-800x1280-paigares-dark",
+    "screen": "course",
+    "state": "course-thumbs-pending",
+    "size": "800x1280",
+    "theme": "paigares-dark",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-lecture-blank-800x1280-paigares-light",
+    "screen": "course",
+    "state": "course-lecture-blank",
+    "size": "800x1280",
+    "theme": "paigares-light",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-lecture-blank-800x1280-paigares-dark",
+    "screen": "course",
+    "state": "course-lecture-blank",
+    "size": "800x1280",
+    "theme": "paigares-dark",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-long-800x1280-paigares-light",
+    "screen": "course",
+    "state": "course-long",
+    "size": "800x1280",
+    "theme": "paigares-light",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-long-800x1280-paigares-dark",
+    "screen": "course",
+    "state": "course-long",
+    "size": "800x1280",
+    "theme": "paigares-dark",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-menu-800x1280-paigares-light",
+    "screen": "course",
+    "state": "course-menu",
+    "size": "800x1280",
+    "theme": "paigares-light",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-menu-800x1280-paigares-dark",
+    "screen": "course",
+    "state": "course-menu",
+    "size": "800x1280",
+    "theme": "paigares-dark",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-rename-800x1280-paigares-light",
+    "screen": "course",
+    "state": "course-rename",
+    "size": "800x1280",
+    "theme": "paigares-light",
+    "controlsAtRest": 4,
+    "counted": [
+      "nav.back",
+      "Name des Kurses",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-rename-800x1280-paigares-dark",
+    "screen": "course",
+    "state": "course-rename",
+    "size": "800x1280",
+    "theme": "paigares-dark",
+    "controlsAtRest": 4,
+    "counted": [
+      "nav.back",
+      "Name des Kurses",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-rename-invalid-800x1280-paigares-light",
+    "screen": "course",
+    "state": "course-rename-invalid",
+    "size": "800x1280",
+    "theme": "paigares-light",
+    "controlsAtRest": 4,
+    "counted": [
+      "nav.back",
+      "Name des Kurses",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-rename-invalid-800x1280-paigares-dark",
+    "screen": "course",
+    "state": "course-rename-invalid",
+    "size": "800x1280",
+    "theme": "paigares-dark",
+    "controlsAtRest": 4,
+    "counted": [
+      "nav.back",
+      "Name des Kurses",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-paper-800x1280-paigares-light",
+    "screen": "course",
+    "state": "course-paper",
+    "size": "800x1280",
+    "theme": "paigares-light",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-paper-800x1280-paigares-dark",
+    "screen": "course",
+    "state": "course-paper",
+    "size": "800x1280",
+    "theme": "paigares-dark",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-empty-800x1280-paigares-light",
+    "screen": "course",
+    "state": "course-empty",
+    "size": "800x1280",
+    "theme": "paigares-light",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-empty-800x1280-paigares-dark",
+    "screen": "course",
+    "state": "course-empty",
+    "size": "800x1280",
+    "theme": "paigares-dark",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-loading-800x1280-paigares-light",
+    "screen": "course",
+    "state": "course-loading",
+    "size": "800x1280",
+    "theme": "paigares-light",
+    "controlsAtRest": 1,
+    "counted": [
+      "nav.back"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": null,
+    "overflow": 0,
+    "typeSizes": [],
+    "fontWeights": [],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-loading-800x1280-paigares-dark",
+    "screen": "course",
+    "state": "course-loading",
+    "size": "800x1280",
+    "theme": "paigares-dark",
+    "controlsAtRest": 1,
+    "counted": [
+      "nav.back"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": null,
+    "overflow": 0,
+    "typeSizes": [],
+    "fontWeights": [],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-error-800x1280-paigares-light",
+    "screen": "course",
+    "state": "course-error",
+    "size": "800x1280",
+    "theme": "paigares-light",
+    "controlsAtRest": 2,
+    "counted": [
+      "nav.back",
+      "Erneut versuchen"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-error-800x1280-paigares-dark",
+    "screen": "course",
+    "state": "course-error",
+    "size": "800x1280",
+    "theme": "paigares-dark",
+    "controlsAtRest": 2,
+    "counted": [
+      "nav.back",
+      "Erneut versuchen"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-ready-1280x800-paigares-light",
+    "screen": "course",
+    "state": "course-ready",
+    "size": "1280x800",
+    "theme": "paigares-light",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 40,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-ready-1280x800-paigares-dark",
+    "screen": "course",
+    "state": "course-ready",
+    "size": "1280x800",
+    "theme": "paigares-dark",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 40,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-thumbs-pending-1280x800-paigares-light",
+    "screen": "course",
+    "state": "course-thumbs-pending",
+    "size": "1280x800",
+    "theme": "paigares-light",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 40,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-thumbs-pending-1280x800-paigares-dark",
+    "screen": "course",
+    "state": "course-thumbs-pending",
+    "size": "1280x800",
+    "theme": "paigares-dark",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 40,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-lecture-blank-1280x800-paigares-light",
+    "screen": "course",
+    "state": "course-lecture-blank",
+    "size": "1280x800",
+    "theme": "paigares-light",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 40,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-lecture-blank-1280x800-paigares-dark",
+    "screen": "course",
+    "state": "course-lecture-blank",
+    "size": "1280x800",
+    "theme": "paigares-dark",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 40,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-long-1280x800-paigares-light",
+    "screen": "course",
+    "state": "course-long",
+    "size": "1280x800",
+    "theme": "paigares-light",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 40,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-long-1280x800-paigares-dark",
+    "screen": "course",
+    "state": "course-long",
+    "size": "1280x800",
+    "theme": "paigares-dark",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 40,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-menu-1280x800-paigares-light",
+    "screen": "course",
+    "state": "course-menu",
+    "size": "1280x800",
+    "theme": "paigares-light",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 40,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-menu-1280x800-paigares-dark",
+    "screen": "course",
+    "state": "course-menu",
+    "size": "1280x800",
+    "theme": "paigares-dark",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 40,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-rename-1280x800-paigares-light",
+    "screen": "course",
+    "state": "course-rename",
+    "size": "1280x800",
+    "theme": "paigares-light",
+    "controlsAtRest": 4,
+    "counted": [
+      "nav.back",
+      "Name des Kurses",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 40,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-rename-1280x800-paigares-dark",
+    "screen": "course",
+    "state": "course-rename",
+    "size": "1280x800",
+    "theme": "paigares-dark",
+    "controlsAtRest": 4,
+    "counted": [
+      "nav.back",
+      "Name des Kurses",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 40,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-rename-invalid-1280x800-paigares-light",
+    "screen": "course",
+    "state": "course-rename-invalid",
+    "size": "1280x800",
+    "theme": "paigares-light",
+    "controlsAtRest": 4,
+    "counted": [
+      "nav.back",
+      "Name des Kurses",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 40,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-rename-invalid-1280x800-paigares-dark",
+    "screen": "course",
+    "state": "course-rename-invalid",
+    "size": "1280x800",
+    "theme": "paigares-dark",
+    "controlsAtRest": 4,
+    "counted": [
+      "nav.back",
+      "Name des Kurses",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 40,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-paper-1280x800-paigares-light",
+    "screen": "course",
+    "state": "course-paper",
+    "size": "1280x800",
+    "theme": "paigares-light",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 40,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-paper-1280x800-paigares-dark",
+    "screen": "course",
+    "state": "course-paper",
+    "size": "1280x800",
+    "theme": "paigares-dark",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 40,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-empty-1280x800-paigares-light",
+    "screen": "course",
+    "state": "course-empty",
+    "size": "1280x800",
+    "theme": "paigares-light",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 40,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-empty-1280x800-paigares-dark",
+    "screen": "course",
+    "state": "course-empty",
+    "size": "1280x800",
+    "theme": "paigares-dark",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 40,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-loading-1280x800-paigares-light",
+    "screen": "course",
+    "state": "course-loading",
+    "size": "1280x800",
+    "theme": "paigares-light",
+    "controlsAtRest": 1,
+    "counted": [
+      "nav.back"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 40,
+    "smallestFont": null,
+    "overflow": 0,
+    "typeSizes": [],
+    "fontWeights": [],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-loading-1280x800-paigares-dark",
+    "screen": "course",
+    "state": "course-loading",
+    "size": "1280x800",
+    "theme": "paigares-dark",
+    "controlsAtRest": 1,
+    "counted": [
+      "nav.back"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 40,
+    "smallestFont": null,
+    "overflow": 0,
+    "typeSizes": [],
+    "fontWeights": [],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-error-1280x800-paigares-light",
+    "screen": "course",
+    "state": "course-error",
+    "size": "1280x800",
+    "theme": "paigares-light",
+    "controlsAtRest": 2,
+    "counted": [
+      "nav.back",
+      "Erneut versuchen"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 40,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-error-1280x800-paigares-dark",
+    "screen": "course",
+    "state": "course-error",
+    "size": "1280x800",
+    "theme": "paigares-dark",
+    "controlsAtRest": 2,
+    "counted": [
+      "nav.back",
+      "Erneut versuchen"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 40,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-ready-r1-paigares-light",
+    "screen": "course",
+    "state": "course-ready",
+    "size": "r1",
+    "theme": "paigares-light",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-ready-r1-paigares-dark",
+    "screen": "course",
+    "state": "course-ready",
+    "size": "r1",
+    "theme": "paigares-dark",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-thumbs-pending-r1-paigares-light",
+    "screen": "course",
+    "state": "course-thumbs-pending",
+    "size": "r1",
+    "theme": "paigares-light",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-thumbs-pending-r1-paigares-dark",
+    "screen": "course",
+    "state": "course-thumbs-pending",
+    "size": "r1",
+    "theme": "paigares-dark",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-lecture-blank-r1-paigares-light",
+    "screen": "course",
+    "state": "course-lecture-blank",
+    "size": "r1",
+    "theme": "paigares-light",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-lecture-blank-r1-paigares-dark",
+    "screen": "course",
+    "state": "course-lecture-blank",
+    "size": "r1",
+    "theme": "paigares-dark",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-long-r1-paigares-light",
+    "screen": "course",
+    "state": "course-long",
+    "size": "r1",
+    "theme": "paigares-light",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-long-r1-paigares-dark",
+    "screen": "course",
+    "state": "course-long",
+    "size": "r1",
+    "theme": "paigares-dark",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-menu-r1-paigares-light",
+    "screen": "course",
+    "state": "course-menu",
+    "size": "r1",
+    "theme": "paigares-light",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-menu-r1-paigares-dark",
+    "screen": "course",
+    "state": "course-menu",
+    "size": "r1",
+    "theme": "paigares-dark",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-rename-r1-paigares-light",
+    "screen": "course",
+    "state": "course-rename",
+    "size": "r1",
+    "theme": "paigares-light",
+    "controlsAtRest": 4,
+    "counted": [
+      "nav.back",
+      "Name des Kurses",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-rename-r1-paigares-dark",
+    "screen": "course",
+    "state": "course-rename",
+    "size": "r1",
+    "theme": "paigares-dark",
+    "controlsAtRest": 4,
+    "counted": [
+      "nav.back",
+      "Name des Kurses",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-rename-invalid-r1-paigares-light",
+    "screen": "course",
+    "state": "course-rename-invalid",
+    "size": "r1",
+    "theme": "paigares-light",
+    "controlsAtRest": 4,
+    "counted": [
+      "nav.back",
+      "Name des Kurses",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-rename-invalid-r1-paigares-dark",
+    "screen": "course",
+    "state": "course-rename-invalid",
+    "size": "r1",
+    "theme": "paigares-dark",
+    "controlsAtRest": 4,
+    "counted": [
+      "nav.back",
+      "Name des Kurses",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-paper-r1-paigares-light",
+    "screen": "course",
+    "state": "course-paper",
+    "size": "r1",
+    "theme": "paigares-light",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-paper-r1-paigares-dark",
+    "screen": "course",
+    "state": "course-paper",
+    "size": "r1",
+    "theme": "paigares-dark",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      20,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-empty-r1-paigares-light",
+    "screen": "course",
+    "state": "course-empty",
+    "size": "r1",
+    "theme": "paigares-light",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-empty-r1-paigares-dark",
+    "screen": "course",
+    "state": "course-empty",
+    "size": "r1",
+    "theme": "paigares-dark",
+    "controlsAtRest": 3,
+    "counted": [
+      "nav.back",
+      "lecture.start",
+      "more.open"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-loading-r1-paigares-light",
+    "screen": "course",
+    "state": "course-loading",
+    "size": "r1",
+    "theme": "paigares-light",
+    "controlsAtRest": 1,
+    "counted": [
+      "nav.back"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": null,
+    "overflow": 0,
+    "typeSizes": [],
+    "fontWeights": [],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-loading-r1-paigares-dark",
+    "screen": "course",
+    "state": "course-loading",
+    "size": "r1",
+    "theme": "paigares-dark",
+    "controlsAtRest": 1,
+    "counted": [
+      "nav.back"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": null,
+    "overflow": 0,
+    "typeSizes": [],
+    "fontWeights": [],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-error-r1-paigares-light",
+    "screen": "course",
+    "state": "course-error",
+    "size": "r1",
+    "theme": "paigares-light",
+    "controlsAtRest": 2,
+    "counted": [
+      "nav.back",
+      "Erneut versuchen"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  },
+  {
+    "name": "course-error-r1-paigares-dark",
+    "screen": "course",
+    "state": "course-error",
+    "size": "r1",
+    "theme": "paigares-dark",
+    "controlsAtRest": 2,
+    "counted": [
+      "nav.back",
+      "Erneut versuchen"
+    ],
+    "unregistered": [],
+    "contextControls": 0,
+    "pageShare": null,
+    "smallestTarget": 48,
+    "smallestFont": 14,
+    "overflow": 0,
+    "typeSizes": [
+      14,
+      16,
+      26
+    ],
+    "fontWeights": [
+      "400",
+      "500",
+      "600"
+    ],
+    "consoleErrors": [],
+    "caps": []
+  }
+]

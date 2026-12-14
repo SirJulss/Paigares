@@ -1,0 +1,7 @@
+# anti-slop: editor (fresh round, loop 3)
+Build: current tree after polish 3, dist in fresh/editor/dist, 13 December 2026. 96 shots in loop-3/shots (12 states x 4 sizes x light/dark), 96 in shots-en, metrics.json: 0 caps, no console errors; against loop-2 no ratchet metric differs (controls, context controls, page share, targets, fonts, type sizes, weights, overflow all equal). Chromium e2e through the shared lock: 150 passed, 10 failed, all 10 in tests/course-polish-3.spec.ts (Kurs screen, written by the concurrent course round); every editor spec and flows.spec.ts:118, :171, :243 pass. axe: 48 of 48 states, 0 serious or critical. behave-audit: no count above the baseline. Checked against the profile's banned list and the skill on the shots: no glass or backdrop-filter, no gradient, no emoji, no card grid, no pastel pills, no cartoon empty state (the blank lecture is only paper), no all-caps labels, no middle dots, no sparkle icon. Shadows only on popovers and the toast, none in dark. One accent (petrol) on pressed states, the chosen ink ring and the primary button. E8: bright swatches and pen dots, dark highlighter band on dark paper.
+
+Noted, not a finding: the new selection halo (2 px, lasso colour at 45 %, hard edge, no blur, as the spec says) reads close to a glow on dark paper around white ink (selection at 1280x800 dark). It has no blur or spread, so it is an outline, not the banned glow. The raters should judge it on the dark shots.
+
+Findings
+none

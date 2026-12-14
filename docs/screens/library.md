@@ -3,105 +3,122 @@
 | Field | Value |
 | --- | --- |
 | Id | `library` |
-| Milestone | M1 (course list); the first-start state exists since the M0 scaffold |
-| Scope tier | v1 (plan, "Umfang": Kurs, Termin, Semester, Jetzt-Karte) |
-| Spec status | built for the first start; the list with courses is not built; the beauty round has not run |
+| Milestone | Test 1 (20 December 2026); the first-start state exists since the M0 scaffold |
+| Scope tier | v1 (plan, "Umfang": Kurs, Termin, Semester); Test 1 builds the course list and the first start |
+| Spec status | built; the official beauty round has not run |
 | Depends on | none |
-
-This spec was written after the first-start state was built in the M0 scaffold; until then its card lived in `packages/ui/README.md`. It covers what exists. The list with courses, the Jetzt-Karte and the course rows get their own sections before M1 builds them.
 
 ## Job
 
-On the first start the student learns what a course is, sees that notes stay on the device, and creates the first course, connects a home server or opens the example, with pen, finger, keyboard or mouse, on every width class. Later this screen is the course list they open every lecture.
+Every lecture the student opens the app on the convertible (expanded, landscape; medium when upright), finds the course in the list and taps it, with pen, finger, keyboard or mouse. On the first start they create the first course by typing its name; Vorlesung 1 opens ready to write.
 
 ## Pattern
 
-Skill: `vectorlab-ux-skills:page-patterns`.
+Skills: `vectorlab-ux-skills:page-patterns`, `vectorlab-ux-skills:surfaces`.
 
-- **Pattern:** List (Pattern 1, List / Index) with exception E3 of `.ux-profile.md`: no pagination below 50 rows.
-- **Anatomy, first start:** the page heading "Kurse"; the L1 list frame with a hairline where the course rows will be; inside it the empty state: title "Noch keine Kurse", two sentences (what to do, what is safe), the primary action Kurs anlegen and the secondary action Mit Heimserver verbinden (apps only), then the text actions Notizen aus Paigares 0.3 übernehmen (only when `~/Paigares` exists) and Beispiel öffnen.
-- **Left out until their feature exists:** search, the filter and the ⋮ menu. With nothing to search they would be dead controls (P3). This breaks the List rule "search is recognizable at a glance" of `page-patterns` for the empty state only.
-- **Narrow line:** below 600 px of width the frame fills the screen and the actions sit at its foot, in thumb reach; from 600 px the buttons sit side by side at their own width.
-- **Page share:** not applicable; the screen shows no page.
+- **Pattern:** List (Pattern 1, List / Index) with exception E3 of `.ux-profile.md`: a count line instead of pagination below 50 rows.
+- **Anatomy:** header row with the H1 "Kurse" and ⋮ (Kurs anlegen, Papierkorb, Einstellungen…); the count line ("7 Kurse"); the L1 list frame with hairlines and one 72 dp row per course: name (label, text colour; the chevron is the one resting affordance), meta line "8 Vorlesungen, zuletzt am 12.12.2026" (proportional figures, so the date reads as text), trailing chevron as the resting affordance. Newest change first (the core's default sort; there is no other sort in Test 1).
+- **First start:** the same header; inside the frame the empty state: title "Noch keine Kurse", two sentences, the primary action Kurs anlegen.
+- **Kurs anlegen** is a single field plus one action, so it is an inline form (surfaces: one field = inline, never a dialog). It has one layout at the first start and from ⋮: the field "Name des Kurses" with its helper as the form's first line, the buttons Kurs anlegen and Abbrechen under it. At the first start it takes the place of the message in the frame (the heading "Noch keine Kurse" goes, the label says what to type); from ⋮ it appears in its own frame above the count line, so "7 Kurse" stays next to its list. Both paths put the form's frame at the same place, 8 px under the header. The field is as wide as the frame's inner width.
+- **Inset:** rows, the empty and error messages and the form all start 16 px inside the frame, so the text edge does not jump between states. Below 600 px the empty and error messages have no frame and line up with the title instead. Enter creates, Esc cancels and returns the focus to what opened the form (Kurs anlegen at the first start, else ⋮). The field carries `data-action="course.create"`, so the beauty metrics name it. The course opens in Vorlesung 1 (plan flow "Kurs anlegen und schreiben": 2 steps + typing).
+- **Left out in Test 1:** search, the filter, the Jetzt-Karte, "Mit Heimserver verbinden", "Notizen aus Paigares 0.3 übernehmen" and "Beispiel öffnen". Their features ship in Test 2 or later; a button without a feature would be dead (task rule, plan P3). This breaks the List rule "search is always present" until search ships in Test 2.
+- **Narrow line:** below 600 px the page margin is 16 px; rows keep two lines. The count line and the list start under the title, as on the wider sizes and as the messages of the other states do, newest first: the newest course is the first row and visible without scrolling at any length, the skeleton keeps the list's place, and the top of the screen is never an empty band. A list longer than the screen scrolls as usual, from the top. (Loop 1 of the fresh round, 13 December 2026: the list at the foot left an empty band under the title, put the newest course farthest from the thumb, and made the skeleton's frame and the count line move when the rows arrived.) In the empty state the message sits directly under the title "Kurse" without a card frame (it is the only content, so a frame would only add a line), lined up with the title; only Kurs anlegen sits at the foot of the page, full width, in thumb reach; the free space lies between the message and the action, so the top of the screen is never empty. The error state uses the same placement, with Erneut versuchen full width at the foot. While creating, the field sits in a surface under the title and the form's buttons take the action's place at the foot: Kurs anlegen full width, Abbrechen under it as a text button. From ⋮ the field and the buttons sit in the same places, and the count line and the list stay between them, so the existing names stay visible while naming; the buttons are pinned to the foot on the page colour while the list scrolls under them, so Kurs anlegen is in the same place in both. (Fresh round, loop 2: the phone hid the list behind the form before.) With the on-screen keyboard open the field stays at the top, above the keyboard. The ⋮ menu hides shortcut hints where the main pointer is coarse.
+- **Page share:** not applicable.
 
 ## Behaves
 
-Skill: `ui-ux-behaves:ui-ux` with `ui-ux-table`.
+Skill: `ui-ux-behaves:ui-ux` with `ui-ux-table` and `ui-ux-form`.
 
 | Container | Behave key | Trigger | What the user sees |
 | --- | --- | --- | --- |
-| Course list | `table.empty` | first start, no course | The empty state above, inside the list frame |
-| Course list | `table.loading`, `table.ready`, `table.error` | with the core (M1) | Not built yet |
+| Course list | `table.loading` | on-async, after 100 ms | The title and ⋮ at once (the shell does not wait for the session or the preferences); three skeleton rows in the frame, with the rows' height, inset and dividers; nothing before 100 ms; the count line's place is kept empty, so the count line, the frame's top edge and the first three rows do not move when the list arrives (on every size; the list grows only downwards) |
+| | `table.empty` | no course | The empty state inside the frame |
+| | `table.ready` | list loaded | Count line and rows |
+| | `table.loadError` | `library.list` failed | Heading "Die Kurse ließen sich nicht laden", the sentence "Deine Notizen sind auf diesem Gerät sicher." and the primary action Erneut versuchen, inside the frame (parallel to the empty state; below 600 px the message under the title and Erneut versuchen at the foot, like the empty state) |
+| Create form | `field.invalid` | on-blur and on-submit | The core's message key under the field (empty, too long, control characters), `aria-invalid`; cleared on the next keystroke |
+| | `form.submitting` | on-submit | The button stays, a second press does nothing |
+| | `form.submitFailed` | call failed | The name stays in the field; the message under it |
+| Trash | `action.undo` | course moved to trash elsewhere | Toast "„Name“ liegt im Papierkorb." with Rückgängig, 10 s |
+
+No dialog; no status at rest (P7).
 
 ## Compare
 
-Not done. No product was opened for this spec; `ui-design-review:ui-compare` runs before M1 builds the list with courses.
+Skill: `ui-design-review:ui-compare`. The UXKIN tools could not be reached from this session, so no real product was opened. The comparison uses platform conventions only (Material list rows, Apple HIG lists): a list of named rows with a chevron, newest first, creation in the header or the overflow. Paigares differs in one point: creation sits in ⋮ once a course exists, because it is a rare action (R) and the budget keeps rare actions off the screen at rest.
 
 ## Copy
 
-Keys in `packages/i18n/messages/{de,en}.json`.
+Skills: `design:ux-copy`, `unslop:unslop`.
 
 | Key | Deutsch | English | Note |
 | --- | --- | --- | --- |
-| `library_title` | Kurse | Courses | page heading |
+| `library_title` | Kurse | Courses | H1 |
+| `library_count` | 7 Kurse | 7 courses | count line, plural |
+| `course_meta` | 8 Vorlesungen, zuletzt am 12.12.2026 | 8 lectures, last changed 12 Dec 2026 | row meta, no middle dot |
 | `library_empty_title` | Noch keine Kurse | No courses yet | |
-| `library_empty_body` | Lege für jede Vorlesungsreihe einen Kurs an. | Create a course for each lecture series. | what to do |
-| `library_empty_local` | Die Notizen bleiben auf diesem Gerät. | Your notes stay on this device. | what is safe (P7) |
+| `library_empty_body` | Lege für jede Vorlesungsreihe einen Kurs an. | Create a course for each lecture series. | |
+| `library_empty_local` | Deine Notizen werden auf diesem Gerät gespeichert. | Your notes are saved on this device. | what is safe; stays true once the home server syncs (Test 2), unlike "bleiben auf diesem Gerät" |
 | `action_course_create` | Kurs anlegen | Create course | primary |
-| `action_server_connect` | Mit Heimserver verbinden | Connect home server | apps only |
-| `action_import_v03` | Notizen aus Paigares 0.3 übernehmen | Import notes from Paigares 0.3 | only when `~/Paigares` exists |
-| `action_example_open` | Beispiel öffnen | Open example | |
+| `course_name_label` | Name des Kurses | Course name | visible label |
+| `course_name_hint` | Zum Beispiel Theoretische Informatik | For example, Linear Algebra | helper text, not a placeholder (vectorlab labels: placeholders only for format hints, and they vanish while typing) |
+| `error_title_empty` | Gib dem Kurs einen Namen. | Give the course a name. | |
+| `library_error_title` | Die Kurse ließen sich nicht laden | The courses could not be loaded | heading of the error state |
+| `library_load_error` | Deine Notizen sind auf diesem Gerät sicher. | Your notes are safe on this device. | what is safe; with Erneut versuchen (primary) |
 
 ## Registry actions
 
-All four come from the action registry (`packages/ui/src/actions/registry.ts`) and carry their id as `data-action`. They sit in the content of the empty state and count against the budget like any control at rest (plan, Zählregel): 3 controls, 4 with the 0.3 import, against 8 on compact. Their frequency is R, which the rule "only M and L at rest" would forbid; the first start is the one exception, listed in `REST_EXCEPTIONS` (`packages/ui/src/actions/budget.ts`) and waiting for its line in the plan. Their handlers arrive with the core in M1.
-
 | Action id | Label de / en | Icon | Shortcut | Frequency here | Compact | Medium | Expanded | Visible when |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `course.create` | Kurs anlegen / Create course | plus | none | R | content | content | content | library screen, not read-only; content while the library is empty, afterwards a menu row (the last row of the start sheet) |
-| `server.connect` | Mit Heimserver verbinden / Connect home server | server | none | R | content | content | content | first start, not in the web UI |
-| `import.v03` | Notizen aus Paigares 0.3 übernehmen / Import notes from Paigares 0.3 | none | none | R | content | content | content | first start, `~/Paigares` exists, not read-only |
-| `example.open` | Beispiel öffnen / Open example | none | none | R | content | content | content | first start |
+| `more.open` | Mehr / More | ellipsis-vertical | – | L | header | header | header | always |
+| `course.create` | Kurs anlegen / Create course | plus | – | R | content (empty), menu | same | same | not read-only |
+| `trash.open` | Papierkorb / Trash | trash-2 | – | R | menu | menu | menu | always |
+| `app.settings` | Einstellungen… / Settings… | settings | Mod+, | R | menu | menu | menu | always |
 
 | Width class | Controls at rest (counting rule) | Budget |
 | --- | --- | --- |
-| Compact | no bar and no header control yet; the four actions are content | ≤ 8 |
-| Medium | as compact | ≤ 12 |
-| Expanded | as compact | ≤ 12 |
+| Compact | 1 (⋮); first start 2 (⋮, Kurs anlegen) | ≤ 8 |
+| Medium | same | ≤ 12 |
+| Expanded | same | ≤ 12 |
+| ⋮ menu | 3 | ≤ 6 |
 
-`checkRegistry()` covers the three first-start states in `packages/ui/src/actions/states.ts`. No gesture works on this screen.
+`course.create` at rest in the empty state stays the one listed exception (`REST_EXCEPTIONS`). Course rows are list content and do not count. No gestures on this screen.
 
 ## States
 
 | State | How to reach it | Screenshot name |
 | --- | --- | --- |
-| Empty (first start), light and dark | a fresh profile; the theme follows the system | `library-empty`, not taken yet: `tools/beauty-shots` v2 does not exist |
-| Ready, Loading, Error, Offline | with the core in M1 | none yet |
+| Ready | `?mock=demo` | `library-ready` |
+| Empty (first start) | `?mock=empty` | `library-empty` |
+| Creating | first start, Kurs anlegen | `library-create` |
+| Creating from ⋮ | `?mock=demo`, ⋮, Kurs anlegen | `library-create-menu` |
+| Creating with the keyboard open | phone, first start, Kurs anlegen, viewport 412 × 585 (915 minus a 330 px keyboard) | `library-create-keyboard` |
+| Menu open | ⋮ | `library-menu` |
+| Loading | `?mock=demo&latency=1500` | `library-loading` |
+| Error | `?mock=fail` | `library-error` |
+| Offline | not applicable in Test 1: everything is local | none |
+| Dark theme | every state above in `paigares-dark` | `*-dark` |
 
 ## Acceptance criteria
 
-Covered by `e2e/tests/library.spec.ts` in Chromium (WebKit runs in CI):
-
-1. Given a German or English system, the screen shows in that language and `<html lang>` matches.
-2. Given a light or dark system, the house theme in that tone is set, and it follows a switch live.
-3. With the keyboard alone, the first Tab reaches Kurs anlegen.
-4. At 360 × 800 with touch, nothing scrolls sideways and every control is at least 48 px high.
-5. axe finds nothing serious or critical, in light and dark.
-6. On a phone held upright the actions sit in the bottom 40 % of the screen, in reach of the thumb.
+1. Given the demo data, the list shows 7 rows, newest change first, each with name and meta line, and the count line says "7 Kurse".
+2. Given a first start, when the student presses Kurs anlegen, types a name and presses Enter, then Vorlesung 1 of the new course opens in the editor (2 steps + typing).
+3. Given an empty name, when the field loses focus or the form is sent, then "Gib dem Kurs einen Namen." appears under the field and the field is marked invalid; the first keystroke clears it.
+4. With the keyboard alone, the first Tab reaches ⋮ (Mehr) and the second the first course row (or Kurs anlegen at the first start), and Enter opens it. Esc in the ⋮ menu or in the Kurs anlegen form returns the focus to what opened it.
+5. At 360 × 800 with touch nothing scrolls sideways and every control is at least 48 px high; at 1280 × 800 with a mouse at least 40 px.
+6. axe finds nothing serious or critical, light and dark.
 
 ## Performance
 
-Budget rows 5 (UI action), 6 (cold start) and 14 (size) apply once the actions run. The UI build of the scaffold is 67 KB of JavaScript (24.9 KB gzip).
+Budget row 5 (UI action p95 ≤ 100 ms): opening a course is one `course.get`. Row 12: the screen schedules no timer and no animation frame at rest.
 
 ## Beauty round
 
-The official round has not run: it needs `tools/beauty-shots` v2, two `schoenheitsbewerter` raters in fresh contexts and the two anchors the owner chooses in M1. The builder's own rounds (one rater, so not the gate) ended at Minimalismus 9, Gesamtwirkung 9 light and 9 dark, and Praktikabilität 9, with one cosmetic finding (see below). Screenshots of those rounds were not committed.
-
 | Date | Loop | Minimalismus | Gesamtwirkung hell | Gesamtwirkung dunkel | Praktikabilität | Zu viel? | Result | Evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| | 1 | | | | | | not run | none yet |
+| 13 December 2026 | 3 | 8 (412x915) | 8 (412x915) | 8 (412x915) | 8 (1280x800) | Nein | blocked (frequent tier, bar 9, uncalibrated) | [docs/reviews/library/2026-12-13/](../reviews/library/2026-12-13/summary.md) |
+| 13 December 2026 (fresh round) | 3 | 8 (all viewports) | 8 (800x1280), 9 (others) | 8 (800x1280), 9 (others) | 8 (all viewports) | Nein | pass with the owner's written exception ([decision](../reviews/library/2026-12-13-2/decision.md)), frequent tier, uncalibrated | [docs/reviews/library/2026-12-13-2/](../reviews/library/2026-12-13-2/summary.md) |
 
 ## Open questions
 
-1. "Kurse", "Noch keine Kurse", "… einen Kurs an." and "Kurs anlegen" repeat "Kurs" four times (`ui-ux-behaves:copy-check`). The words are the interface document's own copy. Options: keep them; or shorten the body to "Lege für jede Vorlesungsreihe einen an." (reads worse); or name the series in the title ("Noch keine Vorlesungsreihen"). Recommendation: keep them until the usability test in M3 shows a problem.
-2. The interface document's Bibliothek row puts search, the filter and ⋮ into the header even on the first start. The scaffold leaves them out until they do something. The owner confirms this in the M1 round.
+1. With courses, Kurs anlegen lives only in ⋮ until the Jetzt-Karte (0.6) brings a start sheet. Options: keep it (1 control at rest); or a header button "Kurs anlegen" (2 at rest, an R action at rest needs a new exception). Recommendation: keep it and watch the owner's first test.
+2. Search, filter and the semester grouping return with Test 2 and 0.6.
