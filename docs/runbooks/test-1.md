@@ -34,6 +34,8 @@ Two environment variables help when something goes wrong; neither is needed for 
 
 Only one running app can use a data directory. A second start brings the first window to the front.
 
+If the window stays white or empty, WebKitGTK's GPU renderer may not work with the graphics driver (a known problem on some systems). Start the app once with `WEBKIT_DISABLE_DMABUF_RENDERER=1 paigares-next`, and tell the agent whether that helped.
+
 ## 2. Ready for you when
 
 The agents tick these before they ask you to test.
