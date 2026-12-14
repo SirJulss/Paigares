@@ -19,6 +19,13 @@ pub(crate) fn put_uleb(out: &mut Vec<u8>, mut v: u64) {
     }
 }
 
+/// The number of bytes [`put_uleb`] writes for `v`.
+pub(crate) const fn uleb_len(v: u64) -> usize {
+    // 7 bits per byte; 0 takes one byte like every value below 128.
+    let bits = 64 - (v | 1).leading_zeros() as usize;
+    bits.div_ceil(7)
+}
+
 /// Appends `v` as zigzag-mapped LEB128.
 pub(crate) fn put_zigzag(out: &mut Vec<u8>, v: i64) {
     put_uleb(out, zigzag(v));
@@ -113,6 +120,16 @@ mod tests {
         let mut out = Vec::new();
         put_uleb(&mut out, v);
         out
+    }
+
+    #[test]
+    fn the_length_is_what_is_written() {
+        for shift in 0..64 {
+            for v in [1u64 << shift, (1u64 << shift) - 1, (1u64 << shift) + 1] {
+                assert_eq!(uleb_len(v), enc(v).len(), "{v}");
+            }
+        }
+        assert_eq!(uleb_len(u64::MAX), 10);
     }
 
     #[test]

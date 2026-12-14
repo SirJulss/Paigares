@@ -3318,7 +3318,9 @@ name = "paigares-app"
 version = "0.4.0-alpha.0"
 dependencies = [
  "paigares-core",
+ "paigares-ink",
  "paigares-model",
+ "paigares-testkit",
  "serde_json",
  "tauri",
  "tauri-build",
@@ -3336,14 +3338,20 @@ dependencies = [
 name = "paigares-core"
 version = "0.4.0-alpha.0"
 dependencies = [
+ "getrandom 0.4.4",
  "paigares-doc",
  "paigares-export",
  "paigares-geom",
+ "paigares-ink",
  "paigares-model",
  "paigares-recognize",
  "paigares-store",
  "paigares-sync",
+ "paigares-testkit",
+ "proptest",
+ "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -3354,6 +3362,9 @@ dependencies = [
  "paigares-geom",
  "paigares-ink",
  "paigares-model",
+ "proptest",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
 ]
 
@@ -3392,6 +3403,13 @@ dependencies = [
  "proptest",
  "serde",
  "ts-rs",
+]
+
+[[package]]
+name = "paigares-ink-wasm"
+version = "0.4.0-alpha.0"
+dependencies = [
+ "paigares-ink",
 ]
 
 [[package]]
@@ -3459,8 +3477,10 @@ dependencies = [
 name = "paigares-testkit"
 version = "0.4.0-alpha.0"
 dependencies = [
+ "paigares-core",
  "paigares-ink",
  "paigares-model",
+ "tempfile",
 ]
 
 [[package]]
@@ -4923,8 +4943,13 @@ dependencies = [
 name = "tauri-plugin-paigares-pen"
 version = "0.4.0-alpha.0"
 dependencies = [
+ "gtk",
+ "proptest",
+ "serde",
+ "serde_json",
  "tauri",
  "tauri-plugin",
+ "webkit2gtk",
 ]
 
 [[package]]

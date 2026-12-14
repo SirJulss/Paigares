@@ -1,0 +1,24 @@
+[package]
+name = "paigares-ink-wasm"
+description = "The WebAssembly interface of paigares-ink for the ink engine (@paigares/ink): plain exports over two byte buffers, no generated glue"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+# cdylib is the .wasm; rlib lets the interface be tested natively.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+paigares-ink.workspace = true
+
+# The exports need `#[unsafe(no_mangle)]`, which the workspace forbids. This crate denies unsafe
+# code instead and allows it for that one attribute in `src/abi.rs`; it has no unsafe block.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

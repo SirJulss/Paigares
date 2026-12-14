@@ -27,7 +27,7 @@ use crate::id::UserId;
 
 /// What a core (device or hub) can do.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Capabilities {
     /// The protocol version, see [`crate::PROTOCOL`].
     pub protocol: u16,
@@ -60,7 +60,7 @@ pub struct Capabilities {
 
 /// The signed-in person.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct UserSummary {
     /// Account id.
     pub id: UserId,
@@ -72,7 +72,7 @@ pub struct UserSummary {
 
 /// Pen and touch hardware of a device, as far as the input layer can tell.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct InputCaps {
     /// A pen has been seen.
     pub pen: bool,
@@ -90,7 +90,7 @@ pub struct InputCaps {
 
 /// What the web UI offers. `mode` is effective: `auto` is already resolved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct WebCaps {
     /// Off, view or edit.
     pub mode: WebMode,
@@ -98,7 +98,7 @@ pub struct WebCaps {
 
 /// Who reads handwriting and how.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct RecognitionCaps {
     /// Whether this core reads (on a server: mode a).
     pub mode: RecognitionMode,
@@ -120,7 +120,7 @@ pub struct RecognitionCaps {
 
 /// An installed recognition model.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ModelInfo {
     /// Manifest id, for example `qwen3.5-2b-q8`.
     pub id: String,
@@ -136,7 +136,7 @@ pub struct ModelInfo {
 /// What a model reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum ModelRole {
     /// Lines, cells, labels and code.
     Reader,
@@ -146,7 +146,7 @@ pub enum ModelRole {
 
 /// A recognition backend.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct BackendInfo {
     /// For example `llama-server`.
     pub kind: String,
@@ -158,7 +158,7 @@ pub struct BackendInfo {
 
 /// The reading queue.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct QueueInfo {
     /// Jobs waiting.
     pub depth: u32,
@@ -170,7 +170,7 @@ pub struct QueueInfo {
 
 /// PDF and LaTeX engines.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct TypesetCaps {
     /// In-process PDF engines.
     pub engines: Vec<TypesetEngine>,
@@ -181,7 +181,7 @@ pub struct TypesetCaps {
 /// An in-process PDF engine.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum TypesetEngine {
     /// Typst, embedded in every app and the server.
     Typst,
@@ -189,7 +189,7 @@ pub enum TypesetEngine {
 
 /// The TeX container.
 #[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct LatexCaps {
     /// `latexd` is reachable.
     pub available: bool,
@@ -201,7 +201,7 @@ pub struct LatexCaps {
 /// A TeX engine in the container.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum LatexEngine {
     /// pdfLaTeX.
     Pdflatex,
@@ -211,7 +211,7 @@ pub enum LatexEngine {
 
 /// Quota and usage of the signed-in person.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct StorageCaps {
     /// Quota in bytes.
     pub quota_bytes: u64,
@@ -221,7 +221,7 @@ pub struct StorageCaps {
 
 /// Size limits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Limits {
     /// Largest WebSocket frame in bytes.
     pub ws_frame: u32,

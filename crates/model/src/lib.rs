@@ -12,18 +12,25 @@
 //!   block types, action frequency, section kinds, paper, marks, roles and server modes.
 //! - [`capabilities`]: what a core (device or hub) can do; served by `/api/v1/capabilities`.
 //! - [`api`]: the `/api/v1/hello` answer and the error envelope.
+//! - [`ops`]: the commands, queries and events of Test 1 (the `api!` list), the contract
+//!   between the Svelte UI and the core (`docs/api/test1.md`).
+//! - [`wire`]: the bytes of that contract: the call frame and the ink batch v1.
 //!
 //! Rust returns error codes and parameters, never UI text; the UI translates `msg_key` with
-//! Paraglide. Every type derives serde. With the `ts` feature, ts-rs writes TypeScript bindings
-//! (`cargo test -p paigares-model --features ts`, directory from `TS_RS_EXPORT_DIR`); the
-//! codegen check keeps them equal to these types. The crate builds for wasm32.
+//! Paraglide. Every type derives serde. With the `ts` feature, ts-rs derives the TypeScript bindings and
+//! `cargo xtask codegen` writes them to `packages/api/src/generated/`; `--check` keeps them equal
+//! to these types. The crate builds for wasm32.
 
 pub mod api;
 pub mod cancel;
 pub mod capabilities;
+#[cfg(feature = "ts")]
+pub mod codegen;
 pub mod enums;
 mod hash;
 pub mod id;
+pub mod ops;
+pub mod wire;
 
 pub use api::{ApiError, AuthMethod, ErrorCode, ErrorEnvelope, ErrorParam, ServerHello};
 pub use cancel::CancelToken;
@@ -36,7 +43,7 @@ pub use enums::{
 pub use hash::{Hash, HashParseError};
 pub use id::{
     CardId, CorrectionId, DeviceId, DocId, Id, IdGenerator, IdParseError, ItemId, MarkId, ReviewId,
-    SectionId, StrokeId, UserId,
+    SectionId, SessionId, StrokeId, UserId,
 };
 
 /// The sync and RPC protocol version this build speaks.
