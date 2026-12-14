@@ -38,9 +38,10 @@ Skill: `ui-ux-behaves:ui-ux` with `ui-ux-active` and `ui-ux-passive`.
 | Page stack | `page.loading` | open | the paper draws at once; ink fades in; no spinner over the page |
 | | `page.ready` | first page loaded | writable |
 | | `page.error` | `page.list` failed | A visible heading "Die Vorlesung lässt sich nicht öffnen" (the screen's H1), "Deine Notizen sind auf diesem Gerät sicher." and the primary button Erneut versuchen, which opens the lecture again; the bar keeps only Zurück (with the course name on medium and expanded), the way back; no tool acts on a page that did not open. No label names a lecture number that was not loaded |
-| | `status.error` | a save failed with a retryable error | toast (stays): "Die letzte Änderung ist noch nicht gespeichert. Paigares versucht es weiter, die Tinte bleibt sichtbar."; the op is retried with the same ids |
+| | `status.error` | a save failed with a retryable error | toast (stays): "Die letzte Änderung ist noch nicht gespeichert. Paigares versucht es weiter, die Tinte bleibt sichtbar."; the op is retried with the same ids. Closed or replaced, the toast comes back with the next change made while saving still fails. A change saved only after the lecture was closed and opened again shows once it is saved |
+| | `status.error` | the core refused a change for good | toast (stays): "Die letzte Änderung ließ sich nicht speichern und wurde zurückgenommen. Mach sie noch einmal."; the page shows the ink the core has, so the refused stroke leaves the screen, also on the empty page after the last one |
 | | `status.warning` | ink went to a page in the trash (`in_trash`) | toast "Diese Seite liegt im Papierkorb. Die Tinte darauf ist gespeichert." with Seite wiederherstellen |
-| Undo | `action.undo` | Rückgängig, Ctrl+Z, two-finger tap | the change reverts and scrolls into view; another lecture or the course opens if the step happened there |
+| Undo | `action.undo` | Rückgängig, Ctrl+Z, two-finger tap | the change reverts and scrolls into view; another lecture or the course opens if the step happened there. Pressed while the pen is down, it runs at the lift and takes back the stroke being written. A page that comes back from the trash shows its ink |
 | Trash | `action.undo` | Seite/Vorlesung in den Papierkorb | toast with Rückgängig, 10 s, at the bottom centre (above the bottom bar on compact); it never covers the top of the page |
 
 P5: toasts wait while the pen is down and 2 s after; the UI writes nothing to the DOM while the pen is down. The toast's region is fixed and exists before the text, so nothing moves when a toast appears.
@@ -72,6 +73,7 @@ No real product opened (UXKIN unreachable). Conventions of pen note apps: a top 
 | `action_move_to_page` | Auf Seite verschieben… | Move to page… | |
 | `trash_page_moved` | Seite 4 liegt im Papierkorb. | Page 4 moved to trash. | toast |
 | `error_save_retry` | see above | | stays until saved |
+| `error_change_refused` | Die letzte Änderung ließ sich nicht speichern und wurde zurückgenommen. Mach sie noch einmal. | The last change could not be saved and was taken back. Make it again. | toast (stays) when the core refused a change for good |
 
 ## Registry actions
 

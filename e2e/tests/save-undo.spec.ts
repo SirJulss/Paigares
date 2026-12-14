@@ -15,6 +15,11 @@
 //   saved: the undo takes the page along, and the stroke behind it makes the page again (review
 //   finding core-1 of 13 December 2026). The view stays with it, and it is on the screen also
 //   when its save needed a second try.
+// - the review of 14 December 2026 (ui-save-1, 2, 4, 5 and 6, the block at the end): a step
+//   pressed while the pen is down comes after the stroke of that contact; a page that comes
+//   back from the trash shows its ink; a stroke saved after its editor closed shows in the one
+//   that is open; the notice that saving fails comes back while strokes queue unsaved; a stroke
+//   the core refused leaves the screen and is not called safe.
 // Each of these tests failed before its fix. One more is a check without a fix: ink that
 // Wiederholen brings back while the pen is down again appears at the lift (the ink engine holds
 // it back itself). `editor-probe.ts` holds the pen and the probe between the UI and the mock.
