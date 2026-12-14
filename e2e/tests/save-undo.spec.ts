@@ -175,7 +175,7 @@ test.describe('with a pen', () => {
 
   // ----- a toast's action runs once -----
 
-  test('Rückgängig in a toast, pressed twice under the pen, undoes once and at the lift', async ({
+  test('Rückgängig in a toast, pressed twice under the pen, runs once and at the lift', async ({
     page,
   }) => {
     const errors = watchErrors(page);
@@ -199,12 +199,16 @@ test.describe('with a pen', () => {
       await expect(chip).toBeVisible();
     });
 
-    // One undo, sent after the lift: page 2 is back with its stroke. The stroke of this
-    // contact is saved after it, and no second undo takes anything else back.
-    await expect.poll(() => count(page, 'edit.undo')).toBe(1);
+    // One press counts, and it takes its place at the lift, behind the stroke of this contact
+    // (review finding ui-save-1 of 14 December 2026). That stroke is saved first and is the
+    // newest step then, so the chip restores its page instead of undoing: page 2 is back with
+    // its stroke, the new stroke stays, and no second press takes anything else back.
+    await expect.poll(() => count(page, 'trash.restore')).toBe(1);
     await expect.poll(async () => (await saved(page)).reduce((a, b) => a + b, 0)).toBe(3);
     await page.waitForTimeout(300);
-    expect(await stepsAndSaves(page)).toEqual(['edit.undo', 'ink.add']);
+    expect(
+      (await calls(page)).map((c) => c.op).filter((op) => /^(ink\.add|edit\.|trash\.)/.test(op)),
+    ).toEqual(['ink.add', 'trash.restore']);
     expect((await pagesOf(page)).length).toBeGreaterThanOrEqual(2);
     expect((await calls(page)).filter((c) => c.down).map((c) => c.op)).toEqual([]);
     expect(await mutations(page)).toEqual([]);
@@ -377,17 +381,19 @@ test.describe('with a pen', () => {
     const before = await pagesOf(page);
     const paper = await stillShot(page, around(stage.left, stage.y + 420));
 
-    await probe(page);
-    // The pen is down for the next stroke on page 2 when the other hand presses Rückgängig. The
-    // undo waits for the lift and takes back the page's first stroke; the core removes the
-    // empty page with it, and the stroke of this contact is sent right behind.
-    await hold(page, cdp, stage.left, stage.y + 420, 900, async () => {
-      await page.locator('[data-action="edit.undo"]').focus();
-      await page.keyboard.press('Enter');
-    });
+    // Rückgängig takes back the first stroke of page 2, and the core is slow with it. The
+    // person already writes the next stroke on that page: it waits behind the undo. The core
+    // removes the empty page with the undo, and the stroke is sent right behind. (An undo
+    // pressed while the pen is down comes after the stroke of that contact instead: review
+    // finding ui-save-1 of 14 December 2026, tested below.)
+    await probe(page, { slow: { 'edit.undo': 1200 } });
+    await page.locator('[data-action="edit.undo"]').click();
     await expect.poll(() => count(page, 'edit.undo')).toBe(1);
+    await path(cdp, dash(stage.left, stage.y + 420));
+    await expect.poll(() => count(page, 'ink.add'), { timeout: 8000 }).toBe(1);
     await expect.poll(async () => (await calls(page)).some((c) => c.op === 'page.list')).toBe(true);
     await page.waitForTimeout(400);
+    expect(await stepsAndSaves(page)).toEqual(['edit.undo', 'ink.add']);
 
     // The first stroke of page 2 is undone and the stroke of this contact is saved: page 2 is
     // there again under its id, with that one stroke, and page 1 is as it was.
@@ -417,13 +423,13 @@ test.describe('with a pen', () => {
     await writeSecondPage(page, cdp, stage);
     const paper = await stillShot(page, around(stage.left, stage.y + 420));
 
-    // The first try to save the stroke fails. Meanwhile the page list is read behind the undo:
-    // the core has no page 2 at that moment, and the editor takes the page off the screen.
-    await probe(page, { firstAdd: 'retry' });
-    await hold(page, cdp, stage.left, stage.y + 420, 900, async () => {
-      await page.locator('[data-action="edit.undo"]').focus();
-      await page.keyboard.press('Enter');
-    });
+    // The undo is slow again, and the first try to save the stroke written behind it fails.
+    // Meanwhile the page list is read behind the undo: the core has no page 2 at that moment,
+    // and the editor takes the page off the screen.
+    await probe(page, { firstAdd: 'retry', slow: { 'edit.undo': 1200 } });
+    await page.locator('[data-action="edit.undo"]').click();
+    await expect.poll(() => count(page, 'edit.undo')).toBe(1);
+    await path(cdp, dash(stage.left, stage.y + 420));
     // The second try saves the stroke and makes page 2 again, and the stroke shows on it.
     await expect.poll(() => saved(page), { timeout: 20_000 }).toEqual([1, 1]);
     await expect
