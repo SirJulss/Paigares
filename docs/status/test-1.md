@@ -1,6 +1,6 @@
 # Status: Test 1
 
-State on 14 December 2026, six days before Test 1 (20 December 2026: writing and saving on R1, plan section "Releases statt großem Wurf"). Everything is on `main` since pull request #10 was merged that night: the API contract, the core, the ink engine, the five screens, the Linux pen helper and the app shell with its real-app tests. Every CI lane passed on GitHub's runners, the real-app tests included, and the test build of `e035422` ([run 49209521827](https://github.com/SirJulss/Paigares/actions/runs/49209521827)) is the one for R1. Nothing has run on R1 or on a pen.
+State on 14 December 2026, six days before Test 1 (20 December 2026: writing and saving on R1, plan section "Releases statt großem Wurf"). Everything is on `main` since pull request #10 was merged that night: the API contract, the core, the ink engine, the five screens, the Linux pen helper and the app shell with its real-app tests. Every CI lane passed on GitHub's runners, the real-app tests included, and the test build of `6e8dc4f` ([run 49220473795](https://github.com/SirJulss/Paigares/actions/runs/49220473795)) is the one for R1. Nothing has run on R1 or on a pen.
 
 The agents that built a part did not review it. Two final reviews by fresh agents ran on 13 and 14 December 2026, the beauty rounds are done, and the fixes of both are in the tree. The pen helper also got a second rule for failures, settled by a simulator; it is in the tree too (see "What is open").
 
