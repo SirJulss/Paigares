@@ -9,20 +9,16 @@ const languages = [
     lang: 'de',
     title: 'Kurse',
     empty: 'Noch keine Kurse',
-    body: 'Lege für jede Vorlesungsreihe einen Kurs an. Die Notizen bleiben auf diesem Gerät.',
+    body: 'Lege für jede Vorlesungsreihe einen Kurs an. Deine Notizen werden auf diesem Gerät gespeichert.',
     create: 'Kurs anlegen',
-    connect: 'Mit Heimserver verbinden',
-    example: 'Beispiel öffnen',
   },
   {
     locale: 'en-GB',
     lang: 'en',
     title: 'Courses',
     empty: 'No courses yet',
-    body: 'Create a course for each lecture series. Your notes stay on this device.',
+    body: 'Create a course for each lecture series. Your notes are saved on this device.',
     create: 'Create course',
-    connect: 'Connect home server',
-    example: 'Open example',
   },
 ] as const;
 
@@ -51,22 +47,16 @@ for (const l of languages) {
       await expect(frame.getByRole('heading', { level: 2 })).toHaveText(l.empty);
       await expect(frame.getByText(l.body)).toBeVisible();
 
+      // Test 1 offers only what works: no home server, no 0.3 import, no example yet.
       const buttons = frame.getByRole('button');
-      await expect(buttons).toHaveText([l.create, l.connect, l.example]);
+      await expect(buttons).toHaveText([l.create]);
       await expect(frame.getByRole('button', { name: l.create })).toHaveAttribute(
         'data-action',
         'course.create',
       );
-      await expect(frame.getByRole('button', { name: l.connect })).toHaveAttribute(
-        'data-action',
-        'server.connect',
-      );
-      await expect(frame.getByRole('button', { name: l.example })).toHaveAttribute(
-        'data-action',
-        'example.open',
-      );
 
-      // Keyboard alone: Tab reaches the primary action first.
+      // Keyboard alone: the header's ⋮ comes first, then the primary action.
+      await page.keyboard.press('Tab');
       await page.keyboard.press('Tab');
       await expect(frame.getByRole('button', { name: l.create })).toBeFocused();
 
@@ -147,5 +137,24 @@ test.describe('phone, 360 × 800 with touch', () => {
     await page.goto('/');
     const create = await page.getByRole('button', { name: 'Kurs anlegen' }).boundingBox();
     expect(create?.y ?? 0).toBeGreaterThanOrEqual(800 * 0.6);
+  });
+});
+
+test.describe('while the core is slow', () => {
+  test.use({ locale: 'de-DE' });
+
+  test('the title and ⋮ appear at once, the skeleton follows, then the courses', async ({
+    page,
+  }) => {
+    // Every call waits 1.5 s: the shell no longer waits for the session and the preferences.
+    await page.goto('/?mock=demo&latency=1500');
+    await expect(page.getByRole('heading', { level: 1, name: 'Kurse' })).toBeVisible({
+      timeout: 1000,
+    });
+    await expect(page.locator('[data-action="more.open"]')).toBeVisible({ timeout: 1000 });
+    await expect(
+      page.locator('.screen-frame[aria-busy="true"] .screen-skeleton').first(),
+    ).toBeVisible({ timeout: 1000 });
+    await expect(page.locator('.screen-row').first()).toBeVisible({ timeout: 10_000 });
   });
 });
