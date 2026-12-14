@@ -125,6 +125,8 @@ async function main() {
   if (!opts.url && opts.build) {
     // Messages compiled before an edit of messages/{de,en}.json would show outdated texts.
     await run('pnpm', ['--filter', '@paigares/i18n', 'run', 'compile:if-stale']);
+    // `--dist` calls vite directly, past the UI build script that makes the ink engine's WASM.
+    if (opts.dist) await run('pnpm', ['--filter', '@paigares/ink', 'build']);
     const build = opts.dist ? ['exec', 'vite', 'build', ...outDir(opts), '--emptyOutDir'] : ['build'];
     await run('pnpm', ['--filter', '@paigares/ui', ...build]);
   }

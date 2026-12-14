@@ -5,8 +5,9 @@
 //   a `fetch` of the .wasm is refused, while a script from 'self' and `'wasm-unsafe-eval'` are
 //   allowed. One character per byte gzips to about 0.8 of the base64 form (budget row 14);
 //   module scripts are always read as UTF-8, so the characters arrive unchanged.
-// Part of `pnpm run build`; `pnpm run test` and the bench run it first. Both files are build
-// products and are not committed (wasm/paigares_ink.wasm.d.ts is, so tsc needs no build).
+// Part of `pnpm run build` and of the UI build (`pnpm --filter @paigares/ui build`, which `tauri
+// build` runs as its beforeBuildCommand); `pnpm run test` and the bench run it first. Both files
+// are build products and are not committed (wasm/paigares_ink.wasm.d.ts is, so tsc needs no build).
 //
 // Needs: cargo with the pinned toolchain and the target wasm32-unknown-unknown (both come from
 // rust-toolchain.toml). No wasm-bindgen, no wasm-pack, no network: the crate has plain exports.

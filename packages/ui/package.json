@@ -7,7 +7,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "pnpm --filter @paigares/i18n run compile:if-stale && vite build",
+    "build": "pnpm --filter @paigares/i18n run compile:if-stale && pnpm --filter @paigares/ink build && vite build",
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings && tsc -p tsconfig.node.json && node scripts/check-licences.mjs",
     "test": "vitest run",
