@@ -58,14 +58,26 @@ pub const DATA_DIR_ENV: &str = "PAIGARES_DATA_DIR";
 /// and keeps writing smooth.
 pub const WEBKIT_CPU_PAINTING_ENV: &str = "WEBKIT_SKIA_ENABLE_CPU_RENDERING";
 
-/// The variables the app sets for WebKitGTK before it starts: only those the environment does
-/// not set already, so `WEBKIT_SKIA_ENABLE_CPU_RENDERING=0` still paints on the GPU.
+/// The variables the app sets for WebKitGTK before it starts.
+///
+/// - [`WEBKIT_CPU_PAINTING_ENV`], only when the environment does not set it already, so
+///   `WEBKIT_SKIA_ENABLE_CPU_RENDERING=0` still paints on the GPU.
+/// - With [`DATA_DIR_ENV`] set: `XDG_DATA_HOME` and `XDG_CACHE_HOME` inside that directory, so
+///   WebKit keeps its own storage (local storage with the chosen language, caches) next to the
+///   library instead of in the platform's data directory of the installed app. Without this a
+///   test run on the owner's computer wrote into the real app's WebKit storage (14 December
+///   2026). A relative directory is made absolute against the working directory.
 pub fn webkit_env_defaults(
     get: impl Fn(&str) -> Option<std::ffi::OsString>,
-) -> Vec<(&'static str, &'static str)> {
+) -> Vec<(&'static str, std::ffi::OsString)> {
     let mut set = Vec::new();
     if get(WEBKIT_CPU_PAINTING_ENV).is_none() {
-        set.push((WEBKIT_CPU_PAINTING_ENV, "1"));
+        set.push((WEBKIT_CPU_PAINTING_ENV, "1".into()));
+    }
+    if let Some(dir) = data_dir_override(get(DATA_DIR_ENV)) {
+        let dir = std::path::absolute(&dir).unwrap_or(dir);
+        set.push(("XDG_DATA_HOME", dir.join("webkit-data").into_os_string()));
+        set.push(("XDG_CACHE_HOME", dir.join("webkit-cache").into_os_string()));
     }
     set
 }

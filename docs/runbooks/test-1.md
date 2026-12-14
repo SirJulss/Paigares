@@ -29,7 +29,7 @@ Two environment variables help when something goes wrong; neither is needed for 
 
 | Variable | What it does |
 | --- | --- |
-| `PAIGARES_DATA_DIR=/some/dir paigares-next` | Uses that directory instead of the platform's (it is created if missing). The automated tests give every run its own. To look at a problem without risk, copy the data directory and start the app on the copy. |
+| `PAIGARES_DATA_DIR=/some/dir paigares-next` | Uses that directory instead of the platform's (it is created if missing); on Linux WebKit's own storage and cache go there too, under `webkit-data` and `webkit-cache`. The automated tests give every run its own. To look at a problem without risk, copy the data directory and start the app on the copy. |
 | `PAIGARES_PEN_GTK=0 paigares-next` | Switches the Linux pen helper off for this start, whatever Einstellungen says. Writing then goes through Pointer Events: no pressure, no tilt, the eraser end writes. In the app the same is "Linux-Stifthelfer: Aus" in Einstellungen. |
 
 Only one running app can use a data directory. A second start brings the first window to the front.
@@ -103,7 +103,7 @@ Every test starts the app on its own empty data directory (`PAIGARES_DATA_DIR`) 
 | Undoing the stroke that made a page | The first stroke on the empty page after page 1 makes page 2. Rückgängig takes the page away again and the view stays where it is; Wiederholen brings it back with the same id. |
 | Core events over the channel | Another session creates a course and the open Bibliothek lists it without a reload. A reloaded window loses its old session. |
 | The Linux pen helper follows its setting | The plugin answers the window. "Linux-Stifthelfer: Aus" switches the native helper off through the open editor, "Automatisch" switches it on again. |
-| The WebKit web process paints on the CPU | The web process the app starts has `WEBKIT_SKIA_ENABLE_CPU_RENDERING=1` in its environment, which the app sets first in `main` (on R1's Intel GPU, painting on the GPU drew the page in pieces). |
+| The WebKit web process paints on the CPU and keeps its storage in the data directory | The web process the app starts has `WEBKIT_SKIA_ENABLE_CPU_RENDERING=1` in its environment, which the app sets first in `main` (on R1's Intel GPU, painting on the GPU drew the page in pieces), and its `XDG_DATA_HOME` lies inside the test's data directory. |
 | The pen helper measures its clock once | The first editor sends 8 clock pings. Back to the course and into the lecture again within 30 s, the new editor subscribes without pings. |
 
 What they cannot show: a pen. WebKitWebDriver can name a pointer "pen", but it then sends the contact without its end, so the tests write with the mouse; the virtual display has no tablet either. Pressure, tilt, the eraser end, the barrel button, palm rejection and the helper's own fallback are yours to check in rows 3, 4, 13 and 15 above. A power cut is not `kill -9`: the kill leaves the operating system's cache intact (`docs/core/crash-safety.md`).
