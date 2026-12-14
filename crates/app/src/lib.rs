@@ -48,6 +48,39 @@ use tauri::{Manager, Runtime, State, Webview, WindowEvent};
 /// the real-app tests give every run its own, and support can look at a copy of a library.
 pub const DATA_DIR_ENV: &str = "PAIGARES_DATA_DIR";
 
+/// WebKitGTK's switch to paint with Skia on the CPU while the GPU still composites: any value but
+/// `0` turns it on (`WebProcessGLib.cpp`, WebKitGTK 2.54). On R1 (Intel Iris Xe with i915 and
+/// Mesa 26.3, WebKitGTK 2.54.4, niri) painting on the GPU drew the editor's page in shifted and
+/// doubled pieces as soon as a canvas changed: when a lecture was opened, scrolled or written in
+/// (14 December 2026). The DMA-BUF atlas, linear tile textures, a linear buffer format, buffers
+/// without GBM, shared-memory transport and Mesa without render compression did not help;
+/// without the DMA-BUF renderer the page was right but slow. Painting on the CPU draws it right
+/// and keeps writing smooth.
+pub const WEBKIT_CPU_PAINTING_ENV: &str = "WEBKIT_SKIA_ENABLE_CPU_RENDERING";
+
+/// The variables the app sets for WebKitGTK before it starts: only those the environment does
+/// not set already, so `WEBKIT_SKIA_ENABLE_CPU_RENDERING=0` still paints on the GPU.
+pub fn webkit_env_defaults(
+    get: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> Vec<(&'static str, &'static str)> {
+    let mut set = Vec::new();
+    if get(WEBKIT_CPU_PAINTING_ENV).is_none() {
+        set.push((WEBKIT_CPU_PAINTING_ENV, "1"));
+    }
+    set
+}
+
+/// Applies [`webkit_env_defaults`] to the process environment. Call it first in `main`.
+#[cfg(target_os = "linux")]
+#[allow(unsafe_code)]
+pub fn prepare_webkit_env() {
+    for (name, value) in webkit_env_defaults(|name| std::env::var_os(name)) {
+        // SAFETY: `main` calls this before Tauri, GTK, WebKit or any other thread starts, so no
+        // other thread reads or writes the environment while it changes.
+        unsafe { std::env::set_var(name, value) };
+    }
+}
+
 /// The answer when the core's thread is gone: the app is shutting down.
 fn unavailable() -> ApiError {
     ApiError::new(ErrorCode::Unavailable)

@@ -123,3 +123,7 @@ libinput samples reach JS (`libinput record` against the sample count JS receive
 JS p95 ≤ 4 ms, also with recognition running; position error ≤ 0.5 px at scales 1 to 2 and
 ≤ 1 px in 4 rotations; palm test; camera p50 ≤ 3T + 7 ms against Chromium `--app`; and whether
 WebKitGTK supports OffscreenCanvas, `desynchronized`, `wasm-unsafe-eval` and getUserMedia.
+On R1 (WebKitGTK 2.54.4, Intel Iris Xe) WebKitGTK paints on the CPU since 14 December 2026,
+because painting on the GPU broke the page (`crates/app`, `WEBKIT_CPU_PAINTING_ENV`); the
+camera latency is measured with that setting, and once with GPU painting if a later WebKitGTK
+fixes it.
