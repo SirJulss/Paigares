@@ -3,7 +3,9 @@
 # Lanes and limits (plan, "Tests und CI"; process §3.7): pr-fast 12 min, pr-e2e 15 min,
 # desktop 20 min, android 25 min. The only required check is ci-ok. The Tauri app builds in the
 # desktop lane on Linux, Windows and macOS, which keeps WebKitGTK and the Tauri compile out of
-# the 12 minutes of pr-fast. Installable test versions come from test-build.yml, not from here.
+# the 12 minutes of pr-fast. The Linux leg of that lane also starts the app it built and drives
+# it through WebDriver (e2e/app). Installable test versions come from test-build.yml, not from
+# here.
 #
 # Every lane starts on every event and asks .github/scripts/changed.sh whether its paths changed.
 # If not, its remaining steps are skipped and the lane passes: ci-ok never waits for a lane that
@@ -66,7 +68,10 @@ jobs:
 
       - name: Rust toolchain (rust-toolchain.toml)
         if: steps.gate.outputs.run == 'true'
-        run: rustup toolchain install --no-self-update && rustc --version
+        run: |
+          rustup toolchain install --no-self-update
+          rustup target add wasm32-unknown-unknown
+          rustc --version
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: steps.gate.outputs.run == 'true'
@@ -112,6 +117,48 @@ jobs:
         if: steps.gate.outputs.run == 'true'
         run: node tools/behave-audit/index.mjs
 
+      # CLAUDE.md §3: crates depend only downwards. Checks [dependencies] and [build-dependencies]
+      # of every workspace crate against the crates it may use; a new crate must be added here.
+      # Dev-dependencies are free (core's tests use testkit, which builds on core).
+      - name: Crate graph (dependencies point downwards)
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          cargo metadata --locked --format-version 1 --no-deps | jq -r '
+            def low: ["paigares-ink", "paigares-model", "paigares-geom", "paigares-doc"];
+            def mid: low + ["paigares-store", "paigares-sync", "paigares-recognize", "paigares-export"];
+            def top: mid + ["paigares-core"];
+            def plugins: ["tauri-plugin-paigares-pen", "tauri-plugin-paigares-android"];
+            {
+              "paigares-ink": [],
+              "paigares-ink-wasm": ["paigares-ink"],
+              "paigares-model": ["paigares-ink"],
+              "paigares-geom": ["paigares-ink", "paigares-model"],
+              "paigares-doc": (low - ["paigares-doc"]),
+              "paigares-store": (low), "paigares-sync": (low),
+              "paigares-recognize": (low), "paigares-export": (low),
+              "paigares-core": (mid),
+              "paigares-server": (top),
+              "paigares-app": (top + plugins),
+              "paigares-import-v03": ["paigares-ink", "paigares-model", "paigares-doc"],
+              "paigares-testkit": ["paigares-ink", "paigares-model"],
+              "tauri-plugin-paigares-pen": [], "tauri-plugin-paigares-android": [],
+              "xtask": ["paigares-model"]
+            } as $allowed
+            | .packages[] | .name as $crate
+            | if ($allowed | has($crate) | not) then
+                "\($crate) is not in the crate-graph rule of ci.yml"
+              else
+                .dependencies[]
+                | select(.path != null and .kind != "dev")
+                | select(.name as $dep | $allowed[$crate] | index($dep) | not)
+                | "\($crate) must not depend on \(.name)"
+              end' >"$RUNNER_TEMP/crate-graph.txt"
+          if [ -s "$RUNNER_TEMP/crate-graph.txt" ]; then
+            sed 's/^/::error::/' "$RUNNER_TEMP/crate-graph.txt"
+            exit 1
+          fi
+          echo "Every crate depends only downwards."
+
       - name: Repository scripts (shellcheck, tool tests, process checks, release versions)
         if: steps.gate.outputs.run == 'true'
         run: |
@@ -154,17 +201,24 @@ jobs:
         if: steps.gate.outputs.run == 'true'
         run: cargo test --locked --doc
 
-      - name: WebAssembly builds (ink, model, geom, doc; core with the web feature)
+      - name: WebAssembly builds (ink, ink-wasm, model, geom, doc; core with the web feature)
         if: steps.gate.outputs.run == 'true'
         run: |
           cargo build --locked --target wasm32-unknown-unknown \
-            -p paigares-ink -p paigares-model -p paigares-geom -p paigares-doc
+            -p paigares-ink -p paigares-ink-wasm -p paigares-model -p paigares-geom -p paigares-doc
           cargo build --locked --target wasm32-unknown-unknown \
             -p paigares-core --no-default-features --features web
 
       - name: Themes and contrast gate
         if: steps.gate.outputs.run == 'true'
         run: cargo xtask themes --check
+
+      # Budget rows 7 and 9 against the core alone (docs/budgets.md): a release build of the core,
+      # a course of 100 pages written and reopened. The release artefacts come from the cache that
+      # pushes to main save.
+      - name: Budgets of the core (rows 7 and 9)
+        if: steps.gate.outputs.run == 'true'
+        run: cargo run --locked --release -p paigares-testkit --example budgets -- --check
 
       - name: Licences, advisories, bans, sources (cargo-deny)
         if: steps.gate.outputs.run == 'true'
@@ -173,6 +227,11 @@ jobs:
       - name: JavaScript dependencies
         if: steps.gate.outputs.run == 'true'
         run: pnpm install --frozen-lockfile
+
+      # The TypeScript of the API contract (packages/api/src/generated) equals the Rust types.
+      - name: Types of the API contract (xtask codegen)
+        if: steps.gate.outputs.run == 'true'
+        run: cargo xtask codegen --check
 
       - name: Build the JavaScript packages
         if: steps.gate.outputs.run == 'true'
@@ -222,9 +281,12 @@ jobs:
         name: Paths of the server image
         run: bash .github/scripts/changed.sh image
 
-      - name: Rust toolchain (for WebAssembly in the UI build)
+      # The UI build and the ink bench compile crates/ink/wasm (packages/ink/scripts/build-wasm.mjs).
+      - name: Rust toolchain with wasm32 (for the ink engine in the UI build)
         if: steps.gate.outputs.run == 'true'
-        run: rustup toolchain install --no-self-update
+        run: |
+          rustup toolchain install --no-self-update
+          rustup target add wasm32-unknown-unknown
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: steps.gate.outputs.run == 'true'
@@ -258,6 +320,12 @@ jobs:
       - name: End-to-end tests (Chromium, WebKit)
         if: steps.gate.outputs.run == 'true'
         run: pnpm run e2e
+
+      # Budget rows 1, 2 and 12 of the ink engine in Chromium (packages/ink/bench), alone on the
+      # runner after the e2e tests. It uses the Chromium installed above (same Playwright version).
+      - name: Ink engine bench (rows 1, 2 and 12)
+        if: steps.gate.outputs.run == 'true'
+        run: pnpm --filter @paigares/ink bench
 
       - name: Keep the Playwright report
         if: failure() && steps.gate.outputs.run == 'true'
@@ -302,6 +370,10 @@ jobs:
     defaults:
       run:
         shell: bash
+    env:
+      # The WebDriver server of the real-app tests on Linux (e2e/app); `cargo install` builds it
+      # once and the cache below keeps the binary.
+      TAURI_DRIVER_VERSION: "2.2.0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -314,7 +386,10 @@ jobs:
 
       - name: Rust toolchain (rust-toolchain.toml)
         if: steps.gate.outputs.run == 'true'
-        run: rustup toolchain install --no-self-update && rustc --version
+        run: |
+          rustup toolchain install --no-self-update
+          rustup target add wasm32-unknown-unknown
+          rustc --version
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: steps.gate.outputs.run == 'true'
@@ -340,13 +415,48 @@ jobs:
           cache: ${{ runner.os != 'Linux' && 'pnpm' || '' }}
 
       # Linux: the Tauri shell and the GTK pen plugin compile against WebKitGTK. pr-fast already
-      # builds the UI and runs the workspace tests on Linux, so this leg lints and tests the app.
-      - name: System libraries for the Linux app (WebKitGTK)
+      # runs the workspace tests on Linux, so this leg lints and tests the app, then starts it.
+      # The real-app tests need a display (Xvfb, with xauth for xvfb-run) and WebKitWebDriver
+      # (webkit2gtk-driver). The downloaded packages are kept between runs, a new cache entry
+      # per ISO week from main: apt fetches only what is missing or newer, and autoclean drops
+      # what the mirrors no longer offer.
+      - name: Week of the system package cache
+        id: week
+        if: steps.gate.outputs.run == 'true' && runner.os == 'Linux'
+        run: echo "id=$(date -u +%G-%V)" >>"$GITHUB_OUTPUT"
+
+      - name: Downloaded system packages from the cache
+        id: apt
+        if: steps.gate.outputs.run == 'true' && runner.os == 'Linux'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/apt-archives
+          key: apt-desktop-${{ runner.os }}-${{ runner.arch }}-${{ steps.week.outputs.id }}
+          restore-keys: apt-desktop-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: System libraries for the Linux app (WebKitGTK), a display and WebKitWebDriver
         if: steps.gate.outputs.run == 'true' && runner.os == 'Linux'
         run: |
+          archives="$HOME/.cache/apt-archives"
+          mkdir -p "$archives/partial"
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends \
-            libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libxdo-dev
+            -o Dir::Cache::Archives="$archives/" \
+            libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libxdo-dev \
+            webkit2gtk-driver xvfb xauth
+          sudo apt-get autoclean -qq -o Dir::Cache::Archives="$archives/"
+          # apt wrote the archives as root; the cache step reads them as the runner's user.
+          sudo rm -rf "$archives/partial" "$archives/lock"
+          sudo chown -R "$(id -u):$(id -g)" "$archives"
+
+      - name: Keep the downloaded system packages
+        if: >-
+          steps.gate.outputs.run == 'true' && runner.os == 'Linux' &&
+          github.ref == 'refs/heads/main' && steps.apt.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/apt-archives
+          key: apt-desktop-${{ runner.os }}-${{ runner.arch }}-${{ steps.week.outputs.id }}
 
       - name: Lints for the Linux app and its plugins
         if: steps.gate.outputs.run == 'true' && runner.os == 'Linux'
@@ -362,12 +472,57 @@ jobs:
           -p paigares-app -p tauri-plugin-paigares-pen -p tauri-plugin-paigares-android
 
       # Release builds embed packages/ui/dist (tauri.conf.json, frontendDist); building it here
-      # also checks the UI build on this system.
+      # also checks the UI build on this system. On Linux the real-app tests embed it too.
       - name: Build the UI
-        if: steps.gate.outputs.run == 'true' && runner.os != 'Linux'
+        if: steps.gate.outputs.run == 'true'
         run: |
           pnpm install --frozen-lockfile
           pnpm run build
+
+      # The real app (docs/runbooks/test-1.md, "The real-app tests"): the paigares-app binary
+      # with the UI it embeds, the core on SQLite and the pen plugin, under Xvfb, driven through
+      # tauri-driver and WebKitWebDriver. First start, a stroke, undo and redo, trash and
+      # restore, a restart, kill -9 after a stroke, events between sessions, the pen helper.
+      - name: tauri-driver from the cache
+        id: tauri-driver
+        if: steps.gate.outputs.run == 'true' && runner.os == 'Linux'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/tauri-driver
+          key: tauri-driver-${{ runner.os }}-${{ runner.arch }}-${{ env.TAURI_DRIVER_VERSION }}
+
+      # `cargo install` compiles in a target directory of its own, which rust-cache does not
+      # keep: without the cache above every run would build tauri-driver from source.
+      - name: tauri-driver
+        if: >-
+          steps.gate.outputs.run == 'true' && runner.os == 'Linux' &&
+          steps.tauri-driver.outputs.cache-hit != 'true'
+        run: cargo install --locked --force tauri-driver --version "$TAURI_DRIVER_VERSION"
+
+      - name: Keep tauri-driver
+        if: >-
+          steps.gate.outputs.run == 'true' && runner.os == 'Linux' &&
+          github.ref == 'refs/heads/main' && steps.tauri-driver.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/tauri-driver
+          key: tauri-driver-${{ runner.os }}-${{ runner.arch }}-${{ env.TAURI_DRIVER_VERSION }}
+
+      # run.sh builds the UI again (a second or two) and the app with the UI embedded, then
+      # runs e2e/app/app.test.ts with node --test, one test at a time.
+      - name: Real-app tests on Linux (Xvfb, tauri-driver, WebKitWebDriver)
+        if: steps.gate.outputs.run == 'true' && runner.os == 'Linux'
+        timeout-minutes: 10
+        run: bash e2e/app/run.sh
+
+      - name: Keep the screenshots of the real-app tests
+        if: failure() && steps.gate.outputs.run == 'true' && runner.os == 'Linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-test-results
+          path: e2e/app/test-results/
+          retention-days: 14
+          if-no-files-found: ignore
 
       - name: Build the app
         if: steps.gate.outputs.run == 'true' && runner.os != 'Linux'
@@ -378,8 +533,9 @@ jobs:
         if: steps.gate.outputs.run == 'true' && runner.os != 'Linux'
         run: cargo nextest run --locked --workspace --exclude paigares-server --exclude xtask --no-fail-fast
 
-      # App smoke test (M1): start the built app under tauri-driver on Windows and WebdriverIO on
-      # macOS and wait for the library screen. Added with the first screen.
+      # App smoke test on Windows and macOS (M1): start the built app under tauri-driver on
+      # Windows and WebdriverIO on macOS and wait for the library screen. Linux has its real-app
+      # tests above.
 
   android:
     name: android
@@ -397,11 +553,11 @@ jobs:
         name: Paths
         run: bash .github/scripts/changed.sh android
 
-      - name: Rust toolchain with the Android targets
+      - name: Rust toolchain with the Android targets and wasm32 (ink engine in the UI build)
         if: steps.gate.outputs.run == 'true'
         run: |
           rustup toolchain install --no-self-update
-          rustup target add aarch64-linux-android x86_64-linux-android
+          rustup target add aarch64-linux-android x86_64-linux-android wasm32-unknown-unknown
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: steps.gate.outputs.run == 'true'

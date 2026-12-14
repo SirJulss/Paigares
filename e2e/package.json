@@ -7,7 +7,7 @@
   "type": "module",
   "scripts": {
     "e2e": "playwright test",
-    "check": "tsc -p ."
+    "check": "tsc -p . && tsc -p app"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.1",

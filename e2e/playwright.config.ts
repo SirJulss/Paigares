@@ -26,7 +26,7 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   webServer: {
-    command: `pnpm --filter @paigares/ui build && pnpm --filter @paigares/ui exec vite preview --host 127.0.0.1 --port ${port} --strictPort`,
+    command: `pnpm --filter @paigares/ui build && pnpm --filter @paigares/ui exec vite preview --host 127.0.0.1 --port ${port} --strictPort --bypass-lock`,
     url: `http://127.0.0.1:${port}`,
     reuseExistingServer: !ci,
     timeout: 120_000,
