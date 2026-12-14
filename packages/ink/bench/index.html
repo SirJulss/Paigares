@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Paigares ink bench</title>
+    <link rel="icon" href="data:," />
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #e8e8e6;
+      }
+      #host {
+        position: absolute;
+        inset: 0;
+      }
+    </style>
+    <script>
+      // Budget row 12: count every timer and animation frame that fires, from before any
+      // other script runs.
+      (() => {
+        const wakeups = { timeout: 0, interval: 0, frame: 0, idle: 0 };
+        window.__wakeups = wakeups;
+        const wrap = (name, key) => {
+          const original = window[name];
+          if (typeof original !== 'function') return;
+          window[name] = (callback, ...rest) =>
+            original.call(
+              window,
+              (...args) => {
+                wakeups[key] += 1;
+                return callback(...args);
+              },
+              ...rest,
+            );
+        };
+        wrap('setTimeout', 'timeout');
+        wrap('setInterval', 'interval');
+        wrap('requestAnimationFrame', 'frame');
+        wrap('requestIdleCallback', 'idle');
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="host"></div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
