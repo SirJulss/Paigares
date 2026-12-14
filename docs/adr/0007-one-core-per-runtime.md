@@ -1,6 +1,6 @@
 # ADR-0007: One core per runtime
 
-**Status:** Accepted
+**Status:** Accepted; the session model question is answered by [ADR-0038](0038-undo-journal-and-session-replicas.md)
 
 **Date:** 2026-12-13
 

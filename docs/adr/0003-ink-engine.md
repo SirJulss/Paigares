@@ -1,6 +1,6 @@
 # ADR-0003: Ink engine
 
-**Status:** Accepted
+**Status:** Accepted; partly superseded by [ADR-0037](0037-ink-live-layer-and-tiles.md) (live layer, tiles)
 
 **Date:** 2026-12-13
 

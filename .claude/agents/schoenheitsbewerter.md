@@ -108,3 +108,4 @@ Then **Five most important changes**, ordered by effect per effort. Each names t
 - No filler and no "a success overall". Name what is good only when it has to survive a change.
 - Do not invent functions. If you cannot tell what an element is for, say so; that is a finding in itself.
 - The same standard for every viewport. A desktop layout that only gets smaller on the phone is not a phone layout.
+- The owner decided these on 13 December 2026; they are not findings: the slashed zero of the UI font (Atkinson Hyperlegible Next has no other zero), and highlighter bands on dark paper as dark, opaque tones (the contrast gate keeps every ink on them at 4.5:1), while pen dots and swatches show the bright base colour.

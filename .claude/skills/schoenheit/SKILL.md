@@ -6,9 +6,9 @@ argument-hint: "<screen id> [...] | --milestone <Mn>"
 
 # Schönheits- und Praktikabilitätsrunde (v2)
 
-The round of the plan (`docs/plan.md`, "Qualität", steps 1 to 11; ADR-0034). A screen continues only at 9 of 10.
+The round of the plan (`docs/plan.md`, "Qualität", steps 1 to 11; ADR-0034). A frequent screen continues only at 9 of 10, a rare one at 8 (ADR-0036, step 7).
 
-Changes from v1 in Paigares 0.3: control budgets 8/12/12 instead of 8/14/18, targets 48 dp instead of 44 px, two raters plus anchors instead of one rater, a pass rule, at most three loops, and the evidence kept in the repository.
+Changes from v1 in Paigares 0.3: control budgets 8/12/12 instead of 8/14/18, targets 48 dp instead of 44 px, two raters plus anchors instead of one rater, a tiered pass rule, at most three loops, and the evidence kept in the repository.
 
 ## 1. When
 
@@ -24,8 +24,8 @@ Changes from v1 in Paigares 0.3: control budgets 8/12/12 instead of 8/14/18, tar
 
 ## 3. Screenshots and metrics
 
-1. Start the demo server on a loopback port: `paigares serve --demo` (fixed fixture data; arrives with `tools/beauty-shots` v2 in M1).
-2. Run `tools/beauty-shots` v2 for the screen: house theme light and dark, at 412×915, 800×1280, 1280×800 and R1's resolution (`docs/devices.md`), plus `metrics.json`. Shots go to the scratch folder or a CI artifact, never into the repository.
+1. `tools/beauty-shots` v2 builds `@paigares/ui` and serves it with `vite preview` on a loopback port, with the MockBackend's fixed demo data (`?mock=demo`; `?mock=empty` and `?mock=fail` for the empty and error states). It stops the server itself.
+2. Run it for the screen (`node tools/beauty-shots/shoot.mjs --screens <id> --out <scratch folder>`): house theme light and dark, at 412×915, 800×1280, 1280×800 and R1's resolution (`docs/devices.md`), plus `metrics.json`. Shots go to the scratch folder or a CI artifact, never into the repository. The round measures at `--scale 1`; pictures for the owner use `--scale 2`.
 3. App-only states (edge-to-edge insets, pen hover, camera, model download, Linux helper) come from the owner's devices through `adb exec-out screencap` and `grim`. Ask the owner when a state needs one.
 4. **Full matrix** (milestone end, release): 360×800, 412×915, 915×412, 800×1280, 1280×800, R1 landscape and 1920×1080; about 30 screens and states, among them "Diagramm prüfen", "Blatt abgeben" and "Folie mit Tinte, dunkles Thema"; German, plus English and the 35 % longer pseudo-locale on two sizes; the 17 other themes on Bibliothek and Schreiben.
 
@@ -71,12 +71,21 @@ Their findings count for the 9: a 9 allows at most one cosmetic finding in total
 
 ## 7. Pass rule
 
+**Tier.** The round decides the tier before the raters run, from the frequencies of the registry actions the screen shows at rest, as listed in its `docs/screens/<id>.md`:
+
+- **Frequent:** at least one of them has frequency M or L (Editor, Bibliothek, Kurs, the reader, "Zu prüfen", card study). The bar is 9.
+- **Rare:** all of them have frequency W or R (Einstellungen, Papierkorb, Export, Koppeln). The bar is 8.
+
+Navigation that every screen carries (`nav.back`, `more.open`) does not decide the tier; otherwise every screen would be frequent. The screens ADR-0036 names keep the tier it gives them: Editor, Bibliothek, Kurs, the reader, „Zu prüfen“ and card study are frequent; Einstellungen, Papierkorb, Export and Koppeln are rare.
+
+Write the tier and the actions it rests on into `summary.md`. If the spec lists no actions, the round does not start. The caps of step 4 and the loop apply to both tiers.
+
 A screen passes when, for every screen × viewport:
 
-- the counted Minimalismus, Gesamtwirkung hell, Gesamtwirkung dunkel and Praktikabilität are all ≥ 9;
+- the counted Minimalismus, Gesamtwirkung hell, Gesamtwirkung dunkel and Praktikabilität are all ≥ the bar of its tier (9 frequent, 8 rare);
 - „Ist zu viel auf dem Bildschirm?“ is Nein;
 - no cap applies and no metric got worse;
-- in the full matrix, the 17 other themes reach Gesamtwirkung ≥ 9 on Bibliothek and Schreiben.
+- in the full matrix, the 17 other themes reach Gesamtwirkung ≥ 9 on Bibliothek and Schreiben (both are frequent screens).
 
 ## 8. Loop
 
@@ -84,7 +93,9 @@ If the screen fails, `ui-design-review:ui-polish` makes the five changes with th
 
 ## 9. Blocked
 
-If a screen is still below 9 after the third loop, it is blocked, and so is every screen that builds on it; no dependent UI work starts. Report to the owner in German: screenshots, scores, the remaining findings and two or three options with their consequences (accept with a written exception and an issue, cut the feature, or redesign). The owner decides within 48 h. The decision goes into `decision.md` in the round's folder.
+**A rare screen** still below 8 after the third loop is never blocked and never holds a release: turn its open findings into issues and list them with their links in `summary.md`. No owner decision is needed.
+
+**A frequent screen** still below 9 after the third loop is blocked, and so is every screen that builds on it; no dependent UI work starts. Report to the owner in German: screenshots, scores, the remaining findings and two or three options with their consequences (accept with a written exception and an issue, cut the feature, or redesign). The owner decides within 48 h. The decision goes into `decision.md` in the round's folder.
 
 ## 10. Evidence
 

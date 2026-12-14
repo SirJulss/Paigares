@@ -12,8 +12,9 @@ Rules for agents working in this repository. Paigares 1.0 is a pen-first, offlin
   - `product-spec.md`: flows.
 
   Record every such decision as one line in `docs/plan.md`, in the same pull request.
-- **Decisions live in `docs/adr/`** (ADR-0001 to ADR-0035, index in its README). An Accepted ADR changes only through a new ADR that supersedes it. A Proposed ADR waits for its spike (`docs/spikes.md`); do not build on a fallback before the spike has decided.
+- **Decisions live in `docs/adr/`** (ADR-0001 to ADR-0036, index in its README). An Accepted ADR changes only through a new ADR that supersedes it. A Proposed ADR waits for its spike (`docs/spikes.md`); do not build on a fallback before the spike has decided.
 - **Scope:** the plan's scope table ("Umfang") is the only source for what ships when (v1, v1.1, später, nie). Build nothing marked v1.1, später or nie, and add nothing the table does not list; ask the owner instead.
+- **Collaboration with other people** (more accounts, roles, presence, writing together) comes after v1.0 (decided 13 December 2026). v1.0 syncs only the owner's own devices. Author per stroke, peer binding and access checks stay in the data model, so nothing has to migrate later.
 - **Paigares 0.3** lives on the branch `v0.3`. Port its behaviour and proven code where the plan's section "Übernahme aus 0.3" says so, never its architecture. Never change 0.3.
 
 ## 2. Where things live
@@ -54,7 +55,16 @@ Rules for agents working in this repository. Paigares 1.0 is a pen-first, offlin
 
 ## 4. Process rules
 
-- **No screen without a spec and a passed beauty round.** A pull request that adds or changes a screen needs `docs/screens/<id>.md` first and merges only after the round passed: the lower score of two raters is at least 9 in Minimalismus, Gesamtwirkung (light and dark) and Praktikabilität, and "Ist zu viel auf dem Bildschirm?" is Nein. Run the skill `schoenheit`; the evidence goes to a new `docs/reviews/<id>/<date>/` whose `summary.md` says `Result: pass`. Label the pull request `ui`. CI (`.github/scripts/pr-checks.sh`) fails a pull request that touches `packages/ui/src/{screens,components,styles}/`, `packages/ui/index.html` or `packages/design/` without the label `ui` or `no-visual-change`, and a `ui` pull request without that round. After three failed loops the screen is blocked until the owner decides.
+- **No screen without a spec and a passed beauty round.** A pull request that adds or changes a screen needs `docs/screens/<id>.md` first and merges only after the round passed: the lower score of two raters is at least the tier's bar in Minimalismus, Gesamtwirkung (light and dark) and Praktikabilität, and "Ist zu viel auf dem Bildschirm?" is Nein. Run the skill `schoenheit`; the evidence goes to a new `docs/reviews/<id>/<date>/` whose `summary.md` says `Result: pass`. Label the pull request `ui`. CI (`.github/scripts/pr-checks.sh`) fails a pull request that touches `packages/ui/src/{screens,components,styles}/`, `packages/ui/index.html` or `packages/design/` without the label `ui` or `no-visual-change`, and a `ui` pull request without that round. After three failed loops a frequent screen is blocked until the owner decides.
+- **The beauty gate has two tiers** (ADR-0036). Screens with actions of frequency M or L (Editor, Bibliothek, Kurs, the reader, "Zu prüfen", card study) need 9. Rare screens with only W and R actions (Einstellungen, Papierkorb, Export, Koppeln) pass with 8, never block a release, and their open findings become issues.
+- **Use before build.** Every version survives one of the owner's real lectures before the next feature block starts. The owner's verdict after it outweighs any rating round.
+- **Lecture tests as a normal student.** In the lecture the owner only writes, never debugs. Whatever fails there is a product bug, and every lost stroke is P0. After each lecture the owner answers three questions: what disturbed the writing, was anything lost, and was everything searched for found.
+- **The three biggest annoyances first.** The three things that disturb writing most in a lecture test become the next release; new features wait until they are fixed.
+- **A dependency needs a reason.** A library enters the product only when it meets a concrete need better than our own code would. Its ADR names that need and how updates, failures and compatibility are handled.
+- **No infrastructure in advance.** The lab, `tools/devicecheck`, the camera rig and nightly runs come only when a release needs them.
+- **Models are interchangeable.** Recognition goes only through the `Recognizer` interface; prompts and models live in `models/manifest.toml`. Switching a model changes no product code.
+- **Uncertain readings export as ink** until the owner confirms them.
+- **Notation:** versions always with v (v0.4, v1.0); dates written out ("1 January 2027").
 - **A regression test before every fix.** A `bug` pull request contains a test that fails on the base and passes with the fix; the `regression-proof` job checks it. Bugs only Playwright can show link the failing run. Minimised crash inputs join the fuzz corpus.
 - **Budgets are gates.** The rows in `docs/budgets.md` never get worse. A PR row that is missed fails the pull request; a nightly row opens a `perf-regression` issue, and no `v*` tag is set while it is open. A new hot path brings its measurement.
 - **The only required check is `ci-ok`.** It passes when every lane (`pr-fast`, `pr-e2e`, `desktop`, `android`) passed or had nothing to do.
@@ -98,7 +108,9 @@ Read `.ux-profile.md` before any UI work; its exceptions (trash is not destructi
 
 - Paigares is MIT. Bundled dependencies may use MIT, Apache-2.0, BSD, ISC, Zlib and OFL. The owner also allowed on 13.12.2026: Unicode-3.0 (data only), CC0-1.0 (only as an alternative licence), the SQLite public-domain dedication, and the GUST Font License for unmodified New Computer Modern fonts.
 - MPL-2.0 only as a named, unmodified exception: axe-core (tests only) and the Tauri dependencies option-ext, cssparser, selectors and dtoa-short.
-- Anything else is a named exception for one crate or package in `deny.toml` or `packages/ui/scripts/check-licences.mjs`, never an entry in the global allow list. The exceptions found on the first build await the owner's decision (`docs/status/m0-scaffold.md`) and sit in the block "pending owner decision" of `deny.toml`: MPL-2.0 for cssparser-macros, imbl and imbl-sized-chunks; BSL-1.0 for xxhash-rust, clipboard-win and error-code; Unicode-3.0 for the ICU4X code crates that url brings in; CC0-1.0 alone for tiny-keccak (build time only); Apache-2.0 WITH LLVM-exception alone for target-lexicon (build time only). Pull requests pass with them; a release does not (`.github/scripts/release-gates.sh` cuts the block out).
+- Anything else is a named exception for one crate or package in `deny.toml` or `packages/ui/scripts/check-licences.mjs`, never an entry in the global allow list. The owner approved these exceptions on 13.12.2026, each named per crate in `deny.toml`: MPL-2.0 for imbl, imbl-sized-chunks and cssparser-macros (used unmodified); BSL-1.0 for xxhash-rust, clipboard-win and error-code; Unicode-3.0 for the ICU4X code crates that url brings in; CC0-1.0 alone for tiny-keccak (build time only); Apache-2.0 WITH LLVM-exception alone for target-lexicon (build time only). The block "pending owner decision" of `deny.toml` is empty and stays for later finds; `.github/scripts/release-gates.sh` cuts it out, so a release never ships an undecided licence.
+- Typst data, under the same rule (notice only): the W3C Document License (HTML, ARIA and MathML data) and CC0-1.0 (ICC profiles) are allowed.
+- PDF text font: NewCM10-Book (GUST Font License), not NewCM10-Regular (GPL-3.0 with font exception). CI downloads it from CTAN, pinned by SHA-256. If Book turns out not to be under GUST, the PDF uses Libertinus Serif (OFL).
 - Nothing GPL or LGPL in a bundle: no CeTZ, no AppImage; TeX Live only in the optional `latexd` container. rustls uses `rustls-platform-verifier`, never `webpki-roots`.
 - Model weights trained on non-commercial data are never bundled or mirrored; they are an opt-in download behind a licence notice (ADR-0013).
 - `cargo deny check`, the npm licence script and `cargo xtask licenses` (from M1, also for fonts and the model manifest; until then it exits with code 2) are the gate. Ported code keeps its notice (`THIRD_PARTY_NOTICES.md`).
@@ -122,7 +134,8 @@ pnpm install
 pnpm run build && pnpm run test     # the Svelte UI and its packages, Vitest
 pnpm run check && pnpm run lint     # svelte-check and tsc; ESLint and Prettier
 pnpm run i18n:check                 # German and English key parity, glossary
-pnpm run e2e                        # Playwright
+pnpm run e2e                        # Playwright, Chromium and WebKit
+pnpm run e2e -- --project=chromium  # Chromium only (PLAYWRIGHT_CHROMIUM_EXECUTABLE for a local Chromium)
 node tools/behave-audit/index.mjs   # behave audit against ui-ux-baseline.json
 bash .github/scripts/pr-checks.test.sh       # the pull-request process checks
 bash .github/scripts/release-gates.sh        # what a release needs beyond ci-ok (owner decisions)
