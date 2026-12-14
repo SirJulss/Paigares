@@ -23,6 +23,7 @@ Notable changes to Paigares, newest first. The format follows [Keep a Changelog]
 - Your data folder and its database are readable only by your account on Linux, including the files SQLite keeps beside it.
 - The editor centres the page when it fits the window; zoomed in past the window's width, the page scrolls sideways. The page indicator sits inside the page's top corner, and ink you write while a page is still loading stays on the screen.
 - A lecture you wrote in without scrolling reopens when you start the app again.
+- Switching the language waits until every stroke is saved: while Paigares retries a save, the window keeps its language, and no waiting stroke is lost.
 - A pen contact whose end is lost does not freeze the editor: the next press closes it, its ink is kept, and a window that loses focus ends the stroke and saves it.
 - Dates in English read "6 Dec 2026"; German keeps "06.12.2026". Pen summaries in English read "Highlighter, yellow".
 - Courses and Trash fit phones: messages sit right under the title, and in Trash "Restore" and the row menu get their own line under the name. Settings shows its title and back button while the data loads, and Courses its title, menu and a placeholder.
