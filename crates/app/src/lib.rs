@@ -345,7 +345,16 @@ mod tests {
                 cmd: cmd.into(),
                 callback: CallbackFn(0),
                 error: CallbackFn(1),
-                url: "tauri://localhost".parse().unwrap(),
+                // The app's own origin: Windows serves the app from http://tauri.localhost, the
+                // other platforms from tauri://localhost. Any other origin counts as remote, and
+                // the capabilities grant nothing to a remote origin.
+                url: if cfg!(windows) {
+                    "http://tauri.localhost"
+                } else {
+                    "tauri://localhost"
+                }
+                .parse()
+                .unwrap(),
                 body,
                 headers: Default::default(),
                 invoke_key: INVOKE_KEY.to_string(),
