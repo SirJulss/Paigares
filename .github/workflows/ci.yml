@@ -317,6 +317,12 @@ jobs:
         if: steps.gate.outputs.run == 'true'
         run: pnpm --filter @paigares/e2e exec playwright install --with-deps chromium webkit
 
+      # The UI imports the ink engine's WASM module, a build product that is not committed; the
+      # Playwright web server builds only the UI, so the module is built here first.
+      - name: Ink engine WASM
+        if: steps.gate.outputs.run == 'true'
+        run: pnpm --filter @paigares/ink build
+
       - name: End-to-end tests (Chromium, WebKit)
         if: steps.gate.outputs.run == 'true'
         run: pnpm run e2e
