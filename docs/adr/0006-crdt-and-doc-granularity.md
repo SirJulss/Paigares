@@ -1,6 +1,6 @@
 # ADR-0006: CRDT and doc granularity
 
-**Status:** Proposed (decided after SP-LORO, which runs as part of Test 2)
+**Status:** Proposed (decided after SP-LORO, which runs as part of Test 2); the undo bullet is partly superseded by [ADR-0038](0038-undo-journal-and-session-replicas.md)
 
 **Date:** 2026-12-13
 

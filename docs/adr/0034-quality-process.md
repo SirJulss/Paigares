@@ -1,6 +1,6 @@
 # ADR-0034: Quality process
 
-**Status:** Accepted
+**Status:** Accepted. Partly superseded by [ADR-0036](0036-tiered-beauty-gate.md) (the pass rule of the beauty round: 9 for frequent screens, 8 for rare ones).
 
 **Date:** 2026-12-13
 

@@ -1,6 +1,6 @@
 # ADR-0017: No local HTTP
 
-**Status:** Proposed (decided after SP-IPC-ANDROID)
+**Status:** Proposed (decided after SP-IPC-ANDROID); the command list is partly superseded by [ADR-0039](0039-ipc-surface-test1.md)
 
 **Date:** 2026-12-13
 
