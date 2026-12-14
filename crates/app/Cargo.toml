@@ -43,5 +43,11 @@ tauri-plugin-paigares-android.workspace = true
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-single-instance = { workspace = true, features = ["deep-link"] }
 
+[dev-dependencies]
+# The mock runtime: the commands run over Tauri's IPC without a window system.
+tauri = { workspace = true, features = ["test"] }
+paigares-ink.workspace = true
+paigares-testkit.workspace = true
+
 [lints]
 workspace = true
