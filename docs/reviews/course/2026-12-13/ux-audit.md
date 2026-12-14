@@ -1,0 +1,15 @@
+# ux-audit: Kurs, loop 3 (uncalibrated)
+Scope: Course.svelte, 48 German and 48 English shots (412x915, 800x1280, 1280x800, R1; ready, menu, rename, paper, empty, error; light and dark), loading by hand (shots-extra), axe on 24 states, Playwright e2e (chromium), behave-audit. Profile exceptions E1 to E3 applied.
+
+Compliant: Detail pattern; 3 controls at rest (budget 8/12/12), none unregistered; type sizes 14, 16, 26, weights 400, 500, 600, no overflow, no console errors, smallest font 14; Tab order Zurück, Mitschreiben, Mehr, rows at 412 and 1280 (AC6); Mitschreiben keeps one place in the empty state (header, foot at 412); toast sits at the bottom, the meta line is no longer covered; empty meta line names only the paper; error state has a heading plus Erneut versuchen and Zurück; behave-audit: no count above baseline, 0 hits (also none in theme.ts and engine.ts); e2e chromium 14 of 14 pass (one run lost two tests to a dropped preview server, the repeat passed); axe: no serious or critical.
+
+Findings
+1. Rename field target: the textarea is 32 px high at 800, 1280 and R1 (metric: 32 < 48 touch, 32 < 40 mouse). The surrounding title box is 40 to 48 px, but the hit box measured is the textarea (x 292, y 16, w 504, h 32 inside a box y 12, h 40 at 1280). New since loop 2 (was 48 and 40).
+2. AC3: Esc does not restore the old name. At 1280 and 412: Umbenennen, type "Neuer Name", Esc: the field closes and the H1 reads "Neuer Name". The Escape handler sets renaming=false; the textarea unmounts and its onblur calls saveRename with the draft. Enter saving works; invalid name keeps the edit open with "Gib dem Kurs einen Namen.".
+3. AC5: Rückgängig on the "liegt im Papierkorb" toast does not bring the course back (library 7 rows, 6 after trashing, still 6 after Rückgängig and 1.5 s). Unchanged since loop 1; code in packages/ui/src/lib, outside the screen.
+4. AC4: Ctrl+Z while focus is in the Paper popover leaves "8 Vorlesungen, Liniert, A4"; with focus outside the popover it restores "Kariert 5 mm". Unchanged since loop 2.
+5. Spec state not captured: the spec's States table lists Loading (`course-loading`, latency=1500); tools/beauty-shots/states.mjs has no such state. A hand shot (shots-extra/course-loading-412.png, -1280.png) shows the header skeleton and three skeleton rows, with Mitschreiben (enabled-looking) and the ⋮ already visible.
+6. English dates: en-GB and en-US both render "06/12/2026, 1 page" (day first) for 6 December. The spec's English copy is month first (12/15/2026); a US reader reads 12 June. Unchanged.
+7. Error state ratchet: controls at rest 1 to 2, type sizes [16] to [16, 26], weights 3 instead of 2 at all four sizes. Within every cap and spec-driven (heading and retry added in polish 3), listed for the ratchet.
+8. Cosmetic: row dates keep the font's slashed zero ("06.12.2026", "2026", "01.11.2026"); the owner decision is open since polish 3.
+9. Cosmetic: the open ⋮ menu (`.floating`) is outside any landmark (axe `region`, moderate, best-practice) at every width.

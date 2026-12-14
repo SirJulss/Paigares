@@ -1,0 +1,94 @@
+# Screen: Einstellungen (Settings)
+
+| Field | Value |
+| --- | --- |
+| Id | `settings` |
+| Milestone | Test 1 (20 December 2026) |
+| Scope tier | v1; Test 1 shows only Darstellung, Sprache, Schreiben and the Linux pen helper |
+| Spec status | built; the official beauty round has not run |
+| Depends on | none |
+
+## Job
+
+A few times per semester the student changes the theme, the language, a saved pen, the gestures, the writing hand or the finger mode; mostly on R1 with pen or mouse. A rare screen (tier 8).
+
+## Pattern
+
+- **Pattern:** Settings (Pattern 5). One column capped at the page width, stacked sections; no section nav (three short sections; at 1280 × 800 Darstellung and Sprache fit with the start of Schreiben, the rest is one scroll away).
+- **Anatomy:** header: ‹ Zurück, H1 "Einstellungen". Sections:
+  1. **Darstellung:** System, Hell, Dunkel as a segmented control (its name "Hell oder dunkel" is for assistive technology only; the section heading names it on screen); the theme fields Helles Thema and Dunkles Thema, only the one the chosen mode uses (both for System), each the name (the select's label) over the select; the select holds the variants of its tone (19 in total; "angepasst" marks adjusted ones), drawn as the app's field with the rows' chevron turned down instead of the native arrow, and leads with the theme's swatch as its icon: a small chip of the theme's paper with three ink dots rendered in that theme, so a light theme stays a small spot in dark mode. The swatch is a picture inside the field, not a separate control. With System, side by side from medium, stacked 16 px apart on phones.
+  2. **Sprache:** System, Deutsch, English (radio group; "System" as in Darstellung); a hint that the app reloads.
+  3. **Schreiben:** Stifte (four rows: dot with a ring in the strong border colour, an ink in its own colour and a highlighter in its bright base colour, `--hl-<id>-swatch`, the same on light and dark (owner decision E8); name and summary ("Füller, Tinte"; English in sentence case, "Fountain pen, ink"), a chevron pointing down (it unfolds in place, it does not lead away); each row unfolds the same pen editor as the editor's popover in place below it, as a disclosure, so it never covers another section; here it takes the row's full width and, where the row is at least 560 px wide, splits into two columns: Stiftart (one segmented control, with the note "Der Füller reagiert auf Druck." under it for the Füller) beside Farbe and Breite; where the row is at least 660 px wide, the four pen types stand in one row across the top and Farbe and Breite share the row below, so both columns end together; one row open at a time, the chevron turns up, the opened editor scrolls just into view, Escape folds it and returns focus to the row); Gesten (two switches whose right edge lines up with the Stifte card and the theme fields; only the label text keeps the 65ch measure); Schreibhand (Rechts, Links); Mit dem Finger schreiben (Automatisch, Immer); Linux-Stifthelfer (Automatisch, Aus), shown only in the desktop app on Linux (not in the browser, not on Android).
+- Every control saves itself (`prefs.set`), no save button; a failure shows under the control and the old value returns.
+- **Narrow line:** one column at full width; the theme fields stack; the pen editor stays one column.
+- **Headings:** section headings in `type-h3`; the group headings Stifte and Gesten in `type-label`, like the field labels, with extra space above. Four type sizes on the screen.
+
+## Behaves
+
+| Container | Behave key | Trigger | What the user sees |
+| --- | --- | --- | --- |
+| Page | `page.loading` | `prefs.get` after 100 ms | the shell mounts the screen without waiting for the session or the preferences: the header with Zurück at once; three skeleton sections after 100 ms, shaped like the real ones (a heading bar over the segmented control and the theme fields; over the language control and its hint; over the Stifte label and the four pen rows); the busy region is a named section |
+| | `page.ready` | loaded | the form |
+| | `page.error` | `prefs.get` failed | "Die Einstellungen ließen sich nicht laden. Deine Notizen sind auf diesem Gerät sicher." with Erneut versuchen, no card around it |
+| Control | `status.error` | `prefs.set` failed | "Die Einstellung ließ sich nicht speichern. Versuche es erneut." under the control |
+
+## Compare
+
+No real product opened (UXKIN unreachable). Platform settings lists group by topic with instant toggles; Paigares does the same and keeps only what Test 1 can do.
+
+## Copy
+
+| Key | Deutsch | English |
+| --- | --- | --- |
+| `settings_title` | Einstellungen | Settings |
+| `settings_load_error` | Die Einstellungen ließen sich nicht laden. Deine Notizen sind auf diesem Gerät sicher. | Settings could not be loaded. Your notes are safe on this device. |
+| `settings_appearance`, `appearance_mode` | Darstellung; Hell oder dunkel | Appearance; Light or dark |
+| `theme_light`, `theme_dark` | Helles Thema; Dunkles Thema | Light theme; Dark theme |
+| `settings_language`, `language_hint` | Sprache; Paigares lädt neu, sobald du die Sprache wechselst. | Language; Paigares reloads when you switch the language. |
+| `settings_pens`, `settings_gestures` | Stifte; Gesten | Pens; Gestures |
+| `gesture_taps` | Mit zwei Fingern tippen macht rückgängig, mit drei wiederholt | Two-finger tap undoes, three-finger tap redoes |
+| `gesture_barrel` | Stift umdrehen oder Seitentaste drücken radiert | Eraser end and barrel button erase |
+| `settings_hand`, `hand_hint` | Schreibhand; Die Auswahlleiste erscheint auf der Seite der freien Hand. | Writing hand; The selection bar appears on the side of your free hand. |
+| `settings_finger`, `finger_hint` | Mit dem Finger schreiben; Ein Finger schreibt, bis Paigares einen Stift erkennt. Danach scrollen Finger nur. | Write with finger; A finger writes until Paigares detects a pen. … |
+| `settings_pen_helper`, `helper_hint` | Linux-Stifthelfer; Liefert Druck, Neigung und das Radierende. … | Linux pen helper; … |
+
+## Registry actions
+
+| Action id | Label de / en | Icon | Shortcut | Frequency here | Compact | Medium | Expanded | Visible when |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `nav.back` | Zurück / Back | chevron-left | Alt+← | L | header | header | header | |
+
+The form controls are the rows of the Settings pattern (list content); they carry `data-place="row"` and do not count against the budget. Controls at rest: 1.
+
+## States
+
+| State | How to reach it | Screenshot name |
+| --- | --- | --- |
+| Ready | `#/settings` | `settings-ready` |
+| Pen editor open (in place) | Stifte › Stift 2 | `settings-pen` |
+| Loading | `latency=1500` | `settings-loading` |
+| Error | `?mock=fail` | `settings-error` |
+| Dark theme | all above | `*-dark` |
+
+## Acceptance criteria
+
+1. Choosing Dunkel sets `data-theme="paigares-dark"` at once and survives a reload.
+2. Choosing a dark theme variant changes its swatch and, while dark, the whole app.
+3. Choosing English stores the choice and reloads into English.
+4. Turning off the tap gesture stops two-finger undo in the editor.
+5. Keyboard alone reaches every control in reading order; arrow keys move within radio groups.
+
+## Performance
+
+Row 5: each change is one call.
+
+## Beauty round
+
+| Date | Loop | Minimalismus | Gesamtwirkung hell | Gesamtwirkung dunkel | Praktikabilität | Zu viel? | Result | Evidence |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 13 December 2026 | 3 | 8 | 8 | 7 | 6 | Nein | pass (uncalibrated), tier 8, below the bar after three loops; open findings become issues | [docs/reviews/settings/2026-12-13/](../reviews/settings/2026-12-13/summary.md) |
+| 13 December 2026 (fresh round) | 2 | 8 | 8 | 8 | 8 | Nein | pass (uncalibrated), tier 8, every score at the bar; open findings become issues | [docs/reviews/settings/2026-12-13-2/](../reviews/settings/2026-12-13-2/summary.md) |
+
+## Open questions
+
+1. The Linux pen helper row is decided by the Tauri shell plus `navigator.userAgent`; the app shell could report the platform instead.
