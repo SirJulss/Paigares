@@ -374,9 +374,10 @@ with other time stamps, and orders the grid does not hold). The grid test does n
     twice where it was less, and one switches a healthy helper off where the revision before
     did not. In 5 healthy orders a whole short contact is lost that the revision before kept:
     a tap or a stroke of about 15 ms (R511, S1449, S1680, R2720, S1833), which in writing is a
-    dot such as the one on an i. WebKitGTK's source suggests it stamps events with the window
-    system's event time (the sample time), so this limit should not apply; the R1 checklist
-    checks it first.
+    dot such as the one on an i. WebKitGTK's source (2.50 and 2.52: `monotonicTimeForEvent` in
+    `Source/WebKit/Shared/gtk/WebEventFactory.cpp`) stamps mouse and pointer events with the GDK
+    event time, the sample time, so this limit should not apply; the R1 checklist checks it
+    first.
   - After a silent helper the seam is cut too late: what the mouse lags is drawn twice. 1,423
     fault orders draw more than 20 ms twice and more than the revision before, which drew
     2 ms at most twice in 1,394 of them; the largest is 262 ms. 2 orders lose over 300 ms

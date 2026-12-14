@@ -73,7 +73,10 @@ ADR-0002.
 - Which buttons GDK reports for BTN_STYLUS, BTN_STYLUS2 and BTN_STYLUS3, and whether a desktop's
   tablet settings remap them before GTK sees them.
 - Whether WebKitGTK 2.52 dispatches the DOM `pointerdown` after the helper's down reaches JS
-  (the watchdog covers the other order), and whether it sets `pointerType: 'pen'`.
+  (the watchdog covers the other order). Its source answers the pointer type: every GDK button
+  and motion event becomes a mouse event, `pointerType: 'mouse'` with force 0
+  (`Source/WebKit/Shared/gtk/WebEventFactory.cpp`, branches `webkitglib/2.50` and `2.52`), which is what
+  the receiver expects.
 - Whether proximity-out events carry the pen's device on every compositor (the handler accepts
   them without one).
 - X11: GDK's XInput2 backend sends no proximity events at all. The helper announces the pen at
@@ -84,7 +87,7 @@ ADR-0002.
 
 ## R1 checklist (about one hour, the day before or on the morning of the lecture)
 
-Before: install the test build (`docs/runbooks/test-1.md`) and start it from a terminal with `RUST_LOG=info`. Open a course, a lecture and the editor. Keep a pen and the free hand ready, and write the result of every step into the table at the end: pass, fail, and a number or a note where asked.
+Before: install the test build (`docs/runbooks/test-1.md`) and start it from a terminal (`paigares-next`), so that warnings of GTK and WebKitGTK stay visible; the app itself writes no log yet. Open a course, a lecture and the editor. Keep a pen and the free hand ready, and write the result of every step into the table at the end: pass, fail, and a number or a note where asked.
 
 1. **The tablet is there (2 minutes).** `wayland-info | grep -i tablet` lists `zwp_tablet_manager_v2`. Under niri, check that the screen's digitizer is mapped to the built-in display (`input { tablet { ... } }`).
 2. **Pressure (5 minutes).** Write five slow strokes with the Füller, from the lightest touch to firm. The line gets thicker and thinner smoothly, without steps. Note whether the lightest touch draws at all.
@@ -99,7 +102,7 @@ Before: install the test build (`docs/runbooks/test-1.md`) and start it from a t
    - **A seam drawn twice.** Somewhere in a long stroke the line is darker or thicker for a few millimetres, as if two strokes lay on each other. It matters most right after the hint appeared.
 9. **Feel of the latency (3 minutes).** Write a word fast, then a long zigzag. The line stays under the tip without lag or gaps. With the developer's debug build, `source.latency()` in the WebView console gives p50, p95 and max (target p95 ≤ 4 ms).
 10. **Switch the helper off (5 minutes).** In Einstellungen, set "Linux-Stifthelfer" to "Aus". The pen still writes, now without pressure and tilt, and the eraser end writes like the tip. Set it back to "Automatisch": pressure returns without a restart. Then quit and start with `PAIGARES_PEN_GTK=0`: writing works without pressure. If the helper disturbs your writing in the lecture, this is the way out: setting "Aus" costs you pressure, tilt, the eraser end and the barrel buttons (outside the canvas they then act like a right click), but no ink.
-11. **The time stamp of the pointer events (for the developer, with the test build).** The new switch-off rule trusts that WebKitGTK stamps the pen's mouse events with the time the pen was sampled, not with the time they are delivered. The app has no screen that shows this. The developer reads it from the test build: while the pen writes, log `performance.now() - event.timeStamp` for the pointer events on the canvas. Values that grow when the page is busy mean sample time; values that stay near 0 mean delivery time. Until then the answer is open. If the stamps are delivery times, the effect also reaches a healthy helper: in the simulator's replays 692 of 4,254 healthy orders count missed contacts, 408 draw ink twice, 6 draw up to 42 ms twice, and one switches a healthy helper off. After a silent helper the seam can be drawn twice for up to 262 ms (item 8). This is not a step for you in the lecture.
+11. **The time stamp of the pointer events (for the developer).** The new switch-off rule trusts that WebKitGTK stamps the pen's mouse events with the time the pen was sampled, not with the time they are delivered. WebKitGTK's source says it does: `monotonicTimeForEvent` in `Source/WebKit/Shared/gtk/WebEventFactory.cpp` (branches `webkitglib/2.50` and `2.52`) takes the GDK event time, and WebCore's mouse and pointer events keep it (`MouseEvent.cpp`, `PointerEvent.cpp`); only an event without a time gets the time of delivery. This holds where the compositor's event times run on the monotonic clock, as WebKit itself assumes. The developer can confirm it from a build with the console: while the pen writes, log `performance.now() - event.timeStamp` for the pointer events on the canvas. Values that grow when the page is busy mean sample time; values that stay near 0 mean delivery time. Were they delivery times, the effect would also reach a healthy helper: in the simulator's replays 692 of 4,254 healthy orders count missed contacts, 408 draw ink twice, 6 draw up to 42 ms twice, and one switches a healthy helper off. After a silent helper the seam can be drawn twice for up to 262 ms (item 8). This is not a step for you in the lecture.
 
 Write the results per desktop into this file (a table: step, result, numbers) and attach a `libinput record` of one stroke if something looks wrong. Under GNOME and KDE (Fedora live USB), do items 1 to 7 and 10 only.
 
