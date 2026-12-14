@@ -61,7 +61,7 @@ ADR-0002.
 | The Rust encoder and the TypeScript decoder agree | golden file `crates/plugin-pen-gtk/fixtures/wire-v1.json`, read by both test suites | pass |
 | Real GTK handler: classification through a real `GdkDeviceTool`, idle flush, barrel buttons stopped, mouse ignored, off switch, compression off on the window chain | `xvfb-run cargo test -p tauri-plugin-paigares-pen` (synthetic events through the `event` signal) | pass |
 | Proximity events on the toplevel's GdkWindow reach the helper through `gtk_main_do_event`, once, and only the helper of that toplevel; a late subscriber is told of a pen in range | the same test | pass |
-| A helper contact on a bar above the canvas draws and erases nothing, in a real browser | `packages/ink/bench/regressions.spec.ts` with `?helper=1` (Chromium) | pass |
+| A helper contact on a bar above the canvas draws and erases nothing, in a real browser | `packages/ink/bench/regressions.spec.ts` with `?source=gtk&bar=1` (Chromium) | pass |
 | Receiver: mapping through the visual viewport, ping offset, suppression only while active, 150 ms tail, watchdog and degrade, `Aus`, forced off, missing plugin | Vitest, `linux-helper.test.ts` | pass |
 
 ## Not verified here

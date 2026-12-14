@@ -1,15 +1,17 @@
 // The bench page: one engine on three A4 pages, driven by bench/*.spec.ts with synthetic pen
 // events. `?renderer=main` paints tiles on the main thread, `?strokes=N` fills the first page
 // with N strokes before the test starts, `?listen=late` leaves the engine without listeners
-// until the test calls `bench.listen()` (an editor that is still loading), `?penSeen=0` starts
-// as on a device that has not seen a pen yet, and `?helper=1` reads the pen through the Linux
-// helper's source under a 56 px bar, with the test in the helper's place (`bench.helper`).
+// until the test calls `bench.listen()` (an editor that is still loading), `?penSeen=0`
+// starts as on a device that has not seen a pen yet, and `?source=gtk` gives the engine the
+// Linux pen helper's source over a bridge the test drives (`bench.helper`); with `&bar=1` a
+// 56 px bar like the editor's lies over the top of the page.
 
 import { IdGenerator, type InkRecord } from '@paigares/api';
 import {
   A4_HEIGHT,
   InkEngine,
   createLinuxHelperSource,
+  type HelperState,
   type InkOp,
   type InkTheme,
   type LinuxHelperSource,
@@ -53,8 +55,57 @@ export interface Bench {
   events: string[];
   /** Starts listening to the engine (`?listen=late`); does nothing the second time. */
   listen: () => void;
-  /** `?helper=1`, once the source has subscribed: takes one wire message of the pen helper. */
-  helper: ((message: number[]) => void) | undefined;
+  /** The pen helper the test plays (`?source=gtk`). */
+  helper?: FakeHelper;
+}
+
+/** The native pen helper, played by the test: what it would send over its Channel. */
+export interface FakeHelper {
+  /**
+   * One helper message of wire format v1: `phase` 0 hover, 1 down, 2 move, 3 up, 4 cancel,
+   * 5 proximity in, 6 proximity out; one sample at (x, y) in client px, taken now or at
+   * `sampledAt` (a message that was held up), with pressure and tilt. Proximity messages carry
+   * no sample.
+   */
+  send(phase: number, x?: number, y?: number, sampledAt?: number): void;
+  /** One wire message as it is (crates/plugin-pen-gtk/src/map.rs). */
+  message(raw: number[]): void;
+  state(): HelperState;
+  /** How often the helper gave up for the session. */
+  degraded: number;
+}
+
+/** A helper source whose plugin is this page: subscribed, clock offset zero. */
+function fakeHelper(): { source: LinuxHelperSource; helper: FakeHelper } {
+  let deliver: ((message: unknown) => void) | undefined;
+  const status = { backend: 'wayland', tabletSeat: true, enabled: true, forcedOff: false };
+  const helper: FakeHelper = {
+    send(phase, x = 0, y = 0, sampledAt = performance.now()) {
+      const t = sampledAt;
+      const proximity = phase === 5 || phase === 6;
+      const sample = proximity ? [] : [x, y, 32768, 0, 0, 0];
+      deliver?.([1, phase, 0, proximity ? 0 : 6, 1, t, t, proximity ? 0 : 1, ...sample]);
+    },
+    message: (raw) => deliver?.(raw),
+    state: () => source.state(),
+    degraded: 0,
+  };
+  const source = createLinuxHelperSource({
+    bridge: {
+      invoke<T>(cmd: string): Promise<T> {
+        const name = cmd.replace('plugin:paigares-pen|', '');
+        if (name === 'now') return Promise.resolve(performance.now() as T);
+        if (name === 'status' || name === 'set_enabled') return Promise.resolve(status as T);
+        return Promise.resolve(undefined as T);
+      },
+      channel(onMessage) {
+        deliver = onMessage;
+        return {};
+      },
+    },
+    onDegraded: () => helper.degraded++,
+  });
+  return { source, helper };
 }
 
 declare global {
@@ -70,32 +121,19 @@ async function start(): Promise<void> {
   const host = document.getElementById('host');
   if (!host) throw new Error('no host element');
   const ids = new IdGenerator();
-  let helper: ((message: number[]) => void) | undefined;
-  let source: LinuxHelperSource | undefined;
-  if (params.get('helper') === '1') {
+  const gtk = params.get('source') === 'gtk' ? fakeHelper() : undefined;
+  if (params.get('bar') === '1') {
     // The helper reports the pen over the whole WebView, also where something lies on top of
     // the canvas: here a bar like the editor's.
     const bar = document.createElement('div');
     bar.id = 'bar';
     bar.style.cssText = 'position: fixed; left: 0; right: 0; top: 0; height: 56px; z-index: 1';
     document.body.appendChild(bar);
-    const status = { backend: 'wayland', tabletSeat: true, enabled: true, forcedOff: false };
-    source = createLinuxHelperSource({
-      bridge: {
-        // The helper's clock is the page's here.
-        invoke: <T>(cmd: string) =>
-          Promise.resolve((cmd.endsWith('|now') ? performance.now() : status) as T),
-        channel: (onMessage) => {
-          helper = onMessage;
-          return {};
-        },
-      },
-    });
   }
   const engine = await InkEngine.mount(host, {
     theme,
     ids,
-    ...(source ? { source } : {}),
+    ...(gtk ? { source: gtk.source } : {}),
     renderer: params.get('renderer') === 'main' ? 'main' : 'worker',
     penSeen: params.get('penSeen') !== '0',
   });
@@ -118,16 +156,11 @@ async function start(): Promise<void> {
     engine.on('fallback', (f) => events.push(`fallback ${f.reason}`));
   };
   if (params.get('listen') !== 'late') listen();
-  window.bench = {
-    engine,
-    pages,
-    ops,
-    events,
-    listen,
-    get helper() {
-      return source?.state().subscribed ? helper : undefined;
-    },
-  };
+  if (gtk) {
+    // The source subscribes after a few round trips to its plugin.
+    while (!gtk.source.state().subscribed) await new Promise((resolve) => setTimeout(resolve, 0));
+  }
+  window.bench = { engine, pages, ops, events, listen, ...(gtk ? { helper: gtk.helper } : {}) };
 
   // A page of handwriting: N strokes written through the engine itself, then handed back as
   // if they came from the core.

@@ -10,10 +10,34 @@
 // - suppresses `contextmenu`, `auxclick`, the middle button and wry's back/forward mouseups while
 //   the helper reports the pen, so the barrel button opens no menu and navigates nowhere;
 // - falls back to Pointer Events when no helper samples arrive, when the helper misses contacts
-//   (a watchdog), or when the setting "Linux-Stifthelfer" is `Aus`.
+//   or falls silent in one (a watchdog), or when the setting "Linux-Stifthelfer" is `Aus`.
 //
-// It runs no timer while idle: the watchdog's 50 ms timeout exists only after a DOM contact the
-// helper did not announce, and the clock resyncs when the pen comes into range.
+// Who draws a contact is decided at its start: the helper draws what it announces, and the
+// emulated mouse of that contact is dropped. Four things go wrong, and each has one answer:
+//
+// - The helper does not announce a DOM contact within {@link WATCHDOG_MS}: the DOM draws it
+//   and it counts as missed; after {@link MAX_DEGRADED} the helper is off for the session.
+// - The helper reports such a contact afterwards: a `down` that was sampled before the DOM's
+//   press could have been given up on is a late report and is not drawn a second time.
+// - The mouse arrives after the helper has finished the contact (WebKit's emulated mouse lags
+//   up to 100 ms, more than a tap or the gap to the next contact lasts). A press that was
+//   sampled inside a contact the helper drew is that contact's mouse, whenever it arrives, and
+//   is dropped. Should it write on at a time for which the helper has drawn nothing, it waits
+//   for the helper like a new press.
+// - The helper falls silent inside a contact it draws (it died, or its Channel is held up).
+//   Nothing is decided while the mouse is down: a helper that is only late draws everything
+//   it sampled. But when the mouse has lifted, stays up, and the helper still shows the
+//   contact and stays silent, it is gone: the helper is off for the session, and what the
+//   mouse reported since the helper's last sample is drawn after all. So the pen never stops
+//   writing and the stroke the helper died in is whole.
+//
+// The helper reports the pen wherever it touches the window, Pointer Events only what hits the
+// canvas. A helper contact that starts on a bar or a popover is therefore no stroke: the page
+// is asked once per pen down what lies under the tip.
+//
+// It runs no timer while idle: the watchdog's timeout exists only after a DOM contact the
+// helper did not announce and after a lift it did not report, and the clock resyncs when the
+// pen comes into range.
 //
 // Every editor mounts a source of its own. The clock offset belongs to the helper, not to a
 // source: sources that share a {@link ClockSync} measure it once and reuse it while it is
@@ -48,6 +72,32 @@ export const WATCHDOG_MS = 50;
  * helper messages of a short tap can be evaluated before WebKit delivers the tap's mouse-down.
  */
 export const LATE_DOM_MS = 100;
+/**
+ * When the emulated mouse lifts while the helper still shows the contact, the helper has until
+ * this many ms after its last message to say anything, and at least {@link WATCHDOG_MS} (a page
+ * that was busy handles the mouse's events and the helper's messages in one burst, in any
+ * order). After that it is gone and off for the session.
+ *
+ * While the pen moves a message arrives at least every 8 ms, so 250 ms are 30 messages in a
+ * row. A pen that holds still sends nothing, but then its mouse does not lift for good: a
+ * mouse that goes down again meanwhile is not judged before its next lift.
+ */
+export const STALE_CONTACT_MS = 250;
+/**
+ * What the mouse reported closer than this many CSS px to where the helper last saw the pen is
+ * not drawn when the helper is gone: it is the helper's last sample once more, and would be a
+ * dot on the end of the helper's stroke.
+ */
+export const STALE_MOVE_PX = 3;
+/**
+ * A press of the mouse that was sampled inside a contact the helper drew, or this many ms
+ * beside it, is that contact's emulated mouse, however late it arrives. The two clocks agree
+ * to about 5 ms after a sync, and a pen needs at least a sample interval (8 ms) to lift and
+ * touch again.
+ */
+export const COVER_MS = 8;
+/** How many of the contacts the helper drew last are remembered for that: 100 ms of taps. */
+const COVER_CONTACTS = 16;
 /** After this many missed contacts the helper is off for the session. */
 export const MAX_DEGRADED = 3;
 /**
@@ -274,7 +324,10 @@ export interface LinuxHelperOptions {
   mode?: PenHelperMode;
   /** The source for touch and the mouse; default: Pointer Events. */
   dom?: InputSource;
-  /** The helper missed contacts {@link MAX_DEGRADED} times and is off for this session. */
+  /**
+   * The helper is off for this session: it missed contacts {@link MAX_DEGRADED} times, or it
+   * fell silent inside a contact.
+   */
   onDegraded?(): void;
   /** The clock sync to use and renew; default: one of this source's own. */
   sync?: ClockSync;
@@ -352,7 +405,16 @@ class GtkSource implements LinuxHelperSource {
   readonly #sync: ClockSync;
   #syncing = false;
   #near = false;
+  /** The helper reports a contact. */
   #stroke = false;
+  /**
+   * Whether the helper draws that contact. It does not draw the late report of a contact that
+   * was drawn from the DOM, a contact that begins while the DOM draws one, and one outside the
+   * canvas.
+   */
+  #drawn = false;
+  /** When the helper's last message arrived, on the page clock. */
+  #lastMessage = Number.NEGATIVE_INFINITY;
   #lastOut = Number.NEGATIVE_INFINITY;
   #last: { x: number; y: number } | undefined;
   #lastPressure = Number.NaN;
@@ -360,8 +422,13 @@ class GtkSource implements LinuxHelperSource {
   readonly #latency = new Float64Array(LATENCY_RING);
   #latencyCount = 0;
   #attached: { sink: InputSink; view: Window | null } | undefined;
-  /** Ends the current contact the helper reported (setMode off mid-stroke). */
+  /** Ends the stroke of the contact the helper draws: `cancel`, so the engine keeps it. */
   #cancelStroke: (() => void) | undefined;
+  /**
+   * The pen the engine was last told of, while it has not been told that it left range. The
+   * engine keeps touches away while a pen is in range, and only this source can end that.
+   */
+  #inRange: { pointerId: number; kind: SampleBatch['kind'] } | undefined;
 
   constructor(options: LinuxHelperOptions) {
     this.#bridge = options.bridge;
@@ -434,26 +501,44 @@ class GtkSource implements LinuxHelperSource {
 
     // ----- the DOM path, filtered -----
 
-    /** DOM pointers the pen made while the helper reports it: dropped until they end. */
-    const dropped = new Set<number>();
-    /** A DOM contact waiting for the helper's down (watchdog). */
-    let waiting: { id: number; batches: SampleBatch[]; timer: unknown } | undefined;
-    /** A DOM contact drawn from the DOM because the helper missed it. */
+    /**
+     * DOM pointers the pen made while the helper reports it: dropped until they end. The value
+     * says whether the press arrived after the contact it belongs to ({@link COVER_MS}).
+     */
+    const dropped = new Map<number, boolean>();
+    /**
+     * What waits for the helper (watchdog): a DOM contact for its `down`; or (`silent`) the
+     * emulated mouse of a contact the helper draws, which has lifted, for any word of it.
+     */
+    let waiting:
+      { id: number; batches: SampleBatch[]; timer: unknown; silent: boolean } | undefined;
+    /**
+     * What the emulated mouse of the contact the helper draws has reported since the helper
+     * last spoke. It is dropped, and drawn after all if the helper turns out to be gone.
+     */
+    const tail: SampleBatch[] = [];
+    /** A DOM contact drawn from the DOM because the helper does not draw it. */
     let degradedId: number | undefined;
     /** Whether the helper's current contact has its DOM contact already. */
     let matched = false;
     /** When the helper finished a contact that no DOM contact was matched to. */
     let unmatchedEnd = Number.NEGATIVE_INFINITY;
-    /** The helper's current contact began beside the target: on a bar or a popover over it. */
-    let outside = false;
-
-    /** Whether the page has the target, or something inside it, at a client position. */
-    const onTarget = (x: number, y: number): boolean => {
-      // Without a position or a hit test (not in a browser) every contact counts.
-      if (!Number.isFinite(x) || !Number.isFinite(y)) return true;
-      const hit = doc?.elementFromPoint?.(x, y);
-      return hit === undefined || (hit !== null && target.contains(hit));
-    };
+    /**
+     * When the newest press that is drawn from the DOM was sampled. A helper `down` sampled
+     * less than {@link WATCHDOG_MS} after it is a late report, of that contact or of an older
+     * one: the DOM has drawn it.
+     */
+    let domPressAt = Number.NEGATIVE_INFINITY;
+    /**
+     * The contacts the helper drew last, as the sample times of their first and their newest
+     * sample.
+     */
+    const drew: { from: number; to: number }[] = [];
+    const timeOf = (b: SampleBatch) =>
+      b.samples[b.samples.length - SAMPLE_STRIDE + SampleField.time] as number;
+    /** Whether the helper drew a contact at the time `b` was sampled. */
+    const covers = (b: SampleBatch): boolean =>
+      drew.some((c) => timeOf(b) >= c.from - COVER_MS && timeOf(b) <= c.to + COVER_MS);
 
     const withHelperPressure = (b: SampleBatch): SampleBatch => {
       // Plan fallback 1: positions from the DOM, pressure from the helper while it has some.
@@ -466,20 +551,58 @@ class GtkSource implements LinuxHelperSource {
       return { ...b, samples, pressure: true };
     };
 
+    /** `batches` of the emulated mouse wait `ms` for the helper to speak. */
+    const wait = (batches: SampleBatch[], silent: boolean, ms: number) => {
+      const id = batches[0]?.pointerId;
+      if (id === undefined) return;
+      waiting = { id, batches, timer: this.#clock.setTimeout(giveUp, ms), silent };
+    };
+
+    /** Draws `batches` of the mouse from the DOM; `off` switches the helper off first. */
+    const draw = (batches: SampleBatch[], off: boolean) => {
+      off &&= this.#subscribed;
+      // Stopping ends the stroke the helper drew where it was, and the engine keeps it.
+      if (off) this.#stop(false);
+      for (const b of batches) {
+        degradedId = isEnd(b.phase) ? undefined : b.pointerId;
+        sink.batch(withHelperPressure(b));
+      }
+      if (off) this.#onDegraded?.();
+    };
+
+    /** The helper did not report the contact that begins with `batches`: the DOM draws it. */
+    const miss = (batches: SampleBatch[]) => {
+      this.#degraded++;
+      if (batches[0]) domPressAt = timeOf(batches[0]);
+      draw(batches, this.#degraded >= MAX_DEGRADED);
+    };
+
+    /** The helper said nothing in time: what waited is drawn from the DOM. */
     const giveUp = () => {
       if (!waiting) return;
       const w = waiting;
       waiting = undefined;
-      this.#degraded++;
-      degradedId = w.id;
-      for (const b of w.batches) {
-        if (isEnd(b.phase)) degradedId = undefined;
-        sink.batch(withHelperPressure(b));
+      if (!w.silent) {
+        miss(w.batches);
+        return;
       }
-      if (this.#degraded >= MAX_DEGRADED && this.#subscribed) {
-        this.#stop(false);
-        this.#onDegraded?.();
-      }
+      // The helper shows a contact its mouse has lifted from, and stayed silent: it is gone.
+      // The mouse's part begins where the helper's ends: the mouse may lag the helper, so
+      // what the helper sampled itself is left out, and so is what the mouse reported where
+      // the helper last saw the pen.
+      const until = drew.at(-1)?.to ?? Number.NEGATIVE_INFINITY;
+      const rest = w.batches.filter((b) => timeOf(b) > until);
+      while (rest[0] && (isEnd(rest[0].phase) || near(rest[0]))) rest.shift();
+      if (rest[0]) rest[0] = { ...rest[0], phase: 'down' };
+      draw(rest, true);
+    };
+
+    /** Whether the mouse is where the helper last saw the pen ({@link STALE_MOVE_PX}). */
+    const near = (b: SampleBatch): boolean => {
+      const o = b.samples.length - SAMPLE_STRIDE;
+      const dx = (b.samples[o + SampleField.x] as number) - (this.#last?.x ?? Number.NaN);
+      const dy = (b.samples[o + SampleField.y] as number) - (this.#last?.y ?? Number.NaN);
+      return Math.hypot(dx, dy) < STALE_MOVE_PX;
     };
 
     const fromDom: InputSink = {
@@ -489,8 +612,31 @@ class GtkSource implements LinuxHelperSource {
           return;
         }
         const id = b.pointerId;
-        if (dropped.has(id)) {
+        if (waiting?.silent && waiting.id === id) {
+          // The mouse is down again: it had not lifted for good (it pressed twice, or the next
+          // contact began). The helper is judged at the next lift.
+          this.#clock.clearTimeout(waiting.timer);
+          tail.push(...waiting.batches);
+          waiting = undefined;
+        }
+        const late = dropped.get(id);
+        if (late !== undefined) {
           if (isEnd(b.phase)) dropped.delete(id);
+          // A mouse that reports no button does not touch: its lift was lost.
+          if (b.phase === 'move' && b.buttons === 0) return;
+          if (late && !this.#stroke && b.phase === 'move' && !covers(b)) {
+            // It writes at a time for which the helper has drawn nothing: it is not the mouse
+            // of the contact it was taken for. It waits for the helper like a new press.
+            dropped.delete(id);
+            wait([{ ...b, phase: 'down' }], false, WATCHDOG_MS);
+          }
+          if (!this.#stroke || !this.#drawn) return;
+          tail.push(b);
+          if (b.phase === 'up') {
+            // The mouse has lifted and the helper still shows the contact: it has to speak.
+            const ms = this.#lastMessage + STALE_CONTACT_MS - this.#clock.now();
+            wait(tail.splice(0), true, Math.max(WATCHDOG_MS, ms));
+          }
           return;
         }
         if (waiting?.id === id) {
@@ -506,43 +652,56 @@ class GtkSource implements LinuxHelperSource {
           sink.batch(b);
           return;
         }
-        // The helper reports the pen: this DOM input is the pen's mouse emulation.
-        if (b.phase === 'down') {
-          if (this.#stroke) {
-            dropped.add(id);
-            matched = true;
-          } else if (outside) {
-            // The helper's contact was taken for one beside the target, but the page gave it
-            // to the target. The page's hit test decides: this contact is drawn from the DOM.
-            degradedId = id;
-            sink.batch(withHelperPressure(b));
-          } else if (this.#clock.now() - unmatchedEnd <= LATE_DOM_MS) {
-            // The helper drew this tap already and its up came before this down. One helper
-            // contact takes one DOM contact: the next one waits for its own.
-            dropped.add(id);
-            unmatchedEnd = Number.NEGATIVE_INFINITY;
-          } else {
-            waiting = {
-              id,
-              batches: [b],
-              timer: this.#clock.setTimeout(giveUp, WATCHDOG_MS),
-            };
-          }
+        // The helper reports the pen: this DOM input is the pen's mouse emulation. Its hover,
+        // its moves without a contact and its leave are dropped.
+        if (b.phase !== 'down') return;
+        if (this.#stroke && !this.#drawn) {
+          // The helper does not draw the contact it reports, so this press is not that
+          // contact's emulated mouse: it is on the canvas and is drawn from here.
+          domPressAt = timeOf(b);
+          degradedId = id;
+          sink.batch(withHelperPressure(b));
+        } else if (this.#stroke) {
+          dropped.set(id, false);
+          matched = true;
+          tail.push(b);
+        } else if (this.#clock.now() - unmatchedEnd <= LATE_DOM_MS) {
+          // The helper drew this tap already and its up came before this down. One helper
+          // contact takes one DOM contact: the next one waits for its own.
+          dropped.set(id, false);
+          unmatchedEnd = Number.NEGATIVE_INFINITY;
+        } else if (covers(b)) {
+          // A mouse that lags by more than a contact: the helper drew this one a while ago.
+          dropped.set(id, true);
+        } else {
+          wait([b], false, WATCHDOG_MS);
         }
-        // Hover, moves without a contact and leave of the emulated mouse are dropped.
       },
       caps: () => sink.caps?.(this.caps),
     };
 
-    /** The helper announced a contact: a DOM contact waiting for it is the same one. */
-    const helperDown = () => {
-      matched = waiting !== undefined;
-      unmatchedEnd = Number.NEGATIVE_INFINITY;
+    /** The helper spoke in time: what waited for it is its contact's emulated mouse. */
+    const answer = () => {
       if (!waiting) return;
       this.#clock.clearTimeout(waiting.timer);
-      const ended = waiting.batches.some((b) => isEnd(b.phase));
-      if (!ended) dropped.add(waiting.id);
+      const last = waiting.batches.at(-1);
+      if (last && !isEnd(last.phase)) dropped.set(waiting.id, false);
       waiting = undefined;
+    };
+
+    /**
+     * Whether a helper contact that starts with `batch` is on the canvas: the page has the
+     * target, or something inside it, under the tip. One hit test, at pen down only.
+     */
+    const hits = (batch: SampleBatch): boolean => {
+      const x = batch.samples[SampleField.x];
+      const y = batch.samples[SampleField.y];
+      // Without a position or a hit test (not in a browser) every contact counts. The hit
+      // test throws when it is asked for a position that is no number.
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return true;
+      if (typeof doc?.elementFromPoint !== 'function') return true;
+      const under = doc.elementFromPoint(x as number, y as number);
+      return under !== null && target.contains(under);
     };
 
     // ----- the helper path -----
@@ -568,6 +727,13 @@ class GtkSource implements LinuxHelperSource {
       const msg = decodeMessage(raw);
       if (!msg) return;
       const now = this.#clock.now();
+      // A helper that speaks is not gone: its contact's mouse stays dropped.
+      this.#lastMessage = now;
+      tail.length = 0;
+      if (waiting?.silent) answer();
+      // A message cannot arrive before it was sent: then the helper's clock is ahead of what
+      // the pings said.
+      if (msg.flush - now > this.#sync.offset) this.#sync.offset = msg.flush - now;
       this.#recordLatency(now - (msg.flush - this.#sync.offset));
       this.#verified = true;
       const eraser = msg.tool === 1;
@@ -592,32 +758,39 @@ class GtkSource implements LinuxHelperSource {
         this.#near = true;
       }
       const batch = toBatch(msg, this.#sync.offset, vvOf(), this.#last);
-      if (!batch) return;
-      const ends = msg.phase === WirePhase.up || msg.phase === WirePhase.cancel;
       if (msg.phase === WirePhase.down) {
-        // The helper sees the pen over the whole WebView, the page only where the target is
-        // on top. A contact is on the page when the DOM gave it to the target already (it
-        // waits here) or the page has the target under it; a tap on a bar or in a popover is
-        // none. One hit test, at pen-down only.
-        outside =
-          waiting === undefined &&
-          !onTarget(batch.samples[SampleField.x] as number, batch.samples[SampleField.y] as number);
-      }
-      /** A message of a contact beside the target: nothing of it reaches the sink. */
-      const beside = outside && (ends || batch.phase === 'down' || batch.phase === 'move');
-      if (batch.phase !== 'down' && batch.phase !== 'move') outside = false;
-      if (msg.phase === WirePhase.down && !beside) {
         this.#stroke = true;
-        helperDown();
+        unmatchedEnd = Number.NEGATIVE_INFINITY;
+        const at = batch ? timeOf(batch) : now;
+        const late = at < domPressAt + WATCHDOG_MS;
+        // The helper sees the pen over the whole WebView, the page only where the target is
+        // on top. A DOM contact that waits for this down is on the canvas: the page gave it to
+        // the target. Otherwise the page is asked what lies under the tip; a tap on a bar or
+        // in a popover is no stroke.
+        this.#drawn =
+          degradedId === undefined &&
+          !late &&
+          (waiting !== undefined || (batch !== undefined && hits(batch)));
+        matched = this.#drawn && waiting !== undefined;
+        if (this.#drawn) {
+          answer();
+          if (drew.push({ from: at, to: at }) > COVER_CONTACTS) drew.shift();
+        }
       }
-      // A contact the watchdog gave to the DOM stays with the DOM.
-      const skip = degradedId !== undefined && (msg.phase !== WirePhase.hover || this.#stroke);
+      const ends = msg.phase === WirePhase.up || msg.phase === WirePhase.cancel;
+      const contact = this.#stroke && this.#drawn ? drew.at(-1) : undefined;
+      // Not for the engine: a contact the helper does not draw, and a contact the watchdog
+      // gave to the DOM, which stays with the DOM.
+      const skip =
+        (this.#stroke && !this.#drawn && msg.phase !== WirePhase.hover) ||
+        (degradedId !== undefined && (msg.phase !== WirePhase.hover || this.#stroke));
       if (ends && this.#stroke) {
         // Drawn by the helper with no DOM contact seen so far: it may still be on its way.
         if (!matched && !skip) unmatchedEnd = now;
         matched = false;
       }
       if (ends) this.#stroke = false;
+      if (!batch) return;
       const n = batch.samples.length / SAMPLE_STRIDE;
       if (n > 0) {
         const o = (n - 1) * SAMPLE_STRIDE;
@@ -629,9 +802,14 @@ class GtkSource implements LinuxHelperSource {
           this.#lastPressure = batch.samples[o + SampleField.pressure] as number;
           this.#lastPressureAt = now;
         }
+        if (contact && batch.phase !== 'hover' && batch.phase !== 'leave') {
+          contact.to = timeOf(batch);
+        }
       }
-      if (beside || (skip && batch.phase !== 'leave')) return;
+      if (skip && batch.phase !== 'leave') return;
       sink.batch(batch);
+      this.#inRange =
+        batch.phase === 'leave' ? undefined : { pointerId: batch.pointerId, kind: batch.kind };
       if (batch.phase === 'down') {
         const { pointerId, kind } = batch;
         const at = batch.samples.slice(0, SAMPLE_STRIDE);
@@ -669,6 +847,8 @@ class GtkSource implements LinuxHelperSource {
     if (this.#mode === 'auto') this.#start();
 
     return () => {
+      // The engine goes away with its own state: nothing to tell it about the pen's range.
+      this.#inRange = undefined;
       this.#stop(false);
       if (waiting) this.#clock.clearTimeout(waiting.timer);
       waiting = undefined;
@@ -736,6 +916,31 @@ class GtkSource implements LinuxHelperSource {
     });
   }
 
+  /**
+   * Tells the engine that the pen the helper reported has left range. The helper will not say
+   * so once it is stopped, and a pen that stays in range for the engine keeps every touch away
+   * for good: no finger would scroll again.
+   */
+  #leaveRange(): void {
+    const pen = this.#inRange;
+    const sink = this.#attached?.sink;
+    this.#inRange = undefined;
+    if (!pen || !sink) return;
+    const samples = new Float64Array(SAMPLE_STRIDE).fill(Number.NaN);
+    samples[SampleField.x] = this.#last?.x ?? 0;
+    samples[SampleField.y] = this.#last?.y ?? 0;
+    samples[SampleField.time] = this.#clock.now();
+    sink.batch({
+      ...pen,
+      phase: 'leave',
+      buttons: 0,
+      pressure: false,
+      tilt: false,
+      contactSize: false,
+      samples,
+    });
+  }
+
   /** Stops receiving; `disable` also switches the native helper off (setting `Aus`). */
   #stop(disable: boolean): void {
     this.#generation++;
@@ -743,6 +948,7 @@ class GtkSource implements LinuxHelperSource {
     this.#subscribed = false;
     this.#cancelStroke?.();
     this.#cancelStroke = undefined;
+    this.#leaveRange();
     this.#near = false;
     this.#stroke = false;
     this.#lastOut = Number.NEGATIVE_INFINITY;

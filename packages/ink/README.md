@@ -277,9 +277,173 @@ What a contact does is decided by `InputController`, not by the source:
   cancels the touch, when a second finger lands, and when the pen arrives. The dot of a mouse
   contact that began less than 150 ms before a pen contact is dropped too: it is the pen's own
   emulated mouse.
+- **A listener that throws at pen down** does not cost the stroke: the contact starts all the
+  same, and its lift always completes.
 - **An editor that closes:** call `engine.finishStroke()` before removing the listeners and
   before `destroy()`. It ends a stroke in progress and emits its `op`; `destroy()` alone drops
   a live stroke.
+
+### The Linux pen helper
+
+`createLinuxHelperSource({ bridge })` (`src/input/linux-helper.ts`) takes the pen from the GTK
+helper next to the WebView and leaves touch and the mouse to Pointer Events. WebKitGTK reports
+the same pen as a mouse as well, up to 100 ms after the helper. Who draws a contact is decided
+at its start:
+
+- **The helper draws what it announces.** From its `down` to its `up` or `cancel` the emulated
+  mouse is dropped: every DOM press while the helper shows the contact, and one press that
+  arrives up to 100 ms (`LATE_DOM_MS`) after a contact the helper finished before its mouse
+  came.
+- **A mouse that arrives later still** is told by the time its press was sampled: a press
+  sampled inside a contact the helper drew, or within 8 ms of it (`COVER_MS`), is that
+  contact's mouse and is dropped, however many contacts the helper has finished since. If such
+  a mouse writes on at a time for which the helper has drawn nothing, it is no late mouse: it
+  waits for the helper like a new press.
+- **The watchdog:** a DOM pen down while the helper reports the pen but shows no contact waits
+  50 ms (`WATCHDOG_MS`) for the helper's `down`. If it comes, the helper draws and the mouse is
+  dropped. If not, the DOM draws the contact with the helper's last pressure and it counts as
+  missed (`state().degraded`). After three (`MAX_DEGRADED`) the helper is off for the session
+  and `onDegraded` fires.
+- **A late report:** a helper `down` that was sampled less than 50 ms after the newest
+  DOM-drawn press was, or that arrives while the DOM draws a contact, reports a contact the
+  DOM has drawn. It is not drawn, and it takes no DOM contact: a DOM press while the helper
+  shows such a contact is drawn from the DOM at once and does not count as missed.
+- **A helper that falls silent inside a contact:** nothing is decided while the mouse is down.
+  The mouse stays dropped, and a helper that was only held up draws everything it sampled.
+  The source keeps what the mouse reported with a button since the helper's last message.
+  When the mouse lifts and the helper still shows the contact, the helper has until 250 ms
+  (`STALE_CONTACT_MS`) after its last message, and 50 ms at least, to send anything. If it
+  does, or if the mouse goes down again first (it pressed twice, or the next contact began),
+  nothing happens: the next lift decides. If neither happens, the helper is gone: it is off
+  for the session and `onDegraded` fires, and its stroke ends where it was and is kept. What
+  the mouse reported after the helper's last sample is drawn as strokes of the mouse, the
+  presses that came meanwhile included; a report within 3 px (`STALE_MOVE_PX`) of the helper's
+  last position is the helper's last sample once more and is left out. From then on the DOM
+  draws.
+- **Outside the canvas:** the helper reports the pen wherever it touches the window. At each
+  helper pen down the source asks once what lies under the tip (`elementFromPoint`); a contact
+  that starts on a bar or a popover is no stroke, with the pen and with the eraser. Its hover
+  still reaches the engine, for palm rejection. A DOM contact on the canvas overrules the hit
+  test: it is drawn, by the helper if its down had not come yet, otherwise from the DOM.
+- **A pen that is in range already:** the helper announces a pen once. A source that mounts
+  later (the pen opened the lecture) is told by the plugin's answer to `subscribe`, which
+  counts before that call returns, and takes any message but proximity-out as a pen in range.
+  So the mouse of the first contact is the helper's to judge as well.
+- **A helper that stops** (setting `Aus`, three missed contacts, silence inside a contact) ends
+  its stroke with `cancel`, which keeps it, and tells the engine that its pen left range, so
+  fingers scroll again.
+- **The clock:** helper times are put on the page clock by a ping offset. A message that
+  arrives before it was sent, by that offset, shows that the offset is too small, and raises
+  it.
+
+The source runs no timer while idle: the watchdog's timeout exists only after a DOM press the
+helper did not announce and after a lift it did not report.
+
+These rules were chosen by measurement. `src/input/sim/` plays 21,757 orders of events (helper
+messages and the emulated mouse through the real Pointer Events source into the real
+`InputController`; every sample's x is its true pen time, so lost and doubled ink count in ms)
+and holds the source against what the revision before the rules did (`base.json`, written by
+`scripts/record-pen-sim-base.mjs`; it names the revision). 6,000 of the orders are random.
+
+- **A healthy helper (4,254 orders):** within 10 ms, never held up, clock right to 5 ms; the
+  mouse up to 90 ms late and jittering, with lost captures, lost lifts, moves without a
+  button, double presses, a pen that rests or hovers, a window that loses the focus. In
+  4,234 of them the helper draws every stroke once, no contact counts as missed, and the
+  helper stays on. Where the revision before did the same, the strokes are identical; it drew
+  ink twice in 409 of the healthy orders and counted missed contacts in 694, which switches a
+  healthy helper off after the third. In the other 20 the setting goes to `Aus` inside a
+  stroke or the editor is mounted again inside one. There the strokes are those of the
+  revision before: the mouse draws in 7 of them, and 2 count one missed contact (see the
+  limits).
+- **A fault (17,503 orders):** the pen always writes afterwards (the revision before: not in
+  3,333), and 287,685 ms of ink are lost in all (the revision before: 1,403,057 ms). 5,398
+  orders end with the helper switched off.
+
+#### Known limits
+
+Nothing here was tried with a real pen. The sign of a switch-off is the hint. The first three
+limits were measured outside the grid test (replays of 14 December 2026: the grid's orders
+with other time stamps, and orders the grid does not hold). The grid test does not guard them.
+
+- **The time of the mouse's events is trusted.** A late mouse is told, and the mouse's part
+  after a silent helper begins, by `PointerEvent.timeStamp` against the helper's sample times.
+  If WebKitGTK stamps the emulated mouse when it delivers it instead of when the pen was
+  sampled, both go wrong. Measured with all 21,757 orders stamped at delivery:
+  - A healthy helper is about where the revision before was: 692 of the 4,254 orders count
+    missed contacts and 408 draw ink twice. 8 count one more than before, 6 draw up to 42 ms
+    twice where it was less, and one switches a healthy helper off where the revision before
+    did not.
+  - After a silent helper the seam is cut too late: what the mouse lags is drawn twice. 1,423
+    fault orders draw more than 20 ms twice and more than the revision before, which drew
+    2 ms at most twice in 1,394 of them; the largest is 262 ms. 2 orders lose over 300 ms
+    more, both after a lost capture.
+- **A mouse that lifts and presses again inside a contact can switch a healthy helper off.**
+  The source takes the mouse's lift for the pen's. A resting pen sends nothing, so when the
+  mouse lifts during a rest and is still up 50 ms later, with the helper silent for 250 ms by
+  then, the helper counts as gone: it is off for the session and the rest of the stroke is
+  the mouse's. Measured with a lift 400 ms into a rest: every gap of 60, 100, 200 and 400 ms
+  between the lift and the next press switches the helper off (48 healthy orders). Gaps of
+  40 ms and less are clean, and so is a double press while the pen moves. Ink is lost only
+  when the pen writes on before the mouse presses again: 38 to 51 ms in 12 of the 48. With a
+  clock that is 50 ms off, 28 to 39 ms are drawn twice at the seam. A helper that is held up
+  while the mouse makes such a gap of 400 ms is given up on as well, and what the pen writes
+  during the gap is lost: 338 to 375 ms more than before, without a lost capture. Whether
+  WebKitGTK makes such double presses, and whether a resting pen really sends nothing, is
+  not known.
+- **Two presses within the watchdog's 50 ms are judged as one.** When a helper is more than
+  50 ms late, a second press of the mouse that arrives while the first still waits is added
+  to that wait. Only the first press is remembered as drawn from the DOM, so the helper's
+  late report of the second contact is drawn again: up to about 300 ms of ink twice (one of
+  9,787 further random fault orders goes from 41 to 301 ms). Nothing is lost by it. In those
+  9,787 orders, 17 draw more than 20 ms twice and more than the revision before, by this and
+  by other causes (stalls, a busy page, bursts), and 10 lose over 300 ms more, all after a
+  lost capture.
+- **Switched off means no pressure, tilt or eraser end** until the app restarts. That also
+  happens to a helper that was only held up: for more than 250 ms after a lift, with no new
+  press of the mouse meanwhile, or for more than 50 ms at three pen downs. A helper whose
+  lift was lost and that says nothing after it is switched off at that lift.
+- **A helper that dies while the pen hovers** is found only by three missed contacts. They
+  are drawn from the DOM 50 ms late each. Until then the pen stays in range for the engine,
+  and fingers do not scroll.
+- **No live ink while the helper is silent inside a stroke.** The rest of that stroke appears
+  up to 250 ms after the lift. Contacts that follow before the helper was given up on appear
+  with it.
+- **A mouse that lost its capture cannot draw the rest of its contact.** That is so in every
+  Pointer Events session, and so after a switch-off. It also costs ink when a helper that is
+  late by more than 50 ms, or held up, has left the contact to the DOM: the late report of
+  the contact is not drawn, and nobody draws what follows the lost capture. In the grid this
+  is the one case in which an order loses over 300 ms more than the revision before (1 of the
+  17,503 fault orders, 616 ms); outside it, the double press above is another.
+- **One seam by sample times.** What the mouse draws after a silent helper starts after the
+  helper's last sample. If the clock offset is too large (the helper's times look older than
+  they are), that much ink is drawn twice at this one seam, up to what the mouse lags. With a
+  helper lift that was lost on top, 5 of the fault orders draw 21 to 48 ms twice where the
+  revision before drew nothing twice.
+- **13 fault orders still draw more than 20 ms twice** (the revision before: 1,632). Besides
+  those 5: a clock that is off by 60 ms or more, which the late mouse rule cannot bridge (7
+  orders, as before); and a busy page with a missed contact and a lost helper lift (1 order,
+  as before).
+- **An editor that mounts inside a contact** has not seen its start: the mouse draws that
+  contact. When the mouse's press arrives after the mount (a mouse 40 or 90 ms late in the
+  grid), the new source has heard of the pen by then, waits 50 ms for a `down` that was sent
+  before it mounted, and counts one missed contact (2 healthy orders, as before).
+- **The pen's hover can be drawn after a lost `pointerup`** when the DOM draws the contact:
+  the Pointer Events source takes a move without a button for a move. A press ends it.
+- **The touchpad** shares the mouse's pointer. A move of it inside a stroke that the mouse
+  draws after a silent helper is a jump line.
+
+What the R1 checklist (`docs/spikes/sp-pen-linux.md`) must look for, of the first three limits:
+
+- **The time stamps: yes, and first.** While the pen writes, log
+  `performance.now() - event.timeStamp` for the pointer events on the canvas. Values that
+  grow when the page is busy mean sample time, and the rules behave as measured. Values that
+  stay near 0 also then mean delivery time, and the numbers of the first limit apply.
+- **The rest inside a stroke: yes.** Hold the pen still on the page for two seconds in the
+  middle of a stroke and write on, ten times. The hint must not appear,
+  `source.state().subscribed` stays `true`, and the pressure still shows in the line.
+- **The two presses in one wait: no.** It needs a helper that is more than 50 ms late, which
+  a person cannot bring about. The checklist only shows whether that happens at all: the
+  maximum of `source.latency()` stays under 50 ms and `source.state().degraded` stays 0.
 
 The plan asks the whole app to drop touches while the pen is near. Call
 `engine.guardTouches(appRoot)` once: it stops touch `pointerdown`, `pointerup` and `click` on the
@@ -295,12 +459,12 @@ rest of the UI under the same rule and returns the function that removes it.
 
 ## Build, tests, bench
 
-| Command (in `packages/ink`) | What it does                                                                                                                                                                                                                                                                                                                                                                                                             |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `pnpm run build`            | `scripts/build-wasm.mjs`: `cargo build -p paigares-ink-wasm --target wasm32-unknown-unknown --release`, then writes `wasm/paigares_ink.wasm` and `wasm/paigares_ink.wasm.js` (the same bytes as base64 in a module)                                                                                                                                                                                                      |
-| `pnpm run check`            | `tsc` for the browser code and for tests, bench and configs                                                                                                                                                                                                                                                                                                                                                              |
-| `pnpm run test`             | Builds the module, then Vitest: the input state machine, the pointer source, the view maths, the WASM core, and the digest that must equal the native build's                                                                                                                                                                                                                                                            |
-| `pnpm run bench`            | Builds the module and the bench page, then Playwright in Chromium (`PLAYWRIGHT_CHROMIUM_EXECUTABLE` for a local browser): budget rows 1, 2 and 12, the walk through every tool with both renderers, the check that no DOM write happens while the pen is down, and `regressions.spec.ts` (operations that wait for a listener, a drag onto a page the core does not know, an unchanged layout, contacts that never lift) |
+| Command (in `packages/ink`) | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pnpm run build`            | `scripts/build-wasm.mjs`: `cargo build -p paigares-ink-wasm --target wasm32-unknown-unknown --release`, then writes `wasm/paigares_ink.wasm` and `wasm/paigares_ink.wasm.js` (the same bytes as base64 in a module)                                                                                                                                                                                                                                                                                   |
+| `pnpm run check`            | `tsc` for the browser code and for tests, bench and configs                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `pnpm run test`             | Builds the module, then Vitest: the input state machine, the pointer source, the pen helper's source with a reduced grid of its simulated orders (`PEN_SIM_FULL=1` plays all of them), the view maths, the WASM core, and the digest that must equal the native build's                                                                                                                                                                                                                               |
+| `pnpm run bench`            | Builds the module and the bench page, then Playwright in Chromium (`PLAYWRIGHT_CHROMIUM_EXECUTABLE` for a local browser): budget rows 1, 2 and 12, the walk through every tool with both renderers, the check that no DOM write happens while the pen is down, and `regressions.spec.ts` (operations that wait for a listener, a drag onto a page the core does not know, an unchanged layout, contacts that never lift, and with `?source=gtk` the pen helper's source over a bridge the test plays) |
 
 The two files in `wasm/` are build products and are not committed. The engine loads the module
 from the `.js` file with a dynamic `import()`: the app's CSP has no `connect-src 'self'`, so a
@@ -320,6 +484,8 @@ no wasm-bindgen, wasm-pack or wasm-opt.
 | `src/types.ts`, `src/units.ts`                          | Public types; page units, zoom and view maths                                              |
 | `src/input/source.ts`                                   | The `InputSource` contract                                                                 |
 | `src/input/pointer.ts`                                  | The DOM Pointer Events source                                                              |
+| `src/input/linux-helper.ts`                             | The Linux pen helper's source                                                              |
+| `src/input/sim/`                                        | The simulated pen for that source: `world.ts`, the orders in `grid.ts`, `base.json`        |
 | `src/input/controller.ts`                               | The input state machine: palm rejection, finger mode, taps                                 |
 | `src/render/live.ts`                                    | The live layer                                                                             |
 | `src/render/tiles.ts`                                   | Tiles on screen                                                                            |

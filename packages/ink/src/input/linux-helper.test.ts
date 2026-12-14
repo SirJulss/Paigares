@@ -7,6 +7,9 @@ import {
   LATE_DOM_MS,
   MAX_DEGRADED,
   RESYNC_MS,
+  COVER_MS,
+  STALE_CONTACT_MS,
+  STALE_MOVE_PX,
   SYNC_PINGS,
   WATCHDOG_MS,
   createClockSync,
@@ -163,6 +166,7 @@ function domBatch(
   phase: SampleBatch['phase'],
   kind: SampleBatch['kind'] = 'mouse',
   pointerId = 1,
+  at: { x: number; y: number; time: number } = { x: 5, y: 6, time: 0 },
 ): SampleBatch {
   return {
     pointerId,
@@ -172,7 +176,7 @@ function domBatch(
     pressure: false,
     tilt: false,
     contactSize: false,
-    samples: packSamples([{ x: 5, y: 6, time: 0 }]),
+    samples: packSamples([at]),
   };
 }
 
@@ -182,7 +186,10 @@ function setup(
   opts: Partial<LinuxHelperOptions> & {
     status?: Partial<HelperStatus>;
     at?: number;
-    /** Whether the page has the target at a client position; default: no hit test at all. */
+    /**
+     * What lies under a point of the window: `true` for the target (the canvas). Default: no
+     * hit test at all.
+     */
     hit?: (x: number, y: number) => boolean;
     /** The pen is in range already: the plugin says so while it handles `subscribe`. */
     near?: boolean;
@@ -263,6 +270,14 @@ function setup(
     const samples = n === 1 ? [x, y, 65535, 0, 0, 0] : [];
     onMessage?.([1, phase, tool, flags, 1, at, at, n, ...samples]);
   };
+  /** A helper message with one sample at (x, y), taken `ago` ms before now. */
+  const pen = (phase: number, x = 10, y = 20, ago = 0) => {
+    const at = t + 4000 - ago;
+    onMessage?.([1, phase, 0, 6, 1, at, t + 4000, 1, x, y, 65535, 0, 0, 0]);
+  };
+  /** A batch of the pen's emulated mouse at (x, y), sampled now. */
+  const mouse = (phase: SampleBatch['phase'], x = 5, y = 6) =>
+    dom.sink?.batch(domBatch(phase, 'mouse', 1, { x, y, time: t }));
   const fire = (type: string, button = 0) => {
     const e = new FakeMouseEvent(type, button);
     view.dispatchEvent(e);
@@ -271,6 +286,10 @@ function setup(
   return {
     source,
     dom,
+    pen,
+    mouse,
+    /** What reached the engine, as `kind phase` lines. */
+    seen: () => batches.map((b) => `${b.kind} ${b.phase}`),
     /** The page became visible again (it was hidden: the clocks may have drifted apart). */
     visible: () => doc.dispatchEvent(new Event('visibilitychange')),
     batches,
@@ -520,10 +539,11 @@ describe('linux helper source', () => {
     // The hover still reaches the sink: palm rejection needs the pen over the bars too.
     expect(s.batches.map((b) => `${b.kind} ${b.phase}`)).toEqual(['pen hover']);
 
-    // Switching the helper off in the middle of such a contact has no stroke to end.
+    // Switching the helper off in the middle of such a contact has no stroke to end: no
+    // `cancel`. The pen the hover reported is taken out of range, as at every stop.
     s.send(1, 6, 1, 0, at, 600, 20);
     s.source.setMode('off');
-    expect(s.batches.map((b) => `${b.kind} ${b.phase}`)).toEqual(['pen hover']);
+    expect(s.batches.map((b) => `${b.kind} ${b.phase}`)).toEqual(['pen hover', 'pen leave']);
     s.source.setMode('auto');
     await tick();
 
@@ -531,7 +551,7 @@ describe('linux helper source', () => {
     s.send(1, 6, 1, 0, at, 600, 300);
     s.send(2, 6, 1, 0, at, 600, 20);
     s.send(3, 6, 1, 0, at, 600, 20);
-    expect(s.batches.map((b) => `${b.kind} ${b.phase}`).slice(1)).toEqual([
+    expect(s.batches.map((b) => `${b.kind} ${b.phase}`).slice(2)).toEqual([
       'pen down',
       'pen move',
       'pen up',
@@ -649,7 +669,7 @@ describe('linux helper source', () => {
     s.send(1);
     s.source.setMode('off');
     await tick();
-    expect(s.batches.map((b) => b.phase)).toEqual(['down', 'cancel']);
+    expect(s.batches.map((b) => b.phase)).toEqual(['down', 'cancel', 'leave']);
     expect(s.calls.slice(-2)).toEqual(['unsubscribe', 'set_enabled(false)']);
     expect(s.source.state()).toMatchObject({ mode: 'off', subscribed: false, active: false });
     s.dom.sink?.batch(domBatch('down'));
@@ -729,6 +749,24 @@ describe('linux helper source', () => {
     expect(pings(second.calls)).toBe(SYNC_PINGS);
   });
 
+  it('a message cannot arrive before it was sent: a clock offset that is too small is raised', async () => {
+    const sync = createClockSync();
+    const s = setup({ sync });
+    await tick();
+    expect(sync.offset).toBe(4000);
+    s.send(5, 0, 0);
+    // The helper's clock is 200 ms further on than the pings said: by the old offset this
+    // message was sent 200 ms from now.
+    s.send(1, 6, 1, 0, s.now() + 4200);
+    expect(sync.offset).toBe(4200);
+    expect(sampleAt(s.batches[0] as SampleBatch, 0).time).toBe(s.now());
+    // A message that was under way for a while changes nothing.
+    s.advance(8);
+    s.send(2, 6, 1, 0, s.now() + 4195);
+    expect(sync.offset).toBe(4200);
+    expect(sampleAt(s.batches[1] as SampleBatch, 0).time).toBe(s.now() - 5);
+  });
+
   it('detach unsubscribes and removes the listeners', async () => {
     const s = setup();
     await tick();
@@ -737,5 +775,586 @@ describe('linux helper source', () => {
     expect(s.calls.at(-1)).toBe('unsubscribe');
     expect(s.dom.sink).toBeUndefined();
     expect(s.fire('contextmenu').defaultPrevented).toBe(false);
+  });
+});
+
+// The helper can die, and its Channel can be held up. Nothing is decided while the mouse is
+// down: a helper that is only late draws everything it sampled. A helper that still shows the
+// contact when the emulated mouse has lifted, and stays silent while the mouse stays up, is
+// gone.
+describe('a helper that falls silent inside a contact', () => {
+  /** The helper draws a contact along y = 20, its mouse is dropped; then it says no more. */
+  async function silentContact(opts: Parameters<typeof setup>[0] = {}) {
+    const s = setup(opts);
+    await tick();
+    s.send(5, 0, 0);
+    s.pen(1, 10, 20);
+    s.mouse('down', 10, 20);
+    s.advance(8);
+    s.pen(2, 18, 20);
+    s.mouse('move', 18, 20);
+    expect(s.seen()).toEqual(['pen down', 'pen move']);
+    return s;
+  }
+
+  it('is switched off when its mouse lifts and it stays silent: its stroke is kept, the mouse draws the rest, and the pen writes on', async () => {
+    let told = 0;
+    const s = await silentContact({ onDegraded: () => told++ });
+    // The helper dies here. The pen writes on and lifts.
+    s.advance(8);
+    s.mouse('move', 26, 20);
+    s.advance(8);
+    s.mouse('move', 34, 20);
+    s.advance(8);
+    s.mouse('up', 34, 20);
+    expect(s.seen()).toEqual(['pen down', 'pen move']);
+    expect(s.timers).toHaveLength(1);
+    s.advance(STALE_CONTACT_MS);
+    // `cancel` ends the helper's stroke where it was, and the engine keeps the stroke of a
+    // cancelled pen contact. The pen is out of range for the engine, and the mouse's part
+    // follows as a stroke of its own.
+    expect(s.seen().slice(2)).toEqual([
+      'pen cancel',
+      'pen leave',
+      'mouse down',
+      'mouse move',
+      'mouse up',
+    ]);
+    expect(sampleAt(s.batches[4] as SampleBatch, 0)).toMatchObject({ x: 26, y: 20 });
+    expect(told).toBe(1);
+    expect(s.source.state()).toMatchObject({ subscribed: false, active: false, degraded: 0 });
+    expect(s.calls.at(-1)).toBe('unsubscribe');
+    // From here the DOM draws at once.
+    s.mouse('down', 60, 20);
+    expect(s.seen().at(-1)).toBe('mouse down');
+    expect(s.timers).toHaveLength(0);
+  });
+
+  it(`has ${STALE_CONTACT_MS} ms after its last word, and the watchdog time at least`, async () => {
+    const soon = await silentContact();
+    soon.advance(8);
+    soon.mouse('move', 26, 20);
+    soon.mouse('up', 26, 20);
+    soon.advance(STALE_CONTACT_MS - 8 - 1);
+    expect(soon.source.state().subscribed).toBe(true);
+    soon.advance(1);
+    expect(soon.source.state().subscribed).toBe(false);
+
+    const late = await silentContact();
+    late.advance(1000);
+    late.mouse('move', 26, 20);
+    late.mouse('up', 26, 20);
+    late.advance(WATCHDOG_MS - 1);
+    expect(late.source.state().subscribed).toBe(true);
+    late.advance(1);
+    expect(late.source.state().subscribed).toBe(false);
+  });
+
+  it('keeps its contact when it was only held up: any word in time, and the mouse stays dropped', async () => {
+    let told = 0;
+    const s = await silentContact({ onDegraded: () => told++ });
+    s.advance(300);
+    s.mouse('move', 26, 20);
+    s.mouse('up', 26, 20);
+    expect(s.timers).toHaveLength(1);
+    s.advance(WATCHDOG_MS - 1);
+    // Its backlog arrives: the rest of the stroke and the lift.
+    s.pen(2, 26, 20, 300);
+    s.pen(3, 26, 20, 49);
+    expect(s.seen()).toEqual(['pen down', 'pen move', 'pen move', 'pen up']);
+    expect(s.timers).toHaveLength(0);
+    s.advance(1000);
+    expect(s.seen()).toHaveLength(4);
+    expect(told).toBe(0);
+    expect(s.source.state()).toMatchObject({ subscribed: true, degraded: 0 });
+  });
+
+  it('is not gone when a busy page handles the mouse before the helper: lift, next press, then the messages', async () => {
+    const s = await silentContact();
+    s.advance(400);
+    s.mouse('move', 26, 20);
+    s.mouse('up', 26, 20);
+    s.mouse('down', 60, 20);
+    s.pen(2, 26, 20, 390);
+    s.pen(3, 26, 20, 200);
+    s.send(0);
+    s.pen(1, 60, 20, 5);
+    expect(s.seen()).toEqual([
+      'pen down',
+      'pen move',
+      'pen move',
+      'pen up',
+      'pen hover',
+      'pen down',
+    ]);
+    expect(s.timers).toHaveLength(0);
+    // The press that waited with the lift is the new contact's emulated mouse.
+    s.mouse('move', 68, 20);
+    s.advance(1000);
+    expect(s.seen()).toHaveLength(6);
+    expect(s.source.state()).toMatchObject({ subscribed: true, degraded: 0 });
+  });
+
+  it('is not drawn twice by a mouse that lags: what the helper sampled itself is left out', async () => {
+    // The helper's last sample was taken at 108 on the page clock.
+    const s = await silentContact();
+    const lagging = (phase: SampleBatch['phase'], x: number, time: number) =>
+      s.dom.sink?.batch(domBatch(phase, 'mouse', 1, { x, y: 20, time }));
+    s.advance(40);
+    lagging('move', 14, 104);
+    lagging('move', 18, 108);
+    lagging('move', 26, 116);
+    lagging('up', 26, 124);
+    s.advance(STALE_CONTACT_MS);
+    const drawn = s.batches.filter((b) => b.kind === 'mouse');
+    expect(drawn.map((b) => `${b.phase} ${sampleAt(b, 0).time}`)).toEqual(['down 116', 'up 124']);
+  });
+
+  it('is not judged once the mouse is down again: it pressed twice, and the pen may rest for long', async () => {
+    let told = 0;
+    const s = await silentContact({ onDegraded: () => told++ });
+    // The mouse lags: it lifts and presses again where the pen was a while ago. The pen has
+    // come to rest meanwhile, so the helper has nothing to say.
+    s.advance(20);
+    s.mouse('up', 12, 20);
+    expect(s.timers).toHaveLength(1);
+    s.mouse('down', 12, 20);
+    expect(s.timers).toHaveLength(0);
+    s.advance(1000);
+    expect(told).toBe(0);
+    // The pen writes on, and the helper draws.
+    s.pen(2, 30, 20);
+    s.mouse('move', 30, 20);
+    s.pen(3, 30, 20);
+    s.mouse('up', 30, 20);
+    s.advance(1000);
+    expect(s.seen()).toEqual(['pen down', 'pen move', 'pen move', 'pen up']);
+    expect(s.source.state()).toMatchObject({ subscribed: true, degraded: 0 });
+  });
+
+  it('is found at the next lift when the mouse was down again in time, and both contacts of the mouse are drawn', async () => {
+    const s = await silentContact();
+    // The helper dies. The pen writes on, lifts, and writes a second stroke at once.
+    s.advance(8);
+    s.mouse('move', 26, 20);
+    s.mouse('up', 26, 20);
+    s.advance(WATCHDOG_MS - 1);
+    s.mouse('down', 60, 20);
+    s.advance(8);
+    s.mouse('move', 68, 20);
+    s.advance(8);
+    s.mouse('up', 68, 20);
+    expect(s.seen()).toEqual(['pen down', 'pen move']);
+    s.advance(STALE_CONTACT_MS);
+    expect(s.seen().slice(2)).toEqual([
+      'pen cancel',
+      'pen leave',
+      'mouse down',
+      'mouse up',
+      'mouse down',
+      'mouse move',
+      'mouse up',
+    ]);
+    expect(sampleAt(s.batches[4] as SampleBatch, 0)).toMatchObject({ x: 26, y: 20 });
+    expect(sampleAt(s.batches[6] as SampleBatch, 0)).toMatchObject({ x: 60, y: 20 });
+  });
+
+  it('leaves no dot on the end of its stroke: what the mouse reported where the pen was last seen is not drawn', async () => {
+    const s = await silentContact();
+    // The helper dies. The mouse reports the pen once more where the helper saw it last, and
+    // the next stroke is found by its own lift.
+    s.advance(8);
+    s.mouse('move', 18 + STALE_MOVE_PX - 1, 20);
+    s.mouse('up', 18 + STALE_MOVE_PX - 1, 20);
+    s.advance(WATCHDOG_MS - 1);
+    s.mouse('down', 60, 20);
+    s.advance(8);
+    s.mouse('up', 68, 20);
+    s.advance(STALE_CONTACT_MS);
+    expect(s.seen().slice(2)).toEqual(['pen cancel', 'pen leave', 'mouse down', 'mouse up']);
+    expect(sampleAt(s.batches[4] as SampleBatch, 0)).toMatchObject({ x: 60, y: 20 });
+  });
+
+  it('draws nothing of a mouse that only lifted: a lift is no stroke', async () => {
+    let told = 0;
+    const s = await silentContact({ onDegraded: () => told++ });
+    // The helper dies while the pen rests, and the pen lifts.
+    s.advance(300);
+    s.mouse('up', 18, 20);
+    s.advance(WATCHDOG_MS);
+    expect(s.seen().slice(2)).toEqual(['pen cancel', 'pen leave']);
+    expect(told).toBe(1);
+  });
+
+  it('does not draw the hover of a mouse whose lift was lost: a move without a button is no ink', async () => {
+    const s = await silentContact();
+    const hover = (x: number) =>
+      s.dom.sink?.batch({
+        ...domBatch('move', 'mouse', 1, { x, y: 20, time: s.now() }),
+        buttons: 0,
+      });
+    // The helper dies. The pen writes on and lifts, but the mouse's lift never arrives: it
+    // hovers on, and the Pointer Events source ends its contact at the next press.
+    s.advance(8);
+    s.mouse('move', 26, 20);
+    s.advance(8);
+    hover(30);
+    s.advance(8);
+    hover(40);
+    s.advance(100);
+    s.mouse('cancel', 40, 20);
+    s.mouse('down', 60, 20);
+    s.advance(8);
+    s.mouse('up', 68, 20);
+    s.advance(STALE_CONTACT_MS);
+    const drawn = s.batches.filter((b) => b.kind === 'mouse');
+    expect(drawn.map((b) => `${b.phase} ${sampleAt(b, 0).x}`)).toEqual([
+      'down 26',
+      'cancel 40',
+      'down 60',
+      'up 68',
+    ]);
+  });
+
+  it('keeps its contact when the mouse loses its capture: only the helper knows the rest', async () => {
+    const s = await silentContact();
+    s.advance(400);
+    s.mouse('move', 40, 20);
+    s.mouse('cancel', 40, 20);
+    expect(s.timers).toHaveLength(0);
+    s.pen(2, 40, 20, 300);
+    s.pen(2, 80, 20);
+    s.pen(3, 80, 20);
+    expect(s.seen()).toEqual(['pen down', 'pen move', 'pen move', 'pen move', 'pen up']);
+  });
+});
+
+// WebKit's emulated mouse lags the helper by up to 100 ms, more than a tap or the gap to the
+// next contact lasts. Its press is matched to the helper's contact by the time it was sampled.
+describe('a mouse that arrives after the helper has finished the contact', () => {
+  /** The mouse's batch at x, sampled `ago` ms before now. */
+  const lagging = (
+    s: ReturnType<typeof setup>,
+    phase: SampleBatch['phase'],
+    x: number,
+    ago: number,
+  ) => s.dom.sink?.batch(domBatch(phase, 'mouse', 1, { x, y: 20, time: s.now() - ago }));
+
+  it('is dropped, contact by contact: two taps and their mouse 90 ms later are two dots', async () => {
+    const s = setup();
+    await tick();
+    s.send(5, 0, 0);
+    // Two taps, 30 ms apart.
+    s.pen(1, 10, 20);
+    s.pen(3, 10, 20);
+    s.advance(30);
+    s.pen(1, 40, 20);
+    s.pen(3, 40, 20);
+    // Their mouse arrives 90 ms after each. The first press is the late one the base knows
+    // ({@link LATE_DOM_MS}); the second was sampled inside the second tap.
+    s.advance(60);
+    lagging(s, 'down', 10, 90);
+    lagging(s, 'up', 10, 90);
+    s.advance(30);
+    lagging(s, 'down', 40, 90);
+    lagging(s, 'up', 40, 90);
+    expect(s.timers).toHaveLength(0);
+    s.advance(1000);
+    expect(s.seen()).toEqual(['pen down', 'pen up', 'pen down', 'pen up']);
+    expect(s.source.state().degraded).toBe(0);
+  });
+
+  it(`is told by its own time, ${COVER_MS} ms beside the contact at most`, async () => {
+    const s = setup();
+    await tick();
+    s.send(5, 0, 0);
+    // A stroke from 100 to 108 with its mouse in time, so no late mouse is expected.
+    s.pen(1, 10, 20);
+    s.mouse('down', 10, 20);
+    s.advance(8);
+    s.pen(3, 18, 20);
+    s.mouse('up', 18, 20);
+    s.advance(200);
+    // The mouse presses once more inside that contact (it pressed twice), 200 ms late.
+    lagging(s, 'down', 14, 204);
+    lagging(s, 'up', 18, 200);
+    expect(s.timers).toHaveLength(0);
+    // A press sampled later than that is a contact of its own, which the helper missed.
+    lagging(s, 'down', 60, 200 - COVER_MS - 1);
+    expect(s.timers).toHaveLength(1);
+    s.advance(WATCHDOG_MS);
+    expect(s.seen().slice(2)).toEqual(['mouse down']);
+    expect(s.source.state().degraded).toBe(1);
+  });
+
+  it('waits for the helper like a new press when it writes on where the helper drew nothing', async () => {
+    const s = setup();
+    await tick();
+    s.send(5, 0, 0);
+    s.pen(1, 10, 20);
+    s.mouse('down', 10, 20);
+    s.advance(8);
+    s.pen(3, 18, 20);
+    s.mouse('up', 18, 20);
+    // The pen touches again 8 ms after the lift, and the helper misses that contact. Its
+    // press looks like the late mouse of the stroke before.
+    s.advance(200);
+    lagging(s, 'down', 30, 200 - COVER_MS);
+    expect(s.timers).toHaveLength(0);
+    lagging(s, 'move', 40, 180);
+    expect(s.timers).toHaveLength(1);
+    lagging(s, 'move', 50, 170);
+    lagging(s, 'up', 50, 160);
+    s.advance(WATCHDOG_MS);
+    expect(s.seen().slice(2)).toEqual(['mouse down', 'mouse move', 'mouse up']);
+    expect(sampleAt(s.batches[2] as SampleBatch, 0)).toMatchObject({ x: 40 });
+    expect(s.source.state().degraded).toBe(1);
+  });
+
+  it('is the mouse of the next contact when the helper announces that one in time', async () => {
+    const s = setup();
+    await tick();
+    s.send(5, 0, 0);
+    s.pen(1, 10, 20);
+    s.mouse('down', 10, 20);
+    s.advance(8);
+    s.pen(3, 18, 20);
+    s.mouse('up', 18, 20);
+    // The pen touches again 8 ms after the lift. This time the mouse is ahead of the helper.
+    s.advance(8);
+    s.mouse('down', 30, 20);
+    s.advance(5);
+    s.mouse('move', 35, 20);
+    expect(s.timers).toHaveLength(1);
+    s.pen(1, 30, 20, 5);
+    s.pen(2, 35, 20);
+    s.mouse('move', 40, 20);
+    s.advance(1000);
+    expect(s.seen().slice(2)).toEqual(['pen down', 'pen move']);
+    expect(s.source.state().degraded).toBe(0);
+  });
+});
+
+// A helper that announces a contact too late has lost it to the DOM (the watchdog). What it
+// reports of that contact afterwards is in the past.
+describe('a contact the helper reports late', () => {
+  /** A tap the helper does not announce in time: the watchdog gives it to the DOM at 150. */
+  async function missedTap() {
+    const s = setup();
+    await tick();
+    s.send(5, 0, 0);
+    s.mouse('down');
+    s.mouse('up');
+    s.advance(WATCHDOG_MS);
+    expect(s.seen()).toEqual(['mouse down', 'mouse up']);
+    return s;
+  }
+
+  it('is not drawn a second time once the DOM has drawn it', async () => {
+    const s = await missedTap();
+    // The helper's Channel was held up. Its report of the tap was sampled before the press.
+    s.advance(100);
+    s.pen(1, 10, 20, 151);
+    s.pen(2, 10, 20, 150);
+    s.pen(3, 10, 20, 150);
+    expect(s.seen()).toEqual(['mouse down', 'mouse up']);
+    expect(s.source.state().degraded).toBe(1);
+  });
+
+  it('is told with the watchdog time to spare: the two clocks need not agree to the millisecond', async () => {
+    const s = await missedTap();
+    s.advance(100);
+    // Sampled 49 ms after the press, by the helper's clock: a contact that began then would
+    // have been announced before the watchdog gave up, or been drawn with that press.
+    s.pen(1, 10, 20, 101);
+    s.pen(3, 10, 20, 100);
+    expect(s.seen()).toEqual(['mouse down', 'mouse up']);
+  });
+
+  it('is told by when the press was sampled, not by when it arrived: a mouse that lags makes no later contact late', async () => {
+    const s = setup();
+    await tick();
+    s.send(5, 0, 0);
+    // A tap at 100 that the helper misses. Its mouse arrives 90 ms later.
+    s.advance(90);
+    s.dom.sink?.batch(domBatch('down', 'mouse', 1, { x: 5, y: 6, time: 100 }));
+    s.dom.sink?.batch(domBatch('up', 'mouse', 1, { x: 5, y: 6, time: 100 }));
+    s.advance(WATCHDOG_MS);
+    expect(s.seen()).toEqual(['mouse down', 'mouse up']);
+    // The next contact began at 200, and the helper reports it at 245.
+    s.advance(5);
+    s.pen(1, 30, 20, 45);
+    s.pen(3, 30, 20, 40);
+    expect(s.seen().slice(2)).toEqual(['pen down', 'pen up']);
+  });
+
+  it('takes no DOM contact: a press during the late report is drawn from the DOM at once, and its own late report draws nothing', async () => {
+    const s = await missedTap();
+    s.advance(100);
+    s.pen(1, 10, 20, 151);
+    s.mouse('down', 50, 6);
+    s.mouse('move', 58, 6);
+    s.pen(2, 10, 20, 150);
+    s.pen(3, 10, 20, 150);
+    s.mouse('up', 58, 6);
+    expect(s.seen().slice(2)).toEqual(['mouse down', 'mouse move', 'mouse up']);
+    expect(s.timers).toHaveLength(0);
+    expect(s.source.state().degraded).toBe(1);
+    s.pen(1, 50, 6, 10);
+    s.pen(3, 58, 6, 2);
+    expect(s.seen()).toHaveLength(5);
+  });
+
+  it('is a new contact when its down was sampled after the watchdog time of that press: the helper draws it', async () => {
+    const s = await missedTap();
+    s.advance(10);
+    s.pen(1, 30, 20);
+    s.pen(3, 30, 20);
+    expect(s.seen().slice(2)).toEqual(['pen down', 'pen up']);
+  });
+
+  it('that begins while the DOM draws a contact is not drawn and takes no DOM contact of its own', async () => {
+    const s = setup();
+    await tick();
+    s.send(5, 0, 0);
+    s.mouse('down');
+    s.advance(WATCHDOG_MS);
+    s.mouse('move');
+    s.pen(1, 10, 20, 60);
+    s.pen(2, 10, 20, 50);
+    s.mouse('up');
+    // The pen comes down again before the helper has reported the first lift.
+    s.advance(200);
+    s.mouse('down', 50, 6);
+    expect(s.seen()).toEqual(['mouse down', 'mouse move', 'mouse up', 'mouse down']);
+  });
+});
+
+describe('a helper that stops while its pen is in range', () => {
+  it('the setting Aus takes the pen out of range', async () => {
+    const s = setup();
+    await tick();
+    s.send(5, 0, 0);
+    s.send(0);
+    s.source.setMode('off');
+    expect(s.seen()).toEqual(['pen hover', 'pen leave']);
+    expect(s.batches[1]?.pointerId).toBe(HELPER_POINTER_BASE + 1);
+    expect(sampleAt(s.batches[1] as SampleBatch, 0)).toEqual({ x: 10, y: 20, time: s.now() });
+  });
+
+  it('giving up after three missed contacts takes the pen out of range', async () => {
+    const s = setup();
+    await tick();
+    s.send(5, 0, 0);
+    s.send(0);
+    for (let i = 0; i < MAX_DEGRADED; i++) {
+      s.dom.sink?.batch(domBatch('down', 'mouse', 10 + i));
+      s.advance(WATCHDOG_MS);
+      s.dom.sink?.batch(domBatch('up', 'mouse', 10 + i));
+    }
+    expect(s.source.state().subscribed).toBe(false);
+    expect(s.seen().filter((line) => line.startsWith('pen'))).toEqual(['pen hover', 'pen leave']);
+  });
+
+  it('a pen that left range before is not reported again, and detaching reports nothing', async () => {
+    const s = setup();
+    await tick();
+    s.send(5, 0, 0);
+    s.send(0);
+    s.send(6, 0, 0);
+    s.source.setMode('off');
+    expect(s.seen()).toEqual(['pen hover', 'pen leave']);
+
+    const other = setup();
+    await tick();
+    other.send(5, 0, 0);
+    other.send(0);
+    other.detach();
+    expect(other.seen()).toEqual(['pen hover']);
+  });
+});
+
+// The helper reports the pen wherever it touches the window; Pointer Events only report what
+// hits the canvas. A pen tap on a button of the bar must not become a stroke on the page.
+describe('a helper contact outside the canvas', () => {
+  it('is no stroke, while hover still counts for palm rejection', async () => {
+    const s = setup({ hit: () => false });
+    await tick();
+    s.send(5, 0, 0);
+    s.send(0);
+    s.send(1);
+    s.send(2);
+    s.send(3);
+    s.send(0);
+    expect(s.seen()).toEqual(['pen hover', 'pen hover']);
+    // The emulated mouse of that tap pressed a button, not the canvas. A tap on the page
+    // right after it is the helper's.
+    s.advance(20);
+    s.dom.sink?.batch(domBatch('down'));
+    expect(s.timers).toHaveLength(1);
+  });
+
+  it('asks what lies under the tip at pen down', async () => {
+    const asked: [number, number][] = [];
+    const s = setup({
+      hit: (x, y) => {
+        asked.push([x, y]);
+        return true;
+      },
+    });
+    await tick();
+    s.send(5, 0, 0);
+    s.send(0);
+    s.send(1);
+    s.send(2);
+    s.send(3);
+    expect(asked).toEqual([[10, 20]]);
+    expect(s.seen()).toEqual(['pen hover', 'pen down', 'pen move', 'pen up']);
+  });
+
+  it('asks nothing where the pen has no position: a contact without one counts', async () => {
+    // The page's hit test throws when it is asked for a position that is no number. A down
+    // without a sample, before the helper reported any position, has none.
+    const asked: [number, number][] = [];
+    const s = setup({
+      hit: (x, y) => {
+        asked.push([x, y]);
+        if (!Number.isFinite(x) || !Number.isFinite(y)) throw new TypeError('not finite');
+        return false;
+      },
+    });
+    await tick();
+    s.send(5, 0, 0);
+    s.send(1, 6, 0);
+    s.send(2);
+    s.send(3);
+    expect(asked).toEqual([]);
+    expect(s.seen()).toEqual(['pen down', 'pen move', 'pen up']);
+  });
+
+  it('a DOM contact on the canvas decides: it is drawn, by the helper or from the DOM', async () => {
+    // The DOM contact came first: the pen is on the canvas whatever the hit test says.
+    const first = setup({ hit: () => false });
+    await tick();
+    first.send(5, 0, 0);
+    first.dom.sink?.batch(domBatch('down'));
+    first.send(1);
+    first.send(2);
+    expect(first.seen()).toEqual(['pen down', 'pen move']);
+    expect(first.timers).toHaveLength(0);
+
+    // The helper's down came first and is not drawn: the DOM draws its contact, at once.
+    const second = setup({ hit: () => false });
+    await tick();
+    second.send(5, 0, 0);
+    second.send(1);
+    second.dom.sink?.batch(domBatch('down'));
+    second.send(2);
+    second.dom.sink?.batch(domBatch('move'));
+    second.send(3);
+    second.dom.sink?.batch(domBatch('up'));
+    expect(second.seen()).toEqual(['mouse down', 'mouse move', 'mouse up']);
+    expect(second.source.state().degraded).toBe(0);
+    expect(second.timers).toHaveLength(0);
   });
 });

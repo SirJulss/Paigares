@@ -1139,9 +1139,20 @@ export class InkEngine {
     this.#left = rect.left;
     this.#top = rect.top;
     this.#penDown = true;
+    // The contact has a session from here on, whatever fails below: its lift looks for one,
+    // and without it the pen would stay down for the engine until the next stroke ended.
+    this.#session = { kind: 'ignored' };
     this.#tiles.setFrozen(true);
-    this.#emit('pen', { down: true });
+    try {
+      this.#emit('pen', { down: true });
+    } finally {
+      // A listener that throws must not cost the stroke: it starts all the same.
+      this.#open(kind, role, batch);
+    }
+  }
 
+  /** Starts what the contact does: ink, the eraser, a lasso or the drag of a selection. */
+  #open(kind: SampleKind, role: StrokeRole, batch: SampleBatch): void {
     const cx = batch.samples[SampleField.x] as number;
     const cy = batch.samples[SampleField.y] as number;
     const tool = role === 'erase' ? 'eraser' : this.#tool.kind;
