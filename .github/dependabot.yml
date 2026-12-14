@@ -62,6 +62,7 @@ updates:
     labels: [no-changelog]
     ignore:
       # The builder's Rust follows rust-toolchain.toml; pr-fast checks that both agree.
+      - dependency-name: library/rust
       - dependency-name: rust
         update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
 

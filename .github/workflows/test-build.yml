@@ -65,6 +65,12 @@ jobs:
       - name: JavaScript dependencies
         run: pnpm install --frozen-lockfile
 
+      # ubuntu-22.04 ships Python 3.10, which has no tomllib (3.11+).
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          package-manager-cache: false
+
       # The PKGBUILD takes its tarball from the same folder, so `makepkg -si` works offline.
       - id: names
         name: Package names
