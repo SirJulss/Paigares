@@ -1,96 +1,2204 @@
-// The ink engine (architecture §3 and §11): framework-free TypeScript around paigares-ink (WASM).
-// It draws the live stroke on a `desynchronized` canvas (only the last 32 points per event), keeps
-// finished ink in 512 px tiles painted by a worker, and reports finished strokes at pen-up. While
-// the pen is down it neither calls the core nor writes to the DOM.
+// The ink engine (ADR-0003): framework-free TypeScript around paigares-ink (WASM).
+//
+// - The stroke under the pen is drawn on the live layer, per event only what the core returns
+//   for the new samples. While the pen is down the engine does not write to the DOM, sends no
+//   event that would make the UI do so, and runs no timer.
+// - Finished ink lives in 512 px tiles painted by a worker; pan and zoom are one CSS transform.
+// - At pen-up the engine reports what changed as an operation for the core (`op`).
+//
+// packages/ink/README.md documents the API for the editor.
 
-import type { DocId, Hash, HighlighterId, InkId, StrokeId, Tool } from '@paigares/api';
+import {
+  IdGenerator,
+  isValidMatrix,
+  penColourCode,
+  type DocId,
+  type EraserPrefs,
+  type Gestures,
+  type InkRecord,
+  type InputCaps,
+  type Matrix,
+  type PageRect,
+  type Paper,
+  type PenColour,
+  type StrokeId,
+  type StyleOverride,
+} from '@paigares/api';
+import {
+  InputController,
+  guardTouches,
+  type InputActions,
+  type StrokeRole,
+} from './input/controller';
+import { createPointerSource } from './input/pointer';
+import {
+  SAMPLE_STRIDE,
+  SampleField,
+  type InputSource,
+  type SampleBatch,
+  type SampleKind,
+} from './input/source';
+import { Metrics } from './metrics';
+import { opStrokes } from './ops';
+import { LiveLayer, type PageMatrix, type Parked } from './render/live';
+import { HALO_PX, HANDLE_PX, Overlay } from './render/overlay';
+import type { PageBox } from './render/paper';
+import type { FromRenderer, PaintJob, StrokePut, ToRenderer } from './render/protocol';
+import { canRenderInWorker, mainRenderer, workerRenderer, type Renderer } from './render/renderer';
+import { fillOf, type InkTheme } from './render/theme';
+import { TILE_KEY, TileLayer } from './render/tiles';
+import type {
+  EngineOptions,
+  InkEvents,
+  InkOp,
+  PageLayout,
+  PenStats,
+  InkTool,
+  Selection,
+  Viewport,
+} from './types';
+import {
+  MM_PER_UNIT,
+  PAGE_WIDTH,
+  QUANTA_PER_UNIT,
+  clampView,
+  clampZoom,
+  fitWidthZoom,
+  panBy,
+  scaleOf,
+  zoomAround,
+  type ViewState,
+} from './units';
+import {
+  CORE_SAMPLE_STRIDE,
+  EMPTY_BOX,
+  InkCore,
+  InkCoreError,
+  boxEmpty,
+  boxUnion,
+  boxesMeet,
+  replayPath,
+  type Box,
+} from './wasm/core';
+import { wasmBytes } from './wasm/bytes';
 
-/** Page units: an A4 page is 1000 units wide, so 5 mm are 23.81 units. */
-export type Units = number;
+/** Eraser radius in units by size: 0.8 mm, 2.1 mm and 5 mm. */
+export const ERASER_RADIUS = { small: 4, medium: 10, large: 24 } as const;
+/** Predicted samples are drawn at most this far ahead of the pen (3 mm), in quanta. */
+const PREDICT_CAP_Q = (3 / MM_PER_UNIT) * QUANTA_PER_UNIT;
+/** Opacity of the pencil under render profile 1 (`crates/ink/src/profile.rs`). */
+export const PENCIL_OPACITY = 0.75;
+/** A lasso shorter than this is a tap: it picks the stroke under it. CSS px. */
+const TAP_PX = 6;
+/** A tap picks strokes within this distance of their ink, in CSS px. */
+const PICK_PX = 12;
+/** The reach of a selection handle around its corner, in CSS px (a 48 px target). */
+const HANDLE_REACH_PX = 24;
+/** Lasso points closer than this to the previous one are skipped, in CSS px. */
+const LASSO_STEP_PX = 2;
+/** The longest edge of the picture of a selection, in device px. */
+const SPRITE_MAX_PX = 4096;
+/** Desk around the page column when a page is fitted to the width, in CSS px. */
+const FIT_MARGIN_PX = 16;
+const DEFAULT_TILE_BUDGET = 48 * 1024 * 1024;
+const TOOL_CODE = { fountain: 0, ballpoint: 1, pencil: 2, highlighter: 3 } as const;
+const INPUT_CODE: Record<SampleKind, number> = { pen: 0, eraser: 0, touch: 1, mouse: 2 };
+const IDENTITY: Matrix = [1, 0, 0, 1, 0, 0];
 
-/** Paper of one page. Pages with a PDF or photo background are always light. */
-export interface Paper {
-  pattern: 'grid' | 'lined' | 'dotted' | 'blank';
-  format: 'a4' | 'endless';
-  /** The course's paper tone; `theme` follows the light or dark theme. */
-  tone: 'theme' | 'light' | 'dark';
-}
-
-/** Where a page sits in the scrolling column. */
-export interface PageLayout {
-  id: DocId;
-  /** Top edge in units from the start of the column. */
-  top: Units;
-  width: Units;
-  /** Height in units; grows with the ink on endless paper. */
-  height: Units;
-  paper: Paper;
-  /** A PDF page or photo under the ink. */
-  background?: { blob: Hash; page: number };
-}
-
-/** A stroke in the stroke format v1, as `paigares-ink` encodes it. */
-export interface EncodedStroke {
+interface StrokeState {
   id: StrokeId;
-  data: Uint8Array;
+  handle: number;
+  bytes: Uint8Array;
+  xf: Matrix | undefined;
+  style: StyleOverride | undefined;
+  /** The box around the ink in page units. */
+  bounds: Box;
 }
 
-/** Changes to the ink of one page, from the core (other windows, other people, undo). */
-export interface PageDelta {
-  page: DocId;
-  add?: EncodedStroke[];
-  remove?: StrokeId[];
+interface PageState {
+  id: DocId;
+  handle: number;
+  top: number;
+  height: number;
+  /** Whether the page is part of the current layout. */
+  placed: boolean;
+  /**
+   * Whether the core has the page, or will have it by the time a later operation arrives: its
+   * ink came from the core ({@link InkEngine.setPageInk}, {@link InkEngine.applyInk}), or the
+   * engine emitted an `add` for it. The editor's stand-in for the next empty page is not known.
+   */
+  known: boolean;
+  strokes: Map<StrokeId, StrokeState>;
+  byHandle: Map<number, StrokeState>;
+  /** The paper under the tiles: visible at once, before any tile is painted. */
+  sheet: HTMLElement | undefined;
 }
 
-/** One of the saved pens: tool, colour and width in one button. */
-export interface ToolPreset {
-  tool: Tool | 'eraser' | 'lasso';
-  colour?: InkId | HighlighterId;
-  /** Width in units. */
-  width?: Units;
+interface DrawSession {
+  kind: 'draw';
+  page: PageState;
+  /** `performance.now()` clock of the first sample. */
+  t0: number;
+  input: number;
+  pressure: boolean;
+  tilt: boolean;
+  colour: string;
+  /** The last two real samples in quanta and 0.5 ms, for the linear predictor. */
+  prev: [number, number, number];
+  last: [number, number, number];
+  lastPressure: number;
 }
 
-/** What is on screen. */
-export interface Viewport {
-  /** The page at the top of the screen. */
-  page: DocId;
-  /** Scroll offset in units from the start of the column. */
-  top: Units;
-  /** 0.25 to 6. */
-  zoom: number;
+interface EraseSession {
+  kind: 'erase';
+  page: PageState;
+  precise: boolean;
+  radius: number;
+  last: { x: number; y: number } | undefined;
+  /** Strokes of the page that are gone. */
+  removed: Map<StrokeId, StrokeState>;
+  /** Pieces by handle, with the stroke of the page they come from. */
+  pieces: Map<number, { bytes: Uint8Array; bounds: Box; parent: StrokeState }>;
 }
 
-/** Settings of the engine for one mounted editor. */
-export interface EngineOptions {
-  /** Byte budget of the tile cache: 48 MiB on desktops, 24 MiB on phones. */
-  tileBudget: number;
-  /** Left or right hand: decides where the selection toolbar goes and the palm heuristics. */
-  hand: 'left' | 'right';
-  /** Fingers write until the first pen contact (tablets without a pen; phones in write mode). */
-  fingerWrites: boolean;
+interface LassoSession {
+  kind: 'lasso';
+  page: PageState;
+  /** x, y pairs in page units. */
+  points: number[];
+  /** The start and the last point kept, in client px. */
+  x0: number;
+  y0: number;
+  lastX: number;
+  lastY: number;
+  moved: boolean;
 }
 
-/** Events the engine reports to the UI. */
-export interface InkEvents {
-  /** A finished stroke at pen-up, encoded and with its id, ready for the core. */
-  stroke: { page: DocId; stroke: EncodedStroke };
-  /** Strokes erased; a precise erase replaces a stroke by its pieces. */
-  erase: { page: DocId; removed: StrokeId[]; pieces: EncodedStroke[] };
-  /** The pen touched down or lifted. No toast, dialog or focus change while it is down. */
-  pen: { down: boolean };
-  /** A gesture that has a visible button too. */
-  gesture: { action: 'undo' | 'redo' | 'bars' };
-  /** The visible area changed (scroll or zoom); never animated. */
-  viewport: Viewport;
+interface DragSession {
+  kind: 'drag';
+  mode: 'move' | 'scale';
+  /** Where the drag started, in page units of the selection's page. */
+  startX: number;
+  startY: number;
+  /** The fixed corner of a scale. */
+  anchorX: number;
+  anchorY: number;
+  matrix: Matrix;
 }
 
-/** The ink engine of one editor. */
-export interface InkEngine {
-  mount(host: HTMLElement, options: EngineOptions): void;
-  setLayout(pages: PageLayout[]): void;
-  apply(delta: PageDelta): void;
-  setTool(preset: ToolPreset): void;
-  view(): Viewport;
-  on<E extends keyof InkEvents>(event: E, listener: (value: InkEvents[E]) => void): () => void;
-  destroy(): void;
+type Session = DrawSession | EraseSession | LassoSession | DragSession | { kind: 'ignored' };
+
+interface SelectionState {
+  page: PageState;
+  strokes: StrokeState[];
+  /** The box around the selected ink in page units. */
+  bounds: Box;
+  sprite: HTMLCanvasElement | undefined;
+  /** The selected strokes widened by `haloPad` px, in the lasso colour: the overlay's halo. */
+  halo: HTMLCanvasElement | undefined;
+  haloPad: number;
+  /** Device px per unit the sprite was painted at. */
+  spriteScale: number;
+}
+
+function compose(after: Matrix, first: Matrix | undefined): Matrix {
+  if (!first) return [...after];
+  const [a, b, c, d, e, f] = after;
+  const [a2, b2, c2, d2, e2, f2] = first;
+  return [
+    a * a2 + c * b2,
+    b * a2 + d * b2,
+    a * c2 + c * d2,
+    b * c2 + d * d2,
+    a * e2 + c * f2 + e,
+    b * e2 + d * f2 + f,
+  ];
+}
+
+function isIdentity(m: Matrix): boolean {
+  return m.every((v, i) => Math.abs(v - (IDENTITY[i] as number)) < 1e-9);
+}
+
+/** The box a translation or uniform scale maps `b` to. */
+function mapBox(m: Matrix, b: Box): Box {
+  const [a, , , d, e, f] = m;
+  return { x0: a * b.x0 + e, y0: d * b.y0 + f, x1: a * b.x1 + e, y1: d * b.y1 + f };
+}
+
+function rectOf(b: Box): PageRect {
+  return { x: b.x0, y: b.y0, w: b.x1 - b.x0, h: b.y1 - b.y0 };
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+/** The ink engine of one editor. Create it with {@link InkEngine.mount}. */
+export class InkEngine {
+  readonly #host: HTMLElement;
+  readonly #stage: HTMLElement;
+  /** The canvases the engine added to the host. */
+  readonly #layers: HTMLCanvasElement[] = [];
+  readonly #core: InkCore;
+  #renderer: Renderer;
+  readonly #wasm: Uint8Array<ArrayBuffer>;
+  readonly #tiles: TileLayer;
+  readonly #live: LiveLayer;
+  readonly #overlay: Overlay;
+  readonly #controller: InputController;
+  readonly #detach: (() => void)[] = [];
+  readonly #metrics = new Metrics();
+  readonly #ids: { next(): StrokeId };
+  readonly #listeners = new Map<keyof InkEvents, Set<(value: never) => void>>();
+  readonly #source: InputSource;
+  readonly #prediction: 'source' | 'linear' | 'off';
+  readonly #predictMs: number;
+
+  #theme: InkTheme;
+  #paper: Paper;
+  #tool: InkTool;
+  #eraser: EraserPrefs;
+
+  readonly #pages = new Map<DocId, PageState>();
+  /** The pages of the layout, top to bottom. */
+  #column: PageState[] = [];
+  #columnHeight = 0;
+  #nextPage = 1;
+  #nextStroke = 1;
+  #rev = 0;
+
+  #view: ViewState = { x: 0, y: 0, zoom: 1 };
+  /** The zoom a pinch asks for, before it is clamped to 0.25 to 6. */
+  #pinchZoom = 1;
+  /** The host's box in client px and the device pixel ratio. */
+  #left = 0;
+  #top = 0;
+  #width = 0;
+  #height = 0;
+  #dpr = 1;
+  #resizePending = false;
+
+  #session: Session | undefined;
+  #penDown = false;
+  #selection: SelectionState | undefined;
+  /** Where the renderer currently leaves strokes out of the tiles. */
+  #lifted: { page: PageState; area: Box } | undefined;
+  /** Events that wait for pen-up. */
+  #queue: (() => void)[] = [];
+  /**
+   * Operations and the first pen contact that nobody listened to yet. The engine takes the pen
+   * from the moment it is mounted, while the editor may still be loading: what is written then
+   * waits here for the first listener instead of being drawn and never saved.
+   */
+  #heldOps: InkOp[] = [];
+  #heldPenSeen = false;
+  /** Thumbnails being painted: the job, to ask again after a renderer change, and who waits. */
+  #thumbs = new Map<
+    string,
+    { job: PaintJob; resolve: (image: ImageBitmap | HTMLCanvasElement) => void }
+  >();
+  #nextThumb = 1;
+  #destroyed = false;
+
+  /**
+   * Mounts an engine into `host`: an element with a size, which the engine fills. It loads the
+   * WASM core, starts the tile worker and attaches the input source. The engine adds its own
+   * elements to `host` and sets `touch-action: none` on it.
+   */
+  static async mount(host: HTMLElement, options: EngineOptions): Promise<InkEngine> {
+    const bytes = await wasmBytes();
+    const core = await InkCore.load(bytes);
+    return new InkEngine(host, options, core, bytes);
+  }
+
+  private constructor(
+    host: HTMLElement,
+    options: EngineOptions,
+    core: InkCore,
+    wasm: Uint8Array<ArrayBuffer>,
+  ) {
+    this.#host = host;
+    this.#core = core;
+    this.#wasm = wasm;
+    this.#theme = options.theme;
+    this.#paper = options.paper ?? { pattern: 'grid', format: 'a4' };
+    this.#eraser = options.eraser ?? { mode: 'stroke', size: 'medium' };
+    this.#tool = options.tool ?? {
+      kind: 'pen',
+      pen: { tool: 'fountain', colour: { ink: 'ink' }, width: 230 },
+    };
+    this.#ids = options.ids ?? new IdGenerator();
+    this.#source = options.source ?? createPointerSource();
+    this.#prediction = options.prediction ?? (this.#source.kind === 'gtk' ? 'linear' : 'source');
+    this.#predictMs = options.predictMs ?? 12;
+
+    const doc = host.ownerDocument;
+    const hs = host.style;
+    if (getComputedStyle(host).position === 'static') hs.position = 'relative';
+    hs.overflow = 'hidden';
+    hs.touchAction = 'none';
+    hs.userSelect = 'none';
+    // One stacking context, so the live layer can blend with the tiles below it.
+    hs.isolation = 'isolate';
+
+    this.#stage = doc.createElement('div');
+    const ss = this.#stage.style;
+    ss.position = 'absolute';
+    ss.left = '0';
+    ss.top = '0';
+    ss.width = '0';
+    ss.height = '0';
+    ss.transformOrigin = '0 0';
+    ss.willChange = 'transform';
+    host.appendChild(this.#stage);
+
+    const layer = () => {
+      const canvas = doc.createElement('canvas');
+      const s = canvas.style;
+      s.position = 'absolute';
+      s.left = '0';
+      s.top = '0';
+      s.width = '100%';
+      s.height = '100%';
+      s.pointerEvents = 'none';
+      host.appendChild(canvas);
+      this.#layers.push(canvas);
+      return canvas;
+    };
+    this.#live = new LiveLayer(layer());
+    this.#overlay = new Overlay(layer());
+
+    this.#renderer = this.#startRenderer(options.renderer ?? 'worker');
+    this.#tiles = new TileLayer(this.#stage, (message) => this.#send(message), {
+      budget: options.tileBudget ?? DEFAULT_TILE_BUDGET,
+      onApplied: () => this.#afterTiles(),
+      hold: (column) => this.#penDown && this.#live.parked.some((p) => boxesMeet(p.column, column)),
+    });
+
+    const gestures: Gestures = options.gestures ?? { two_finger_undo: true, barrel_erase: true };
+    this.#controller = new InputController(
+      {
+        fingerMode: options.fingerMode ?? 'auto',
+        penSeen: options.penSeen ?? false,
+        handedness: options.handedness ?? 'right',
+        twoFingerUndo: gestures.two_finger_undo,
+        barrelErase: gestures.barrel_erase,
+      },
+      this.#actions(),
+    );
+
+    this.#send({ type: 'theme', rev: ++this.#rev, theme: this.#theme });
+    this.#measure();
+    this.#applyToolStyle();
+
+    this.#detach.push(
+      this.#source.attach(host, {
+        batch: (batch) => this.#input(batch),
+        caps: (caps: InputCaps) => this.#emit('caps', caps),
+      }),
+    );
+    const onWheel = (e: WheelEvent) => this.#wheel(e);
+    host.addEventListener('wheel', onWheel, { passive: false });
+    this.#detach.push(() => host.removeEventListener('wheel', onWheel));
+
+    const view = doc.defaultView;
+    if (view && typeof view.ResizeObserver === 'function') {
+      const observer = new view.ResizeObserver(() => this.#resized());
+      observer.observe(host);
+      this.#detach.push(() => observer.disconnect());
+    }
+    // Rule 4 of the palm rejection: a stroke ends before the screen rotates.
+    const onRotate = () => this.#controller.endStroke();
+    view?.addEventListener('orientationchange', onRotate);
+    view?.screen.orientation?.addEventListener('change', onRotate);
+    // A contact whose end never arrives (WebKitWebDriver's pen sends no `pointerup`) must not
+    // hold the pen down for good. When the window loses the focus or the page is hidden, the
+    // stroke in progress ends where it is and is kept; a contact that is alive after all
+    // writes on in a new stroke.
+    const onAway = () => this.#controller.pauseStroke();
+    const onHidden = () => {
+      if (doc.visibilityState === 'hidden') this.#controller.pauseStroke();
+    };
+    view?.addEventListener('blur', onAway);
+    doc.addEventListener('visibilitychange', onHidden);
+    this.#detach.push(() => {
+      view?.removeEventListener('orientationchange', onRotate);
+      view?.screen.orientation?.removeEventListener('change', onRotate);
+      view?.removeEventListener('blur', onAway);
+      doc.removeEventListener('visibilitychange', onHidden);
+    });
+  }
+
+  // ----- renderer -----
+
+  #startRenderer(want: 'worker' | 'main'): Renderer {
+    const doc = this.#host.ownerDocument;
+    let renderer: Renderer;
+    if (want === 'worker' && canRenderInWorker()) {
+      renderer = workerRenderer(this.#wasm, (reason) => this.#fallBack(reason));
+    } else {
+      // No worker that can draw: `info().renderer` says `main` from the start.
+      renderer = mainRenderer(this.#core, doc);
+    }
+    renderer.onmessage = (message) => this.#fromRenderer(message);
+    return renderer;
+  }
+
+  /** The worker failed: paint on the main thread from now on, from the engine's own state. */
+  #fallBack(reason: string): void {
+    if (this.#destroyed || this.#renderer.mode === 'main') return;
+    this.#renderer.destroy();
+    this.#renderer = mainRenderer(this.#core, this.#host.ownerDocument);
+    this.#renderer.onmessage = (message) => this.#fromRenderer(message);
+    this.#send({ type: 'theme', rev: ++this.#rev, theme: this.#theme });
+    this.#sendLayout();
+    for (const page of this.#pages.values()) {
+      const put = [...page.strokes.values()].map((s) => this.#put(s, true));
+      if (put.length > 0) {
+        this.#send({ type: 'strokes', rev: ++this.#rev, page: page.handle, put, remove: [] });
+      }
+    }
+    this.#lifted = undefined;
+    this.#sendHidden();
+    this.#tiles.invalidate(undefined, this.#rev);
+    const waiting = [...this.#thumbs.values()].map((t) => t.job);
+    if (waiting.length > 0) this.#send({ type: 'paint', jobs: waiting });
+    this.#later(() => this.#emit('fallback', { reason }));
+  }
+
+  #send(message: ToRenderer): void {
+    this.#renderer.send(message);
+  }
+
+  #fromRenderer(message: FromRenderer): void {
+    if (this.#destroyed || message.type !== 'painted') return;
+    if (message.key.startsWith(TILE_KEY)) {
+      this.#tiles.receive(message);
+      return;
+    }
+    const resolve = this.#thumbs.get(message.key)?.resolve;
+    this.#thumbs.delete(message.key);
+    if (!resolve) {
+      if ('close' in message.image) message.image.close();
+      return;
+    }
+    if ('close' in message.image) {
+      resolve(message.image);
+    } else {
+      // The main-thread renderer reuses its canvas: hand out a copy.
+      const copy = this.#host.ownerDocument.createElement('canvas');
+      copy.width = message.image.width;
+      copy.height = message.image.height;
+      copy.getContext('2d')?.drawImage(message.image, 0, 0);
+      resolve(copy);
+    }
+  }
+
+  #put(s: StrokeState, withBytes: boolean): StrokePut {
+    const put: StrokePut = { handle: s.handle, bounds: s.bounds };
+    if (withBytes) put.bytes = s.bytes;
+    if (s.xf) put.xf = s.xf;
+    const colour = s.style?.colour;
+    if (colour) {
+      put.colour = colour.code;
+      if ('r' in colour) put.custom = [colour.r, colour.g, colour.b, colour.tone];
+    }
+    if (s.style?.width !== undefined) put.width = s.style.width;
+    return put;
+  }
+
+  // ----- events -----
+
+  /**
+   * Listens to an event; the returned function stops listening. `op` and `penSeen` are never
+   * lost: what the engine emitted while nobody listened goes to the first listener, in order
+   * (after pen-up, like every `op`).
+   */
+  on<E extends keyof InkEvents>(event: E, listener: (value: InkEvents[E]) => void): () => void {
+    let set = this.#listeners.get(event);
+    if (!set) {
+      set = new Set();
+      this.#listeners.set(event, set);
+    }
+    set.add(listener as (value: never) => void);
+    if (event === 'op' && this.#heldOps.length > 0) this.#later(() => this.#releaseHeld());
+    if (event === 'penSeen' && this.#heldPenSeen) {
+      this.#later(() => {
+        if (!this.#heldPenSeen) return;
+        this.#heldPenSeen = false;
+        this.#emit('penSeen', {});
+      });
+    }
+    return () => set.delete(listener as (value: never) => void);
+  }
+
+  #emit<E extends keyof InkEvents>(event: E, value: InkEvents[E]): void {
+    if (event === 'op') this.#noteOp(value as InkOp);
+    const set = this.#listeners.get(event);
+    if (!set || set.size === 0) {
+      // An operation is the person's ink on its way to the core: it is never dropped.
+      if (event === 'op') this.#heldOps.push(value as InkOp);
+      if (event === 'penSeen') this.#heldPenSeen = true;
+      return;
+    }
+    // Operations arrive in the order they were made: the waiting ones first.
+    if (event === 'op') this.#releaseHeld();
+    for (const listener of [...set]) (listener as (value: InkEvents[E]) => void)(value);
+  }
+
+  /** Hands the operations that waited for a listener to the listeners, oldest first. */
+  #releaseHeld(): void {
+    const set = this.#listeners.get('op');
+    if (!set || set.size === 0) return;
+    for (const op of this.#heldOps.splice(0)) {
+      for (const listener of [...set]) (listener as (value: InkOp) => void)(op);
+    }
+  }
+
+  /** The pages an operation makes known to the core once it is sent. */
+  #noteOp(op: InkOp): void {
+    if (op.type === 'add') {
+      const page = this.#pages.get(op.page);
+      if (page) page.known = true;
+    }
+  }
+
+  /** The strokes of a page that operations nobody has taken yet added, removed or changed. */
+  #heldStrokes(page: DocId): Set<StrokeId> {
+    const ids = new Set<StrokeId>();
+    for (const op of this.#heldOps) {
+      for (const id of opStrokes(op, page)) ids.add(id);
+    }
+    return ids;
+  }
+
+  /** Runs `send` now, or at pen-up when the pen is down: listeners may write to the DOM. */
+  #later(send: () => void): void {
+    if (this.#penDown) this.#queue.push(send);
+    else send();
+  }
+
+  #flush(): void {
+    const queue = this.#queue;
+    this.#queue = [];
+    for (const send of queue) send();
+  }
+
+  #emitViewport(): void {
+    this.#later(() => {
+      this.#emit('viewport', this.viewport());
+      if (this.#selection) this.#emit('selection', this.selection());
+    });
+  }
+
+  // ----- geometry -----
+
+  /** Reads the host's box. A layout read, done at pen-down and on resize, never per sample. */
+  #measure(): void {
+    const rect = this.#host.getBoundingClientRect();
+    const view = this.#host.ownerDocument.defaultView;
+    const dpr = view?.devicePixelRatio || 1;
+    this.#left = rect.left;
+    this.#top = rect.top;
+    const w = Math.round(rect.width * dpr);
+    const h = Math.round(rect.height * dpr);
+    const changed =
+      w !== Math.round(this.#width * this.#dpr) ||
+      h !== Math.round(this.#height * this.#dpr) ||
+      dpr !== this.#dpr;
+    this.#width = rect.width;
+    this.#height = rect.height;
+    this.#dpr = dpr;
+    if (!changed) return;
+    this.#view = this.#clamp(this.#view);
+    this.#live.resize(w, h, (page) => this.#matrixOf(page));
+    this.#overlay.resize(w, h, dpr);
+    this.#tiles.setViewport(this.#width, this.#height, dpr, this.#columnHeight);
+    this.#tiles.setView(this.#view, true);
+    this.#drawSelection();
+    this.#emitViewport();
+  }
+
+  #resized(): void {
+    if (this.#penDown) {
+      this.#resizePending = true;
+      return;
+    }
+    this.#measure();
+  }
+
+  #clamp(view: ViewState): ViewState {
+    return clampView(view, {
+      columnHeight: this.#columnHeight,
+      width: this.#width,
+      height: this.#height,
+    });
+  }
+
+  /** Device px per unit. */
+  #scale(): number {
+    return scaleOf(this.#view.zoom) * this.#dpr;
+  }
+
+  /** Page units to device px of the live and overlay canvases, matching the tiles' pixels. */
+  #matrixOf(pageHandle: number): PageMatrix | undefined {
+    const page = this.#column.find((p) => p.handle === pageHandle);
+    if (!page) return undefined;
+    const scale = this.#scale();
+    return {
+      scale,
+      ox: Math.round(-this.#view.x * scale),
+      oy: Math.round(-this.#view.y * scale) + page.top * scale,
+    };
+  }
+
+  #columnX(clientX: number): number {
+    return this.#view.x + (clientX - this.#left) / scaleOf(this.#view.zoom);
+  }
+
+  #columnY(clientY: number): number {
+    return this.#view.y + (clientY - this.#top) / scaleOf(this.#view.zoom);
+  }
+
+  #pageAt(columnY: number): PageState | undefined {
+    for (const p of this.#column) {
+      if (columnY >= p.top && columnY <= p.top + p.height) return p;
+    }
+    return undefined;
+  }
+
+  /** The page nearest to a column position: an eraser or lasso may start on the desk. */
+  #pageNear(columnY: number): PageState | undefined {
+    let best: PageState | undefined;
+    let bestDistance = Number.POSITIVE_INFINITY;
+    for (const p of this.#column) {
+      const d = Math.max(p.top - columnY, columnY - (p.top + p.height), 0);
+      if (d < bestDistance) {
+        bestDistance = d;
+        best = p;
+      }
+    }
+    return best;
+  }
+
+  #columnBox(page: PageState, b: Box): Box {
+    return { x0: b.x0, y0: b.y0 + page.top, x1: b.x1, y1: b.y1 + page.top };
+  }
+
+  #invalidate(page: PageState, area: Box): void {
+    if (!page.placed || boxEmpty(area)) return;
+    this.#tiles.invalidate(this.#columnBox(page, area), this.#rev);
+  }
+
+  // ----- theme, paper, layout -----
+
+  /** Applies a theme: one message to the renderer and one repaint of the tiles. */
+  setTheme(theme: InkTheme): void {
+    if (this.#penDown) {
+      this.#queue.push(() => this.setTheme(theme));
+      return;
+    }
+    this.#theme = theme;
+    for (const page of this.#column) {
+      if (page.sheet) page.sheet.style.background = theme.paper;
+    }
+    this.#send({ type: 'theme', rev: ++this.#rev, theme });
+    this.#tiles.invalidate(undefined, this.#rev);
+    this.#applyToolStyle();
+    this.#renderSprite();
+    this.#drawSelection();
+  }
+
+  /** Sets the course's paper (`course.set_paper`); no ink moves. */
+  setPaper(paper: Paper): void {
+    if (this.#penDown) {
+      this.#queue.push(() => this.setPaper(paper));
+      return;
+    }
+    this.#paper = paper;
+    this.#sendLayout();
+    this.#tiles.invalidate(undefined, this.#rev);
+  }
+
+  /**
+   * Sets the pages of the column, top to bottom. On A4 paper leave a gap between pages (the
+   * desk shows through); on endless paper lay them out without one. Pages that are not listed
+   * any more are forgotten with their ink.
+   */
+  setLayout(pages: readonly PageLayout[]): void {
+    if (this.#penDown) {
+      this.#queue.push(() => this.setLayout(pages));
+      return;
+    }
+    // The same pages in the same places: nothing to lay out, and no tile to paint again. The
+    // editor sets the layout whenever the page list may have changed, which is often.
+    const same =
+      pages.length === this.#column.length &&
+      pages.every((p, i) => {
+        const now = this.#column[i];
+        return now?.id === p.id && now.top === p.top && now.height === p.height;
+      });
+    if (same && pages.length > 0) return;
+    for (const page of this.#pages.values()) page.placed = false;
+    this.#column = pages.map((p) => {
+      const page = this.#page(p.id);
+      page.top = p.top;
+      page.height = p.height;
+      page.placed = true;
+      return page;
+    });
+    for (const page of [...this.#pages.values()]) {
+      if (!page.placed) this.dropPage(page.id);
+    }
+    this.#columnHeight = this.#column.reduce((h, p) => Math.max(h, p.top + p.height), 0);
+    const doc = this.#host.ownerDocument;
+    for (const page of this.#column) {
+      if (!page.sheet) {
+        page.sheet = doc.createElement('div');
+        const s = page.sheet.style;
+        s.position = 'absolute';
+        s.left = '0';
+        s.width = `${PAGE_WIDTH}px`;
+        s.background = this.#theme.paper;
+        this.#stage.prepend(page.sheet);
+      }
+      page.sheet.style.top = `${page.top}px`;
+      page.sheet.style.height = `${page.height}px`;
+    }
+    this.#sendLayout();
+    this.#view = this.#clamp(this.#view);
+    this.#tiles.setViewport(this.#width, this.#height, this.#dpr, this.#columnHeight);
+    this.#tiles.invalidate(undefined, this.#rev);
+    this.#tiles.setView(this.#view);
+    this.#live.redraw((page) => this.#matrixOf(page));
+    this.#drawSelection();
+    this.#emitViewport();
+  }
+
+  #sendLayout(): void {
+    const pages: PageBox[] = this.#column.map((p) => ({
+      page: p.handle,
+      top: p.top,
+      height: p.height,
+    }));
+    this.#send({ type: 'layout', rev: ++this.#rev, paper: this.#paper, pages });
+  }
+
+  #page(id: DocId): PageState {
+    let page = this.#pages.get(id);
+    if (!page) {
+      page = {
+        id,
+        handle: this.#nextPage++,
+        top: 0,
+        height: 0,
+        placed: false,
+        known: false,
+        strokes: new Map(),
+        byHandle: new Map(),
+        sheet: undefined,
+      };
+      this.#pages.set(id, page);
+    }
+    return page;
+  }
+
+  // ----- ink from the core -----
+
+  /**
+   * Replaces the ink of a page with the records of `ink.page`, except for two kinds of strokes,
+   * which keep the state the engine shows (they are neither replaced nor removed):
+   * - strokes that an operation touched which no listener has taken yet: the core cannot know
+   *   them, and the operation reaches it later (see {@link InkEngine.on});
+   * - the strokes in `keep`: the ones touched by operations the editor has taken but the core
+   *   had not answered when the `ink.page` call started, or that came after it
+   *   ({@link opStrokes}). The answer may be older than those operations, and a stroke the
+   *   person just wrote never leaves the screen because of it.
+   */
+  setPageInk(page: DocId, records: readonly InkRecord[], keep?: Iterable<StrokeId>): void {
+    const state = this.#page(page);
+    const held = this.#heldStrokes(page);
+    if (keep) for (const id of keep) held.add(id);
+    const loaded = new Set(records.map((r) => r.id));
+    const remove = [...state.strokes.keys()].filter((id) => !loaded.has(id) && !held.has(id));
+    const upsert = held.size > 0 ? records.filter((r) => !held.has(r.id)) : records;
+    state.known = true;
+    this.applyInk(page, { upsert, remove });
+  }
+
+  /**
+   * Applies changes from the core: other windows, undo and redo. `upsert` are records fetched
+   * with `ink.strokes`, `remove` the ids of an `InkDelta`. While the pen is down the change
+   * waits for pen-up.
+   */
+  applyInk(
+    page: DocId,
+    change: { upsert?: readonly InkRecord[]; remove?: readonly StrokeId[] },
+  ): void {
+    if (this.#penDown) {
+      this.#queue.push(() => this.applyInk(page, change));
+      return;
+    }
+    const state = this.#page(page);
+    state.known = true;
+    let area = EMPTY_BOX;
+    const removed: number[] = [];
+    for (const id of change.remove ?? []) {
+      const s = state.strokes.get(id);
+      if (!s) continue;
+      area = boxUnion(area, s.bounds);
+      this.#forget(state, s);
+      removed.push(s.handle);
+    }
+    const put: StrokePut[] = [];
+    for (const record of change.upsert ?? []) {
+      const old = state.strokes.get(record.id);
+      const stroke: StrokeState = {
+        id: record.id,
+        handle: old?.handle ?? this.#nextStroke++,
+        bytes: old && sameBytes(old.bytes, record.stroke) ? old.bytes : record.stroke,
+        xf: record.xf,
+        style: record.style,
+        bounds: EMPTY_BOX,
+      };
+      if (!this.#index(state, stroke)) continue;
+      if (old) area = boxUnion(area, old.bounds);
+      area = boxUnion(area, stroke.bounds);
+      put.push(this.#put(stroke, stroke.bytes !== old?.bytes));
+    }
+    if (put.length === 0 && removed.length === 0) return;
+    this.#send({ type: 'strokes', rev: ++this.#rev, page: state.handle, put, remove: removed });
+    this.#invalidate(state, area);
+    this.#pruneSelection();
+  }
+
+  /** Puts a stroke into the page's maps and the core's index. False when it does not decode. */
+  #index(page: PageState, s: StrokeState): boolean {
+    try {
+      s.bounds = this.#core.scenePut(page.handle, s.handle, s.bytes, s.xf, s.style?.width);
+    } catch (error) {
+      if (error instanceof InkCoreError) return false;
+      throw error;
+    }
+    page.strokes.set(s.id, s);
+    page.byHandle.set(s.handle, s);
+    return true;
+  }
+
+  #forget(page: PageState, s: StrokeState): void {
+    this.#core.sceneRemove(page.handle, s.handle);
+    page.strokes.delete(s.id);
+    page.byHandle.delete(s.handle);
+  }
+
+  /** Forgets a page and its ink (it left the screen for good, or the section was closed). */
+  dropPage(page: DocId): void {
+    if (this.#penDown) {
+      this.#queue.push(() => this.dropPage(page));
+      return;
+    }
+    const state = this.#pages.get(page);
+    if (!state) return;
+    if (this.#selection?.page === state) this.clearSelection();
+    this.#core.sceneDrop(state.handle);
+    this.#send({ type: 'drop', rev: ++this.#rev, page: state.handle });
+    state.sheet?.remove();
+    this.#pages.delete(page);
+    if (state.placed) {
+      this.#column = this.#column.filter((p) => p !== state);
+      this.#tiles.invalidate(undefined, this.#rev);
+    }
+  }
+
+  /** The box around a page's ink in page units, or undefined for a page without ink. */
+  inkBounds(page: DocId): PageRect | undefined {
+    const state = this.#pages.get(page);
+    if (!state) return undefined;
+    const box = this.#core.sceneBounds(state.handle);
+    return boxEmpty(box) ? undefined : rectOf(box);
+  }
+
+  /** The number of strokes the engine holds for a page. */
+  strokeCount(page: DocId): number {
+    return this.#pages.get(page)?.strokes.size ?? 0;
+  }
+
+  // ----- tools and settings -----
+
+  /** Selects the tool of the pen tip, of a writing finger and of the left mouse button. */
+  setTool(tool: InkTool): void {
+    if (this.#penDown) {
+      this.#queue.push(() => this.setTool(tool));
+      return;
+    }
+    if (tool.kind !== 'lasso') this.clearSelection();
+    this.#tool = tool;
+    this.#applyToolStyle();
+  }
+
+  get tool(): InkTool {
+    return this.#tool;
+  }
+
+  /** Mode and size of the eraser: the eraser tool, the pen's eraser end and its barrel button. */
+  setEraser(eraser: EraserPrefs): void {
+    this.#eraser = eraser;
+  }
+
+  /** Settings of the preferences that concern input. */
+  setInput(settings: {
+    fingerMode?: 'auto' | 'on';
+    handedness?: 'right' | 'left';
+    gestures?: Gestures;
+    penSeen?: boolean;
+  }): void {
+    this.#controller.configure({
+      ...(settings.fingerMode !== undefined && { fingerMode: settings.fingerMode }),
+      ...(settings.handedness !== undefined && { handedness: settings.handedness }),
+      ...(settings.penSeen !== undefined && { penSeen: settings.penSeen }),
+      ...(settings.gestures && {
+        twoFingerUndo: settings.gestures.two_finger_undo,
+        barrelErase: settings.gestures.barrel_erase,
+      }),
+    });
+  }
+
+  /**
+   * Applies the palm rejection to touches outside the canvas: while the pen is in range and
+   * for 500 ms after, touch input on `root` is stopped (plan: "verwirft die ganze App jede
+   * Berührung"). Returns the function that removes it.
+   */
+  guardTouches(root: HTMLElement): () => void {
+    return guardTouches(root, this.#controller);
+  }
+
+  #penFill(): { colour: string; alpha: number; blend: 'normal' | 'multiply' | 'lighten' } {
+    if (this.#tool.kind !== 'pen')
+      return { colour: this.#theme.inks.ink, alpha: 1, blend: 'normal' };
+    const pen = this.#tool.pen;
+    const fill = fillOf(
+      this.#theme,
+      TOOL_CODE[pen.tool],
+      penColourCode(pen.colour),
+      [0, 0, 0, 0],
+      pen.tool === 'pencil' ? PENCIL_OPACITY : 1,
+    );
+    if (!fill.under) return { colour: fill.colour, alpha: fill.alpha, blend: 'normal' };
+    // A highlighter goes under the ink. Above the tiles that is `multiply` on light paper; on
+    // dark paper `lighten` keeps the lighter ink visible through the tint.
+    return {
+      colour: fill.colour,
+      alpha: fill.alpha,
+      blend: fill.blend === 'multiply' ? 'multiply' : 'lighten',
+    };
+  }
+
+  /** Blends the live layer like the active pen. A DOM write: only on tool and theme changes. */
+  #applyToolStyle(): void {
+    const fill = this.#penFill();
+    this.#live.setStyle(fill.alpha, fill.blend);
+  }
+
+  // ----- view -----
+
+  /** What is on screen. */
+  viewport(): Viewport {
+    const y = this.#view.y;
+    let page = this.#column[0];
+    for (const p of this.#column) {
+      if (p.top <= y + 1e-6) page = p;
+      else break;
+    }
+    const k = scaleOf(this.#view.zoom);
+    return {
+      page: page?.id,
+      y: page ? y - page.top : y,
+      zoom: this.#view.zoom,
+      column: { x: this.#view.x, y },
+      desk: {
+        left: Math.max(0, -this.#view.x * k),
+        right: Math.max(0, this.#width - (PAGE_WIDTH - this.#view.x) * k),
+        top: Math.max(0, -y * k),
+      },
+    };
+  }
+
+  #setView(view: ViewState, now = false): void {
+    const next = this.#clamp(view);
+    const moved =
+      next.x !== this.#view.x || next.y !== this.#view.y || next.zoom !== this.#view.zoom;
+    this.#view = next;
+    this.#tiles.setView(next, now);
+    if (!moved) return;
+    this.#live.redraw((page) => this.#matrixOf(page));
+    this.#drawSelection();
+    this.#emitViewport();
+  }
+
+  /** Sets the zoom (0.25 to 6), keeping the point at (x, y) CSS px of the host in place. */
+  setZoom(zoom: number, x = this.#width / 2, y = this.#height / 2): void {
+    if (this.#penDown) return;
+    this.#setView(zoomAround(this.#view, clampZoom(zoom) / this.#view.zoom, x, y));
+  }
+
+  /** Fits the page width to the host. */
+  fitWidth(): void {
+    if (this.#penDown) return;
+    const zoom = fitWidthZoom(this.#width, FIT_MARGIN_PX);
+    this.#setView({ ...this.#view, zoom, x: 0 }, true);
+  }
+
+  /** Scrolls so that `y` units below the top of `page` are at the top of the host. */
+  scrollTo(page: DocId, y = 0): void {
+    const state = this.#pages.get(page);
+    if (this.#penDown || !state?.placed) return;
+    this.#setView({ ...this.#view, y: state.top + y }, true);
+  }
+
+  /**
+   * Brings a rectangle of a page into view without zooming, moving as little as needed: where
+   * undo and redo changed ink (`Location.rect`). Without `rect` it shows the page's top.
+   */
+  reveal(page: DocId, rect?: PageRect): void {
+    const state = this.#pages.get(page);
+    if (this.#penDown || !state?.placed) return;
+    if (!rect) {
+      this.scrollTo(page);
+      return;
+    }
+    const k = scaleOf(this.#view.zoom);
+    const w = this.#width / k;
+    const h = this.#height / k;
+    const margin = Math.min(24, w / 8, h / 8);
+    let { x, y } = this.#view;
+    const top = state.top + rect.y;
+    if (top - margin < y) y = top - margin;
+    else if (top + rect.h + margin > y + h) y = Math.min(top - margin, top + rect.h + margin - h);
+    if (rect.x - margin < x) x = rect.x - margin;
+    else if (rect.x + rect.w + margin > x + w) {
+      x = Math.min(rect.x - margin, rect.x + rect.w + margin - w);
+    }
+    this.#setView({ x, y, zoom: this.#view.zoom }, true);
+  }
+
+  #wheel(e: WheelEvent): void {
+    e.preventDefault();
+    if (this.#penDown) return;
+    const lines = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? this.#height : 1;
+    if (e.ctrlKey || e.metaKey) {
+      // Pinch on a trackpad arrives as ctrl + wheel.
+      const factor = Math.exp(-e.deltaY * lines * 0.0025);
+      this.#setView(zoomAround(this.#view, factor, e.clientX - this.#left, e.clientY - this.#top));
+    } else {
+      this.#setView(panBy(this.#view, -e.deltaX * lines, -e.deltaY * lines));
+    }
+  }
+
+  // ----- input -----
+
+  #input(batch: SampleBatch): void {
+    const timed = batch.phase === 'down' || batch.phase === 'move';
+    if (!timed) {
+      this.#controller.batch(batch);
+      return;
+    }
+    const start = performance.now();
+    this.#controller.batch(batch);
+    if (this.#session && this.#session.kind !== 'ignored') {
+      this.#metrics.record(performance.now() - start);
+    }
+  }
+
+  #actions(): InputActions {
+    return {
+      strokeStart: (kind, role, batch) => this.#strokeStart(kind, role, batch),
+      strokeMove: (batch) => this.#strokeMove(batch),
+      strokeEnd: (batch) => this.#strokeEnd(batch, false),
+      strokeCancel: () => this.#strokeEnd(undefined, true),
+      pan: (dx, dy) => this.#setView(panBy(this.#view, dx, dy)),
+      navStart: () => {
+        this.#pinchZoom = this.#view.zoom;
+      },
+      zoom: (factor, x, y) => {
+        // The pinch is followed unclamped, so the zoom does not drift at its limits.
+        this.#pinchZoom *= factor;
+        const to = clampZoom(this.#pinchZoom) / this.#view.zoom;
+        this.#setView(zoomAround(this.#view, to, x - this.#left, y - this.#top));
+      },
+      tap: (fingers) => this.#emit('gesture', { action: fingers === 2 ? 'undo' : 'redo' }),
+      penSeen: () => this.#later(() => this.#emit('penSeen', {})),
+    };
+  }
+
+  #strokeStart(kind: SampleKind, role: StrokeRole, batch: SampleBatch): void {
+    // The host may have moved since the last stroke (a panel opened): one layout read.
+    const rect = this.#host.getBoundingClientRect();
+    this.#left = rect.left;
+    this.#top = rect.top;
+    this.#penDown = true;
+    // The contact has a session from here on, whatever fails below: its lift looks for one,
+    // and without it the pen would stay down for the engine until the next stroke ended.
+    this.#session = { kind: 'ignored' };
+    this.#tiles.setFrozen(true);
+    try {
+      this.#emit('pen', { down: true });
+    } finally {
+      // A listener that throws must not cost the stroke: it starts all the same.
+      this.#open(kind, role, batch);
+    }
+  }
+
+  /** Starts what the contact does: ink, the eraser, a lasso or the drag of a selection. */
+  #open(kind: SampleKind, role: StrokeRole, batch: SampleBatch): void {
+    const cx = batch.samples[SampleField.x] as number;
+    const cy = batch.samples[SampleField.y] as number;
+    const tool = role === 'erase' ? 'eraser' : this.#tool.kind;
+    // Ink is written on a page; the eraser and the lasso also work from the desk beside it.
+    const y = this.#columnY(cy);
+    const page = tool === 'pen' ? this.#pageAt(y) : this.#pageNear(y);
+
+    if (tool === 'lasso' && this.#selection) {
+      const drag = this.#dragStart(cx, cy);
+      if (drag) {
+        this.#session = drag;
+        return;
+      }
+    }
+    if (this.#selection) this.#dropSelection();
+    if (!page) {
+      this.#session = { kind: 'ignored' };
+      return;
+    }
+    if (tool === 'eraser') {
+      this.#session = {
+        kind: 'erase',
+        page,
+        precise: this.#eraser.mode === 'precise',
+        radius: ERASER_RADIUS[this.#eraser.size],
+        last: undefined,
+        removed: new Map(),
+        pieces: new Map(),
+      };
+      this.#erase(this.#session, batch);
+    } else if (tool === 'lasso') {
+      this.#session = {
+        kind: 'lasso',
+        page,
+        points: [],
+        x0: cx,
+        y0: cy,
+        lastX: Number.NaN,
+        lastY: Number.NaN,
+        moved: false,
+      };
+      this.#overlay.clear();
+      this.#lasso(this.#session, batch);
+    } else {
+      this.#drawStart(kind, page, batch);
+    }
+  }
+
+  #strokeMove(batch: SampleBatch): void {
+    const s = this.#session;
+    if (!s) return;
+    switch (s.kind) {
+      case 'draw':
+        this.#draw(s, batch);
+        break;
+      case 'erase':
+        this.#erase(s, batch);
+        break;
+      case 'lasso':
+        this.#lasso(s, batch);
+        break;
+      case 'drag':
+        this.#drag(s, batch);
+        break;
+      case 'ignored':
+        break;
+    }
+  }
+
+  #strokeEnd(batch: SampleBatch | undefined, cancelled: boolean): void {
+    const s = this.#session;
+    this.#session = undefined;
+    if (!s) return;
+    try {
+      if (batch && !cancelled) {
+        // The last sample belongs to the stroke.
+        if (s.kind === 'draw') this.#draw(s, batch);
+        else if (s.kind === 'erase') this.#erase(s, batch);
+        else if (s.kind === 'lasso') this.#lasso(s, batch);
+        else if (s.kind === 'drag') this.#drag(s, batch);
+      }
+      // From here on the pen is up: the DOM may change and the core may be called.
+      this.#penDown = false;
+      switch (s.kind) {
+        case 'draw':
+          this.#drawEnd(s, cancelled);
+          break;
+        case 'erase':
+          this.#eraseEnd(s, cancelled);
+          break;
+        case 'lasso':
+          this.#lassoEnd(s, cancelled);
+          break;
+        case 'drag':
+          this.#dragEnd(s, cancelled);
+          break;
+        case 'ignored':
+          break;
+      }
+    } finally {
+      // Whatever went wrong above, the pen is up: nobody waits for a lift that already happened.
+      this.#penDown = false;
+      this.#liftDone();
+    }
+  }
+
+  /** The rest of a lift: the tiles go on, the listeners hear of it and get what waited. */
+  #liftDone(): void {
+    this.#tiles.setFrozen(false);
+    this.#tiles.release();
+    this.#afterTiles();
+    this.#renderer.setPaused(false);
+    if (this.#resizePending) {
+      this.#resizePending = false;
+      this.#measure();
+    }
+    try {
+      this.#emit('pen', { down: false });
+    } finally {
+      this.#flush();
+    }
+  }
+
+  /** Tiles changed: strokes that they show now leave the live layer. */
+  #afterTiles(): void {
+    if (this.#penDown) return;
+    this.#live.unpark(
+      (p) => this.#tiles.covered(p.column, p.rev),
+      (page) => this.#matrixOf(page),
+    );
+  }
+
+  // ----- drawing -----
+
+  #drawStart(kind: SampleKind, page: PageState, batch: SampleBatch): void {
+    if (this.#tool.kind !== 'pen') {
+      this.#session = { kind: 'ignored' };
+      return;
+    }
+    const pen = this.#tool.pen;
+    const matrix = this.#matrixOf(page.handle);
+    if (!matrix) {
+      this.#session = { kind: 'ignored' };
+      return;
+    }
+    const session: DrawSession = {
+      kind: 'draw',
+      page,
+      t0: batch.samples[SampleField.time] as number,
+      input: INPUT_CODE[kind],
+      pressure: batch.pressure,
+      tilt: batch.tilt,
+      colour: this.#penFill().colour,
+      prev: [0, 0, 0],
+      last: [0, 0, 0],
+      lastPressure: 0,
+    };
+    try {
+      this.#begin(session, pen.tool, penColourCode(pen.colour), pen.width);
+    } catch {
+      this.#session = { kind: 'ignored' };
+      return;
+    }
+    // Main-thread tile painting waits while the pen writes.
+    this.#renderer.setPaused(true);
+    this.#session = session;
+    this.#live.begin(matrix, session.colour);
+    this.#draw(session, batch);
+  }
+
+  #begin(s: DrawSession, tool: keyof typeof TOOL_CODE, colour: number, width: number): void {
+    this.#core.liveBegin({
+      tool: TOOL_CODE[tool],
+      colour,
+      width: Math.min(65_535, Math.max(1, Math.round(width))),
+      input: s.input,
+      pressure: s.pressure,
+      tilt: s.tilt,
+      // Wall clock of pen-down: now, minus how long ago the first sample was taken.
+      t0: Math.max(0, Math.round(Date.now() - (performance.now() - s.t0))),
+    });
+  }
+
+  /** Converts the samples of a batch to quanta, feeds them to the core and draws the result. */
+  #draw(s: DrawSession, batch: SampleBatch): void {
+    const src = batch.samples;
+    const n = src.length / SAMPLE_STRIDE;
+    const ahead = this.#prediction === 'source' ? batch.predicted : undefined;
+    const aheadMax = ahead ? ahead.length / SAMPLE_STRIDE : this.#prediction === 'linear' ? 1 : 0;
+    const out = this.#core.sampleBuffer(n + aheadMax);
+    const k = scaleOf(this.#view.zoom);
+    const page = s.page;
+    const maxX = PAGE_WIDTH * QUANTA_PER_UNIT;
+    const maxY = page.height * QUANTA_PER_UNIT;
+    const convert = (from: Float64Array, i: number, to: number): void => {
+      const o = i * SAMPLE_STRIDE;
+      const ux = this.#view.x + ((from[o + SampleField.x] as number) - this.#left) / k;
+      const uy = this.#view.y + ((from[o + SampleField.y] as number) - this.#top) / k - page.top;
+      const t = to * CORE_SAMPLE_STRIDE;
+      // Ink stays on its page: samples beyond the edge are moved onto it.
+      out[t] = Math.min(maxX, Math.max(0, Math.round(ux * QUANTA_PER_UNIT)));
+      out[t + 1] = Math.min(maxY, Math.max(0, Math.round(uy * QUANTA_PER_UNIT)));
+      const p = from[o + SampleField.pressure] as number;
+      out[t + 2] = s.pressure && p === p ? Math.round(Math.min(1, Math.max(0, p)) * 1023) : 0;
+      const tx = from[o + SampleField.tiltX] as number;
+      const ty = from[o + SampleField.tiltY] as number;
+      out[t + 3] = s.tilt && tx === tx ? Math.round(tx) : 0;
+      out[t + 4] = s.tilt && ty === ty ? Math.round(ty) : 0;
+      out[t + 5] = Math.max(0, Math.round(((from[o + SampleField.time] as number) - s.t0) * 2));
+    };
+    for (let i = 0; i < n; i++) convert(src, i, i);
+
+    const lastAt = (n - 1) * CORE_SAMPLE_STRIDE;
+    if (n > 1) {
+      const at = lastAt - CORE_SAMPLE_STRIDE;
+      s.prev = [out[at] as number, out[at + 1] as number, out[at + 5] as number];
+    } else {
+      s.prev = s.last;
+    }
+    s.last = [out[lastAt] as number, out[lastAt + 1] as number, out[lastAt + 5] as number];
+    s.lastPressure = out[lastAt + 2] as number;
+
+    // Prediction: drawn, never stored, and at most 3 mm ahead of the pen.
+    let predicted = 0;
+    if (batch.phase === 'move') {
+      if (ahead) {
+        for (let i = 0; i < aheadMax; i++) {
+          convert(ahead, i, n + predicted);
+          const t = (n + predicted) * CORE_SAMPLE_STRIDE;
+          const far = Math.hypot(
+            (out[t] as number) - s.last[0],
+            (out[t + 1] as number) - s.last[1],
+          );
+          if (far > PREDICT_CAP_Q) break;
+          predicted += 1;
+        }
+      } else if (this.#prediction === 'linear' && batch.kind === 'pen') {
+        const dt = s.last[2] - s.prev[2];
+        if (dt > 0) {
+          const steps = (this.#predictMs * 2) / dt;
+          let dx = (s.last[0] - s.prev[0]) * steps;
+          let dy = (s.last[1] - s.prev[1]) * steps;
+          const far = Math.hypot(dx, dy);
+          if (far > PREDICT_CAP_Q) {
+            dx *= PREDICT_CAP_Q / far;
+            dy *= PREDICT_CAP_Q / far;
+          }
+          if (far >= 1) {
+            const t = n * CORE_SAMPLE_STRIDE;
+            out[t] = Math.round(s.last[0] + dx);
+            out[t + 1] = Math.round(s.last[1] + dy);
+            out[t + 2] = s.lastPressure;
+            out[t + 3] = 0;
+            out[t + 4] = 0;
+            out[t + 5] = s.last[2] + Math.round(this.#predictMs * 2);
+            predicted = 1;
+          }
+        }
+      }
+    }
+
+    const delta = this.#core.livePush(n, predicted);
+    this.#live.draw(delta);
+    if (delta.taken < n) this.#continue(s, batch, delta.taken);
+  }
+
+  /**
+   * The stroke is full (65,535 points): it ends here and the next one starts with the samples
+   * that did not fit. The finished part waits for pen-up like any stroke.
+   */
+  #continue(s: DrawSession, batch: SampleBatch, taken: number): void {
+    if (this.#tool.kind !== 'pen') return;
+    const record = this.#finish(s);
+    const pen = this.#tool.pen;
+    const rest = batch.samples.subarray(taken * SAMPLE_STRIDE);
+    if (rest.length === 0) return;
+    s.t0 = rest[SampleField.time] as number;
+    this.#begin(s, pen.tool, penColourCode(pen.colour), pen.width);
+    const matrix = this.#matrixOf(s.page.handle);
+    if (matrix) this.#live.begin(matrix, s.colour);
+    if (record)
+      this.#queue.push(() => this.#emit('op', { type: 'add', page: s.page.id, records: [record] }));
+    this.#draw(s, { ...batch, samples: rest, phase: 'down' });
+  }
+
+  /** Ends the live stroke: it joins the page and parks on the live layer until its tile has it. */
+  #finish(s: DrawSession): InkRecord | undefined {
+    let bytes: Uint8Array;
+    try {
+      bytes = this.#core.liveEnd();
+    } catch {
+      this.#live.end(undefined, (page) => this.#matrixOf(page));
+      return undefined;
+    }
+    const stroke: StrokeState = {
+      id: this.#ids.next(),
+      handle: this.#nextStroke++,
+      bytes,
+      xf: undefined,
+      style: undefined,
+      bounds: EMPTY_BOX,
+    };
+    if (!this.#index(s.page, stroke)) {
+      this.#live.end(undefined, (page) => this.#matrixOf(page));
+      return undefined;
+    }
+    this.#send({
+      type: 'strokes',
+      rev: ++this.#rev,
+      page: s.page.handle,
+      put: [this.#put(stroke, true)],
+      remove: [],
+    });
+    const path = new Path2D();
+    replayPath(path, this.#core.outline(bytes).path);
+    const parked: Parked = {
+      page: s.page.handle,
+      path,
+      column: this.#columnBox(s.page, stroke.bounds),
+      colour: s.colour,
+      rev: this.#rev,
+    };
+    this.#live.end(parked, (page) => this.#matrixOf(page));
+    this.#invalidate(s.page, stroke.bounds);
+    return { id: stroke.id, stroke: bytes };
+  }
+
+  #drawEnd(s: DrawSession, cancelled: boolean): void {
+    if (cancelled) {
+      this.#core.liveCancel();
+      this.#live.end(undefined, (page) => this.#matrixOf(page));
+      return;
+    }
+    const record = this.#finish(s);
+    if (record) this.#emit('op', { type: 'add', page: s.page.id, records: [record] });
+  }
+
+  // ----- erasing -----
+
+  #erase(s: EraseSession, batch: SampleBatch): void {
+    const src = batch.samples;
+    const n = src.length / SAMPLE_STRIDE;
+    const page = s.page;
+    const put: StrokePut[] = [];
+    const remove: number[] = [];
+    let area = EMPTY_BOX;
+    let cx = 0;
+    let cy = 0;
+    for (let i = 0; i < n; i++) {
+      cx = src[i * SAMPLE_STRIDE + SampleField.x] as number;
+      cy = src[i * SAMPLE_STRIDE + SampleField.y] as number;
+      const x = this.#columnX(cx);
+      const y = this.#columnY(cy) - page.top;
+      const from = s.last ?? { x, y };
+      s.last = { x, y };
+      if (s.precise) {
+        const cuts = this.#core.sceneErase(
+          page.handle,
+          from.x,
+          from.y,
+          x,
+          y,
+          s.radius,
+          this.#nextStroke,
+        );
+        for (const cut of cuts) {
+          const piece = s.pieces.get(cut.parent);
+          const original = piece?.parent ?? page.byHandle.get(cut.parent);
+          if (!original) continue;
+          if (piece) {
+            s.pieces.delete(cut.parent);
+            area = boxUnion(area, piece.bounds);
+          } else {
+            page.strokes.delete(original.id);
+            page.byHandle.delete(original.handle);
+            s.removed.set(original.id, original);
+            area = boxUnion(area, original.bounds);
+          }
+          remove.push(cut.parent);
+          for (const p of cut.pieces) {
+            this.#nextStroke = Math.max(this.#nextStroke, p.handle + 1);
+            s.pieces.set(p.handle, { bytes: p.bytes, bounds: p.bounds, parent: original });
+            put.push(
+              this.#put({ ...original, handle: p.handle, bytes: p.bytes, bounds: p.bounds }, true),
+            );
+          }
+        }
+      } else {
+        const hits = this.#core.sceneHit(page.handle, from.x, from.y, x, y, s.radius);
+        for (const handle of hits) {
+          const stroke = page.byHandle.get(handle);
+          if (!stroke) continue;
+          this.#forget(page, stroke);
+          s.removed.set(stroke.id, stroke);
+          remove.push(handle);
+          area = boxUnion(area, stroke.bounds);
+        }
+      }
+    }
+    if (put.length > 0 || remove.length > 0) {
+      // A piece that was made and cut again within this batch never reaches the renderer.
+      const gone = new Set(remove);
+      const kept = put.filter((p) => !gone.has(p.handle));
+      this.#send({ type: 'strokes', rev: ++this.#rev, page: page.handle, put: kept, remove });
+      this.#invalidate(page, area);
+    }
+    const scale = this.#scale();
+    this.#overlay.eraser(
+      this.#theme,
+      (cx - this.#left) * this.#dpr,
+      (cy - this.#top) * this.#dpr,
+      s.radius * scale,
+    );
+  }
+
+  #eraseEnd(s: EraseSession, cancelled: boolean): void {
+    this.#overlay.clear();
+    const page = s.page;
+    if (s.removed.size === 0) return;
+    if (cancelled) {
+      // Put everything back as it was.
+      const put: StrokePut[] = [];
+      let area = EMPTY_BOX;
+      for (const [handle, piece] of s.pieces) {
+        this.#core.sceneRemove(page.handle, handle);
+        area = boxUnion(area, piece.bounds);
+      }
+      for (const stroke of s.removed.values()) {
+        if (this.#index(page, stroke)) put.push(this.#put(stroke, true));
+        area = boxUnion(area, stroke.bounds);
+      }
+      this.#send({
+        type: 'strokes',
+        rev: ++this.#rev,
+        page: page.handle,
+        put,
+        remove: [...s.pieces.keys()],
+      });
+      this.#invalidate(page, area);
+      return;
+    }
+    const pieces: InkRecord[] = [];
+    const parents: StrokeId[] = [];
+    for (const [handle, piece] of s.pieces) {
+      const stroke: StrokeState = {
+        id: this.#ids.next(),
+        handle,
+        bytes: piece.bytes,
+        xf: piece.parent.xf,
+        style: piece.parent.style,
+        bounds: piece.bounds,
+      };
+      page.strokes.set(stroke.id, stroke);
+      page.byHandle.set(handle, stroke);
+      pieces.push({ id: stroke.id, stroke: piece.bytes });
+      parents.push(piece.parent.id);
+    }
+    this.#emit('op', {
+      type: 'erase',
+      page: page.id,
+      remove: [...s.removed.keys()],
+      pieces,
+      parents,
+    });
+  }
+
+  // ----- lasso and selection -----
+
+  #lasso(s: LassoSession, batch: SampleBatch): void {
+    const src = batch.samples;
+    const n = src.length / SAMPLE_STRIDE;
+    for (let i = 0; i < n; i++) {
+      const cx = src[i * SAMPLE_STRIDE + SampleField.x] as number;
+      const cy = src[i * SAMPLE_STRIDE + SampleField.y] as number;
+      if (Math.hypot(cx - s.lastX, cy - s.lastY) < LASSO_STEP_PX) continue;
+      s.lastX = cx;
+      s.lastY = cy;
+      if (Math.hypot(cx - s.x0, cy - s.y0) >= TAP_PX) s.moved = true;
+      s.points.push(this.#columnX(cx), this.#columnY(cy) - s.page.top);
+      this.#overlay.lassoTo(
+        this.#theme,
+        (cx - this.#left) * this.#dpr,
+        (cy - this.#top) * this.#dpr,
+      );
+    }
+  }
+
+  #lassoEnd(s: LassoSession, cancelled: boolean): void {
+    this.#overlay.clear();
+    if (cancelled) return;
+    const page = s.page;
+    let handles: number[];
+    if (!s.moved) {
+      const slack = PICK_PX / scaleOf(this.#view.zoom);
+      const x = this.#columnX(s.x0);
+      const y = this.#columnY(s.y0) - page.top;
+      const hit = this.#core.scenePick(page.handle, x, y, slack);
+      handles = hit === undefined ? [] : [hit];
+    } else {
+      handles = [...this.#core.sceneLasso(page.handle, new Float32Array(s.points))];
+    }
+    const strokes = handles
+      .map((h) => page.byHandle.get(h))
+      .filter((v): v is StrokeState => v !== undefined);
+    this.#select(page, strokes);
+  }
+
+  /** Selects strokes: they leave the tiles and are shown on the overlay, ready to be moved. */
+  #select(page: PageState, strokes: StrokeState[]): void {
+    const had = this.#selection !== undefined;
+    this.#selection = undefined;
+    if (strokes.length > 0) {
+      this.#selection = {
+        page,
+        strokes,
+        bounds: EMPTY_BOX,
+        sprite: undefined,
+        halo: undefined,
+        haloPad: 0,
+        spriteScale: 0,
+      };
+      this.#measureSelection();
+    }
+    this.#sendHidden();
+    this.#renderSprite();
+    this.#drawSelection();
+    if (had || this.#selection) this.#later(() => this.#emit('selection', this.selection()));
+  }
+
+  #measureSelection(): void {
+    const sel = this.#selection;
+    if (!sel) return;
+    sel.bounds = sel.strokes.reduce((b, s) => boxUnion(b, s.bounds), EMPTY_BOX);
+  }
+
+  /** Tells the renderer which strokes the selection lifted, and repaints where they are and were. */
+  #sendHidden(): void {
+    const sel = this.#selection;
+    const before = this.#lifted;
+    if (before && before.page !== sel?.page && this.#pages.get(before.page.id) === before.page) {
+      this.#send({ type: 'hidden', rev: ++this.#rev, page: before.page.handle, handles: [] });
+    }
+    if (sel) {
+      this.#send({
+        type: 'hidden',
+        rev: ++this.#rev,
+        page: sel.page.handle,
+        handles: sel.strokes.map((s) => s.handle),
+      });
+    }
+    if (before) this.#invalidate(before.page, before.area);
+    this.#lifted = sel ? { page: sel.page, area: sel.bounds } : undefined;
+    if (sel) this.#invalidate(sel.page, sel.bounds);
+  }
+
+  /** Drops the selection without telling anyone yet (a new stroke starts); the event follows. */
+  #dropSelection(): void {
+    if (!this.#selection) return;
+    this.#selection = undefined;
+    this.#overlay.clear();
+    this.#sendHidden();
+    this.#later(() => this.#emit('selection', null));
+  }
+
+  /** Removes strokes from the selection that are gone (erased or changed by another window). */
+  #pruneSelection(): void {
+    const sel = this.#selection;
+    if (!sel) return;
+    const strokes = sel.strokes
+      .map((s) => sel.page.strokes.get(s.id))
+      .filter((v): v is StrokeState => v !== undefined);
+    this.#select(sel.page, strokes);
+  }
+
+  /** Paints the selected strokes into a picture that the overlay moves around. */
+  #renderSprite(): void {
+    const sel = this.#selection;
+    if (!sel) return;
+    const b = sel.bounds;
+    if (boxEmpty(b)) return;
+    let scale = this.#scale();
+    const longest = Math.max(b.x1 - b.x0, b.y1 - b.y0) * scale;
+    if (longest > SPRITE_MAX_PX) scale *= SPRITE_MAX_PX / longest;
+    const canvas = sel.sprite ?? this.#host.ownerDocument.createElement('canvas');
+    canvas.width = Math.max(1, Math.ceil((b.x1 - b.x0) * scale));
+    canvas.height = Math.max(1, Math.ceil((b.y1 - b.y0) * scale));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(scale, 0, 0, scale, -b.x0 * scale, -b.y0 * scale);
+    for (const under of [true, false]) {
+      for (const s of sel.strokes) {
+        const o = this.#core.outline(s.bytes, s.xf, s.style?.width);
+        const colour = s.style?.colour;
+        const fill = fillOf(
+          this.#theme,
+          o.tool,
+          colour?.code ?? o.colour,
+          colour && 'r' in colour ? [colour.r, colour.g, colour.b, colour.tone] : o.custom,
+          o.opacity,
+        );
+        if (fill.under !== under) continue;
+        const path = new Path2D();
+        replayPath(path, o.path);
+        ctx.globalAlpha = fill.alpha;
+        ctx.fillStyle = fill.colour;
+        ctx.fill(path);
+      }
+    }
+    sel.sprite = canvas;
+    sel.spriteScale = scale;
+    this.#renderHalo(sel, scale);
+  }
+
+  /**
+   * Paints the halo: every selected stroke filled and outlined in the lasso colour, so the
+   * overlay can mark the selected strokes themselves instead of tinting their whole box.
+   */
+  #renderHalo(sel: SelectionState, scale: number): void {
+    const b = sel.bounds;
+    const pad = Math.max(1, Math.ceil((HALO_PX * this.#dpr * scale) / this.#scale()));
+    const canvas = sel.halo ?? this.#host.ownerDocument.createElement('canvas');
+    canvas.width = Math.max(1, Math.ceil((b.x1 - b.x0) * scale)) + 2 * pad;
+    canvas.height = Math.max(1, Math.ceil((b.y1 - b.y0) * scale)) + 2 * pad;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(scale, 0, 0, scale, -b.x0 * scale + pad, -b.y0 * scale + pad);
+    ctx.fillStyle = this.#theme.lasso;
+    ctx.strokeStyle = this.#theme.lasso;
+    ctx.lineWidth = (2 * pad) / scale;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    for (const s of sel.strokes) {
+      const o = this.#core.outline(s.bytes, s.xf, s.style?.width);
+      const path = new Path2D();
+      replayPath(path, o.path);
+      ctx.fill(path);
+      ctx.stroke(path);
+    }
+    sel.halo = canvas;
+    sel.haloPad = pad;
+  }
+
+  /** The selection's box in device px of the overlay, after the drag's matrix. */
+  #selectionBox(matrix?: Matrix): { x: number; y: number; w: number; h: number } | undefined {
+    const sel = this.#selection;
+    const m = sel && this.#matrixOf(sel.page.handle);
+    if (!sel || !m || boxEmpty(sel.bounds)) return undefined;
+    const b = matrix ? mapBox(matrix, sel.bounds) : sel.bounds;
+    return {
+      x: b.x0 * m.scale + m.ox,
+      y: b.y0 * m.scale + m.oy,
+      w: (b.x1 - b.x0) * m.scale,
+      h: (b.y1 - b.y0) * m.scale,
+    };
+  }
+
+  #drawSelection(matrix?: Matrix): void {
+    const sel = this.#selection;
+    if (!sel) return;
+    const box = this.#selectionBox(matrix);
+    if (!box) {
+      this.#overlay.clear();
+      return;
+    }
+    this.#overlay.selection(this.#theme, {
+      sprite: sel.sprite,
+      halo: sel.halo ? { image: sel.halo, pad: sel.haloPad } : undefined,
+      box,
+      frame: matrix === undefined,
+      alpha: 1,
+    });
+  }
+
+  /** A pen-down with the lasso while something is selected: on a handle, inside, or outside. */
+  #dragStart(cx: number, cy: number): DragSession | undefined {
+    const sel = this.#selection;
+    const box = this.#selectionBox();
+    if (!sel || !box) return undefined;
+    const px = (cx - this.#left) * this.#dpr;
+    const py = (cy - this.#top) * this.#dpr;
+    const pad = 4 * this.#dpr;
+    const x0 = box.x - pad;
+    const y0 = box.y - pad;
+    const x1 = box.x + box.w + pad;
+    const y1 = box.y + box.h + pad;
+    const startX = this.#columnX(cx);
+    const startY = this.#columnY(cy) - sel.page.top;
+    const b = sel.bounds;
+    const reach = Math.max(HANDLE_REACH_PX, HANDLE_PX * 2) * this.#dpr;
+    // Corner handles scale around the opposite corner.
+    const corners: [number, number, number, number][] = [
+      [x0, y0, b.x1, b.y1],
+      [x1, y0, b.x0, b.y1],
+      [x1, y1, b.x0, b.y0],
+      [x0, y1, b.x1, b.y0],
+    ];
+    let best: DragSession | undefined;
+    let bestDistance = reach;
+    for (const [hx, hy, anchorX, anchorY] of corners) {
+      const d = Math.hypot(px - hx, py - hy);
+      if (d <= bestDistance) {
+        bestDistance = d;
+        best = {
+          kind: 'drag',
+          mode: 'scale',
+          startX,
+          startY,
+          anchorX,
+          anchorY,
+          matrix: [...IDENTITY],
+        };
+      }
+    }
+    if (best) return best;
+    if (px >= x0 && px <= x1 && py >= y0 && py <= y1) {
+      return {
+        kind: 'drag',
+        mode: 'move',
+        startX,
+        startY,
+        anchorX: 0,
+        anchorY: 0,
+        matrix: [...IDENTITY],
+      };
+    }
+    return undefined;
+  }
+
+  #drag(s: DragSession, batch: SampleBatch): void {
+    const sel = this.#selection;
+    if (!sel) return;
+    const o = batch.samples.length - SAMPLE_STRIDE;
+    const x = this.#columnX(batch.samples[o + SampleField.x] as number);
+    const y = this.#columnY(batch.samples[o + SampleField.y] as number) - sel.page.top;
+    if (s.mode === 'move') {
+      s.matrix = [1, 0, 0, 1, x - s.startX, y - s.startY];
+    } else {
+      const from = Math.hypot(s.startX - s.anchorX, s.startY - s.anchorY);
+      const to = Math.hypot(x - s.anchorX, y - s.anchorY);
+      const k = from > 0 ? Math.min(10, Math.max(0.1, to / from)) : 1;
+      s.matrix = [k, 0, 0, k, s.anchorX - k * s.anchorX, s.anchorY - k * s.anchorY];
+    }
+    this.#drawSelection(s.matrix);
+  }
+
+  #dragEnd(s: DragSession, cancelled: boolean): void {
+    if (cancelled || isIdentity(s.matrix)) {
+      this.#drawSelection();
+      return;
+    }
+    this.#transformSelection(s.matrix);
+  }
+
+  /**
+   * Applies a matrix to the selection. When its centre ends up on another page of the column,
+   * the strokes move to that page.
+   */
+  #transformSelection(matrix: Matrix, toPage?: PageState): void {
+    const sel = this.#selection;
+    if (!sel) return;
+    const from = sel.page;
+    const moved = mapBox(matrix, sel.bounds);
+    const centreY = from.top + (moved.y0 + moved.y1) / 2;
+    const to = toPage ?? this.#pageAt(centreY) ?? from;
+    // Into the target page's coordinates.
+    const full: Matrix = to === from ? matrix : compose([1, 0, 0, 1, 0, from.top - to.top], matrix);
+    const next = sel.strokes.map((s) => compose(full, s.xf));
+    if (!isValidMatrix(full) || next.some((m) => !isValidMatrix(m))) {
+      this.#drawSelection();
+      return;
+    }
+    const ids = sel.strokes.map((s) => s.id);
+    // A page the core does not have (the editor's stand-in for the next empty page) cannot be
+    // the target of `ink.move_to_page`. The strokes go there as copies with new ids, which
+    // makes the page, and are erased here: two operations, add first, so a failure between
+    // them leaves the ink twice and never lost.
+    const copy = to !== from && !to.known;
+    let area = EMPTY_BOX;
+    const put: StrokePut[] = [];
+    sel.strokes.forEach((s, i) => {
+      area = boxUnion(area, s.bounds);
+      s.xf = next[i];
+      if (to !== from) {
+        this.#forget(from, s);
+        if (copy) s.id = this.#ids.next();
+        this.#index(to, s);
+      } else {
+        s.bounds = this.#core.sceneTransform(from.handle, s.handle, s.xf);
+      }
+      put.push(this.#put(s, to !== from));
+    });
+    if (to !== from) {
+      this.#send({
+        type: 'strokes',
+        rev: ++this.#rev,
+        page: from.handle,
+        put: [],
+        remove: sel.strokes.map((s) => s.handle),
+      });
+      this.#invalidate(from, area);
+    }
+    this.#send({ type: 'strokes', rev: ++this.#rev, page: to.handle, put, remove: [] });
+    sel.page = to;
+    this.#measureSelection();
+    this.#sendHidden();
+    this.#renderSprite();
+    this.#drawSelection();
+    let ops: InkOp[];
+    if (to === from) {
+      ops = [{ type: 'transform', page: from.id, ids, matrix: full }];
+    } else if (copy) {
+      const records = sel.strokes.map((s) => {
+        const record: InkRecord = { id: s.id, stroke: s.bytes };
+        if (s.xf) record.xf = [...s.xf];
+        if (s.style) record.style = { ...s.style };
+        return record;
+      });
+      ops = [
+        { type: 'add', page: to.id, records },
+        { type: 'erase', page: from.id, remove: ids, pieces: [], parents: [] },
+      ];
+    } else {
+      ops = [{ type: 'move', from: from.id, to: to.id, ids, matrix: full }];
+    }
+    this.#later(() => {
+      for (const op of ops) this.#emit('op', op);
+      this.#emit('selection', this.selection());
+    });
+  }
+
+  /** The current selection, or `null`. */
+  selection(): Selection | null {
+    const sel = this.#selection;
+    if (!sel) return null;
+    const k = scaleOf(this.#view.zoom);
+    const b = sel.bounds;
+    return {
+      page: sel.page.id,
+      ids: sel.strokes.map((s) => s.id),
+      bounds: rectOf(b),
+      rect: {
+        x: (b.x0 - this.#view.x) * k,
+        y: (b.y0 + sel.page.top - this.#view.y) * k,
+        width: (b.x1 - b.x0) * k,
+        height: (b.y1 - b.y0) * k,
+      },
+    };
+  }
+
+  /** Selects strokes of a page by id (after a paste, or to select what undo brought back). */
+  select(page: DocId, ids: readonly StrokeId[]): void {
+    const state = this.#pages.get(page);
+    if (this.#penDown || !state) return;
+    const strokes = ids
+      .map((id) => state.strokes.get(id))
+      .filter((v): v is StrokeState => v !== undefined);
+    this.#select(state, strokes);
+  }
+
+  /** Ends the selection; its strokes go back into the tiles. */
+  clearSelection(): void {
+    if (this.#penDown || !this.#selection) return;
+    this.#dropSelection();
+  }
+
+  /** Deletes the selected strokes. Emits `erase` without pieces. */
+  deleteSelection(): void {
+    const sel = this.#selection;
+    if (this.#penDown || !sel) return;
+    const page = sel.page;
+    let area = EMPTY_BOX;
+    const remove: number[] = [];
+    const ids: StrokeId[] = [];
+    for (const s of sel.strokes) {
+      this.#forget(page, s);
+      area = boxUnion(area, s.bounds);
+      remove.push(s.handle);
+      ids.push(s.id);
+    }
+    this.#send({ type: 'strokes', rev: ++this.#rev, page: page.handle, put: [], remove });
+    this.#selection = undefined;
+    this.#overlay.clear();
+    this.#sendHidden();
+    this.#emit('op', { type: 'erase', page: page.id, remove: ids, pieces: [], parents: [] });
+    this.#emit('selection', null);
+  }
+
+  /** Gives the selected strokes another colour. Emits `restyle`. */
+  recolourSelection(colour: PenColour): void {
+    const sel = this.#selection;
+    if (this.#penDown || !sel) return;
+    const code = penColourCode(colour);
+    const put: StrokePut[] = [];
+    for (const s of sel.strokes) {
+      s.style = { ...s.style, colour: { code } };
+      put.push(this.#put(s, false));
+    }
+    this.#send({ type: 'strokes', rev: ++this.#rev, page: sel.page.handle, put, remove: [] });
+    this.#renderSprite();
+    this.#drawSelection();
+    this.#emit('op', {
+      type: 'restyle',
+      page: sel.page.id,
+      ids: sel.strokes.map((s) => s.id),
+      colour,
+    });
+  }
+
+  /**
+   * The selected strokes as records, with their transforms and styles: what "Kopieren" puts on
+   * the app's clipboard and {@link paste} takes back.
+   */
+  copySelection(): InkRecord[] {
+    const sel = this.#selection;
+    if (!sel) return [];
+    return sel.strokes.map((s) => {
+      const record: InkRecord = { id: s.id, stroke: s.bytes };
+      if (s.xf) record.xf = [...s.xf];
+      if (s.style) record.style = { ...s.style };
+      return record;
+    });
+  }
+
+  /**
+   * Adds copies of records to a page with new ids, moved by `offset` units (default 24 right
+   * and down, so a paste on the same page does not hide its source), and selects them. Emits
+   * `add`.
+   */
+  paste(page: DocId, records: readonly InkRecord[], offset = { x: 24, y: 24 }): void {
+    const state = this.#pages.get(page);
+    if (this.#penDown || !state?.placed || records.length === 0) return;
+    const shift: Matrix = [1, 0, 0, 1, offset.x, offset.y];
+    const added: InkRecord[] = [];
+    for (const r of records) {
+      const xf = compose(shift, r.xf);
+      if (!isValidMatrix(xf)) continue;
+      const record: InkRecord = { id: this.#ids.next(), stroke: r.stroke, xf };
+      if (r.style) record.style = { ...r.style };
+      added.push(record);
+    }
+    if (added.length === 0) return;
+    this.applyInk(page, { upsert: added });
+    const kept = added.filter((r) => state.strokes.has(r.id));
+    if (kept.length === 0) return;
+    this.#emit('op', { type: 'add', page, records: kept });
+    if (this.#tool.kind === 'lasso')
+      this.select(
+        page,
+        kept.map((r) => r.id),
+      );
+  }
+
+  /**
+   * "Auf Seite verschieben…": moves the selection to another page of the layout, to the same
+   * place on that page. Emits `move`.
+   */
+  moveSelectionToPage(page: DocId): void {
+    const sel = this.#selection;
+    const to = this.#pages.get(page);
+    if (this.#penDown || !sel || !to?.placed || to === sel.page) return;
+    // `#transformSelection` adds the offset between the pages; this takes it out again, so the
+    // strokes keep their page coordinates.
+    this.#transformSelection([1, 0, 0, 1, 0, to.top - sel.page.top], to);
+  }
+
+  // ----- thumbnails, statistics, teardown -----
+
+  /**
+   * Paints a page with its paper and ink, `width` device px wide: for the page overview. The
+   * page has to be in the layout and its ink loaded.
+   */
+  thumbnail(page: DocId, width: number): Promise<ImageBitmap | HTMLCanvasElement> {
+    const state = this.#pages.get(page);
+    if (!state?.placed) return Promise.reject(new Error('the page is not in the layout'));
+    const scale = width / PAGE_WIDTH;
+    const key = `thumb:${this.#nextThumb++}`;
+    const job: PaintJob = {
+      key,
+      x: 0,
+      y: state.top,
+      scale,
+      w: Math.max(1, Math.round(width)),
+      h: Math.max(1, Math.round(state.height * scale)),
+      page: state.handle,
+    };
+    return new Promise((resolve) => {
+      this.#thumbs.set(key, { job, resolve });
+      this.#send({ type: 'paint', jobs: [job] });
+    });
+  }
+
+  /** How long the engine took per pen event since the last {@link resetPenStats}. */
+  penStats(): PenStats {
+    return this.#metrics.stats();
+  }
+
+  resetPenStats(): void {
+    this.#metrics.reset();
+  }
+
+  /** How the engine runs here: for the diagnostics page and SP-PEN-LINUX. */
+  info(): {
+    renderer: 'worker' | 'main';
+    desynchronized: boolean;
+    source: 'pointer' | 'gtk';
+    tiles: number;
+    tileBytes: number;
+    parked: number;
+    /** Counts what the engine sent to the renderer: unchanged while nothing has to be painted. */
+    rev: number;
+  } {
+    const tiles = this.#tiles.stats();
+    return {
+      renderer: this.#renderer.mode,
+      desynchronized: this.#live.desynchronized,
+      source: this.#source.kind,
+      tiles: tiles.tiles,
+      tileBytes: tiles.bytes,
+      parked: this.#live.parked.length,
+      rev: this.#rev,
+    };
+  }
+
+  /**
+   * Ends the stroke in progress, if there is one, and keeps it: its `op` and `pen {down: false}`
+   * are emitted before this returns. For an editor that closes while a contact is still open;
+   * call it before the listeners go and before {@link destroy}, which drops a live stroke.
+   */
+  finishStroke(): void {
+    if (this.#destroyed) return;
+    this.#controller.endStroke();
+  }
+
+  /** Removes the engine's elements and listeners and stops the worker. */
+  destroy(): void {
+    if (this.#destroyed) return;
+    this.#destroyed = true;
+    for (const detach of this.#detach.splice(0)) detach();
+    this.#tiles.destroy();
+    this.#renderer.destroy();
+    this.#core.liveCancel();
+    for (const page of this.#pages.values()) this.#core.sceneDrop(page.handle);
+    this.#listeners.clear();
+    this.#queue = [];
+    this.#heldOps = [];
+    this.#stage.remove();
+    for (const canvas of this.#layers) canvas.remove();
+  }
 }
