@@ -117,6 +117,7 @@
   "eraser_precise": "Genau",
   "eraser_size": "Größe",
   "eraser_stroke": "Ganze Striche",
+  "error_change_refused": "Die letzte Änderung ließ sich nicht speichern und wurde zurückgenommen. Mach sie noch einmal.",
   "error_generic": "Das hat nicht geklappt. Deine Notizen sind auf diesem Gerät sicher.",
   "error_save_retry": "Die letzte Änderung ist noch nicht gespeichert. Paigares versucht es weiter, die Tinte bleibt sichtbar.",
   "error_title_empty": "Gib dem Kurs einen Namen.",

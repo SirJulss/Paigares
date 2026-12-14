@@ -86,3 +86,50 @@ test.describe('Papierkorb on a phone, 412 × 915 with touch', () => {
     expect(meta.height).toBeLessThanOrEqual(line * 2 + 1);
   });
 });
+
+// Review finding ui-screens-2 of 14 December 2026: the Rückgängig of the restore toast took back
+// the newest step of the journal, whatever that was. Failed before its fix: the new lecture went
+// and Vorlesung 8 stayed restored.
+test.describe('Papierkorb: the toast of a restore', () => {
+  test.use({ locale: 'de-DE', viewport: { width: 1280, height: 800 } });
+
+  type Mock = { call: (name: string, args: object) => Promise<unknown> };
+  const numbers = (page: Page, course: string) =>
+    page.evaluate(async (id) => {
+      const mock = (globalThis as unknown as { paigaresMock: Mock }).paigaresMock;
+      const got = (await mock.call('course.get', { course: id })) as {
+        sections: { number: number }[];
+      };
+      return got.sections.map((s) => s.number).sort((a, b) => a - b);
+    }, course);
+
+  test('takes back that restore, also after Mitschreiben', async ({ page }) => {
+    await page.goto('/?mock=demo#/trash');
+    const restore = page.getByRole('button', { name: '„Vorlesung 8“ wiederherstellen' });
+    await expect(restore).toBeVisible();
+    const course = await page.evaluate(async () => {
+      const mock = (globalThis as unknown as { paigaresMock: Mock }).paigaresMock;
+      const trash = (await mock.call('trash.list', {})) as {
+        items: { target: { kind: string; course?: string } }[];
+      };
+      return trash.items.find((i) => i.target.kind === 'section')?.target.course ?? '';
+    });
+    await restore.click();
+    const toast = page.getByRole('status');
+    await expect(toast).toContainText('ist wiederhergestellt');
+    // A new lecture in that course: a newer step of the journal than the restore.
+    await page.goto(`/?mock=demo#/course/${course}`);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Programmieren');
+    const before = await numbers(page, course);
+    expect(before).toContain(8);
+    await page.locator('[data-action="lecture.start"]').click();
+    await expect(page.locator('.stage')).toHaveAttribute('aria-busy', 'false');
+    const created = (await numbers(page, course)).find((n) => !before.includes(n));
+    expect(created).toBeDefined();
+    await toast.getByRole('button', { name: 'Rückgängig' }).click();
+    // Vorlesung 8 is back in the trash, and the new lecture stays.
+    await expect
+      .poll(() => numbers(page, course))
+      .toEqual([...before.filter((n) => n !== 8), created].sort((a, b) => (a ?? 0) - (b ?? 0)));
+  });
+});

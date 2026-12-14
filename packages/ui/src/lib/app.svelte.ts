@@ -15,6 +15,7 @@
 import {
   BackendError,
   IdGenerator,
+  OPS,
   type ApiEvent,
   type Backend,
   type InkRecord,
@@ -25,6 +26,7 @@ import {
   type Res,
   type SessionId,
   type Topic,
+  type TrashItem,
   type UndoResult,
   type UndoState,
 } from '@paigares/api';
@@ -97,10 +99,13 @@ export function plainData(value: unknown): unknown {
 export class SessionGate implements Backend {
   readonly #inner: Backend;
   readonly #session: Promise<SessionId>;
+  readonly #onJournal: (() => void) | undefined;
 
-  constructor(inner: Backend, session: Promise<SessionId>) {
+  /** `onJournal` hears of every answered command that changed the window's undo journal. */
+  constructor(inner: Backend, session: Promise<SessionId>, onJournal?: () => void) {
     this.#inner = inner;
     this.#session = session;
+    this.#onJournal = onJournal;
     // A failed open rejects the calls that need it; nobody else has to hear of it.
     session.catch(() => {});
   }
@@ -113,7 +118,10 @@ export class SessionGate implements Backend {
       const session = await this.#session;
       if (plain['session'] === '') plain['session'] = session;
     }
-    return this.#inner.call(name, plain as Req<K>);
+    const answer = await this.#inner.call(name, plain as Req<K>);
+    // Before the caller goes on, so a mark it takes now includes its own step.
+    if (OPS[name].undo || name === 'edit.undo' || name === 'edit.redo') this.#onJournal?.();
+    return answer;
   }
 
   events(topics: Topic[], onEvent: (event: ApiEvent) => void): () => void {
@@ -158,6 +166,16 @@ export class AppState {
   #stepsShown: Promise<void> = Promise.resolve();
   /** The latest undo or redo the screen has not followed yet; see {@link step}. */
   #stepping: Step | undefined;
+  /** Counts the answered commands that changed the journal; see {@link journalMark}. */
+  #journal = 0;
+
+  /**
+   * Where the journal stands: it changes with every step that joins it and every undo or redo.
+   * A toast takes it right after the answer of its command, for {@link undoStep}.
+   */
+  get journalMark(): number {
+    return this.#journal;
+  }
 
   /**
    * Connects the backend at once and then opens the session and loads the preferences. The
@@ -169,7 +187,7 @@ export class AppState {
     this.#themes = themes;
     this.#locale = locale;
     const opened = backend.call('session.open', {}).then((o) => o.session);
-    this.backend = new SessionGate(backend, opened);
+    this.backend = new SessionGate(backend, opened, () => this.#journal++);
     const prefs = this.loadPrefs();
     try {
       this.session = await opened;
@@ -249,7 +267,8 @@ export class AppState {
 
   /**
    * Rückgängig and Wiederholen for the whole window. A step takes its place now
-   * ({@link inTurn}): it goes to the core when everything written before it is saved, and it
+   * ({@link inTurn}; pressed while the pen is down, at the lift, behind the stroke being
+   * written): it goes to the core when everything written before it is saved, and it
    * waits with that while saving fails (the editor's toast says so). What is written after the
    * step is sent after the core answered it. A step behind an operation the core refused does
    * not run: the refusal already took back what the person meant, and the step would take back
@@ -268,11 +287,37 @@ export class AppState {
    * core's answer, never for the screen.
    */
   step(kind: 'undo' | 'redo'): Promise<void> {
+    return this.#step(kind);
+  }
+
+  /**
+   * The Rückgängig of a toast: takes back the step the toast names. That is an undo only while
+   * the journal stands where it stood after that step (`mark`, {@link journalMark}), checked in
+   * the step's turn, after the strokes written before the press are saved. Once anything joined
+   * the journal since (a stroke, Mitschreiben) or an undo or redo ran, `instead` runs in the
+   * turn: the command that takes back that one thing (a restore for a trash), so the newer step
+   * stays (review finding ui-screens-2). `instead` calls the core directly, never `inTurn`.
+   */
+  undoStep(mark: number, instead: () => Promise<void>): Promise<void> {
+    return this.#step('undo', { mark, instead });
+  }
+
+  /** An `instead` for {@link undoStep}: brings a trashed course, lecture or page back. */
+  async restore(target: TrashItem['target']): Promise<void> {
+    const restored = await this.core.call('trash.restore', { session: this.session, target });
+    this.noteUndo(restored.undo);
+  }
+
+  #step(
+    kind: 'undo' | 'redo',
+    only?: { mark: number; instead: () => Promise<void> },
+  ): Promise<void> {
     const backend = this.backend;
     if (!backend) return Promise.resolve();
     const under = this.#stepping;
-    if (under?.kind === kind) return under.shown;
-    if (under && !under.sent) {
+    // A toast's press names its step: it neither joins nor takes back a step under way.
+    if (!only && under?.kind === kind) return under.shown;
+    if (!only && under && !under.sent) {
       under.takenBack = true;
       this.#stepping = undefined;
       return Promise.resolve();
@@ -281,6 +326,10 @@ export class AppState {
     const answer = this.#inTurn(async (saved) => {
       if (!saved || step.takenBack) return undefined;
       step.sent = true;
+      if (only && this.#journal !== only.mark) {
+        await only.instead();
+        return undefined;
+      }
       const result = await backend.call(kind === 'undo' ? 'edit.undo' : 'edit.redo', {
         session: this.session,
       });
@@ -298,7 +347,8 @@ export class AppState {
   /**
    * Sends a command that becomes a step of the journal (a page to the trash, a restore) in its
    * turn: after the steps and commands asked for before it, and after every operation the save
-   * queues hold at this moment. So the journal has the steps in the order the person acted,
+   * queues hold at this moment (chosen under the pen: at the lift, so after the stroke of that
+   * contact). So the journal has the steps in the order the person acted,
    * and the undo that follows takes back the right one. Commands sent at the same time are not
    * ordered with each other, and a stroke that waits for another try is not in the journal yet.
    * The call is made with the pen up; what is written after it is sent after its answer.
@@ -309,18 +359,29 @@ export class AppState {
 
   /** {@link inTurn}; `saved` is false when the core refused an operation taken before the turn. */
   #inTurn<T>(call: (saved: boolean) => Promise<T>): Promise<T> {
-    // The places are taken now, in every queue and among the window's own commands.
-    const turns = this.#queues.map((queue) => queue.turn());
+    // The places are taken now, in every queue and among the window's own commands. Under the
+    // pen the place in the queues is taken at the lift, in its microtasks: the stroke of this
+    // contact becomes an operation only then (the engine hands it over before it says the pen
+    // is up), and the person sees it as older than the press. Taken at the press, an undo ran
+    // ahead of that stroke and took back the step before it; when that step had made the
+    // course or the lecture, the stroke was refused and lost (review finding ui-save-1 of
+    // 14 December 2026).
+    const take = () => this.#queues.map((queue) => queue.turn());
+    let turns = this.pen.down ? undefined : take();
     const before = this.#turns;
     const answer = (async () => {
       try {
+        if (!turns) {
+          await this.pen.up();
+          turns = take();
+        }
         await before;
         const saved = await Promise.all(turns.map((turn) => turn.ready));
         await this.pen.up();
         return await call(!saved.includes(false));
       } finally {
         // Whatever happened, the save queues go on.
-        for (const turn of turns) turn.done();
+        for (const turn of turns ?? []) turn.done();
       }
     })();
     this.#turns = answer.then(

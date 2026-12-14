@@ -54,7 +54,9 @@
 
 <svelte:window bind:innerWidth bind:innerHeight onkeydown={keydown} />
 
-{#key route.name === 'editor' ? `${route.course}/${route.section}` : route.name}
+<!-- A screen of one course or lecture mounts again for another one: an undo can lead from one
+     course's screen to another's (review finding ui-screens-1). -->
+{#key route.name === 'editor' ? `${route.course}/${route.section}` : route.name === 'course' ? `course/${route.course}` : route.name}
   {#if route.name === 'library'}
     <Library {ctx} {locale} />
   {:else if route.name === 'course'}

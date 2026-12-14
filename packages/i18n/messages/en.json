@@ -117,6 +117,7 @@
   "eraser_precise": "Precisely",
   "eraser_size": "Size",
   "eraser_stroke": "Whole strokes",
+  "error_change_refused": "The last change could not be saved and was taken back. Make it again.",
   "error_generic": "That didn’t work. Your notes are safe on this device.",
   "error_save_retry": "The last change is not saved yet. Paigares keeps trying, and the ink stays visible.",
   "error_title_empty": "Give the course a name.",

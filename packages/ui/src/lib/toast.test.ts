@@ -210,6 +210,31 @@ describe('closing a toast by its id', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it('tells whoever showed a toast whether it is still there: shown or waiting, not closed or replaced', () => {
+    const shown = toasts.show({ message: 'saving fails', error: true });
+    expect(toasts.has(shown)).toBe(true);
+    toasts.dismiss(shown);
+    expect(toasts.has(shown)).toBe(false);
+    // Waiting for the quiet time after the pen counts: it will show.
+    toasts.pen(true);
+    const waiting = toasts.show({ message: 'saving fails', error: true });
+    toasts.pen(false);
+    expect(toasts.has(waiting)).toBe(true);
+    vi.advanceTimersByTime(PEN_QUIET_MS);
+    expect(toasts.has(waiting)).toBe(true);
+    // Closed under the pen it stays on screen until the quiet time is over, but it is going.
+    toasts.pen(true);
+    toasts.dismiss(waiting);
+    expect(toasts.current?.id).toBe(waiting);
+    expect(toasts.has(waiting)).toBe(false);
+    toasts.pen(false);
+    vi.advanceTimersByTime(PEN_QUIET_MS);
+    // Another toast took its place.
+    const first = toasts.show({ message: 'a', error: true });
+    toasts.show({ message: 'b' });
+    expect(toasts.has(first)).toBe(false);
+  });
+
   it('leaves a waiting toast of someone else alone, and runs no timer for nothing', () => {
     toasts.pen(true);
     const saving = toasts.show({ message: 'save failed', error: true });

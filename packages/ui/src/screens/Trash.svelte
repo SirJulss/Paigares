@@ -125,6 +125,22 @@
       : m.trash_item_meta({ course: item.course_title, date });
   }
 
+  /** The toast's Rückgängig once newer steps joined the journal: the item goes back. */
+  async function trashAgain(target: TrashItem['target']) {
+    const session = app.session;
+    const applied =
+      target.kind === 'course'
+        ? await app.core.call('course.trash', { session, course: target.course })
+        : target.kind === 'section'
+          ? await app.core.call('section.trash', {
+              session,
+              course: target.course,
+              section: target.section,
+            })
+          : await app.core.call('page.trash', { session, page: target.page });
+    app.noteUndo(applied.undo);
+  }
+
   async function restoreItem(item: TrashItem, index: number) {
     if (!app.backend) return;
     try {
@@ -132,11 +148,20 @@
         session: app.session,
         target: item.target,
       });
+      const mark = app.journalMark;
       app.noteUndo(restored.undo);
       await trash.load();
       toasts.show({
         message: m.trash_restored_toast({ name: nameOf(item) }),
-        action: { label: m.action_edit_undo(), run: () => app.step('undo') },
+        action: {
+          label: m.action_edit_undo(),
+          run: () =>
+            app
+              .undoStep(mark, () => trashAgain(item.target))
+              .catch((error: unknown) => {
+                toasts.show({ message: errorText(error), error: true });
+              }),
+        },
       });
       // Focus moves to the row that took this one's place, or the heading.
       await tick();

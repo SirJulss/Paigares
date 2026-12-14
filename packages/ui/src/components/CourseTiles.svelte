@@ -409,41 +409,46 @@
     onfocusin={focusin}
   >
     {#if newest}
-      <li class="newest" use:watch={newest.id}>
-        <!-- One unit: the caption spans the row above the pages, and each page carries its
+      <!-- Keyed by the lecture: when another one becomes the newest (an undo, Mitschreiben), its
+           row watches, loads and paints that lecture, not the one before (review finding
+           ui-screens-3). -->
+      {#key newest.id}
+        <li class="newest" use:watch={newest.id}>
+          <!-- One unit: the caption spans the row above the pages, and each page carries its
              number, so no sheet stands without a label (fresh round, loop 0). -->
-        <span class="label caption">
-          <span class="title">{m.section_lecture({ number: newest.number })}</span>
-          <span class="meta">{metaOf(newest)}</span>
-        </span>
-        {#each shown as number, i (number)}
-          {@const key = pageKey(newest.id, number)}
-          {@const p = summary(newest.id, number)}
-          <!-- Single pages only, at every width: a stack is the sign of an older lecture's tile,
+          <span class="label caption">
+            <span class="title">{m.section_lecture({ number: newest.number })}</span>
+            <span class="meta">{metaOf(newest)}</span>
+          </span>
+          {#each shown as number, i (number)}
+            {@const key = pageKey(newest.id, number)}
+            {@const p = summary(newest.id, number)}
+            <!-- Single pages only, at every width: a stack is the sign of an older lecture's tile,
                and the caption's meta line counts the pages before them (fresh round, loop 2:
                both raters read the phone's "Seiten 1–2" stack as unclear). -->
-          <a
-            class="cell sheet-link grid-item"
-            href={hrefOf(newest.id, p?.id)}
-            tabindex={stop === key ? 0 : -1}
-            data-key={key}
-            data-place="row"
-            aria-label={m.lecture_page_open({ page: number, lecture: newest.number })}
-            onclick={() => opened(key)}
-          >
-            <PageThumb
-              page={thumbOf(p)}
-              ink={inkOf(p?.id)}
-              {painter}
-              {tone}
-              theme={themeKey}
-              priority={i}
-              signal={jobs.signal}
-            />
-            <span class="page-label" aria-hidden="true">{m.page_number({ number })}</span>
-          </a>
-        {/each}
-      </li>
+            <a
+              class="cell sheet-link grid-item"
+              href={hrefOf(newest.id, p?.id)}
+              tabindex={stop === key ? 0 : -1}
+              data-key={key}
+              data-place="row"
+              aria-label={m.lecture_page_open({ page: number, lecture: newest.number })}
+              onclick={() => opened(key)}
+            >
+              <PageThumb
+                page={thumbOf(p)}
+                ink={inkOf(p?.id)}
+                {painter}
+                {tone}
+                theme={themeKey}
+                priority={i}
+                signal={jobs.signal}
+              />
+              <span class="page-label" aria-hidden="true">{m.page_number({ number })}</span>
+            </a>
+          {/each}
+        </li>
+      {/key}
     {/if}
     {#each older as lecture, i (lecture.id)}
       {@const key = lectureKey(lecture.id)}

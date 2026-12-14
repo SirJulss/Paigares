@@ -105,6 +105,15 @@ class Toaster {
     this.current = undefined;
   }
 
+  /**
+   * Whether the toast with this id is still there for the person: shown, or waiting for the
+   * pen's quiet time to show. False once it was closed (also while it stays on screen under
+   * the pen until the lift) or another toast took its place.
+   */
+  has(id: number): boolean {
+    return this.#pending?.id === id || (this.current?.id === id && this.#leaving !== id);
+  }
+
   /** Whether the pen is on the page now (the long-press name of an icon control waits too). */
   get penDown(): boolean {
     return this.#penDown;

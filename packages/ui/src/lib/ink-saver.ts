@@ -71,7 +71,12 @@ export interface SaverHost {
   send(op: InkOp): Promise<() => void | Promise<void>>;
   /** Whether a send that failed may work when the same operation is sent again. */
   retryable(error: unknown): boolean;
-  /** Saving fails and is being tried again (true), or works again (false). Pen up. */
+  /**
+   * Saving fails and is being tried again (true), or the tries are over (false): it works again,
+   * or the core refused the operation for good. Pen up. True comes at the first failed try and
+   * again for every operation taken while saving still fails, so the person who closed the
+   * notice and writes on is told again.
+   */
   failing(failing: boolean): void;
   /**
    * The core refused the operation for good: say so and show the core's ink again. Pen up. The
@@ -130,6 +135,13 @@ export class InkSaver implements SaveQueue {
       for (const id of opStrokes(op, watch.page)) watch.keep.add(id);
     }
     this.#chain = this.#chain.then(() => this.#save(op));
+    // Saving fails and the person goes on: this change queues unsaved too. Say so again, the
+    // first notice may be closed or replaced (review finding ui-save-5 of 14 December 2026).
+    if (this.#failing) {
+      void this.#gate.up().then(() => {
+        if (this.#failing) this.#host.failing(true);
+      });
+    }
   }
 
   /**
@@ -195,7 +207,12 @@ export class InkSaver implements SaveQueue {
         if (!this.#host.retryable(error)) {
           this.#closed(op);
           this.#refused += 1;
+          // The tries of this operation are over: its notice goes, and the next outage brings
+          // its own (it used to stay silent after a refusal that followed a retry).
+          const wasFailing = this.#failing;
+          this.#failing = false;
           try {
+            if (wasFailing) this.#host.failing(false);
             this.#host.refused(op, error);
           } catch {
             // The next operation still goes out.

@@ -26,6 +26,7 @@ import {
   core,
   count,
   dash,
+  editorReady,
   fingerTap,
   hold,
   inkOf,
@@ -33,6 +34,7 @@ import {
   newCourse,
   pagesOf,
   path,
+  placeOf,
   probe,
   saved,
   setFaults,
@@ -290,6 +292,34 @@ test.describe('with a pen', () => {
     // stroke on page 1 stays.
     await toast.getByRole('button', { name: 'Rückgängig' }).click();
     await expect.poll(() => saved(page)).toEqual([2, 1]);
+    expect(errors).toEqual([]);
+  });
+
+  test('the toast of a trashed page brings that page back, also after a stroke', async ({
+    page,
+  }) => {
+    // Review finding ui-screens-2 of 14 December 2026: the toast's Rückgängig took back the
+    // newest step, the stroke written after the trash, and left the page in the trash.
+    const errors = watchErrors(page);
+    const cdp = await page.context().newCDPSession(page);
+    await newCourse(page);
+    const stage = await stageOf(page);
+    await path(cdp, dash(stage.left, stage.y + 250));
+    await expect.poll(() => saved(page)).toEqual([1]);
+    await writeSecondPage(page, cdp, stage);
+    await trashPageTwo(page);
+    const chip = page.locator('.toast').getByRole('button', { name: 'Rückgängig' });
+
+    // The lecturer goes on: one more stroke on page 1, saved, while the toast stays.
+    await page.mouse.wheel(0, -stage.width * 1.45);
+    await path(cdp, dash(stage.left, stage.y + 420));
+    await expect.poll(() => saved(page)).toEqual([2]);
+    await chip.click();
+
+    // Page 2 is back with its stroke, and the new stroke on page 1 stays.
+    await expect.poll(() => saved(page)).toEqual([2, 1]);
+    await page.waitForTimeout(300);
+    expect(await saved(page)).toEqual([2, 1]);
     expect(errors).toEqual([]);
   });
 
@@ -630,3 +660,222 @@ for (const way of WAYS) {
     }
   });
 }
+
+// ----- review of 14 December 2026: the save path and undo (ui-save-1, 2, 4, 5 and 6) -----
+
+/** Dark pixels (ink) in the middle of the stage, clear of the bar and the toast. */
+async function inkPixels(page: Page, s: Stage): Promise<number> {
+  const clip = { x: s.x + 150, y: s.y + 60, width: s.width - 300, height: s.height - 260 };
+  const png = (await page.screenshot({ clip, animations: 'disabled' })).toString('base64');
+  return page.evaluate(async (b64) => {
+    const bitmap = await createImageBitmap(
+      await (await fetch(`data:image/png;base64,${b64}`)).blob(),
+    );
+    const g = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d');
+    if (!g) throw new Error('no 2d context');
+    g.drawImage(bitmap, 0, 0);
+    const d = g.getImageData(0, 0, bitmap.width, bitmap.height).data;
+    let dark = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      const [r, green, b] = [d[i] ?? 255, d[i + 1] ?? 255, d[i + 2] ?? 255];
+      if (0.2126 * r + 0.7152 * green + 0.0722 * b < 90) dark++;
+    }
+    return dark;
+  }, png);
+}
+
+/** Rückgängig from the keyboard, for the time the pen is down. */
+const undoUnderPen = (page: Page) => async () => {
+  await page.locator('[data-action="edit.undo"]').focus();
+  await page.keyboard.press('Enter');
+};
+
+test.describe('review of 14 December 2026', () => {
+  test.use({ locale: 'de-DE', viewport: { width: 1280, height: 1000 } });
+
+  // ----- ui-save-1: a step pressed under the pen comes after the stroke of that contact -----
+
+  test('Rückgängig under the pen in a fresh course takes back the stroke being written, never the course', async ({
+    page,
+  }) => {
+    const errors = watchErrors(page);
+    const cdp = await page.context().newCDPSession(page);
+    await newCourse(page);
+    const stage = await stageOf(page);
+    await probe(page);
+    await hold(page, cdp, stage.left, stage.y + 420, 900, undoUnderPen(page));
+    await expect.poll(() => count(page, 'edit.undo')).toBe(1);
+    await page.waitForTimeout(500);
+    expect(await stepsAndSaves(page)).toEqual(['ink.add', 'edit.undo']);
+    // The course is there, the lecture is open, and nothing was refused.
+    expect((await core<{ courses: unknown[] }>(page, 'library.list')).courses).toHaveLength(1);
+    expect(new URL(page.url()).hash).toContain('/lecture/');
+    await expect(page.locator('.toast.error')).toHaveCount(0);
+    expect(await saved(page)).toEqual([0]);
+    expect((await calls(page)).filter((c) => c.down).map((c) => c.op)).toEqual([]);
+    expect(await mutations(page)).toEqual([]);
+    // Wiederholen brings the stroke back.
+    await page.locator('[data-action="edit.redo"]').click();
+    await expect.poll(() => saved(page)).toEqual([1]);
+    expect(errors).toEqual([]);
+  });
+
+  test('Rückgängig under the pen in a fresh lecture takes back the stroke being written, never the lecture', async ({
+    page,
+  }) => {
+    const errors = watchErrors(page);
+    const cdp = await page.context().newCDPSession(page);
+    await newCourse(page);
+    let stage = await stageOf(page);
+    await path(cdp, dash(stage.left, stage.y + 250));
+    await expect.poll(() => saved(page)).toEqual([1]);
+    await page.locator('[data-action="nav.back"]').click();
+    await page
+      .getByRole('button', { name: /Mitschreiben/ })
+      .first()
+      .click();
+    await editorReady(page);
+    const place = placeOf(page);
+    stage = await stageOf(page);
+    await probe(page);
+    await hold(page, cdp, stage.left, stage.y + 420, 900, undoUnderPen(page));
+    await expect.poll(() => count(page, 'edit.undo')).toBe(1);
+    await page.waitForTimeout(500);
+    expect(await stepsAndSaves(page)).toEqual(['ink.add', 'edit.undo']);
+    const course = await core<{ sections: { id: string }[] }>(page, 'course.get', {
+      course: place.course,
+    });
+    expect(course.sections.map((s) => s.id)).toContain(place.section);
+    expect(placeOf(page)).toEqual(place);
+    await expect(page.locator('.toast.error')).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
+  test('Rückgängig under the pen takes back the stroke being written, not the one before it, and Wiederholen brings it back', async ({
+    page,
+  }) => {
+    const errors = watchErrors(page);
+    const cdp = await page.context().newCDPSession(page);
+    await newCourse(page);
+    const stage = await stageOf(page);
+    await path(cdp, dash(stage.left, stage.y + 250));
+    await expect.poll(() => saved(page)).toEqual([1]);
+    const older = await inkOf(page);
+    await probe(page);
+    await hold(page, cdp, stage.left, stage.y + 420, 900, undoUnderPen(page));
+    await expect.poll(() => count(page, 'edit.undo')).toBe(1);
+    await page.waitForTimeout(500);
+    expect(await stepsAndSaves(page)).toEqual(['ink.add', 'edit.undo']);
+    expect(await inkOf(page)).toEqual(older);
+    await page.locator('[data-action="edit.redo"]').click();
+    await expect.poll(() => saved(page)).toEqual([2]);
+    expect(errors).toEqual([]);
+  });
+
+  // ----- ui-save-2: a page that comes back from the trash shows its ink -----
+
+  test('a page that Rückgängig brings back from the trash shows its ink', async ({ page }) => {
+    const errors = watchErrors(page);
+    const cdp = await page.context().newCDPSession(page);
+    await newCourse(page);
+    const stage = await stageOf(page);
+    await path(cdp, dash(stage.left, stage.y + 250));
+    await expect.poll(() => saved(page)).toEqual([1]);
+    await page.mouse.move(stage.left, stage.y + 300);
+    await page.mouse.wheel(0, stage.width * 1.45);
+    await page.waitForTimeout(700);
+    expect(await inkPixels(page, stage)).toBe(0);
+    await path(cdp, dash(stage.left, stage.y + 250));
+    await expect.poll(() => saved(page)).toEqual([1, 1]);
+    await expect.poll(() => inkPixels(page, stage)).toBeGreaterThan(100);
+    await trashPageTwo(page);
+    await page.locator('.toast').getByRole('button', { name: 'Rückgängig' }).click();
+    await expect.poll(() => saved(page)).toEqual([1, 1]);
+    // Page 2 at the same place in the window as when it was written.
+    await page.mouse.move(stage.left, stage.y + 300);
+    await page.mouse.wheel(0, -stage.width * 5);
+    await page.mouse.wheel(0, stage.width * 1.45);
+    await expect.poll(() => inkPixels(page, stage), { timeout: 5000 }).toBeGreaterThan(100);
+    expect(errors).toEqual([]);
+  });
+
+  // ----- ui-save-4: a stroke saved after its editor closed shows in the editor that is open -----
+
+  test('a stroke that waited for its save is on the page of the lecture that was opened again', async ({
+    page,
+  }) => {
+    test.setTimeout(60_000);
+    const errors = watchErrors(page);
+    const cdp = await page.context().newCDPSession(page);
+    await newCourse(page);
+    const stage = await stageOf(page);
+    await probe(page, { adds: 'retry' });
+    await path(cdp, dash(stage.left, stage.y + 250));
+    await expect(page.locator('.toast')).toContainText(SAVE_NOTICE);
+    await page.locator('[data-action="nav.back"]').click();
+    await page.getByRole('link', { name: /Vorlesung 1/ }).click();
+    await editorReady(page);
+    // Saving works again: the queue of the editor that closed saves the stroke.
+    await setFaults(page, {});
+    await expect.poll(() => saved(page), { timeout: 20_000 }).toEqual([1]);
+    await expect.poll(() => inkPixels(page, stage), { timeout: 5000 }).toBeGreaterThan(100);
+    expect(errors).toEqual([]);
+  });
+
+  // ----- ui-save-5: the notice that saving fails comes back while strokes queue unsaved -----
+
+  test('while saving still fails the person is told again after the notice was closed', async ({
+    page,
+  }) => {
+    test.setTimeout(60_000);
+    const errors = watchErrors(page);
+    const cdp = await page.context().newCDPSession(page);
+    await newCourse(page);
+    const stage = await stageOf(page);
+    await probe(page, { adds: 'retry' });
+    await path(cdp, dash(stage.left, stage.y + 250));
+    const toast = page.locator('.toast');
+    await expect(toast).toContainText(SAVE_NOTICE);
+    await toast.getByRole('button', { name: 'Schließen' }).click();
+    await expect(toast).toHaveCount(0);
+    await path(cdp, dash(stage.left, stage.y + 300));
+    await path(cdp, dash(stage.left, stage.y + 350));
+    expect(await saved(page)).toEqual([0]);
+    // Three strokes are unsaved and the tries go on: the notice says so again.
+    await expect(toast).toContainText(SAVE_NOTICE, { timeout: 8000 });
+    // Saving works again: everything is saved and the notice goes.
+    await setFaults(page, {});
+    await expect.poll(() => saved(page), { timeout: 20_000 }).toEqual([3]);
+    await expect(toast).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
+  // ----- ui-save-6: a stroke refused for good leaves the screen and is not called safe -----
+
+  test('a refused stroke on the empty page after the last one leaves the screen, and its notice does not call it safe', async ({
+    page,
+  }) => {
+    const errors = watchErrors(page);
+    const cdp = await page.context().newCDPSession(page);
+    await newCourse(page);
+    const stage = await stageOf(page);
+    await path(cdp, dash(stage.left, stage.y + 250));
+    await expect.poll(() => saved(page)).toEqual([1]);
+    await page.mouse.move(stage.left, stage.y + 300);
+    await page.mouse.wheel(0, stage.width * 1.45);
+    await page.waitForTimeout(700);
+    await probe(page, { firstAdd: 'refuse' });
+    await path(cdp, dash(stage.left, stage.y + 250));
+    const toast = page.locator('.toast');
+    await expect(toast).toBeVisible({ timeout: 5000 });
+    expect(await saved(page)).toEqual([1]);
+    await expect(toast).toContainText('Die letzte Änderung ließ sich nicht speichern');
+    await expect(toast).not.toContainText('sicher');
+    await expect.poll(() => inkPixels(page, stage), { timeout: 5000 }).toBe(0);
+    // The next stroke there is saved and stays.
+    await path(cdp, dash(stage.left, stage.y + 300));
+    await expect.poll(() => saved(page)).toEqual([1, 1]);
+    await expect.poll(() => inkPixels(page, stage)).toBeGreaterThan(100);
+    expect(errors).toEqual([]);
+  });
+});

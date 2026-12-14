@@ -567,6 +567,68 @@ describe('undo, redo and the save queue', () => {
     expect(app.undo).toEqual({ can_undo: true, can_redo: true });
   });
 
+  // Review finding ui-save-1 of 14 December 2026: a step pressed under the pen took its place
+  // at the press, before the stroke of that contact was an operation, and so ran ahead of it.
+  it('puts a step pressed under the pen behind the stroke of that contact, never before it', async () => {
+    const core = new Staged();
+    const { app, write, strokes, saver, refused } = await lecture(core);
+    // Creating the course is the only step of the journal. Pen down, Rückgängig with the other
+    // hand, lift: the engine hands the stroke over and then says the pen is up.
+    app.pen.set(true);
+    const undone = app.step('undo');
+    await tick();
+    const stroke = write();
+    app.pen.set(false);
+    await undone;
+    await saver.settled();
+    // The undo took the stroke back, not the course under it: nothing was refused and lost.
+    expect(refused).toEqual([]);
+    expect(core.calls.filter((c) => c === 'ink.add' || c === 'edit.undo')).toEqual([
+      'ink.add',
+      'edit.undo',
+    ]);
+    expect((await core.inner.call('library.list', {})).courses).toHaveLength(1);
+    expect(await strokes()).toEqual([]);
+    await app.step('redo');
+    expect(await strokes()).toEqual([stroke.id]);
+  });
+
+  it('takes back the stroke being written under the pen, not the stroke before it', async () => {
+    const core = new Staged();
+    const { app, write, strokes, saver } = await lecture(core);
+    const first = write();
+    await saver.settled();
+    app.pen.set(true);
+    const undone = app.step('undo');
+    await tick();
+    write();
+    app.pen.set(false);
+    await undone;
+    await saver.settled();
+    expect(await strokes()).toEqual([first.id]);
+    expect(app.undo).toEqual({ can_undo: true, can_redo: true });
+  });
+
+  it('puts a journal command chosen under the pen behind the stroke of that contact', async () => {
+    const core = new Staged();
+    const { app, page, write, strokes, saver } = await lecture(core);
+    app.pen.set(true);
+    const trashed = app.inTurn(() => app.core.call('page.trash', { session: app.session, page }));
+    await tick();
+    const stroke = write();
+    app.pen.set(false);
+    await trashed;
+    await saver.settled();
+    expect(core.calls.filter((c) => c === 'ink.add' || c === 'page.trash')).toEqual([
+      'ink.add',
+      'page.trash',
+    ]);
+    // The undo that follows brings the page back, with the stroke on it.
+    await app.step('undo');
+    expect((await core.inner.call('trash.list', {})).items).toHaveLength(0);
+    expect(await strokes()).toEqual([stroke.id]);
+  });
+
   it('drops a step behind a stroke the core refused, and the queue goes on', async () => {
     const core = new Staged();
     const { app, page, write, strokes, saver, refused } = await lecture(core);

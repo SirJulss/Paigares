@@ -185,6 +185,47 @@ describe('InkSaver', () => {
     expect(log).toEqual(['refused a', 'follow b']);
   });
 
+  // Review finding ui-save-5 of 14 December 2026: the person was told once that saving fails;
+  // with the notice closed, every further stroke queued unsaved with no sign, and after a
+  // retried operation was refused at last the next outage was never announced.
+  it('says again that saving fails for every operation taken while it does, with the pen up', async () => {
+    const { gate, sent, log, saver } = world();
+    saver.enqueue(add('p', 'a'));
+    await tick();
+    sent[0]?.fail('later');
+    await tick();
+    expect(log).toEqual(['failing']);
+    // The person writes on: the operation of the next stroke comes before its `pen` up event.
+    gate.set(true);
+    saver.enqueue(add('p', 'b'));
+    await tick();
+    expect(log).toEqual(['failing']);
+    gate.set(false);
+    await tick();
+    expect(log).toEqual(['failing', 'failing']);
+    // Nothing of it is sent before the first one is saved.
+    expect(sent).toHaveLength(1);
+  });
+
+  it('ends the notice when a retried operation is refused at last, and announces the next outage', async () => {
+    const { sent, log, waits, saver } = world();
+    saver.enqueue(add('p', 'a'));
+    await tick();
+    sent[0]?.fail('later');
+    await tick();
+    waits[0]?.done();
+    await tick();
+    sent[1]?.fail('never');
+    await tick();
+    expect(log).toEqual(['failing', 'works again', 'refused a']);
+    // Saving fails again later: the person is told again.
+    saver.enqueue(add('p', 'b'));
+    await tick();
+    sent[2]?.fail('later');
+    await tick();
+    expect(log).toEqual(['failing', 'works again', 'refused a', 'failing']);
+  });
+
   it('goes on when what follows an answer fails: the stroke is saved', async () => {
     const gate = new PenGate();
     const calls: string[] = [];

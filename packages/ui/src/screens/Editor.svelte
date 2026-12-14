@@ -20,6 +20,18 @@
   on the stroke the person sees as last, also while it is still on its way to the core. So do
   the commands that put a page or the lecture into the trash or take a page out of it.
 -->
+<script module lang="ts">
+  import type { DocId as Id } from '@paigares/api';
+
+  /**
+   * The editor that is open hears what the save queue of an editor that has closed saved since.
+   * A stroke that waited for another try when the person left reaches the core after the
+   * lecture was read again; without this it stayed off the screen until the next opening
+   * (review finding ui-save-4 of 14 December 2026).
+   */
+  let savedLate: ((section: Id, pages: readonly Id[]) => void) | undefined;
+</script>
+
 <script lang="ts">
   import {
     BackendError,
@@ -281,10 +293,20 @@
       ) {
         engine?.setPaper(next.paper);
       }
+      // Pages the list did not have before, other than the empty page a stroke of this screen
+      // just made real: back from the trash (the layout dropped them with their ink when they
+      // went), or made elsewhere. Nothing else reads their ink (review finding ui-save-2 of
+      // 14 December 2026: a page that came back showed empty).
+      const before = pages?.pages;
+      const standIn = extraPage;
+      const came = before
+        ? next.pages.filter((p) => p.id !== standIn && !before.some((old) => old.id === p.id))
+        : [];
       // The extra page became real: the next stroke below goes to a new one.
       if (next.pages.some((p) => p.id === extraPage)) extraPage = app.ids.next();
       pages = next;
       applyLayout();
+      for (const p of came) await loadInk(p.id).catch(() => {});
       return next;
     });
     pagesWaiting = run;
@@ -421,21 +443,68 @@
    * failure that may pass is tried again with the same ids, never under the pen.
    */
   const saver = new InkSaver(gate, {
-    send,
+    send: async (op) => {
+      const follow = await send(op);
+      return async () => {
+        await follow();
+        // Saved after this editor closed: the editor that is open now shows it.
+        if (!alive) savedLate?.(home.section, opPages(op));
+      };
+    },
     retryable: (error) => error instanceof BackendError && error.retryable,
     failing: (failing) => {
-      if (failing) saveToast = toasts.show({ message: m.error_save_retry(), error: true });
+      if (failing) {
+        // Said again with every change made while saving still fails, so the notice is back
+        // once the person closed it or another toast took its place (review finding ui-save-5
+        // of 14 December 2026). While it shows or waits to show, it stays as it is.
+        if (saveToast === undefined || !toasts.has(saveToast)) {
+          saveToast = toasts.show({ message: m.error_save_retry(), error: true });
+        }
+        return;
+      }
       // Saving works again: only this notice goes. A toast that took its place meanwhile (an
       // undo chip, the pen helper's hint) is someone else's and stays.
-      else if (saveToast !== undefined) toasts.dismiss(saveToast);
-      if (!failing) saveToast = undefined;
+      if (saveToast !== undefined) toasts.dismiss(saveToast);
+      saveToast = undefined;
     },
-    refused: (op, error) => {
-      toasts.show({ message: errorText(error), error: true });
+    refused: (op) => {
+      // Not the general message: it calls the notes safe, and this change is not saved
+      // (review finding ui-save-6 of 14 December 2026).
+      toasts.show({ message: m.error_change_refused(), error: true });
       // The engine shows a change the core refused: show the core's ink again.
-      for (const page of opPages(op)) void loadInk(page).catch(() => {});
+      for (const page of opPages(op)) {
+        void loadInk(page).catch((error: unknown) => clearUnknown(page, error));
+      }
     },
   });
+
+  /**
+   * The core has no such page: the stroke that was to make it, on the empty page after the last
+   * one, was refused. The page shows no ink then, except what still waits in the save queue.
+   */
+  async function clearUnknown(page: DocId, error: unknown) {
+    if (!(error instanceof BackendError) || error.msgKey !== 'error.page_not_found') return;
+    await gate.up();
+    const watch = saver.watch(page);
+    if (alive) engine?.setPageInk(page, [], watch.keep);
+    watch.close();
+  }
+
+  /**
+   * Shows what the save queue of an editor that closed has saved on these pages of this lecture
+   * since this one read them. A page such a stroke made is new in the list, and the list reads
+   * its ink itself.
+   */
+  async function showSavedLate(changed: readonly DocId[]) {
+    if (!alive || !pages) return;
+    const had = new Set(pages.pages.map((p) => p.id));
+    const next = await loadPages();
+    for (const page of changed) {
+      if (had.has(page) && next.pages.some((p) => p.id === page)) await loadInk(page);
+    }
+    await gate.up();
+    grow();
+  }
 
   /** The journal commands of this editor that wait for their turn or for the core's answer. */
   let asked: string[] = [];
@@ -822,7 +891,14 @@
         if (alive) failed = true;
       }
     };
-    void start();
+    // Ends when the lecture is read, or failed to open.
+    let opening = start();
+    // What an editor that closed saves from now on is shown once this one has read the lecture.
+    const late = (lateSection: DocId, changed: readonly DocId[]) => {
+      if (lateSection !== home.section) return;
+      void opening.then(() => showSavedLate(changed)).catch(() => {});
+    };
+    savedLate = late;
     reload = () => {
       engine?.finishStroke();
       stops.splice(0).forEach((stop) => stop());
@@ -832,7 +908,7 @@
       gate.set(false);
       ready = false;
       failed = false;
-      void start();
+      opening = start();
     };
 
     // The theme can change while the editor is open (Einstellungen in another window, the system).
@@ -884,15 +960,39 @@
           try {
             // In its turn behind the strokes written so far, like an undo: the journal keeps
             // the order the person acted in, so the toast's Rückgängig brings this page back.
-            const applied = await app.inTurn(() =>
-              app.core.call('page.trash', { session: app.session, page: page.id }),
-            );
+            // The journal's mark is taken in the turn: a stroke written meanwhile waits for it.
+            const { applied, mark } = await app.inTurn(async () => {
+              const applied = await app.core.call('page.trash', {
+                session: app.session,
+                page: page.id,
+              });
+              return { applied, mark: app.journalMark };
+            });
             await gate.up();
             app.noteUndo(applied.undo);
             await loadPages();
             toasts.show({
               message: m.trash_page_moved({ number: page.number }),
-              action: { label: m.action_edit_undo(), run: () => app.step('undo') },
+              action: {
+                label: m.action_edit_undo(),
+                run: async () => {
+                  // After a newer step (a stroke) the page is restored instead, and this
+                  // window's own change is not announced to it: read the page list here.
+                  let restored = false;
+                  try {
+                    await app.undoStep(mark, async () => {
+                      await app.restore({ kind: 'page', page: page.id });
+                      restored = true;
+                    });
+                    if (restored && alive) {
+                      await gate.up();
+                      await loadPages();
+                    }
+                  } catch (error) {
+                    toasts.show({ message: errorText(error), error: true });
+                  }
+                },
+              },
             });
           } catch (error) {
             toasts.show({ message: errorText(error), error: true });
@@ -902,17 +1002,37 @@
       provide('lecture.trash', () =>
         once('lecture.trash', async () => {
           try {
-            const applied = await app.inTurn(() =>
-              app.core.call('section.trash', { session: app.session, course: courseId, section }),
-            );
+            // Taken now: the toast outlives this editor, and its properties with it.
+            const course = courseId;
+            const lecture = section;
+            const { applied, mark } = await app.inTurn(async () => {
+              const applied = await app.core.call('section.trash', {
+                session: app.session,
+                course,
+                section: lecture,
+              });
+              return { applied, mark: app.journalMark };
+            });
             await gate.up();
             app.noteUndo(applied.undo);
             // The command may have waited for a save: someone who went elsewhere meanwhile
             // stays.
-            if (alive) router.go({ name: 'course', course: courseId });
+            if (alive) router.go({ name: 'course', course });
             toasts.show({
               message: m.toast_lecture_trashed({ number: lectureNumber }),
-              action: { label: m.action_edit_undo(), run: () => app.step('undo') },
+              action: {
+                label: m.action_edit_undo(),
+                // After a newer step (Mitschreiben) the lecture is restored instead; the Kurs
+                // screen follows the core's event.
+                run: () =>
+                  app
+                    .undoStep(mark, () =>
+                      app.restore({ kind: 'section', course, section: lecture }),
+                    )
+                    .catch((error: unknown) => {
+                      toasts.show({ message: errorText(error), error: true });
+                    }),
+              },
             });
           } catch (error) {
             toasts.show({ message: errorText(error), error: true });
@@ -935,6 +1055,7 @@
     return () => {
       alive = false;
       reload = undefined;
+      if (savedLate === late) savedLate = undefined;
       observer.disconnect();
       clearTimeout(indicatorTimer);
       clearTimeout(positionTimer);

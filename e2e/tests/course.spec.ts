@@ -362,3 +362,94 @@ test.describe('Kurs: more than 50 lectures', () => {
     });
   }
 });
+
+// Review findings ui-screens-1 to ui-screens-3 of 14 December 2026; each test failed before its
+// fix.
+test.describe('Kurs: undo across screens', () => {
+  test.use({ locale: 'de-DE', viewport: { width: 1280, height: 800 } });
+
+  const editorReady = (page: Page) =>
+    expect(page.locator('.stage')).toHaveAttribute('aria-busy', 'false');
+
+  test('an undo that leads to another course shows that course', async ({ page }) => {
+    await openCourse(page);
+    const first = courseIdOf(page);
+    // A step in the first course: its paper.
+    await page.locator('[data-action="more.open"]').click();
+    await page.getByRole('menuitem', { name: 'Papier…' }).click();
+    await page.getByRole('dialog').getByRole('radio', { name: 'Liniert' }).click();
+    await expect(page.locator('p.meta')).toContainText('Liniert');
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Alt+ArrowLeft');
+    await page.getByRole('link', { name: /^Programmieren/ }).click();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Programmieren');
+    const other = courseIdOf(page);
+    const count = async (course: string) =>
+      (await core<{ sections: unknown[] }>(page, 'course.get', { course })).sections.length;
+    const others = await count(other);
+    // Ctrl+Z takes back the paper of the first course and goes there.
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => courseIdOf(page)).toBe(first);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(FIRST);
+    await expect(page.locator('p.meta')).toContainText('Kariert 5 mm');
+    // Mitschreiben writes into the course the screen names.
+    await page.locator('[data-action="lecture.start"]').click();
+    await editorReady(page);
+    expect(page.url()).toContain(`/course/${first}/`);
+    expect(await count(other)).toBe(others);
+  });
+
+  test('the toast of a trashed lecture brings that lecture back, also after Mitschreiben', async ({
+    page,
+  }) => {
+    await openCourse(page);
+    const course = courseIdOf(page);
+    await sheet(page, 3).click();
+    await editorReady(page);
+    await page.locator('[data-action="more.open"]').click();
+    await page.getByRole('menuitem', { name: 'Vorlesung in den Papierkorb' }).click();
+    const toast = page.getByRole('status');
+    await expect(toast).toContainText('Vorlesung 8 liegt im Papierkorb.');
+    // A new lecture is a newer step of the journal than the trash.
+    await page.locator('[data-action="lecture.start"]').click();
+    await editorReady(page);
+    await toast.getByRole('button', { name: 'Rückgängig' }).click();
+    const numbers = async () =>
+      (await core<{ sections: { number: number }[] }>(page, 'course.get', { course })).sections
+        .map((s) => s.number)
+        .sort((a, b) => a - b);
+    await expect.poll(numbers).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  });
+
+  test('the newest row is loaded again when another lecture becomes the newest', async ({
+    page,
+  }) => {
+    await page.goto('/?mock=demo');
+    await expect(page.getByRole('link', { name: new RegExp(`^${FIRST}`) })).toBeVisible();
+    const library = await core<{ courses: { id: string; title: string }[] }>(
+      page,
+      'library.list',
+      {},
+    );
+    const course = library.courses.find((c) => c.title === FIRST)?.id ?? '';
+    const got = await core<{ sections: { id: string; number: number }[] }>(page, 'course.get', {
+      course,
+    });
+    const v8 = got.sections.find((s) => s.number === 8)?.id ?? '';
+    // Straight into the editor: no page list of Vorlesung 8 is known to the Kurs screen.
+    await page.goto(`/?mock=demo#/course/${course}/lecture/${v8}`);
+    await editorReady(page);
+    await page.locator('[data-action="more.open"]').click();
+    await page.getByRole('menuitem', { name: 'Vorlesung in den Papierkorb' }).click();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText(FIRST);
+    await expect(page.locator('.newest .sheet[data-thumb="ready"]').first()).toBeVisible();
+    await page.getByRole('status').getByRole('button', { name: 'Rückgängig' }).click();
+    await expect(page.locator('.newest .caption .title')).toHaveText('Vorlesung 8');
+    await expect(page.locator('.newest .sheet[data-thumb="ready"]')).toHaveCount(3);
+    const hrefs = await page
+      .locator('.newest a.grid-item')
+      .evaluateAll((els) => els.map((el) => el.getAttribute('href') ?? ''));
+    expect(hrefs).toHaveLength(3);
+    for (const href of hrefs) expect(href).toContain(`/lecture/${v8}/page/`);
+  });
+});

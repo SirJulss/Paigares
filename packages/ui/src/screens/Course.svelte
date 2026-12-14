@@ -247,12 +247,22 @@
     if (!app.backend || !course.data) return;
     const name = course.data.title;
     try {
-      const applied = await app.backend.call('course.trash', { session: app.session, course: id });
+      const course = id;
+      const applied = await app.backend.call('course.trash', { session: app.session, course });
+      const mark = app.journalMark;
       app.noteUndo(applied.undo);
       router.go({ name: 'library' });
       toasts.show({
         message: m.toast_course_trashed({ name }),
-        action: { label: m.action_edit_undo(), run: () => app.step('undo') },
+        action: {
+          label: m.action_edit_undo(),
+          run: () =>
+            app
+              .undoStep(mark, () => app.restore({ kind: 'course', course }))
+              .catch((error: unknown) => {
+                toasts.show({ message: errorText(error), error: true });
+              }),
+        },
       });
     } catch (error) {
       toasts.show({ message: errorText(error), error: true });
