@@ -78,3 +78,7 @@ updates:
     ignore:
       # Moves only together with the model roster and the golden-set gate (plan, "Erkennung").
       - dependency-name: ggml-org/llama.cpp
+      # Our own images move with our releases (release.yml). The LaTeX image is not published
+      # yet, and looking it up failed the whole compose update (13 December 2026).
+      - dependency-name: sirjulss/paigares
+      - dependency-name: sirjulss/paigares-latex
