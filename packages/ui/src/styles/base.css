@@ -42,3 +42,168 @@ button {
 ::selection {
   background: var(--selection);
 }
+
+/* The list and detail screens share one frame (vectorlab page-patterns, colour-palette): the
+ * main column, centred and capped on wide screens, the header row, the count line, and the L1
+ * list frame with hairlines between 72 dp rows. */
+
+.screen-page {
+  max-width: var(--page-max);
+  margin-inline: auto;
+  padding-inline: max(var(--space-page), env(safe-area-inset-left))
+    max(var(--space-page), env(safe-area-inset-right));
+  padding-bottom: max(var(--space-page), env(safe-area-inset-bottom));
+}
+
+.screen-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-height: var(--bar-top);
+  padding-top: max(var(--space-8), env(safe-area-inset-top));
+}
+
+.screen-header h1 {
+  flex: 1;
+  min-width: 0;
+  font: var(--type-h1);
+  overflow-wrap: anywhere;
+}
+
+/* The back control sits in the page margin, so the title lines up with the content below. */
+.screen-header .back {
+  margin-inline-start: calc((var(--size-target) - var(--size-icon)) / -2);
+}
+
+.screen-count {
+  margin-top: var(--space-16);
+  color: var(--text-muted);
+  font: var(--type-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.screen-frame {
+  margin-top: var(--space-8);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-float);
+  background: var(--surface);
+  box-shadow: var(--edge-highlight);
+  overflow: hidden;
+}
+
+.screen-frame > ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.screen-frame > ul > li + li {
+  border-top: 1px solid var(--border);
+}
+
+/* A row that opens its record: the whole row is the target, the name is in link colour and a
+ * chevron is its resting affordance (page-patterns, List: "clickable rows have a resting
+ * affordance"). */
+.screen-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-16);
+  min-height: var(--row-two-line);
+  padding: var(--space-12) var(--space-8) var(--space-12) var(--space-16);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.screen-row:focus-visible {
+  outline-offset: calc(var(--focus-width) * -1);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  a.screen-row:hover {
+    background: var(--hover-overlay);
+  }
+}
+
+a.screen-row:active {
+  background: var(--pressed-overlay);
+}
+
+.screen-row .lines {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+
+.screen-row .name {
+  color: var(--link);
+  font: var(--type-label);
+  overflow-wrap: anywhere;
+}
+
+/* The meta line is prose (dates, page counts): the UI face with its default proportional
+ * figures. Tabular figures are for counters that change in place (plan: "Zähler mit
+ * Tabellenziffern"), such as the count line above and the page indicator. */
+.screen-row .meta {
+  color: var(--text-muted);
+  font: var(--type-secondary);
+}
+
+.screen-row .chevron {
+  display: inline-flex;
+  color: var(--text-muted);
+}
+
+/* The empty state and messages inside the frame. */
+.screen-message {
+  padding: var(--space-24);
+}
+
+.screen-message h2 {
+  font: var(--type-h3);
+}
+
+.screen-message p {
+  max-width: 65ch;
+  margin-top: var(--space-8);
+  color: var(--text-muted);
+  text-wrap: pretty;
+}
+
+.screen-message .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-12);
+  margin-top: var(--space-24);
+}
+
+/* Skeleton rows: static blocks in the shape of the list (vectorlab loaders; no shimmer). */
+.screen-skeleton {
+  display: grid;
+  gap: var(--space-8);
+  padding: var(--space-16);
+  min-height: var(--row-two-line);
+}
+
+.screen-skeleton span {
+  display: block;
+  height: var(--space-12);
+  border-radius: var(--space-4);
+  background: var(--border);
+}
+
+.screen-skeleton span:first-child {
+  width: 40%;
+}
+
+.screen-skeleton span:last-child {
+  width: 25%;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

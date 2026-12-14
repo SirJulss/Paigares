@@ -86,6 +86,10 @@ export interface ActionContext {
   legacyNotes?: boolean;
   /** Study: the answer of the current card is shown. */
   revealed?: boolean;
+  /** The list of the screen has items (trash: Papierkorb leeren). */
+  hasItems?: boolean;
+  /** Editor: strokes were copied, so Einfügen has something to paste. */
+  hasClipboard?: boolean;
 }
 
 /** A value, or a function of the context for values that differ by screen or state. */

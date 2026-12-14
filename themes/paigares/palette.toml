@@ -82,6 +82,13 @@ grey = "#a9afb9"
 # Highlighters, ids 16 to 20 in stroke format v1. On light paper the base colour is drawn under the
 # ink with multiply at alpha 0.35 (the resolver may raise or lower alpha per colour and paper to
 # pass the gate); on dark paper the tint is drawn opaque under the ink.
+#
+# Dark tints: every dark ink needs 4.5:1 on the tint, so the grey ink (#a9afb9, Y 0.40) caps every
+# tint at luminance Y 0.056; the paper needs 1.3:1, which asks Y 0.049 on the lightest dark paper
+# (Catppuccin Frappé). Inside that window each tint takes the hue of its light colour (yellow a
+# little warmer, orange a little redder, so the two stay apart) and the most chroma sRGB allows,
+# capped for green, blue, pink and orange so no band glows next to the others. Nord's paper is too
+# light for the window; the resolver darkens its tints within the ΔL recorded in gate.toml.
 [highlighter.light]
 yellow = "#ffd83d"
 green = "#7ee08f"
@@ -90,8 +97,8 @@ pink = "#ff8fc6"
 orange = "#ffaa55"
 
 [highlighter.dark]
-yellow = "#494003"
-green = "#1e4b2a"
-blue = "#1d4266"
-pink = "#5d2e45"
-orange = "#5c3510"
+yellow = "#514000"
+green = "#084c1c"
+blue = "#034474"
+pink = "#71224e"
+orange = "#683400"

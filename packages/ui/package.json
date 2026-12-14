@@ -7,7 +7,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "pnpm --filter @paigares/i18n run compile:if-stale && vite build",
     "preview": "vite preview",
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings && tsc -p tsconfig.node.json && node scripts/check-licences.mjs",
     "test": "vitest run",
@@ -19,11 +19,13 @@
     "@paigares/api": "workspace:*",
     "@paigares/design": "workspace:*",
     "@paigares/i18n": "workspace:*",
+    "@paigares/ink": "workspace:*",
     "svelte": "5.60.2"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "7.3.3",
     "@types/node": "22.20.8",
+    "lucide-static": "1.91.0",
     "svelte-check": "4.8.0",
     "typescript": "6.0.3",
     "vite": "8.4.2",

@@ -112,12 +112,7 @@ describe('only M and L at rest', () => {
   });
 
   it('knows exactly one exception: the first start of the library', () => {
-    expect(REST_EXCEPTIONS.map((e) => e.id)).toEqual([
-      'course.create',
-      'server.connect',
-      'import.v03',
-      'example.open',
-    ]);
+    expect(REST_EXCEPTIONS.map((e) => e.id)).toEqual(['course.create']);
     const create = make('course.create', { frequency: 'R', placement: everywhere('content') });
     const library = (empty: boolean): RestState => ({
       name: `library ${empty}`,

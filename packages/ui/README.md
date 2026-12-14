@@ -12,16 +12,16 @@ pnpm --filter @paigares/ui check     # svelte-check, tsc for the Vite config, li
 
 ## Layout
 
-| Path                         | Contents                                                                                                                                                                                  |
-| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `src/main.ts`                | Startup: language and theme before the first paint, then the app.                                                                                                                         |
-| `src/actions/`               | The action registry: every control of bars, menus, the palette and the shortcut list comes from `registry.ts`. `budget.ts` holds the CI rules, `states.ts` the resting states they cover. |
-| `src/screens/`               | One component per screen of the plan's screen table.                                                                                                                                      |
-| `src/components/`            | Building blocks from ux-design §8.13.                                                                                                                                                     |
-| `src/lib/`                   | Theme, language and width class.                                                                                                                                                          |
-| `src/styles/`                | Fonts and base styles. Colours and sizes come only from `@paigares/design`.                                                                                                               |
-| `vite-plugins.ts`            | Build time only: the theme list from `themes.json` without colours, the font preload, and the app icon as `favicon.png`.                                                                  |
-| `scripts/check-licences.mjs` | Fails when a shipped package is outside the plan's licence list; `spdx.mjs` reads the licence expressions.                                                                                |
+| Path                         | Contents                                                                                                                                                                                                                                                                                                                |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/main.ts`                | Startup: language and theme before the first paint, then the backend and its session, then the app.                                                                                                                                                                                                                     |
+| `src/actions/`               | The action registry: every control of bars, menus, the palette and the shortcut list comes from `registry.ts`. `budget.ts` holds the CI rules, `states.ts` the resting states they cover.                                                                                                                               |
+| `src/screens/`               | The Test 1 screens, each with its spec in `docs/screens/`: `Library`, `Course`, `Editor` (mounts `@paigares/ink`), `Settings`, `Trash`.                                                                                                                                                                                 |
+| `src/components/`            | Building blocks from ux-design §8.13.                                                                                                                                                                                                                                                                                   |
+| `src/lib/`                   | Theme, language, width class; `connect.ts` (TauriBackend in the apps, the MockBackend in a browser: `?mock=empty\|demo\|fail`, `&latency=ms`), `app.svelte.ts` (session, preferences, the window's undo journal, clipboard), `router.svelte.ts` (hash routes), `toast.svelte.ts`, `resource.svelte.ts` (loader timing). |
+| `src/styles/`                | Fonts and base styles. Colours and sizes come only from `@paigares/design`.                                                                                                                                                                                                                                             |
+| `vite-plugins.ts`            | Build time only: the theme list from `themes.json` without colours, the Lucide icon shapes of `src/actions/icons.ts`, the font preload, and the app icon as `favicon.png`.                                                                                                                                              |
+| `scripts/check-licences.mjs` | Fails when a shipped package is outside the plan's licence list; `spdx.mjs` reads the licence expressions.                                                                                                                                                                                                              |
 
 ## The action registry
 
@@ -58,7 +58,7 @@ system live. The language is an explicit choice, else the system's languages, el
 **Bibliothek, first start** (`src/screens/Library.svelte`, spec in `docs/screens/library.md`).
 Pattern 1, List / Index, with the exception E3 of `.ux-profile.md` (no pagination below 50 rows).
 The page heading and the L1 list frame stay; the empty state sits inside the frame: "Noch keine
-Kurse", what a course is and that notes stay on this device, then Kurs anlegen (primary), Mit
+Kurse", what a course is and that notes are saved on this device, then Kurs anlegen (primary), Mit
 Heimserver verbinden (apps only), Notizen aus Paigares 0.3 übernehmen (only when `~/Paigares`
 exists) and Beispiel öffnen. Search and the filter appear with the first course. On phones held
 upright the frame fills the screen and the actions sit at its foot. Acceptance criteria, covered by
