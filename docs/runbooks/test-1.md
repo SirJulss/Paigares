@@ -14,7 +14,7 @@ Test versions are CI artefacts of `.github/workflows/test-build.yml`, built on e
    With the GitHub CLI: `gh run download <run id> --repo SirJulss/paigares --name paigares-next-linux-<commit>`.
 2. Check the files: `sha256sum --check SHA256SUMS`.
 3. Install:
-   - R1 under CachyOS: `cd arch && makepkg -si`
+   - R1 under CachyOS: `cd arch && makepkg -si` (makepkg needs the group `base-devel`; the package is `paigares-next-bin`, and `sudo pacman -R paigares-next-bin` removes it again)
    - Fedora (live USB, for GNOME and KDE): `sudo dnf install ./paigares-next-*.rpm`
    - Debian or Ubuntu: `sudo apt install ./paigares-next_*.deb`
 4. The app is called **Paigares Next** (`io.github.sirjulss.paigares.dev`). It installs next to Paigares 0.3, which stays your fallback. A newer test build of the same version replaces the older one (`makepkg -si` and `dnf reinstall` ask first).
@@ -38,12 +38,12 @@ Only one running app can use a data directory. A second start brings the first w
 
 The agents tick these before they ask you to test.
 
-- [ ] Every screen of Test 1 passed its beauty round (≥ 9, "zu viel?" Nein) with reports in `docs/reviews/<id>/<date>/`: Bibliothek, Kurs, Editor, Seitenübersicht, Papierkorb, Einstellungen.
-- [ ] Budget rows 1, 2, 5, 9 and 12 (`docs/budgets.md`) are measured and inside their budget.
-- [ ] 100 runs of `kill -9` while writing lose at most the last stroke.
-- [ ] The real-app tests pass on the tested commit (section 5): 9 of 9 on 14 December 2026.
-- [ ] `ci-ok` is green on the tested commit.
-- [ ] The test build's commit is named in the request to you.
+- [x] Every screen of Test 1 passed its beauty round with reports in `docs/reviews/<id>/<date>/`. Einstellungen and Papierkorb passed their bar of 8. Bibliothek, Kurs and Editor (with the Seitenübersicht) stayed just below 9 and go into Test 1 with your written exception of 13 December 2026 (`decision.md` in each round, issues #5 to #9).
+- [x] Budget rows 1, 2, 5, 9 and 12 (`docs/budgets.md`) are measured and inside their budget, in the container and the browser bench on 14 December 2026 (`docs/status/test-1.md`, "The gates"). On R1 you measure them again.
+- [x] 100 runs of `kill -9` while writing lose at most the last stroke: 100 kills, 0 resolved strokes lost, 0 damaged documents (crash harness, 14 December 2026).
+- [x] The real-app tests pass on the tested commit (section 5): 9 of 9 in CI on 14 December 2026.
+- [x] `ci-ok` is green on the tested commit.
+- [x] The test build's commit is named in the request to you: `e035422`, [run 49209521827](https://github.com/SirJulss/Paigares/actions/runs/49209521827).
 
 ## 3. What you check on R1
 
@@ -66,6 +66,7 @@ Write with the pen as in a lecture. For each row: pass or fail, and a note when 
 | 13 | Linux pen helper: pressure, eraser end and barrel button work under niri (the checklist in `docs/spikes/sp-pen-linux.md`); if the helper is off, or it switched itself off and showed its hint, writing still works through Pointer Events | |
 | 14 | Close the app while writing (or kill it); after the restart at most the last stroke is missing | |
 | 15 | Palm on the screen while writing leaves no marks | |
+| 16 | Zoom with Control and the wheel (or two fingers), and with ⋮ › Zoom: the page indicator shows inside the page's edges | |
 
 ## 4. Afterwards
 
@@ -84,7 +85,7 @@ bash e2e/app/run.sh budgets       # release build, then budget rows 5, 7, 9 and 
 
 The kill test runs 5 rounds by default and as many as `PAIGARES_KILL_ROUNDS` says. The plan's acceptance of 100 `kill -9` runs while writing is the crash harness (`cargo test -p paigares-testkit --test crash`), which kills the core without the app.
 
-**In CI** the tests run in the Linux leg of the lane `desktop` of `.github/workflows/ci.yml`, in the step "Real-app tests on Linux" (limit 10 minutes), so a pull request that breaks saving fails before it reaches `main`. `.github/scripts/changed.sh` starts the lane for Rust, JavaScript and CI changes and for `e2e/app/`; documentation alone does not start it. The step installs `webkit2gtk-driver`, `xvfb` and `xauth` with apt and `tauri-driver` 2.2.0 (`TAURI_DRIVER_VERSION` in the workflow), runs `bash e2e/app/run.sh`, and on a failure keeps the screenshots as the artefact `app-test-results` for 14 days. These steps have not run on a GitHub runner yet; the first run on a pull request is their test. The tests of the pen helper in the list below follow its setting and its clock; the helper's failure rules (the watchdog with its switch-off after three missed contacts) are covered by the unit tests and the browser bench, not by a real-app test. The switch-off at the lift of a stroke is covered the same way, and by the simulator's grid test in `packages/ink/src/input/sim/`.
+**In CI** the tests run in the Linux leg of the lane `desktop` of `.github/workflows/ci.yml`, in the step "Real-app tests on Linux" (limit 10 minutes), so a pull request that breaks saving fails before it reaches `main`. `.github/scripts/changed.sh` starts the lane for Rust, JavaScript and CI changes and for `e2e/app/`; documentation alone does not start it. The step installs `webkit2gtk-driver`, `xvfb` and `xauth` with apt and `tauri-driver` 2.2.0 (`TAURI_DRIVER_VERSION` in the workflow), runs `bash e2e/app/run.sh`, and on a failure keeps the screenshots as the artefact `app-test-results` for 14 days. They first ran on a runner for pull request #10 on 14 December 2026: 9 of 9 in 27 s, after one fix (the app under test gets no session bus, so the single-instance plugin cannot hand a second start to the first app). The tests of the pen helper in the list below follow its setting and its clock; the helper's failure rules (the watchdog with its switch-off after three missed contacts) are covered by the unit tests and the browser bench, not by a real-app test. The switch-off at the lift of a stroke is covered the same way, and by the simulator's grid test in `packages/ink/src/input/sim/`.
 
 They need `xvfb-run`, `WebKitWebDriver` (Debian and Ubuntu: the package `webkit2gtk-driver`; other distributions often ship it with WebKitGTK itself) and `tauri-driver` (`cargo install --locked tauri-driver`), next to what `cargo build -p paigares-app` needs. The script builds with `--features tauri/custom-protocol`: a plain `cargo build -p paigares-app` makes the development variant, which loads the UI from `http://localhost:5173` and shows an empty window without the dev server.
 

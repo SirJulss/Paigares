@@ -1,6 +1,6 @@
 # Status: Test 1
 
-State on 14 December 2026, six days before Test 1 (20 December 2026: writing and saving on R1, plan section "Releases statt großem Wurf"). Everything is built and runs in the real Linux app under Xvfb on the branch `wip/test1`: the API contract, the core, the ink engine, the five screens, the Linux pen helper and the app shell with its real-app tests. Nothing has run on R1, on a pen, or on a GitHub runner.
+State on 14 December 2026, six days before Test 1 (20 December 2026: writing and saving on R1, plan section "Releases statt großem Wurf"). Everything is on `main` since pull request #10 was merged that night: the API contract, the core, the ink engine, the five screens, the Linux pen helper and the app shell with its real-app tests. Every CI lane passed on GitHub's runners, the real-app tests included, and the test build of `e035422` ([run 49209521827](https://github.com/SirJulss/Paigares/actions/runs/49209521827)) is the one for R1. Nothing has run on R1 or on a pen.
 
 The agents that built a part did not review it. Two final reviews by fresh agents ran on 13 and 14 December 2026, the beauty rounds are done, and the fixes of both are in the tree. The pen helper also got a second rule for failures, settled by a simulator; it is in the tree too (see "What is open").
 
@@ -53,23 +53,35 @@ The 8 confirmed findings that stay open (P3): core-3 (a course id equal to its f
 
 ### The gates
 
-Results as of 14 December 2026, taken from the review rechecks, in a Linux x86_64 container with 4 vCPUs. They were not re-run for this file, because other agents are changing the tree (HEAD is `fa67e62`). The Rust rows (1, 3) and the ink unit count come from the recheck of the first review, on commit `02a0009`; the second review changed no crate, and its rechecks did not run `cargo test`. The `pnpm` rows, rows 6 and 8 and the bench count come from the third recheck, after the last fix. Row 2 is the 13 December run and was not repeated after the fixes.
+Every gate ran in one go on 14 December 2026 before the pull request was opened, on the tree that became pull request #10 (a Linux x86_64 container with 4 vCPUs). The three commits added after it change CI, tests and one round decision, not product code. Every command returned 0.
 
 | # | Command | Result |
 | --- | --- | --- |
-| 1 | `cargo test --locked` (model, core, pen plugin under Xvfb, app) | pass: model 37 unit and 6 vectors; core 6, 30 contract, 4 property and 16 regression tests; pen plugin 25 |
-| 2 | `cargo test -p paigares-testkit --test crash` (M0 run) | 100 kills while writing, 0 resolved strokes lost, 0 documents damaged |
-| 3 | `cargo fmt --all --check`; clippy `-D warnings` for model, core and the pen plugin; `cargo xtask codegen --check`; wasm32 check of the core with `--features web` | clean |
-| 4 | `pnpm run test` | api 52, ink 154, ui 153 |
-| 5 | `pnpm run check`, `pnpm run lint`, `pnpm run i18n:check`, `node tools/behave-audit/index.mjs` | 0 errors; nothing above the baseline |
-| 6 | `pnpm run e2e -- --project=chromium` | 202 passed (WebKit is not installed in the container) |
-| 7 | `pnpm --filter @paigares/ink bench` | 29 passed in this tree, idle 0 wake-ups (row 12); no row 1 value was reported for this tree |
-| 8 | `bash e2e/app/run.sh` | 9 of 9 real-app tests, including the kill test |
-| 9 | `bash e2e/app/run.sh budgets` | rows 5, 7, 9 and 12 inside their budgets (13 December 2026 numbers, `docs/budgets.md`) |
+| 1 | `cargo fmt --all --check`; `cargo clippy --workspace --all-targets -- -D warnings`; `cargo xtask codegen --check`; `cargo xtask themes --check`; the wasm32 builds of the ink engine and of the core with `--features web` | clean |
+| 2 | `cargo test --workspace` (the pen plugin under Xvfb) | pass: model 37 unit and 6 vectors, pen plugin 25, and the rest of the workspace |
+| 3 | `cargo test -p paigares-testkit --test crash` (part of row 2) | 100 kills while writing in 48.6 s (8 of them during a start), 2,589 resolved calls, 0 resolved strokes lost, 0 damaged documents |
+| 4 | `cargo deny check` | advisories, bans, licences and sources ok, with gtk and webkit2gtk as direct dependencies |
+| 5 | `pnpm run test` | api 52, i18n 11, preview 5, ink 184 (1 skipped), ui 153 |
+| 6 | `pnpm run check`, `pnpm run lint`, `pnpm run i18n:check` (236 messages), `node tools/behave-audit/index.mjs`, `bash .github/scripts/pr-checks.test.sh` | 0 errors; nothing above the baseline; every case passes |
+| 7 | `PEN_SIM_FULL=1`, the pen helper simulator's full grid | pass |
+| 8 | `pnpm run e2e -- --project=chromium` | 202 passed |
+| 9 | `pnpm --filter @paigares/ink bench` | 39 passed; row 1 paced p95 0.2 ms, p99 0.2 ms, burst p95 2 ms, p99 3.4 ms; row 2 at most 1 frame; row 12 no wake-up |
+| 10 | `bash e2e/app/run.sh` | 9 of 9 real-app tests, including the kill test |
+| 11 | `bash e2e/app/run.sh budgets` | row 7 p95 100 ms (max 134 ms) of 300; row 5 p95 16 to 31 ms of 100; row 9 p95 2 ms of 50; row 12 no timer and no frame at rest |
 
-The 13 December numbers for the app and the budget rows stay in `docs/budgets.md`; the pen helper tree measured row 1 again on 14 December 2026 (paced p95 0.2 ms, p99 0.2 ms; burst p95 1.4 ms, p99 2.3 ms; 38 of 38 bench tests).
+**CI on GitHub's runners**, pull request #10 at its last commit, 14 December 2026:
 
-The e2e test `flows.spec.ts:171` (create a course with the keyboard alone) failed in 2 of 4 runs in the helper tree and passes alone. It presses Tab right after `goto`, and the first button was not yet focused. Treat it as open.
+| Lane | Time (limit) | Result |
+| --- | --- | --- |
+| `pr-fast` | 5 min (12) | pass |
+| `pr-e2e` | 11 min 50 s (15) | Chromium and WebKit: 359 passed, 45 skipped; ink bench 39 passed |
+| `desktop`, ubuntu-24.04 | 3 min 20 s (20) | pass, the 9 real-app tests in 27 s |
+| `desktop`, Windows and macOS | 4 min 30 s and 4 min (20) | pass |
+| `android` | 1 min 30 s (25) | pass (there is no Android project yet) |
+
+The first WebKit run found seven failures. Four specs drive the pen through Chromium's DevTools protocol and now run in Chromium only. Three tests now name a WebKit difference in the spec and are marked there: Kurs AC11 (the page raised its own focus or visibility event inside the 500 ms, so the deferred repaint ran early), the page indicator after six zoom steps with Control and the wheel at 1920x1080 (it did not show), and the pen editor's two-column layout at 800 px (the classic scrollbar puts the column below its 660 px breakpoint, so the narrower layout applies, as designed). The indicator is row 16 of the checks on R1 in `docs/runbooks/test-1.md`. The first real-app run needed one fix in the harness: the app under test gets no session bus, because the single-instance plugin otherwise handed a second start to the first app.
+
+The e2e test `flows.spec.ts:171` (create a course with the keyboard alone) failed in 2 of 4 runs in the helper tree and passes alone. It presses Tab right after `goto`, and the first button was not yet focused. It passed in the gate run and in CI on both engines; treat it as open.
 
 ## What is open
 
@@ -80,7 +92,7 @@ The e2e test `flows.spec.ts:171` (create a course with the keyboard alone) faile
   - Einstellungen: the skeleton does not match the loaded layout; the controls end on ragged edges on the phone; Back scrolls away while a pen editor is open.
   - Papierkorb: the menus sit outside the landmark (axe, moderate); no shot shows a page or course row; the header ⋮ is not on the axis of the row ⋮.
 - **The pen helper's design and its known limits.** The helper takes over a contact by a watchdog (50 ms) and is switched off for the session after three missed contacts. A second rule, chosen by a simulator over about 12,500 fault and healthy orders (the grid test in `packages/ink/src/input/sim/` now plays more than 21,000), adds to it: the app also decides at the lift of the mouse stroke whether the helper has gone silent inside the stroke, and if so switches it off for the session with the same hint and draws the rest from Pointer Events. The watchdog and the three-misses rule stay. Against the old design it cut the orders in which the pen could not write at all from 3,333 to 0 and the lost ink to about a fifth. The plan line "Stifthelfer bei Ausfall" records it. A verifier did not pass it: the rules hold for healthy orders, but some fault orders still break the bounds. The limits are in `packages/ink/README.md` and the R1 checklist looks for them:
-  - It trusts `PointerEvent.timeStamp` to be the pen's sample time. If WebKitGTK stamps the emulated mouse at delivery, ink at the one seam can be drawn twice (up to 262 ms in the replays).
+  - It trusts `PointerEvent.timeStamp` to be the pen's sample time. By their source, WebKitGTK 2.50 and 2.52 stamp mouse and pointer events with the GDK event time, which is that time (`docs/spikes/sp-pen-linux.md`, item 11). Were it the time of delivery, ink at the one seam could be drawn twice (up to 262 ms in the replays).
   - A mouse that lifts and presses again during a rest can switch a healthy helper off (gaps of 60 ms and more in the replays).
   - A helper that is only held up for more than 250 ms after a lift is switched off too, for the session.
   - Two presses within the watchdog's 50 ms count as one; a late report of the second is drawn again.
@@ -90,7 +102,7 @@ The e2e test `flows.spec.ts:171` (create a course with the keyboard alone) faile
 - **Review follow-ups not fixed.** A stroke written right after the undo of `course.create` (and `section.create`) is lost; this needs a product decision. A lasso over more than 10,000 strokes fails with `error.too_many_ids`. `ink.add` has no cost ceiling on huge pages. A purged page is made again by a late stroke. The UI swallows an error on later page loads. X11 never reports the pen out of range. While saving fails, every new stroke brings the notice back and replaces a newer toast (P3). The earlier ops of a split stroke reach the core in reverse order. A late `unsubscribe` of an old start can cancel a newer subscription after a quick off and on of the helper setting. From the 13 December list and not re-checked: a page that another window adds gets no ink events until the lecture is reopened; Tauri parses the JSON arguments of `call` before our size checks; dragging a selection to a new page is two undo steps.
 - **Plan line to confirm.** "Rückgängig bei aufliegendem Stift" (14 December 2026) is a semantics choice: an undo pressed under the pen takes back the stroke being written.
 - **R1.** Nothing is measured or tried on a pen. Pressure, tilt, barrel buttons, proximity and the WebKitGTK behaviour of the helper are unverified. The checklist in `docs/spikes/sp-pen-linux.md` is the owner's, and it decides ADR-0002 (Proposed). WebKitWebDriver's pen sends no `pointerup`, so the real-app tests write with the mouse. Rows 3, 5 and 7 and the energy half of row 12 wait for R1.
-- **CI lanes never run on a runner.** The Linux leg of `desktop` (apt archive cache, `tauri-driver` 2.2.0 from crates.io, the cache restore and save steps) was linted with actionlint and zizmor but has not run on GitHub. The estimate is 9 to 10 minutes warm and 11 to 15 before `main` has saved the caches, against a limit of 20. `cargo deny check advisories` has not run since gtk and webkit2gtk became direct dependencies. Dependabot does not see `TAURI_DRIVER_VERSION` in `.github/workflows/ci.yml`, so a new `tauri-driver` needs a manual bump. The Test 1 pull request itself is not open yet; it needs the label `ui` and the changelog lines.
+- **CI.** `pr-e2e` takes 11 min 50 s of its 15; the next large group of browser tests needs a higher limit or a split. The three WebKit differences above need a look on a real WebKit (R8) when the web UI comes. Dependabot does not see `TAURI_DRIVER_VERSION` in `.github/workflows/ci.yml`, so a new `tauri-driver` needs a manual bump. The first test build on `main` failed: `tauri build` built only the UI, without the ink engine's WASM module; pull request #11 makes the UI build compile it, which also fixes the release workflow. The test builds' Arch package then named an archive that was not in its folder, so `makepkg -si` stopped; pull request #13 fixes that, and every test build now checks it.
 - **Power cuts** are not simulated; `kill -9` leaves the page cache intact (`docs/core/crash-safety.md`). A document that fails its check answers `internal`; there is no repair path or UI text. If the database cannot open, the app exits with no window.
 - **Pen popover** has no pressure curve (`PenPreset` has no field). The slashed zero in dates stays and counts as no finding (plan, "Null und Marker im Dunkeln", E7). Render profile 1 is untuned on the owner's pen. Hold-to-snap and scribble-erase are not Test 1.
 - **Process.** `THIRD_PARTY_NOTICES.md` is still a placeholder for the generator, so `release-gates.sh` blocks a release (not a test version). The `schoenheit` skill still says `paigares serve --demo`; the shots come from `vite preview` with `?mock=demo`. Keep at least 5 GB free before building: the shared target directory filled the disk several times.
