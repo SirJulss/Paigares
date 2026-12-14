@@ -5,28 +5,228 @@
 //! browser worker (feature `web`, wasm32). The Svelte UI is only a view: it reaches the core
 //! through one typed `Backend` interface (Tauri IPC in the apps, a WebSocket in browsers).
 //!
-//! What grows here, milestone by milestone:
-//! - doc actors: one main replica per open document plus a session replica (its own Loro peer)
-//!   per window or browser tab, so undo stays per session and two windows never collide;
-//! - every feature as a `Command` or `Query` from `paigares-model`, with its handler here;
-//!   `app` and `server` contain no business logic;
-//! - the derive pipeline: geometry kernel → blocks → AST, the search index and thumbnails;
-//! - routing of recognition jobs (this device, the home server, or a desktop with models);
-//! - the sync client (device) and the rooms, access control and `hub_seq` feed (hub).
+//! What is here for Test 1 (`docs/api/test1.md` is the contract, `docs/core/` explains the
+//! build):
+//! - every command and query of the contract, as a handler in `engine`;
+//! - main replicas of the Loro documents plus a session replica per window (its own Loro peer),
+//!   so two windows never collide;
+//! - one undo journal per session across pages (`journal`, `engine/undo.rs`);
+//! - group commits: nothing is answered before it is durable, and a failed save changes nothing;
+//! - [`CoreHandle`]: the core on its own thread, so IPC never blocks the WebView.
+//!
+//! What grows here later: the derive pipeline (geometry kernel → blocks → AST), the search
+//! index, routing of recognition jobs, the sync client (device) and the rooms, access control
+//! and `hub_seq` feed (hub).
+
+mod backing;
+mod bounds;
+mod engine;
+mod env;
+#[cfg(feature = "native")]
+mod handle;
+mod journal;
+#[cfg(feature = "native")]
+mod native;
+
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use paigares_model::capabilities::{Capabilities, Limits, RecognitionCaps, TypesetCaps, WebCaps};
+use paigares_model::ops::{Event, Operation, Topic};
+use paigares_model::wire::{Binary, InkBatch};
 use paigares_model::{ApiError, CoreRole, ErrorCode, RecognitionMode, WebMode};
 
+pub use backing::{Backing, BackingError, DocMeta, MemoryBacking, StoredDoc, Write};
+#[cfg(feature = "native")]
+pub use env::SystemEnv;
+pub use env::{Env, ManualEnv};
+#[cfg(feature = "native")]
+pub use handle::{CoreHandle, Pending};
+#[cfg(feature = "native")]
+pub use native::SqliteBacking;
+
+use engine::Engine;
+pub use engine::{SESSIONS_MAX, SUBSCRIPTIONS_MAX, TOPICS_MAX};
+
+/// The file name of a device's database inside its data directory (architecture §5.1).
+pub const DATABASE_FILE: &str = "library.sqlite";
+
+/// Tunables of a core. The defaults are the plan's values; tests lower them to reach the
+/// edges quickly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Options {
+    /// A document gets a snapshot after this many updates (plan: 500).
+    pub snapshot_updates: u32,
+    /// ... or after this many bytes of updates (plan: 1 MiB).
+    pub snapshot_bytes: u64,
+    /// Pages kept in memory; the least recently used ones are dropped first.
+    pub max_loaded_pages: usize,
+}
+
+impl Default for Options {
+    fn default() -> Options {
+        Options {
+            snapshot_updates: 500,
+            snapshot_bytes: 1024 * 1024,
+            max_loaded_pages: 64,
+        }
+    }
+}
+
+/// One call: an operation of the contract by name, its JSON arguments and, for a
+/// `command_bin`, the ink batch that goes with them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Request {
+    /// The window (or other owner) the call comes from. Sessions it opens are closed by
+    /// [`Core::release`] with the same owner.
+    pub owner: Option<String>,
+    /// The operation's wire name, `noun.verb`.
+    pub name: String,
+    /// The arguments.
+    pub args: serde_json::Value,
+    /// The ink batch of a `command_bin`; empty otherwise.
+    pub payload: Vec<u8>,
+}
+
+impl Request {
+    /// A call without bytes.
+    pub fn json(name: &str, args: serde_json::Value) -> Request {
+        Request {
+            owner: None,
+            name: name.to_owned(),
+            args,
+            payload: Vec::new(),
+        }
+    }
+
+    /// Decodes a call frame (`docs/api/test1.md`, "Call frame").
+    pub fn from_frame(owner: Option<String>, frame: &[u8]) -> Result<Request, ApiError> {
+        engine::request_from_frame(owner, frame)
+    }
+}
+
+/// The answer of a call: JSON, or the ink batch of a `query_bin`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Reply {
+    /// A JSON answer (`null` for operations that answer nothing).
+    Json(serde_json::Value),
+    /// An ink batch.
+    Bytes(Vec<u8>),
+}
+
+impl Reply {
+    /// The JSON answer; `null` for bytes.
+    pub fn into_json(self) -> serde_json::Value {
+        match self {
+            Reply::Json(v) => v,
+            Reply::Bytes(_) => serde_json::Value::Null,
+        }
+    }
+
+    /// The bytes of an ink batch; empty for JSON.
+    pub fn into_bytes(self) -> Vec<u8> {
+        match self {
+            Reply::Json(_) => Vec::new(),
+            Reply::Bytes(b) => b,
+        }
+    }
+}
+
+/// Receives the events of a subscription. It is called while the core is busy, right after a
+/// group of commands was saved: it must hand the event on (a channel, a queue) and return,
+/// never call the core.
+pub type EventSink = Box<dyn Fn(&Event) + Send>;
+
+/// Creates the data directory for its owner alone. A directory that is already there and open
+/// to others is narrowed when it is ours: it holds the database, or nothing yet. A directory
+/// with other things in it (someone pointed the app at a shared place) keeps its mode; the
+/// database files in it are private either way (`paigares-store`).
+#[cfg(all(feature = "native", unix))]
+fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)?;
+    let mode = std::fs::metadata(dir)?.permissions().mode();
+    if mode & 0o077 != 0 {
+        let ours = dir.join(DATABASE_FILE).exists() || std::fs::read_dir(dir)?.next().is_none();
+        if ours {
+            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode & 0o700))?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(all(feature = "native", not(unix)))]
+fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)
+}
+
 /// The core of one process.
-#[derive(Debug)]
 pub struct Core {
     role: CoreRole,
+    engine: Mutex<Engine>,
+}
+
+impl std::fmt::Debug for Core {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Core").field("role", &self.role).finish()
+    }
 }
 
 impl Core {
-    /// A core in the given role.
+    /// A core that keeps everything in memory, with the system clock.
+    #[cfg(feature = "native")]
     pub fn new(role: CoreRole) -> Core {
-        Core { role }
+        match Core::with(
+            role,
+            Box::new(MemoryBacking::new()),
+            Arc::new(SystemEnv),
+            Options::default(),
+        ) {
+            Ok(core) => core,
+            // Empty memory storage has nothing that could fail to load.
+            Err(e) => unreachable!("an empty in-memory core always opens: {e}"),
+        }
+    }
+
+    /// Opens the core of a device on `<dir>/library.sqlite`, creating the directory and the
+    /// database on the first start. Recovery after a crash happens here: SQLite replays its
+    /// log, then the library is loaded and checked.
+    ///
+    /// On Unix the directory is created with mode 0700 and the database files with 0600, and
+    /// a directory of ours that is open to others is narrowed (plan, threat "Lokale Apps greifen
+    /// auf Notizen zu").
+    #[cfg(feature = "native")]
+    pub fn open(role: CoreRole, dir: &std::path::Path) -> Result<Core, ApiError> {
+        private_dir(dir).map_err(engine::internal)?;
+        let backing = SqliteBacking::open(&dir.join(DATABASE_FILE)).map_err(engine::internal)?;
+        Core::with(
+            role,
+            Box::new(backing),
+            Arc::new(SystemEnv),
+            Options::default(),
+        )
+    }
+
+    /// A core on the given storage, clock and randomness.
+    pub fn with(
+        role: CoreRole,
+        backing: Box<dyn Backing>,
+        env: Arc<dyn Env>,
+        options: Options,
+    ) -> Result<Core, ApiError> {
+        Ok(Core {
+            role,
+            engine: Mutex::new(Engine::open(backing, env, options)?),
+        })
+    }
+
+    /// The engine. A panic while it was held leaves a group half-applied in memory at worst;
+    /// the next group starts clean and the backing never saw the broken one.
+    fn engine(&self) -> MutexGuard<'_, Engine> {
+        self.engine.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Device or hub.
@@ -58,39 +258,90 @@ impl Core {
         }
     }
 
-    /// Runs a command or query by name with JSON arguments. The typed `api!` list replaces this
-    /// in M1; until then every name is unknown.
+    /// Runs a command or query without bytes by name. It answers after the change is durable.
     pub fn call(
         &self,
         name: &str,
-        _args: &serde_json::Value,
+        args: &serde_json::Value,
     ) -> Result<serde_json::Value, ApiError> {
-        Err(ApiError::new(ErrorCode::NotImplemented)
-            .with_key("error.unknown_command")
-            .with_param("command", name))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn capabilities_of_a_fresh_core() {
-        let core = Core::new(CoreRole::Device);
-        let caps = core.capabilities();
-        assert_eq!(caps.protocol, paigares_model::PROTOCOL);
-        assert_eq!(caps.role, CoreRole::Device);
-        assert_eq!(caps.recognition.kernel, paigares_geom::KERNEL);
+        self.request(&Request::json(name, args.clone()))
+            .map(Reply::into_json)
     }
 
-    #[test]
-    fn unknown_commands_fail_with_a_code() {
-        let core = Core::new(CoreRole::Hub);
-        let err = core
-            .call("strokes.add", &serde_json::Value::Null)
-            .unwrap_err();
-        assert_eq!(err.code, ErrorCode::NotImplemented);
-        assert_eq!(err.msg_key, "error.unknown_command");
+    /// Runs one call. It answers after the change is durable.
+    pub fn request(&self, request: &Request) -> Result<Reply, ApiError> {
+        self.group(std::slice::from_ref(request))
+            .pop()
+            .unwrap_or_else(|| Err(ApiError::new(ErrorCode::Internal)))
+    }
+
+    /// Runs an operation with its typed request and answer (Rust callers: tests, tools, later
+    /// the hub). `batch` is the ink of a `command_bin`.
+    pub fn run<O>(&self, request: &O, batch: Option<&InkBatch>) -> Result<O::Response, ApiError>
+    where
+        O: Operation,
+        O::Response: serde::de::DeserializeOwned,
+    {
+        let reply = self.request(&Request {
+            owner: None,
+            name: O::NAME.to_owned(),
+            args: serde_json::to_value(request).map_err(engine::internal)?,
+            payload: batch.map(InkBatch::encode).unwrap_or_default(),
+        })?;
+        serde_json::from_value(reply.into_json()).map_err(engine::internal)
+    }
+
+    /// Runs a `query_bin` and decodes the ink batch it answers.
+    pub fn ink<O: Operation<Response = Binary>>(&self, request: &O) -> Result<InkBatch, ApiError> {
+        let reply = self.request(&Request {
+            owner: None,
+            name: O::NAME.to_owned(),
+            args: serde_json::to_value(request).map_err(engine::internal)?,
+            payload: Vec::new(),
+        })?;
+        InkBatch::decode(&reply.into_bytes()).map_err(engine::internal)
+    }
+
+    /// Runs several calls as one group: they share one durable write (the plan's group commit).
+    /// Either the whole group is saved, or every call of it answers the error of the save.
+    pub fn group(&self, requests: &[Request]) -> Vec<Result<Reply, ApiError>> {
+        let mut engine = self.engine();
+        engine.begin();
+        let mut replies: Vec<Result<Reply, ApiError>> =
+            requests.iter().map(|r| engine.exec(r)).collect();
+        if let Err(e) = engine.end() {
+            for reply in &mut replies {
+                *reply = Err(e.clone());
+            }
+        }
+        replies
+    }
+
+    /// Subscribes `sink` to the events of `topics` and answers the subscription's id. More than
+    /// [`TOPICS_MAX`] topics are refused; an owner's subscription beyond [`SUBSCRIPTIONS_MAX`]
+    /// ends its oldest one.
+    pub fn subscribe(
+        &self,
+        topics: Vec<Topic>,
+        owner: Option<String>,
+        sink: EventSink,
+    ) -> Result<u32, ApiError> {
+        self.engine().subscribe(topics, owner, sink)
+    }
+
+    /// Ends a subscription; unknown ids are ignored.
+    pub fn unsubscribe(&self, id: u32) {
+        self.engine().unsubscribe(id);
+    }
+
+    /// Closes every session and subscription of `owner`: its window closed or reloaded.
+    pub fn release(&self, owner: &str) {
+        self.engine().release(owner);
+    }
+
+    /// Moves the core onto its own thread and answers the handle to it.
+    #[cfg(feature = "native")]
+    pub fn spawn(self) -> CoreHandle {
+        CoreHandle::spawn(Arc::new(self))
     }
 }

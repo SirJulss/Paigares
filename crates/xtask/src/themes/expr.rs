@@ -6,7 +6,7 @@
 //!       | "mix(" expr "," expr "," number ["," number] ")"
 //!       | "toward(" expr "," expr "," number ")"
 //!       | "alpha(" expr "," number ")"
-//!       | "ink(" name ")" | "hl(" name ")"
+//!       | "ink(" name ")" | "hl(" name ")" | "swatch(" name ")"
 //!       | name                          a palette colour or a role of the variant's [slots]
 //! name  = [A-Za-z0-9_.-]+
 //! ```
@@ -40,6 +40,9 @@ pub enum Expr {
     Ink(String),
     /// House highlighter of the variant's paper tone.
     Highlighter(String),
+    /// House highlighter's bright base colour (the light set), the same in every tone: what a
+    /// picker shows so the pen reads as its name (owner decision E8).
+    Swatch(String),
 }
 
 #[derive(Debug, PartialEq)]
@@ -205,6 +208,7 @@ impl Parser {
                     }
                     "ink" => Expr::Ink(self.word()?),
                     "hl" => Expr::Highlighter(self.word()?),
+                    "swatch" => Expr::Swatch(self.word()?),
                     other => return Err(format!("unknown function {other}()")),
                 };
                 self.expect(&Lexeme::Close, "')'")?;
@@ -281,6 +285,7 @@ mod tests {
             parse("hl(yellow)").unwrap(),
             Expr::Highlighter("yellow".into())
         );
+        assert_eq!(parse("swatch(pink)").unwrap(), Expr::Swatch("pink".into()));
     }
 
     #[test]

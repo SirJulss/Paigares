@@ -13,7 +13,12 @@ paigares-ink.workspace = true
 paigares-model.workspace = true
 paigares-geom.workspace = true
 loro.workspace = true
+serde = { workspace = true, features = ["std"] }
+serde_json.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
 
 [lints]
 workspace = true

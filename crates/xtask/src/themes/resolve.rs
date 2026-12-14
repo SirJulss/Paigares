@@ -640,6 +640,11 @@ impl<'a> Ctx<'a> {
                 .house
                 .highlighter(self.tone, id)
                 .ok_or_else(|| format!("{}: unknown highlighter {id}", self.variant.id))?,
+            Expr::Swatch(id) => self
+                .themes
+                .house
+                .highlighter(Tone::Light, id)
+                .ok_or_else(|| format!("{}: unknown highlighter {id}", self.variant.id))?,
         })
     }
 
@@ -953,6 +958,7 @@ fn describe(check: &Check, value: f64) -> String {
 const BAND_MIN: f64 = 1.3;
 const INK_MIN: f64 = 4.5;
 const CVD_MIN: f64 = 8.0;
+const GRAPHIC_MIN: f64 = 3.0;
 
 /// Highlighter opacity on light paper: the smallest alpha from 0.35 up that gives every band
 /// 1.3:1 while every ink keeps 4.5:1 on it; if no alpha does both, the largest alpha that keeps the
@@ -1168,6 +1174,29 @@ fn ink_stage(ctx: &mut Ctx<'_>) -> Result<InkResult, String> {
                     bands: vec![("paper".to_owned(), tint)],
                 });
             }
+        }
+    }
+    // Swatches (owner decision E8): the bright base colour in pickers, a non-text graphic. It
+    // needs 3:1 against the surface it sits on, or its border-strong ring does (PenEditor and the
+    // settings rows draw every dot with that ring).
+    for bg in ["surface", "surface-raised"] {
+        let surface = ctx.rgb(bg, &mut cache)?;
+        let ring = contrast(ctx.rgb("border-strong", &mut cache)?, surface);
+        for (id, _) in HIGHLIGHTERS {
+            let token = format!("hl-{id}-swatch");
+            let own = contrast(ctx.rgb(&token, &mut cache)?, surface);
+            let (fg, value) = if own >= GRAPHIC_MIN {
+                (token, own)
+            } else {
+                (format!("{token} (border-strong ring)"), ring)
+            };
+            result.checks.push(at_least(
+                Row::Graphic,
+                fg,
+                bg.to_owned(),
+                value,
+                GRAPHIC_MIN,
+            ));
         }
     }
     // Default pens: Füller (ink), Marker (yellow), Blau, Rot (ux-design, decisions at a glance).

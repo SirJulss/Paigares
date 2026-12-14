@@ -9,3 +9,10 @@ allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-print-in-tests = true
 allow-dbg-in-tests = true
+
+# gtk 0.19 passes an empty Vec's buffer as a callee-allocated out array to
+# gtk_gesture_stylus_get_axes: undefined behaviour. Read one axis at a time instead
+# (crates/plugin-pen-gtk reads the raw GdkEvent).
+disallowed-methods = [
+    { path = "gtk::prelude::GestureStylusExtManual::axes", reason = "unsound in gtk 0.19; use axis() per axis or the raw GdkEvent", allow-invalid = true },
+]

@@ -16,6 +16,13 @@ pub const RENDER_PROFILE: u8 = 1;
 /// Most points in one stroke. Longer input is split into several strokes while writing.
 pub const MAX_POINTS: usize = 65_535;
 
+/// Most bytes of one encoded stroke that a page stores. Handwriting takes 4 to 6 bytes per
+/// point and stays far below it; the format allows up to 18 (every channel, each point far from
+/// the last), so the live stroke also ends when its encoding would pass this limit
+/// ([`crate::pipeline::LiveStroke::push`]). The decoder does not know the limit: it belongs to
+/// what a page accepts, not to format v1.
+pub const MAX_STROKE_BYTES: usize = 512 * 1024;
+
 /// Largest absolute coordinate in quanta: 2^24 q = 838,860.8 page units.
 pub const MAX_COORD: i32 = 1 << 24;
 

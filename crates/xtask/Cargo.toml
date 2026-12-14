@@ -1,6 +1,6 @@
 [package]
 name = "xtask"
-description = "Repository tasks for Paigares (cargo xtask): theme resolver and contrast gate; codegen, licences and sprite follow in M1"
+description = "Repository tasks for Paigares (cargo xtask): theme resolver and contrast gate, TypeScript codegen; licences and sprite follow in M1"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -9,7 +9,7 @@ pub use paigares_ink::{HighlighterId, InkId, InputKind, Tool};
 /// How often an action is used. The action registry places every control by its frequency:
 /// at rest a screen shows only M and L actions; W and R live in menus.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum Frequency {
     /// Several times a minute (switch pen, erase, undo).
     M,
@@ -32,7 +32,7 @@ impl Frequency {
 /// `type` correction names a block type, so newer types arrive as [`BlockType::Unknown`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum BlockType {
     /// A heading.
     Heading,
@@ -127,7 +127,7 @@ impl BlockType {
 /// names the kind ("Vorlesung 9", "Blatt 5").
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum SectionKind {
     /// Lecture (Vorlesung).
     Lecture,
@@ -142,7 +142,7 @@ pub enum SectionKind {
 /// The paper pattern of a page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum PaperPattern {
     /// 5 mm grid, the default.
     #[default]
@@ -158,7 +158,7 @@ pub enum PaperPattern {
 /// The page format.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum PaperFormat {
     /// A4 pages, appended as you write.
     #[default]
@@ -170,7 +170,7 @@ pub enum PaperFormat {
 /// A private mark. Marks belong to the person who sets them and live in the private document.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum MarkKind {
     /// ★ Wichtig (important).
     Star,
@@ -183,7 +183,7 @@ pub enum MarkKind {
 /// A person's role in a course, held by the server only.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum Role {
     /// Besitzer: may share and delete.
     Owner,
@@ -203,7 +203,7 @@ impl Role {
 /// What the web UI of the home server offers (`web.mode`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum WebMode {
     /// Only `/api/v1` for the apps.
     Off,
@@ -230,7 +230,7 @@ impl WebMode {
 /// Whether the home server reads handwriting (`recognition.mode`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum RecognitionMode {
     /// Mode (b): the server only syncs. The default.
     #[default]
@@ -242,7 +242,7 @@ pub enum RecognitionMode {
 /// The device setting "Handschrift lesen".
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum ReadingRoute {
     /// This device, then the home server, then a desktop with models on power.
     #[default]
@@ -258,7 +258,7 @@ pub enum ReadingRoute {
 /// The role a core runs in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum CoreRole {
     /// Inside an app on a device.
     Device,
@@ -269,7 +269,7 @@ pub enum CoreRole {
 /// Hardware a recognition backend runs on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum Accel {
     /// CPU only: one job at a time.
     Cpu,
@@ -286,7 +286,7 @@ pub enum Accel {
 /// Optional server features reported in the capabilities.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum Feature {
     /// Courses can be shared with other accounts.
     Sharing,
@@ -307,7 +307,7 @@ pub enum Feature {
 /// sets the default code language.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum Subject {
     /// Theoretical computer science.
     Thi,

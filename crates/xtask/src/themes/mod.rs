@@ -395,6 +395,40 @@ mod tests {
         }
     }
 
+    /// Owner decision E8 (plan, "Entscheidungen beim Bau"): pickers show the highlighter's bright
+    /// base colour, the same on light and dark, while the dark band stays a deep tint. A swatch
+    /// is a non-text graphic: it reaches 3:1 on its surface itself or through its ring.
+    #[test]
+    fn highlighter_swatches_show_the_bright_base_colour_in_every_variant() {
+        let themes = data::load(&root().join("themes")).unwrap();
+        let variants = resolve_all(&themes).unwrap();
+        for v in &variants {
+            for (id, _) in data::HIGHLIGHTERS {
+                let base = themes.house.highlighter(data::Tone::Light, id).unwrap();
+                assert_eq!(
+                    rgb(v, &format!("hl-{id}-swatch")),
+                    base,
+                    "{}: hl-{id}-swatch",
+                    v.id
+                );
+                for bg in ["surface", "surface-raised"] {
+                    let check = v
+                        .checks
+                        .iter()
+                        .find(|c| {
+                            c.row == resolve::Row::Graphic
+                                && c.fg.starts_with(&format!("hl-{id}-swatch"))
+                                && c.bg == bg
+                        })
+                        .unwrap_or_else(|| panic!("{}: no swatch check on {bg}", v.id));
+                    assert!(check.pass, "{}: {} on {bg}", v.id, check.fg);
+                }
+            }
+        }
+        let css = emit::css(&themes, &variants);
+        assert!(css.contains("--hl-yellow-swatch: #ffd83d;"));
+    }
+
     fn rgb(v: &VariantOut, token: &str) -> colour::Rgb8 {
         match v.value(token).unwrap() {
             resolve::Value::Rgb(c) => *c,

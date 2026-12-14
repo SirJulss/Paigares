@@ -4,6 +4,7 @@
 
 use paigares_ink::quant::{to_half_ms, to_pressure, to_quanta};
 use paigares_ink::{Channels, Colour, InkId, InputKind, MAX_DUR_MS, Point, Stroke, Tool};
+use paigares_model::wire::InkRecord;
 use paigares_model::{Id, IdGenerator, StrokeId};
 
 use crate::Rng;
@@ -73,6 +74,32 @@ pub fn line(
     out
 }
 
+/// A page of handwriting as ink batch records: `lines` lines of `words` strokes each, from the
+/// top margin down, 8 mm apart. With 22 lines of 9 words this is a well-filled A4 page of about
+/// 200 strokes and 50 KiB.
+pub fn page(
+    rng: &mut Rng,
+    ids: &mut IdGenerator,
+    lines: usize,
+    words: usize,
+    t0: u64,
+) -> Vec<InkRecord> {
+    let mut out = Vec::with_capacity(lines * words);
+    let mut t = t0;
+    for row in 0..lines {
+        let y = (25.0 + 8.0 * row as f64) * UNITS_PER_MM;
+        for (id, stroke) in line(rng, ids, 20.0 * UNITS_PER_MM, y, words, t) {
+            t = stroke.end_ms() + 250;
+            // Valid by construction, so encoding cannot fail.
+            if let Ok(bytes) = paigares_ink::encode(&stroke) {
+                out.push(InkRecord::new(id, bytes));
+            }
+        }
+        t += 1_500;
+    }
+    out
+}
+
 /// A fixed id for fixtures that must not change between runs.
 pub fn fixed_id(n: u64) -> Id {
     Id::v7(1_797_400_000_000 + n, [0; 10])
@@ -101,5 +128,25 @@ mod tests {
             assert!(last_id.is_none_or(|last| *id > last));
             last_id = Some(*id);
         }
+    }
+
+    #[test]
+    fn a_synthetic_page_is_a_valid_ink_batch() {
+        use paigares_model::DocId;
+        use paigares_model::wire::InkBatch;
+        let mut rng = Rng::new(3);
+        let mut ids = IdGenerator::new();
+        let records = page(&mut rng, &mut ids, 22, 9, 1_797_400_000_000);
+        assert_eq!(records.len(), 198);
+        let batch = InkBatch {
+            page: DocId(fixed_id(1)),
+            rev: 0,
+            records,
+        };
+        let bytes = batch.encode();
+        assert!(bytes.len() < 80 * 1024, "{} bytes", bytes.len());
+        let back = InkBatch::decode(&bytes).unwrap();
+        assert!(back.check_request(batch.page).is_ok());
+        assert!(back.records.iter().all(|r| decode(&r.stroke).is_ok()));
     }
 }

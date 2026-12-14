@@ -14,7 +14,7 @@ use crate::id::Id;
 /// `Verbinden mit <Name> (<Host>)` and to check that they are compatible (architecture §7:
 /// `{server, version, protocol, min_client, instance, name, auth, time}`, plus `kernel`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ServerHello {
     /// Always `"paigares"`.
     pub server: String,
@@ -45,7 +45,7 @@ impl ServerHello {
 /// A way to sign in to a home server.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum AuthMethod {
     /// A 256-bit device token (apps).
     Token,
@@ -57,7 +57,7 @@ pub enum AuthMethod {
 
 /// The body of every error response.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ErrorEnvelope {
     /// The error.
     pub error: ApiError,
@@ -65,7 +65,7 @@ pub struct ErrorEnvelope {
 
 /// An API error.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ApiError {
     /// What went wrong.
     pub code: ErrorCode,
@@ -122,7 +122,7 @@ impl std::error::Error for ApiError {}
 /// A value for an error message.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum ErrorParam {
     /// A number.
     Int(i64),
@@ -177,7 +177,7 @@ impl From<String> for ErrorParam {
 /// Error codes of the API.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum ErrorCode {
     /// The request is malformed.
     BadRequest,

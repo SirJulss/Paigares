@@ -315,7 +315,7 @@ macro_rules! typed_id {
             serde::Serialize, serde::Deserialize,
         )]
         #[serde(transparent)]
-        #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export, type = "string"))]
+        #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(type = "string"))]
         pub struct $name(pub Id);
 
         impl $name {
@@ -398,6 +398,11 @@ typed_id!(
 typed_id!(
     /// A paired device.
     DeviceId
+);
+typed_id!(
+    /// An editing session: one app window or browser tab, with its own Loro peer and undo
+    /// journal. Created by the core in `session.open`, never stored.
+    SessionId
 );
 
 #[cfg(test)]

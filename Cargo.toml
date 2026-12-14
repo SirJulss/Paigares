@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/ink",
+    "crates/ink/wasm",
     "crates/model",
     "crates/geom",
     "crates/doc",
@@ -22,6 +23,7 @@ members = [
 # plain `cargo build` or `cargo test` leaves them out. The desktop lane builds them with `-p`.
 default-members = [
     "crates/ink",
+    "crates/ink/wasm",
     "crates/model",
     "crates/geom",
     "crates/doc",
@@ -86,8 +88,9 @@ toml = "1.2.0"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.22", features = ["env-filter"] }
 
-# App shell (desktop lane)
-tauri = "2.13.1"
+# App shell (desktop lane). Tauri stays on 2.13.x: the Linux pen helper takes GTK types from
+# `with_webview`, and a minor update may change them (see gtk and webkit2gtk below).
+tauri = "~2.13.1"
 tauri-build = "2.8.1"
 tauri-plugin = "2.8.1"
 tauri-plugin-dialog = "2.9.0"
@@ -96,6 +99,10 @@ tauri-plugin-clipboard-manager = "2.5.0"
 tauri-plugin-single-instance = "2.5.5"
 tauri-plugin-deep-link = "2.6.3"
 tauri-plugin-opener = "2.7.3"
+# The Linux pen helper reaches the WebView's GTK widget through `with_webview`. Tauri does not
+# re-export these, so they must match the versions Tauri 2.13 uses, or the types do not unify.
+gtk = { version = "0.19", features = ["v3_24"] }
+webkit2gtk = { version = "3.1", features = ["v2_40"] }
 
 # Repository tasks (xtask): colour spaces for the theme resolver. Only std; the named colours,
 # approx and random features are not needed.
@@ -115,3 +122,14 @@ all = { level = "warn", priority = -1 }
 
 [profile.release]
 lto = "thin"
+
+# The ink engine's WebAssembly module (crates/ink/wasm, built by packages/ink/scripts/build-wasm.mjs).
+# Optimised for size: it counts against budget row 14 (editor JS). wasm32-unknown-unknown has no
+# unwinding, so panic = "abort" changes nothing at runtime; a panic traps as before.
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
