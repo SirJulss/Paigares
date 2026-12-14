@@ -14,9 +14,18 @@ tauri-plugin = { workspace = true, features = ["build"] }
 
 [dependencies]
 tauri.workspace = true
+serde.workspace = true
 
-# GDK and libinput access goes through FFI later; items that need it opt in with
-# #[allow(unsafe_code)] next to a SAFETY comment.
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk.workspace = true
+webkit2gtk.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+serde_json.workspace = true
+
+# Everything the helper needs is safe in gtk-rs. One test helper (src/xvfb.rs) expects unsafe:
+# gdk-rs has no setter for an event's window.
 [lints.rust]
 unsafe_code = "deny"
 
