@@ -519,7 +519,25 @@ export class AppState {
     // The language: messages are read once, so a different language needs a reload.
     if (prefs.language === 'system') store?.removeItem(LOCALE_STORAGE_KEY);
     else store?.setItem(LOCALE_STORAGE_KEY, prefs.language);
-    if (fromChange && resolveLanguage(prefs.language) !== this.#locale) location.reload();
+    if (fromChange && resolveLanguage(prefs.language) !== this.#locale) void this.#reloadSaved();
+  }
+
+  /**
+   * Reloads for a new language once the save queues hold nothing: a stroke waiting for another
+   * try lives only in its queue, and a reload would drop it (bug hunt finding states-1 of
+   * 14 December 2026). While saving fails the window keeps its language.
+   */
+  async #reloadSaved(): Promise<void> {
+    for (;;) {
+      await this.pen.up();
+      const waiting = this.#queues.filter((queue) => queue.open > 0);
+      if (waiting.length === 0) break;
+      const turns = waiting.map((queue) => queue.turn());
+      for (const turn of turns) turn.done();
+      await Promise.all(turns.map((turn) => turn.ready));
+    }
+    const language = this.prefs?.language;
+    if (language && resolveLanguage(language) !== this.#locale) location.reload();
   }
 }
 

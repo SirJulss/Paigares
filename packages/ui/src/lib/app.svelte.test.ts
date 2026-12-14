@@ -734,6 +734,7 @@ describe('undo, redo and the save queue', () => {
     let ready: (saved: boolean) => void = () => {};
     let done = 0;
     const leave = app.behindSaves({
+      open: 0,
       turn: () => ({
         ready: new Promise<boolean>((resolve) => (ready = resolve)),
         done: () => void (done += 1),
@@ -791,6 +792,46 @@ class Recorder implements Backend {
     return () => {};
   }
 }
+
+describe('a language switch and the save queue', () => {
+  // Weekly bug hunt, states and language, 14 December 2026, states-1: a new language reloads
+  // the page, and a stroke waiting for another try lives only in the save queue.
+  it('reloads for a new language only once the strokes waiting for their save are saved', async () => {
+    const reload = vi.fn();
+    vi.stubGlobal('location', { reload, hash: '' });
+    stubStorage();
+    const core = new Staged();
+    const { app, write, strokes, waits } = await lecture(core);
+
+    core.fail('ink.add', 2);
+    const stroke = write();
+    await tick();
+    await app.setPrefs({ language: 'de' });
+    await tick();
+    expect(reload).not.toHaveBeenCalled();
+    waits.shift()?.();
+    await tick();
+    expect(reload).not.toHaveBeenCalled();
+
+    // The next try goes through: the stroke is in the core, then the page reloads.
+    waits.shift()?.();
+    await tick();
+    await tick();
+    expect(await strokes()).toEqual([stroke.id]);
+    expect(reload).toHaveBeenCalled();
+  });
+
+  it('reloads at once when nothing waits for its save', async () => {
+    const reload = vi.fn();
+    vi.stubGlobal('location', { reload, hash: '' });
+    stubStorage();
+    const core = new Staged();
+    const { app } = await lecture(core);
+    await app.setPrefs({ language: 'de' });
+    await tick();
+    expect(reload).toHaveBeenCalled();
+  });
+});
 
 describe('SessionGate', () => {
   it('holds a call that names the session until the session is open, then fills it in', async () => {

@@ -110,6 +110,8 @@ export interface SaveTurn {
 /** What the window's journal commands need from a save queue (lib/app.svelte.ts). */
 export interface SaveQueue {
   turn(): SaveTurn;
+  /** How many operations the core has not answered yet. */
+  readonly open: number;
 }
 
 export class InkSaver implements SaveQueue {
