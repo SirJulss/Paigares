@@ -70,13 +70,18 @@ pub fn webkit_env_defaults(
     set
 }
 
-/// Applies [`webkit_env_defaults`] to the process environment. Call it first in `main`.
+/// Applies [`webkit_env_defaults`] to the process environment, for the WebKit processes the app
+/// starts later.
+///
+/// # Safety
+///
+/// Call it first in `main`, before Tauri, GTK, WebKit or any other thread starts: it changes the
+/// process environment, which no other thread may read or write at the same time.
 #[cfg(target_os = "linux")]
 #[allow(unsafe_code)]
-pub fn prepare_webkit_env() {
+pub unsafe fn prepare_webkit_env() {
     for (name, value) in webkit_env_defaults(|name| std::env::var_os(name)) {
-        // SAFETY: `main` calls this before Tauri, GTK, WebKit or any other thread starts, so no
-        // other thread reads or writes the environment while it changes.
+        // SAFETY: the caller guarantees that no other thread exists yet (see "Safety" above).
         unsafe { std::env::set_var(name, value) };
     }
 }

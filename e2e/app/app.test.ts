@@ -8,7 +8,7 @@
 // docs/runbooks/test-1.md says how.
 
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { App, freshDataDir, removeDir } from './harness.ts';
@@ -513,6 +513,35 @@ test('core events reach the screens over the channel', async () => {
         (reason) => reason.includes('error.session_unknown'),
       );
       await app.waitForScreen();
+    }),
+  );
+});
+
+test('the WebKit web process paints on the CPU', async () => {
+  // On R1 (Intel Iris Xe, WebKitGTK 2.54.4) painting on the GPU drew the page in shifted pieces
+  // (14 December 2026). The app sets WEBKIT_SKIA_ENABLE_CPU_RENDERING=1 first in `main`, and the
+  // web process it starts later inherits it; its /proc environ is the one at its start.
+  await withDataDir((dir) =>
+    withApp(dir, async () => {
+      const ours = `PAIGARES_DATA_DIR=${dir}`;
+      const env = await waitFor('the web process of this app', async () => {
+        for (const entry of readdirSync('/proc')) {
+          if (!/^\d+$/.test(entry)) continue;
+          try {
+            if (!readFileSync(`/proc/${entry}/cmdline`, 'utf8').includes('WebKitWebProcess'))
+              continue;
+            const vars = readFileSync(`/proc/${entry}/environ`, 'utf8').split('\0');
+            if (vars.includes(ours)) return vars;
+          } catch {
+            // The process ended, or is not ours to read.
+          }
+        }
+        return undefined;
+      });
+      assert.ok(
+        env?.includes('WEBKIT_SKIA_ENABLE_CPU_RENDERING=1'),
+        'the web process was started without WEBKIT_SKIA_ENABLE_CPU_RENDERING=1',
+      );
     }),
   );
 });

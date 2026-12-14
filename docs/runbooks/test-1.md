@@ -79,7 +79,7 @@ Tell the agent pass or fail per row. It records your answers in `docs/reviews/mi
 These run the app itself, not the UI in a browser: the `paigares-app` binary with the UI it embeds, the core on SQLite and the pen plugin, on a virtual display (Xvfb), driven through `tauri-driver` and WebKitWebDriver by a small WebDriver client of our own (`e2e/app/webdriver.ts`). They are for the agents and for CI; you do not need them for your test on R1.
 
 ```sh
-bash e2e/app/run.sh               # builds the UI and the app, then runs e2e/app/app.test.ts (9 tests, about 25 s after the build)
+bash e2e/app/run.sh               # builds the UI and the app, then runs e2e/app/app.test.ts (10 tests, about 25 s after the build)
 bash e2e/app/run.sh --no-build    # the same with the binary of the last run
 PAIGARES_KILL_ROUNDS=50 bash e2e/app/run.sh --no-build   # more rounds of the kill test
 bash e2e/app/run.sh budgets       # release build, then budget rows 5, 7, 9 and 12 in the app (about 1 min after the build)
@@ -103,6 +103,7 @@ Every test starts the app on its own empty data directory (`PAIGARES_DATA_DIR`) 
 | Undoing the stroke that made a page | The first stroke on the empty page after page 1 makes page 2. Rückgängig takes the page away again and the view stays where it is; Wiederholen brings it back with the same id. |
 | Core events over the channel | Another session creates a course and the open Bibliothek lists it without a reload. A reloaded window loses its old session. |
 | The Linux pen helper follows its setting | The plugin answers the window. "Linux-Stifthelfer: Aus" switches the native helper off through the open editor, "Automatisch" switches it on again. |
+| The WebKit web process paints on the CPU | The web process the app starts has `WEBKIT_SKIA_ENABLE_CPU_RENDERING=1` in its environment, which the app sets first in `main` (on R1's Intel GPU, painting on the GPU drew the page in pieces). |
 | The pen helper measures its clock once | The first editor sends 8 clock pings. Back to the course and into the lecture again within 30 s, the new editor subscribes without pings. |
 
 What they cannot show: a pen. WebKitWebDriver can name a pointer "pen", but it then sends the contact without its end, so the tests write with the mouse; the virtual display has no tablet either. Pressure, tilt, the eraser end, the barrel button, palm rejection and the helper's own fallback are yours to check in rows 3, 4, 13 and 15 above. A power cut is not `kill -9`: the kill leaves the operating system's cache intact (`docs/core/crash-safety.md`).
