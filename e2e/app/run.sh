@@ -52,6 +52,10 @@ fi
 [ -x "$app" ] || { echo "no app binary at $app: run without --no-build" >&2; exit 2; }
 
 export PAIGARES_APP="$app"
+# On a Wayland desktop GTK would open the app on the real screen instead of Xvfb's display, where
+# the window has another size (seen on R1, 14 December 2026).
+unset WAYLAND_DISPLAY
+export GDK_BACKEND=x11
 if [ "$what" = budgets ]; then
   # The synthetic 100-page course, written through the core (it prints the core's own numbers
   # for rows 7 and 9), then the app on that data directory.

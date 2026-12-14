@@ -517,7 +517,7 @@ test('core events reach the screens over the channel', async () => {
   );
 });
 
-test('the WebKit web process paints on the CPU', async () => {
+test('the WebKit web process paints on the CPU and keeps its storage in the data directory', async () => {
   // On R1 (Intel Iris Xe, WebKitGTK 2.54.4) painting on the GPU drew the page in shifted pieces
   // (14 December 2026). The app sets WEBKIT_SKIA_ENABLE_CPU_RENDERING=1 first in `main`, and the
   // web process it starts later inherits it; its /proc environ is the one at its start.
@@ -541,6 +541,11 @@ test('the WebKit web process paints on the CPU', async () => {
       assert.ok(
         env?.includes('WEBKIT_SKIA_ENABLE_CPU_RENDERING=1'),
         'the web process was started without WEBKIT_SKIA_ENABLE_CPU_RENDERING=1',
+      );
+      // WebKit's own storage stays inside the data directory, never in the installed app's.
+      assert.ok(
+        env?.includes(`XDG_DATA_HOME=${join(dir, 'webkit-data')}`),
+        'WebKit keeps its storage outside the data directory',
       );
     }),
   );
