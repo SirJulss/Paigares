@@ -34,7 +34,7 @@ Two environment variables help when something goes wrong; neither is needed for 
 
 Only one running app can use a data directory. A second start brings the first window to the front.
 
-If the window stays white or empty, WebKitGTK's GPU renderer may not work with the graphics driver (a known problem on some systems). Start the app once with `WEBKIT_DISABLE_DMABUF_RENDERER=1 paigares-next`, and tell the agent whether that helped.
+On Linux the app has WebKitGTK paint on the CPU, while the GPU still composites (`WEBKIT_SKIA_ENABLE_CPU_RENDERING=1`): on R1's Intel GPU, painting on the GPU drew the page in shifted and doubled pieces (14 December 2026). To try GPU painting again, for example after an update of WebKitGTK, start with `WEBKIT_SKIA_ENABLE_CPU_RENDERING=0 paigares-next`. If the window stays white or empty, or the page breaks into pieces, start once with `WEBKIT_DISABLE_DMABUF_RENDERER=1 paigares-next` (right, but slower), and tell the agent what you see.
 
 ## 2. Ready for you when
 

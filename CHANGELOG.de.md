@@ -24,6 +24,7 @@ Wichtige Änderungen an Paigares, neueste zuerst: die deutsche Fassung von `CHAN
 - Der Editor zeigt die Seite mittig, wenn sie in die Fensterbreite passt; stärker herangezoomt scrollt die Seite zur Seite. Die Seitenanzeige sitzt in der oberen Ecke der Seite, und Tinte, die du schreibst, während eine Seite noch lädt, bleibt auf dem Bildschirm.
 - Eine Vorlesung, in der du geschrieben hast, ohne zu scrollen, öffnet sich beim nächsten Start wieder.
 - Ein Sprachwechsel wartet, bis jeder Strich gespeichert ist: Solange Paigares ein Speichern wiederholt, bleibt das Fenster in seiner Sprache, und kein wartender Strich geht verloren.
+- Linux: Die Seite zerfällt auf Intel-Grafik nicht mehr in verschobene Stücke. Die App lässt WebKitGTK auf der CPU malen, die GPU setzt das Bild weiter zusammen; mit `WEBKIT_SKIA_ENABLE_CPU_RENDERING=0` malt wieder die GPU.
 - Ein Stiftkontakt, dessen Ende verloren geht, friert den Editor nicht ein: Der nächste Druck schließt ihn, seine Tinte bleibt erhalten, und ein Fenster, das den Fokus verliert, beendet den Strich und speichert ihn.
 - Datumsangaben lauten auf Englisch „6 Dec 2026“; Deutsch bleibt bei „06.12.2026“. Stiftzusammenfassungen auf Englisch lauten „Highlighter, yellow“.
 - Die Kursliste und der Papierkorb passen auf Handys: Meldungen stehen direkt unter dem Titel, und im Papierkorb bekommen „Wiederherstellen“ und das Zeilenmenü eine eigene Zeile unter dem Namen. Die Einstellungen zeigen Titel und Zurück-Taste, während die Daten laden, die Kursliste Titel, Menü und einen Platzhalter.
