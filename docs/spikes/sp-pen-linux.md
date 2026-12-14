@@ -1,6 +1,6 @@
 # SP-PEN-LINUX: the GTK pen helper
 
-**Status (14 December 2026):** helper built, not yet measured on a pen device. A second rule for a helper that falls silent inside a stroke, judged at the lift of the stroke (plan, "Stifthelfer bei Ausfall"), is being merged from a separate worktree and is not in this tree yet. It is added to the watchdog: the watchdog bullets below stay true, and so does the switch-off after three missed contacts. ADR-0002 stays Proposed until the
+**Status (14 December 2026):** helper built, not yet measured on a pen device. A second rule for a helper that falls silent inside a stroke, judged at the lift of the stroke (plan, "Stifthelfer bei Ausfall"), is in the tree. It is added to the watchdog: the watchdog bullets below stay true, and so does the switch-off after three missed contacts. ADR-0002 stays Proposed until the
 owner's runs below fill in the numbers.
 
 **Code:** `crates/plugin-pen-gtk` (`tauri-plugin-paigares-pen`), receiver

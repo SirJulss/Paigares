@@ -18,7 +18,7 @@ Notable changes to Paigares, newest first. The format follows [Keep a Changelog]
 - The app reopens the last page when you return within 2 hours.
 - Linux: a helper for the pen reads pressure, tilt, the eraser end and the barrel buttons from GTK, with Pointer Events as the fallback; Settings can switch it off.
 - The course shows its lectures as tiles with page previews: the newest lecture as a row of its last pages, every older one as a tile with its first page and a stack for more pages. A tile opens the page you read last, else the last page with ink. Arrow keys, Home and End move between tiles.
-- If the Linux pen helper does not respond three times, or stops answering in the middle of a stroke, the app switches it off (in the second case when the pen lifts) and shows a hint: the rest of that stroke is kept, and you write on without pressure and tilt until you restart the app. The second case lands with the pen helper merge.
+- If the Linux pen helper does not respond three times, or stops answering in the middle of a stroke, the app switches it off (in the second case when the pen lifts) and shows a hint: the rest of that stroke is kept, and you write on without pressure and tilt until you restart the app.
 - The editor shows an error state with a heading and "Try again" when a lecture cannot be opened.
 - Your data folder and its database are readable only by your account on Linux, including the files SQLite keeps beside it.
 - The editor centres the page when it fits the window; zoomed in past the window's width, the page scrolls sideways. The page indicator sits inside the page's top corner, and ink you write while a page is still loading stays on the screen.
