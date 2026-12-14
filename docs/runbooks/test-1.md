@@ -45,7 +45,7 @@ The agents tick these before they ask you to test.
 - [x] 100 runs of `kill -9` while writing lose at most the last stroke: 100 kills, 0 resolved strokes lost, 0 damaged documents (crash harness, 14 December 2026).
 - [x] The real-app tests pass on the tested commit (section 5): 9 of 9 in CI on 14 December 2026.
 - [x] `ci-ok` is green on the tested commit.
-- [x] The test build's commit is named in the request to you: `e035422`, [run 49209521827](https://github.com/SirJulss/Paigares/actions/runs/49209521827).
+- [x] The test build's commit is named in the request to you: `6e8dc4f`, [run 49220473795](https://github.com/SirJulss/Paigares/actions/runs/49220473795), which has the bug hunt's fix.
 
 ## 3. What you check on R1
 
