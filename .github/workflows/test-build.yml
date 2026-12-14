@@ -65,41 +65,20 @@ jobs:
       - name: JavaScript dependencies
         run: pnpm install --frozen-lockfile
 
-      # ubuntu-22.04 ships Python 3.10, which has no tomllib (3.11+).
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-          package-manager-cache: false
-
-      # The PKGBUILD takes its tarball from the same folder, so `makepkg -si` works offline.
-      - id: names
-        name: Package names
-        run: |
-          version="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')"
-          slug="$(jq -r .productName crates/app/tauri.conf.json | tr '[:upper:]' '[:lower:]' | tr ' ' '-')"
-          {
-            echo "version=$version"
-            echo "slug=$slug"
-            echo "short=${GITHUB_SHA::12}"
-          } >>"$GITHUB_OUTPUT"
-
+      # Without a `source` the PKGBUILD names the archive by the bundler's own file name, and the
+      # archive goes next to it under that name, so `makepkg -si` works offline. A `source` that is
+      # a plain file name would become "<bundler's name>::<file>", and makepkg looks for the part
+      # before "::" (the first test build of Test 1 failed that way). Tauri puts webkit2gtk-4.1 and
+      # gtk3 into `depends` itself.
       - name: Build deb, rpm and the Arch package
-        env:
-          TARBALL: ${{ steps.names.outputs.slug }}_${{ steps.names.outputs.version }}_x86_64.tar.gz
         run: |
-          jq -n --arg repo "https://github.com/$GITHUB_REPOSITORY" --arg tarball "$TARBALL" '
+          jq -n --arg repo "https://github.com/$GITHUB_REPOSITORY" '
             { bundle: {
                 homepage: $repo,
-                linux: { pacman: {
-                  maintainer: "SirJulss",
-                  depends: ["webkit2gtk-4.1", "gtk3"],
-                  source: [$tarball] } } } }' >"$RUNNER_TEMP/tauri.test.json"
+                linux: { pacman: { maintainer: "SirJulss" } } } }' >"$RUNNER_TEMP/tauri.test.json"
           pnpm exec tauri build --bundles deb,rpm,pacman --config "$RUNNER_TEMP/tauri.test.json"
 
       - name: Collect
-        env:
-          SHORT: ${{ steps.names.outputs.short }}
-          TARBALL: ${{ steps.names.outputs.slug }}_${{ steps.names.outputs.version }}_x86_64.tar.gz
         run: |
           bundle=target/release/bundle
           mkdir -p out/arch
@@ -109,12 +88,19 @@ jobs:
           done
           tarballs=("$bundle"/pacman/*.tar.gz)
           [ "${#tarballs[@]}" = 1 ] || { echo "::error::expected one pacman tarball, found ${#tarballs[@]}"; exit 1; }
-          cp "${tarballs[0]}" "out/arch/$TARBALL"
-          cp "$bundle/pacman/PKGBUILD" out/arch/
+          cp "${tarballs[0]}" "$bundle/pacman/PKGBUILD" out/arch/
+          # makepkg must find the file the PKGBUILD names, next to it and with its checksum.
+          src="$(sed -n 's/^source_x86_64=("\(.*\)")$/\1/p' out/arch/PKGBUILD)"
+          sum="$(sed -n "s/^sha512sums_x86_64=('\([0-9a-f]*\)')$/\1/p" out/arch/PKGBUILD)"
+          if [ -z "$src" ] || [ -z "$sum" ] || [ ! -f "out/arch/${src%%::*}" ]; then
+            echo "::error::the PKGBUILD names '$src', which is not next to it in out/arch"
+            exit 1
+          fi
+          echo "$sum  out/arch/${src%%::*}" | sha512sum --check --quiet
           echo "$GITHUB_SHA" >out/COMMIT
-          (cd out && find . -type f -printf '%P\n' | sort | xargs sha256sum -- >"$RUNNER_TEMP/sums")
+          (cd out && find . -type f -printf '%P\0' | sort -z | xargs -0 sha256sum -- >"$RUNNER_TEMP/sums")
           mv "$RUNNER_TEMP/sums" out/SHA256SUMS
-          echo "Test build of $SHORT:"
+          echo "Test build of ${GITHUB_SHA::12}:"
           cat out/SHA256SUMS
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
