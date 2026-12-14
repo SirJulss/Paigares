@@ -9,6 +9,9 @@ import { core, editorReady, newCourse, pen, placeOf, saved } from './editor-prob
 
 test.use({ locale: 'de-DE', viewport: { width: 1280, height: 800 } });
 
+// The pen comes through CDP, which only Chromium has.
+test.skip(({ browserName }) => browserName !== 'chromium', 'pen input through CDP');
+
 /** The pen goes down on the page, writes a short line and stays down. */
 async function pressAndHold(page: Page, cdp: CDPSession): Promise<void> {
   const stage = await page.locator('.stage').boundingBox();
