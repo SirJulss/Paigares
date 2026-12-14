@@ -18,7 +18,7 @@ Notable changes to Paigares, newest first. The format follows [Keep a Changelog]
 - The app reopens the last page when you return within 2 hours.
 - Linux: a helper for the pen reads pressure, tilt, the eraser end and the barrel buttons from GTK, with Pointer Events as the fallback; Settings can switch it off.
 - The course shows its lectures as tiles with page previews: the newest lecture as a row of its last pages, every older one as a tile with its first page and a stack for more pages. A tile opens the page you read last, else the last page with ink. Arrow keys, Home and End move between tiles.
-- A hint when the Linux pen helper is not available (it did not respond three times): it says writing goes on without pressure and tilt until you restart the app.
+- If the Linux pen helper does not respond three times, or stops answering in the middle of a stroke, the app switches it off (in the second case when the pen lifts) and shows a hint: the rest of that stroke is kept, and you write on without pressure and tilt until you restart the app. The second case lands with the pen helper merge.
 - The editor shows an error state with a heading and "Try again" when a lecture cannot be opened.
 - Your data folder and its database are readable only by your account on Linux, including the files SQLite keeps beside it.
 - The editor centres the page when it fits the window; zoomed in past the window's width, the page scrolls sideways. The page indicator sits inside the page's top corner, and ink you write while a page is still loading stays on the screen.
@@ -31,3 +31,9 @@ Notable changes to Paigares, newest first. The format follows [Keep a Changelog]
 - Notices (toasts) sit at the bottom centre on every screen and window size, above the bottom bar on phones, so the undo notice after moving a page to the trash no longer covers the top of the page. In the editor's menu ⋮, "Move lecture to trash" now comes last behind its own separator, away from "Move page to trash", and Fit width shows its shortcut.
 - Ctrl+Z in the paper popover undoes the paper change, and Esc in the rename field of a course keeps the old name.
 - Undo pressed while the pen is on the page takes back the stroke being written, never the step before it. A page that comes back from the trash shows its ink at once, the notice that saving fails comes back while you keep writing, and a change that could not be saved says so instead of calling the notes safe.
+- A stroke you write right after the undo of a page's first stroke is kept and gets its page again.
+- Linux pen helper: a tap with the pen on the bar, a menu or a dialog draws and erases nothing, and once the pen has left the screen your fingers scroll again.
+- A page with more than 10,000 strokes opens again.
+- "Undo" in the notice after you move something to the trash restores that item, even if you did something else in between; before, it took back the newest step.
+- After an undo that leads into another course, the course screen shows that course, with its name, lectures and actions.
+- The row of the newest lecture follows the newest lecture when it changes, and a stroke that was still waiting to be saved appears on the page when you open the lecture again, once it is saved.

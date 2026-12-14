@@ -18,7 +18,7 @@ Wichtige Änderungen an Paigares, neueste zuerst: die deutsche Fassung von `CHAN
 - Die App öffnet die letzte Seite wieder, wenn du innerhalb von 2 Stunden zurückkommst.
 - Linux: Ein Helfer liest Druck, Neigung, das Radierer-Ende und die Stifttasten aus GTK, mit Pointer Events als Rückfall; in den Einstellungen schaltest du ihn aus.
 - Der Kurs zeigt seine Vorlesungen als Kacheln mit Seitenvorschau: die neueste Vorlesung als Reihe ihrer letzten Seiten, jede ältere als Kachel mit ihrer ersten Seite und einem Stapel für weitere Seiten. Eine Kachel öffnet die Seite, die du zuletzt gelesen hast, sonst die letzte Seite mit Tinte. Pfeiltasten, Pos1 und Ende bewegen dich zwischen den Kacheln.
-- Ein Hinweis, wenn der Linux-Stifthelfer nicht verfügbar ist (er hat dreimal nicht reagiert): Du schreibst ohne Druck und Neigung weiter, bis du die App neu startest.
+- Antwortet der Linux-Stifthelfer dreimal nicht oder hört er mitten in einem Strich auf zu antworten, schaltet die App ihn aus (im zweiten Fall beim Abheben des Stifts) und zeigt einen Hinweis: Der Rest dieses Strichs bleibt erhalten, und du schreibst ohne Druck und Neigung weiter, bis du die App neu startest. Der zweite Fall kommt mit dem Zusammenführen des Stifthelfers.
 - Der Editor zeigt einen Fehlerzustand mit Überschrift und „Erneut versuchen“, wenn sich eine Vorlesung nicht öffnen lässt.
 - Dein Datenordner und seine Datenbank sind unter Linux nur für dein Konto lesbar, auch die Dateien, die SQLite daneben anlegt.
 - Der Editor zeigt die Seite mittig, wenn sie in die Fensterbreite passt; stärker herangezoomt scrollt die Seite zur Seite. Die Seitenanzeige sitzt in der oberen Ecke der Seite, und Tinte, die du schreibst, während eine Seite noch lädt, bleibt auf dem Bildschirm.
@@ -31,3 +31,9 @@ Wichtige Änderungen an Paigares, neueste zuerst: die deutsche Fassung von `CHAN
 - Hinweise (Toasts) stehen auf jedem Screen und jeder Fenstergröße unten mittig, auf dem Handy über der unteren Leiste; der Hinweis nach „Seite in den Papierkorb“ verdeckt so nicht mehr den Anfang der Seite. Im Menü ⋮ des Editors steht „Vorlesung in den Papierkorb“ jetzt zuletzt hinter einem eigenen Trennstrich, weg von „Seite in den Papierkorb“, und Seitenbreite zeigt ihr Tastenkürzel.
 - Strg+Z im Papier-Menü macht die Papieränderung rückgängig, und Esc im Umbenennen-Feld des Kurses behält den alten Namen.
 - Rückgängig, gedrückt während der Stift aufliegt, nimmt den Strich zurück, der gerade geschrieben wird, nie den Schritt davor. Eine Seite, die aus dem Papierkorb zurückkommt, zeigt ihre Tinte sofort, der Hinweis auf fehlgeschlagenes Speichern kommt beim Weiterschreiben wieder, und eine Änderung, die sich nicht speichern ließ, sagt das, statt die Notizen sicher zu nennen.
+- Ein Strich, den du gleich nach dem Rückgängig des ersten Strichs einer Seite schreibst, bleibt erhalten und bekommt seine Seite wieder.
+- Linux-Stifthelfer: Ein Tipp mit dem Stift auf die Leiste, ein Menü oder einen Dialog zeichnet und radiert nichts, und sobald der Stift den Bildschirm verlassen hat, scrollen deine Finger wieder.
+- Eine Seite mit mehr als 10.000 Strichen lässt sich wieder öffnen.
+- Der Hinweis mit „Rückgängig“ nach dem Verschieben in den Papierkorb stellt genau das Verschobene wieder her, auch wenn du dazwischen etwas anderes getan hast; vorher nahm er den neuesten Schritt zurück.
+- Nach einem Rückgängig, das in einen anderen Kurs führt, zeigt der Kurs-Bildschirm diesen Kurs mit Namen, Vorlesungen und Aktionen.
+- Die Zeile der neuesten Vorlesung folgt der neuesten Vorlesung, wenn sie wechselt, und ein Strich, der noch auf sein Speichern wartete, erscheint auf der Seite, wenn du die Vorlesung wieder öffnest, sobald er gespeichert ist.

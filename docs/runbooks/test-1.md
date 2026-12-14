@@ -30,7 +30,7 @@ Two environment variables help when something goes wrong; neither is needed for 
 | Variable | What it does |
 | --- | --- |
 | `PAIGARES_DATA_DIR=/some/dir paigares-next` | Uses that directory instead of the platform's (it is created if missing). The automated tests give every run its own. To look at a problem without risk, copy the data directory and start the app on the copy. |
-| `PAIGARES_PEN_GTK=0 paigares-next` | Switches the Linux pen helper off for this start, whatever Einstellungen says. Writing then goes through Pointer Events: no pressure, no tilt, the eraser end writes. |
+| `PAIGARES_PEN_GTK=0 paigares-next` | Switches the Linux pen helper off for this start, whatever Einstellungen says. Writing then goes through Pointer Events: no pressure, no tilt, the eraser end writes. In the app the same is "Linux-Stifthelfer: Aus" in Einstellungen. |
 
 Only one running app can use a data directory. A second start brings the first window to the front.
 
@@ -41,7 +41,7 @@ The agents tick these before they ask you to test.
 - [ ] Every screen of Test 1 passed its beauty round (≥ 9, "zu viel?" Nein) with reports in `docs/reviews/<id>/<date>/`: Bibliothek, Kurs, Editor, Seitenübersicht, Papierkorb, Einstellungen.
 - [ ] Budget rows 1, 2, 5, 9 and 12 (`docs/budgets.md`) are measured and inside their budget.
 - [ ] 100 runs of `kill -9` while writing lose at most the last stroke.
-- [ ] The real-app tests pass on the tested commit (section 5).
+- [ ] The real-app tests pass on the tested commit (section 5): 9 of 9 on 14 December 2026.
 - [ ] `ci-ok` is green on the tested commit.
 - [ ] The test build's commit is named in the request to you.
 
@@ -63,7 +63,7 @@ Write with the pen as in a lecture. For each row: pass or fail, and a note when 
 | 10 | Einstellungen: change language and theme | |
 | 11 | Hausthema hell and dunkel: everything readable, nothing jumps | |
 | 12 | Deutsch and English: no missing or cut-off text | |
-| 13 | Linux pen helper: pressure, eraser end and barrel button work under niri; if the helper is off, writing still works through Pointer Events | |
+| 13 | Linux pen helper: pressure, eraser end and barrel button work under niri (the checklist in `docs/spikes/sp-pen-linux.md`); if the helper is off, or it switched itself off and showed its hint, writing still works through Pointer Events | |
 | 14 | Close the app while writing (or kill it); after the restart at most the last stroke is missing | |
 | 15 | Palm on the screen while writing leaves no marks | |
 
@@ -76,7 +76,7 @@ Tell the agent pass or fail per row. It records your answers in `docs/reviews/mi
 These run the app itself, not the UI in a browser: the `paigares-app` binary with the UI it embeds, the core on SQLite and the pen plugin, on a virtual display (Xvfb), driven through `tauri-driver` and WebKitWebDriver by a small WebDriver client of our own (`e2e/app/webdriver.ts`). They are for the agents and for CI; you do not need them for your test on R1.
 
 ```sh
-bash e2e/app/run.sh               # builds the UI and the app, then runs e2e/app/app.test.ts (about 25 s after the build)
+bash e2e/app/run.sh               # builds the UI and the app, then runs e2e/app/app.test.ts (9 tests, about 25 s after the build)
 bash e2e/app/run.sh --no-build    # the same with the binary of the last run
 PAIGARES_KILL_ROUNDS=50 bash e2e/app/run.sh --no-build   # more rounds of the kill test
 bash e2e/app/run.sh budgets       # release build, then budget rows 5, 7, 9 and 12 in the app (about 1 min after the build)
@@ -84,7 +84,7 @@ bash e2e/app/run.sh budgets       # release build, then budget rows 5, 7, 9 and 
 
 The kill test runs 5 rounds by default and as many as `PAIGARES_KILL_ROUNDS` says. The plan's acceptance of 100 `kill -9` runs while writing is the crash harness (`cargo test -p paigares-testkit --test crash`), which kills the core without the app.
 
-**In CI** the tests run in the Linux leg of the lane `desktop` of `.github/workflows/ci.yml`, in the step "Real-app tests on Linux" (limit 10 minutes), so a pull request that breaks saving fails before it reaches `main`. `.github/scripts/changed.sh` starts the lane for Rust, JavaScript and CI changes and for `e2e/app/`; documentation alone does not start it. The step installs `webkit2gtk-driver`, `xvfb` and `xauth` with apt and `tauri-driver` 2.2.0 (`TAURI_DRIVER_VERSION` in the workflow), runs `bash e2e/app/run.sh`, and on a failure keeps the screenshots as the artefact `app-test-results` for 14 days. These steps have not run on a GitHub runner yet; the first run on a pull request is their test.
+**In CI** the tests run in the Linux leg of the lane `desktop` of `.github/workflows/ci.yml`, in the step "Real-app tests on Linux" (limit 10 minutes), so a pull request that breaks saving fails before it reaches `main`. `.github/scripts/changed.sh` starts the lane for Rust, JavaScript and CI changes and for `e2e/app/`; documentation alone does not start it. The step installs `webkit2gtk-driver`, `xvfb` and `xauth` with apt and `tauri-driver` 2.2.0 (`TAURI_DRIVER_VERSION` in the workflow), runs `bash e2e/app/run.sh`, and on a failure keeps the screenshots as the artefact `app-test-results` for 14 days. These steps have not run on a GitHub runner yet; the first run on a pull request is their test. The tests of the pen helper in the list below follow its setting and its clock; the helper's failure rules (the watchdog with its switch-off after three missed contacts) are covered by the unit tests and the browser bench, not by a real-app test. The switch-off at the lift of a stroke is not in this tree yet; it comes with the pen helper merge.
 
 They need `xvfb-run`, `WebKitWebDriver` (Debian and Ubuntu: the package `webkit2gtk-driver`; other distributions often ship it with WebKitGTK itself) and `tauri-driver` (`cargo install --locked tauri-driver`), next to what `cargo build -p paigares-app` needs. The script builds with `--features tauri/custom-protocol`: a plain `cargo build -p paigares-app` makes the development variant, which loads the UI from `http://localhost:5173` and shows an empty window without the dev server.
 

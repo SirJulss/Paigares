@@ -1,6 +1,6 @@
 # SP-PEN-LINUX: the GTK pen helper
 
-**Status:** helper built, not yet measured on a pen device. ADR-0002 stays Proposed until the
+**Status (14 December 2026):** helper built, not yet measured on a pen device. A second rule for a helper that falls silent inside a stroke, judged at the lift of the stroke (plan, "Stifthelfer bei Ausfall"), is being merged from a separate worktree and is not in this tree yet. It is added to the watchdog: the watchdog bullets below stay true, and so does the switch-off after three missed contacts. ADR-0002 stays Proposed until the
 owner's runs below fill in the numbers.
 
 **Code:** `crates/plugin-pen-gtk` (`tauri-plugin-paigares-pen`), receiver
@@ -81,41 +81,37 @@ ADR-0002.
   last place and a real mouse counts as a contact the helper missed. Open until the X11 session
   is tested with a pen; it needs a rule for when a silent pen has left.
 - Helper to JS latency and the share of libinput samples that reach JS.
-- The app wiring: the integration step registers the plugin and passes the bridge.
 
-## Owner checklist (15 minutes per desktop: niri, GNOME, KDE)
+## R1 checklist (about one hour, the day before or on the morning of the lecture)
 
-Before: start the test build from a terminal with `RUST_LOG=info`. Open a course, a lecture, and
-the editor. Open the WebView inspector console (right click is disabled on the canvas; use the
-keyboard shortcut of the dev build) to read `source.state()` and `source.latency()` where noted.
+Before: install the test build (`docs/runbooks/test-1.md`) and start it from a terminal with `RUST_LOG=info`. Open a course, a lecture and the editor. Keep a pen and the free hand ready, and write the result of every step into the table at the end: pass, fail, and a number or a note where asked.
 
-1. **Tablet present (1 min).** `wayland-info | grep -i tablet` lists `zwp_tablet_manager_v2`.
-   On niri, check that the digitizer is mapped to the built-in screen (`input { tablet { ... } }`).
-   In the console, `status` reports `backend: "wayland"` and `tabletSeat: true`.
-2. **Pressure (2 min).** Draw five slow strokes with the Füller, from the lightest touch to
-   firm. The line width follows smoothly, with no steps. Note whether the lightest touch
-   draws at all.
-3. **Tilt (1 min).** Hover the pen tilted left, right, towards you and away. Write down the
-   signs and rough values of tilt shown in the console log of one hover batch.
-4. **Eraser end (2 min).** Turn the pen around and rub over a stroke: it erases and draws
-   nothing. Turn back: the tip writes again at once.
-5. **Barrel button (2 min).** Hold each barrel button and touch down: it erases, and no context
-   menu opens, no text is pasted, the page does not navigate back. Press each button while
-   hovering over the toolbar: nothing happens.
-6. **Palm (2 min).** Rest the hand on the screen, then write a line. The palm draws nothing,
-   and no page scrolls. Lift the pen, wait one second, pan with one finger: it scrolls.
-7. **Latency feel (2 min).** Write a word fast, then a long zigzag. The line stays under the tip
-   with no visible lag or gaps. Then `source.latency()`: note p50, p95 and max (target p95 ≤ 4 ms).
-8. **Taps on the UI (1 min).** Tap toolbar buttons and the page overview with the pen tip:
-   each works with one tap.
-9. **Fallback (2 min).** Settings, Linux-Stifthelfer: `Aus`. The pen still writes (without
-   pressure), and the barrel button now behaves like a right click outside the canvas. Set it
-   back to `Automatisch`; pressure returns without a restart. Then quit, start with
-   `PAIGARES_PEN_GTK=0`: writing works without pressure. In the console,
-   `source.state().degraded` stayed 0 during the whole run.
+1. **The tablet is there (2 minutes).** `wayland-info | grep -i tablet` lists `zwp_tablet_manager_v2`. Under niri, check that the screen's digitizer is mapped to the built-in display (`input { tablet { ... } }`).
+2. **Pressure (5 minutes).** Write five slow strokes with the Füller, from the lightest touch to firm. The line gets thicker and thinner smoothly, without steps. Note whether the lightest touch draws at all.
+3. **Tilt (3 minutes).** Write a line with the pen tilted left, right, towards you and away: the line follows the tip without jumps. No tool's line changes with tilt in Test 1, and the app does not log tilt, so this step cannot show whether tilt arrives. The developer reads it from the test build: log `tiltX` and `tiltY` of the helper's decoded samples while you hold the four positions, and write down the signs and rough values.
+4. **The eraser end (3 minutes).** Turn the pen around and rub over a stroke: it erases and draws nothing. Turn it back: the tip writes again at once.
+5. **The barrel buttons (5 minutes).** Hold each barrel button and touch down on a stroke: it erases. No context menu opens, nothing is pasted, the page does not go back. Press each button while the pen hovers over the bar: nothing happens.
+6. **The pen writes on the page, a tap elsewhere is no stroke (5 minutes).** Tap the pen on a button of the bar, on the menu ⋮ and on an open pen popover. Each tap acts on the control and leaves no dot on the page, also under the control. Then write a line right beside the bar: it draws.
+7. **Palm rejection (5 minutes).** Rest the free hand on the screen and write a line. The palm draws nothing and the page does not scroll. Lift the pen, wait one second, and scroll with one finger: it scrolls.
+8. **Write for 15 minutes as in a lecture.** Copy a page of a script, with short strokes, dots on i, crossings, underlines, and quick writing. While you do it, look for the three signs of a pen helper limit:
+   - **The hint appears.** "Der Linux-Stifthelfer hat nicht reagiert und ist bis zum Neustart aus. Du schreibst weiter, ohne Druck und Neigung." If it shows during normal writing without a reason, note what you did just before (a pause with the pen resting, a quick double tap, a window switch).
+   - **A short stroke keeps only its first point.** A stroke of a few millimetres, such as a dot with a tail or a short tick, shows as a dot.
+   - **A seam drawn twice.** Somewhere in a long stroke the line is darker or thicker for a few millimetres, as if two strokes lay on each other. It matters most right after the hint appeared.
+9. **Feel of the latency (3 minutes).** Write a word fast, then a long zigzag. The line stays under the tip without lag or gaps. With the developer's debug build, `source.latency()` in the WebView console gives p50, p95 and max (target p95 ≤ 4 ms).
+10. **Switch the helper off (5 minutes).** In Einstellungen, set "Linux-Stifthelfer" to "Aus". The pen still writes, now without pressure and tilt, and the eraser end writes like the tip. Set it back to "Automatisch": pressure returns without a restart. Then quit and start with `PAIGARES_PEN_GTK=0`: writing works without pressure. If the helper disturbs your writing in the lecture, this is the way out: setting "Aus" costs you pressure, tilt, the eraser end and the barrel buttons (outside the canvas they then act like a right click), but no ink.
+11. **The time stamp of the pointer events (for the developer, with the test build).** The new switch-off rule trusts that WebKitGTK stamps the pen's mouse events with the time the pen was sampled, not with the time they are delivered. The app has no screen that shows this. The developer reads it from the test build: while the pen writes, log `performance.now() - event.timeStamp` for the pointer events on the canvas. Values that grow when the page is busy mean sample time; values that stay near 0 mean delivery time. Until then the answer is open. If the stamps are delivery times, the effect also reaches a healthy helper: in the simulator's replays 692 of 4,254 healthy orders count missed contacts, 408 draw ink twice, 6 draw up to 42 ms twice, and one switches a healthy helper off. After a silent helper the seam can be drawn twice for up to 262 ms (item 8). This is not a step for you in the lecture.
 
-Write the results per desktop into this file (a table: step, result, numbers) and attach a
-`libinput record` of one stroke if anything looks wrong.
+Write the results per desktop into this file (a table: step, result, numbers) and attach a `libinput record` of one stroke if something looks wrong. Under GNOME and KDE (Fedora live USB), do items 1 to 7 and 10 only.
+
+### Known limits of the helper to look for
+
+These are in `packages/ink/README.md`, "Known limits". None was tried with a real pen.
+
+- The helper is switched off for the session when it stays silent for more than 250 ms after the end of a stroke, also when it was only held up. The sign is the hint (item 8). The cost is no pressure, tilt and eraser end until you restart; the ink stays.
+- While the helper is silent inside a stroke, the stroke has no live ink. The rest appears up to 250 ms after the pen lifts.
+- A mouse that lifts and presses again while the pen rests can switch a healthy helper off. Whether WebKitGTK produces such double presses is not known.
+- Two quick presses can draw a short piece of ink twice.
+- X11: GDK sends no proximity events, so the helper never hears the pen leave. This is not a niri case.
 
 ## Measurements still owed for the exit criteria
 
