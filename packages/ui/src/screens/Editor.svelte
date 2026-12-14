@@ -346,13 +346,16 @@
           app.noteUndo(applied.undo);
           if (applied.in_trash) showInTrash(op.page);
           // Only a stroke that made a page changes the page list: one on a page the list did
-          // not have when it was sent, or has lost since. The second case is a stroke whose
-          // save took another try behind such an undo: the list was read while the core had
-          // no such page, and the layout dropped the page with the ink on it.
-          const dropped = !isNew && !listed();
-          if ((isNew || dropped) && alive) await loadPages();
+          // not have when it was sent, or does not have now.
+          const unlisted = !listed();
+          // Neither in the list nor the empty page after the last one: the page is not on the
+          // screen. The list was read while the core had no such page (behind such an undo,
+          // when this stroke's save took another try), and the layout dropped the page with
+          // the ink on it.
+          const dropped = unlisted && op.page !== extraPage;
+          if ((isNew || unlisted) && alive) await loadPages();
           else grow();
-          // The page is back in the list, so its ink shows again as the core has it.
+          // The page is in the list again, so its ink shows again, as the core has it.
           if (dropped && alive && listed()) await loadInk(op.page);
         };
       }
