@@ -41,7 +41,7 @@ Measured on R1 (Intel i7-1365U, 30 GB RAM, Samsung NVMe, Linux 7.3, release buil
 | Merge 2 × 500 strokes | ≤ 200 ms | p95 9.7 ms in the core (check on a fork, import, save, events); Loro's import alone 1.2 ms | pass |
 | Undo per origin | works | the key journal of ADR-0038, covered by the core's property tests (I10) | pass |
 | fsync p95 | ≤ 20 ms | 5.9 ms (4 KiB `fdatasync`, 500 runs); a whole save with the WAL commit p95 7.2 ms | pass |
-| 10,000 property cases converge | all | 10,000 cases of the multi-device property (`crates/testkit/tests/sync_properties.rs`, release) converged | pass |
+| 10,000 property cases converge | all | 10,000 random cases of 2 to 5 devices and a hub, with lost, doubled and reordered frames, partitions, restarts, killed saves and skewed clocks (`crates/testkit/tests/sync_properties.rs`, release, 779 s), all converged with I1 to I5 and I12 holding; the two cases the first runs found are regression tests | pass |
 
 What the spike changed: a Loro snapshot holds the state and the history, so every stroke twice; at rest it costs 9.55 B per point and fails the bar. The history alone (5.44 B per point in Loro, 5.62 B with SQLite) passes and opens as fast (p95 24.5 ms against 25.2 ms) with less memory (26 MiB against 31 MiB). Pages of one lecture rarely reach 500 updates, so a page is also folded when it leaves memory; a course as written, with 64 pages still in memory and unfolded, is 7.53 B per point until they are folded. The fallback (an own append-only set for strokes) is not needed.
 
