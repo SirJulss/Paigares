@@ -38,4 +38,5 @@ Wichtige Änderungen an Paigares, neueste zuerst: die deutsche Fassung von `CHAN
 - Eine Seite mit mehr als 10.000 Strichen lässt sich wieder öffnen.
 - Der Hinweis mit „Rückgängig“ nach dem Verschieben in den Papierkorb stellt genau das Verschobene wieder her, auch wenn du dazwischen etwas anderes getan hast; vorher nahm er den neuesten Schritt zurück.
 - Nach einem Rückgängig, das in einen anderen Kurs führt, zeigt der Kurs-Bildschirm diesen Kurs mit Namen, Vorlesungen und Aktionen.
+- Gezoomt zeigt die Seite keine dünne Papierlinie mehr durch Striche und Raster. Sie lief unter WebKitGTK unter Linux an den Kanten der Tintenkacheln entlang; die Kacheln liegen jetzt bei jedem Zoom und jeder Bildschirmskalierung 1:1 auf ganzen Bildschirmpixeln.
 - Die Zeile der neuesten Vorlesung folgt der neuesten Vorlesung, wenn sie wechselt, und ein Strich, der noch auf sein Speichern wartete, erscheint auf der Seite, wenn du die Vorlesung wieder öffnest, sobald er gespeichert ist.

@@ -924,3 +924,61 @@ test('a pen the Linux helper reports on a bar above the page draws nothing and e
   expect(await ops()).toEqual(['add', 'add', 'erase']);
   expect((await counts(page))[0]).toBe(1);
 });
+
+// #24: on R1 (WebKitGTK painting on the CPU, compositing on the GPU) a 1 px seam showed the
+// paper at every tile edge at any zoom where the stage scaled its tiles: their edges fell
+// between device pixels. Once a zoom has settled the stage only translates, and every tile sits
+// on whole device pixels, 512 of them wide, against its neighbours, at any pixel ratio.
+for (const dpr of [1, 1.25, 1.5, 2, 3]) {
+  test(`settled tiles sit 1:1 on whole device pixels at pixel ratio ${dpr}`, async ({
+    browser,
+  }) => {
+    const context = await browser.newContext({
+      viewport: { width: 1280, height: 800 },
+      deviceScaleFactor: dpr,
+    });
+    const page = await context.newPage();
+    try {
+      await open(page);
+      for (const factor of [1.25, 1.25, 1.31, 0.7]) {
+        await page.evaluate(
+          (f) =>
+            window.bench?.engine.setZoom((window.bench?.engine.viewport().zoom ?? 1) * f, 413, 297),
+          factor,
+        );
+        // The tiles for the new zoom come 150 ms after the view is quiet; the old ones go once
+        // the new ones cover the screen.
+        const seen = () =>
+          page.evaluate(() => {
+            const host = document.getElementById('host') as HTMLElement;
+            const stage = [...host.children].find(
+              (c): c is HTMLElement => c instanceof HTMLElement && c.style.transform !== '',
+            );
+            const ratio = devicePixelRatio;
+            const tiles = [...(stage?.querySelectorAll('canvas') ?? [])].map((c) => {
+              const r = c.getBoundingClientRect();
+              const edges = [r.left, r.top, r.right, r.bottom].map((v) => v * ratio);
+              // Layout keeps lengths in 1/64 CSS px, so an edge can miss the device pixel by a
+              // few hundredths; the painter snaps it. Far from half a pixel, every edge snaps to
+              // the same pixel as its neighbour's.
+              const off = Math.max(...edges.map((v) => Math.abs(v - Math.round(v))));
+              const [left = 0, top = 0, right = 0, bottom = 0] = edges.map(Math.round);
+              return { off: off < 0.1, w: right - left, h: bottom - top };
+            });
+            return {
+              transform: stage?.style.transform ?? '',
+              tiles: tiles.length,
+              // Each tile snapped to 512 device px: shown 1:1, without a seam.
+              bad: tiles.filter((t) => !t.off || t.w !== 512 || t.h !== 512),
+            };
+          });
+        await expect
+          .poll(seen, { timeout: 5_000 })
+          .toMatchObject({ transform: expect.not.stringContaining('scale'), bad: [] });
+        expect((await seen()).tiles).toBeGreaterThan(0);
+      }
+    } finally {
+      await context.close();
+    }
+  });
+}

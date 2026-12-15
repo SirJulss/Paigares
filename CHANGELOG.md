@@ -38,4 +38,5 @@ Notable changes to Paigares, newest first. The format follows [Keep a Changelog]
 - A page with more than 10,000 strokes opens again.
 - "Undo" in the notice after you move something to the trash restores that item, even if you did something else in between; before, it took back the newest step.
 - After an undo that leads into another course, the course screen shows that course, with its name, lectures and actions.
+- Zoomed in or out, the page shows no thin line of paper through strokes and the grid any more. It ran along the edges of the ink tiles under WebKitGTK on Linux; the tiles now sit 1:1 on whole screen pixels at every zoom and display scale.
 - The row of the newest lecture follows the newest lecture when it changes, and a stroke that was still waiting to be saved appears on the page when you open the lecture again, once it is saved.

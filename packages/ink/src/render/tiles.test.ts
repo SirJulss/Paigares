@@ -1,0 +1,111 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { scaleOf } from '../units';
+import type { ToRenderer } from './protocol';
+import { TILE_PX, TileLayer } from './tiles';
+
+type Style = Record<string, string>;
+
+/** Just enough of an element for the tile layer: a style, children and a document. */
+class FakeElement {
+  readonly style: Style = {};
+  readonly children: FakeElement[] = [];
+  parent: FakeElement | undefined;
+  width = 0;
+  height = 0;
+  readonly ownerDocument: { createElement: (tag: string) => FakeElement };
+
+  constructor(doc?: { createElement: (tag: string) => FakeElement }) {
+    this.ownerDocument = doc ?? { createElement: () => new FakeElement(this.ownerDocument) };
+  }
+
+  getContext(): object {
+    return { globalCompositeOperation: 'source-over', drawImage() {} };
+  }
+
+  appendChild(child: FakeElement): FakeElement {
+    child.parent = this;
+    this.children.push(child);
+    return child;
+  }
+
+  prepend(child: FakeElement): void {
+    child.parent = this;
+    this.children.unshift(child);
+  }
+
+  remove(): void {
+    const siblings = this.parent?.children;
+    if (siblings) siblings.splice(siblings.indexOf(this), 1);
+    this.parent = undefined;
+  }
+}
+
+const DPR = 2;
+const px = (v: string | undefined) => Number.parseFloat(v ?? 'NaN');
+
+function setup(view = { x: 0, y: 0, zoom: 1 }) {
+  const stage = new FakeElement();
+  const sent: ToRenderer[] = [];
+  const layer = new TileLayer(stage as unknown as HTMLElement, (m) => sent.push(m), {
+    budget: 256 * TILE_PX * TILE_PX * 4,
+  });
+  // The view first: before the viewport is known no tile is made.
+  layer.setView(view);
+  layer.setViewport(800, 600, DPR, 5000);
+  const tiles = () => stage.children.filter((c) => c !== (layer.units as unknown as FakeElement));
+  return { stage, layer, tiles };
+}
+
+/** Whether a CSS length lands on a whole device pixel. */
+function onDevicePixel(v: string | undefined): boolean {
+  const d = px(v) * DPR;
+  return Math.abs(d - Math.round(d)) < 1e-6;
+}
+
+describe('the tile layer', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  // #24: on R1, WebKitGTK painting on the CPU showed the paper through a 1 px seam at every
+  // tile edge while the stage scaled its tiles, at any zoom other than the one they sat 1:1 at.
+  it('shows settled tiles without a scale, 1:1 on whole device pixels', () => {
+    for (const zoom of [1, 1.25, 1.5625, 2.06, 0.839]) {
+      const { stage, tiles } = setup({ x: 37.3, y: 211.7, zoom });
+      expect(stage.style['transform']).not.toContain('scale');
+      expect(tiles().length).toBeGreaterThan(0);
+      for (const t of tiles()) {
+        expect(t.width).toBe(TILE_PX);
+        expect(t.style['width']).toBe(`${TILE_PX / DPR}px`);
+        expect(t.style['height']).toBe(`${TILE_PX / DPR}px`);
+        for (const side of ['left', 'top']) {
+          expect(onDevicePixel(t.style[side]), `${side} ${t.style[side]} at zoom ${zoom}`).toBe(
+            true,
+          );
+        }
+      }
+    }
+  });
+
+  it('stretches the old tiles until the new zoom settles, then lays them out again', () => {
+    const { stage, layer, tiles } = setup();
+    expect(stage.style['transform']).toBe('translate(0px, 0px)');
+    layer.setView({ x: 0, y: 0, zoom: 1.25 });
+    expect(stage.style['transform']).toBe('translate(0px, 0px) scale(1.25)');
+    vi.advanceTimersByTime(150);
+    expect(stage.style['transform']).toBe('translate(0px, 0px)');
+    // The tiles of zoom 1 stay until the new ones are painted, laid out at the new zoom.
+    const widths = new Set(tiles().map((t) => t.style['width']));
+    expect(widths).toContain(`${(TILE_PX / DPR) * 1.25}px`);
+    expect(widths).toContain(`${TILE_PX / DPR}px`);
+  });
+
+  it('keeps what is laid out in units at the zoom of the tiles', () => {
+    const { layer } = setup({ x: 0, y: 0, zoom: 1.5 });
+    const units = layer.units as unknown as FakeElement;
+    expect(units.style['transform']).toBe(`scale(${(scaleOf(1.5) * DPR) / DPR})`);
+  });
+});
