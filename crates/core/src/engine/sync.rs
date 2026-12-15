@@ -12,7 +12,9 @@ use std::collections::{BTreeSet, HashMap};
 use paigares_doc::loro::{ExportMode, LoroDoc, LoroValue, VersionVector};
 use paigares_doc::validate::{Invalid, check_update};
 use paigares_doc::value::{as_str, map_entries, map_get, map_set};
-use paigares_doc::{DocKind, ensure_peer, header, key, library, new_doc, page, page_notebook, private};
+use paigares_doc::{
+    DocKind, ensure_peer, header, key, library, new_doc, page, page_notebook, private,
+};
 use paigares_model::ops::Event;
 use paigares_model::{ApiError, DocId};
 
@@ -187,16 +189,14 @@ impl Engine {
         self.batch.mutations += 1;
         let status = main.import(bytes).map_err(internal)?;
         if status.pending.is_some() {
-            return Err(internal(format!("document {doc}: an update passed its check but misses changes")));
+            return Err(internal(format!(
+                "document {doc}: an update passed its check but misses changes"
+            )));
         }
-        let data = main
-            .export(ExportMode::updates(&from))
-            .map_err(internal)?;
+        let data = main.export(ExportMode::updates(&from)).map_err(internal)?;
         self.appended(doc, data, 0, now);
         let changes = diff(doc, &before, &entries(&main, head.kind));
-        if head.kind == DocKind::Page
-            && changes.iter().any(|c| super::is_ink_map(c.slot.map))
-        {
+        if head.kind == DocKind::Page && changes.iter().any(|c| super::is_ink_map(c.slot.map)) {
             self.bump_page(doc)?;
         }
         self.announce(None, &changes)?;
@@ -293,8 +293,13 @@ impl Engine {
             if meta.kind == DocKind::Page {
                 for (k, v) in map_entries(&copy, page::INK_AUTHOR) {
                     if page::decode_author(&v) == Some(old.user) {
-                        map_set(&copy, page::INK_AUTHOR, &k, Some(&page::encode_author(account.user)))
-                            .map_err(internal)?;
+                        map_set(
+                            &copy,
+                            page::INK_AUTHOR,
+                            &k,
+                            Some(&page::encode_author(account.user)),
+                        )
+                        .map_err(internal)?;
                     }
                 }
             }

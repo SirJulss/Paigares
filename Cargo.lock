@@ -3488,8 +3488,12 @@ name = "paigares-testkit"
 version = "0.4.0-alpha.0"
 dependencies = [
  "paigares-core",
+ "paigares-doc",
  "paigares-ink",
  "paigares-model",
+ "paigares-store",
+ "paigares-sync",
+ "proptest",
  "tempfile",
 ]
 
