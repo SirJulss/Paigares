@@ -758,12 +758,14 @@ export class InkEngine {
     for (const page of this.#column) {
       if (!page.sheet) {
         page.sheet = doc.createElement('div');
+        // A stable name for tests and tools, whatever element holds the sheets.
+        page.sheet.dataset['sheet'] = '';
         const s = page.sheet.style;
         s.position = 'absolute';
         s.left = '0';
         s.width = `${PAGE_WIDTH}px`;
         s.background = this.#theme.paper;
-        this.#stage.prepend(page.sheet);
+        this.#tiles.units.prepend(page.sheet);
       }
       page.sheet.style.top = `${page.top}px`;
       page.sheet.style.height = `${page.height}px`;

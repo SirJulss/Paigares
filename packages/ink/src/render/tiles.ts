@@ -2,9 +2,12 @@
 // by one CSS transform. Panning and zooming never repaint; after a zoom the tiles are painted
 // again at the new scale once the view has been quiet for 150 ms.
 //
-// Tiles are laid out in units inside the stage element; the stage's transform maps units to
-// CSS px. With the translation snapped to device pixels a tile painted at the current scale is
-// shown 1:1.
+// Tiles are laid out in CSS px of the scale they are shown at, on whole device pixels, inside
+// the stage element. Once the tiles for a zoom are there the stage's transform is a translation
+// alone, snapped to device pixels, so a tile is shown 1:1. Only between a zoom and the next
+// settle does the stage scale (the tiles of the old zoom stretched to the new one). A stage that
+// scales for good leaves its tiles' edges between device pixels: WebKitGTK, painting on the CPU
+// and compositing on the GPU, then shows the paper through a 1 px seam at every tile edge (#24).
 
 import { PAGE_WIDTH, scaleOf, type ViewState } from '../units';
 import { boxesMeet, type Box } from '../wasm/core';
@@ -63,6 +66,10 @@ export class TileLayer {
   #columnHeight = 0;
   /** Device px per unit of the tiles being shown. */
   #scale = 0;
+  /** CSS px per unit in the stage's own coordinates: the zoom the tiles were laid out for. */
+  #ref = 0;
+  /** Holds what is laid out in units (the page sheets), mapped to the stage's coordinates. */
+  readonly #units: HTMLElement;
   #rev = 0;
   #frozen = false;
   #clock = 0;
@@ -73,6 +80,23 @@ export class TileLayer {
     this.#stage = stage;
     this.#send = send;
     this.#options = options;
+    this.#units = stage.ownerDocument.createElement('div');
+    const s = this.#units.style;
+    s.position = 'absolute';
+    s.left = '0';
+    s.top = '0';
+    s.width = '0';
+    s.height = '0';
+    s.transformOrigin = '0 0';
+    stage.prepend(this.#units);
+  }
+
+  /**
+   * The element for what is laid out in column units below the tiles, such as the page sheets:
+   * its children are positioned in units.
+   */
+  get units(): HTMLElement {
+    return this.#units;
   }
 
   /** Device px per unit at the current zoom. */
@@ -97,9 +121,7 @@ export class TileLayer {
    */
   setView(view: ViewState, now = false): void {
     this.#view = view;
-    const k = scaleOf(view.zoom);
-    const snap = (v: number) => Math.round(v * this.#dpr) / this.#dpr;
-    this.#stage.style.transform = `translate(${snap(-view.x * k)}px, ${snap(-view.y * k)}px) scale(${k})`;
+    this.#place();
     if (this.#scale === 0 || now) {
       this.#settle();
     } else if (Math.abs(this.#target() - this.#scale) > 1e-9) {
@@ -123,7 +145,40 @@ export class TileLayer {
     this.#timer = undefined;
     this.#settlePending = false;
     this.#scale = this.#target();
+    const ref = this.#scale / this.#dpr;
+    if (ref !== this.#ref) {
+      this.#ref = ref;
+      this.#units.style.transform = `scale(${ref})`;
+      for (const t of this.#tiles.values()) this.#layOut(t);
+      this.#place();
+    }
     this.#request();
+  }
+
+  /** The stage's transform for the view: a translation, and a scale only until tiles settle. */
+  #place(): void {
+    const k = scaleOf(this.#view.zoom);
+    const snap = (v: number) => Math.round(v * this.#dpr) / this.#dpr;
+    const move = `translate(${snap(-this.#view.x * k)}px, ${snap(-this.#view.y * k)}px)`;
+    const stretch = this.#ref > 0 ? k / this.#ref : 1;
+    this.#stage.style.transform = Math.abs(stretch - 1) < 1e-9 ? move : `${move} scale(${stretch})`;
+  }
+
+  /** Column units to the stage's CSS px, rounded to a whole device pixel. */
+  #px(u: number): number {
+    return Math.round(u * this.#ref * this.#dpr) / this.#dpr;
+  }
+
+  /** Positions a tile's canvas in the stage's coordinates. */
+  #layOut(t: Tile): void {
+    const size = TILE_PX / t.scale;
+    const left = this.#px(t.ix * size);
+    const top = this.#px(t.iy * size);
+    const s = t.canvas.style;
+    s.left = `${left}px`;
+    s.top = `${top}px`;
+    s.width = `${this.#px((t.ix + 1) * size) - left}px`;
+    s.height = `${this.#px((t.iy + 1) * size) - top}px`;
   }
 
   /** While frozen (the pen is down) no element is added or removed; canvases still update. */
@@ -187,7 +242,6 @@ export class TileLayer {
     const jobs: PaintJob[] = [];
     let complete = true;
     if (range) {
-      const size = TILE_PX / this.#scale;
       const doc = this.#stage.ownerDocument;
       for (let iy = range.y0; iy <= range.y1; iy++) {
         for (let ix = range.x0; ix <= range.x1; ix++) {
@@ -199,13 +253,8 @@ export class TileLayer {
             canvas.height = TILE_PX;
             const ctx = canvas.getContext('2d');
             if (!ctx) continue;
-            const s = canvas.style;
-            s.position = 'absolute';
-            s.left = `${ix * size}px`;
-            s.top = `${iy * size}px`;
-            s.width = `${size}px`;
-            s.height = `${size}px`;
-            s.pointerEvents = 'none';
+            canvas.style.position = 'absolute';
+            canvas.style.pointerEvents = 'none';
             tile = {
               key,
               ix,
@@ -218,6 +267,7 @@ export class TileLayer {
               held: undefined,
               seen: this.#clock,
             };
+            this.#layOut(tile);
             this.#tiles.set(key, tile);
             this.#stage.appendChild(canvas);
             jobs.push(this.#job(tile));
@@ -367,5 +417,6 @@ export class TileLayer {
     if (this.#timer !== undefined) clearTimeout(this.#timer);
     this.#timer = undefined;
     for (const t of [...this.#tiles.values()]) this.#remove(t);
+    this.#units.remove();
   }
 }

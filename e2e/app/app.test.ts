@@ -424,7 +424,7 @@ test('undoing the stroke that made a page takes the page away and leaves the vie
       for (let i = 0; i < 3; i++) await app.session.wheel(stage[0] as Point, 500);
       const sheets = () =>
         app.session.execute<{ x: number; y: number; width: number; height: number }[]>(
-          `return [...document.querySelectorAll('.stage > div > div')]
+          `return [...document.querySelectorAll('.stage [data-sheet]')]
              .map((sheet) => sheet.getBoundingClientRect())
              .map((r) => ({ x: r.x, y: r.y, width: r.width, height: r.height }))
              .sort((a, b) => a.y - b.y);`,

@@ -22,8 +22,8 @@ async function placement(page: Page): Promise<{ stage: Box; sheet: Box }> {
       return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
     };
     const stage = document.querySelector('.stage') as HTMLElement;
-    // The engine's stage element holds one sheet per page, the first page first in the column.
-    const sheets = [...stage.querySelectorAll(':scope > div > div')].map(box);
+    // The engine's stage holds one sheet per page, the first page first in the column.
+    const sheets = [...stage.querySelectorAll('[data-sheet]')].map(box);
     const sheet = sheets.reduce((a, b) => (b.top < a.top ? b : a));
     return { stage: box(stage), sheet };
   });
