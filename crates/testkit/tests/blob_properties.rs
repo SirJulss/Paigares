@@ -16,13 +16,15 @@ use paigares_testkit::Rng;
 use proptest::prelude::*;
 use proptest::test_runner::{Config, TestCaseError, TestRunner};
 
-const CASES: u32 = 32;
+/// A case writes files and syncs them, so the count is fixed (CLAUDE.md, "Property tests");
+/// longer runs set `BLOB_CASES`.
+const CASES: u32 = 64;
 
 fn cases() -> u32 {
-    std::env::var("PROPTEST_CASES")
+    std::env::var("BLOB_CASES")
         .ok()
         .and_then(|v| v.parse::<u32>().ok())
-        .map_or(CASES, |n| n.max(CASES))
+        .unwrap_or(CASES)
 }
 
 /// What the network does to one transfer.
@@ -228,6 +230,7 @@ fn blobs_match_their_hash_on_every_device() {
     let mut runner = TestRunner::new(Config {
         cases: cases(),
         failure_persistence: None,
+        max_shrink_time: 60_000,
         ..Config::default()
     });
     let result = runner.run(&case(), |c| run_case(&c).map_err(TestCaseError::fail));

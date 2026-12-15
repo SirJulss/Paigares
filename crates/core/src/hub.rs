@@ -63,6 +63,9 @@ pub struct HubCore {
     catalogue: HashMap<DocId, DocMeta>,
     docs: HashMap<DocId, HubDoc>,
     head: u64,
+    /// The run of `head`: random on every open, because the storage may be a restored backup
+    /// whose counter went back (the protocol's `Welcome::epoch`).
+    epoch: u64,
     /// Peers bound to a person by their first batch.
     bound: HashMap<u64, UserId>,
     tick: u64,
@@ -95,6 +98,10 @@ impl HubCore {
             .map(|m| (m.id, m))
             .collect();
         let head = catalogue.values().map(|m| m.hub_seq).max().unwrap_or(0);
+        let mut bytes = [0u8; 8];
+        env.random(&mut bytes);
+        // 0 is the epoch of a client that never met a server.
+        let epoch = u64::from_le_bytes(bytes).max(1);
         Ok(HubCore {
             backing,
             env,
@@ -102,6 +109,7 @@ impl HubCore {
             catalogue,
             docs: HashMap::new(),
             head,
+            epoch,
             bound: HashMap::new(),
             tick: 0,
         })
@@ -186,6 +194,13 @@ impl HubCore {
             };
             self.docs.remove(&oldest);
         }
+    }
+
+    /// Every document's row, for backups and tools.
+    pub fn catalogue(&self) -> Vec<DocMeta> {
+        let mut rows: Vec<DocMeta> = self.catalogue.values().copied().collect();
+        rows.sort_unstable_by_key(|m| m.id);
+        rows
     }
 
     /// The whole history of a document in one blob, for checks, backups and tools.
@@ -326,6 +341,10 @@ impl Source for HubCore {
 impl HubStore for HubCore {
     fn head(&mut self) -> u64 {
         self.head
+    }
+
+    fn epoch(&mut self) -> u64 {
+        self.epoch
     }
 
     fn changes(&mut self, _user: UserId, since: u64, limit: usize) -> Vec<(DocId, u64)> {

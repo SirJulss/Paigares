@@ -22,8 +22,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use paigares_model::{DocId, ErrorCode, ReadingRoute, UserId};
+use serde::{Deserialize, Serialize};
 
-use crate::link::{Inbox, Link, Source, ahead, decode_vv, encode_vv, update_end};
+use crate::link::{
+    Batches, Inbox, Link, MAX_PART_BYTES, Source, ahead, decode_vv, encode_vv, update_end,
+};
 use crate::{ClockOffset, Frame, Hello, PING_INTERVAL_MS};
 
 /// Requests without an answer after this long are sent again (`Hello`, `Changes`, `Join`).
@@ -67,6 +70,23 @@ pub struct ClientConfig {
     pub routing: ReadingRoute,
     /// Digest of the device's capabilities.
     pub caps_digest: u64,
+    /// Largest part of a batch, and the size of parts it joins; [`MAX_PART_BYTES`] outside
+    /// tests.
+    pub part_bytes: usize,
+}
+
+impl ClientConfig {
+    /// A device's settings with the protocol's part size.
+    pub fn new(app: &str, platform: &str, main_peer: u64, routing: ReadingRoute) -> ClientConfig {
+        ClientConfig {
+            app: app.to_owned(),
+            platform: platform.to_owned(),
+            main_peer,
+            routing,
+            caps_digest: 0,
+            part_bytes: MAX_PART_BYTES,
+        }
+    }
 }
 
 /// Where the connection stands.
@@ -87,6 +107,8 @@ pub enum Phase {
 #[derive(Debug)]
 struct Round {
     since: u64,
+    /// The `Changes` the page's frames must answer.
+    ask: u32,
     asked_at: u64,
     /// Documents the server named in this round.
     named: BTreeSet<DocId>,
@@ -98,22 +120,50 @@ struct Round {
     head: Option<u64>,
 }
 
+/// Hands out `Changes` ids: never 0 (a live `DocChanged`), and never the same twice in one
+/// connection, also across rounds.
+#[derive(Debug, Default)]
+struct Asks(u32);
+
+impl Asks {
+    fn next(&mut self) -> u32 {
+        self.0 = self.0.checked_add(1).unwrap_or(1);
+        self.0
+    }
+}
+
 impl Round {
-    fn new(since: u64, now: u64) -> Round {
-        Round {
+    /// A round from `since`, and its first `Changes`.
+    fn start(since: u64, asks: &mut Asks, now: u64) -> (Round, Frame) {
+        let mut round = Round {
             since,
+            ask: 0,
             asked_at: now,
             named: BTreeSet::new(),
             page: BTreeSet::new(),
             done: None,
             head: None,
+        };
+        let frame = round.ask(asks, now);
+        (round, frame)
+    }
+
+    /// Asks for the page from `since` (again): frames of earlier answers no longer count.
+    fn ask(&mut self, asks: &mut Asks, now: u64) -> Frame {
+        self.ask = asks.next();
+        self.asked_at = now;
+        self.page.clear();
+        self.done = None;
+        Frame::Changes {
+            since: self.since,
+            ask: self.ask,
         }
     }
 
     /// Once every `DocChanged` of the page is in (frames may come in any order, or not at
     /// all, in which case the page is asked for again), answers the next `Changes` or ends
     /// the round.
-    fn advance(&mut self, now: u64) -> Option<Frame> {
+    fn advance(&mut self, asks: &mut Asks, now: u64) -> Option<Frame> {
         let (seq, more, count) = self.done?;
         let since = self.since;
         let got: BTreeSet<DocId> = self
@@ -129,13 +179,22 @@ impl Round {
         self.page.clear();
         if more {
             self.since = seq;
-            self.asked_at = now;
-            Some(Frame::Changes { since: seq })
+            Some(self.ask(asks, now))
         } else {
             self.head = Some(seq);
             None
         }
     }
+}
+
+/// How far the device has the server's changes: every document the server changed up to
+/// `seq` in the counter's run `epoch` is here. The embedder persists it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cursor {
+    /// The run of the server's counter ([`crate::Welcome::epoch`]); 0 before the first one.
+    pub epoch: u64,
+    /// The server's change counter.
+    pub seq: u64,
 }
 
 /// The device side of one sync connection after another.
@@ -146,9 +205,10 @@ pub struct Client {
     user: Option<UserId>,
     links: BTreeMap<DocId, Link>,
     inbox: Inbox,
-    cursor: u64,
+    cursor: Cursor,
     round: Option<Round>,
-    next_batch: u64,
+    asks: Asks,
+    batches: Batches,
     clock: ClockOffset,
     last_ping: u64,
     slow_until: u64,
@@ -158,17 +218,19 @@ pub struct Client {
 }
 
 impl Client {
-    /// A client that starts from `cursor` (0 on the first start).
-    pub fn new(cfg: ClientConfig, cursor: u64) -> Client {
+    /// A client that starts from `cursor` (the default on the first start).
+    pub fn new(cfg: ClientConfig, cursor: Cursor) -> Client {
+        let part_bytes = cfg.part_bytes;
         Client {
             cfg,
             phase: Phase::Offline,
             user: None,
             links: BTreeMap::new(),
-            inbox: Inbox::default(),
+            inbox: Inbox::new(part_bytes),
             cursor,
             round: None,
-            next_batch: 0,
+            asks: Asks::default(),
+            batches: Batches::new(part_bytes),
             clock: ClockOffset::new(),
             last_ping: 0,
             slow_until: 0,
@@ -187,7 +249,7 @@ impl Client {
     }
 
     /// The change cursor to persist: every document the server changed up to it is here.
-    pub fn cursor(&self) -> u64 {
+    pub fn cursor(&self) -> Cursor {
         self.cursor
     }
 
@@ -221,7 +283,7 @@ impl Client {
 
     fn reset(&mut self) {
         self.links.clear();
-        self.inbox = Inbox::default();
+        self.inbox = Inbox::new(self.cfg.part_bytes);
         self.round = None;
         self.slow_until = 0;
     }
@@ -288,7 +350,7 @@ impl Client {
             return Vec::new();
         }
         match self.links.get_mut(&doc) {
-            Some(link) => link.flush(doc, store, &mut self.next_batch, now),
+            Some(link) => link.flush(doc, store, &mut self.batches, now),
             None => Vec::new(),
         }
     }
@@ -320,7 +382,7 @@ impl Client {
         };
         let named: Vec<DocId> = round.named.iter().copied().collect();
         if named.into_iter().all(|d| self.caught_up(d, store)) {
-            self.cursor = self.cursor.max(head);
+            self.cursor.seq = self.cursor.seq.max(head);
             self.round = None;
         }
     }
@@ -354,8 +416,7 @@ impl Client {
             && round.head.is_none()
             && now.saturating_sub(round.asked_at) >= ASK_AGAIN_MS
         {
-            round.asked_at = now;
-            out.push(Frame::Changes { since: round.since });
+            out.push(round.ask(&mut self.asks, now));
         }
         let docs: Vec<DocId> = self.links.keys().copied().collect();
         for doc in docs {
@@ -399,18 +460,23 @@ impl Client {
                 }
                 if self.user.is_some_and(|u| u != w.user) {
                     // Another account: start over rather than mix cursors.
-                    self.cursor = 0;
+                    self.cursor = Cursor::default();
                 }
                 self.user = Some(w.user);
-                if w.hub_seq < self.cursor {
-                    // The server is behind this cursor (restored from a backup): ask for
+                if w.epoch != self.cursor.epoch || w.hub_seq < self.cursor.seq {
+                    // Another run of the server's counter (it started again, maybe on a
+                    // restored backup, where the same numbers name other changes): ask for
                     // everything; version vectors take care of the rest.
-                    self.cursor = 0;
+                    self.cursor = Cursor {
+                        epoch: w.epoch,
+                        seq: 0,
+                    };
                 }
                 self.phase = Phase::Open;
                 self.last_ping = now;
-                self.round = Some(Round::new(self.cursor, now));
-                out.push(Frame::Changes { since: self.cursor });
+                let (round, ask) = Round::start(self.cursor.seq, &mut self.asks, now);
+                self.round = Some(round);
+                out.push(ask);
                 for doc in store.held() {
                     out.extend(self.join(doc, store, now));
                 }
@@ -424,27 +490,32 @@ impl Client {
                     self.phase = Phase::Upgrade;
                 }
             }
-            Frame::DocChanged { doc, hub_seq } => {
+            Frame::DocChanged { doc, hub_seq, ask } => {
                 if let Some(round) = &mut self.round
                     && round.head.is_none()
                 {
                     round.named.insert(doc);
-                    round.page.insert((hub_seq, doc));
-                    out.extend(round.advance(now));
+                    // Only the answer to the page's own `Changes` counts towards it.
+                    if ask == round.ask {
+                        round.page.insert((hub_seq, doc));
+                        out.extend(round.advance(&mut self.asks, now));
+                    }
                 }
                 out.extend(self.join(doc, store, now));
                 self.settle(store);
             }
             Frame::ChangesDone {
+                ask,
                 hub_seq,
                 more,
                 count,
             } => {
                 if let Some(round) = &mut self.round
                     && round.head.is_none()
+                    && ask == round.ask
                 {
                     round.done = Some((hub_seq, more, count));
-                    out.extend(round.advance(now));
+                    out.extend(round.advance(&mut self.asks, now));
                 }
                 self.settle(store);
             }
@@ -492,16 +563,34 @@ impl Client {
                 }
                 self.settle(store);
             }
-            Frame::Pong { t0, ts, hub_seq } => {
+            Frame::Pong {
+                t0,
+                ts,
+                hub_seq,
+                epoch,
+            } => {
                 self.clock.observe(t0, ts, now);
-                if self.round.is_none() && hub_seq > self.cursor {
-                    self.round = Some(Round::new(self.cursor, now));
-                    out.push(Frame::Changes { since: self.cursor });
+                let restarted = epoch != self.cursor.epoch;
+                if restarted {
+                    self.cursor = Cursor { epoch, seq: 0 };
+                }
+                if restarted || (self.round.is_none() && hub_seq > self.cursor.seq) {
+                    let (round, ask) = Round::start(self.cursor.seq, &mut self.asks, now);
+                    self.round = Some(round);
+                    out.push(ask);
                 }
             }
-            Frame::SlowDown { retry_after_ms } => {
-                self.slow_until = now + u64::from(retry_after_ms);
-                for link in self.links.values_mut() {
+            Frame::SlowDown {
+                retry_after_ms,
+                doc,
+                batch,
+            } => {
+                // Only the refused batch goes again, after the wait; batches the server took
+                // keep their `Ack`.
+                self.slow_until = self.slow_until.max(now + u64::from(retry_after_ms));
+                if let Some(link) = doc.and_then(|d| self.links.get_mut(&d))
+                    && link.flight.as_ref().is_some_and(|f| f.batch == batch)
+                {
                     link.flight = None;
                 }
             }

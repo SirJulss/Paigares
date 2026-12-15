@@ -36,6 +36,10 @@ pub struct Welcome {
     pub device: DeviceId,
     /// The server's change counter now.
     pub hub_seq: u64,
+    /// The run of the server's change counter: it changes whenever the counter may have gone
+    /// back (every start of the server, so also after a restore). A client whose cursor
+    /// belongs to another epoch asks for every change again.
+    pub epoch: u64,
     /// Server time in ms since the Unix epoch.
     pub now_ms: u64,
 }
@@ -53,6 +57,9 @@ pub enum Frame {
     Changes {
         /// Cursor (`hub_seq`).
         since: u64,
+        /// Names this request, never 0: the answer's frames carry it, so two answers to the
+        /// same page (asked again after a loss) are never counted together.
+        ask: u32,
     },
     /// Server: a readable document changed (paged answer to `Changes`, and live afterwards).
     DocChanged {
@@ -60,9 +67,13 @@ pub enum Frame {
         doc: DocId,
         /// The change counter after the change.
         hub_seq: u64,
+        /// The `Changes` this answers; 0 for a live change.
+        ask: u32,
     },
     /// Server: the end of a `Changes` page.
     ChangesDone {
+        /// The `Changes` this answers.
+        ask: u32,
         /// Cursor for the next request: the highest `hub_seq` of the page, or the request's
         /// `since` when the page was empty.
         hub_seq: u64,
@@ -145,11 +156,18 @@ pub enum Frame {
         /// The hub's newest `hub_seq`: a client behind it asks `Changes` again, so a lost
         /// `DocChanged` costs at most one ping interval.
         hub_seq: u64,
+        /// The epoch of `hub_seq`, as in [`Welcome::epoch`].
+        epoch: u64,
     },
-    /// Server: too many updates; wait before sending more.
+    /// Server: too many batches or joins, or no room for another batch being joined; wait
+    /// before sending more. The refused batch is sent again after the wait.
     SlowDown {
         /// Wait time in ms.
         retry_after_ms: u32,
+        /// The document of the refused batch or join.
+        doc: Option<DocId>,
+        /// The refused batch; 0 for a join.
+        batch: u64,
     },
     /// Server: the client's role in a course changed; the client rebases.
     RoleChanged {
@@ -212,7 +230,7 @@ mod tests {
     fn frames_are_tagged_by_name() {
         let doc = DocId(Id::v7(1_797_400_000_000, [1; 10]));
         let frames = [
-            Frame::Changes { since: 7 },
+            Frame::Changes { since: 7, ask: 1 },
             Frame::Update {
                 doc,
                 batch: 3,

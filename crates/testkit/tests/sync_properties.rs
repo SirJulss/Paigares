@@ -22,9 +22,13 @@
 //! I14 (blobs match their hash) is in `blob_properties.rs`: blobs do not travel through sync
 //! yet, so it holds at the level of the blob store and a simulated transfer.
 //!
-//! One case takes tens to hundreds of milliseconds, so the properties run a fixed number of
-//! cases through `TestRunner` (CLAUDE.md, "Property tests"); `PROPTEST_CASES` above the default
-//! raises it.
+//! Cases also turn the knobs of the simulator (a small `Changes` page, batches of many parts, a
+//! tight rate, a hub that rejects batches), let devices write before they are paired, and
+//! restore the hub from a backup, also while a device is away.
+//!
+//! One case takes tens of milliseconds, so the property runs a fixed number of cases through
+//! `TestRunner` (CLAUDE.md, "Property tests"), not scaled by `PROPTEST_CASES`, and shrinking
+//! stops after a minute. Longer runs set `SYNC_CASES`.
 
 mod sim;
 
@@ -41,15 +45,16 @@ use paigares_testkit::Rng;
 use paigares_testkit::net::Faults;
 use proptest::prelude::*;
 use proptest::test_runner::{Config, TestCaseError, TestRunner};
-use sim::Sim;
+use sim::{Knobs, Sim};
 
-const CASES: u32 = 32;
+/// Cases per run; enough to catch a client that moves its cursor before it caught up.
+const CASES: u32 = 256;
 
 fn cases() -> u32 {
-    std::env::var("PROPTEST_CASES")
+    std::env::var("SYNC_CASES")
         .ok()
         .and_then(|v| v.parse::<u32>().ok())
-        .map_or(CASES, |n| n.max(CASES))
+        .unwrap_or(CASES)
 }
 
 fn small_options() -> Options {
@@ -85,18 +90,52 @@ struct Model {
 #[derive(Clone, Debug)]
 enum Op {
     Course(u8),
-    Section { d: u8, course: u8 },
-    Add { d: u8, page: u8, n: u8 },
-    AddPage { d: u8, section: u8 },
-    Erase { d: u8, page: u8, pick: u8 },
-    Transform { d: u8, page: u8, pick: u8 },
-    Restyle { d: u8, page: u8, pick: u8 },
-    Rename { d: u8, course: u8, title: u8 },
-    TrashPage { d: u8, page: u8 },
-    Restore { d: u8 },
+    Section {
+        d: u8,
+        course: u8,
+    },
+    Add {
+        d: u8,
+        page: u8,
+        n: u8,
+    },
+    AddPage {
+        d: u8,
+        section: u8,
+    },
+    Erase {
+        d: u8,
+        page: u8,
+        pick: u8,
+    },
+    Transform {
+        d: u8,
+        page: u8,
+        pick: u8,
+    },
+    Restyle {
+        d: u8,
+        page: u8,
+        pick: u8,
+    },
+    Rename {
+        d: u8,
+        course: u8,
+        title: u8,
+    },
+    TrashPage {
+        d: u8,
+        page: u8,
+    },
+    Restore {
+        d: u8,
+    },
     Undo(u8),
     Redo(u8),
-    Prefs { d: u8, theme: u8 },
+    Prefs {
+        d: u8,
+        theme: u8,
+    },
     Offline(u8),
     Online(u8),
     Pump(u16),
@@ -104,6 +143,13 @@ enum Op {
     RestartDevice(u8),
     RestartHub,
     Crash(u8),
+    Backup,
+    RestoreBackup,
+    /// The connection drops after a few frames and comes back (flaky wifi).
+    Bounce {
+        d: u8,
+        after: u8,
+    },
 }
 
 fn op() -> impl Strategy<Value = Op> {
@@ -130,6 +176,9 @@ fn op() -> impl Strategy<Value = Op> {
         2 => d().prop_map(Op::RestartDevice),
         1 => Just(Op::RestartHub),
         1 => d().prop_map(Op::Crash),
+        1 => Just(Op::Backup),
+        1 => Just(Op::RestoreBackup),
+        4 => (d(), 0u8..40).prop_map(|(d, after)| Op::Bounce { d, after }),
     ]
 }
 
@@ -138,20 +187,40 @@ struct Case {
     seed: u64,
     skews: Vec<i64>,
     faults: (u8, u8, u8),
+    knobs: Knobs,
+    /// Strokes each later device writes in a course of its own before it is paired.
+    before_pairing: u8,
     ops: Vec<Op>,
+}
+
+fn knobs() -> impl Strategy<Value = Knobs> {
+    let page = prop_oneof![3 => Just(1000u32), 1 => 1u32..4];
+    let parts = prop_oneof![3 => Just(paigares_sync::MAX_PART_BYTES), 1 => 512usize..4096];
+    let rate = prop_oneof![3 => Just((50u32, 200u32)), 1 => (1u32..4, 2u32..8)];
+    let reject = prop_oneof![4 => Just(0u32), 1 => 10u32..150];
+    (page, parts, rate, reject).prop_map(|(changes_page, part_bytes, rate, reject)| Knobs {
+        rate,
+        changes_page,
+        part_bytes,
+        reject_per_mille: reject,
+    })
 }
 
 fn case() -> impl Strategy<Value = Case> {
     (
         any::<u64>(),
-        proptest::collection::vec(-3_600_000i64..=3_600_000, 2..=5),
+        proptest::collection::vec(-3_600_000i64..=3_600_000, 2..=4),
         (0u8..30, 0u8..30, 0u8..200),
-        proptest::collection::vec(op(), 1..60),
+        knobs(),
+        prop_oneof![3 => Just(0u8), 1 => 1u8..6],
+        proptest::collection::vec(op(), 1..40),
     )
-        .prop_map(|(seed, skews, faults, ops)| Case {
+        .prop_map(|(seed, skews, faults, knobs, before_pairing, ops)| Case {
             seed,
             skews,
             faults,
+            knobs,
+            before_pairing,
             ops,
         })
 }
@@ -382,6 +451,12 @@ fn run(sim: &mut Sim, model: &mut Model, op: &Op) {
         Op::Wait(s) => sim.wait(u64::from(s) * 1_000),
         Op::RestartDevice(d) => sim.restart_device(dev(d)),
         Op::RestartHub => sim.restart_hub(),
+        Op::Backup => sim.take_backup(),
+        Op::Bounce { d, after } => {
+            sim.pump(usize::from(after));
+            sim.disconnect(dev(d));
+        }
+        Op::RestoreBackup => sim.restore_backup(),
         Op::Crash(d) => {
             // A kill between write steps: the next save fails, then the process is gone.
             let d = dev(d);
@@ -542,22 +617,47 @@ fn check(sim: &mut Sim, model: &Model) -> Result<(), String> {
 }
 
 fn run_case(c: &Case) -> Result<(), String> {
-    let mut sim = Sim::new(
+    run_sim(c).map(|_| ())
+}
+
+fn run_sim(c: &Case) -> Result<Sim, String> {
+    let mut sim = Sim::with(
         c.seed,
         &c.skews,
         faults(c.faults),
         small_options(),
         small_hub(),
+        c.knobs,
     );
+    let mut model = Model::default();
+    // Later devices may hold a course of their own when they are paired.
+    for d in 1..sim.devices.len() {
+        if c.before_pairing > 0 {
+            run(&mut sim, &mut model, &Op::Course(d as u8));
+            let page = (model.pages.len() - 1) as u8;
+            for _ in 0..c.before_pairing {
+                run(
+                    &mut sim,
+                    &mut model,
+                    &Op::Add {
+                        d: d as u8,
+                        page,
+                        n: 1,
+                    },
+                );
+            }
+        }
+        sim.pair(d);
+    }
     for d in 0..sim.devices.len() {
         sim.connect(d);
     }
-    let mut model = Model::default();
     for op in &c.ops {
         run(&mut sim, &mut model, op);
     }
     sim.settle();
-    check(&mut sim, &model)
+    check(&mut sim, &model)?;
+    Ok(sim)
 }
 
 #[test]
@@ -565,8 +665,8 @@ fn devices_converge_without_losing_ink() {
     let mut runner = TestRunner::new(Config {
         cases: cases(),
         failure_persistence: None,
-        // A case is slow; a shorter shrink still finds a small one.
-        max_shrink_iters: 512,
+        // A failing case shrinks for at most a minute.
+        max_shrink_time: 60_000,
         ..Config::default()
     });
     let result = runner.run(&case(), |c| run_case(&c).map_err(TestCaseError::fail));
@@ -664,9 +764,7 @@ fn a_hub_restored_from_an_older_backup_is_filled_again() {
         },
     );
     sim.settle();
-    // The backup.
-    let backup = paigares_core::MemoryBacking::new();
-    copy(&sim.hub_backing, &backup, &mut sim.store.inner);
+    sim.take_backup();
     run(
         &mut sim,
         &mut model,
@@ -678,43 +776,11 @@ fn a_hub_restored_from_an_older_backup_is_filled_again() {
     );
     sim.settle();
     // Restore: the hub loses the last three strokes, and its hub_seq goes back.
-    sim.hub_backing = backup;
-    sim.restart_hub();
+    sim.restore_backup();
     sim.settle();
     check(&mut sim, &model).unwrap();
     let ink = hub_ink(&mut sim);
     assert_eq!(ink.values().map(BTreeMap::len).sum::<usize>(), 6);
-}
-
-/// Copies every document of a hub into another backing, as a backup does.
-fn copy(
-    from: &paigares_core::MemoryBacking,
-    to: &paigares_core::MemoryBacking,
-    hub: &mut paigares_core::HubCore,
-) {
-    use paigares_core::{Backing, Write};
-    let mut from = from.clone();
-    let mut to = to.clone();
-    let mut writes = Vec::new();
-    for meta in from.catalogue().unwrap() {
-        writes.push(Write::Create {
-            doc: meta.id,
-            kind: meta.kind,
-            parent: meta.parent,
-            at: 0,
-        });
-        writes.push(Write::Append {
-            doc: meta.id,
-            data: hub.snapshot(meta.id).unwrap(),
-            peer: 0,
-            at: 0,
-        });
-        writes.push(Write::HubSeq {
-            doc: meta.id,
-            seq: meta.hub_seq,
-        });
-    }
-    to.apply(writes).unwrap();
 }
 
 /// A server that needs a newer app: the device stops and keeps its data.
@@ -730,14 +796,8 @@ fn an_old_app_stops_at_min_client() {
     );
     let dev = &mut sim.devices[0];
     let mut client = Client::new(
-        paigares_sync::ClientConfig {
-            app: "0.3.9".into(),
-            platform: "linux".into(),
-            main_peer: 1,
-            routing: paigares_model::ReadingRoute::Auto,
-            caps_digest: 0,
-        },
-        0,
+        paigares_sync::ClientConfig::new("0.3.9", "linux", 1, paigares_model::ReadingRoute::Auto),
+        paigares_sync::Cursor::default(),
     );
     client.connect(0);
     let out = client.receive(
@@ -748,6 +808,7 @@ fn an_old_app_stops_at_min_client() {
             user: sim.account.user,
             device: paigares_model::DeviceId(paigares_model::Id::from_u128(1)),
             hub_seq: 0,
+            epoch: 1,
             now_ms: 0,
         }),
         &mut dev.core.replicas(),
@@ -770,6 +831,8 @@ fn a_lost_doc_changed_is_found_by_the_next_ping() {
         seed: 3970949867906657170,
         skews: vec![0, 0, 0, 0],
         faults: (5, 3, 22),
+        knobs: Knobs::default(),
+        before_pairing: 0,
         ops: vec![
             Op::Section { d: 0, course: 0 },
             Op::Course(70),
@@ -793,11 +856,298 @@ fn an_undone_course_stays_gone_on_its_device() {
         seed: 0,
         skews: vec![0, 0, 0],
         faults: (0, 0, 0),
+        knobs: Knobs::default(),
+        before_pairing: 0,
         ops: vec![
             Op::Course(34),
             Op::Undo(79),
             Op::Pump(167),
             Op::RestartDevice(190),
+        ],
+    };
+    run_case(&c).unwrap();
+}
+
+/// Review finding: a device is offline while the hub is restored from a backup, and the hub's
+/// counter climbs past the device's cursor again with new documents before it comes back. The
+/// device must still learn of them.
+#[test]
+fn a_device_offline_during_a_restore_learns_of_new_documents() {
+    let mut sim = Sim::new(
+        11,
+        &[0, 0],
+        Faults::PERFECT,
+        Options::default(),
+        HubOptions::default(),
+    );
+    sim.connect(0);
+    sim.connect(1);
+    let mut model = Model::default();
+    run(&mut sim, &mut model, &Op::Course(0));
+    sim.settle();
+    sim.take_backup();
+    for _ in 0..20 {
+        run(
+            &mut sim,
+            &mut model,
+            &Op::Add {
+                d: 0,
+                page: 0,
+                n: 1,
+            },
+        );
+        sim.settle();
+    }
+    let behind = sim.devices[1].client.cursor().seq;
+    sim.partition(1);
+    sim.restore_backup();
+    assert!(sim.pump(200_000));
+    run(&mut sim, &mut model, &Op::Course(0));
+    assert!(sim.pump(200_000));
+    while sim.store.head() < behind {
+        run(
+            &mut sim,
+            &mut model,
+            &Op::Add {
+                d: 0,
+                page: 0,
+                n: 1,
+            },
+        );
+        assert!(sim.pump(200_000));
+    }
+    sim.heal(1);
+    sim.settle();
+    let course = *model.courses.last().unwrap();
+    assert!(sim.devices[1].core.replicas().version(course).is_some());
+    check(&mut sim, &model).unwrap();
+}
+
+/// The hub's storage loses acknowledged writes while it runs (a disk that lied about a sync):
+/// the devices still believe the hub has them. The next batch builds on what the hub lost, so
+/// the hub cannot import it and must ask for what it lacks (`Want`), not acknowledge it.
+#[test]
+fn a_hub_that_lost_acknowledged_writes_asks_for_them() {
+    let mut sim = Sim::new(
+        5,
+        &[0, 0],
+        Faults::PERFECT,
+        Options::default(),
+        HubOptions::default(),
+    );
+    sim.connect(0);
+    sim.connect(1);
+    let mut model = Model::default();
+    run(&mut sim, &mut model, &Op::Course(0));
+    sim.settle();
+    sim.take_backup();
+    for _ in 0..3 {
+        run(
+            &mut sim,
+            &mut model,
+            &Op::Add {
+                d: 0,
+                page: 0,
+                n: 2,
+            },
+        );
+        assert!(sim.pump(200_000));
+    }
+    sim.forget_on_the_hub();
+    // One more stroke: its batch needs the six the hub forgot.
+    run(
+        &mut sim,
+        &mut model,
+        &Op::Add {
+            d: 0,
+            page: 0,
+            n: 1,
+        },
+    );
+    assert!(sim.pump(200_000));
+    let page = model.pages[0];
+    let on_hub = sim::state(&mut sim.store.inner, page).map(|s| s.0);
+    let on_device = sim::state(&mut sim.devices[0].core.replicas(), page).map(|s| s.0);
+    assert_eq!(on_hub, on_device, "the hub has the page again");
+    sim.settle();
+    check(&mut sim, &model).unwrap();
+}
+
+/// A connection drops in the middle of a change round, right when the device's cursor moved:
+/// the cursor may move only once the documents the round named are here, or the device never
+/// hears of them again.
+#[test]
+fn a_device_cut_off_in_the_middle_of_a_round_still_gets_the_course() {
+    let mut sim = Sim::new(
+        9,
+        &[0, 0],
+        Faults::PERFECT,
+        Options::default(),
+        HubOptions::default(),
+    );
+    sim.connect(0);
+    sim.connect(1);
+    let mut model = Model::default();
+    run(&mut sim, &mut model, &Op::Course(0));
+    sim.settle();
+    sim.partition(1);
+    run(&mut sim, &mut model, &Op::Course(0));
+    run(
+        &mut sim,
+        &mut model,
+        &Op::Add {
+            d: 0,
+            page: 1,
+            n: 3,
+        },
+    );
+    assert!(sim.pump(200_000));
+    let head = sim.store.head();
+    sim.heal(1);
+    // Frame by frame until the cursor reaches the hub's counter, then the connection drops.
+    for _ in 0..10_000 {
+        if sim.devices[1].client.cursor().seq >= head {
+            break;
+        }
+        sim.pump(1);
+    }
+    sim.disconnect(1);
+    sim.settle();
+    let course = model.courses[1];
+    assert!(sim.devices[1].core.replicas().version(course).is_some());
+    check(&mut sim, &model).unwrap();
+}
+
+/// The knobs reach the paths a home network rarely takes, each in one case: a `Changes`
+/// answer with more pages, batches of many parts, `SlowDown`, a rejected batch with the
+/// device starting again, and a device paired with a course of its own.
+#[test]
+fn the_knobs_reach_the_rare_paths() {
+    let ops: Vec<Op> = [
+        Op::Course(0),
+        Op::Course(1),
+        Op::Offline(1),
+        Op::Course(0),
+        Op::Section { d: 0, course: 2 },
+        Op::Add {
+            d: 0,
+            page: 0,
+            n: 3,
+        },
+        Op::Online(1),
+        Op::Pump(300),
+    ]
+    .into_iter()
+    .chain((0..40).map(|i| Op::Add {
+        d: i % 2,
+        page: i,
+        n: 3,
+    }))
+    .collect();
+    let base = Case {
+        seed: 42,
+        skews: vec![0, 0],
+        faults: (0, 0, 0),
+        knobs: Knobs::default(),
+        before_pairing: 0,
+        ops,
+    };
+    let with = |knobs: Knobs, before_pairing: u8| {
+        run_sim(&Case {
+            knobs,
+            before_pairing,
+            ..base.clone()
+        })
+        .unwrap()
+        .seen
+    };
+    let paged = with(
+        Knobs {
+            changes_page: 1,
+            ..Knobs::default()
+        },
+        0,
+    );
+    assert!(
+        paged.get("changes_more").is_some_and(|n| *n > 0),
+        "{paged:?}"
+    );
+    let parts = with(
+        Knobs {
+            part_bytes: 512,
+            ..Knobs::default()
+        },
+        0,
+    );
+    assert!(
+        parts.get("update_parts").is_some_and(|n| *n > 0),
+        "{parts:?}"
+    );
+    let slow = with(
+        Knobs {
+            rate: (1, 2),
+            ..Knobs::default()
+        },
+        0,
+    );
+    assert!(slow.get("slow_down").is_some_and(|n| *n > 0), "{slow:?}");
+    let rejecting = with(
+        Knobs {
+            reject_per_mille: 300,
+            ..Knobs::default()
+        },
+        0,
+    );
+    assert!(
+        rejecting.get("error").is_some_and(|n| *n > 0),
+        "{rejecting:?}"
+    );
+    let paired = run_sim(&Case {
+        before_pairing: 4,
+        ..base.clone()
+    })
+    .unwrap();
+    assert!(paired.devices[1].core.account() == paired.account);
+}
+
+/// A rejection still on the wire when the network heals arrives after the device was checked
+/// for blocked documents; the simulator restarts it then too (found by 10,000 cases).
+#[test]
+fn a_late_rejection_is_cleared_by_a_restart() {
+    let c = Case {
+        seed: 12_615_790_679_583_737_807,
+        skews: vec![0, 0],
+        faults: (4, 16, 43),
+        knobs: Knobs {
+            reject_per_mille: 50,
+            ..Knobs::default()
+        },
+        before_pairing: 0,
+        ops: vec![Op::Pump(30)],
+    };
+    run_case(&c).unwrap();
+}
+
+/// A `Changes` page asked twice (its first answer was slow) must not be counted from both
+/// answers: a document that changed in between leaves the page, the older answer's frames
+/// fill the newer one's count, and the cursor passed a document the device never heard of
+/// (found by 10,000 cases).
+#[test]
+fn a_page_asked_twice_is_not_counted_from_both_answers() {
+    let c = Case {
+        seed: 7_010_248_079_271_967_938,
+        skews: vec![0, -5, 0, 0],
+        faults: (17, 28, 1),
+        knobs: Knobs {
+            changes_page: 3,
+            ..Knobs::default()
+        },
+        before_pairing: 1,
+        ops: vec![
+            Op::Section { d: 27, course: 47 },
+            Op::Bounce { d: 0, after: 5 },
+            Op::RestartHub,
+            Op::Pump(207),
         ],
     };
     run_case(&c).unwrap();
