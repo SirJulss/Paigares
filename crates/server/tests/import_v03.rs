@@ -1,5 +1,5 @@
 //! `paigares import-v03` on the synthetic 0.3 set: it imports, writes the report and exits 0;
-//! a second run imports nothing.
+//! a second run skips every notebook it imported.
 
 use std::process::Command;
 

@@ -1,18 +1,23 @@
 //! `import.legacy`: Paigares 0.3 notes into this core (`paigares-import-v03` reads, maps and checks;
 //! this file writes and reads back).
 //!
-//! - Each notebook is written in its own transaction and saved before the next one starts, so a
-//!   large import never holds everything in memory, and an import that stops half-way keeps
-//!   what it saved: running it again adds the rest (every id is derived from the 0.3 data).
+//! - A notebook is imported once. Each is written in its own transaction, together with its
+//!   entry in the library's `imported` map, and saved before the next one starts: a large
+//!   import never holds everything in memory, and an import that stops half-way keeps the
+//!   notebooks it saved and none in part. Running it again skips the notebooks with an entry
+//!   (whatever the user removed from them since stays removed) and imports the others whole;
+//!   it only stores a PDF blob again that a page still shows and the store lost.
 //! - The writes go to a session replica under the session's peer, like every command, but join
 //!   no undo journal: the import is not one step to take back.
-//! - Nothing already there is changed: an existing course keeps its title, paper and trash
+//! - Nothing already there is changed: a course without an entry (another device imported it
+//!   and sync brought the course but not yet the library) keeps its title, paper and trash
 //!   state; an existing page gets only the strokes it lacks (matched by identity) and a
-//!   background if it has none.
+//!   background if it has none. A background is written only when a load accepts it.
 //! - A course's and its pages' last change is 0.3's `modified`, so the library lists the
 //!   imported courses in 0.3's order.
-//! - Afterwards the result is read back from the stored documents and compared with the 0.3
-//!   data ([`paigares_import_v03::verify`]); the report names every deviation by position.
+//! - Afterwards the notebooks of this run are read back from the stored documents and compared
+//!   with the 0.3 data ([`paigares_import_v03::verify`]); the report names every deviation by
+//!   position, and the skipped notebooks as info.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -25,6 +30,7 @@ use paigares_import_v03::plan::{PlannedNotebook, plan};
 use paigares_import_v03::verify::{ResultCourse, ResultPage, ResultView};
 use paigares_import_v03::{ids, source, verify};
 use paigares_model::import::{ImportCounts, ImportReport, ImportV03};
+use paigares_model::ops::PageBackground;
 use paigares_model::{ApiError, DocId, ErrorCode, SectionKind, SessionId};
 
 use super::write::value;
@@ -47,14 +53,30 @@ impl Engine {
         })?;
         let plan = plan(&root, self.env.now_ms());
         let mut created = ImportCounts::default();
+        let mut skipped = HashSet::new();
         for nb in &plan.notebooks {
+            if library::imported(&self.library()?, nb.course).is_some() {
+                skipped.insert(nb.course);
+                self.restore_blobs(nb, &mut created)?;
+                continue;
+            }
             self.import_notebook(a.session, nb, &mut created)?;
             // Saved notebook by notebook (see the module documentation); the group the command
             // runs in saves what follows.
             self.end()?;
             self.begin();
         }
-        let view = self.import_view(&plan.notebooks)?;
+        let mut view = self.import_view(&plan.notebooks, &skipped)?;
+        // What the plan says about a skipped notebook was reported when it was imported.
+        let mut deviations = plan.deviations;
+        let skipped_at: HashSet<u32> = plan
+            .notebooks
+            .iter()
+            .filter(|n| skipped.contains(&n.course))
+            .map(|n| n.index)
+            .collect();
+        deviations.retain(|d| !skipped_at.contains(&d.notebook));
+        view.skipped = skipped;
         let mut report = ImportReport {
             ok: false,
             counts: ImportCounts {
@@ -64,11 +86,48 @@ impl Engine {
                 created_blobs: created.created_blobs,
                 ..verify::counts(&root, &view)
             },
-            deviations: plan.deviations,
+            deviations,
         };
         report.deviations.extend(verify::verify(&root, &view));
         report.finish();
         Ok(report)
+    }
+
+    /// Stores a PDF again that a page of a skipped notebook still shows and the store lost.
+    fn restore_blobs(
+        &mut self,
+        nb: &PlannedNotebook,
+        created: &mut ImportCounts,
+    ) -> Result<(), ApiError> {
+        for p in &nb.pages {
+            let Some((file, bg)) = &p.background else {
+                continue;
+            };
+            let shown = self
+                .catalogue
+                .get(&p.id)
+                .is_some_and(|m| m.kind == DocKind::Page)
+                && page::background(&self.doc(p.id)?).is_some_and(|b| b.blob == bg.blob);
+            if shown && self.store_blob(file, bg)? {
+                created.created_blobs += 1;
+            }
+        }
+        Ok(())
+    }
+
+    /// Stores the PDF of a background unless the store has it; true when it stored it.
+    fn store_blob(&mut self, file: &Path, bg: &PageBackground) -> Result<bool, ApiError> {
+        if self.backing.blob_has(&bg.blob).map_err(storage)? {
+            return Ok(false);
+        }
+        let Ok(bytes) = source::read_file(file, source::MAX_PDF_BYTES) else {
+            // Gone or swapped since it was read; the verification reports the page.
+            return Ok(false);
+        };
+        let hash = self.backing.blob_put(&bytes).map_err(storage)?;
+        // A file that changed since it was read is stored under its new hash, which no page
+        // names; the verification reports the page.
+        Ok(hash == bg.blob)
     }
 
     fn import_notebook(
@@ -80,14 +139,8 @@ impl Engine {
         // Blobs first: a document never names a blob that is not stored.
         for p in &nb.pages {
             if let Some((file, bg)) = &p.background
-                && !self.backing.blob_has(&bg.blob).map_err(storage)?
+                && self.store_blob(file, bg)?
             {
-                let bytes = std::fs::read(file).map_err(internal)?;
-                let hash = self.backing.blob_put(&bytes).map_err(storage)?;
-                if hash != bg.blob {
-                    // The file changed while the import ran; the verification reports the page.
-                    continue;
-                }
                 created.created_blobs += 1;
             }
         }
@@ -99,9 +152,6 @@ impl Engine {
             return Err(e);
         }
         let changes = self.finish(txn)?;
-        if changes.is_empty() {
-            return Ok(());
-        }
         self.announce(None, &changes)?;
         // The course's last change is 0.3's, not this run's.
         for doc in touched {
@@ -125,6 +175,13 @@ impl Engine {
         let lib = self.library()?;
         let course = nb.course;
         let conflict = || fail(ErrorCode::Conflict, "error.id_exists");
+        // Imported once: the entry goes into the same change as the course.
+        let imported = library::ImportedEntry { at: now };
+        self.set(
+            txn,
+            slot(library_id, library::IMPORTED, id_key(course.0)),
+            Some(value(&imported)?),
+        )?;
         if library::course(&lib, course).is_none() {
             match self.catalogue.get(&course).map(|m| m.kind) {
                 // Left from an undone creation: the document is there, the course is not.
@@ -210,6 +267,7 @@ impl Engine {
             let page_view = self.view(txn, p.id)?;
             let mut wrote = false;
             if let Some((_, bg)) = &p.background
+                && page::background_valid(bg)
                 && page::background(&page_view).is_none()
                 && self.backing.blob_has(&bg.blob).map_err(storage)?
             {
@@ -250,7 +308,11 @@ impl Engine {
     }
 
     /// The result as the stored documents hold it, for the verification.
-    fn import_view(&mut self, notebooks: &[PlannedNotebook]) -> Result<ResultView, ApiError> {
+    fn import_view(
+        &mut self,
+        notebooks: &[PlannedNotebook],
+        skipped: &HashSet<DocId>,
+    ) -> Result<ResultView, ApiError> {
         let library: Vec<DocId> = self
             .library_list()?
             .courses
@@ -262,7 +324,7 @@ impl Engine {
             library,
             ..ResultView::default()
         };
-        for nb in notebooks {
+        for nb in notebooks.iter().filter(|n| !skipped.contains(&n.course)) {
             let known = library::course(&lib, nb.course).is_some()
                 && self
                     .catalogue

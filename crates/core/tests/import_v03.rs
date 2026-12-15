@@ -1,5 +1,6 @@
 //! `import.legacy` end to end on the synthetic 0.3 set (`paigares_import_v03::synth`): the import
-//! writes through the core, reads back and compares; running it again imports nothing twice.
+//! writes through the core, reads back and compares; running it again skips every notebook it
+//! imported.
 
 use std::sync::Arc;
 
@@ -7,6 +8,7 @@ use paigares_core::{Core, ManualEnv, MemoryBacking, Options};
 use paigares_import_v03::synth;
 use paigares_model::import::{DeviationKind, ImportReport, ImportV03, Severity};
 use paigares_model::ops::*;
+use paigares_model::wire::InkBatch;
 use paigares_model::{CoreRole, SessionId};
 
 const START_MS: u64 = 1_797_400_000_000;
@@ -114,7 +116,8 @@ fn the_synthetic_set_imports_without_loss_and_only_once() {
         .count();
     assert_eq!(page_trash, 2);
 
-    // Again: nothing new, the same report otherwise.
+    // Again: every notebook was imported, so each is skipped; only the unreadable one is
+    // reported again.
     let again = import(&core, dir.path());
     assert!(again.ok, "{}", again.text());
     let a = &again.counts;
@@ -127,7 +130,11 @@ fn the_synthetic_set_imports_without_loss_and_only_once() {
         ),
         (0, 0, 0, 0)
     );
-    assert_eq!(again.deviations, first.deviations);
+    assert_eq!((a.notebooks, a.notebooks_skipped, a.strokes), (0, 7, 0));
+    let kinds: Vec<DeviationKind> = again.deviations.iter().map(|d| d.kind).collect();
+    let mut expected = vec![DeviationKind::NotebookSkipped; 7];
+    expected.insert(5, DeviationKind::NotebookUnreadable);
+    assert_eq!(kinds, expected);
     assert_eq!(core.run(&LibraryList {}, None).unwrap(), library);
 
     // A second device imports the same data into the same documents.
@@ -249,11 +256,227 @@ fn an_import_on_disk_survives_a_restart() {
     let again = import(&core, src.path());
     assert!(again.ok, "{}", again.text());
     assert_eq!(again.counts.created_strokes, 0);
-    assert_eq!(again.counts.strokes_v1, report.counts.strokes_v1);
+    assert_eq!(again.counts.notebooks_skipped, report.counts.notebooks);
     assert!(
         again
             .deviations
             .iter()
-            .any(|d| d.kind == DeviationKind::PaperDiffers)
+            .any(|d| d.kind == DeviationKind::NotebookSkipped)
     );
+}
+
+fn write_json(path: &std::path::Path, v: &serde_json::Value) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, serde_json::to_vec(v).unwrap()).unwrap();
+}
+
+/// A background whose size makes no valid page rectangle is left out and reported; the page
+/// still loads after a restart (review of PR 31, finding 1).
+#[test]
+fn an_invalid_background_is_left_out_and_the_page_loads_after_a_restart() {
+    let src = tempfile::tempdir().unwrap();
+    let nb = src.path().join("x");
+    write_json(
+        &nb.join("notebook.json"),
+        &serde_json::json!({"title": "X", "order": ["p1"]}),
+    );
+    write_json(
+        &nb.join("pages/p1.json"),
+        &serde_json::json!({
+            "strokes": [{"id": 1, "pts": [[10, 10, 0.5], [20, 20, 0.5]]}],
+            "bg": {"file": "0123456789abcdef0123.pdf", "page": 1, "w": 0.0001, "h": 1000}
+        }),
+    );
+    std::fs::create_dir_all(nb.join("files")).unwrap();
+    std::fs::write(
+        nb.join("files/0123456789abcdef0123.pdf"),
+        synth::tiny_pdf(&[(595, 842)]),
+    )
+    .unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let report = {
+        let core = Core::open(CoreRole::Device, data.path()).unwrap();
+        import(&core, src.path())
+    };
+    assert!(report.ok, "{}", report.text());
+    assert!(
+        report
+            .deviations
+            .iter()
+            .any(|d| d.kind == DeviationKind::BackgroundInvalid && d.page == Some(0)),
+        "{}",
+        report.text()
+    );
+    let core = Core::open(CoreRole::Device, data.path()).unwrap();
+    let page = paigares_import_v03::ids::page("x", "p1");
+    let ink = core.ink(&InkPage { page }).unwrap();
+    assert_eq!(ink.records.len(), 1);
+}
+
+/// A trash folder whose name is no title gets a valid one; the trash still lists after a
+/// restart (review of PR 31, finding 2).
+#[test]
+fn a_blank_trash_folder_gets_a_valid_title() {
+    let src = tempfile::tempdir().unwrap();
+    write_json(
+        &src.path().join(".trash/   /notebook.json"),
+        &serde_json::json!({"order": []}),
+    );
+    let data = tempfile::tempdir().unwrap();
+    let report = {
+        let core = Core::open(CoreRole::Device, data.path()).unwrap();
+        import(&core, src.path())
+    };
+    assert!(report.ok, "{}", report.text());
+    let core = Core::open(CoreRole::Device, data.path()).unwrap();
+    let trash = core.run(&TrashList {}, None).unwrap();
+    assert_eq!(trash.items.len(), 1);
+}
+
+/// What the user removed after an import stays removed when the import runs again: a notebook
+/// is imported once (review of PR 31, finding 3).
+#[test]
+fn a_second_import_brings_back_nothing_the_user_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    synth::write(dir.path(), false).unwrap();
+    let backing = MemoryBacking::new();
+    let core = core(&backing);
+    let first = import(&core, dir.path());
+    assert!(first.ok, "{}", first.text());
+    let s = session(&core);
+    let library = core.run(&LibraryList {}, None).unwrap();
+    let thi = library.courses[1].id;
+    let algo = library.courses[2].id;
+    let course = core.run(&CourseGet { course: thi }, None).unwrap();
+    let pages = core
+        .run(
+            &PageList {
+                course: thi,
+                section: course.sections[0].id,
+            },
+            None,
+        )
+        .unwrap();
+    // Erase the first stroke of page 1, purge page 2, purge the course algo.
+    let p1 = pages.pages[0].id;
+    let first_stroke = core.ink(&InkPage { page: p1 }).unwrap().records[0].id;
+    let batch = InkBatch {
+        page: p1,
+        rev: 0,
+        records: vec![],
+    };
+    let _: Applied = core
+        .run(
+            &InkErase {
+                session: s,
+                page: p1,
+                remove: vec![first_stroke],
+                parents: vec![],
+            },
+            Some(&batch),
+        )
+        .unwrap();
+    let p2 = pages.pages[1].id;
+    let _: Applied = core
+        .run(
+            &PageTrash {
+                session: s,
+                page: p2,
+            },
+            None,
+        )
+        .unwrap();
+    let _: Applied = core
+        .run(
+            &CourseTrash {
+                session: s,
+                course: algo,
+            },
+            None,
+        )
+        .unwrap();
+    let _: Purged = core
+        .run(
+            &TrashPurge {
+                session: s,
+                targets: vec![
+                    TrashRef::Page { page: p2 },
+                    TrashRef::Course { course: algo },
+                ],
+            },
+            None,
+        )
+        .unwrap();
+    let before = core.run(&LibraryList {}, None).unwrap();
+    let ink_before = core.ink(&InkPage { page: p1 }).unwrap().records.len();
+
+    let again = import(&core, dir.path());
+    assert!(again.ok, "{}", again.text());
+    let a = &again.counts;
+    assert_eq!(
+        (
+            a.created_courses,
+            a.created_pages,
+            a.created_strokes,
+            a.created_blobs
+        ),
+        (0, 0, 0, 0)
+    );
+    assert!(
+        again
+            .deviations
+            .iter()
+            .all(|d| d.severity == Severity::Info || first.deviations.contains(d)),
+        "{}",
+        again.text()
+    );
+    assert!(
+        again
+            .deviations
+            .iter()
+            .any(|d| d.kind == DeviationKind::NotebookSkipped)
+    );
+    assert_eq!(core.run(&LibraryList {}, None).unwrap(), before);
+    let ink = core.ink(&InkPage { page: p1 }).unwrap();
+    assert_eq!(ink.records.len(), ink_before);
+    assert!(ink.records.iter().all(|r| r.id != first_stroke));
+    let course = core.run(&CourseGet { course: thi }, None).unwrap();
+    assert_eq!(course.sections[0].pages, 3);
+}
+
+/// A notebook added in 0.3 after an import comes with the next run; the others are skipped.
+#[test]
+fn a_new_notebook_comes_with_the_next_run() {
+    let dir = tempfile::tempdir().unwrap();
+    synth::write(dir.path(), false).unwrap();
+    let core = core(&MemoryBacking::new());
+    let first = import(&core, dir.path());
+    write_json(
+        &dir.path().join("new/notebook.json"),
+        &serde_json::json!({"title": "Neu", "modified": "2026-12-14T10:00:00+0100", "order": ["p1"]}),
+    );
+    write_json(
+        &dir.path().join("new/pages/p1.json"),
+        &serde_json::json!({"strokes": [{"id": 1, "pts": [[10, 10, 0.5], [20, 20, 0.5]]}]}),
+    );
+    let again = import(&core, dir.path());
+    assert!(again.ok, "{}", again.text());
+    let a = &again.counts;
+    assert_eq!(
+        (
+            a.notebooks,
+            a.notebooks_skipped,
+            a.created_courses,
+            a.created_strokes
+        ),
+        (1, first.counts.notebooks, 1, 1)
+    );
+    let titles: Vec<String> = core
+        .run(&LibraryList {}, None)
+        .unwrap()
+        .courses
+        .into_iter()
+        .map(|c| c.title)
+        .collect();
+    assert!(titles.contains(&"Neu".to_owned()));
 }

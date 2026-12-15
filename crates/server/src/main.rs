@@ -21,7 +21,8 @@ enum Command {
     /// Run the server.
     Serve(ServeArgs),
     /// Import Paigares 0.3 notes into a data directory and check the result. 0.3 is only read;
-    /// running it again imports nothing twice. Close the app on that data directory first.
+    /// each notebook is imported once, so running it again brings only new ones. Close the app
+    /// on that data directory first.
     #[command(name = "import-v03")]
     ImportV03(ImportArgs),
 }
