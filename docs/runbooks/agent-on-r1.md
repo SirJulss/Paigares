@@ -8,7 +8,7 @@ The owner starts it in the repository on the laptop, at `~/paigares-next/repo`: 
 
 - Never read or write the installed app's data, `~/.local/share/io.github.sirjulss.paigares.dev/`: it holds the owner's notes. Every run of the app gets its own `PAIGARES_DATA_DIR` under `~/paigares-next/`. Since 14 December 2026 that directory also holds WebKit's own storage and cache, in `webkit-data` and `webkit-cache`.
 - Install system packages only after the owner agrees. Everything else stays under `~/paigares-next/`.
-- No commit and no push without asking. Commits follow `CLAUDE.md`, section 5.
+- Work on branches with pull requests, as `CLAUDE.md` says in sections 4 and 5.
 - Screenshots of test data are fine. Screenshots of the owner's notes never leave the laptop, and reports and issues contain no note content.
 - WebDriver writes with the mouse only. Pressure, tilt, the eraser end, the barrel buttons, palm rejection and how writing feels are the owner's to check (`docs/spikes/sp-pen-linux.md`).
 
