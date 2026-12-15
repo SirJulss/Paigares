@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use paigares_doc::DocKind;
-use paigares_model::DocId;
+use paigares_model::{DocId, Hash};
 
 /// A document in the catalogue: everything the lists need without loading the document.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -128,6 +128,18 @@ pub trait Backing: Send {
     fn compact(&mut self, doc: DocId, snapshot: &[u8]) -> Result<(), BackingError>;
     /// A device setting.
     fn kv_get(&mut self, key: &str) -> Result<Option<Vec<u8>>, BackingError>;
+    /// Stores a blob (a PDF, later photos) under its BLAKE3 hash, durably; storing the same
+    /// bytes again changes nothing. A blob is written before the document that names it, so a
+    /// crash in between leaves at most an unused blob. Storage without blobs refuses.
+    fn blob_put(&mut self, bytes: &[u8]) -> Result<Hash, BackingError> {
+        let _ = bytes;
+        Err(BackingError::Other("this storage keeps no blobs".into()))
+    }
+    /// Whether a blob is stored.
+    fn blob_has(&mut self, hash: &Hash) -> Result<bool, BackingError> {
+        let _ = hash;
+        Ok(false)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -140,6 +152,7 @@ struct MemDoc {
 struct MemState {
     docs: BTreeMap<DocId, MemDoc>,
     kv: BTreeMap<String, Vec<u8>>,
+    blobs: BTreeMap<Hash, Vec<u8>>,
     applies: u64,
     fail_at: Option<(u64, BackingError)>,
 }
@@ -291,5 +304,25 @@ impl Backing for MemoryBacking {
 
     fn kv_get(&mut self, key: &str) -> Result<Option<Vec<u8>>, BackingError> {
         Ok(self.state().kv.get(key).cloned())
+    }
+
+    fn blob_put(&mut self, bytes: &[u8]) -> Result<Hash, BackingError> {
+        let hash = Hash::of(bytes);
+        self.state()
+            .blobs
+            .entry(hash)
+            .or_insert_with(|| bytes.to_vec());
+        Ok(hash)
+    }
+
+    fn blob_has(&mut self, hash: &Hash) -> Result<bool, BackingError> {
+        Ok(self.state().blobs.contains_key(hash))
+    }
+}
+
+impl MemoryBacking {
+    /// Drops a stored blob, for tests of a lost blob.
+    pub fn drop_blob(&self, hash: &Hash) {
+        self.state().blobs.remove(hash);
     }
 }

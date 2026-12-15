@@ -13,6 +13,8 @@ import type {
   CourseRename,
   CourseSetPaper,
   CourseTrash,
+  ImportReport,
+  ImportV03,
   InkAdd,
   InkErase,
   InkMoveToPage,
@@ -112,6 +114,11 @@ export interface Api {
   'trash.purge': { req: TrashPurge; res: Purged };
   /** Empties the trash for good. */
   'trash.empty': { req: TrashEmpty; res: Purged };
+  /**
+   * Imports notes of Paigares 0.3 (the version before the rebuild) from a folder and checks
+   * the result.
+   */
+  'import.legacy': { req: ImportV03; res: ImportReport };
 }
 
 /** The wire name of an operation. */
@@ -159,6 +166,7 @@ export const OPS: { readonly [K in OpName]: OpInfo } = {
   'trash.restore': { kind: 'command', bytesIn: false, bytesOut: false, undo: true },
   'trash.purge': { kind: 'command', bytesIn: false, bytesOut: false, undo: false },
   'trash.empty': { kind: 'command', bytesIn: false, bytesOut: false, undo: false },
+  'import.legacy': { kind: 'command', bytesIn: false, bytesOut: false, undo: false },
 };
 
 /** Limits of the contract (crates/model/src/ops.rs). */

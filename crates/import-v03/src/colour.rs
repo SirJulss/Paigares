@@ -50,6 +50,23 @@ pub fn colour(tool: Tool, hex: Option<&str>) -> Colour {
     }
 }
 
+/// Whether [`colour`] keeps the colour exactly: no colour (the tool's own), or one of 0.3's own
+/// colours for that tool (an ink for pens, a highlighter colour for the marker). Anything else
+/// became the nearest one.
+pub fn exact(tool: Tool, hex: Option<&str>) -> bool {
+    let Some(hex) = hex else { return true };
+    let Some(rgb) = parse_hex(hex) else {
+        return false;
+    };
+    if tool == Tool::Highlighter {
+        HIGHLIGHTERS.iter().any(|(c, _)| *c == rgb)
+    } else {
+        // The pencil's own greys (0.3 TOOLS.pencil) are Grey too.
+        INKS.iter().any(|(c, _)| *c == rgb)
+            || (tool == Tool::Pencil && (rgb == 0x9aa3ae || rgb == 0x8b939e))
+    }
+}
+
 /// The default width of a 0.3 tool in 0.01 page units (`TOOLS[tool].width`).
 pub fn default_width(tool: Tool) -> u16 {
     match tool {
@@ -126,6 +143,17 @@ mod tests {
             colour(Tool::Highlighter, None),
             Colour::Highlighter(HighlighterId::Yellow)
         );
+    }
+
+    #[test]
+    fn exact_colours() {
+        assert!(exact(Tool::Fountain, None));
+        assert!(exact(Tool::Fountain, Some("#2453B8")));
+        assert!(!exact(Tool::Fountain, Some("#2453b9")));
+        assert!(!exact(Tool::Fountain, Some("#f5d33f")));
+        assert!(exact(Tool::Highlighter, Some("#f5d33f")));
+        assert!(exact(Tool::Pencil, Some("#9aa3ae")));
+        assert!(!exact(Tool::Ballpoint, Some("blue")));
     }
 
     #[test]

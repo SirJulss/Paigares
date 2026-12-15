@@ -5,6 +5,7 @@
 //! ink_author  StrokeId → UserId (text)
 //! ink_xf      StrokeId → [1] + six f32 LE (a b c d e f); absent = identity
 //! ink_style   StrokeId → [1] + 8 bytes (docs/api/test1.md, "Style override"); absent = the stroke's own
+//! meta.bg     {blob, page, rect}: a PDF page as the background (plan: `meta.bg?{blob, page, rect}`)
 //! ```
 //!
 //! A stroke is on the page while `ink` holds its id. `ink_xf` and `ink_style` entries without a
@@ -12,11 +13,14 @@
 //! readers ignore them, and they apply again if the stroke comes back.
 
 use loro::{LoroDoc, LoroValue};
-use paigares_model::ops::Matrix;
+use paigares_model::ops::{Matrix, PageBackground};
 use paigares_model::wire::{STYLE_LEN, StyleOverride, XF_LEN};
 use paigares_model::{StrokeId, UserId};
 
-use crate::value::{as_bytes, as_str, id_key, map_entries, map_get, map_len, parse_id_key};
+use crate::key;
+use crate::value::{
+    as_bytes, as_str, from_value, id_key, map_entries, map_get, map_len, parse_id_key, to_value,
+};
 
 /// Root map: the strokes.
 pub const INK: &str = "ink";
@@ -26,6 +30,9 @@ pub const INK_AUTHOR: &str = "ink_author";
 pub const INK_XF: &str = "ink_xf";
 /// Root map: the style override of a stroke.
 pub const INK_STYLE: &str = "ink_style";
+
+/// `meta.bg`: the page's PDF background.
+pub const BG: &str = "bg";
 
 /// Version byte of an `ink_xf` entry.
 pub const XF_VERSION: u8 = 1;
@@ -95,6 +102,30 @@ pub fn encode_author(user: UserId) -> LoroValue {
 /// Reads a stored author.
 pub fn decode_author(value: &LoroValue) -> Option<UserId> {
     as_str(value).and_then(parse_id_key).map(UserId)
+}
+
+/// Whether a background is usable: a PDF page from 1 and a finite rectangle of positive size
+/// within ±1e6 units.
+pub fn background_valid(bg: &PageBackground) -> bool {
+    let r = bg.rect;
+    bg.page >= 1
+        && [r.x, r.y, r.w, r.h]
+            .iter()
+            .all(|v| v.is_finite() && v.abs() <= 1e6)
+        && r.w > 0.0
+        && r.h > 0.0
+}
+
+/// The stored form of a background.
+pub fn encode_background(bg: &PageBackground) -> Result<LoroValue, crate::DocError> {
+    to_value(bg)
+}
+
+/// The page's background, if it has a valid one.
+pub fn background(doc: &LoroDoc) -> Option<PageBackground> {
+    map_get(doc, key::META, BG)
+        .and_then(|v| from_value::<PageBackground>(&v))
+        .filter(background_valid)
 }
 
 /// Whether the stroke is on the page.
@@ -178,6 +209,32 @@ mod tests {
         };
         assert_eq!(decode_style(&encode_style(style)), Some(style));
         assert_eq!(as_bytes(&encode_style(style)).unwrap().len(), 9);
+    }
+
+    #[test]
+    fn backgrounds_round_trip() {
+        use paigares_model::Hash;
+        use paigares_model::ops::PageRect;
+        let doc = crate::new_page(paigares_model::DocId::default()).unwrap();
+        assert_eq!(background(&doc), None);
+        let bg = PageBackground {
+            blob: Hash::of(b"%PDF"),
+            page: 2,
+            rect: PageRect {
+                x: 0.0,
+                y: 0.0,
+                w: 1000.0,
+                h: 562.5,
+            },
+        };
+        doc.get_map(key::META)
+            .insert(BG, encode_background(&bg).unwrap())
+            .unwrap();
+        doc.commit();
+        assert_eq!(background(&doc), Some(bg));
+        assert!(!background_valid(&PageBackground { page: 0, ..bg }));
+        let flat = PageRect { h: 0.0, ..bg.rect };
+        assert!(!background_valid(&PageBackground { rect: flat, ..bg }));
     }
 
     #[test]

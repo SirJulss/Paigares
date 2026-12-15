@@ -594,6 +594,11 @@ export class MockBackend implements Backend {
       this.#purge(targets, session);
       return { items: targets.length };
     },
+    // The mock has no folders to read; only the core imports 0.3 notes.
+    'import.legacy': ({ session }) => {
+      this.#session(session);
+      throw fail('not_implemented', 'error.not_implemented');
+    },
   };
 
   // -------------------------------------------------------------------------------------------

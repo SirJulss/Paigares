@@ -14,6 +14,7 @@
 //! - [`api`]: the `/api/v1/hello` answer and the error envelope.
 //! - [`ops`]: the commands, queries and events of Test 1 (the `api!` list), the contract
 //!   between the Svelte UI and the core (`docs/api/test1.md`).
+//! - [`import`]: the 0.3 import command and its report.
 //! - [`wire`]: the bytes of that contract: the call frame and the ink batch v1.
 //!
 //! Rust returns error codes and parameters, never UI text; the UI translates `msg_key` with
@@ -29,6 +30,7 @@ pub mod codegen;
 pub mod enums;
 mod hash;
 pub mod id;
+pub mod import;
 pub mod ops;
 pub mod wire;
 

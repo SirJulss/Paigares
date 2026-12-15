@@ -237,6 +237,14 @@ The editor sends `position.set` when a lecture is ready to write on (it records 
 
 `TrashRef` is `{kind: "course", course}`, `{kind: "section", course, section}` or `{kind: "page", page}`. A `TrashItem` names what the UI shows ("Seite 4, Vorlesung 3, Theoretische Informatik"): `course_title`, `section`, `page_number`, `trashed_at` and `purge_at` (30 days later; the core purges due items when it starts and when the trash is listed). Restoring brings back any trashed course or section above the item, so it is reachable again. Purging a course or section deletes everything in it. Trashing is not destructive (`.ux-profile.md`): no dialog, a 10 s undo toast. Only purge and empty need a named confirmation.
 
+### 6.10 Import from 0.3 (Test 2)
+
+| Name | Kind | Request → response | Undo | Errors |
+| --- | --- | --- | --- | --- |
+| `import.legacy` | command | `{session, root}` → `ImportReport {ok, counts, deviations}` | no | `not_found`: `error.import_folder`; `not_implemented` in the browser build and the mock |
+
+The name has no digits because call frames allow none (§3.1). `root` is a Paigares 0.3 folder (`~/Paigares` or a 0.3 hub's data folder); it is only read. Each notebook becomes a course with one lecture holding its pages in 0.3's order; removed pages and notebooks of the 0.3 trash go to the trash; a page's PDF becomes a blob and its `meta.bg`. Ids derive from the 0.3 data (ADR-0029), so running it again, or on a second device, writes nothing twice. The core saves notebook by notebook and then reads the result back and compares it with the 0.3 data. A `Deviation` is `{notebook, page?, stroke?, kind, severity}`: positions from 0, never content; `severity` is `info` (the documented mapping changed something), `source` (0.3's data is broken there) or `error` (the result differs; `ok` is false). `crates/model/src/import.rs` lists the kinds; `paigares import-v03 <dir> --data <dir> --report <file>` runs it from the command line.
+
 ## 7. Events
 
 `Backend.events(topics, onEvent)`; `Topic` is `{topic: "library" | "prefs" | "trash" | "status"}`, `{topic: "course", course}`, `{topic: "page", page}` or `{topic: "session", session}`.

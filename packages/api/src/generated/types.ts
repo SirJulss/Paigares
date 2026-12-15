@@ -422,6 +422,64 @@ export type CourseTrash = {
 };
 
 /**
+ * One deviation, named by position only.
+ */
+export type Deviation = {
+  /**
+   * The notebook's index in the import order, from 0.
+   */
+  notebook: number;
+  /**
+   * The page's index in its notebook, from 0.
+   */
+  page?: number | null;
+  /**
+   * The stroke's index in the page's 0.3 stroke list, from 0.
+   */
+  stroke?: number | null;
+  /**
+   * What differs.
+   */
+  kind: DeviationKind;
+  /**
+   * How much it matters.
+   */
+  severity: Severity;
+};
+
+/**
+ * What differs.
+ */
+export type DeviationKind =
+  | 'notebook_unreadable'
+  | 'page_unreadable'
+  | 'page_file_missing'
+  | 'stroke_empty'
+  | 'stroke_coordinate'
+  | 'background_file_missing'
+  | 'background_invalid'
+  | 'title_changed'
+  | 'stroke_split'
+  | 'colour_approximated'
+  | 'width_default'
+  | 'paper_differs'
+  | 'course_lost'
+  | 'course_order'
+  | 'title_differs'
+  | 'page_lost'
+  | 'page_order'
+  | 'stroke_lost'
+  | 'stroke_extra'
+  | 'stroke_order'
+  | 'point_moved'
+  | 'pressure_changed'
+  | 'tool_changed'
+  | 'colour_changed'
+  | 'width_changed'
+  | 'background_lost'
+  | 'image_differs';
+
+/**
  * A paired device.
  */
 export type DeviceId = string;
@@ -540,6 +598,96 @@ export type HighlighterId = 'yellow' | 'green' | 'blue' | 'pink' | 'orange';
  * A 128-bit id (UUID layout). The text form is 26 characters of Crockford base32.
  */
 export type Id = string;
+
+/**
+ * Counts of the import. "Source" counts what 0.3 holds and could be read; the others what the
+ * result holds or what this run created.
+ */
+export type ImportCounts = {
+  /**
+   * Notebooks read (live and trashed).
+   */
+  notebooks: number;
+  /**
+   * Of these, notebooks in the 0.3 trash; they become courses in the trash.
+   */
+  notebooks_trashed: number;
+  /**
+   * Pages read (live and removed).
+   */
+  pages: number;
+  /**
+   * Of these, removed pages (`pages/.deleted`); they become pages in the trash.
+   */
+  pages_removed: number;
+  /**
+   * 0.3 strokes read.
+   */
+  strokes: number;
+  /**
+   * Points of those strokes.
+   */
+  points: number;
+  /**
+   * Strokes in format v1 the result holds for them (a split stroke counts once per part).
+   */
+  strokes_v1: number;
+  /**
+   * Pages with a PDF background.
+   */
+  backgrounds: number;
+  /**
+   * Courses this run created; 0 when the import ran before.
+   */
+  created_courses: number;
+  /**
+   * Pages this run created.
+   */
+  created_pages: number;
+  /**
+   * Strokes this run wrote.
+   */
+  created_strokes: number;
+  /**
+   * Blobs this run stored.
+   */
+  created_blobs: number;
+};
+
+/**
+ * What the import did and how the result compares with the 0.3 data.
+ */
+export type ImportReport = {
+  /**
+   * True when no deviation has the severity `error`: nothing was lost, moved or changed
+   * beyond the documented mapping.
+   */
+  ok: boolean;
+  /**
+   * The counts.
+   */
+  counts: ImportCounts;
+  /**
+   * Every deviation, in the order of notebook, page and stroke.
+   */
+  deviations: Array<Deviation>;
+};
+
+/**
+ * Imports the Paigares 0.3 notes under `root` (a `~/Paigares` folder or the data folder of a
+ * 0.3 hub) and checks the result against them. 0.3 is only read. Running it again imports
+ * nothing twice: ids are derived from the 0.3 data (ADR-0029). Not part of the undo journal.
+ */
+export type ImportV03 = {
+  /**
+   * The session.
+   */
+  session: SessionId;
+  /**
+   * The 0.3 folder: notebooks in `<slug>/`, deleted notebooks in `.trash/`.
+   */
+  root: string;
+};
 
 /**
  * Adds strokes to a page: the ink batch next to the arguments holds them, with ids the session
@@ -1558,6 +1706,11 @@ export type SessionOpened = {
    */
   undo_limit: number;
 };
+
+/**
+ * How much a deviation matters.
+ */
+export type Severity = 'info' | 'source' | 'error';
 
 /**
  * Quota and usage of the signed-in person.
