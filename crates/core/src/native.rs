@@ -1,17 +1,20 @@
 //! The SQLite backing of devices and the server (`paigares-store`).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use paigares_doc::DocKind;
-use paigares_model::DocId;
-use paigares_store::{Db, DeviceKv, Op, StoreError, UpdateMeta};
+use paigares_model::{DocId, Hash};
+use paigares_store::{BlobState, BlobStore, Db, DeviceKv, FsBlobStore, Op, StoreError, UpdateMeta};
 
 use crate::backing::{Backing, BackingError, DocMeta, StoredDoc, Write};
 
-/// A replica's SQLite database as the core's storage.
+/// A replica's SQLite database as the core's storage, with its blobs in `blobs/` next to it.
 #[derive(Debug)]
 pub struct SqliteBacking {
     db: Db,
+    blob_dir: PathBuf,
+    /// Opened on the first blob, so a data folder without blobs gets no `blobs/`.
+    blobs: Option<FsBlobStore>,
 }
 
 impl SqliteBacking {
@@ -21,6 +24,8 @@ impl SqliteBacking {
     pub fn open(path: &Path) -> Result<SqliteBacking, BackingError> {
         Ok(SqliteBacking {
             db: Db::open(path).map_err(error)?,
+            blob_dir: path.with_file_name("blobs"),
+            blobs: None,
         })
     }
 
@@ -133,5 +138,32 @@ impl Backing for SqliteBacking {
 
     fn kv_get(&mut self, key: &str) -> Result<Option<Vec<u8>>, BackingError> {
         self.db.get(key).map_err(error)
+    }
+
+    fn blob_put(&mut self, bytes: &[u8]) -> Result<Hash, BackingError> {
+        if self.blobs.is_none() {
+            let store = FsBlobStore::open(&self.blob_dir).map_err(|e| error(e.into()))?;
+            self.blobs = Some(store);
+        }
+        let store = self
+            .blobs
+            .as_ref()
+            .ok_or_else(|| BackingError::Other("no blob store".into()))?;
+        store
+            .put(None, &mut &bytes[..])
+            .map(|meta| meta.hash)
+            .map_err(error)
+    }
+
+    fn blob_has(&mut self, hash: &Hash) -> Result<bool, BackingError> {
+        let store = match &self.blobs {
+            Some(s) => s,
+            None if self.blob_dir.is_dir() => {
+                let store = FsBlobStore::open(&self.blob_dir).map_err(|e| error(e.into()))?;
+                self.blobs.insert(store)
+            }
+            None => return Ok(false),
+        };
+        Ok(store.state(hash) == BlobState::Present)
     }
 }

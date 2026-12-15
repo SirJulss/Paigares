@@ -17,9 +17,11 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::Hash;
 use crate::api::ApiError;
 use crate::enums::{HighlighterId, InkId, PaperFormat, PaperPattern, SectionKind, Tool};
 use crate::id::{DocId, Id, SectionId, SessionId, StrokeId, UserId};
+use crate::import::{ImportReport, ImportV03};
 use crate::wire::Binary;
 
 // ---------------------------------------------------------------------------------------------
@@ -87,6 +89,19 @@ pub struct PageRect {
     pub w: f32,
     /// Height.
     pub h: f32,
+}
+
+/// A page's PDF background (plan, page `meta.bg?{blob, page, rect}`): page `page` of the PDF
+/// stored as blob `blob`, drawn into `rect` in page units.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct PageBackground {
+    /// The PDF's BLAKE3 hash.
+    pub blob: Hash,
+    /// The PDF page, from 1.
+    pub page: u32,
+    /// Where it is drawn on the page.
+    pub rect: PageRect,
 }
 
 /// A 2×3 affine matrix in page units, `[a, b, c, d, e, f]` as in `DOMMatrix`:
@@ -1458,6 +1473,10 @@ api! {
     command "trash.purge" TrashPurge => Purged, no_undo;
     /// Empties the trash for good.
     command "trash.empty" TrashEmpty => Purged, no_undo;
+
+    /// Imports notes of Paigares 0.3 (the version before the rebuild) from a folder and checks
+    /// the result.
+    command "import.legacy" ImportV03 => ImportReport, no_undo;
 }
 
 #[cfg(test)]

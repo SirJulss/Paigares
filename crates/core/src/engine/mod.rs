@@ -13,6 +13,8 @@
 //!   dropped from memory and read again from the backing, the journals are put back, and every
 //!   command of the group fails: memory never runs ahead of the disk.
 
+#[cfg(feature = "native")]
+mod import;
 mod ink;
 mod read;
 mod undo;
@@ -1111,6 +1113,11 @@ impl Engine {
             Call::TrashRestore(a) => json(&self.trash_restore(a)?),
             Call::TrashPurge(a) => json(&self.trash_purge(a)?),
             Call::TrashEmpty(a) => json(&self.trash_empty(a)?),
+            #[cfg(feature = "native")]
+            Call::ImportV03(a) => json(&self.import_v03(a)?),
+            // The browser build reads no folders.
+            #[cfg(not(feature = "native"))]
+            Call::ImportV03(_) => Err(fail(ErrorCode::NotImplemented, "error.not_implemented")),
         }
     }
 

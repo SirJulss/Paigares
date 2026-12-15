@@ -146,6 +146,21 @@ fn check_page(doc: &LoroDoc) -> Result<(), Invalid> {
         return Err(Invalid::Meta("notebook is missing or not an id".into()));
     }
     no_private_containers(doc)?;
+    if let Some(v) = map_get(doc, key::META, page::BG) {
+        let bg: paigares_model::ops::PageBackground =
+            parses(&v).map_err(|reason| Invalid::Entry {
+                map: key::META,
+                key: page::BG.to_owned(),
+                reason,
+            })?;
+        if !page::background_valid(&bg) {
+            return Err(Invalid::Entry {
+                map: key::META,
+                key: page::BG.to_owned(),
+                reason: "not a PDF page from 1 with a finite rectangle of positive size",
+            });
+        }
+    }
     let authors = doc.get_map(page::INK_AUTHOR);
     each(doc, page::INK, |k, v| {
         id_keyed(k)?;

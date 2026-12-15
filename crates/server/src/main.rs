@@ -20,6 +20,24 @@ struct Cli {
 enum Command {
     /// Run the server.
     Serve(ServeArgs),
+    /// Import Paigares 0.3 notes into a data directory and check the result. 0.3 is only read;
+    /// running it again imports nothing twice. Close the app on that data directory first.
+    #[command(name = "import-v03")]
+    ImportV03(ImportArgs),
+}
+
+#[derive(Debug, Args)]
+struct ImportArgs {
+    /// The 0.3 folder (`~/Paigares`, or the data folder of a 0.3 hub).
+    #[arg(value_name = "DIR")]
+    root: PathBuf,
+    /// The Paigares data directory to import into (the app's `PAIGARES_DATA_DIR`).
+    #[arg(long, value_name = "DIR")]
+    data: PathBuf,
+    /// Write the report as JSON to this file. It names places (notebook, page, stroke), never
+    /// note content.
+    #[arg(long, value_name = "FILE")]
+    report: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]
@@ -41,6 +59,49 @@ fn main() -> ExitCode {
         .init();
     match cli.command {
         Command::Serve(args) => run_serve(args),
+        Command::ImportV03(args) => run_import(args),
+    }
+}
+
+/// Exit codes: 0 when the result matches the 0.3 data, 1 when the report has an error
+/// deviation, 2 when the import could not run.
+fn run_import(args: ImportArgs) -> ExitCode {
+    use paigares_core::Core;
+    use paigares_model::CoreRole;
+    use paigares_model::import::ImportV03;
+    use paigares_model::ops::SessionOpen;
+
+    let result = Core::open(CoreRole::Device, &args.data).and_then(|core| {
+        let session = core.run(&SessionOpen {}, None)?.session;
+        core.run(
+            &ImportV03 {
+                session,
+                root: args.root.to_string_lossy().into_owned(),
+            },
+            None,
+        )
+    });
+    let report = match result {
+        Ok(report) => report,
+        Err(e) => {
+            eprintln!("paigares: the import failed: {e} {:?}", e.params);
+            return ExitCode::from(2);
+        }
+    };
+    print!("{}", report.text());
+    if let Some(path) = &args.report {
+        let written = serde_json::to_vec_pretty(&report)
+            .map_err(std::io::Error::other)
+            .and_then(|json| std::fs::write(path, json));
+        if let Err(e) = written {
+            eprintln!("paigares: cannot write the report {}: {e}", path.display());
+            return ExitCode::from(2);
+        }
+    }
+    if report.ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
     }
 }
 
