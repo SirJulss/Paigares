@@ -565,7 +565,10 @@ impl Engine {
             .map(|m| m.id)
             .collect();
         for doc in orphans {
-            self.delete_doc(doc);
+            // A document from another device waits for its course to arrive by sync.
+            if self.only_mine(doc) {
+                self.delete_doc(doc);
+            }
         }
         let now = self.env.now_ms();
         let due: Vec<TrashRef> = library::courses(&lib)
@@ -592,7 +595,10 @@ impl Engine {
             .map(|m| m.id)
             .collect();
         for doc in orphans {
-            self.delete_doc(doc);
+            // A page from another device waits for its index entry to arrive by sync.
+            if self.only_mine(doc) {
+                self.delete_doc(doc);
+            }
         }
         let now = self.env.now_ms();
         let due: Vec<TrashRef> = notebook::trash(nb)

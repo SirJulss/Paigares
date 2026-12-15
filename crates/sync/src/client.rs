@@ -21,7 +21,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use paigares_doc::loro::VersionVector;
 use paigares_model::{DocId, ErrorCode, ReadingRoute, UserId};
 
 use crate::link::{Inbox, Link, Source, ahead, decode_vv, encode_vv, update_end};
@@ -533,7 +532,7 @@ impl Client {
                 out
             }
             Imported::Pending => {
-                let vv = store.version(doc).unwrap_or_else(VersionVector::default);
+                let vv = store.version(doc).unwrap_or_default();
                 vec![Frame::Want {
                     doc,
                     vv: encode_vv(&vv),

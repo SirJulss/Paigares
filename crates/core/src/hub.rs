@@ -1,0 +1,358 @@
+//! The core in the role hub: the home server's documents behind the sync protocol.
+//!
+//! [`HubCore`] is what [`paigares_sync::Hub`] stores into: every batch is checked on a fork
+//! ([`paigares_sync::validate::check_batch`]: shape, page limits, peer binding, `ink_author`),
+//! then imported, saved with the next `hub_seq` in one atomic write, and only then
+//! acknowledged. Documents load on first use and at most 256 stay in memory (plan, "Pflege").
+//!
+//! This is the stub for Test 2: one account, so every document is the owner's. Accounts,
+//! access control, the persisted peer table and the server's purge come with the server.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use paigares_doc::loro::{ExportMode, LoroDoc};
+use paigares_doc::validate::{Invalid, check_doc};
+use paigares_model::{ApiError, DocId, Role, UserId};
+use paigares_sync::validate::{Limits, Rejection, check_batch};
+use paigares_sync::{Author, HubStore, Imported, Source, VersionVector};
+
+use crate::backing::{Backing, BackingError, DocMeta, Write};
+use crate::engine::internal;
+use crate::env::Env;
+
+/// The file name of the server's database inside its data directory (architecture §5.1).
+pub const HUB_DATABASE_FILE: &str = "paigares.sqlite";
+
+/// Tunables of a hub; the defaults are the plan's values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HubOptions {
+    /// A document gets a snapshot after this many updates.
+    pub snapshot_updates: u32,
+    /// ... or after this many bytes of updates.
+    pub snapshot_bytes: u64,
+    /// Documents kept in memory.
+    pub max_loaded: usize,
+    /// The batch and page limits.
+    pub limits: Limits,
+}
+
+impl Default for HubOptions {
+    fn default() -> HubOptions {
+        HubOptions {
+            snapshot_updates: 500,
+            snapshot_bytes: 1024 * 1024,
+            max_loaded: 256,
+            limits: Limits::default(),
+        }
+    }
+}
+
+struct HubDoc {
+    doc: LoroDoc,
+    /// Stored bytes: the snapshot and the updates after it.
+    size: u64,
+    used: u64,
+}
+
+/// The documents of a home server.
+pub struct HubCore {
+    backing: Box<dyn Backing>,
+    env: Arc<dyn Env>,
+    opts: HubOptions,
+    catalogue: HashMap<DocId, DocMeta>,
+    docs: HashMap<DocId, HubDoc>,
+    head: u64,
+    /// Peers bound to a person by their first batch.
+    bound: HashMap<u64, UserId>,
+    tick: u64,
+}
+
+impl std::fmt::Debug for HubCore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HubCore")
+            .field("docs", &self.catalogue.len())
+            .field("head", &self.head)
+            .finish()
+    }
+}
+
+fn storage(e: BackingError) -> String {
+    e.to_string()
+}
+
+impl HubCore {
+    /// Opens the hub on its storage.
+    pub fn open(
+        mut backing: Box<dyn Backing>,
+        env: Arc<dyn Env>,
+        opts: HubOptions,
+    ) -> Result<HubCore, ApiError> {
+        let catalogue: HashMap<DocId, DocMeta> = backing
+            .catalogue()
+            .map_err(internal)?
+            .into_iter()
+            .map(|m| (m.id, m))
+            .collect();
+        let head = catalogue.values().map(|m| m.hub_seq).max().unwrap_or(0);
+        Ok(HubCore {
+            backing,
+            env,
+            opts,
+            catalogue,
+            docs: HashMap::new(),
+            head,
+            bound: HashMap::new(),
+            tick: 0,
+        })
+    }
+
+    /// Opens the hub on `<dir>/paigares.sqlite`, creating the directory and the database.
+    #[cfg(feature = "native")]
+    pub fn open_dir(dir: &std::path::Path) -> Result<HubCore, ApiError> {
+        crate::private_dir(dir).map_err(internal)?;
+        let backing =
+            crate::SqliteBacking::open(&dir.join(HUB_DATABASE_FILE)).map_err(internal)?;
+        HubCore::open(
+            Box::new(backing),
+            Arc::new(crate::SystemEnv),
+            HubOptions::default(),
+        )
+    }
+
+    /// Every document held, by id.
+    pub fn held(&self) -> Vec<DocId> {
+        let mut ids: Vec<DocId> = self.catalogue.keys().copied().collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    fn load(&mut self, id: DocId) -> Result<&HubDoc, String> {
+        self.tick += 1;
+        if !self.docs.contains_key(&id) {
+            let meta = self
+                .catalogue
+                .get(&id)
+                .copied()
+                .ok_or_else(|| format!("document {id} is not here"))?;
+            let stored = self
+                .backing
+                .load(id)
+                .map_err(storage)?
+                .ok_or_else(|| format!("document {id} has no data"))?;
+            let doc = LoroDoc::new();
+            let mut size = 0u64;
+            if let Some(snapshot) = &stored.snapshot {
+                size += snapshot.len() as u64;
+                doc.import(snapshot).map_err(|e| e.to_string())?;
+            }
+            if !stored.updates.is_empty() {
+                size += stored.updates.iter().map(|u| u.len() as u64).sum::<u64>();
+                let status = doc
+                    .import_batch(&stored.updates)
+                    .map_err(|e| e.to_string())?;
+                if status.pending.is_some() {
+                    return Err(format!("document {id} misses updates"));
+                }
+            }
+            check_doc(&doc, Some(meta.kind)).map_err(|e| format!("document {id}: {e}"))?;
+            self.evict();
+            self.docs.insert(
+                id,
+                HubDoc {
+                    doc,
+                    size,
+                    used: self.tick,
+                },
+            );
+        }
+        let tick = self.tick;
+        let entry = self
+            .docs
+            .get_mut(&id)
+            .ok_or_else(|| format!("document {id} is not loaded"))?;
+        entry.used = tick;
+        Ok(entry)
+    }
+
+    fn evict(&mut self) {
+        while self.docs.len() >= self.opts.max_loaded.max(1) {
+            let Some(oldest) = self.docs.iter().min_by_key(|(_, d)| d.used).map(|(k, _)| *k)
+            else {
+                break;
+            };
+            self.docs.remove(&oldest);
+        }
+    }
+
+    /// The whole state of a document, for checks and tools.
+    pub fn snapshot(&mut self, id: DocId) -> Result<Vec<u8>, String> {
+        let d = self.load(id)?;
+        d.doc
+            .export(ExportMode::Snapshot)
+            .map_err(|e| e.to_string())
+    }
+
+    fn store(&mut self, doc: DocId, bytes: &[u8], author: &Author) -> Result<Imported, String> {
+        let known = self.catalogue.get(&doc).copied();
+        let (base, size) = match known {
+            Some(_) => {
+                let d = self.load(doc)?;
+                (Some(d.doc.clone()), d.size)
+            }
+            None => (None, 0),
+        };
+        let bound = &self.bound;
+        let checked = match check_batch(
+            base.as_ref(),
+            bytes,
+            author,
+            &|p| bound.get(&p).copied(),
+            size,
+            &self.opts.limits,
+        ) {
+            Ok(c) => c,
+            Err(Rejection::Invalid(Invalid::Pending)) => return Ok(Imported::Pending),
+            Err(e) => return Ok(Imported::Rejected(e.to_string())),
+        };
+        if !checked.changed {
+            return Ok(Imported::Applied { changed: false });
+        }
+        let now = self.env.now_ms();
+        let main = base.unwrap_or_default();
+        let from = main.oplog_vv();
+        let status = main.import(bytes).map_err(|e| e.to_string())?;
+        if status.pending.is_some() {
+            return Err(format!("document {doc}: a checked batch misses changes"));
+        }
+        let data = main
+            .export(ExportMode::updates(&from))
+            .map_err(|e| e.to_string())?;
+        let seq = self.head + 1;
+        let mut writes = Vec::new();
+        if known.is_none() {
+            writes.push(Write::Create {
+                doc,
+                kind: checked.kind,
+                parent: checked.parent,
+                at: now,
+            });
+        }
+        writes.push(Write::Append {
+            doc,
+            data: data.clone(),
+            peer: 0,
+            at: now,
+        });
+        writes.push(Write::HubSeq { doc, seq });
+        if let Err(e) = self.backing.apply(writes) {
+            // The replica in memory ran ahead of the disk: read it again next time.
+            self.docs.remove(&doc);
+            return Ok(Imported::Failed(storage(e)));
+        }
+        self.head = seq;
+        for p in checked.peers {
+            self.bound.entry(p).or_insert(author.user);
+        }
+        let meta = self.catalogue.entry(doc).or_insert(DocMeta {
+            id: doc,
+            kind: checked.kind,
+            parent: checked.parent,
+            tail_n: 0,
+            tail_bytes: 0,
+            rev: 0,
+            strokes: 0,
+            ink_bottom: 0.0,
+            updated: now,
+            hub_seq: seq,
+        });
+        meta.tail_n += 1;
+        meta.tail_bytes += data.len() as u64;
+        meta.updated = now;
+        meta.hub_seq = seq;
+        let compact =
+            meta.tail_n >= self.opts.snapshot_updates || meta.tail_bytes >= self.opts.snapshot_bytes;
+        self.tick += 1;
+        let size = size + data.len() as u64;
+        self.evict_unless(doc);
+        self.docs.insert(
+            doc,
+            HubDoc {
+                doc: main.clone(),
+                size,
+                used: self.tick,
+            },
+        );
+        if compact
+            && let Ok(snapshot) = main.export(ExportMode::Snapshot)
+            && self.backing.compact(doc, &snapshot).is_ok()
+        {
+            if let Some(m) = self.catalogue.get_mut(&doc) {
+                (m.tail_n, m.tail_bytes) = (0, 0);
+            }
+            if let Some(d) = self.docs.get_mut(&doc) {
+                d.size = snapshot.len() as u64;
+            }
+        }
+        Ok(Imported::Applied { changed: true })
+    }
+
+    fn evict_unless(&mut self, keep: DocId) {
+        if !self.docs.contains_key(&keep) {
+            self.evict();
+        }
+    }
+}
+
+impl Source for HubCore {
+    fn version(&mut self, doc: DocId) -> Option<VersionVector> {
+        if !self.catalogue.contains_key(&doc) {
+            return None;
+        }
+        self.load(doc).ok().map(|d| d.doc.oplog_vv())
+    }
+
+    fn export(&mut self, doc: DocId, since: &VersionVector) -> Result<Vec<u8>, String> {
+        let d = self.load(doc)?;
+        d.doc
+            .export(ExportMode::updates(since))
+            .map_err(|e| e.to_string())
+    }
+}
+
+impl HubStore for HubCore {
+    fn head(&mut self) -> u64 {
+        self.head
+    }
+
+    fn changes(&mut self, _user: UserId, since: u64, limit: usize) -> Vec<(DocId, u64)> {
+        let mut list: Vec<(DocId, u64)> = self
+            .catalogue
+            .values()
+            .filter(|m| m.hub_seq > since)
+            .map(|m| (m.id, m.hub_seq))
+            .collect();
+        list.sort_unstable_by_key(|(_, s)| *s);
+        list.truncate(limit);
+        list
+    }
+
+    fn role(&mut self, _user: UserId, _doc: DocId) -> Option<Role> {
+        // One account in Test 2: every document is the owner's.
+        Some(Role::Owner)
+    }
+
+    fn import(&mut self, doc: DocId, bytes: &[u8], author: &Author) -> Imported {
+        match self.store(doc, bytes, author) {
+            Ok(i) => i,
+            Err(e) => {
+                self.docs.remove(&doc);
+                Imported::Failed(e)
+            }
+        }
+    }
+
+    fn seq(&mut self, doc: DocId) -> u64 {
+        self.catalogue.get(&doc).map_or(0, |m| m.hub_seq)
+    }
+}

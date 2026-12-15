@@ -75,6 +75,7 @@ impl Backing for SqliteBacking {
                     strokes: row.strokes,
                     ink_bottom: row.ink_bottom,
                     updated: row.updated,
+                    hub_seq: row.hub_seq,
                 })
             })
             .collect()
@@ -125,6 +126,7 @@ impl Backing for SqliteBacking {
                     ink_bottom,
                     updated,
                 },
+                Write::HubSeq { doc, seq } => Op::HubSeq { doc, seq },
                 Write::Delete { doc } => Op::Delete { doc },
                 Write::KvPut { key, value } => Op::KvPut { key, value },
             })
