@@ -43,7 +43,7 @@ class FakeElement {
 const DPR = 2;
 const px = (v: string | undefined) => Number.parseFloat(v ?? 'NaN');
 
-function setup(view = { x: 0, y: 0, zoom: 1 }) {
+function setup(view = { x: 0, y: 0, zoom: 1 }, dpr = DPR) {
   const stage = new FakeElement();
   const sent: ToRenderer[] = [];
   const layer = new TileLayer(stage as unknown as HTMLElement, (m) => sent.push(m), {
@@ -51,7 +51,7 @@ function setup(view = { x: 0, y: 0, zoom: 1 }) {
   });
   // The view first: before the viewport is known no tile is made.
   layer.setView(view);
-  layer.setViewport(800, 600, DPR, 5000);
+  layer.setViewport(800, 600, dpr, 5000);
   const tiles = () => stage.children.filter((c) => c !== (layer.units as unknown as FakeElement));
   return { stage, layer, tiles };
 }
@@ -107,5 +107,30 @@ describe('the tile layer', () => {
     const { layer } = setup({ x: 0, y: 0, zoom: 1.5 });
     const units = layer.units as unknown as FakeElement;
     expect(units.style['transform']).toBe(`scale(${(scaleOf(1.5) * DPR) / DPR})`);
+  });
+
+  it('lays the tiles out again when the pixel ratio changes at the same zoom', () => {
+    // At 1.25 a tile is 409.6 CSS px; at 1.5 that would be 614.4 device px, off the grid.
+    const { layer, tiles } = setup({ x: 0, y: 0, zoom: 1 }, 1.25);
+    expect(tiles().length).toBeGreaterThan(0);
+    layer.setViewport(800, 600, 1.5, 5000);
+    for (const t of tiles()) {
+      for (const side of ['left', 'top', 'width', 'height']) {
+        const d = px(t.style[side]) * 1.5;
+        expect(Math.abs(d - Math.round(d)), `${side} ${t.style[side]}`).toBeLessThan(1e-6);
+      }
+    }
+  });
+
+  it('settles a zoom that came while the pen was down at the lift', () => {
+    const { stage, layer } = setup();
+    layer.setFrozen(true);
+    layer.setView({ x: 0, y: 0, zoom: 1.5 });
+    vi.advanceTimersByTime(500);
+    // No layout while the pen is down: the old tiles stretch.
+    expect(stage.style['transform']).toBe('translate(0px, 0px) scale(1.5)');
+    layer.setFrozen(false);
+    expect(stage.style['transform']).toBe('translate(0px, 0px)');
+    expect(layer.units.style.transform).toBe(`scale(${scaleOf(1.5)})`);
   });
 });
