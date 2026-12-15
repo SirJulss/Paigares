@@ -39,7 +39,13 @@ fn one_page(root: &Path) -> std::path::PathBuf {
 fn every_planned_title_is_a_valid_title() {
     let dir = tempfile::tempdir().unwrap();
     synth::write(dir.path(), false).unwrap();
-    for name in ["   ", "\u{7}", "-"] {
+    // Names of only blanks or control characters exist only on Unix; Windows refuses them.
+    let names: &[&str] = if cfg!(unix) {
+        &["   ", "\u{7}", "-"]
+    } else {
+        &["-", "_"]
+    };
+    for name in names {
         write_json(
             &dir.path().join(".trash").join(name).join("notebook.json"),
             &serde_json::json!({"order": []}),
