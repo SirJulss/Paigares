@@ -64,26 +64,15 @@ impl Replicas for Dev {
     }
 }
 
-/// 150 small pending documents and one 15 MiB page (61 parts) after them: the first burst
-/// spends the bucket, the page gets SlowDown, and every later attempt finds only ~50 tokens
-/// (one second of refill at a one-second tick) for 61 parts.
-#[test]
-fn a_large_batch_gets_through_after_slow_down() {
-    let l = LoroDoc::new();
-    l.get_map("m").insert("k", 1).unwrap();
-    l.commit();
-    let mut dev = Dev {
-        docs: BTreeMap::new(),
-        vv: l.oplog_vv(),
-    };
-    for i in 0..150u128 {
-        dev.docs.insert(DocId(Id::from_u128(i + 1)), 100);
-    }
-    let big = DocId(Id::from_u128(1000));
-    dev.docs.insert(big, 15 * 1024 * 1024);
-    let mut store = HubSide {
-        stored: BTreeMap::new(),
-    };
+/// Runs a hub and one client against each other for up to `seconds`: every frame is delivered
+/// at once, then the clock moves one second and both sides tick. Stops early once `done`.
+/// Answers the seconds taken and the `SlowDown` frames seen.
+fn run(
+    dev: &mut Dev,
+    store: &mut HubSide,
+    seconds: u32,
+    done: impl Fn(&HubSide) -> bool,
+) -> (u32, usize) {
     let mut hub = Hub::new(HubConfig::new("0.4.0", "0.4.0-alpha.0"));
     let mut client = Client::new(
         ClientConfig::new("0.4.0-alpha.0", "linux", 1, ReadingRoute::Auto),
@@ -97,16 +86,15 @@ fn a_large_batch_gets_through_after_slow_down() {
     hub.open(1, who, now);
     let mut to_hub: Vec<Frame> = client.connect(now);
     let mut slow = 0;
-    for _round in 0..120 {
-        // Deliver everything both ways until quiet, then tick one second later.
-        loop {
-            if to_hub.is_empty() {
-                break;
-            }
+    for second in 0..seconds {
+        if done(store) {
+            return (second, slow);
+        }
+        while !to_hub.is_empty() {
             let mut to_client = Vec::new();
             for f in std::mem::take(&mut to_hub) {
                 let f = Frame::decode(&f.encode()).unwrap();
-                for o in hub.receive(1, f, &mut store, now) {
+                for o in hub.receive(1, f, store, now) {
                     if let Out::Send(_, fr) = o {
                         if matches!(fr, Frame::SlowDown { .. }) {
                             slow += 1;
@@ -116,24 +104,84 @@ fn a_large_batch_gets_through_after_slow_down() {
                 }
             }
             for f in to_client {
-                to_hub.extend(client.receive(f, &mut dev, now));
+                to_hub.extend(client.receive(f, dev, now));
             }
         }
         now += 1000;
-        for o in hub.tick(&mut store, now) {
+        for o in hub.tick(store, now) {
             if let Out::Send(_, fr) = o {
-                to_hub.extend(client.receive(fr, &mut dev, now));
+                to_hub.extend(client.receive(fr, dev, now));
             }
         }
-        to_hub.extend(client.tick(&mut dev, now));
+        to_hub.extend(client.tick(dev, now));
     }
+    (seconds, slow)
+}
+
+fn device(docs: impl IntoIterator<Item = (u128, usize)>) -> Dev {
+    let l = LoroDoc::new();
+    l.get_map("m").insert("k", 1).unwrap();
+    l.commit();
+    Dev {
+        docs: docs
+            .into_iter()
+            .map(|(id, len)| (DocId(Id::from_u128(id)), len))
+            .collect(),
+        vv: l.oplog_vv(),
+    }
+}
+
+fn hub_side() -> HubSide {
+    HubSide {
+        stored: BTreeMap::new(),
+    }
+}
+
+/// 400 small pending documents and one 15 MiB page (61 parts) after them: the small ones
+/// spend the burst of 200 batches, the page gets SlowDown, and every later attempt finds only
+/// ~50 tokens (one second of refill at a one-second tick) for 61 parts.
+#[test]
+fn a_large_batch_gets_through_after_slow_down() {
+    let big = DocId(Id::from_u128(1000));
+    let mut dev = device((1..=400).map(|i| (i, 100)).chain([(1000, 15 << 20)]));
+    let mut store = hub_side();
+    let (_, slow) = run(&mut dev, &mut store, 120, |_| false);
     let small = store.stored.keys().filter(|d| **d != big).count();
-    assert_eq!(small, 150);
+    assert_eq!(small, 400);
     assert!(slow > 0, "the test must reach SlowDown");
     assert!(
         store.stored.contains_key(&big),
         "the 15 MiB page never reached the hub in 2 minutes"
     );
+}
+
+/// Review finding: a refused join waited for the 10 s retry, so 5,000 new documents took
+/// 245 s and 72,500 `SlowDown` frames. The first batch of each document still costs one of
+/// the 50 batch tokens a second, so about 100 s is the floor.
+#[test]
+fn the_first_sync_of_many_new_documents_is_paced_by_the_rate_alone() {
+    let mut dev = device((1..=5_000).map(|i| (i, 100)));
+    let mut store = hub_side();
+    let (secs, slow) = run(&mut dev, &mut store, 3_600, |s| s.stored.len() == 5_000);
+    eprintln!("5,000 new documents: {secs} s, {slow} SlowDown frames");
+    assert_eq!(store.stored.len(), 5_000);
+    assert!(secs <= 110, "5,000 new documents took {secs} s");
+    assert!(slow <= 1_500, "{slow} SlowDown frames");
+}
+
+/// Review finding: with one token per batch, a device could push 50 batches of 16 MiB a
+/// second. A byte budget beside it holds one connection to its rate after the burst.
+#[test]
+fn one_connection_is_held_to_the_byte_rate() {
+    let mut dev = device((1..=40).map(|i| (i, 15 << 20)));
+    let mut store = hub_side();
+    run(&mut dev, &mut store, 10, |_| false);
+    let bytes: usize = store.stored.values().sum();
+    // The plan's budget: a burst of 16 MiB, 8 MiB a second, and the one batch the debt lets
+    // in at the end.
+    let most = (16 << 20) + 10 * (8 << 20) + (16 << 20);
+    assert!(bytes > 0);
+    assert!(bytes <= most, "{} MiB in 10 s", bytes >> 20);
 }
 
 fn open_hub(cfg: HubConfig) -> (Hub, HubSide, u64) {
@@ -163,7 +211,7 @@ fn open_hub(cfg: HubConfig) -> (Hub, HubSide, u64) {
 #[test]
 fn joins_and_errors_cannot_grow_a_connection_without_bound() {
     let mut cfg = HubConfig::new("0.4.0", "0.4.0-alpha.0");
-    cfg.max_links = 1_000;
+    cfg.max_links = 2_000;
     let (mut hub, mut store, mut now) = open_hub(cfg);
     let mut slow = 0;
     for i in 0..5_000u128 {
@@ -181,13 +229,69 @@ fn joins_and_errors_cannot_grow_a_connection_without_bound() {
         hub.receive(1, error, &mut store, now);
     }
     let (links, _) = hub.state(1).unwrap();
-    assert_eq!(links, 200, "the burst, then the rate");
-    assert_eq!(slow, 4_800);
+    assert_eq!(links, 1_000, "the burst of joins, then their rate");
+    assert_eq!(slow, 4_000);
     // Over time the rate lets more in, up to the bound.
     for i in 0..5_000u128 {
         now += 20;
         let doc = DocId(Id::from_u128(20_000 + i));
         hub.receive(1, Frame::Join { doc, vv: vec![] }, &mut store, now);
     }
-    assert_eq!(hub.state(1).unwrap().0, 1_000);
+    assert_eq!(hub.state(1).unwrap().0, 2_000);
+}
+
+/// Found by 10,000 sync cases: a `Join` the server answered with an error (a page the person
+/// may no longer read) stayed in the client's join window, so after 32 of them no other
+/// document was ever joined, and the case never went quiet.
+#[test]
+fn joins_the_server_refused_leave_the_join_window() {
+    let mut dev = device((1..=100).map(|i| (i, 100)));
+    let mut client = Client::new(
+        ClientConfig::new("0.4.0-alpha.0", "linux", 1, ReadingRoute::Auto),
+        Cursor::default(),
+    );
+    let mut now = 1_000_000u64;
+    client.connect(now);
+    let welcome = Frame::Welcome(paigares_sync::Welcome {
+        protocol: paigares_model::PROTOCOL,
+        server: "0.4.0".into(),
+        min_client: "0.4.0-alpha.0".into(),
+        user: UserId(Id::from_u128(1)),
+        device: DeviceId(Id::from_u128(2)),
+        hub_seq: 0,
+        epoch: 1,
+        now_ms: now,
+    });
+    let mut out = client.receive(welcome, &mut dev, now);
+    let mut joined = std::collections::BTreeSet::new();
+    for _ in 0..100 {
+        let mut next = Vec::new();
+        for f in std::mem::take(&mut out) {
+            let Frame::Join { doc, .. } = f else { continue };
+            // The first 40 documents are refused, the rest joined.
+            let answer = if doc <= DocId(Id::from_u128(40)) {
+                Frame::Error {
+                    doc: Some(doc),
+                    code: paigares_model::ErrorCode::Forbidden,
+                    reason: None,
+                }
+            } else {
+                joined.insert(doc);
+                Frame::Joined {
+                    doc,
+                    role: Role::Owner,
+                    vv: vec![],
+                }
+            };
+            next.extend(client.receive(answer, &mut dev, now));
+        }
+        now += 1_000;
+        next.extend(client.tick(&mut dev, now));
+        out = next;
+    }
+    assert_eq!(
+        joined.len(),
+        60,
+        "every document the server allows is joined"
+    );
 }

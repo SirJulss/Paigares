@@ -926,6 +926,11 @@ fn a_device_offline_during_a_restore_learns_of_new_documents() {
 /// The hub's storage loses acknowledged writes while it runs (a disk that lied about a sync):
 /// the devices still believe the hub has them. The next batch builds on what the hub lost, so
 /// the hub cannot import it and must ask for what it lacks (`Want`), not acknowledge it.
+///
+/// This stays a deterministic test, not a property op: a hub that loses writes while its
+/// connections stay heals only for documents written again or at the next reconnect, and a
+/// reconnect also hides an `Ack` sent in place of `Want`, so a random case cannot tell the
+/// two apart.
 #[test]
 fn a_hub_that_lost_acknowledged_writes_asks_for_them() {
     let mut sim = Sim::new(
