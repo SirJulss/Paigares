@@ -12,7 +12,7 @@ Offline-first editing on several devices and by several people needs merging wit
 
 ## Decision
 
-- Loro pinned to `=1.20.0` with loro-protocol 0.3.0, hidden behind `paigares-doc` and `paigares-core`.
+- Loro pinned to `=1.20.0`, hidden behind `paigares-doc` and `paigares-core`. Sync frames use our own codec in `paigares-sync`, not loro-protocol (owner's decision of 15 December 2026; see [ADR-0009](0009-sync-protocol.md)).
 - Four document kinds:
   - LIBRARY per person: courses and the photo inbox;
   - NOTEBOOK per course, shared: meta with the learned slots, sections, page index, tray, cards;
