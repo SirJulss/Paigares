@@ -230,23 +230,28 @@ impl Frame {
                 o.id(w.user.0);
                 o.id(w.device.0);
                 o.uint(w.hub_seq);
+                o.uint(w.epoch);
                 o.uint(w.now_ms);
             }
-            Frame::Changes { since } => {
+            Frame::Changes { since, ask } => {
                 o.u8(tag::CHANGES);
                 o.uint(*since);
+                o.uint(u64::from(*ask));
             }
-            Frame::DocChanged { doc, hub_seq } => {
+            Frame::DocChanged { doc, hub_seq, ask } => {
                 o.u8(tag::DOC_CHANGED);
                 o.id(doc.0);
                 o.uint(*hub_seq);
+                o.uint(u64::from(*ask));
             }
             Frame::ChangesDone {
+                ask,
                 hub_seq,
                 more,
                 count,
             } => {
                 o.u8(tag::CHANGES_DONE);
+                o.uint(u64::from(*ask));
                 o.uint(*hub_seq);
                 o.bool(*more);
                 o.uint(u64::from(*count));
@@ -300,15 +305,33 @@ impl Frame {
                 o.u8(tag::PING);
                 o.uint(*t0);
             }
-            Frame::Pong { t0, ts, hub_seq } => {
+            Frame::Pong {
+                t0,
+                ts,
+                hub_seq,
+                epoch,
+            } => {
                 o.u8(tag::PONG);
                 o.uint(*t0);
                 o.uint(*ts);
                 o.uint(*hub_seq);
+                o.uint(*epoch);
             }
-            Frame::SlowDown { retry_after_ms } => {
+            Frame::SlowDown {
+                retry_after_ms,
+                doc,
+                batch,
+            } => {
                 o.u8(tag::SLOW_DOWN);
                 o.uint(u64::from(*retry_after_ms));
+                match doc {
+                    Some(d) => {
+                        o.u8(1);
+                        o.id(d.0);
+                    }
+                    None => o.u8(0),
+                }
+                o.uint(*batch);
             }
             Frame::RoleChanged { doc, role } => {
                 o.u8(tag::ROLE_CHANGED);
@@ -364,14 +387,20 @@ impl Frame {
                 user: UserId(i.id()?),
                 device: DeviceId(i.id()?),
                 hub_seq: i.uint()?,
+                epoch: i.uint()?,
                 now_ms: i.uint()?,
             }),
-            tag::CHANGES => Frame::Changes { since: i.uint()? },
+            tag::CHANGES => Frame::Changes {
+                since: i.uint()?,
+                ask: i.u32()?,
+            },
             tag::DOC_CHANGED => Frame::DocChanged {
                 doc: doc(&mut i)?,
                 hub_seq: i.uint()?,
+                ask: i.u32()?,
             },
             tag::CHANGES_DONE => Frame::ChangesDone {
+                ask: i.u32()?,
                 hub_seq: i.uint()?,
                 more: i.bool()?,
                 count: i.u32()?,
@@ -422,9 +451,16 @@ impl Frame {
                 t0: i.uint()?,
                 ts: i.uint()?,
                 hub_seq: i.uint()?,
+                epoch: i.uint()?,
             },
             tag::SLOW_DOWN => Frame::SlowDown {
                 retry_after_ms: i.u32()?,
+                doc: match i.u8()? {
+                    0 => None,
+                    1 => Some(doc(&mut i)?),
+                    _ => return Err(WireError::Value("option")),
+                },
+                batch: i.uint()?,
             },
             tag::ROLE_CHANGED => Frame::RoleChanged {
                 doc: doc(&mut i)?,
@@ -483,14 +519,22 @@ mod tests {
                 user: UserId(Id::from_u128(5)),
                 device: DeviceId(Id::from_u128(6)),
                 hub_seq: 1 << 40,
+                epoch: u64::MAX,
                 now_ms: 1_797_400_000_000,
             }),
-            Frame::Changes { since: 0 },
+            Frame::Changes { since: 0, ask: 1 },
             Frame::DocChanged {
                 doc: doc(1),
                 hub_seq: 300,
+                ask: 1,
+            },
+            Frame::DocChanged {
+                doc: doc(1),
+                hub_seq: 301,
+                ask: 0,
             },
             Frame::ChangesDone {
+                ask: u32::MAX,
                 hub_seq: 300,
                 more: true,
                 count: 1,
@@ -532,9 +576,17 @@ mod tests {
                 t0: 5,
                 ts: 9,
                 hub_seq: 4,
+                epoch: 3,
             },
             Frame::SlowDown {
                 retry_after_ms: 1_000,
+                doc: Some(doc(8)),
+                batch: 12,
+            },
+            Frame::SlowDown {
+                retry_after_ms: 1,
+                doc: None,
+                batch: 0,
             },
             Frame::RoleChanged {
                 doc: doc(6),

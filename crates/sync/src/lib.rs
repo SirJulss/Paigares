@@ -34,7 +34,7 @@ pub mod semver;
 pub mod validate;
 pub mod wire;
 
-pub use client::{Client, ClientConfig, Imported, Phase, Replicas};
+pub use client::{Client, ClientConfig, Cursor, Imported, Phase, Replicas};
 pub use clock::ClockOffset;
 pub use frame::{Frame, Hello, Welcome};
 pub use hub::{Author, ConnId, Hub, HubConfig, HubStore, Out};

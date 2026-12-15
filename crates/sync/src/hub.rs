@@ -9,8 +9,12 @@
 //! - **Rooms:** `Join` needs read access, `Update` write access ([`HubStore::role`]).
 //! - **Validation:** [`HubStore::import`] checks every batch on a fork before it touches the
 //!   document ([`crate::validate::check_batch`]); a rejected batch gets `Error{rejected}`.
-//! - **Rate:** 50 updates per second per connection with a burst of 200; beyond that a frame is
-//!   dropped and the client gets `SlowDown`.
+//! - **Rate:** 50 batches per second per connection with a burst of 200; a batch costs one
+//!   token however many parts it has, and so does joining a document the server does not
+//!   have yet. Beyond that the batch or join is dropped and the client gets `SlowDown` naming
+//!   it.
+//! - **Bounds per connection:** at most [`HubConfig::max_links`] documents, and the parts of
+//!   batches being joined at most twice the largest batch ([`Inbox::max_bytes`]).
 //! - **Push:** after a change, every other connection joined to the document gets what it
 //!   lacks; connections that may read it but have not joined get `DocChanged`.
 
@@ -19,7 +23,9 @@ use std::collections::BTreeMap;
 use paigares_model::{DeviceId, DocId, ErrorCode, Role, UserId};
 
 use crate::client::Imported;
-use crate::link::{Inbox, Link, Source, decode_vv, encode_vv, update_end};
+use crate::link::{
+    BadPart, Batches, Inbox, Link, MAX_PART_BYTES, Source, decode_vv, encode_vv, update_end,
+};
 use crate::{CHANGES_PAGE, Frame, HELLO_TIMEOUT_MS, Welcome};
 
 /// Who is on a connection: the server knows this from the device token before any frame.
@@ -47,6 +53,9 @@ pub enum Out {
 pub trait HubStore: Source {
     /// The change counter now.
     fn head(&mut self) -> u64;
+    /// The run of the change counter: a new value whenever the counter may have gone back
+    /// (a start on restored storage, or any start, when that cannot be told apart).
+    fn epoch(&mut self) -> u64;
     /// Documents `user` may read that changed after `since`, in `hub_seq` order, at most
     /// `limit`.
     fn changes(&mut self, user: UserId, since: u64, limit: usize) -> Vec<(DocId, u64)>;
@@ -66,10 +75,16 @@ pub struct HubConfig {
     pub server: String,
     /// Oldest app version accepted.
     pub min_client: String,
-    /// Updates per second per connection.
+    /// Batches per second per connection.
     pub updates_per_s: u32,
-    /// Updates a connection may send at once before the rate applies.
+    /// Batches a connection may send at once before the rate applies.
     pub burst: u32,
+    /// Documents named in one `Changes` answer.
+    pub changes_page: u32,
+    /// Largest part of a batch the hub sends, and the size of parts it joins.
+    pub part_bytes: usize,
+    /// Most documents one connection may join or be told about.
+    pub max_links: usize,
 }
 
 impl HubConfig {
@@ -80,6 +95,9 @@ impl HubConfig {
             min_client: min_client.to_owned(),
             updates_per_s: 50,
             burst: 200,
+            changes_page: CHANGES_PAGE,
+            part_bytes: MAX_PART_BYTES,
+            max_links: 65_536,
         }
     }
 }
@@ -121,7 +139,7 @@ struct Conn {
     roles: BTreeMap<DocId, Role>,
     inbox: Inbox,
     bucket: Bucket,
-    next_batch: u64,
+    batches: Batches,
 }
 
 /// The server side of all sync connections.
@@ -160,6 +178,13 @@ impl Hub {
         self.conns.keys().copied()
     }
 
+    /// What a connection holds: documents it joined or blocked, and batches being joined.
+    pub fn state(&self, conn: ConnId) -> Option<(usize, usize)> {
+        self.conns
+            .get(&conn)
+            .map(|c| (c.links.len(), c.inbox.len()))
+    }
+
     /// Whether every open connection has everything the store holds of the documents it
     /// joined, as far as the hub knows: nothing in flight, nothing pending.
     pub fn settled(&self, store: &mut dyn HubStore) -> bool {
@@ -181,12 +206,12 @@ impl Hub {
                 phase: ConnPhase::AwaitHello(now),
                 links: BTreeMap::new(),
                 roles: BTreeMap::new(),
-                inbox: Inbox::default(),
+                inbox: Inbox::new(self.cfg.part_bytes),
                 bucket: Bucket {
                     milli: u64::from(self.cfg.burst) * 1000,
                     at: now,
                 },
-                next_batch: 0,
+                batches: Batches::new(self.cfg.part_bytes),
             },
         );
     }
@@ -216,7 +241,7 @@ impl Hub {
                     c.inbox.expire(now);
                     for (doc, link) in &mut c.links {
                         link.expire(now);
-                        for f in link.flush(*doc, store, &mut c.next_batch, now) {
+                        for f in link.flush(*doc, store, &mut c.batches, now) {
                             out.push(send(id, f));
                         }
                     }
@@ -263,6 +288,7 @@ impl Hub {
                     user: c.who.user,
                     device: c.who.device,
                     hub_seq: store.head(),
+                    epoch: store.epoch(),
                     now_ms: now,
                 }),
             ));
@@ -273,13 +299,14 @@ impl Hub {
             return out;
         }
         match frame {
-            Frame::Changes { since } => {
-                let list = store.changes(c.who.user, since, CHANGES_PAGE as usize);
-                let more = list.len() >= CHANGES_PAGE as usize;
+            Frame::Changes { since, ask } => {
+                let page = cfg.changes_page.max(1) as usize;
+                let list = store.changes(c.who.user, since, page);
+                let more = list.len() >= page;
                 let count = list.len() as u32;
                 let last = list.last().map(|(_, s)| *s);
                 for (doc, hub_seq) in list {
-                    out.push(send(conn, Frame::DocChanged { doc, hub_seq }));
+                    out.push(send(conn, Frame::DocChanged { doc, hub_seq, ask }));
                 }
                 let hub_seq = if more {
                     last.unwrap_or(since)
@@ -289,6 +316,7 @@ impl Hub {
                 out.push(send(
                     conn,
                     Frame::ChangesDone {
+                        ask,
                         hub_seq,
                         more,
                         count,
@@ -314,6 +342,32 @@ impl Hub {
                     ));
                     return out;
                 };
+                if !c.links.contains_key(&doc) && c.links.len() >= cfg.max_links {
+                    out.push(error(
+                        conn,
+                        Some(doc),
+                        ErrorCode::RateLimited,
+                        "too many documents on one connection",
+                    ));
+                    return out;
+                }
+                // A document the server does not have yet costs a token, as its first batch
+                // will: joins of made-up ids cannot grow the hub's state faster than updates.
+                let known = store.version(doc).is_some();
+                if !known
+                    && !c.links.contains_key(&doc)
+                    && let Err(wait) = c.bucket.take(&cfg, now)
+                {
+                    out.push(send(
+                        conn,
+                        Frame::SlowDown {
+                            retry_after_ms: wait,
+                            doc: Some(doc),
+                            batch: 0,
+                        },
+                    ));
+                    return out;
+                }
                 c.roles.insert(doc, role);
                 let link = c.links.entry(doc).or_default();
                 link.joined = true;
@@ -328,7 +382,7 @@ impl Hub {
                         vv: encode_vv(&ours),
                     },
                 ));
-                for f in link.flush(doc, store, &mut c.next_batch, now) {
+                for f in link.flush(doc, store, &mut c.batches, now) {
                     out.push(send(conn, f));
                 }
             }
@@ -352,11 +406,17 @@ impl Hub {
                     ));
                     return out;
                 }
-                if let Err(wait) = c.bucket.take(&cfg, now) {
+                // One token per batch: the first of its parts to arrive pays for all of them, so
+                // a batch of many parts gets through under any rate.
+                if !c.inbox.knows(doc, batch)
+                    && let Err(wait) = c.bucket.take(&cfg, now)
+                {
                     out.push(send(
                         conn,
                         Frame::SlowDown {
                             retry_after_ms: wait,
+                            doc: Some(doc),
+                            batch,
                         },
                     ));
                     return out;
@@ -364,7 +424,18 @@ impl Hub {
                 let whole = match c.inbox.accept(doc, batch, part, parts, bytes, now) {
                     Ok(Some(w)) => w,
                     Ok(None) => return out,
-                    Err(_) => {
+                    Err(BadPart::Full) => {
+                        out.push(send(
+                            conn,
+                            Frame::SlowDown {
+                                retry_after_ms: 1_000,
+                                doc: Some(doc),
+                                batch,
+                            },
+                        ));
+                        return out;
+                    }
+                    Err(BadPart::Invalid) => {
                         out.push(error(conn, Some(doc), ErrorCode::BadRequest, "bad part"));
                         return out;
                     }
@@ -377,7 +448,7 @@ impl Hub {
                                 link.learn(&end);
                             }
                             out.push(send(conn, Frame::Ack { doc, batch }));
-                            for f in link.flush(doc, store, &mut c.next_batch, now) {
+                            for f in link.flush(doc, store, &mut c.batches, now) {
                                 out.push(send(conn, f));
                             }
                         }
@@ -407,7 +478,7 @@ impl Hub {
                 if let Some(link) = c.links.get_mut(&doc)
                     && link.acked(batch)
                 {
-                    for f in link.flush(doc, store, &mut c.next_batch, now) {
+                    for f in link.flush(doc, store, &mut c.batches, now) {
                         out.push(send(conn, f));
                     }
                 }
@@ -419,7 +490,7 @@ impl Hub {
                 if let Some(link) = c.links.get_mut(&doc) {
                     link.peer = Some(vv);
                     link.flight = None;
-                    for f in link.flush(doc, store, &mut c.next_batch, now) {
+                    for f in link.flush(doc, store, &mut c.batches, now) {
                         out.push(send(conn, f));
                     }
                 }
@@ -430,6 +501,7 @@ impl Hub {
                     t0,
                     ts: now,
                     hub_seq: store.head(),
+                    epoch: store.epoch(),
                 },
             )),
             Frame::Error {
@@ -437,10 +509,12 @@ impl Hub {
                 code: ErrorCode::Rejected,
                 reason,
             } => {
-                // The device cannot import what we send; stop sending it.
-                let link = c.links.entry(doc).or_default();
-                link.blocked = Some(reason.unwrap_or_default());
-                link.flight = None;
+                // The device cannot import what we send; stop sending it. Only a document
+                // this connection joined: an error never adds state.
+                if let Some(link) = c.links.get_mut(&doc) {
+                    link.blocked = Some(reason.unwrap_or_default());
+                    link.flight = None;
+                }
             }
             _ => {}
         }
@@ -464,13 +538,20 @@ impl Hub {
             }
             match c.links.get_mut(&doc) {
                 Some(link) if link.joined => {
-                    for f in link.flush(doc, store, &mut c.next_batch, now) {
+                    for f in link.flush(doc, store, &mut c.batches, now) {
                         out.push(send(id, f));
                     }
                 }
                 _ => {
                     if store.role(c.who.user, doc).is_some() {
-                        out.push(send(id, Frame::DocChanged { doc, hub_seq }));
+                        out.push(send(
+                            id,
+                            Frame::DocChanged {
+                                doc,
+                                hub_seq,
+                                ask: 0,
+                            },
+                        ));
                     }
                 }
             }

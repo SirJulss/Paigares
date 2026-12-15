@@ -27,11 +27,39 @@ pub const MAX_BATCH_BYTES: usize = 16 * 1024 * 1024;
 /// [`MAX_FRAME_BYTES`](crate::MAX_FRAME_BYTES) with its header.
 pub const MAX_PART_BYTES: usize = crate::MAX_FRAME_BYTES - 64;
 
-/// Most parts of one batch.
+/// Most parts of one batch at [`MAX_PART_BYTES`].
 pub const MAX_PARTS: u32 = MAX_BATCH_BYTES.div_ceil(MAX_PART_BYTES) as u32;
 
-/// Batches being reassembled at once per connection; a further one drops the oldest.
+/// Batches being joined at once per connection.
 const MAX_PARTIAL: usize = 8;
+
+/// Hands out batch ids and cuts batches into parts.
+#[derive(Clone, Copy, Debug)]
+pub struct Batches {
+    next: u64,
+    part_bytes: usize,
+}
+
+impl Default for Batches {
+    fn default() -> Batches {
+        Batches::new(MAX_PART_BYTES)
+    }
+}
+
+impl Batches {
+    /// Parts of at most `part_bytes` (tests use small parts to reach many-part batches).
+    pub fn new(part_bytes: usize) -> Batches {
+        Batches {
+            next: 0,
+            part_bytes: part_bytes.clamp(1, MAX_PART_BYTES),
+        }
+    }
+
+    fn next(&mut self) -> u64 {
+        self.next += 1;
+        self.next
+    }
+}
 
 /// Whether `a` holds a change that `b` lacks.
 pub fn ahead(a: &VersionVector, b: &VersionVector) -> bool {
@@ -135,7 +163,7 @@ impl Link {
         &mut self,
         doc: DocId,
         src: &mut dyn Source,
-        next_batch: &mut u64,
+        batches: &mut Batches,
         now: u64,
     ) -> Vec<Frame> {
         if !self.joined || self.blocked.is_some() || self.flight.is_some() {
@@ -164,14 +192,13 @@ impl Link {
             ));
             return Vec::new();
         }
-        *next_batch += 1;
-        let batch = *next_batch;
+        let batch = batches.next();
         self.flight = Some(Flight {
             batch,
             vv: local,
             at: now,
         });
-        split(doc, batch, &bytes)
+        split(doc, batch, &bytes, batches.part_bytes)
     }
 
     /// Forgets a batch that waited too long, so the next flush sends again from the bound.
@@ -188,12 +215,12 @@ impl Link {
     }
 }
 
-/// The `Update` frames of one batch.
-pub fn split(doc: DocId, batch: u64, bytes: &[u8]) -> Vec<Frame> {
+/// The `Update` frames of one batch, in parts of at most `part_bytes`.
+pub fn split(doc: DocId, batch: u64, bytes: &[u8], part_bytes: usize) -> Vec<Frame> {
     let chunks: Vec<&[u8]> = if bytes.is_empty() {
         vec![bytes]
     } else {
-        bytes.chunks(MAX_PART_BYTES).collect()
+        bytes.chunks(part_bytes.clamp(1, MAX_PART_BYTES)).collect()
     };
     let parts = chunks.len() as u32;
     chunks
@@ -216,17 +243,55 @@ struct Partial {
     at: u64,
 }
 
-/// Joins the parts of batches; bounded in count and size.
-#[derive(Debug, Default)]
+/// Joins the parts of batches; bounded in count and in the bytes they may grow to.
+#[derive(Debug)]
 pub struct Inbox {
     partial: BTreeMap<(DocId, u64), Partial>,
+    part_bytes: usize,
 }
 
-/// A part that cannot belong to any batch.
+impl Default for Inbox {
+    fn default() -> Inbox {
+        Inbox::new(MAX_PART_BYTES)
+    }
+}
+
+/// Why a part was not taken.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct BadPart;
+pub enum BadPart {
+    /// It cannot belong to any batch.
+    Invalid,
+    /// It starts a batch while others fill the room for batches being joined; the sender
+    /// sends it again later, when they are done or expired.
+    Full,
+}
 
 impl Inbox {
+    /// An inbox for parts of at most `part_bytes`.
+    pub fn new(part_bytes: usize) -> Inbox {
+        Inbox {
+            partial: BTreeMap::new(),
+            part_bytes: part_bytes.clamp(1, MAX_PART_BYTES),
+        }
+    }
+
+    /// Most bytes all batches being joined may grow to: two of the largest at once.
+    pub fn max_bytes(&self) -> usize {
+        2 * (MAX_BATCH_BYTES + self.part_bytes)
+    }
+
+    fn reserved(&self) -> usize {
+        self.partial
+            .values()
+            .map(|p| p.parts.len() * self.part_bytes)
+            .sum()
+    }
+
+    /// Whether parts of this batch are being joined already.
+    pub fn knows(&self, doc: DocId, batch: u64) -> bool {
+        self.partial.contains_key(&(doc, batch))
+    }
+
     /// Takes one part; answers the whole batch once its last part is in.
     pub fn accept(
         &mut self,
@@ -237,22 +302,21 @@ impl Inbox {
         bytes: Vec<u8>,
         now: u64,
     ) -> Result<Option<Vec<u8>>, BadPart> {
-        if parts == 0 || part >= parts || parts > MAX_PARTS || bytes.len() > MAX_PART_BYTES {
-            return Err(BadPart);
+        let most = MAX_BATCH_BYTES.div_ceil(self.part_bytes);
+        if parts == 0 || part >= parts || parts as usize > most || bytes.len() > self.part_bytes {
+            return Err(BadPart::Invalid);
         }
         if parts == 1 {
             return Ok(Some(bytes));
         }
         let key = (doc, batch);
-        if !self.partial.contains_key(&key) && self.partial.len() >= MAX_PARTIAL {
-            let oldest = self
-                .partial
-                .iter()
-                .min_by_key(|(_, p)| p.at)
-                .map(|(k, _)| *k);
-            if let Some(k) = oldest {
-                self.partial.remove(&k);
-            }
+        if !self.partial.contains_key(&key)
+            && (self.partial.len() >= MAX_PARTIAL
+                || self.reserved() + parts as usize * self.part_bytes > self.max_bytes())
+        {
+            // Never drop a batch half-way for a new one: the old one would start over, and
+            // two large batches could push each other out for ever.
+            return Err(BadPart::Full);
         }
         let entry = self.partial.entry(key).or_insert_with(|| Partial {
             parts: vec![None; parts as usize],
@@ -261,7 +325,7 @@ impl Inbox {
         });
         if entry.parts.len() != parts as usize {
             self.partial.remove(&key);
-            return Err(BadPart);
+            return Err(BadPart::Invalid);
         }
         let slot = &mut entry.parts[part as usize];
         if slot.is_none() {
@@ -270,7 +334,7 @@ impl Inbox {
         }
         if entry.size > MAX_BATCH_BYTES {
             self.partial.remove(&key);
-            return Err(BadPart);
+            return Err(BadPart::Invalid);
         }
         if entry.parts.iter().all(Option::is_some) {
             let whole = self
@@ -339,7 +403,7 @@ mod tests {
     #[test]
     fn batches_split_and_join_in_any_order() {
         let bytes: Vec<u8> = (0..(MAX_PART_BYTES * 2 + 17)).map(|i| i as u8).collect();
-        let frames = split(doc(), 4, &bytes);
+        let frames = split(doc(), 4, &bytes, MAX_PART_BYTES);
         assert_eq!(frames.len(), 3);
         for f in &frames {
             assert!(f.encode().len() <= crate::MAX_FRAME_BYTES);
@@ -371,29 +435,54 @@ mod tests {
             inbox.is_empty(),
             "a batch whose parts stopped coming expires"
         );
-        assert_eq!(split(doc(), 1, &[]).len(), 1);
+        assert_eq!(split(doc(), 1, &[], MAX_PART_BYTES).len(), 1);
     }
 
     #[test]
     fn bad_parts_and_bounds() {
         let mut inbox = Inbox::default();
-        assert_eq!(inbox.accept(doc(), 1, 1, 1, vec![], 0), Err(BadPart));
+        assert_eq!(
+            inbox.accept(doc(), 1, 1, 1, vec![], 0),
+            Err(BadPart::Invalid)
+        );
         assert_eq!(
             inbox.accept(doc(), 1, 0, MAX_PARTS + 1, vec![], 0),
-            Err(BadPart)
+            Err(BadPart::Invalid)
         );
         assert_eq!(inbox.accept(doc(), 1, 0, 3, vec![1], 0), Ok(None));
         assert_eq!(
             inbox.accept(doc(), 1, 1, 4, vec![1], 0),
-            Err(BadPart),
+            Err(BadPart::Invalid),
             "another count"
         );
         for batch in 0..20 {
-            inbox
-                .accept(doc(), 100 + batch, 0, 2, vec![1], batch)
-                .unwrap();
+            let r = inbox.accept(doc(), 100 + batch, 0, 2, vec![1], batch);
+            assert_eq!(r.is_ok(), batch < MAX_PARTIAL as u64, "batch {batch}");
         }
         assert_eq!(inbox.len(), MAX_PARTIAL);
+        assert!(inbox.knows(doc(), 100), "the oldest stays");
+    }
+
+    #[test]
+    fn the_inbox_holds_at_most_two_of_the_largest_batches() {
+        let mut inbox = Inbox::default();
+        for batch in 1..=2 {
+            assert_eq!(
+                inbox.accept(doc(), batch, 0, MAX_PARTS, vec![1], 0),
+                Ok(None)
+            );
+        }
+        assert_eq!(
+            inbox.accept(doc(), 3, 0, MAX_PARTS, vec![1], 0),
+            Err(BadPart::Full),
+            "a third large batch waits"
+        );
+        assert_eq!(inbox.accept(doc(), 4, 0, 1, vec![1], 0), Ok(Some(vec![1])));
+        inbox.expire(RESEND_MS * 3);
+        assert_eq!(
+            inbox.accept(doc(), 3, 0, MAX_PARTS, vec![1], RESEND_MS * 3),
+            Ok(None)
+        );
     }
 
     struct One(LoroDoc);
@@ -416,7 +505,7 @@ mod tests {
         src.commit();
         let mut src = One(src);
         let mut link = Link::default();
-        let mut next = 0;
+        let mut next = Batches::default();
         assert!(
             link.flush(doc(), &mut src, &mut next, 0).is_empty(),
             "not joined"

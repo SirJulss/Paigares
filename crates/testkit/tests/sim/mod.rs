@@ -2,6 +2,10 @@
 //! [`SimNet`], which drops, duplicates, reorders and partitions. Every frame goes through the
 //! wire codec. Devices and the hub restart on their storage; device clocks are skewed.
 //!
+//! Knobs reach the paths a home network rarely takes: a small `Changes` page (several pages per
+//! round), small parts (batches of many parts), a tight rate (`SlowDown`) and a hub that
+//! rejects some batches. A hub can be restored from a backup while a device is away.
+//!
 //! The simulator drives the real pieces only: [`paigares_core::Core`] behind
 //! [`paigares_sync::Client`] on each device, [`paigares_core::HubCore`] behind
 //! [`paigares_sync::Hub`] on the server. What it adds is the embedder's part: connections,
@@ -20,8 +24,8 @@ use paigares_model::{
     ApiError, CoreRole, DeviceId, DocId, Id, IdGenerator, ReadingRoute, SessionId, StrokeId,
 };
 use paigares_sync::{
-    Author, Client, ClientConfig, ConnId, Frame, Hub, HubConfig, HubStore, Imported, Out, Replicas,
-    Source,
+    Author, Client, ClientConfig, ConnId, Cursor, Frame, Hub, HubConfig, HubStore, Imported, Out,
+    PING_INTERVAL_MS, Replicas, Source,
 };
 use paigares_testkit::net::{Faults, Node, SimNet};
 use paigares_testkit::{Rng, synth};
@@ -31,10 +35,49 @@ pub const START_MS: u64 = 1_797_400_000_000;
 pub const APP: &str = "0.4.0-alpha.0";
 const TICK_MS: u64 = 1_000;
 
-/// The hub's store, recording every batch that changed a document (for I3).
+/// Settings that steer the protocol into its rare paths.
+#[derive(Clone, Copy, Debug)]
+pub struct Knobs {
+    /// Batches per second and burst of the hub's rate limit.
+    pub rate: (u32, u32),
+    /// Documents per `Changes` answer.
+    pub changes_page: u32,
+    /// Largest part of a batch, on both sides.
+    pub part_bytes: usize,
+    /// Batches the hub rejects while faults are on, per mille.
+    pub reject_per_mille: u32,
+}
+
+impl Default for Knobs {
+    fn default() -> Knobs {
+        let cfg = HubConfig::new("0.4.0-alpha.0", APP);
+        Knobs {
+            rate: (cfg.updates_per_s, cfg.burst),
+            changes_page: cfg.changes_page,
+            part_bytes: cfg.part_bytes,
+            reject_per_mille: 0,
+        }
+    }
+}
+
+impl Knobs {
+    fn hub(&self) -> HubConfig {
+        let mut cfg = HubConfig::new("0.4.0-alpha.0", APP);
+        (cfg.updates_per_s, cfg.burst) = self.rate;
+        cfg.changes_page = self.changes_page;
+        cfg.part_bytes = self.part_bytes;
+        cfg
+    }
+}
+
+/// The hub's store, recording every batch that changed a document (for I3). While `reject` is
+/// set it turns batches down at random, as a server of another version might.
 pub struct Recording {
     pub inner: HubCore,
     pub log: Vec<(DocId, Vec<u8>)>,
+    pub reject_per_mille: u32,
+    pub rejected: usize,
+    rng: Rng,
 }
 
 impl Source for Recording {
@@ -50,6 +93,9 @@ impl HubStore for Recording {
     fn head(&mut self) -> u64 {
         self.inner.head()
     }
+    fn epoch(&mut self) -> u64 {
+        self.inner.epoch()
+    }
     fn changes(
         &mut self,
         user: paigares_model::UserId,
@@ -62,6 +108,12 @@ impl HubStore for Recording {
         self.inner.role(user, doc)
     }
     fn import(&mut self, doc: DocId, bytes: &[u8], author: &Author) -> Imported {
+        if self.reject_per_mille > 0
+            && self.rng.next_u64() % 1000 < u64::from(self.reject_per_mille)
+        {
+            self.rejected += 1;
+            return Imported::Rejected("turned down by the simulator".into());
+        }
         let r = self.inner.import(doc, bytes, author);
         if r == (Imported::Applied { changed: true }) {
             self.log.push((doc, bytes.to_vec()));
@@ -85,10 +137,11 @@ pub struct Device {
     pub rng: Rng,
     pub seed: u64,
     pub options: Options,
+    pub part_bytes: usize,
 }
 
 impl Device {
-    fn new(seed: u64, skew_ms: i64, options: Options) -> Device {
+    fn new(seed: u64, skew_ms: i64, options: Options, part_bytes: usize) -> Device {
         let now = START_MS.saturating_add_signed(skew_ms);
         let env = Arc::new(ManualEnv::new(seed, now));
         let backing = MemoryBacking::new();
@@ -104,7 +157,7 @@ impl Device {
             core,
             backing,
             env,
-            client: Client::new(config(seed), 0),
+            client: Client::new(config(seed, part_bytes), Cursor::default()),
             conn: None,
             online: true,
             session,
@@ -112,6 +165,7 @@ impl Device {
             rng: Rng::new(seed ^ 0x5eed),
             seed,
             options,
+            part_bytes,
         }
     }
 
@@ -162,14 +216,10 @@ impl Device {
     }
 }
 
-fn config(seed: u64) -> ClientConfig {
-    ClientConfig {
-        app: APP.to_owned(),
-        platform: "linux".to_owned(),
-        main_peer: seed,
-        routing: ReadingRoute::Auto,
-        caps_digest: 0,
-    }
+fn config(seed: u64, part_bytes: usize) -> ClientConfig {
+    let mut cfg = ClientConfig::new(APP, "linux", seed, ReadingRoute::Auto);
+    cfg.part_bytes = part_bytes;
+    cfg
 }
 
 /// One snapshot of a document: its version and its whole value.
@@ -200,11 +250,17 @@ pub struct Sim {
     pub hub_options: HubOptions,
     pub devices: Vec<Device>,
     pub account: Account,
+    pub knobs: Knobs,
+    /// The hub's last backup.
+    pub backup: Option<MemoryBacking>,
     next_conn: ConnId,
     conns: BTreeMap<ConnId, usize>,
     clock: u64,
     last_tick: u64,
     pub trace: Vec<String>,
+    /// Frames delivered, by name, and the rare shapes: `update_parts` (an update of a batch
+    /// of several parts), `changes_more` (a `Changes` answer with another page).
+    pub seen: BTreeMap<&'static str, usize>,
 }
 
 fn node(d: usize) -> Node {
@@ -221,7 +277,23 @@ impl Sim {
         options: Options,
         hub_options: HubOptions,
     ) -> Sim {
-        let mut devices: Vec<Device> = skews
+        let mut sim = Sim::with(seed, skews, faults, options, hub_options, Knobs::default());
+        for d in 1..sim.devices.len() {
+            sim.pair(d);
+        }
+        sim
+    }
+
+    /// Devices that are not paired yet: each has its own account until [`Sim::pair`].
+    pub fn with(
+        seed: u64,
+        skews: &[i64],
+        faults: Faults,
+        options: Options,
+        hub_options: HubOptions,
+        knobs: Knobs,
+    ) -> Sim {
+        let devices: Vec<Device> = skews
             .iter()
             .enumerate()
             .map(|(i, &skew)| {
@@ -229,42 +301,54 @@ impl Sim {
                     seed.wrapping_mul(31).wrapping_add(i as u64 + 1),
                     skew,
                     options,
+                    knobs.part_bytes,
                 )
             })
             .collect();
         let account = devices[0].core.account();
-        for d in devices.iter_mut().skip(1) {
-            d.core
-                .adopt_account(account)
-                .expect("pairing adopts the account");
-            d.session = d
-                .core
-                .run(&SessionOpen {}, None)
-                .expect("a session")
-                .session;
-        }
         let hub_backing = MemoryBacking::new();
         let hub_env = Arc::new(ManualEnv::new(seed ^ 0xbeef, START_MS));
         let inner = HubCore::open(Box::new(hub_backing.clone()), hub_env.clone(), hub_options)
             .expect("the hub opens");
         Sim {
             net: SimNet::new(seed, START_MS, faults),
-            hub: Hub::new(HubConfig::new("0.4.0-alpha.0", APP)),
+            hub: Hub::new(knobs.hub()),
             store: Recording {
                 inner,
                 log: Vec::new(),
+                reject_per_mille: knobs.reject_per_mille,
+                rejected: 0,
+                rng: Rng::new(seed ^ 0x2e7),
             },
             hub_backing,
             hub_env,
             hub_options,
             devices,
             account,
+            knobs,
+            backup: None,
             next_conn: 0,
             conns: BTreeMap::new(),
             clock: START_MS,
             last_tick: START_MS,
             trace: Vec::new(),
+            seen: BTreeMap::new(),
         }
+    }
+
+    /// Device `d` adopts the first device's account, with whatever it wrote before.
+    pub fn pair(&mut self, d: usize) {
+        self.disconnect(d);
+        let account = self.account;
+        let dev = &mut self.devices[d];
+        dev.core
+            .adopt_account(account)
+            .expect("pairing adopts the account");
+        dev.session = dev
+            .core
+            .run(&SessionOpen {}, None)
+            .expect("a session")
+            .session;
     }
 
     fn sync_clocks(&mut self) {
@@ -372,7 +456,7 @@ impl Sim {
             .run(&SessionOpen {}, None)
             .expect("a session")
             .session;
-        dev.client = Client::new(config(dev.seed), cursor);
+        dev.client = Client::new(config(dev.seed, dev.part_bytes), cursor);
         self.connect(d);
     }
 
@@ -387,14 +471,67 @@ impl Sim {
             self.hub_options,
         )
         .expect("the hub restarts on its storage");
-        self.hub = Hub::new(HubConfig::new("0.4.0-alpha.0", APP));
+        self.hub = Hub::new(self.knobs.hub());
         for d in 0..self.devices.len() {
             self.connect(d);
         }
     }
 
+    /// Takes a backup of the hub's storage, as `paigares backup` does.
+    pub fn take_backup(&mut self) {
+        let to = MemoryBacking::new();
+        copy_hub(&mut self.store.inner, &to);
+        self.backup = Some(to);
+    }
+
+    /// Restores the last backup: the hub stops, its storage goes back, and it starts again.
+    pub fn restore_backup(&mut self) {
+        let Some(backup) = &self.backup else {
+            return;
+        };
+        let mut from = HubCore::open(
+            Box::new(backup.clone()),
+            self.hub_env.clone(),
+            self.hub_options,
+        )
+        .expect("the backup opens");
+        let to = MemoryBacking::new();
+        copy_hub(&mut from, &to);
+        self.hub_backing = to;
+        self.restart_hub();
+    }
+
+    /// The hub's storage loses its last writes while the hub keeps running: connections stay
+    /// and still believe the hub has what it acknowledged (a disk that lied about a sync).
+    pub fn forget_on_the_hub(&mut self) {
+        let Some(backup) = &self.backup else {
+            return;
+        };
+        let mut from = HubCore::open(
+            Box::new(backup.clone()),
+            self.hub_env.clone(),
+            self.hub_options,
+        )
+        .expect("the backup opens");
+        let to = MemoryBacking::new();
+        copy_hub(&mut from, &to);
+        self.hub_backing = to.clone();
+        self.store.inner = HubCore::open(Box::new(to), self.hub_env.clone(), self.hub_options)
+            .expect("the hub opens");
+    }
+
     fn deliver(&mut self, from: Node, to: Node, bytes: Vec<u8>) {
         let frame = Frame::decode(&bytes).expect("every frame on the wire decodes");
+        *self.seen.entry(frame.name()).or_default() += 1;
+        match &frame {
+            Frame::Update { parts, .. } if *parts > 1 => {
+                *self.seen.entry("update_parts").or_default() += 1;
+            }
+            Frame::ChangesDone { more: true, .. } => {
+                *self.seen.entry("changes_more").or_default() += 1;
+            }
+            _ => {}
+        }
         if to == HUB {
             let d = from - 1;
             let Some(conn) = self.devices[d].conn else {
@@ -451,18 +588,37 @@ impl Sim {
         }
     }
 
-    /// Whether every online device and the hub agree there is nothing left to send.
+    /// Whether every online device and the hub agree there is nothing left to send. Only what
+    /// the endpoints themselves know counts: the hub's counter against a device's cursor would
+    /// hide a device that wrongly believes it is caught up.
     pub fn quiet(&mut self) -> bool {
         if !self.net.idle() || !self.hub.settled(&mut self.store) {
             return false;
         }
-        let head = self.store.head();
         self.devices.iter_mut().all(|dev| {
-            !dev.online
-                || (dev.conn.is_some()
-                    && dev.client.cursor() >= head
-                    && dev.client.synced(&mut dev.core.replicas()))
+            !dev.online || (dev.conn.is_some() && dev.client.synced(&mut dev.core.replicas()))
         })
+    }
+
+    /// Lets time pass for `ms` with everything running: frames, ticks, pings.
+    pub fn run_for(&mut self, ms: u64) {
+        let until = self.net.now() + ms;
+        while self.net.now() < until {
+            self.forward_local();
+            if self.net.now().saturating_sub(self.last_tick) >= TICK_MS {
+                self.tick();
+            }
+            match self.net.deliver() {
+                Some((from, to, bytes)) => {
+                    self.sync_clocks();
+                    self.deliver(from, to, bytes);
+                }
+                None => {
+                    self.wait(TICK_MS);
+                    self.tick();
+                }
+            }
+        }
     }
 
     /// Lets frames flow for at most `steps` deliveries or ticks; answers whether everything
@@ -493,18 +649,42 @@ impl Sim {
         false
     }
 
-    /// Heals everything, makes the network perfect and runs until all is quiet.
+    /// Heals everything, makes the network perfect and runs until all is quiet. A device that
+    /// had a document turned down starts again (the app after an update); then everything
+    /// runs a little more than one ping interval, so what only a ping finds is found, and
+    /// must be quiet again.
     pub fn settle(&mut self) {
         self.net.set_faults(Faults::PERFECT);
+        self.store.reject_per_mille = 0;
         for d in 0..self.devices.len() {
             if !self.devices[d].online {
                 self.heal(d);
             }
             self.connect(d);
         }
+        // A device that was turned down keeps the document to itself until it restarts. A
+        // rejection still on the wire when the faults stop arrives during this pump, so the
+        // restart repeats until no device is blocked.
+        for _ in 0..=self.devices.len() {
+            assert!(
+                self.pump(200_000),
+                "the replicas did not go quiet; stats {:?}",
+                self.net.stats()
+            );
+            let blocked: Vec<usize> = (0..self.devices.len())
+                .filter(|d| !self.devices[*d].client.blocked().is_empty())
+                .collect();
+            if blocked.is_empty() {
+                break;
+            }
+            for d in blocked {
+                self.restart_device(d);
+            }
+        }
+        self.run_for(PING_INTERVAL_MS + 2 * TICK_MS);
         assert!(
             self.pump(200_000),
-            "the replicas did not go quiet; stats {:?}",
+            "the replicas did not go quiet after a ping; stats {:?}",
             self.net.stats()
         );
     }
@@ -559,4 +739,30 @@ impl Sim {
         }
         Ok(())
     }
+}
+
+/// Copies every document of a hub into another backing, as a backup does.
+pub fn copy_hub(hub: &mut HubCore, to: &MemoryBacking) {
+    use paigares_core::{Backing, Write};
+    let mut to = to.clone();
+    let mut writes = Vec::new();
+    for meta in hub.catalogue() {
+        writes.push(Write::Create {
+            doc: meta.id,
+            kind: meta.kind,
+            parent: meta.parent,
+            at: 0,
+        });
+        writes.push(Write::Append {
+            doc: meta.id,
+            data: hub.snapshot(meta.id).expect("the hub loads its documents"),
+            peer: 0,
+            at: 0,
+        });
+        writes.push(Write::HubSeq {
+            doc: meta.id,
+            seq: meta.hub_seq,
+        });
+    }
+    to.apply(writes).expect("the copy is written");
 }

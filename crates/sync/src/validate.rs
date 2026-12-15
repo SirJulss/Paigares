@@ -5,7 +5,9 @@
 //! - **Shape** ([`paigares_doc::validate::check_update`]): size, decodable update, no missing
 //!   dependencies, kind and a page's course unchanged, schema never lowered, every stroke
 //!   decodes, no private containers in shared documents (marks never in pages).
-//! - **Limits:** at most 500 items and 16 MiB per page.
+//! - **Limits:** a document's stored size plus the batch stays within the limit of its kind
+//!   (page, notebook and private 16 MiB, library 4 MiB); a page holds at most 500 items, each
+//!   a plain value (a nested container would hide any number of entries behind one key).
 //! - **Peer binding:** `peers[p]` is written only by a change of `p`, and names the signed-in
 //!   person. Every peer with changes in the batch must have such an entry, and a peer the
 //!   server bound to one person is never accepted from another.
@@ -15,7 +17,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use paigares_doc::loro::{LoroDoc, LoroValue};
+use paigares_doc::loro::{LoroDoc, LoroValue, ValueOrContainer};
 use paigares_doc::validate::{Invalid, check_update};
 use paigares_doc::value::{as_str, last_editor, map_entries, map_len, parse_id_key};
 use paigares_doc::{DocKind, header, key, page, page_notebook};
@@ -34,6 +36,12 @@ pub struct Limits {
     pub max_batch: usize,
     /// Largest page: its stored size plus the batch.
     pub max_page_bytes: u64,
+    /// Largest notebook (a course: sections, page index, tray, cards).
+    pub max_notebook_bytes: u64,
+    /// Largest library (courses and the photo inbox).
+    pub max_library_bytes: u64,
+    /// Largest private document (preferences, marks, card state, reviews).
+    pub max_private_bytes: u64,
     /// Most items on a page.
     pub max_items: usize,
 }
@@ -43,7 +51,22 @@ impl Default for Limits {
         Limits {
             max_batch: MAX_BATCH_BYTES,
             max_page_bytes: 16 * 1024 * 1024,
+            max_notebook_bytes: 16 * 1024 * 1024,
+            max_library_bytes: 4 * 1024 * 1024,
+            max_private_bytes: 16 * 1024 * 1024,
             max_items: 500,
+        }
+    }
+}
+
+impl Limits {
+    /// The largest stored size of a document of `kind`.
+    pub fn max_bytes(&self, kind: DocKind) -> u64 {
+        match kind {
+            DocKind::Page => self.max_page_bytes,
+            DocKind::Notebook => self.max_notebook_bytes,
+            DocKind::Library => self.max_library_bytes,
+            DocKind::Private => self.max_private_bytes,
         }
     }
 }
@@ -54,9 +77,9 @@ pub enum Rejection {
     /// The batch breaks the document's schema.
     #[error(transparent)]
     Invalid(#[from] Invalid),
-    /// The page would grow beyond its limit.
-    #[error("the page would hold {bytes} bytes, more than {max}")]
-    PageTooLarge {
+    /// The document would grow beyond the limit of its kind.
+    #[error("the document would hold {bytes} bytes, more than {max}")]
+    TooLarge {
         /// Stored size plus the batch.
         bytes: u64,
         /// The limit.
@@ -70,6 +93,9 @@ pub enum Rejection {
         /// The limit.
         max: usize,
     },
+    /// An item is a container, not a plain value.
+    #[error("items[{0}] is a container")]
+    NestedItem(String),
     /// A change comes from a peer bound to another person, or names another person.
     #[error("peer {0} belongs to someone else")]
     ForeignPeer(u64),
@@ -243,15 +269,22 @@ pub fn check_batch(
     let head = header(&fork).map_err(|e| Invalid::Meta(e.to_string()))?;
     let changed = fork.oplog_vv() != base.oplog_vv();
     let peers = check_peers(base, &fork, author, bound)?;
+    let bytes = stored + update.len() as u64;
+    let max = limits.max_bytes(head.kind);
+    if changed && bytes > max {
+        return Err(Rejection::TooLarge { bytes, max });
+    }
     let mut parent = None;
     if head.kind == DocKind::Page {
         parent = page_notebook(&fork);
-        let bytes = stored + update.len() as u64;
-        if changed && bytes > limits.max_page_bytes {
-            return Err(Rejection::PageTooLarge {
-                bytes,
-                max: limits.max_page_bytes,
-            });
+        let mut nested = None;
+        fork.get_map(ITEMS).for_each(|k, v| {
+            if nested.is_none() && matches!(v, ValueOrContainer::Container(_)) {
+                nested = Some(k.to_owned());
+            }
+        });
+        if let Some(k) = nested {
+            return Err(Rejection::NestedItem(k));
         }
         let n = map_len(&fork, ITEMS);
         if n > limits.max_items {
@@ -486,6 +519,45 @@ mod tests {
     }
 
     #[test]
+    fn every_kind_has_a_size_limit() {
+        for (kind, doc) in [
+            (
+                DocKind::Library,
+                paigares_doc::library::new_library(user(1), 0).unwrap(),
+            ),
+            (
+                DocKind::Private,
+                paigares_doc::private::new_private(user(1), 0).unwrap(),
+            ),
+        ] {
+            ensure_peer(&doc, user(1), Id::from_u128(11)).unwrap();
+            doc.commit();
+            let update = batch(&doc, 21, user(1), |d| {
+                map_set(d, "zz_new", "x", Some(&LoroValue::from(vec![7u8; 2048]))).unwrap();
+            });
+            let tight = Limits {
+                max_library_bytes: 1024,
+                max_private_bytes: 1024,
+                ..Limits::default()
+            };
+            let r = check_batch(Some(&doc), &update, &me(), &none, 0, &tight);
+            assert!(
+                matches!(r, Err(Rejection::TooLarge { .. })),
+                "{kind:?}: {r:?}"
+            );
+            assert!(check_batch(Some(&doc), &update, &me(), &none, 0, &Limits::default()).is_ok());
+        }
+        assert_eq!(
+            Limits::default().max_bytes(DocKind::Library),
+            4 * 1024 * 1024
+        );
+        assert_eq!(
+            Limits::default().max_bytes(DocKind::Notebook),
+            16 * 1024 * 1024
+        );
+    }
+
+    #[test]
     fn limits_of_a_page() {
         let base = base();
         let big = batch(&base, 21, user(1), |d| add(d, 1, user(1)));
@@ -495,7 +567,7 @@ mod tests {
         };
         assert!(matches!(
             check_batch(Some(&base), &big, &me(), &none, 0, &small),
-            Err(Rejection::PageTooLarge { .. })
+            Err(Rejection::TooLarge { .. })
         ));
         let items = batch(&base, 21, user(1), |d| {
             for i in 0..3 {
@@ -510,6 +582,20 @@ mod tests {
             check_batch(Some(&base), &items, &me(), &none, 0, &few),
             Err(Rejection::TooManyItems { n: 3, max: 2 })
         ));
+        // A nested container behind one item key: hundreds of entries inside count as one.
+        let nested = batch(&base, 21, user(1), |d| {
+            let inner = d
+                .get_map(ITEMS)
+                .insert_container("box", paigares_doc::loro::LoroMap::new())
+                .unwrap();
+            for i in 0..600 {
+                inner.insert(&format!("k{i}"), 1i64).unwrap();
+            }
+        });
+        assert_eq!(
+            check(&base, &nested).err(),
+            Some(Rejection::NestedItem("box".into()))
+        );
         // Marks never enter a page.
         let marks = batch(&base, 21, user(1), |d| {
             map_set(d, "marks", "m", Some(&LoroValue::from(true))).unwrap();
