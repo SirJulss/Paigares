@@ -878,6 +878,7 @@ dependencies = [
  "paigares-doc",
  "paigares-export",
  "paigares-geom",
+ "paigares-import-v03",
  "paigares-ink",
  "paigares-model",
  "paigares-recognize",
@@ -915,6 +916,19 @@ dependencies = [
  "blake3",
  "paigares-ink",
  "paigares-model",
+]
+
+[[package]]
+name = "paigares-import-v03"
+version = "0.4.0-alpha.0"
+dependencies = [
+ "libc",
+ "libm",
+ "paigares-doc",
+ "paigares-ink",
+ "paigares-model",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

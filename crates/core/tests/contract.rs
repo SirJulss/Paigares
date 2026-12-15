@@ -1524,6 +1524,36 @@ fn pages_leave_memory_and_come_back() {
 }
 
 #[test]
+fn a_page_the_reader_left_folds_its_tail() {
+    let w = World::new();
+    let s = w.session();
+    let c = w.course(s, "Analysis");
+    let ids: Vec<_> = (0..6).map(|_| w.write(s, c.page)).collect();
+    let page = DocId(w.id());
+    let r = w.stroke(1.0, 1.0);
+    let new_page = Some(NewPage {
+        course: c.course,
+        section: c.section,
+    });
+    w.add_to(s, page, new_page, vec![r]).unwrap();
+    let at = |page| PositionSet {
+        session: s,
+        course: c.course,
+        page,
+        y: 0.0,
+    };
+    w.core.run(&at(c.page), None).unwrap();
+    assert!(
+        w.backing.tail_len(c.page) >= 6,
+        "the page being read keeps its tail"
+    );
+    // Scrolling on to the new page leaves the first one: it is folded, off the pen path.
+    w.core.run(&at(page), None).unwrap();
+    assert_eq!(w.backing.tail_len(c.page), 0, "the tail is one blob now");
+    assert_eq!(w.ids_on(c.page), ids);
+}
+
+#[test]
 fn a_page_leaving_memory_folds_its_tail() {
     let options = Options {
         max_loaded_pages: 1,

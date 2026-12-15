@@ -105,6 +105,8 @@ struct Batch {
     device_prefs: Option<DevicePrefs>,
     events: Vec<Event>,
     compact: BTreeSet<DocId>,
+    /// Give free pages back to the file system after the save (a quiet moment).
+    tidy: bool,
     /// Counts changes to memory, so `exec` can tell a command that failed half-way.
     mutations: u64,
     /// A command failed after it had changed memory: the whole group is taken back.
@@ -161,6 +163,8 @@ pub(crate) struct Engine {
     save_failed: bool,
     /// Documents saved since the sync client last asked (`engine/sync.rs`).
     changed: BTreeSet<DocId>,
+    /// The page each session reads, from `position.set`.
+    reading: HashMap<SessionId, DocId>,
 }
 
 /// Most sessions one owner (a window) holds; with one more, its oldest is closed.
@@ -239,6 +243,7 @@ impl Engine {
             tick: 0,
             save_failed: false,
             changed: BTreeSet::new(),
+            reading: HashMap::new(),
         };
         match identity {
             Some(i) => {
@@ -388,6 +393,10 @@ impl Engine {
         let mut events = std::mem::take(&mut batch.events);
         self.compact(compact, &mut events);
         self.evict(&mut events);
+        if batch.tidy {
+            // Housekeeping: a failure only leaves the file larger until the next time.
+            let _ = self.backing.tidy();
+        }
         self.deliver(&events);
         Ok(())
     }

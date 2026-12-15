@@ -138,6 +138,11 @@ impl Backing for SqliteBacking {
         self.db.compact_head(doc, snapshot).map_err(error)
     }
 
+    fn tidy(&mut self) -> Result<(), BackingError> {
+        // 1 MiB of free pages at SQLite's 4 KiB page size.
+        self.db.tidy(256).map(|_| ()).map_err(error)
+    }
+
     fn kv_get(&mut self, key: &str) -> Result<Option<Vec<u8>>, BackingError> {
         self.db.get(key).map_err(error)
     }

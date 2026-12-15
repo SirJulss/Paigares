@@ -92,6 +92,12 @@ impl Db {
             }
         }
         let conn = Connection::open(path)?;
+        // Free pages go back to the file system at quiet moments ([`Db::tidy`]). A new file
+        // gets the mode before its first table; a file of an earlier version is rewritten once.
+        let auto: i64 = conn.query_row("PRAGMA auto_vacuum", [], |r| r.get(0))?;
+        if auto != 2 {
+            conn.execute_batch("PRAGMA auto_vacuum=INCREMENTAL; VACUUM;")?;
+        }
         // WAL survives kill -9; FULL also survives power loss (plan: synchronous=FULL).
         let mode: String = conn.query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0))?;
         if !mode.eq_ignore_ascii_case("wal") {
@@ -120,6 +126,25 @@ impl Db {
     /// (SQLite rolls back), so a poisoned lock is safe to reuse.
     pub(crate) fn conn(&self) -> MutexGuard<'_, Connection> {
         self.conn.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Gives free pages back to the file system once there are at least `min_free` of them
+    /// (`incremental_vacuum`); answers how many went. Called at quiet moments, never while a
+    /// pen writes.
+    pub fn tidy(&self, min_free: u32) -> Result<u32, StoreError> {
+        let conn = self.conn();
+        let free: u32 = conn.query_row("PRAGMA freelist_count", [], |r| r.get(0))?;
+        if free < min_free.max(1) {
+            return Ok(0);
+        }
+        // Every step frees one page: step until done.
+        let mut stmt = conn.prepare("PRAGMA incremental_vacuum")?;
+        let mut rows = stmt.query([])?;
+        while rows.next()?.is_some() {}
+        drop(rows);
+        drop(stmt);
+        let left: u32 = conn.query_row("PRAGMA freelist_count", [], |r| r.get(0))?;
+        Ok(free.saturating_sub(left))
     }
 
     /// The schema version of the open database.
@@ -178,6 +203,43 @@ impl DeviceKv for Db {
         self.conn()
             .execute("DELETE FROM device_kv WHERE k = ?1", [key])?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tidy_tests {
+    use super::*;
+
+    #[test]
+    fn free_pages_go_back_to_the_file_system() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.sqlite");
+        let db = Db::open(&path).unwrap();
+        let auto: i64 = db
+            .with_conn(|c| c.query_row("PRAGMA auto_vacuum", [], |r| r.get(0)))
+            .unwrap();
+        assert_eq!(auto, 2, "incremental");
+        db.with_conn(|c| {
+            c.execute_batch("CREATE TABLE big(b BLOB)")?;
+            for _ in 0..200 {
+                c.execute("INSERT INTO big VALUES (zeroblob(16384))", [])?;
+            }
+            c.execute_batch("DELETE FROM big; PRAGMA wal_checkpoint(TRUNCATE);")
+        })
+        .unwrap();
+        let pages = |db: &Db| -> u32 {
+            db.with_conn(|c| c.query_row("PRAGMA page_count", [], |r| r.get(0)))
+                .unwrap()
+        };
+        let before = pages(&db);
+        assert_eq!(
+            db.tidy(u32::MAX).unwrap(),
+            0,
+            "below the threshold nothing happens"
+        );
+        let freed = db.tidy(16).unwrap();
+        assert!(freed > 500, "{freed}");
+        assert!(pages(&db) + 500 < before);
     }
 }
 

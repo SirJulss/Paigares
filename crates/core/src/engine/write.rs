@@ -677,6 +677,31 @@ impl Engine {
         self.direct(self.private, |d| {
             private::set_position(d, a.course, Some(entry))
         })?;
+        self.left_pages(a.session, a.page);
         Ok(())
+    }
+
+    /// The session now reads `page`: pages no session reads any more fold their update tail
+    /// into one blob after this save, and free pages go back to the file system. This runs on
+    /// `position.set`, which the editor sends when scrolling stops with the pen up, so it never
+    /// delays a stroke (SP-LORO, ADR-0006).
+    fn left_pages(&mut self, session: SessionId, page: DocId) {
+        let sessions = &self.sessions;
+        self.reading.retain(|s, _| sessions.contains_key(s));
+        self.reading.insert(session, page);
+        let read: HashSet<DocId> = self.reading.values().copied().collect();
+        let left: Vec<DocId> = self
+            .docs
+            .keys()
+            .copied()
+            .filter(|id| !read.contains(id))
+            .filter(|id| {
+                self.catalogue
+                    .get(id)
+                    .is_some_and(|m| m.kind == DocKind::Page && m.tail_n > 1)
+            })
+            .collect();
+        self.batch.compact.extend(left);
+        self.batch.tidy = true;
     }
 }
