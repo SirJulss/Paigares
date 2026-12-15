@@ -54,5 +54,14 @@ Measured on 14 December 2026:
 | Software | WebKitGTK 2.54.4, GTK 3.24.52, Mesa 26.3.2, niri 26.04 |
 
 - WebKitGTK's painting on the GPU drew the page in shifted pieces. The app paints on the CPU since #22, and #21 tracks getting back to the GPU.
-- A 1 px seam runs through the page when zoomed (#24).
-- About 30 instead of 60 frames per second, measured over WebDriver (#25).
+- A 1 px seam ran through the page when zoomed (#24). It sat on the edges of the ink tiles while the stage scaled them; fixed on 15 December 2026 (pull request #27).
+- About 30 instead of 60 frames per second, measured over WebDriver on battery at 26 % (#25). On 15 December 2026 it did not show: rAF median 17 ms idle, writing and scrolling, on mains and on battery at 89 %, in all three WebKit modes.
+- The first stroke after a lecture opens has two frames of 40 to 60 ms (#29).
+
+Found on 15 December 2026:
+
+- GTK 3 runs WebKit at device pixel ratio 2 on niri's 1.25 output, and niri scales the window down. WebDriver screenshots are therefore 2x, `grim` shots 1.25x.
+- In an agent's Bash, `grep` and `find` are shell functions that fail; use `rg`, `/usr/bin/grep` or `/usr/bin/find`.
+- `tauri-driver` and `pnpm` are in `~/paigares-next/bin`; put it on the PATH in every command, or `e2e/app/run.sh` stops with "missing: tauri-driver".
+- No Playwright browsers are installed; the bench and the e2e run with `PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/google-chrome-stable`.
+- The owner may use the screen while a script runs: check that a `grim` shot shows the app before reading it.
