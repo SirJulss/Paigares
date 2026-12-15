@@ -520,3 +520,29 @@ fn a_left_out_notebook_fails_the_run_and_comes_later() {
         (1, 1)
     );
 }
+
+/// A linked `pages/` folder fails the run and leaves the notebook unmarked (final recheck of
+/// PR 31).
+#[cfg(unix)]
+#[test]
+fn a_linked_pages_folder_fails_the_run_and_comes_later() {
+    let outside = tempfile::tempdir().unwrap();
+    write_json(
+        &outside.path().join("pages/p1.json"),
+        &serde_json::json!({"strokes": [{"id": 1, "pts": [[10, 10, 0.5], [20, 20, 0.5]]}]}),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    write_json(
+        &dir.path().join("x/notebook.json"),
+        &serde_json::json!({"title": "X", "order": ["p1"]}),
+    );
+    std::os::unix::fs::symlink(outside.path().join("pages"), dir.path().join("x/pages")).unwrap();
+    let core = core(&MemoryBacking::new());
+    let first = import(&core, dir.path());
+    assert!(!first.ok, "{}", first.text());
+    std::fs::remove_file(dir.path().join("x/pages")).unwrap();
+    std::fs::rename(outside.path().join("pages"), dir.path().join("x/pages")).unwrap();
+    let again = import(&core, dir.path());
+    assert!(again.ok, "{}", again.text());
+    assert_eq!(again.counts.created_strokes, 1);
+}
