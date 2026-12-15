@@ -68,6 +68,8 @@ export class TileLayer {
   #scale = 0;
   /** CSS px per unit in the stage's own coordinates: the zoom the tiles were laid out for. */
   #ref = 0;
+  /** The device pixel ratio the tiles were laid out for: their edges sit on its pixels. */
+  #refDpr = 0;
   /** Holds what is laid out in units (the page sheets), mapped to the stage's coordinates. */
   readonly #units: HTMLElement;
   #rev = 0;
@@ -146,8 +148,9 @@ export class TileLayer {
     this.#settlePending = false;
     this.#scale = this.#target();
     const ref = this.#scale / this.#dpr;
-    if (ref !== this.#ref) {
+    if (ref !== this.#ref || this.#dpr !== this.#refDpr) {
       this.#ref = ref;
+      this.#refDpr = this.#dpr;
       this.#units.style.transform = `scale(${ref})`;
       for (const t of this.#tiles.values()) this.#layOut(t);
       this.#place();
