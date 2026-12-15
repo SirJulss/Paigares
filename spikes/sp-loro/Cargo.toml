@@ -1,0 +1,18 @@
+# SP-LORO (docs/spikes.md): measures Loro 1.20 inside the Paigares core on R1. A record of how
+# the numbers in ADR-0006 were made; not part of the workspace, never shipped.
+[package]
+name = "sp-loro"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MIT"
+
+[dependencies]
+paigares-core = { path = "../../crates/core", features = ["native"] }
+paigares-doc = { path = "../../crates/doc" }
+paigares-ink = { path = "../../crates/ink" }
+paigares-model = { path = "../../crates/model" }
+paigares-sync = { path = "../../crates/sync" }
+paigares-testkit = { path = "../../crates/testkit" }
+
+[workspace]

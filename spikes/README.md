@@ -5,3 +5,4 @@ Code of the time-boxed spikes (`docs/spikes.md`). Each folder is a record of how
 | Spike | Folder | Result | ADR |
 | --- | --- | --- | --- |
 | SP-PDF | [`sp-pdf/`](sp-pdf/) | passed with the own formula converter, 13.12.2026 | [ADR-0015](../docs/adr/0015-typesetting.md) |
+| SP-LORO | [`sp-loro/`](sp-loro/) | passed on R1, 15.12.2026; the Android open time waits for a device | [ADR-0006](../docs/adr/0006-crdt-and-doc-granularity.md), [ADR-0032](../docs/adr/0032-text-co-editing.md) |

@@ -387,8 +387,8 @@ impl Engine {
         let compact = std::mem::take(&mut batch.compact);
         let mut events = std::mem::take(&mut batch.events);
         self.compact(compact, &mut events);
+        self.evict(&mut events);
         self.deliver(&events);
-        self.evict();
         Ok(())
     }
 
@@ -419,9 +419,13 @@ impl Engine {
         }
     }
 
-    /// Replaces long update tails by snapshots (plan: after 500 updates or 1 MiB). Runs after
-    /// the group is saved, so it never delays an answer; a failure is reported as an event and
-    /// tried again after the document's next change.
+    /// Replaces long update tails by one blob (plan: after 500 updates or 1 MiB, and when a
+    /// page leaves memory). Runs after the group is saved, so it never delays an answer; a
+    /// failure is reported as an event and tried again after the document's next change.
+    ///
+    /// The blob is the whole history without the state (`all_updates`), not a Loro snapshot:
+    /// SP-LORO measured 5.6 B per point at rest for it against 9.6 for snapshots, which carry
+    /// every stroke twice, with the same time to open (ADR-0006).
     fn compact(&mut self, docs: BTreeSet<DocId>, events: &mut Vec<Event>) {
         for id in docs {
             let Some(loaded) = self.docs.get(&id) else {
@@ -429,7 +433,7 @@ impl Engine {
             };
             let result = loaded
                 .doc
-                .export(ExportMode::Snapshot)
+                .export(ExportMode::all_updates())
                 .map_err(internal)
                 .and_then(|snapshot| self.backing.compact(id, &snapshot).map_err(storage));
             match result {
@@ -450,8 +454,9 @@ impl Engine {
         }
     }
 
-    /// Keeps at most `max_loaded_pages` pages in memory; the least recently used go first.
-    fn evict(&mut self) {
+    /// Keeps at most `max_loaded_pages` pages in memory; the least recently used go first,
+    /// their update tail folded into one blob.
+    fn evict(&mut self, events: &mut Vec<Event>) {
         let mut pages: Vec<(u64, DocId)> = self
             .docs
             .iter()
@@ -467,7 +472,14 @@ impl Engine {
         }
         pages.sort_unstable();
         let excess = pages.len() - self.opts.max_loaded_pages;
-        for (_, id) in pages.into_iter().take(excess) {
+        let gone: Vec<DocId> = pages.into_iter().take(excess).map(|(_, id)| id).collect();
+        let tails: BTreeSet<DocId> = gone
+            .iter()
+            .copied()
+            .filter(|id| self.catalogue.get(id).is_some_and(|m| m.tail_n > 1))
+            .collect();
+        self.compact(tails, events);
+        for id in gone {
             self.docs.remove(&id);
             for s in self.sessions.values_mut() {
                 s.replicas.remove(&id);

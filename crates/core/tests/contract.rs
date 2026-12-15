@@ -1524,6 +1524,29 @@ fn pages_leave_memory_and_come_back() {
 }
 
 #[test]
+fn a_page_leaving_memory_folds_its_tail() {
+    let options = Options {
+        max_loaded_pages: 1,
+        ..Options::default()
+    };
+    let w = World::with(options);
+    let s = w.session();
+    let c = w.course(s, "Analysis");
+    let ids: Vec<_> = (0..6).map(|_| w.write(s, c.page)).collect();
+    assert!(w.backing.tail_len(c.page) >= 6);
+    // Writing on another page pushes the first one out of memory.
+    let page = DocId(w.id());
+    let r = w.stroke(1.0, 1.0);
+    let new_page = Some(NewPage {
+        course: c.course,
+        section: c.section,
+    });
+    w.add_to(s, page, new_page, vec![r]).unwrap();
+    assert_eq!(w.backing.tail_len(c.page), 0, "the tail is one blob now");
+    assert_eq!(w.ids_on(c.page), ids);
+}
+
+#[test]
 fn sqlite_keeps_the_library_across_processes() {
     let dir = tempfile::tempdir().unwrap();
     let ask = |core: &Core, name: &str, args: serde_json::Value| core.call(name, &args).unwrap();
