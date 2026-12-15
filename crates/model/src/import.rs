@@ -126,7 +126,9 @@ pub enum DeviationKind {
 
     // Left out by the importer's own rules (severity error): the notebook is neither written
     // nor marked as imported, so a later run can take it.
-    /// The notebook's folder is a link; the importer follows none below the 0.3 folder.
+    /// The notebook's folder, or a folder inside it (`pages/`, the removed pages, `files/`), is
+    /// a link; the importer follows none below the 0.3 folder. A linked trash folder is one
+    /// such deviation for all its notebooks.
     NotebookLinked,
     /// A file of the notebook (at `page`, if it is a page or its PDF) is larger than the
     /// importer reads (`paigares_import_v03::source`), or the run reached its total.

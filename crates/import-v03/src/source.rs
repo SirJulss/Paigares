@@ -18,8 +18,10 @@
 //! be a link (`~/Paigares` linked elsewhere); it is resolved once. Below it:
 //! - no link is followed, and only regular files are read ([`open_regular`] opens without
 //!   following a link or waiting on a pipe, then checks what it opened);
-//! - a linked notebook folder is left out ([`DeviationKind::NotebookLinked`]); a linked page or
-//!   PDF counts as unreadable or missing;
+//! - a linked notebook folder, or a link at any folder level inside a notebook (`pages/`, the
+//!   removed pages, `files/`), leaves the notebook out ([`DeviationKind::NotebookLinked`]); a
+//!   linked trash folder is one such entry; a linked page or PDF counts as unreadable or
+//!   missing;
 //! - at most [`MAX_JSON_BYTES`] per JSON file, [`MAX_PDF_BYTES`] per PDF and a total
 //!   ([`MAX_TOTAL_BYTES`]) are read. A notebook that reaches one of these limits is left out
 //!   whole ([`DeviationKind::FileTooLarge`]), so it is neither written nor marked as imported
@@ -201,6 +203,11 @@ fn format_id(v: Option<&Value>, fallback: &str) -> String {
     }
 }
 
+/// A link, of any kind.
+fn is_link(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
+}
+
 /// A directory itself, not a link to one.
 fn is_real_dir(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_dir())
@@ -356,6 +363,17 @@ pub fn read_root_with(
     });
     let mut trashed = Vec::new();
     for trash in TRASH_DIRS {
+        // A linked trash folder is one entry, left out: its notebooks would come from elsewhere.
+        if is_link(&root.join(trash)) {
+            trashed.push(Notebook {
+                key: trash.to_owned(),
+                dir: root.join(trash),
+                trashed: true,
+                left_out: Some((DeviationKind::NotebookLinked, None)),
+                ..Notebook::default()
+            });
+            continue;
+        }
         for name in sorted_names(&root.join(trash)) {
             let dir = root.join(trash).join(&name);
             let kind = fs::symlink_metadata(&dir).map(|m| m.file_type());
@@ -439,6 +457,15 @@ fn read_notebook(
     nb.format = format_id(settings.and_then(|s| s.get("format")), "a4");
     if skipped {
         nb.skipped = true;
+        return nb;
+    }
+    // A link at any folder level inside the notebook leaves it out whole.
+    let inner = ["pages", "files"]
+        .into_iter()
+        .map(|d| dir.join(d))
+        .chain(DELETED_DIRS.iter().map(|d| dir.join("pages").join(d)));
+    if inner.into_iter().any(|p| is_link(&p)) {
+        nb.left_out = Some((DeviationKind::NotebookLinked, None));
         return nb;
     }
     read_pages(reader, dir, &meta, &mut nb);

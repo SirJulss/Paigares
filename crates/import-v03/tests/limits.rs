@@ -128,3 +128,62 @@ fn opening_follows_no_link_and_waits_on_no_pipe() {
             .expect("opening a pipe blocked")
     );
 }
+
+/// A link at any folder level inside a notebook (`pages/`, the removed pages, `files/`) leaves
+/// the notebook out whole as an error (final recheck of PR 31).
+#[cfg(unix)]
+#[test]
+fn a_linked_folder_inside_a_notebook_leaves_it_out() {
+    for inner in ["pages", "pages/.deleted", "pages/.geloescht", "files"] {
+        let outside = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let nb = dir.path().join("x");
+        std::fs::create_dir_all(nb.join("pages")).unwrap();
+        std::fs::write(
+            nb.join("notebook.json"),
+            br#"{"title": "X", "order": ["p1"]}"#,
+        )
+        .unwrap();
+        if inner == "pages" {
+            std::fs::remove_dir(nb.join("pages")).unwrap();
+        }
+        std::fs::write(outside.path().join("p1.json"), br#"{"strokes": []}"#).unwrap();
+        std::os::unix::fs::symlink(outside.path(), nb.join(inner)).unwrap();
+        let root = read_root(dir.path()).unwrap();
+        let plan = plan(&root, NOW);
+        assert!(plan.notebooks.is_empty(), "{inner}");
+        assert!(
+            plan.deviations
+                .iter()
+                .any(|d| d.kind == DeviationKind::NotebookLinked && d.severity == Severity::Error),
+            "{inner}"
+        );
+    }
+}
+
+/// A linked trash folder is reported as an error, once for the folder.
+#[cfg(unix)]
+#[test]
+fn a_linked_trash_folder_is_an_error() {
+    for trash in [".trash", ".papierkorb"] {
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(outside.path().join("a-20261101-120000")).unwrap();
+        std::fs::write(
+            outside.path().join("a-20261101-120000/notebook.json"),
+            br#"{"title": "A", "order": []}"#,
+        )
+        .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(outside.path(), dir.path().join(trash)).unwrap();
+        let root = read_root(dir.path()).unwrap();
+        let plan = plan(&root, NOW);
+        assert!(plan.notebooks.is_empty(), "{trash}");
+        let errors: Vec<_> = plan
+            .deviations
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .collect();
+        assert_eq!(errors.len(), 1, "{trash}");
+        assert_eq!(errors[0].kind, DeviationKind::NotebookLinked);
+    }
+}
