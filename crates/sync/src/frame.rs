@@ -68,6 +68,8 @@ pub enum Frame {
         hub_seq: u64,
         /// Another page follows: the client asks again with `since: hub_seq`.
         more: bool,
+        /// How many `DocChanged` the page had, so the client knows when it has all of them.
+        count: u32,
     },
     /// Client: join a document's room (needs read access).
     Join {
@@ -140,6 +142,9 @@ pub enum Frame {
         t0: u64,
         /// Server time, ms.
         ts: u64,
+        /// The hub's newest `hub_seq`: a client behind it asks `Changes` again, so a lost
+        /// `DocChanged` costs at most one ping interval.
+        hub_seq: u64,
     },
     /// Server: too many updates; wait before sending more.
     SlowDown {

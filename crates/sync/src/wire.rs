@@ -241,10 +241,15 @@ impl Frame {
                 o.id(doc.0);
                 o.uint(*hub_seq);
             }
-            Frame::ChangesDone { hub_seq, more } => {
+            Frame::ChangesDone {
+                hub_seq,
+                more,
+                count,
+            } => {
                 o.u8(tag::CHANGES_DONE);
                 o.uint(*hub_seq);
                 o.bool(*more);
+                o.uint(u64::from(*count));
             }
             Frame::Join { doc, vv } => {
                 o.u8(tag::JOIN);
@@ -295,10 +300,11 @@ impl Frame {
                 o.u8(tag::PING);
                 o.uint(*t0);
             }
-            Frame::Pong { t0, ts } => {
+            Frame::Pong { t0, ts, hub_seq } => {
                 o.u8(tag::PONG);
                 o.uint(*t0);
                 o.uint(*ts);
+                o.uint(*hub_seq);
             }
             Frame::SlowDown { retry_after_ms } => {
                 o.u8(tag::SLOW_DOWN);
@@ -368,6 +374,7 @@ impl Frame {
             tag::CHANGES_DONE => Frame::ChangesDone {
                 hub_seq: i.uint()?,
                 more: i.bool()?,
+                count: i.u32()?,
             },
             tag::JOIN => Frame::Join {
                 doc: doc(&mut i)?,
@@ -414,6 +421,7 @@ impl Frame {
             tag::PONG => Frame::Pong {
                 t0: i.uint()?,
                 ts: i.uint()?,
+                hub_seq: i.uint()?,
             },
             tag::SLOW_DOWN => Frame::SlowDown {
                 retry_after_ms: i.u32()?,
@@ -485,6 +493,7 @@ mod tests {
             Frame::ChangesDone {
                 hub_seq: 300,
                 more: true,
+                count: 1,
             },
             Frame::Join {
                 doc: doc(2),
@@ -519,7 +528,11 @@ mod tests {
                 model: "qwen3-vl-2b".into(),
             },
             Frame::Ping { t0: 5 },
-            Frame::Pong { t0: 5, ts: 9 },
+            Frame::Pong {
+                t0: 5,
+                ts: 9,
+                hub_seq: 4,
+            },
             Frame::SlowDown {
                 retry_after_ms: 1_000,
             },

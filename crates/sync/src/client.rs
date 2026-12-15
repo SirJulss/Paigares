@@ -90,8 +90,52 @@ struct Round {
     asked_at: u64,
     /// Documents the server named in this round.
     named: BTreeSet<DocId>,
+    /// `DocChanged` of the page asked for, with their `hub_seq`.
+    page: BTreeSet<(u64, DocId)>,
+    /// The page's `ChangesDone`: its cursor, whether more follow, how many documents it named.
+    done: Option<(u64, bool, u32)>,
     /// The cursor the round reaches, once its last page is in.
     head: Option<u64>,
+}
+
+impl Round {
+    fn new(since: u64, now: u64) -> Round {
+        Round {
+            since,
+            asked_at: now,
+            named: BTreeSet::new(),
+            page: BTreeSet::new(),
+            done: None,
+            head: None,
+        }
+    }
+
+    /// Once every `DocChanged` of the page is in (frames may come in any order, or not at
+    /// all, in which case the page is asked for again), answers the next `Changes` or ends
+    /// the round.
+    fn advance(&mut self, now: u64) -> Option<Frame> {
+        let (seq, more, count) = self.done?;
+        let since = self.since;
+        let got: BTreeSet<DocId> = self
+            .page
+            .iter()
+            .filter(|(s, _)| since < *s && *s <= seq)
+            .map(|(_, d)| *d)
+            .collect();
+        if (got.len() as u64) < u64::from(count) {
+            return None;
+        }
+        self.done = None;
+        self.page.clear();
+        if more {
+            self.since = seq;
+            self.asked_at = now;
+            Some(Frame::Changes { since: seq })
+        } else {
+            self.head = Some(seq);
+            None
+        }
+    }
 }
 
 /// The device side of one sync connection after another.
@@ -365,12 +409,7 @@ impl Client {
                 }
                 self.phase = Phase::Open;
                 self.last_ping = now;
-                self.round = Some(Round {
-                    since: self.cursor,
-                    asked_at: now,
-                    named: BTreeSet::new(),
-                    head: None,
-                });
+                self.round = Some(Round::new(self.cursor, now));
                 out.push(Frame::Changes { since: self.cursor });
                 for doc in store.held() {
                     out.extend(self.join(doc, store, now));
@@ -385,25 +424,27 @@ impl Client {
                     self.phase = Phase::Upgrade;
                 }
             }
-            Frame::DocChanged { doc, .. } => {
+            Frame::DocChanged { doc, hub_seq } => {
                 if let Some(round) = &mut self.round
                     && round.head.is_none()
                 {
                     round.named.insert(doc);
+                    round.page.insert((hub_seq, doc));
+                    out.extend(round.advance(now));
                 }
                 out.extend(self.join(doc, store, now));
+                self.settle(store);
             }
-            Frame::ChangesDone { hub_seq, more } => {
+            Frame::ChangesDone {
+                hub_seq,
+                more,
+                count,
+            } => {
                 if let Some(round) = &mut self.round
                     && round.head.is_none()
                 {
-                    if more {
-                        round.since = hub_seq;
-                        round.asked_at = now;
-                        out.push(Frame::Changes { since: hub_seq });
-                    } else {
-                        round.head = Some(hub_seq);
-                    }
+                    round.done = Some((hub_seq, more, count));
+                    out.extend(round.advance(now));
                 }
                 self.settle(store);
             }
@@ -451,8 +492,12 @@ impl Client {
                 }
                 self.settle(store);
             }
-            Frame::Pong { t0, ts } => {
+            Frame::Pong { t0, ts, hub_seq } => {
                 self.clock.observe(t0, ts, now);
+                if self.round.is_none() && hub_seq > self.cursor {
+                    self.round = Some(Round::new(self.cursor, now));
+                    out.push(Frame::Changes { since: self.cursor });
+                }
             }
             Frame::SlowDown { retry_after_ms } => {
                 self.slow_until = now + u64::from(retry_after_ms);
