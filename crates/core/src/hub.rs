@@ -111,8 +111,7 @@ impl HubCore {
     #[cfg(feature = "native")]
     pub fn open_dir(dir: &std::path::Path) -> Result<HubCore, ApiError> {
         crate::private_dir(dir).map_err(internal)?;
-        let backing =
-            crate::SqliteBacking::open(&dir.join(HUB_DATABASE_FILE)).map_err(internal)?;
+        let backing = crate::SqliteBacking::open(&dir.join(HUB_DATABASE_FILE)).map_err(internal)?;
         HubCore::open(
             Box::new(backing),
             Arc::new(crate::SystemEnv),
@@ -177,7 +176,11 @@ impl HubCore {
 
     fn evict(&mut self) {
         while self.docs.len() >= self.opts.max_loaded.max(1) {
-            let Some(oldest) = self.docs.iter().min_by_key(|(_, d)| d.used).map(|(k, _)| *k)
+            let Some(oldest) = self
+                .docs
+                .iter()
+                .min_by_key(|(_, d)| d.used)
+                .map(|(k, _)| *k)
             else {
                 break;
             };
@@ -185,11 +188,11 @@ impl HubCore {
         }
     }
 
-    /// The whole state of a document, for checks and tools.
+    /// The whole history of a document in one blob, for checks, backups and tools.
     pub fn snapshot(&mut self, id: DocId) -> Result<Vec<u8>, String> {
         let d = self.load(id)?;
         d.doc
-            .export(ExportMode::Snapshot)
+            .export(ExportMode::all_updates())
             .map_err(|e| e.to_string())
     }
 
@@ -270,8 +273,8 @@ impl HubCore {
         meta.tail_bytes += data.len() as u64;
         meta.updated = now;
         meta.hub_seq = seq;
-        let compact =
-            meta.tail_n >= self.opts.snapshot_updates || meta.tail_bytes >= self.opts.snapshot_bytes;
+        let compact = meta.tail_n >= self.opts.snapshot_updates
+            || meta.tail_bytes >= self.opts.snapshot_bytes;
         self.tick += 1;
         let size = size + data.len() as u64;
         self.evict_unless(doc);
@@ -284,7 +287,7 @@ impl HubCore {
             },
         );
         if compact
-            && let Ok(snapshot) = main.export(ExportMode::Snapshot)
+            && let Ok(snapshot) = main.export(ExportMode::all_updates())
             && self.backing.compact(doc, &snapshot).is_ok()
         {
             if let Some(m) = self.catalogue.get_mut(&doc) {

@@ -16,7 +16,7 @@ ADR-0001 to ADR-0033 follow the ADR list in [architecture §14](../design/archit
 | [0003](0003-ink-engine.md) | Ink engine | Accepted; partly superseded by ADR-0037 (live layer, tiles) | |
 | [0004](0004-stroke-format.md) | Stroke format | Accepted | |
 | [0005](0005-ids-and-peers.md) | Ids and peers | Accepted | |
-| [0006](0006-crdt-and-doc-granularity.md) | CRDT and doc granularity | Proposed; undo bullet partly superseded by ADR-0038 | SP-LORO |
+| [0006](0006-crdt-and-doc-granularity.md) | CRDT and doc granularity | Accepted (SP-LORO passed on 15 December 2026); undo bullet partly superseded by ADR-0038 | |
 | [0007](0007-one-core-per-runtime.md) | One core per runtime | Accepted; session model answered by ADR-0038 | |
 | [0008](0008-storage.md) | Storage | Accepted | |
 | [0009](0009-sync-protocol.md) | Sync protocol | Proposed | SP-TAILNET |
@@ -42,7 +42,7 @@ ADR-0001 to ADR-0033 follow the ADR list in [architecture §14](../design/archit
 | [0029](0029-importer-v03.md) | 0.3 importer | Accepted | |
 | [0030](0030-audio-readiness.md) | Audio readiness | Accepted | |
 | [0031](0031-qr-scanning.md) | QR scanning | Accepted | |
-| [0032](0032-text-co-editing.md) | Text co-editing | Proposed | SP-LORO |
+| [0032](0032-text-co-editing.md) | Text co-editing | Accepted (LoroText; the OT session test comes with text boxes) | |
 | [0033](0033-offline-web.md) | Offline web (later) | Accepted (built in v1.1) | |
 | [0034](0034-quality-process.md) | Quality process | Accepted; partly superseded by ADR-0036 (pass rule) | |
 | [0035](0035-release.md) | Release (0.4 to 0.9, then 1.0; test builds as CI artefacts) | Accepted; distribution channels Proposed | the owner, by the end of M0 |
