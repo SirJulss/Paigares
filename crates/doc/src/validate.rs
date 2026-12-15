@@ -12,7 +12,7 @@
 use loro::{LoroDoc, LoroValue, ValueOrContainer};
 use paigares_model::ops::{Paper, check_title};
 
-use crate::library::{self, CourseEntry};
+use crate::library::{self, CourseEntry, ImportedEntry};
 use crate::notebook::{self, PageEntry, SectionEntry, TrashEntry};
 use crate::page;
 use crate::private::{self, PositionEntry};
@@ -239,6 +239,10 @@ fn check_library(doc: &LoroDoc) -> Result<(), Invalid> {
     each(doc, library::TRASH, |k, v| {
         id_keyed(k)?;
         parses::<TrashEntry>(v).map(|_| ())
+    })?;
+    each(doc, library::IMPORTED, |k, v| {
+        id_keyed(k)?;
+        parses::<ImportedEntry>(v).map(|_| ())
     })
 }
 

@@ -117,7 +117,7 @@ impl DocKind {
     /// The root containers of this kind besides `meta` and `peers`.
     pub const fn containers(self) -> &'static [&'static str] {
         match self {
-            DocKind::Library => &["courses", "trash", "inbox"],
+            DocKind::Library => &["courses", "trash", "inbox", "imported"],
             DocKind::Notebook => &["sections", "page_index", "trash", "tray", "cards"],
             DocKind::Page => &[
                 "ink",

@@ -11,8 +11,10 @@ use serde::{Deserialize, Serialize};
 use crate::id::SessionId;
 
 /// Imports the Paigares 0.3 notes under `root` (a `~/Paigares` folder or the data folder of a
-/// 0.3 hub) and checks the result against them. 0.3 is only read. Running it again imports
-/// nothing twice: ids are derived from the 0.3 data (ADR-0029). Not part of the undo journal.
+/// 0.3 hub) and checks the result against them. 0.3 is only read. Each notebook is imported
+/// once: the library notes it in the same change that writes its course, so running the import
+/// again skips it (whatever the user has removed since stays removed) and imports only new
+/// notebooks. Ids are derived from the 0.3 data (ADR-0029). Not part of the undo journal.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ImportV03 {
@@ -40,8 +42,11 @@ pub struct ImportReport {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ImportCounts {
-    /// Notebooks read (live and trashed).
+    /// Notebooks read (live and trashed) and imported by this run; the counts below cover only
+    /// these.
     pub notebooks: u32,
+    /// Notebooks read but skipped: an earlier run imported them.
+    pub notebooks_skipped: u32,
     /// Of these, notebooks in the 0.3 trash; they become courses in the trash.
     pub notebooks_trashed: u32,
     /// Pages read (live and removed).
@@ -86,9 +91,10 @@ pub enum Severity {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum DeviationKind {
     // The 0.3 data (severity source).
-    /// `notebook.json` is missing or not a JSON object.
+    /// `notebook.json` is missing, not a regular file, too large or not a JSON object, or the
+    /// notebook's folder is a link.
     NotebookUnreadable,
-    /// A page file is not a JSON object.
+    /// A page file is not a regular file or not a JSON object.
     PageUnreadable,
     /// The page order names a page without a file.
     PageFileMissing,
@@ -98,8 +104,12 @@ pub enum DeviationKind {
     StrokeCoordinate,
     /// A page's background names a PDF that is not in `files/`.
     BackgroundFileMissing,
-    /// A page's background is not `{file, page, w, h}` with a positive size.
+    /// A page's background is not `{file, page, w, h}` with a size that makes a valid page
+    /// rectangle.
     BackgroundInvalid,
+    /// A page file or PDF is larger than the importer reads (`paigares_import_v03::source`), or
+    /// the folder holds more than it reads in all.
+    FileTooLarge,
 
     // The mapping (severity info).
     /// The title was not a valid course title (empty, too long, control characters) and was
@@ -113,6 +123,10 @@ pub enum DeviationKind {
     WidthDefault,
     /// The page's paper or format differs from its notebook's; v1 has paper per course.
     PaperDiffers,
+    /// An earlier run imported the notebook; this one skipped it and did not compare it.
+    NotebookSkipped,
+    /// The page is too large to draw for the image comparison; every other check ran.
+    ImageSkipped,
 
     // The result (severity error).
     /// The course of a notebook is not in the library (or not in the trash when it should be).
@@ -158,10 +172,10 @@ impl DeviationKind {
             | StrokeEmpty
             | StrokeCoordinate
             | BackgroundFileMissing
-            | BackgroundInvalid => Severity::Source,
-            TitleChanged | StrokeSplit | ColourApproximated | WidthDefault | PaperDiffers => {
-                Severity::Info
-            }
+            | BackgroundInvalid
+            | FileTooLarge => Severity::Source,
+            TitleChanged | StrokeSplit | ColourApproximated | WidthDefault | PaperDiffers
+            | NotebookSkipped | ImageSkipped => Severity::Info,
             CourseLost | CourseOrder | TitleDiffers | PageLost | PageOrder | StrokeLost
             | StrokeExtra | StrokeOrder | PointMoved | PressureChanged | ToolChanged
             | ColourChanged | WidthChanged | BackgroundLost | ImageDiffers => Severity::Error,
@@ -178,11 +192,14 @@ impl DeviationKind {
             DeviationKind::StrokeCoordinate => "stroke_coordinate",
             DeviationKind::BackgroundFileMissing => "background_file_missing",
             DeviationKind::BackgroundInvalid => "background_invalid",
+            DeviationKind::FileTooLarge => "file_too_large",
             DeviationKind::TitleChanged => "title_changed",
             DeviationKind::StrokeSplit => "stroke_split",
             DeviationKind::ColourApproximated => "colour_approximated",
             DeviationKind::WidthDefault => "width_default",
             DeviationKind::PaperDiffers => "paper_differs",
+            DeviationKind::NotebookSkipped => "notebook_skipped",
+            DeviationKind::ImageSkipped => "image_skipped",
             DeviationKind::CourseLost => "course_lost",
             DeviationKind::CourseOrder => "course_order",
             DeviationKind::TitleDiffers => "title_differs",
@@ -274,8 +291,12 @@ impl ImportReport {
         );
         let _ = writeln!(
             out,
-            "created this run: courses {}, pages {}, strokes {}, blobs {}",
-            c.created_courses, c.created_pages, c.created_strokes, c.created_blobs
+            "created this run: courses {}, pages {}, strokes {}, blobs {}; skipped notebooks {}",
+            c.created_courses,
+            c.created_pages,
+            c.created_strokes,
+            c.created_blobs,
+            c.notebooks_skipped
         );
         for d in &self.deviations {
             let _ = write!(

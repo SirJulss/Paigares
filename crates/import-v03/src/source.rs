@@ -13,12 +13,30 @@
 //! A notebook from before one file per page keeps its pages inside `notebook.json` (`pages`);
 //! those are read as 0.3 read them. Everything broken is kept as a problem with its position,
 //! never with content, so the report can name it.
+//!
+//! The folder may hold anything, so the reader trusts nothing in it: it follows no link (a
+//! linked notebook, page or PDF counts as unreadable), reads only regular files (a pipe would
+//! block it), and reads at most [`MAX_JSON_BYTES`] per JSON file, [`MAX_PDF_BYTES`] per PDF and
+//! [`MAX_TOTAL_BYTES`] in all. Each PDF is read once, to hash it; the core reads it again only
+//! to store a blob it lacks.
 
+use std::cell::Cell;
+use std::collections::HashMap;
 use std::fs;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
+use paigares_model::Hash;
 use paigares_model::import::DeviationKind;
 use serde_json::{Map, Value};
+
+/// Largest JSON file read (`notebook.json`, a page): 64 MiB, far above 0.3's largest pages.
+pub const MAX_JSON_BYTES: u64 = 64 << 20;
+/// Largest PDF read: 256 MiB.
+pub const MAX_PDF_BYTES: u64 = 256 << 20;
+/// Most bytes read from one folder, JSON and PDFs together: 4 GiB. What lies beyond is
+/// reported as too large.
+pub const MAX_TOTAL_BYTES: u64 = 4 << 30;
 
 /// The trash folders of the data folder, English first.
 pub const TRASH_DIRS: [&str; 2] = [".trash", ".papierkorb"];
@@ -90,6 +108,8 @@ pub struct Page {
 pub struct Background {
     /// The PDF in `files/`.
     pub file: PathBuf,
+    /// The PDF's BLAKE3 hash, from reading it.
+    pub hash: Hash,
     /// The PDF page, from 1.
     pub page: u32,
     /// The PDF page's size in points; the page keeps its aspect ratio.
@@ -167,15 +187,97 @@ fn format_id(v: Option<&Value>, fallback: &str) -> String {
     }
 }
 
-fn read_object(path: &Path) -> Option<Map<String, Value>> {
-    let bytes = fs::read(path).ok()?;
-    match serde_json::from_slice(&bytes).ok()? {
-        Value::Object(m) => Some(m),
-        _ => None,
+/// A directory itself, not a link to one.
+fn is_real_dir(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_dir())
+}
+
+/// Reads a regular file of at most `cap` bytes, following no link. `InvalidData` for anything
+/// that is not a regular file, `FileTooLarge` (as [`io::ErrorKind::FileTooLarge`]) beyond the
+/// cap.
+pub fn read_file(path: &Path, cap: u64) -> io::Result<Vec<u8>> {
+    let meta = fs::symlink_metadata(path)?;
+    if !meta.file_type().is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "not a regular file",
+        ));
+    }
+    if meta.len() > cap {
+        return Err(io::ErrorKind::FileTooLarge.into());
+    }
+    let file = fs::File::open(path)?;
+    // Swapped for something else between the two looks.
+    if !file.metadata()?.file_type().is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "not a regular file",
+        ));
+    }
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    file.take(cap + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > cap {
+        return Err(io::ErrorKind::FileTooLarge.into());
+    }
+    Ok(bytes)
+}
+
+/// What one read of the folder may still read, and the PDFs it hashed.
+struct Reader {
+    left: Cell<u64>,
+    pdfs: std::cell::RefCell<HashMap<PathBuf, Result<Hash, DeviationKind>>>,
+}
+
+impl Reader {
+    fn new() -> Reader {
+        Reader {
+            left: Cell::new(MAX_TOTAL_BYTES),
+            pdfs: Default::default(),
+        }
+    }
+
+    /// Reads a file within its own cap and what is left of the total.
+    fn read(&self, path: &Path, cap: u64) -> io::Result<Vec<u8>> {
+        let bytes = read_file(path, cap.min(self.left.get()))?;
+        self.left.set(self.left.get() - bytes.len() as u64);
+        Ok(bytes)
+    }
+
+    /// A JSON object; a file that is missing, not a regular file, too large or not an object
+    /// is a problem.
+    fn object(&self, path: &Path) -> Result<Map<String, Value>, DeviationKind> {
+        let bytes = self
+            .read(path, MAX_JSON_BYTES)
+            .map_err(|e| match e.kind() {
+                io::ErrorKind::NotFound => DeviationKind::PageFileMissing,
+                io::ErrorKind::FileTooLarge => DeviationKind::FileTooLarge,
+                _ => DeviationKind::PageUnreadable,
+            })?;
+        match serde_json::from_slice(&bytes) {
+            Ok(Value::Object(m)) => Ok(m),
+            _ => Err(DeviationKind::PageUnreadable),
+        }
+    }
+
+    /// The hash of a PDF, read once however many pages show it.
+    fn pdf(&self, path: &Path) -> Result<Hash, DeviationKind> {
+        if let Some(known) = self.pdfs.borrow().get(path) {
+            return *known;
+        }
+        let hash = match self.read(path, MAX_PDF_BYTES) {
+            Ok(bytes) => Ok(Hash::of(&bytes)),
+            Err(e) if e.kind() == io::ErrorKind::FileTooLarge => Err(DeviationKind::FileTooLarge),
+            Err(_) => Err(DeviationKind::BackgroundFileMissing),
+        };
+        self.pdfs.borrow_mut().insert(path.to_owned(), hash);
+        hash
     }
 }
 
 fn sorted_names(dir: &Path) -> Vec<String> {
+    if !is_real_dir(dir) {
+        return Vec::new();
+    }
     let mut names: Vec<String> = fs::read_dir(dir)
         .map(|rd| {
             rd.flatten()
@@ -191,11 +293,14 @@ fn sorted_names(dir: &Path) -> Vec<String> {
 pub fn read_root(root: &Path) -> Result<Root, ReadError> {
     // Fails early when the folder is not there.
     fs::read_dir(root)?;
+    let reader = Reader::new();
     let mut live = Vec::new();
     for name in sorted_names(root) {
         let dir = root.join(&name);
-        if is_slug(&name) && dir.join("notebook.json").is_file() {
-            live.push(read_notebook(&dir, name, false));
+        // A linked folder is listed, as unreadable: its notebook would come from elsewhere.
+        let linked = fs::symlink_metadata(&dir).is_ok_and(|m| m.file_type().is_symlink());
+        if is_slug(&name) && (linked || fs::symlink_metadata(dir.join("notebook.json")).is_ok()) {
+            live.push(read_notebook(&reader, &dir, name, false));
         }
     }
     // 0.3's list: newest `modified` first (as text, the way 0.3 compares them).
@@ -208,9 +313,10 @@ pub fn read_root(root: &Path) -> Result<Root, ReadError> {
     for trash in TRASH_DIRS {
         for name in sorted_names(&root.join(trash)) {
             let dir = root.join(trash).join(&name);
-            if !name.starts_with('.') && dir.is_dir() {
+            let kind = fs::symlink_metadata(&dir).map(|m| m.file_type());
+            if !name.starts_with('.') && kind.is_ok_and(|k| k.is_dir() || k.is_symlink()) {
                 let key = format!("{trash}/{name}");
-                trashed.push(read_notebook(&dir, key, true));
+                trashed.push(read_notebook(&reader, &dir, key, true));
             }
         }
     }
@@ -218,7 +324,7 @@ pub fn read_root(root: &Path) -> Result<Root, ReadError> {
     Ok(Root { notebooks: live })
 }
 
-fn read_notebook(dir: &Path, key: String, trashed: bool) -> Notebook {
+fn read_notebook(reader: &Reader, dir: &Path, key: String, trashed: bool) -> Notebook {
     let mut nb = Notebook {
         key: key.clone(),
         dir: dir.to_owned(),
@@ -228,7 +334,11 @@ fn read_notebook(dir: &Path, key: String, trashed: bool) -> Notebook {
         format: "a4".into(),
         ..Notebook::default()
     };
-    let Some(meta) = read_object(&dir.join("notebook.json")) else {
+    let meta = match is_real_dir(dir) {
+        true => reader.object(&dir.join("notebook.json")).ok(),
+        false => None,
+    };
+    let Some(meta) = meta else {
         nb.unreadable = true;
         return nb;
     };
@@ -274,7 +384,8 @@ fn read_notebook(dir: &Path, key: String, trashed: bool) -> Notebook {
                     }
                 };
                 used.push(id.clone());
-                nb.pages.push(page_from(obj, id, false, &nb, &files));
+                nb.pages
+                    .push(page_from(reader, obj, id, false, &nb, &files));
             }
         }
         _ => {
@@ -295,14 +406,14 @@ fn read_notebook(dir: &Path, key: String, trashed: bool) -> Notebook {
                     continue;
                 }
                 seen.push(id);
-                let path = dir.join("pages").join(format!("{id}.json"));
-                let page = if !path.is_file() {
-                    problem_page(id.clone(), false, DeviationKind::PageFileMissing, &nb)
-                } else {
-                    match read_object(&path) {
-                        Some(obj) => page_from(&obj, id.clone(), false, &nb, &files),
-                        None => problem_page(id.clone(), false, DeviationKind::PageUnreadable, &nb),
-                    }
+                let pages = dir.join("pages");
+                let read = match is_real_dir(&pages) {
+                    true => reader.object(&pages.join(format!("{id}.json"))),
+                    false => Err(DeviationKind::PageFileMissing),
+                };
+                let page = match read {
+                    Ok(obj) => page_from(reader, &obj, id.clone(), false, &nb, &files),
+                    Err(problem) => problem_page(id.clone(), false, problem, &nb),
                 };
                 nb.pages.push(page);
             }
@@ -315,9 +426,9 @@ fn read_notebook(dir: &Path, key: String, trashed: bool) -> Notebook {
                 continue;
             }
             let key = format!("{deleted}/{name}");
-            let page = match read_object(&folder.join(&name)) {
-                Some(obj) => page_from(&obj, key, true, &nb, &files),
-                None => problem_page(key, true, DeviationKind::PageUnreadable, &nb),
+            let page = match reader.object(&folder.join(&name)) {
+                Ok(obj) => page_from(reader, &obj, key, true, &nb, &files),
+                Err(problem) => problem_page(key, true, problem, &nb),
             };
             nb.pages.push(page);
         }
@@ -337,6 +448,7 @@ fn problem_page(key: String, removed: bool, problem: DeviationKind, nb: &Noteboo
 }
 
 fn page_from(
+    reader: &Reader,
     obj: &Map<String, Value>,
     key: String,
     removed: bool,
@@ -351,7 +463,7 @@ fn page_from(
         ..Page::default()
     };
     if let Some(bg) = obj.get("bg").filter(|v| !v.is_null()) {
-        match background(bg, files) {
+        match background(reader, bg, files) {
             Ok(b) => page.bg = Some(b),
             Err(kind) => page.bg_problem = Some(kind),
         }
@@ -364,7 +476,7 @@ fn page_from(
     page
 }
 
-fn background(v: &Value, files: &Path) -> Result<Background, DeviationKind> {
+fn background(reader: &Reader, v: &Value, files: &Path) -> Result<Background, DeviationKind> {
     let o = v.as_object().ok_or(DeviationKind::BackgroundInvalid)?;
     let file = o
         .get("file")
@@ -391,12 +503,14 @@ fn background(v: &Value, files: &Path) -> Result<Background, DeviationKind> {
     };
     // 0.3 falls back to A4 in points when the size is missing.
     let (w, h) = (size("w").unwrap_or(595.0), size("h").unwrap_or(842.0));
-    let path = files.join(file);
-    if !path.is_file() {
+    if !is_real_dir(files) {
         return Err(DeviationKind::BackgroundFileMissing);
     }
+    let path = files.join(file);
+    let hash = reader.pdf(&path)?;
     Ok(Background {
         file: path,
+        hash,
         page,
         w,
         h,

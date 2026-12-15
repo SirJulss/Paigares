@@ -9,18 +9,22 @@
 //!   order, nothing else is; tool, colour and width are the mapped ones; every point is within
 //!   the quantisation (0.025 units, pressure 1/2046) of 0.3's;
 //! - every PDF background is on its page with the PDF's hash, and the blob is stored;
-//! - every page drawn from the result is the same image as drawn from 0.3 ([`raster`]).
+//! - every page drawn from the result is the same image as drawn from 0.3 ([`raster`]); a page
+//!   too large to draw within [`raster::MAX_PAGE_WORK`] is reported as not compared.
+//!
+//! Notebooks an earlier run imported ([`ResultView::skipped`]) are not compared: the user may
+//! have changed them since. They are reported as skipped.
 //!
 //! Strokes are matched by their identity ([`ids::identity`]), so a stroke at the wrong place is
 //! reported as out of order, not as lost and extra.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use paigares_ink::quant::{from_pressure, from_quanta};
 use paigares_ink::{MAX_POINTS, Stroke};
 use paigares_model::import::{Deviation, DeviationKind, ImportCounts};
 use paigares_model::ops::PageBackground;
-use paigares_model::{DocId, Hash, StrokeId};
+use paigares_model::{DocId, StrokeId};
 
 use crate::raster::{self, Line};
 use crate::source::{self, Root};
@@ -37,8 +41,10 @@ pub const PRESSURE_TOLERANCE: f64 = 0.5 / 1023.0 + 1e-9;
 pub struct ResultView {
     /// The courses of the library that are not in the trash, in the library's order.
     pub library: Vec<DocId>,
-    /// Every course, in the trash or not.
+    /// Every course of this run, in the trash or not.
     pub courses: HashMap<DocId, ResultCourse>,
+    /// The courses of notebooks an earlier run imported; this run skipped them.
+    pub skipped: HashSet<DocId>,
 }
 
 /// A course in the result.
@@ -71,6 +77,10 @@ pub struct ResultPage {
 pub fn counts(root: &Root, view: &ResultView) -> ImportCounts {
     let mut c = ImportCounts::default();
     for nb in root.notebooks.iter().filter(|n| !n.unreadable) {
+        if view.skipped.contains(&ids::notebook(&nb.key)) {
+            c.notebooks_skipped += 1;
+            continue;
+        }
         c.notebooks += 1;
         c.notebooks_trashed += u32::from(nb.trashed);
         let course = view.courses.get(&ids::notebook(&nb.key));
@@ -89,7 +99,8 @@ pub fn counts(root: &Root, view: &ResultView) -> ImportCounts {
     c
 }
 
-/// Every deviation of the result from the 0.3 data (severity error).
+/// Every deviation of the result from the 0.3 data (severity error), and the notebooks and
+/// pages not compared (info).
 pub fn verify(root: &Root, view: &ResultView) -> Vec<Deviation> {
     let mut out = Vec::new();
     let mut expected_order: Vec<(u32, DocId)> = Vec::new();
@@ -99,6 +110,15 @@ pub fn verify(root: &Root, view: &ResultView) -> Vec<Deviation> {
             continue;
         }
         let id = ids::notebook(&nb.key);
+        if view.skipped.contains(&id) {
+            out.push(Deviation::new(
+                DeviationKind::NotebookSkipped,
+                index,
+                None,
+                None,
+            ));
+            continue;
+        }
         let Some(course) = view.courses.get(&id).filter(|c| c.trashed == nb.trashed) else {
             out.push(Deviation::new(DeviationKind::CourseLost, index, None, None));
             continue;
@@ -106,8 +126,7 @@ pub fn verify(root: &Root, view: &ResultView) -> Vec<Deviation> {
         if !nb.trashed {
             expected_order.push((index, id));
         }
-        let fallback = nb.key.rsplit('/').next().unwrap_or("0.3");
-        if course.title != plan::clean_title(&nb.title, fallback) {
+        if course.title != plan::clean_title(&nb.title, plan::folder(&nb.key)) {
             out.push(Deviation::new(
                 DeviationKind::TitleDiffers,
                 index,
@@ -181,11 +200,11 @@ fn verify_background(
     index: u32,
     out: &mut Vec<Deviation>,
 ) {
-    let Some(bg) = &page.bg else { return };
-    let expected = std::fs::read(&bg.file)
-        .ok()
-        .map(|bytes| plan::background_of(bg, Hash::of(&bytes)));
-    let ok = expected.is_some() && result.background == expected && result.blob_stored;
+    // A background the plan left out was reported there.
+    let Some(expected) = page.bg.as_ref().and_then(plan::background_of) else {
+        return;
+    };
+    let ok = result.background == Some(expected) && result.blob_stored;
     if !ok {
         out.push(Deviation::new(
             DeviationKind::BackgroundLost,
@@ -369,22 +388,33 @@ fn verify_strokes(
             }
         }
     }
-    if raster::difference(&src_lines, &res_lines) > 0 {
-        out.push(Deviation::new(
-            DeviationKind::ImageDiffers,
-            notebook,
-            at,
-            None,
-        ));
-        // Name the strokes that differ.
-        for (s, src, got) in &pairs {
-            if raster::difference(std::slice::from_ref(src), got) > 0 {
-                out.push(Deviation::new(
-                    DeviationKind::ImageDiffers,
-                    notebook,
-                    at,
-                    Some(*s),
-                ));
+    let mut budget = raster::MAX_PAGE_WORK;
+    let skipped = Deviation::new(DeviationKind::ImageSkipped, notebook, at, None);
+    match raster::difference_within(&src_lines, &res_lines, &mut budget) {
+        None => out.push(skipped),
+        Some(0) => {}
+        Some(_) => {
+            out.push(Deviation::new(
+                DeviationKind::ImageDiffers,
+                notebook,
+                at,
+                None,
+            ));
+            // Name the strokes that differ, as far as the budget goes.
+            for (s, src, got) in &pairs {
+                match raster::difference_within(std::slice::from_ref(src), got, &mut budget) {
+                    None => {
+                        out.push(skipped);
+                        break;
+                    }
+                    Some(0) => {}
+                    Some(_) => out.push(Deviation::new(
+                        DeviationKind::ImageDiffers,
+                        notebook,
+                        at,
+                        Some(*s),
+                    )),
+                }
             }
         }
     }

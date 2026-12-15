@@ -458,11 +458,14 @@ export type DeviationKind =
   | 'stroke_coordinate'
   | 'background_file_missing'
   | 'background_invalid'
+  | 'file_too_large'
   | 'title_changed'
   | 'stroke_split'
   | 'colour_approximated'
   | 'width_default'
   | 'paper_differs'
+  | 'notebook_skipped'
+  | 'image_skipped'
   | 'course_lost'
   | 'course_order'
   | 'title_differs'
@@ -605,9 +608,14 @@ export type Id = string;
  */
 export type ImportCounts = {
   /**
-   * Notebooks read (live and trashed).
+   * Notebooks read (live and trashed) and imported by this run; the counts below cover only
+   * these.
    */
   notebooks: number;
+  /**
+   * Notebooks read but skipped: an earlier run imported them.
+   */
+  notebooks_skipped: number;
   /**
    * Of these, notebooks in the 0.3 trash; they become courses in the trash.
    */
@@ -675,8 +683,10 @@ export type ImportReport = {
 
 /**
  * Imports the Paigares 0.3 notes under `root` (a `~/Paigares` folder or the data folder of a
- * 0.3 hub) and checks the result against them. 0.3 is only read. Running it again imports
- * nothing twice: ids are derived from the 0.3 data (ADR-0029). Not part of the undo journal.
+ * 0.3 hub) and checks the result against them. 0.3 is only read. Each notebook is imported
+ * once: the library notes it in the same change that writes its course, so running the import
+ * again skips it (whatever the user has removed since stays removed) and imports only new
+ * notebooks. Ids are derived from the 0.3 data (ADR-0029). Not part of the undo journal.
  */
 export type ImportV03 = {
   /**

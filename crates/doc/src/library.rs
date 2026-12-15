@@ -4,6 +4,7 @@
 //! meta     kind, schema, created, owner
 //! courses  DocId → {created}
 //! trash    DocId → {at}
+//! imported DocId → {at}   courses the 0.3 import made; kept when the course is gone
 //! ```
 //!
 //! The trash flag of a course lives here and not in the course's own document: with shared
@@ -21,6 +22,10 @@ use crate::{DocError, DocKind, key, new_doc};
 pub const COURSES: &str = "courses";
 /// Root map: courses in the trash.
 pub const TRASH: &str = "trash";
+/// Root map: the courses the 0.3 import (`import.legacy`) made. A notebook is imported once:
+/// the entry is written in the same change as the course and stays after the course is
+/// deleted for good, so a later import does not bring it back.
+pub const IMPORTED: &str = "imported";
 /// `meta.owner`: the person the library belongs to.
 pub const OWNER: &str = "owner";
 
@@ -29,6 +34,18 @@ pub const OWNER: &str = "owner";
 pub struct CourseEntry {
     /// Created, in ms since the Unix epoch.
     pub created: u64,
+}
+
+/// A course the 0.3 import made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImportedEntry {
+    /// When, in ms since the Unix epoch.
+    pub at: u64,
+}
+
+/// Whether the 0.3 import made the course `id`, and when.
+pub fn imported(doc: &LoroDoc, id: DocId) -> Option<ImportedEntry> {
+    map_get(doc, IMPORTED, &id_key(id.0)).and_then(|v| from_value(&v))
 }
 
 /// A new, empty library of `owner`.

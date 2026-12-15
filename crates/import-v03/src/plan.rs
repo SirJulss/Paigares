@@ -8,13 +8,16 @@
 //! - Paper and format come from the notebook's settings; v1 has paper per course, so a page
 //!   with other paper is noted.
 //! - A PDF background is stored as a blob under its BLAKE3 hash and drawn over the page's full
-//!   width, keeping the PDF page's aspect ratio, as 0.3 drew it.
+//!   width, keeping the PDF page's aspect ratio, as 0.3 drew it. One whose rectangle a page
+//!   would reject on load (`paigares_doc::page::background_valid`) is left out and reported.
+//! - Every title is one `course.rename` accepts: 0.3's title cleaned, else the folder name
+//!   cleaned, else [`FALLBACK_TITLE`].
 
 use std::path::PathBuf;
 
 use paigares_model::import::{Deviation, DeviationKind};
 use paigares_model::ops::{PageBackground, PageRect, Paper, TITLE_MAX, check_title};
-use paigares_model::{DocId, Hash, PaperFormat, PaperPattern, SectionId, StrokeId};
+use paigares_model::{DocId, PaperFormat, PaperPattern, SectionId, StrokeId};
 
 use crate::source::{Notebook, Page, Root};
 use crate::{convert_stroke, ids};
@@ -96,26 +99,37 @@ pub fn paper(paper: &str, format: &str) -> Paper {
     }
 }
 
+/// The title of a notebook when neither its title nor its folder name makes one.
+pub const FALLBACK_TITLE: &str = "Paigares 0.3";
+
 /// A valid course title from a 0.3 title: control characters become spaces, the rest is
-/// trimmed and cut at [`TITLE_MAX`] characters; an empty one becomes `fallback`.
-pub fn clean_title(title: &str, fallback: &str) -> String {
-    let spaced: String = title
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
-    let cut: String = spaced.trim().chars().take(TITLE_MAX).collect();
-    let cut = cut.trim().to_owned();
-    if check_title(&cut).is_ok() {
-        cut
-    } else {
-        fallback.to_owned()
-    }
+/// trimmed and cut at [`TITLE_MAX`] characters; an empty one becomes the folder name, cleaned
+/// the same way, and an empty folder name [`FALLBACK_TITLE`]. The answer always passes
+/// [`check_title`].
+pub fn clean_title(title: &str, folder: &str) -> String {
+    let clean = |t: &str| {
+        let spaced: String = t
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect();
+        let cut: String = spaced.trim().chars().take(TITLE_MAX).collect();
+        let cut = cut.trim().to_owned();
+        (check_title(&cut) == Ok(cut.as_str())).then_some(cut)
+    };
+    clean(title)
+        .or_else(|| clean(folder))
+        .unwrap_or_else(|| FALLBACK_TITLE.to_owned())
 }
 
-/// The background of a page whose PDF hashes to `blob`.
-pub fn background_of(bg: &crate::source::Background, blob: Hash) -> PageBackground {
-    PageBackground {
-        blob,
+/// The folder name of a notebook key (`slug` or `.trash/<name>`).
+pub fn folder(key: &str) -> &str {
+    key.rsplit('/').next().unwrap_or(key)
+}
+
+/// The background of a page, when its rectangle is one a page accepts on load.
+pub fn background_of(bg: &crate::source::Background) -> Option<PageBackground> {
+    let planned = PageBackground {
+        blob: bg.hash,
         page: bg.page,
         rect: PageRect {
             x: 0.0,
@@ -123,10 +137,11 @@ pub fn background_of(bg: &crate::source::Background, blob: Hash) -> PageBackgrou
             w: 1000.0,
             h: bg.height() as f32,
         },
-    }
+    };
+    paigares_doc::page::background_valid(&planned).then_some(planned)
 }
 
-/// Maps the folder. `now` stands in for a missing `modified`. Reads each PDF once to hash it.
+/// Maps the folder. `now` stands in for a missing `modified`.
 pub fn plan(root: &Root, now: u64) -> Plan {
     let mut out = Plan::default();
     let mut last_updated: Option<u64> = None;
@@ -168,8 +183,7 @@ fn plan_notebook(
     updated: u64,
     deviations: &mut Vec<Deviation>,
 ) -> PlannedNotebook {
-    let fallback = nb.key.rsplit('/').next().unwrap_or("0.3");
-    let title = clean_title(&nb.title, fallback);
+    let title = clean_title(&nb.title, folder(&nb.key));
     if title != nb.title {
         deviations.push(Deviation::new(
             DeviationKind::TitleChanged,
@@ -223,21 +237,18 @@ fn plan_page(
             None,
         ));
     }
-    let background = page
-        .bg
-        .as_ref()
-        .and_then(|bg| match std::fs::read(&bg.file) {
-            Ok(bytes) => Some((bg.file.clone(), background_of(bg, Hash::of(&bytes)))),
-            Err(_) => {
-                deviations.push(Deviation::new(
-                    DeviationKind::BackgroundFileMissing,
-                    notebook,
-                    at,
-                    None,
-                ));
-                None
-            }
-        });
+    let background = page.bg.as_ref().and_then(|bg| match background_of(bg) {
+        Some(planned) => Some((bg.file.clone(), planned)),
+        None => {
+            deviations.push(Deviation::new(
+                DeviationKind::BackgroundInvalid,
+                notebook,
+                at,
+                None,
+            ));
+            None
+        }
+    });
     let mut strokes = Vec::new();
     let mut seen: std::collections::HashMap<i64, u32> = std::collections::HashMap::new();
     for (s, stroke) in page.strokes.iter().enumerate() {
@@ -295,6 +306,7 @@ mod tests {
     fn titles_are_cleaned() {
         assert_eq!(clean_title("  Algo\u{7}rithmen ", "x"), "Algo rithmen");
         assert_eq!(clean_title("   ", "algo"), "algo");
+        assert_eq!(clean_title("   ", " \u{7} "), FALLBACK_TITLE);
         assert_eq!(
             clean_title(&"ä".repeat(200), "x").chars().count(),
             TITLE_MAX
