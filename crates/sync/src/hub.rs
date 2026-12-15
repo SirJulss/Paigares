@@ -160,6 +160,18 @@ impl Hub {
         self.conns.keys().copied()
     }
 
+    /// Whether every open connection has everything the store holds of the documents it
+    /// joined, as far as the hub knows: nothing in flight, nothing pending.
+    pub fn settled(&self, store: &mut dyn HubStore) -> bool {
+        self.conns.values().all(|c| {
+            c.inbox.is_empty()
+                && c.links.iter().all(|(doc, link)| {
+                    link.blocked.is_some()
+                        || (link.flight.is_none() && !link.pending(store.version(*doc).as_ref()))
+                })
+        })
+    }
+
     /// An authenticated connection opened; `Hello` must follow within 5 s.
     pub fn open(&mut self, conn: ConnId, who: Author, now: u64) {
         self.conns.insert(
@@ -264,6 +276,7 @@ impl Hub {
             Frame::Changes { since } => {
                 let list = store.changes(c.who.user, since, CHANGES_PAGE as usize);
                 let more = list.len() >= CHANGES_PAGE as usize;
+                let count = list.len() as u32;
                 let last = list.last().map(|(_, s)| *s);
                 for (doc, hub_seq) in list {
                     out.push(send(conn, Frame::DocChanged { doc, hub_seq }));
@@ -273,7 +286,14 @@ impl Hub {
                 } else {
                     store.head().max(since)
                 };
-                out.push(send(conn, Frame::ChangesDone { hub_seq, more }));
+                out.push(send(
+                    conn,
+                    Frame::ChangesDone {
+                        hub_seq,
+                        more,
+                        count,
+                    },
+                ));
             }
             Frame::Join { doc, vv } => {
                 let Some(vv) = decode_vv(&vv) else {
@@ -404,7 +424,14 @@ impl Hub {
                     }
                 }
             }
-            Frame::Ping { t0 } => out.push(send(conn, Frame::Pong { t0, ts: now })),
+            Frame::Ping { t0 } => out.push(send(
+                conn,
+                Frame::Pong {
+                    t0,
+                    ts: now,
+                    hub_seq: store.head(),
+                },
+            )),
             Frame::Error {
                 doc: Some(doc),
                 code: ErrorCode::Rejected,
