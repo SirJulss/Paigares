@@ -13,15 +13,34 @@
 //!   with the server state and replays its difference under a new peer; what the role forbids
 //!   becomes a private conflict copy.
 //!
-//! The state machines are sans-IO: transports (`WsTransport` and, for property tests, a
-//! `SimTransport` that drops, duplicates and reorders) are injected. Network code lives only in
-//! this crate, `recognize` and the server.
+//! The state machines are sans-IO: [`Client`] (a device) and [`Hub`] (the server, all
+//! connections) take frames and the time and answer frames; the embedder owns sockets and
+//! timers. They reach documents only through [`Replicas`] and [`HubStore`], which the core
+//! implements. [`validate::check_batch`] is what the server runs on every batch. Network code
+//! lives only in this crate, `recognize` and the server.
+//!
+//! Reliability does not rest on the transport: a link per document knows a lower bound of what
+//! the other side holds and sends the difference again until it is acknowledged ([`link`]), so
+//! dropped, duplicated and reordered frames, restarts on either side and a server restored from
+//! an older backup all end in the same state (property tests in `paigares-testkit`).
 
 mod clock;
 mod frame;
 
+pub mod client;
+pub mod hub;
+pub mod link;
+pub mod semver;
+pub mod validate;
+pub mod wire;
+
+pub use client::{Client, ClientConfig, Imported, Phase, Replicas};
 pub use clock::ClockOffset;
 pub use frame::{Frame, Hello, Welcome};
+pub use hub::{Author, ConnId, Hub, HubConfig, HubStore, Out};
+pub use link::{MAX_BATCH_BYTES, MAX_PART_BYTES, Source};
+pub use paigares_doc::loro::VersionVector;
+pub use wire::WireError;
 
 /// Largest WebSocket frame; larger updates are fragmented.
 pub const MAX_FRAME_BYTES: usize = 256 * 1024;

@@ -1,5 +1,5 @@
-//! Frames on the sync WebSocket (architecture §6.2). The wire encoding (CBOR) and fragmentation
-//! come with the state machines in M2; the frame set is fixed here.
+//! Frames on the sync WebSocket (architecture §6.2). [`crate::wire`] encodes them in binary;
+//! updates larger than one frame travel as numbered parts of one batch.
 
 use paigares_model::{DeviceId, DocId, ErrorCode, ReadingRoute, Role, UserId};
 use serde::{Deserialize, Serialize};
@@ -63,8 +63,11 @@ pub enum Frame {
     },
     /// Server: the end of a `Changes` page.
     ChangesDone {
-        /// Cursor for the next request.
+        /// Cursor for the next request: the highest `hub_seq` of the page, or the request's
+        /// `since` when the page was empty.
         hub_seq: u64,
+        /// Another page follows: the client asks again with `since: hub_seq`.
+        more: bool,
     },
     /// Client: join a document's room (needs read access).
     Join {
@@ -73,29 +76,36 @@ pub enum Frame {
         /// Encoded Loro version vector of the client.
         vv: Vec<u8>,
     },
-    /// Server: joined, with the role and what the client lacks.
+    /// Server: joined, with the role and the server's version. Both sides then send what the
+    /// other lacks as `Update` batches.
     Joined {
         /// The document.
         doc: DocId,
         /// The client's role in its course.
         role: Role,
-        /// Loro updates since the client's version vector.
-        updates: Vec<u8>,
+        /// Encoded Loro version vector of the server; empty when the server has no copy yet.
+        vv: Vec<u8>,
     },
-    /// Server: send what I lack.
+    /// Either side: this is my version, send what I lack (after an update that depends on
+    /// changes the receiver does not have).
     Want {
         /// The document.
         doc: DocId,
-        /// Encoded Loro version vector of the server.
+        /// Encoded Loro version vector of the sender.
         vv: Vec<u8>,
     },
-    /// Either side: Loro updates (needs write access).
+    /// Either side: Loro updates (needs write access). A batch larger than one frame is sent
+    /// as `parts` frames with the same `batch`; the receiver joins them in `part` order.
     Update {
         /// The document.
         doc: DocId,
         /// Sender-chosen batch id, echoed by `Ack`.
         batch: u64,
-        /// Loro update bytes.
+        /// This frame's part, from 0.
+        part: u32,
+        /// How many parts the batch has, at least 1.
+        parts: u32,
+        /// Loro update bytes (this part of them).
         bytes: Vec<u8>,
     },
     /// Either side: the batch is stored.
@@ -145,7 +155,8 @@ pub enum Frame {
     },
     /// Server: this device was removed; local data stays.
     Revoked,
-    /// Server: a request failed.
+    /// Either side: a request failed. A client sends it with `rejected` for a server update it
+    /// cannot import, so the server stops sending it.
     Error {
         /// The document, if the error concerns one.
         doc: Option<DocId>,
@@ -200,6 +211,8 @@ mod tests {
             Frame::Update {
                 doc,
                 batch: 3,
+                part: 0,
+                parts: 1,
                 bytes: vec![1, 2, 3],
             },
             Frame::RoleChanged {
@@ -223,6 +236,8 @@ mod tests {
             Frame::Update {
                 doc,
                 batch: 1,
+                part: 0,
+                parts: 1,
                 bytes: vec![]
             }
             .needs_write()

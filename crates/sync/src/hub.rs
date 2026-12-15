@@ -1,0 +1,453 @@
+//! The server side of the protocol, as a state machine without sockets.
+//!
+//! One [`Hub`] serves every connection of a server. The embedder (the server binary)
+//! authenticates the upgrade, calls [`Hub::open`] with the signed-in person and device, feeds
+//! every frame into [`Hub::receive`], calls [`Hub::tick`] now and then and [`Hub::close`] when
+//! a connection ends. Every call answers [`Out`]s: frames for any connection (a change on one
+//! is pushed to the others) and connections to close.
+//!
+//! - **Rooms:** `Join` needs read access, `Update` write access ([`HubStore::role`]).
+//! - **Validation:** [`HubStore::import`] checks every batch on a fork before it touches the
+//!   document ([`crate::validate::check_batch`]); a rejected batch gets `Error{rejected}`.
+//! - **Rate:** 50 updates per second per connection with a burst of 200; beyond that a frame is
+//!   dropped and the client gets `SlowDown`.
+//! - **Push:** after a change, every other connection joined to the document gets what it
+//!   lacks; connections that may read it but have not joined get `DocChanged`.
+
+use std::collections::BTreeMap;
+
+use paigares_model::{DeviceId, DocId, ErrorCode, Role, UserId};
+
+use crate::client::Imported;
+use crate::link::{Inbox, Link, Source, decode_vv, encode_vv, update_end};
+use crate::{CHANGES_PAGE, Frame, HELLO_TIMEOUT_MS, Welcome};
+
+/// Who is on a connection: the server knows this from the device token before any frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Author {
+    /// The signed-in person.
+    pub user: UserId,
+    /// The paired device (a session id for browsers).
+    pub device: DeviceId,
+}
+
+/// A connection, numbered by the embedder.
+pub type ConnId = u64;
+
+/// What the hub asks the embedder to do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Out {
+    /// Send a frame on a connection.
+    Send(ConnId, Frame),
+    /// Close a connection.
+    Close(ConnId),
+}
+
+/// The documents of the server, as the hub needs them.
+pub trait HubStore: Source {
+    /// The change counter now.
+    fn head(&mut self) -> u64;
+    /// Documents `user` may read that changed after `since`, in `hub_seq` order, at most
+    /// `limit`.
+    fn changes(&mut self, user: UserId, since: u64, limit: usize) -> Vec<(DocId, u64)>;
+    /// The role of `user` for `doc`; `None` when they may not read it. A document that does
+    /// not exist yet answers the role its creator would get.
+    fn role(&mut self, user: UserId, doc: DocId) -> Option<Role>;
+    /// Validates and stores a batch from `author`.
+    fn import(&mut self, doc: DocId, bytes: &[u8], author: &Author) -> Imported;
+    /// The change counter after the document's last change.
+    fn seq(&mut self, doc: DocId) -> u64;
+}
+
+/// Settings of the hub.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HubConfig {
+    /// Server version (semver).
+    pub server: String,
+    /// Oldest app version accepted.
+    pub min_client: String,
+    /// Updates per second per connection.
+    pub updates_per_s: u32,
+    /// Updates a connection may send at once before the rate applies.
+    pub burst: u32,
+}
+
+impl HubConfig {
+    /// The plan's values for a server of version `server` that accepts apps from `min_client`.
+    pub fn new(server: &str, min_client: &str) -> HubConfig {
+        HubConfig {
+            server: server.to_owned(),
+            min_client: min_client.to_owned(),
+            updates_per_s: 50,
+            burst: 200,
+        }
+    }
+}
+
+/// Tokens in thousandths of an update.
+#[derive(Debug)]
+struct Bucket {
+    milli: u64,
+    at: u64,
+}
+
+impl Bucket {
+    fn take(&mut self, cfg: &HubConfig, now: u64) -> Result<(), u32> {
+        let cap = u64::from(cfg.burst) * 1000;
+        let refill = now.saturating_sub(self.at) * u64::from(cfg.updates_per_s);
+        self.milli = (self.milli + refill).min(cap);
+        self.at = now;
+        if self.milli >= 1000 {
+            self.milli -= 1000;
+            return Ok(());
+        }
+        let per_ms = u64::from(cfg.updates_per_s.max(1));
+        let wait = (1000 - self.milli).div_ceil(per_ms);
+        Err(u32::try_from(wait).unwrap_or(u32::MAX))
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ConnPhase {
+    AwaitHello(u64),
+    Open,
+}
+
+#[derive(Debug)]
+struct Conn {
+    who: Author,
+    phase: ConnPhase,
+    links: BTreeMap<DocId, Link>,
+    roles: BTreeMap<DocId, Role>,
+    inbox: Inbox,
+    bucket: Bucket,
+    next_batch: u64,
+}
+
+/// The server side of all sync connections.
+#[derive(Debug)]
+pub struct Hub {
+    cfg: HubConfig,
+    conns: BTreeMap<ConnId, Conn>,
+}
+
+fn send(conn: ConnId, frame: Frame) -> Out {
+    Out::Send(conn, frame)
+}
+
+fn error(conn: ConnId, doc: Option<DocId>, code: ErrorCode, reason: &str) -> Out {
+    Out::Send(
+        conn,
+        Frame::Error {
+            doc,
+            code,
+            reason: Some(reason.to_owned()),
+        },
+    )
+}
+
+impl Hub {
+    /// A hub without connections.
+    pub fn new(cfg: HubConfig) -> Hub {
+        Hub {
+            cfg,
+            conns: BTreeMap::new(),
+        }
+    }
+
+    /// The open connections.
+    pub fn connections(&self) -> impl Iterator<Item = ConnId> + '_ {
+        self.conns.keys().copied()
+    }
+
+    /// An authenticated connection opened; `Hello` must follow within 5 s.
+    pub fn open(&mut self, conn: ConnId, who: Author, now: u64) {
+        self.conns.insert(
+            conn,
+            Conn {
+                who,
+                phase: ConnPhase::AwaitHello(now),
+                links: BTreeMap::new(),
+                roles: BTreeMap::new(),
+                inbox: Inbox::default(),
+                bucket: Bucket {
+                    milli: u64::from(self.cfg.burst) * 1000,
+                    at: now,
+                },
+                next_batch: 0,
+            },
+        );
+    }
+
+    /// A connection ended.
+    pub fn close(&mut self, conn: ConnId) {
+        self.conns.remove(&conn);
+    }
+
+    /// Timers: closes connections that never said `Hello`, sends again what was not
+    /// acknowledged.
+    pub fn tick(&mut self, store: &mut dyn HubStore, now: u64) -> Vec<Out> {
+        let mut out = Vec::new();
+        let ids: Vec<ConnId> = self.conns.keys().copied().collect();
+        for id in ids {
+            let Some(c) = self.conns.get_mut(&id) else {
+                continue;
+            };
+            match c.phase {
+                ConnPhase::AwaitHello(at) => {
+                    if now.saturating_sub(at) >= HELLO_TIMEOUT_MS {
+                        self.conns.remove(&id);
+                        out.push(Out::Close(id));
+                    }
+                }
+                ConnPhase::Open => {
+                    c.inbox.expire(now);
+                    for (doc, link) in &mut c.links {
+                        link.expire(now);
+                        for f in link.flush(*doc, store, &mut c.next_batch, now) {
+                            out.push(send(id, f));
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// A frame from a connection.
+    pub fn receive(
+        &mut self,
+        conn: ConnId,
+        frame: Frame,
+        store: &mut dyn HubStore,
+        now: u64,
+    ) -> Vec<Out> {
+        let mut out = Vec::new();
+        let cfg = self.cfg.clone();
+        let Some(c) = self.conns.get_mut(&conn) else {
+            return out;
+        };
+        if let Frame::Hello(h) = &frame {
+            if h.protocol != paigares_model::PROTOCOL
+                || !crate::semver::accepts(&cfg.min_client, &h.app)
+            {
+                out.push(error(
+                    conn,
+                    None,
+                    ErrorCode::UpgradeRequired,
+                    "the app is older than min_client",
+                ));
+                out.push(Out::Close(conn));
+                self.conns.remove(&conn);
+                return out;
+            }
+            c.phase = ConnPhase::Open;
+            out.push(send(
+                conn,
+                Frame::Welcome(Welcome {
+                    protocol: paigares_model::PROTOCOL,
+                    server: cfg.server.clone(),
+                    min_client: cfg.min_client.clone(),
+                    user: c.who.user,
+                    device: c.who.device,
+                    hub_seq: store.head(),
+                    now_ms: now,
+                }),
+            ));
+            return out;
+        }
+        if c.phase != ConnPhase::Open {
+            out.push(error(conn, None, ErrorCode::BadRequest, "hello first"));
+            return out;
+        }
+        match frame {
+            Frame::Changes { since } => {
+                let list = store.changes(c.who.user, since, CHANGES_PAGE as usize);
+                let more = list.len() >= CHANGES_PAGE as usize;
+                let last = list.last().map(|(_, s)| *s);
+                for (doc, hub_seq) in list {
+                    out.push(send(conn, Frame::DocChanged { doc, hub_seq }));
+                }
+                let hub_seq = if more {
+                    last.unwrap_or(since)
+                } else {
+                    store.head().max(since)
+                };
+                out.push(send(conn, Frame::ChangesDone { hub_seq, more }));
+            }
+            Frame::Join { doc, vv } => {
+                let Some(vv) = decode_vv(&vv) else {
+                    out.push(error(
+                        conn,
+                        Some(doc),
+                        ErrorCode::BadRequest,
+                        "version vector",
+                    ));
+                    return out;
+                };
+                let Some(role) = store.role(c.who.user, doc) else {
+                    out.push(error(
+                        conn,
+                        Some(doc),
+                        ErrorCode::Forbidden,
+                        "no read access",
+                    ));
+                    return out;
+                };
+                c.roles.insert(doc, role);
+                let link = c.links.entry(doc).or_default();
+                link.joined = true;
+                link.peer = Some(vv);
+                link.flight = None;
+                let ours = store.version(doc).unwrap_or_default();
+                out.push(send(
+                    conn,
+                    Frame::Joined {
+                        doc,
+                        role,
+                        vv: encode_vv(&ours),
+                    },
+                ));
+                for f in link.flush(doc, store, &mut c.next_batch, now) {
+                    out.push(send(conn, f));
+                }
+            }
+            Frame::Update {
+                doc,
+                batch,
+                part,
+                parts,
+                bytes,
+            } => {
+                if !c.links.get(&doc).is_some_and(|l| l.joined) {
+                    out.push(error(conn, Some(doc), ErrorCode::BadRequest, "join first"));
+                    return out;
+                }
+                if !matches!(c.roles.get(&doc), Some(Role::Owner | Role::Editor)) {
+                    out.push(error(
+                        conn,
+                        Some(doc),
+                        ErrorCode::Forbidden,
+                        "no write access",
+                    ));
+                    return out;
+                }
+                if let Err(wait) = c.bucket.take(&cfg, now) {
+                    out.push(send(
+                        conn,
+                        Frame::SlowDown {
+                            retry_after_ms: wait,
+                        },
+                    ));
+                    return out;
+                }
+                let whole = match c.inbox.accept(doc, batch, part, parts, bytes, now) {
+                    Ok(Some(w)) => w,
+                    Ok(None) => return out,
+                    Err(_) => {
+                        out.push(error(conn, Some(doc), ErrorCode::BadRequest, "bad part"));
+                        return out;
+                    }
+                };
+                let who = c.who;
+                match store.import(doc, &whole, &who) {
+                    Imported::Applied { changed } => {
+                        if let Some(link) = c.links.get_mut(&doc) {
+                            if let Some(end) = update_end(&whole) {
+                                link.learn(&end);
+                            }
+                            out.push(send(conn, Frame::Ack { doc, batch }));
+                            for f in link.flush(doc, store, &mut c.next_batch, now) {
+                                out.push(send(conn, f));
+                            }
+                        }
+                        if changed {
+                            out.extend(self.changed(doc, conn, store, now));
+                        }
+                    }
+                    Imported::Pending => {
+                        let ours = store.version(doc).unwrap_or_default();
+                        out.push(send(
+                            conn,
+                            Frame::Want {
+                                doc,
+                                vv: encode_vv(&ours),
+                            },
+                        ));
+                    }
+                    Imported::Rejected(reason) => {
+                        out.push(error(conn, Some(doc), ErrorCode::Rejected, &reason));
+                    }
+                    Imported::Failed(reason) => {
+                        out.push(error(conn, Some(doc), ErrorCode::Internal, &reason));
+                    }
+                }
+            }
+            Frame::Ack { doc, batch } => {
+                if let Some(link) = c.links.get_mut(&doc)
+                    && link.acked(batch)
+                {
+                    for f in link.flush(doc, store, &mut c.next_batch, now) {
+                        out.push(send(conn, f));
+                    }
+                }
+            }
+            Frame::Want { doc, vv } => {
+                let Some(vv) = decode_vv(&vv) else {
+                    return out;
+                };
+                if let Some(link) = c.links.get_mut(&doc) {
+                    link.peer = Some(vv);
+                    link.flight = None;
+                    for f in link.flush(doc, store, &mut c.next_batch, now) {
+                        out.push(send(conn, f));
+                    }
+                }
+            }
+            Frame::Ping { t0 } => out.push(send(conn, Frame::Pong { t0, ts: now })),
+            Frame::Error {
+                doc: Some(doc),
+                code: ErrorCode::Rejected,
+                reason,
+            } => {
+                // The device cannot import what we send; stop sending it.
+                let link = c.links.entry(doc).or_default();
+                link.blocked = Some(reason.unwrap_or_default());
+                link.flight = None;
+            }
+            _ => {}
+        }
+        out
+    }
+
+    /// After `doc` changed through `origin`: push it to the other joined connections and tell
+    /// the others that may read it.
+    fn changed(
+        &mut self,
+        doc: DocId,
+        origin: ConnId,
+        store: &mut dyn HubStore,
+        now: u64,
+    ) -> Vec<Out> {
+        let mut out = Vec::new();
+        let hub_seq = store.seq(doc);
+        for (&id, c) in &mut self.conns {
+            if id == origin || c.phase != ConnPhase::Open {
+                continue;
+            }
+            match c.links.get_mut(&doc) {
+                Some(link) if link.joined => {
+                    for f in link.flush(doc, store, &mut c.next_batch, now) {
+                        out.push(send(id, f));
+                    }
+                }
+                _ => {
+                    if store.role(c.who.user, doc).is_some() {
+                        out.push(send(id, Frame::DocChanged { doc, hub_seq }));
+                    }
+                }
+            }
+        }
+        out
+    }
+}
