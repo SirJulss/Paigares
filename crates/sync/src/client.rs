@@ -31,6 +31,11 @@ use crate::{ClockOffset, Frame, Hello, PING_INTERVAL_MS};
 
 /// Requests without an answer after this long are sent again (`Hello`, `Changes`, `Join`).
 pub const ASK_AGAIN_MS: u64 = crate::link::RESEND_MS;
+/// Most `Join`s waiting for `Joined` at once; the rest wait their turn, so a first sync of
+/// thousands of documents meets the server's rate with few `SlowDown`s.
+pub const JOIN_WINDOW: usize = 32;
+/// Most batches waiting for their `Ack` at once, across all documents.
+pub const BATCH_WINDOW: usize = 8;
 
 /// What an import did.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -212,6 +217,16 @@ pub struct Client {
     clock: ClockOffset,
     last_ping: u64,
     slow_until: u64,
+    /// No `Join` goes out before this time (`SlowDown` for a join).
+    join_after: u64,
+    /// Documents with a `Join` sent and no `Joined` yet ([`JOIN_WINDOW`]).
+    joining: BTreeSet<DocId>,
+    /// Documents to join once there is room.
+    to_join: BTreeSet<DocId>,
+    /// Documents with a batch in flight ([`BATCH_WINDOW`]).
+    flying: BTreeSet<DocId>,
+    /// Documents that may have something to send once there is room or the wait is over.
+    waiting: BTreeSet<DocId>,
     /// Documents the server rejected in this process, with the reason: they stay local until
     /// the app is updated (architecture §6.9).
     blocked: BTreeMap<DocId, String>,
@@ -234,6 +249,11 @@ impl Client {
             clock: ClockOffset::new(),
             last_ping: 0,
             slow_until: 0,
+            join_after: 0,
+            joining: BTreeSet::new(),
+            to_join: BTreeSet::new(),
+            flying: BTreeSet::new(),
+            waiting: BTreeSet::new(),
             blocked: BTreeMap::new(),
         }
     }
@@ -286,6 +306,11 @@ impl Client {
         self.inbox = Inbox::new(self.cfg.part_bytes);
         self.round = None;
         self.slow_until = 0;
+        self.join_after = 0;
+        self.joining.clear();
+        self.to_join.clear();
+        self.flying.clear();
+        self.waiting.clear();
     }
 
     fn hello(&self) -> Frame {
@@ -329,7 +354,10 @@ impl Client {
         true
     }
 
+    /// Joins `doc`, or queues it while [`JOIN_WINDOW`] joins are open or the server asked
+    /// to wait.
     fn join(&mut self, doc: DocId, store: &mut dyn Replicas, now: u64) -> Option<Frame> {
+        let full = self.joining.len() >= JOIN_WINDOW || now < self.join_after;
         let link = self.links.entry(doc).or_default();
         if link.joined || link.asked_at.is_some() {
             return None;
@@ -337,7 +365,13 @@ impl Client {
         if let Some(reason) = self.blocked.get(&doc) {
             link.blocked = Some(reason.clone());
         }
+        if full {
+            self.to_join.insert(doc);
+            return None;
+        }
         link.asked_at = Some(now);
+        self.to_join.remove(&doc);
+        self.joining.insert(doc);
         let vv = store.version(doc).unwrap_or_default();
         Some(Frame::Join {
             doc,
@@ -345,14 +379,55 @@ impl Client {
         })
     }
 
+    /// Sends what `doc` has to send, or keeps it waiting while [`BATCH_WINDOW`] batches are
+    /// in flight or the server asked to wait.
     fn flush(&mut self, doc: DocId, store: &mut dyn Replicas, now: u64) -> Vec<Frame> {
-        if self.phase != Phase::Open || now < self.slow_until {
+        if self.phase != Phase::Open {
             return Vec::new();
         }
-        match self.links.get_mut(&doc) {
-            Some(link) => link.flush(doc, store, &mut self.batches, now),
-            None => Vec::new(),
+        let full = self.flying.len() >= BATCH_WINDOW || now < self.slow_until;
+        let Some(link) = self.links.get_mut(&doc) else {
+            return Vec::new();
+        };
+        if !link.joined || link.blocked.is_some() || link.flight.is_some() {
+            return Vec::new();
         }
+        if full {
+            self.waiting.insert(doc);
+            return Vec::new();
+        }
+        self.waiting.remove(&doc);
+        let frames = link.flush(doc, store, &mut self.batches, now);
+        if link.flight.is_some() {
+            self.flying.insert(doc);
+        }
+        frames
+    }
+
+    /// Fills the windows from the queues.
+    fn more(&mut self, store: &mut dyn Replicas, now: u64) -> Vec<Frame> {
+        let mut out = Vec::new();
+        if self.phase != Phase::Open {
+            return out;
+        }
+        while self.joining.len() < JOIN_WINDOW && now >= self.join_after {
+            let Some(doc) = self.to_join.pop_first() else {
+                break;
+            };
+            out.extend(self.join(doc, store, now));
+        }
+        while self.flying.len() < BATCH_WINDOW && now >= self.slow_until {
+            let Some(doc) = self.waiting.pop_first() else {
+                break;
+            };
+            out.extend(self.flush(doc, store, now));
+        }
+        out
+    }
+
+    /// A batch of `doc` is no longer in flight.
+    fn landed(&mut self, doc: DocId) {
+        self.flying.remove(&doc);
     }
 
     fn caught_up(&self, doc: DocId, store: &mut dyn Replicas) -> bool {
@@ -429,12 +504,28 @@ impl Client {
                     .is_some_and(|at| now.saturating_sub(at) >= ASK_AGAIN_MS)
             {
                 link.asked_at = None;
+                self.joining.remove(&doc);
                 out.extend(self.join(doc, store, now));
                 continue;
             }
             link.expire(now);
             out.extend(self.flush(doc, store, now));
         }
+        // The windows hold only what is really open: batches that expired above left, and so
+        // did joins the server answered some other way.
+        self.flying = self
+            .links
+            .iter()
+            .filter(|(_, l)| l.flight.is_some())
+            .map(|(d, _)| *d)
+            .collect();
+        self.joining = self
+            .links
+            .iter()
+            .filter(|(_, l)| !l.joined && l.asked_at.is_some())
+            .map(|(d, _)| *d)
+            .collect();
+        out.extend(self.more(store, now));
         if now.saturating_sub(self.last_ping) >= PING_INTERVAL_MS {
             self.last_ping = now;
             out.push(Frame::Ping { t0: now });
@@ -444,6 +535,12 @@ impl Client {
 
     /// A frame from the server.
     pub fn receive(&mut self, frame: Frame, store: &mut dyn Replicas, now: u64) -> Vec<Frame> {
+        let mut out = self.answer(frame, store, now);
+        out.extend(self.more(store, now));
+        out
+    }
+
+    fn answer(&mut self, frame: Frame, store: &mut dyn Replicas, now: u64) -> Vec<Frame> {
         let mut out = Vec::new();
         match frame {
             Frame::Welcome(w) => {
@@ -527,6 +624,8 @@ impl Client {
                 link.joined = true;
                 link.asked_at = None;
                 link.learn(&vv);
+                self.joining.remove(&doc);
+                self.to_join.remove(&doc);
                 out.extend(self.flush(doc, store, now));
                 self.settle(store);
             }
@@ -538,6 +637,7 @@ impl Client {
                     link.peer = Some(vv);
                     link.flight = None;
                 }
+                self.landed(doc);
                 out.extend(self.flush(doc, store, now));
             }
             Frame::Update {
@@ -559,6 +659,7 @@ impl Client {
                 if let Some(link) = self.links.get_mut(&doc)
                     && link.acked(batch)
                 {
+                    self.landed(doc);
                     out.extend(self.flush(doc, store, now));
                 }
                 self.settle(store);
@@ -585,13 +686,28 @@ impl Client {
                 doc,
                 batch,
             } => {
-                // Only the refused batch goes again, after the wait; batches the server took
-                // keep their `Ack`.
-                self.slow_until = self.slow_until.max(now + u64::from(retry_after_ms));
-                if let Some(link) = doc.and_then(|d| self.links.get_mut(&d))
-                    && link.flight.as_ref().is_some_and(|f| f.batch == batch)
-                {
+                // Only the refused batch or join goes again, after the wait; batches the server
+                // took keep their `Ack`.
+                let until = now + u64::from(retry_after_ms);
+                let Some(doc) = doc else {
+                    self.slow_until = self.slow_until.max(until);
+                    return out;
+                };
+                let Some(link) = self.links.get_mut(&doc) else {
+                    return out;
+                };
+                if batch == 0 {
+                    if !link.joined && link.asked_at.is_some() {
+                        link.asked_at = None;
+                        self.joining.remove(&doc);
+                        self.to_join.insert(doc);
+                        self.join_after = self.join_after.max(until);
+                    }
+                } else if link.flight.as_ref().is_some_and(|f| f.batch == batch) {
                     link.flight = None;
+                    self.landed(doc);
+                    self.waiting.insert(doc);
+                    self.slow_until = self.slow_until.max(until);
                 }
             }
             Frame::RoleChanged { doc, role } => {
@@ -642,6 +758,12 @@ impl Client {
         let link = self.links.entry(doc).or_default();
         link.blocked = Some(why);
         link.flight = None;
+        // The server answered: the join is over, and the document leaves both windows.
+        link.asked_at = None;
+        self.landed(doc);
+        self.joining.remove(&doc);
+        self.to_join.remove(&doc);
+        self.waiting.remove(&doc);
     }
 
     fn import(

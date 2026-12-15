@@ -9,10 +9,12 @@
 //! - **Rooms:** `Join` needs read access, `Update` write access ([`HubStore::role`]).
 //! - **Validation:** [`HubStore::import`] checks every batch on a fork before it touches the
 //!   document ([`crate::validate::check_batch`]); a rejected batch gets `Error{rejected}`.
-//! - **Rate:** 50 batches per second per connection with a burst of 200; a batch costs one
-//!   token however many parts it has, and so does joining a document the server does not
-//!   have yet. Beyond that the batch or join is dropped and the client gets `SlowDown` naming
-//!   it.
+//! - **Rate:** three budgets per connection. Batches: 50 a second with a burst of 200, one
+//!   token per batch however many parts it has. Bytes: 8 MiB a second with a burst of 16 MiB;
+//!   a batch is let in while the budget is above zero and may take it into debt, so the
+//!   largest batch always gets through and the sustained rate stays bounded. Joins of
+//!   documents the server does not have yet: 200 a second with a burst of 1,000. Beyond that
+//!   the batch or join is dropped and the client gets `SlowDown` naming it.
 //! - **Bounds per connection:** at most [`HubConfig::max_links`] documents, and the parts of
 //!   batches being joined at most twice the largest batch ([`Inbox::max_bytes`]).
 //! - **Push:** after a change, every other connection joined to the document gets what it
@@ -24,7 +26,8 @@ use paigares_model::{DeviceId, DocId, ErrorCode, Role, UserId};
 
 use crate::client::Imported;
 use crate::link::{
-    BadPart, Batches, Inbox, Link, MAX_PART_BYTES, Source, decode_vv, encode_vv, update_end,
+    BadPart, Batches, Inbox, Link, MAX_BATCH_BYTES, MAX_PART_BYTES, Source, decode_vv, encode_vv,
+    update_end,
 };
 use crate::{CHANGES_PAGE, Frame, HELLO_TIMEOUT_MS, Welcome};
 
@@ -79,6 +82,14 @@ pub struct HubConfig {
     pub updates_per_s: u32,
     /// Batches a connection may send at once before the rate applies.
     pub burst: u32,
+    /// Bytes of batches per second per connection.
+    pub bytes_per_s: usize,
+    /// Bytes a connection may send at once; at least the largest batch.
+    pub byte_burst: usize,
+    /// Joins of documents the server does not have yet, per second per connection.
+    pub joins_per_s: u32,
+    /// Such joins a connection may send at once.
+    pub join_burst: u32,
     /// Documents named in one `Changes` answer.
     pub changes_page: u32,
     /// Largest part of a batch the hub sends, and the size of parts it joins.
@@ -95,6 +106,10 @@ impl HubConfig {
             min_client: min_client.to_owned(),
             updates_per_s: 50,
             burst: 200,
+            bytes_per_s: 8 << 20,
+            byte_burst: MAX_BATCH_BYTES,
+            joins_per_s: 200,
+            join_burst: 1_000,
             changes_page: CHANGES_PAGE,
             part_bytes: MAX_PART_BYTES,
             max_links: 65_536,
@@ -102,26 +117,69 @@ impl HubConfig {
     }
 }
 
-/// Tokens in thousandths of an update.
+/// A token bucket, in thousandths of a unit (a batch, a join, a byte).
 #[derive(Debug)]
 struct Bucket {
-    milli: u64,
+    /// Units per second.
+    per_s: u64,
+    /// Most units it holds.
+    burst: u64,
+    /// May a cost take it below zero (bytes), as long as it is above zero before?
+    debt: bool,
+    milli: i64,
     at: u64,
 }
 
 impl Bucket {
-    fn take(&mut self, cfg: &HubConfig, now: u64) -> Result<(), u32> {
-        let cap = u64::from(cfg.burst) * 1000;
-        let refill = now.saturating_sub(self.at) * u64::from(cfg.updates_per_s);
-        self.milli = (self.milli + refill).min(cap);
-        self.at = now;
-        if self.milli >= 1000 {
-            self.milli -= 1000;
-            return Ok(());
+    fn new(per_s: u64, burst: u64, debt: bool, now: u64) -> Bucket {
+        Bucket {
+            per_s: per_s.max(1),
+            burst,
+            debt,
+            milli: i64::try_from(burst.saturating_mul(1000)).unwrap_or(i64::MAX),
+            at: now,
         }
-        let per_ms = u64::from(cfg.updates_per_s.max(1));
-        let wait = (1000 - self.milli).div_ceil(per_ms);
-        Err(u32::try_from(wait).unwrap_or(u32::MAX))
+    }
+
+    fn refill(&mut self, now: u64) {
+        let cap = i64::try_from(self.burst.saturating_mul(1000)).unwrap_or(i64::MAX);
+        let add = now.saturating_sub(self.at).saturating_mul(self.per_s);
+        self.milli = self
+            .milli
+            .saturating_add(i64::try_from(add).unwrap_or(i64::MAX))
+            .min(cap);
+        self.at = now;
+    }
+
+    /// Milliseconds until `cost` may be spent; 0 when it may now.
+    fn wait(&self, cost: u64) -> u32 {
+        let need = if self.debt {
+            1
+        } else {
+            i64::try_from(cost.saturating_mul(1000)).unwrap_or(i64::MAX)
+        };
+        if self.milli >= need {
+            return 0;
+        }
+        let short = u64::try_from(need.saturating_sub(self.milli)).unwrap_or(u64::MAX);
+        u32::try_from(short.div_ceil(self.per_s).max(1)).unwrap_or(u32::MAX)
+    }
+
+    fn spend(&mut self, cost: u64) {
+        let milli = i64::try_from(cost.saturating_mul(1000)).unwrap_or(i64::MAX);
+        self.milli = self.milli.saturating_sub(milli);
+    }
+
+    /// Spends `cost` now, or answers how long to wait.
+    fn take(&mut self, cost: u64, now: u64) -> Result<(), u32> {
+        self.refill(now);
+        match self.wait(cost) {
+            0 => {
+                self.spend(cost);
+                Ok(())
+            }
+            wait => Err(wait),
+        }
     }
 }
 
@@ -138,7 +196,10 @@ struct Conn {
     links: BTreeMap<DocId, Link>,
     roles: BTreeMap<DocId, Role>,
     inbox: Inbox,
-    bucket: Bucket,
+    /// Batches, bytes of batches, and joins of documents the server lacks.
+    batch_budget: Bucket,
+    byte_budget: Bucket,
+    join_budget: Bucket,
     batches: Batches,
 }
 
@@ -207,10 +268,24 @@ impl Hub {
                 links: BTreeMap::new(),
                 roles: BTreeMap::new(),
                 inbox: Inbox::new(self.cfg.part_bytes),
-                bucket: Bucket {
-                    milli: u64::from(self.cfg.burst) * 1000,
-                    at: now,
-                },
+                batch_budget: Bucket::new(
+                    u64::from(self.cfg.updates_per_s),
+                    u64::from(self.cfg.burst),
+                    false,
+                    now,
+                ),
+                byte_budget: Bucket::new(
+                    self.cfg.bytes_per_s as u64,
+                    self.cfg.byte_burst.max(MAX_BATCH_BYTES) as u64,
+                    true,
+                    now,
+                ),
+                join_budget: Bucket::new(
+                    u64::from(self.cfg.joins_per_s),
+                    u64::from(self.cfg.join_burst),
+                    false,
+                    now,
+                ),
                 batches: Batches::new(self.cfg.part_bytes),
             },
         );
@@ -356,7 +431,7 @@ impl Hub {
                 let known = store.version(doc).is_some();
                 if !known
                     && !c.links.contains_key(&doc)
-                    && let Err(wait) = c.bucket.take(&cfg, now)
+                    && let Err(wait) = c.join_budget.take(1, now)
                 {
                     out.push(send(
                         conn,
@@ -406,20 +481,33 @@ impl Hub {
                     ));
                     return out;
                 }
-                // One token per batch: the first of its parts to arrive pays for all of them, so
-                // a batch of many parts gets through under any rate.
-                if !c.inbox.knows(doc, batch)
-                    && let Err(wait) = c.bucket.take(&cfg, now)
-                {
-                    out.push(send(
-                        conn,
-                        Frame::SlowDown {
-                            retry_after_ms: wait,
-                            doc: Some(doc),
-                            batch,
-                        },
-                    ));
-                    return out;
+                // The first of a batch's parts to arrive pays for all of them, one batch token
+                // and the bytes the batch can hold at most, so a batch of many parts gets
+                // through under any rate.
+                if !c.inbox.knows(doc, batch) {
+                    let size = if parts <= 1 {
+                        bytes.len()
+                    } else {
+                        (parts as usize)
+                            .saturating_mul(cfg.part_bytes)
+                            .min(MAX_BATCH_BYTES)
+                    } as u64;
+                    c.batch_budget.refill(now);
+                    c.byte_budget.refill(now);
+                    let wait = c.batch_budget.wait(1).max(c.byte_budget.wait(size));
+                    if wait > 0 {
+                        out.push(send(
+                            conn,
+                            Frame::SlowDown {
+                                retry_after_ms: wait,
+                                doc: Some(doc),
+                                batch,
+                            },
+                        ));
+                        return out;
+                    }
+                    c.batch_budget.spend(1);
+                    c.byte_budget.spend(size);
                 }
                 let whole = match c.inbox.accept(doc, batch, part, parts, bytes, now) {
                     Ok(Some(w)) => w,
