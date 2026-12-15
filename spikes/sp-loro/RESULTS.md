@@ -41,6 +41,8 @@ memory, as left:       100 pages with 19815 strokes loaded; 26.5 MiB growth, 29.
 memory, history blobs: 100 pages with 19815 strokes loaded; 26.2 MiB growth, 29.6 MiB peak RSS
 merge 2 x 500 strokes, plain Loro import: n = 10, p50 1.11 ms, p95 1.20 ms, max 1.20 ms
 merge 2 x 500 strokes, core (check on a fork, import, save): n = 10, p50 8.56 ms, p95 9.47 ms, max 9.47 ms
+position.set with all 64 pages in memory unfolded (218 strokes each), folding all 64: n = 10, p50 549.14 ms, p95 565.30 ms
+position.set with all 64 pages in memory unfolded (218 strokes each; it folds the 4 longest tails): n = 10, p50 39.24 ms, p95 52.64 ms, max 52.64 ms
 ```
 
 "First page writable" is: open the core on the data directory, list the library, get the course, list the pages of the last lecture, load the ink of its first page, save one stroke on it.
@@ -63,3 +65,4 @@ merge 2 x 500 strokes, core (check on a fork, import, save): n = 10, p50 8.56 ms
 - The core and the hub fold a document's tail into `ExportMode::all_updates()` instead of `ExportMode::Snapshot`: a snapshot carries the state and the history, so every stroke twice.
 - A page that leaves memory is folded too, because a page of one lecture rarely reaches 500 updates.
 - A page the reader left is folded when `position.set` names another page, and free pages go back to the file system then (`auto_vacuum=INCREMENTAL`). A page switch costs p95 16.4 ms with it, never on the pen path.
+- Worst case (`sp-loro fold`, on a copy of the course): all 64 pages in memory full and unfolded. Folding all of them in one `position.set` took p95 565 ms, so one switch folds at most four, the longest tails first: p95 52.6 ms.

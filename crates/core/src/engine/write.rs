@@ -15,7 +15,7 @@ use paigares_model::ops::{
 use paigares_model::{ApiError, DocId, ErrorCode, SectionId, SectionKind, SessionId};
 use serde::Serialize;
 
-use super::{DEVICE_PREFS_KEY, DevicePrefs, Engine, Txn, fail, internal};
+use super::{DEVICE_PREFS_KEY, DevicePrefs, Engine, FOLDS_PER_SWITCH, Txn, fail, internal};
 use crate::backing::Write;
 use crate::journal::Slot;
 
@@ -682,26 +682,31 @@ impl Engine {
     }
 
     /// The session now reads `page`: pages no session reads any more fold their update tail
-    /// into one blob after this save, and free pages go back to the file system. This runs on
-    /// `position.set`, which the editor sends when scrolling stops with the pen up, so it never
-    /// delays a stroke (SP-LORO, ADR-0006).
+    /// into one blob after this save, at most [`FOLDS_PER_SWITCH`] of them, the longest tails
+    /// first, and free pages go back to the file system. This runs on `position.set`, which the
+    /// editor sends when scrolling stops with the pen up, so it never delays a stroke
+    /// (SP-LORO, ADR-0006).
     fn left_pages(&mut self, session: SessionId, page: DocId) {
         let sessions = &self.sessions;
         self.reading.retain(|s, _| sessions.contains_key(s));
         self.reading.insert(session, page);
         let read: HashSet<DocId> = self.reading.values().copied().collect();
-        let left: Vec<DocId> = self
+        let mut left: Vec<(u32, DocId)> = self
             .docs
             .keys()
             .copied()
             .filter(|id| !read.contains(id))
-            .filter(|id| {
+            .filter_map(|id| {
                 self.catalogue
-                    .get(id)
-                    .is_some_and(|m| m.kind == DocKind::Page && m.tail_n > 1)
+                    .get(&id)
+                    .filter(|m| m.kind == DocKind::Page && m.tail_n > 1)
+                    .map(|m| (m.tail_n, id))
             })
             .collect();
-        self.batch.compact.extend(left);
+        left.sort_unstable_by(|a, b| b.cmp(a));
+        self.batch
+            .compact
+            .extend(left.into_iter().take(FOLDS_PER_SWITCH).map(|(_, id)| id));
         self.batch.tidy = true;
     }
 }
