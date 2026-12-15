@@ -1216,4 +1216,4 @@ Entscheidungen, die beim Bau fielen, wo der Plan schweigt oder die Entwürfe abw
 - **15.12.2026, Handy bis Test 3:** Das Handy öffnet in der Handschrift-Ansicht, bis Test 3 die Reinschrift bringt (wie Block M2). Die „kleine Korrektur“ am Handy heißt bis dahin: Tinte radieren oder neu schreiben. Das Handy hält vorerst alle Daten, ohne Teilrepliken.
 - **15.12.2026, PDF und Suche in Test 2:** PDFs kommen über „Datei wählen“ oder Ziehen ins Fenster; das „+“-Blatt kommt mit 0.6. Die Suche findet Titel und PDF-Text; Lesarten kommen mit Test 3 dazu.
 - **15.12.2026, Backups in Test 2:** Zunächst nur die Befehle `backup`, `restore` und `verify`; der nächtliche Zeitplan folgt, wenn Zeit bleibt.
-- **15.12.2026, Echte 0.3-Daten:** Die eingefrorene Kopie liegt nur auf R1 unter `~/paigares-next/v03-frozen`. Sie wird nur gelesen; nichts daraus kommt in einen Commit, ein Issue, einen Bericht oder die Testdaten im Repo. Das Repo enthält nur synthetische 0.3-Daten.
+- **15.12.2026, Echte 0.3-Daten:** Keine echten 0.3-Daten vorhanden; der Abgleich mit echten Daten entfällt, der Importtest läuft mit synthetischen Daten.
