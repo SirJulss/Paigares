@@ -10,10 +10,13 @@ publish.workspace = true
 
 [dependencies]
 paigares-model.workspace = true
+paigares-doc.workspace = true
 serde = { workspace = true, features = ["std"] }
+serde_json.workspace = true
+thiserror.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
+paigares-ink.workspace = true
 
 [lints]
 workspace = true
