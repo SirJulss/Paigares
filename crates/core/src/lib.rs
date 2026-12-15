@@ -14,9 +14,12 @@
 //! - group commits: nothing is answered before it is durable, and a failed save changes nothing;
 //! - [`CoreHandle`]: the core on its own thread, so IPC never blocks the WebView.
 //!
+//! For Test 2 the core is also a sync endpoint ([`sync`]): a device's main replicas export and
+//! import updates for the sync client, and [`hub::HubCore`] keeps the home server's documents
+//! with their `hub_seq` feed and checks every batch.
+//!
 //! What grows here later: the derive pipeline (geometry kernel → blocks → AST), the search
-//! index, routing of recognition jobs, the sync client (device) and the rooms, access control
-//! and `hub_seq` feed (hub).
+//! index, routing of recognition jobs, accounts and access control on the hub.
 
 mod backing;
 mod bounds;
@@ -24,9 +27,11 @@ mod engine;
 mod env;
 #[cfg(feature = "native")]
 mod handle;
+pub mod hub;
 mod journal;
 #[cfg(feature = "native")]
 mod native;
+pub mod sync;
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -46,6 +51,8 @@ pub use native::SqliteBacking;
 
 use engine::Engine;
 pub use engine::{SESSIONS_MAX, SUBSCRIPTIONS_MAX, TOPICS_MAX};
+pub use hub::{HubCore, HubOptions};
+pub use sync::{Account, CoreReplicas};
 
 /// The file name of a device's database inside its data directory (architecture §5.1).
 pub const DATABASE_FILE: &str = "library.sqlite";

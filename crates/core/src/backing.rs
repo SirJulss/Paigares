@@ -32,6 +32,8 @@ pub struct DocMeta {
     pub ink_bottom: f32,
     /// Last change, in ms since the Unix epoch.
     pub updated: u64,
+    /// The hub's change counter after the document's last change (0 on devices).
+    pub hub_seq: u64,
 }
 
 /// A stored document: the latest snapshot and the updates after it, in order.
@@ -80,6 +82,13 @@ pub enum Write {
         ink_bottom: f32,
         /// Last change, in ms since the Unix epoch.
         updated: u64,
+    },
+    /// Sets the hub's change counter of a document.
+    HubSeq {
+        /// The document.
+        doc: DocId,
+        /// The counter after its last change.
+        seq: u64,
     },
     /// Deletes a document for good.
     Delete {
@@ -220,7 +229,9 @@ impl Backing for MemoryBacking {
                 Write::Delete { doc } => {
                     known.remove(doc);
                 }
-                Write::Append { doc, .. } | Write::Summary { doc, .. } => {
+                Write::Append { doc, .. }
+                | Write::Summary { doc, .. }
+                | Write::HubSeq { doc, .. } => {
                     if !known.contains(doc) {
                         return Err(BackingError::Other(format!("unknown document {doc}")));
                     }
@@ -247,6 +258,7 @@ impl Backing for MemoryBacking {
                             strokes: 0,
                             ink_bottom: 0.0,
                             updated: at,
+                            hub_seq: 0,
                         }),
                         stored: StoredDoc::default(),
                     });
@@ -272,6 +284,11 @@ impl Backing for MemoryBacking {
                         m.strokes = strokes;
                         m.ink_bottom = ink_bottom;
                         m.updated = updated;
+                    }
+                }
+                Write::HubSeq { doc, seq } => {
+                    if let Some(m) = s.docs.get_mut(&doc).and_then(|d| d.meta.as_mut()) {
+                        m.hub_seq = seq;
                     }
                 }
                 Write::Delete { doc } => {

@@ -37,6 +37,8 @@ pub struct DocRow {
     pub ink_bottom: f32,
     /// Last change, in ms since the Unix epoch.
     pub updated: u64,
+    /// The server's change counter after the document's last change (0 on devices).
+    pub hub_seq: u64,
 }
 
 /// One write of a group; [`Db::apply`] runs a list of them in one transaction.
@@ -75,6 +77,13 @@ pub enum Op {
         /// Last change, in ms since the Unix epoch.
         updated: u64,
     },
+    /// Sets the server's change counter of a document.
+    HubSeq {
+        /// The document.
+        doc: DocId,
+        /// The counter after its last change.
+        seq: u64,
+    },
     /// Deletes a document with its snapshot and updates, for good.
     Delete {
         /// The document.
@@ -101,7 +110,7 @@ impl Db {
         let conn = self.conn();
         let mut stmt = conn.prepare_cached(
             "SELECT id, kind, parent, seq, snap_seq, tail_n, tail_bytes, rev, strokes, ink_bottom,
-                    updated FROM docs",
+                    updated, hub_seq FROM docs",
         )?;
         let rows = stmt.query_map([], |r| {
             let parent: Option<Vec<u8>> = r.get(2)?;
@@ -117,6 +126,7 @@ impl Db {
                 strokes: r.get(8)?,
                 ink_bottom: r.get::<_, f64>(9)? as f32,
                 updated: r.get::<_, i64>(10)? as u64,
+                hub_seq: r.get::<_, i64>(11)? as u64,
             })
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -286,6 +296,14 @@ fn apply_one(tx: &Transaction<'_>, op: &Op) -> Result<(), StoreError> {
                 return Err(StoreError::UnknownDoc(*doc));
             }
         }
+        Op::HubSeq { doc, seq } => {
+            let changed = tx
+                .prepare_cached("UPDATE docs SET hub_seq = ?2 WHERE id = ?1")?
+                .execute(params![doc.0.as_bytes(), *seq as i64])?;
+            if changed == 0 {
+                return Err(StoreError::UnknownDoc(*doc));
+            }
+        }
         Op::Delete { doc } => {
             let id = doc.0.as_bytes();
             tx.prepare_cached("DELETE FROM updates WHERE doc = ?1")?
@@ -347,6 +365,10 @@ mod tests {
                 ink_bottom: 412.5,
                 updated: 11,
             },
+            Op::HubSeq {
+                doc: doc(1),
+                seq: 40,
+            },
         ])
         .unwrap();
         drop(db);
@@ -372,6 +394,7 @@ mod tests {
                 strokes: 2,
                 ink_bottom: 412.5,
                 updated: 11,
+                hub_seq: 40,
             }]
         );
         assert!(db.integrity_ok().unwrap());

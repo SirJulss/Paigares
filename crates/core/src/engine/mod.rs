@@ -17,6 +17,7 @@
 mod import;
 mod ink;
 mod read;
+mod sync;
 mod undo;
 mod write;
 
@@ -158,6 +159,8 @@ pub(crate) struct Engine {
     batch: Batch,
     tick: u64,
     save_failed: bool,
+    /// Documents saved since the sync client last asked (`engine/sync.rs`).
+    changed: BTreeSet<DocId>,
 }
 
 /// Most sessions one owner (a window) holds; with one more, its oldest is closed.
@@ -235,6 +238,7 @@ impl Engine {
             batch: Batch::default(),
             tick: 0,
             save_failed: false,
+            changed: BTreeSet::new(),
         };
         match identity {
             Some(i) => {
@@ -365,12 +369,21 @@ impl Engine {
                 });
             }
         }
+        let saved: Vec<DocId> = batch
+            .writes
+            .iter()
+            .filter_map(|w| match w {
+                Write::Append { doc, .. } => Some(*doc),
+                _ => None,
+            })
+            .collect();
         if !batch.writes.is_empty()
             && let Err(e) = self.backing.apply(std::mem::take(&mut batch.writes))
         {
             self.rollback(batch);
             return Err(storage(e));
         }
+        self.changed.extend(saved);
         let compact = std::mem::take(&mut batch.compact);
         let mut events = std::mem::take(&mut batch.events);
         self.compact(compact, &mut events);
@@ -828,6 +841,7 @@ impl Engine {
                             strokes: 0,
                             ink_bottom: 0.0,
                             updated: now,
+                            hub_seq: 0,
                         },
                     );
                     self.docs.insert(
