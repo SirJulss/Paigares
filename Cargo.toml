@@ -70,6 +70,9 @@ serde = { version = "1.0.228", default-features = false, features = ["derive"] }
 serde_json = "1.0.145"
 thiserror = "2.0.17"
 libm = "0.2.15"
+# O_NOFOLLOW and O_NONBLOCK for the 0.3 reader (crates/import-v03/src/source.rs); already in
+# the tree through Tauri, rusqlite and others.
+libc = "0.2.191"
 blake3 = "1.8.9"
 loro = "=1.20.0"
 rusqlite = { version = "0.44.0", features = ["bundled"] }

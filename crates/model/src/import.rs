@@ -91,8 +91,7 @@ pub enum Severity {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum DeviationKind {
     // The 0.3 data (severity source).
-    /// `notebook.json` is missing, not a regular file, too large or not a JSON object, or the
-    /// notebook's folder is a link.
+    /// `notebook.json` is missing, not a regular file or not a JSON object.
     NotebookUnreadable,
     /// A page file is not a regular file or not a JSON object.
     PageUnreadable,
@@ -107,9 +106,6 @@ pub enum DeviationKind {
     /// A page's background is not `{file, page, w, h}` with a size that makes a valid page
     /// rectangle.
     BackgroundInvalid,
-    /// A page file or PDF is larger than the importer reads (`paigares_import_v03::source`), or
-    /// the folder holds more than it reads in all.
-    FileTooLarge,
 
     // The mapping (severity info).
     /// The title was not a valid course title (empty, too long, control characters) and was
@@ -127,6 +123,14 @@ pub enum DeviationKind {
     NotebookSkipped,
     /// The page is too large to draw for the image comparison; every other check ran.
     ImageSkipped,
+
+    // Left out by the importer's own rules (severity error): the notebook is neither written
+    // nor marked as imported, so a later run can take it.
+    /// The notebook's folder is a link; the importer follows none below the 0.3 folder.
+    NotebookLinked,
+    /// A file of the notebook (at `page`, if it is a page or its PDF) is larger than the
+    /// importer reads (`paigares_import_v03::source`), or the run reached its total.
+    FileTooLarge,
 
     // The result (severity error).
     /// The course of a notebook is not in the library (or not in the trash when it should be).
@@ -172,13 +176,14 @@ impl DeviationKind {
             | StrokeEmpty
             | StrokeCoordinate
             | BackgroundFileMissing
-            | BackgroundInvalid
-            | FileTooLarge => Severity::Source,
+            | BackgroundInvalid => Severity::Source,
             TitleChanged | StrokeSplit | ColourApproximated | WidthDefault | PaperDiffers
             | NotebookSkipped | ImageSkipped => Severity::Info,
-            CourseLost | CourseOrder | TitleDiffers | PageLost | PageOrder | StrokeLost
-            | StrokeExtra | StrokeOrder | PointMoved | PressureChanged | ToolChanged
-            | ColourChanged | WidthChanged | BackgroundLost | ImageDiffers => Severity::Error,
+            NotebookLinked | FileTooLarge | CourseLost | CourseOrder | TitleDiffers | PageLost
+            | PageOrder | StrokeLost | StrokeExtra | StrokeOrder | PointMoved | PressureChanged
+            | ToolChanged | ColourChanged | WidthChanged | BackgroundLost | ImageDiffers => {
+                Severity::Error
+            }
         }
     }
 
@@ -192,7 +197,6 @@ impl DeviationKind {
             DeviationKind::StrokeCoordinate => "stroke_coordinate",
             DeviationKind::BackgroundFileMissing => "background_file_missing",
             DeviationKind::BackgroundInvalid => "background_invalid",
-            DeviationKind::FileTooLarge => "file_too_large",
             DeviationKind::TitleChanged => "title_changed",
             DeviationKind::StrokeSplit => "stroke_split",
             DeviationKind::ColourApproximated => "colour_approximated",
@@ -200,6 +204,8 @@ impl DeviationKind {
             DeviationKind::PaperDiffers => "paper_differs",
             DeviationKind::NotebookSkipped => "notebook_skipped",
             DeviationKind::ImageSkipped => "image_skipped",
+            DeviationKind::NotebookLinked => "notebook_linked",
+            DeviationKind::FileTooLarge => "file_too_large",
             DeviationKind::CourseLost => "course_lost",
             DeviationKind::CourseOrder => "course_order",
             DeviationKind::TitleDiffers => "title_differs",

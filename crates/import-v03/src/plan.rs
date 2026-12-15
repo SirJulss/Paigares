@@ -164,6 +164,21 @@ pub fn plan(root: &Root, now: u64) -> Plan {
             }
             last_updated = Some(updated);
         }
+        // Skipped and left-out notebooks keep their place in the order above, so the others get
+        // the same last change on every run.
+        if nb.skipped {
+            out.deviations.push(Deviation::new(
+                DeviationKind::NotebookSkipped,
+                index,
+                None,
+                None,
+            ));
+            continue;
+        }
+        if let Some((kind, page)) = nb.left_out {
+            out.deviations.push(Deviation::new(kind, index, page, None));
+            continue;
+        }
         let created = nb.created.unwrap_or(updated).min(updated);
         out.notebooks.push(plan_notebook(
             nb,
