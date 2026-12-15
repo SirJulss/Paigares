@@ -103,6 +103,7 @@ fn course(dir: &Path) {
     let mut pages = vec![page];
     let (mut points, mut stroke_bytes, mut strokes) = (0usize, 0usize, 0usize);
     let mut saves = Vec::new();
+    let mut switches = Vec::new();
     for n in 0..PAGES {
         let mut new_page = None;
         if n > 0 && n % PAGES_PER_LECTURE == 0 {
@@ -127,16 +128,39 @@ fn course(dir: &Path) {
             });
         }
         let t0 = 1_797_400_000_000 + n as u64 * 600_000;
-        for r in synth::page(&mut rng, &mut stroke_ids, LINES, WORDS, t0) {
+        for (i, r) in synth::page(&mut rng, &mut stroke_ids, LINES, WORDS, t0)
+            .into_iter()
+            .enumerate()
+        {
             points += paigares_ink::decode(&r.stroke).expect("decodes").points.len();
             stroke_bytes += r.stroke.len();
             strokes += 1;
             let t = Instant::now();
             add(&core, session, page, new_page.take(), r);
             saves.push(ms(t.elapsed()));
+            if i == 0 {
+                // The editor tells the core where the person reads once scrolling stops with
+                // the pen up (`position.set`); the page left behind is folded then.
+                let t = Instant::now();
+                core.run(
+                    &PositionSet {
+                        session,
+                        course: created.course,
+                        page,
+                        y: 0.0,
+                    },
+                    None,
+                )
+                .expect("position.set");
+                switches.push(ms(t.elapsed()));
+            }
         }
     }
     let p95 = report("save (ink.add until the WAL commit is synced)", &mut saves);
+    let switch_p95 = report(
+        "page switch (position.set: saves the place, folds the page left, frees pages)",
+        &mut switches,
+    );
     // What a page costs in Loro: its whole history as updates and as a snapshot.
     let (mut updates, mut snapshots) = (0usize, 0usize);
     let mut replicas = core.replicas();
@@ -173,9 +197,12 @@ fn course(dir: &Path) {
         per(updates)
     );
     println!(
-        "bytes per point: SQLite file as written (pages that left memory folded) {:.2}",
-        per(db as usize)
+        "bytes per point: the product's own state after the course (SQLite file after the app closed, no tool run) {:.2} ({:.1} MiB)",
+        per(db as usize),
+        db as f64 / 1024.0 / 1024.0
     );
+    println!("RESULT product_bytes_per_point {:.2}", per(db as usize));
+    println!("RESULT switch_p95_ms {switch_p95:.2}");
     println!("RESULT save_p95_ms {p95:.2}");
     println!("RESULT snapshot_bytes_per_point {:.2}", per(snapshots));
     // At rest after compaction, in two forms: every document as one Loro snapshot (state and

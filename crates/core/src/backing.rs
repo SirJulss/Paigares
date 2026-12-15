@@ -135,6 +135,10 @@ pub trait Backing: Send {
     fn apply(&mut self, writes: Vec<Write>) -> Result<(), BackingError>;
     /// Replaces every stored update of `doc` by `snapshot`, which contains all of them.
     fn compact(&mut self, doc: DocId, snapshot: &[u8]) -> Result<(), BackingError>;
+    /// Gives free space back to the file system, if there is enough of it to matter.
+    fn tidy(&mut self) -> Result<(), BackingError> {
+        Ok(())
+    }
     /// A device setting.
     fn kv_get(&mut self, key: &str) -> Result<Option<Vec<u8>>, BackingError>;
     /// Stores a blob (a PDF, later photos) under its BLAKE3 hash, durably; storing the same
