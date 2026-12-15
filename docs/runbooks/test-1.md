@@ -76,6 +76,8 @@ Tell the agent pass or fail per row. It records your answers in `docs/reviews/mi
 
 ## 5. The automated tests of the real app
 
+A coding agent on the laptop itself can run these tests and the app on the real screen; `docs/runbooks/agent-on-r1.md` says how.
+
 These run the app itself, not the UI in a browser: the `paigares-app` binary with the UI it embeds, the core on SQLite and the pen plugin, on a virtual display (Xvfb), driven through `tauri-driver` and WebKitWebDriver by a small WebDriver client of our own (`e2e/app/webdriver.ts`). They are for the agents and for CI; you do not need them for your test on R1.
 
 ```sh
