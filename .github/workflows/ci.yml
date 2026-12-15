@@ -136,7 +136,9 @@ jobs:
               "paigares-doc": (low - ["paigares-doc"]),
               "paigares-store": (low), "paigares-sync": (low),
               "paigares-recognize": (low), "paigares-export": (low),
-              "paigares-core": (mid),
+              # core runs the 0.3 import (import.legacy) with the importer beside the chain, which
+              # itself depends only on ink, model and doc.
+              "paigares-core": (mid + ["paigares-import-v03"]),
               "paigares-server": (top),
               "paigares-app": (top + plugins),
               "paigares-import-v03": ["paigares-ink", "paigares-model", "paigares-doc"],
