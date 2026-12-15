@@ -321,9 +321,11 @@ fn an_invalid_background_is_left_out_and_the_page_loads_after_a_restart() {
 #[test]
 fn a_blank_trash_folder_gets_a_valid_title() {
     let src = tempfile::tempdir().unwrap();
+    // A folder name of blanks exists only on Unix; elsewhere a name with no letter stands in.
+    let name = if cfg!(unix) { "   " } else { "-" };
     write_json(
-        &src.path().join(".trash/   /notebook.json"),
-        &serde_json::json!({"order": []}),
+        &src.path().join(".trash").join(name).join("notebook.json"),
+        &serde_json::json!({"title": " \t ", "order": []}),
     );
     let data = tempfile::tempdir().unwrap();
     let report = {
