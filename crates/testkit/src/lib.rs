@@ -4,10 +4,14 @@
 //! - [`Rng`]: a small deterministic PRNG, so fixtures and property tests replay from a seed;
 //! - [`synth`]: synthetic handwriting as valid format v1 strokes (later: Hershey glyphs, ported
 //!   from 0.3 `tools/synth.mjs`);
-//! - later: fixture courses for `paigares serve --demo`, the multi-device simulator for the sync
-//!   properties I1-I17 (2-5 devices, 1-3 people, drop, duplicate, reorder, partition, restart,
-//!   clock skew), and the golden harness for exports and the handwriting set.
+//! - [`net`]: a simulated network (drop, duplicate, reorder, partition, reset) for the
+//!   multi-device simulator; the simulator itself drives cores and a hub and lives with the sync
+//!   properties in `tests/sim/` and `tests/sync_properties.rs`, because this library stays on
+//!   `ink` and `model`;
+//! - later: fixture courses for `paigares serve --demo` and the golden harness for exports and
+//!   the handwriting set.
 
+pub mod net;
 pub mod synth;
 
 /// SplitMix64: tiny, fast and good enough for test data. Not for anything secret.
