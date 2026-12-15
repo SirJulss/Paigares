@@ -203,24 +203,27 @@ fn the_report_holds_no_note_content() {
     assert!(text.contains("PageFileMissing") || text.contains("page_file_missing"));
 }
 
-/// A blob lost after the import is stored again by the next run.
+/// A notebook an earlier run imported is not read again: its pages and PDFs may change or go
+/// without the next run noticing.
 #[test]
-fn a_missing_blob_is_stored_again() {
+fn an_imported_notebook_is_not_read_again() {
     let dir = tempfile::tempdir().unwrap();
     synth::write(dir.path(), false).unwrap();
-    let backing = MemoryBacking::new();
-    let core = core(&backing);
-    import(&core, dir.path());
-    let pdf = std::fs::read_dir(dir.path().join("thi/files"))
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
-    backing.drop_blob(&paigares_model::Hash::of(&std::fs::read(pdf).unwrap()));
+    let core = core(&MemoryBacking::new());
+    let first = import(&core, dir.path());
+    assert!(first.ok, "{}", first.text());
+    std::fs::remove_dir_all(dir.path().join("thi/files")).unwrap();
+    std::fs::write(dir.path().join("thi/pages/p1.json"), b"not json").unwrap();
     let again = import(&core, dir.path());
-    assert_eq!(again.counts.created_blobs, 1);
     assert!(again.ok, "{}", again.text());
+    assert!(
+        again.deviations.iter().all(|d| matches!(
+            d.kind,
+            DeviationKind::NotebookSkipped | DeviationKind::NotebookUnreadable
+        )),
+        "{}",
+        again.text()
+    );
 }
 
 #[test]
@@ -479,4 +482,41 @@ fn a_new_notebook_comes_with_the_next_run() {
         .map(|c| c.title)
         .collect();
     assert!(titles.contains(&"Neu".to_owned()));
+}
+
+/// A notebook the importer leaves out by its own rule (here a linked folder) makes the run
+/// fail and is not marked, so a later run imports it (recheck of PR 31).
+#[cfg(unix)]
+#[test]
+fn a_left_out_notebook_fails_the_run_and_comes_later() {
+    let outside = tempfile::tempdir().unwrap();
+    write_json(
+        &outside.path().join("nb/notebook.json"),
+        &serde_json::json!({"title": "Elsewhere", "order": ["p1"]}),
+    );
+    write_json(
+        &outside.path().join("nb/pages/p1.json"),
+        &serde_json::json!({"strokes": [{"id": 1, "pts": [[10, 10, 0.5], [20, 20, 0.5]]}]}),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    synth::write(dir.path(), false).unwrap();
+    std::os::unix::fs::symlink(outside.path().join("nb"), dir.path().join("linked")).unwrap();
+    let core = core(&MemoryBacking::new());
+    let first = import(&core, dir.path());
+    assert!(!first.ok, "{}", first.text());
+    assert!(
+        first
+            .deviations
+            .iter()
+            .any(|d| d.severity == Severity::Error && d.page.is_none())
+    );
+    // The person moves the folder in; the next run imports it.
+    std::fs::remove_file(dir.path().join("linked")).unwrap();
+    std::fs::rename(outside.path().join("nb"), dir.path().join("linked")).unwrap();
+    let again = import(&core, dir.path());
+    assert!(again.ok, "{}", again.text());
+    assert_eq!(
+        (again.counts.notebooks, again.counts.created_strokes),
+        (1, 1)
+    );
 }

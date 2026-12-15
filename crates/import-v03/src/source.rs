@@ -14,11 +14,20 @@
 //! those are read as 0.3 read them. Everything broken is kept as a problem with its position,
 //! never with content, so the report can name it.
 //!
-//! The folder may hold anything, so the reader trusts nothing in it: it follows no link (a
-//! linked notebook, page or PDF counts as unreadable), reads only regular files (a pipe would
-//! block it), and reads at most [`MAX_JSON_BYTES`] per JSON file, [`MAX_PDF_BYTES`] per PDF and
-//! [`MAX_TOTAL_BYTES`] in all. Each PDF is read once, to hash it; the core reads it again only
-//! to store a blob it lacks.
+//! The folder may hold anything, so the reader trusts nothing below it. The folder itself may
+//! be a link (`~/Paigares` linked elsewhere); it is resolved once. Below it:
+//! - no link is followed, and only regular files are read ([`open_regular`] opens without
+//!   following a link or waiting on a pipe, then checks what it opened);
+//! - a linked notebook folder is left out ([`DeviationKind::NotebookLinked`]); a linked page or
+//!   PDF counts as unreadable or missing;
+//! - at most [`MAX_JSON_BYTES`] per JSON file, [`MAX_PDF_BYTES`] per PDF and a total
+//!   ([`MAX_TOTAL_BYTES`]) are read. A notebook that reaches one of these limits is left out
+//!   whole ([`DeviationKind::FileTooLarge`]), so it is neither written nor marked as imported
+//!   and a later run can take it; what it had read is given back to the total.
+//!
+//! Notebooks an earlier run imported are skipped: only their `notebook.json` is read, for 0.3's
+//! order, and it does not count towards the total. Each PDF is read once, to hash it; the core
+//! reads it again only to store a blob it lacks.
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -64,6 +73,11 @@ pub struct Notebook {
     pub trashed: bool,
     /// `notebook.json` could not be read; nothing else is set.
     pub unreadable: bool,
+    /// An earlier run imported it: only `notebook.json` was read, no pages.
+    pub skipped: bool,
+    /// Left out by the reader's own rules (a linked folder, a limit reached), with the page
+    /// where it happened; no pages are kept.
+    pub left_out: Option<(DeviationKind, Option<u32>)>,
     /// The title; the folder name when there is none.
     pub title: String,
     /// `created`, in ms since the Unix epoch, when it parses.
@@ -192,29 +206,47 @@ fn is_real_dir(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_dir())
 }
 
-/// Reads a regular file of at most `cap` bytes, following no link. `InvalidData` for anything
-/// that is not a regular file, `FileTooLarge` (as [`io::ErrorKind::FileTooLarge`]) beyond the
-/// cap.
-pub fn read_file(path: &Path, cap: u64) -> io::Result<Vec<u8>> {
-    let meta = fs::symlink_metadata(path)?;
-    if !meta.file_type().is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "not a regular file",
-        ));
+/// Opens a regular file without following a link or waiting on a pipe: on Unix with
+/// `O_NOFOLLOW | O_NONBLOCK`, then checks the open file itself, so nothing swapped in after a
+/// look can be followed. `InvalidData` for anything that is not a regular file.
+pub fn open_regular(path: &Path) -> io::Result<fs::File> {
+    let not_regular = || io::Error::new(io::ErrorKind::InvalidData, "not a regular file");
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
-    if meta.len() > cap {
+    #[cfg(not(unix))]
+    {
+        if !fs::symlink_metadata(path)?.file_type().is_file() {
+            return Err(not_regular());
+        }
+    }
+    let file = options.open(path).map_err(|e| {
+        // O_NOFOLLOW on a link.
+        #[cfg(unix)]
+        if e.raw_os_error() == Some(libc::ELOOP) {
+            return not_regular();
+        }
+        e
+    })?;
+    if !file.metadata()?.file_type().is_file() {
+        return Err(not_regular());
+    }
+    Ok(file)
+}
+
+/// Reads a regular file of at most `cap` bytes ([`open_regular`]). `FileTooLarge` (as
+/// [`io::ErrorKind::FileTooLarge`]) beyond the cap.
+pub fn read_file(path: &Path, cap: u64) -> io::Result<Vec<u8>> {
+    let file = open_regular(path)?;
+    let len = file.metadata()?.len();
+    if len > cap {
         return Err(io::ErrorKind::FileTooLarge.into());
     }
-    let file = fs::File::open(path)?;
-    // Swapped for something else between the two looks.
-    if !file.metadata()?.file_type().is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "not a regular file",
-        ));
-    }
-    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    let mut bytes = Vec::with_capacity(len as usize);
     file.take(cap + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > cap {
         return Err(io::ErrorKind::FileTooLarge.into());
@@ -229,9 +261,9 @@ struct Reader {
 }
 
 impl Reader {
-    fn new() -> Reader {
+    fn new(total: u64) -> Reader {
         Reader {
-            left: Cell::new(MAX_TOTAL_BYTES),
+            left: Cell::new(total),
             pdfs: Default::default(),
         }
     }
@@ -289,18 +321,31 @@ fn sorted_names(dir: &Path) -> Vec<String> {
     names
 }
 
-/// Reads the whole folder.
+/// Reads the whole folder, within [`MAX_TOTAL_BYTES`].
 pub fn read_root(root: &Path) -> Result<Root, ReadError> {
-    // Fails early when the folder is not there.
+    read_root_with(root, MAX_TOTAL_BYTES, &|_| false)
+}
+
+/// Reads the folder within `total` bytes; a notebook whose key `skip` accepts is read only as
+/// far as its `notebook.json` and marked skipped.
+pub fn read_root_with(
+    root: &Path,
+    total: u64,
+    skip: &dyn Fn(&str) -> bool,
+) -> Result<Root, ReadError> {
+    // The folder itself may be a link; the rules hold below it. Fails when it is not there.
+    let root = fs::canonicalize(root)?;
+    let root = root.as_path();
     fs::read_dir(root)?;
-    let reader = Reader::new();
+    let reader = Reader::new(total);
     let mut live = Vec::new();
     for name in sorted_names(root) {
         let dir = root.join(&name);
-        // A linked folder is listed, as unreadable: its notebook would come from elsewhere.
+        // A linked folder is listed and left out: its notebook would come from elsewhere.
         let linked = fs::symlink_metadata(&dir).is_ok_and(|m| m.file_type().is_symlink());
         if is_slug(&name) && (linked || fs::symlink_metadata(dir.join("notebook.json")).is_ok()) {
-            live.push(read_notebook(&reader, &dir, name, false));
+            let skipped = skip(&name);
+            live.push(read_notebook(&reader, &dir, name, false, skipped));
         }
     }
     // 0.3's list: newest `modified` first (as text, the way 0.3 compares them).
@@ -316,7 +361,8 @@ pub fn read_root(root: &Path) -> Result<Root, ReadError> {
             let kind = fs::symlink_metadata(&dir).map(|m| m.file_type());
             if !name.starts_with('.') && kind.is_ok_and(|k| k.is_dir() || k.is_symlink()) {
                 let key = format!("{trash}/{name}");
-                trashed.push(read_notebook(&reader, &dir, key, true));
+                let skipped = skip(&key);
+                trashed.push(read_notebook(&reader, &dir, key, true, skipped));
             }
         }
     }
@@ -324,7 +370,13 @@ pub fn read_root(root: &Path) -> Result<Root, ReadError> {
     Ok(Root { notebooks: live })
 }
 
-fn read_notebook(reader: &Reader, dir: &Path, key: String, trashed: bool) -> Notebook {
+fn read_notebook(
+    reader: &Reader,
+    dir: &Path,
+    key: String,
+    trashed: bool,
+    skipped: bool,
+) -> Notebook {
     let mut nb = Notebook {
         key: key.clone(),
         dir: dir.to_owned(),
@@ -334,12 +386,37 @@ fn read_notebook(reader: &Reader, dir: &Path, key: String, trashed: bool) -> Not
         format: "a4".into(),
         ..Notebook::default()
     };
-    let meta = match is_real_dir(dir) {
-        true => reader.object(&dir.join("notebook.json")).ok(),
-        false => None,
+    if !is_real_dir(dir) {
+        if fs::symlink_metadata(dir).is_ok_and(|m| m.file_type().is_symlink()) {
+            nb.left_out = Some((DeviationKind::NotebookLinked, None));
+        } else {
+            nb.unreadable = true;
+        }
+        return nb;
+    }
+    let before = reader.left.get();
+    let path = dir.join("notebook.json");
+    let meta = if skipped {
+        // Only for 0.3's order; it costs nothing of the total.
+        read_file(&path, MAX_JSON_BYTES)
+            .ok()
+            .and_then(|b| match serde_json::from_slice(&b) {
+                Ok(Value::Object(m)) => Some(m),
+                _ => None,
+            })
+    } else {
+        match reader.object(&path) {
+            Ok(m) => Some(m),
+            Err(DeviationKind::FileTooLarge) => {
+                nb.left_out = Some((DeviationKind::FileTooLarge, None));
+                return nb;
+            }
+            Err(_) => None,
+        }
     };
     let Some(meta) = meta else {
-        nb.unreadable = true;
+        nb.unreadable = !skipped;
+        nb.skipped = skipped;
         return nb;
     };
     if let Some(t) = meta.get("title").and_then(Value::as_str)
@@ -360,6 +437,25 @@ fn read_notebook(reader: &Reader, dir: &Path, key: String, trashed: bool) -> Not
     let settings = meta.get("settings").and_then(Value::as_object);
     nb.paper = paper_id(settings.and_then(|s| s.get("paper")), "grid");
     nb.format = format_id(settings.and_then(|s| s.get("format")), "a4");
+    if skipped {
+        nb.skipped = true;
+        return nb;
+    }
+    read_pages(reader, dir, &meta, &mut nb);
+    // A limit of the reader's own: the notebook is left out whole and gives back what it read.
+    let limit = nb.pages.iter().position(|p| {
+        p.problem == Some(DeviationKind::FileTooLarge)
+            || p.bg_problem == Some(DeviationKind::FileTooLarge)
+    });
+    if let Some(at) = limit {
+        nb.left_out = Some((DeviationKind::FileTooLarge, Some(at as u32)));
+        nb.pages.clear();
+        reader.left.set(before);
+    }
+    nb
+}
+
+fn read_pages(reader: &Reader, dir: &Path, meta: &Map<String, Value>, nb: &mut Notebook) {
     let files = dir.join("files");
     match meta.get("pages").and_then(Value::as_array) {
         // From before one file per page: the pages are inside, ids as 0.3's split_pages gives
@@ -384,8 +480,7 @@ fn read_notebook(reader: &Reader, dir: &Path, key: String, trashed: bool) -> Not
                     }
                 };
                 used.push(id.clone());
-                nb.pages
-                    .push(page_from(reader, obj, id, false, &nb, &files));
+                nb.pages.push(page_from(reader, obj, id, false, nb, &files));
             }
         }
         _ => {
@@ -412,8 +507,8 @@ fn read_notebook(reader: &Reader, dir: &Path, key: String, trashed: bool) -> Not
                     false => Err(DeviationKind::PageFileMissing),
                 };
                 let page = match read {
-                    Ok(obj) => page_from(reader, &obj, id.clone(), false, &nb, &files),
-                    Err(problem) => problem_page(id.clone(), false, problem, &nb),
+                    Ok(obj) => page_from(reader, &obj, id.clone(), false, nb, &files),
+                    Err(problem) => problem_page(id.clone(), false, problem, nb),
                 };
                 nb.pages.push(page);
             }
@@ -427,13 +522,12 @@ fn read_notebook(reader: &Reader, dir: &Path, key: String, trashed: bool) -> Not
             }
             let key = format!("{deleted}/{name}");
             let page = match reader.object(&folder.join(&name)) {
-                Ok(obj) => page_from(reader, &obj, key, true, &nb, &files),
-                Err(problem) => problem_page(key, true, problem, &nb),
+                Ok(obj) => page_from(reader, &obj, key, true, nb, &files),
+                Err(problem) => problem_page(key, true, problem, nb),
             };
             nb.pages.push(page);
         }
     }
-    nb
 }
 
 fn problem_page(key: String, removed: bool, problem: DeviationKind, nb: &Notebook) -> Page {

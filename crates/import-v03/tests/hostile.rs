@@ -154,10 +154,13 @@ fn links_are_not_followed() {
     symlink(outside.path().join("nb"), dir.path().join("linked")).unwrap();
 
     let root = read_within(dir.path(), Duration::from_secs(10));
-    // The linked notebook is listed as unreadable, so the report names it.
+    // The linked notebook is listed and left out, so the report names it as an error.
     assert_eq!(root.notebooks.len(), 2);
     let by_key = |k: &str| root.notebooks.iter().find(|n| n.key == k).unwrap();
-    assert!(by_key("linked").unreadable);
+    assert_eq!(
+        by_key("linked").left_out,
+        Some((paigares_model::import::DeviationKind::NotebookLinked, None))
+    );
     let pages = &by_key("x").pages;
     assert!(pages[0].bg.is_none());
     assert!(pages[0].bg_problem.is_some());
@@ -166,7 +169,8 @@ fn links_are_not_followed() {
     assert!(pages[1].strokes.is_empty());
 }
 
-/// A page file beyond the size cap is reported, not read (finding 4).
+/// A page file beyond the size cap is not read; its notebook is left out whole, naming the
+/// page (finding 4; recheck).
 #[test]
 fn a_page_beyond_the_cap_is_not_read() {
     let dir = tempfile::tempdir().unwrap();
@@ -176,9 +180,12 @@ fn a_page_beyond_the_cap_is_not_read() {
     std::fs::create_dir_all(nb.join("pages/.deleted")).unwrap();
     std::fs::write(nb.join("pages/.deleted/big.json"), big).unwrap();
     let root = read_within(dir.path(), Duration::from_secs(30));
-    let pages = &root.notebooks[0].pages;
-    assert_eq!(pages.len(), 2);
-    assert!(pages[1].problem.is_some());
+    let nb = &root.notebooks[0];
+    assert_eq!(
+        nb.left_out,
+        Some((paigares_model::import::DeviationKind::FileTooLarge, Some(1)))
+    );
+    assert!(nb.pages.is_empty());
 }
 
 /// A zigzag from top to bottom of a tall page is drawn in time proportional to its length, not
@@ -207,4 +214,26 @@ fn a_tall_zigzag_is_drawn_quickly() {
         "took {:?}",
         start.elapsed()
     );
+}
+
+/// A data folder reached through a link (`~/Paigares` linked elsewhere) is read whole: the
+/// no-links rule holds only below it (recheck of PR 31, finding 1).
+#[cfg(unix)]
+#[test]
+fn a_linked_root_is_read_whole() {
+    let real = tempfile::tempdir().unwrap();
+    synth::write(real.path(), false).unwrap();
+    let holder = tempfile::tempdir().unwrap();
+    let link = holder.path().join("Paigares");
+    std::os::unix::fs::symlink(real.path(), &link).unwrap();
+    let direct = read_root(real.path()).unwrap();
+    let linked = read_root(&link).unwrap();
+    let keys = |r: &paigares_import_v03::source::Root| {
+        r.notebooks
+            .iter()
+            .map(|n| (n.key.clone(), n.unreadable, n.pages.len()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(keys(&linked), keys(&direct));
+    assert!(linked.notebooks.iter().filter(|n| !n.trashed).count() >= 4);
 }

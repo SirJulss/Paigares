@@ -5,8 +5,9 @@
 //!   entry in the library's `imported` map, and saved before the next one starts: a large
 //!   import never holds everything in memory, and an import that stops half-way keeps the
 //!   notebooks it saved and none in part. Running it again skips the notebooks with an entry
-//!   (whatever the user removed from them since stays removed) and imports the others whole;
-//!   it only stores a PDF blob again that a page still shows and the store lost.
+//!   before reading their pages (whatever the user removed from them since stays removed) and
+//!   imports the others whole. A notebook the reader leaves out (a linked folder, a size
+//!   limit) is neither written nor marked, and the report fails.
 //! - The writes go to a session replica under the session's peer, like every command, but join
 //!   no undo journal: the import is not one step to take back.
 //! - Nothing already there is changed: a course without an entry (another device imported it
@@ -48,35 +49,23 @@ fn slot(doc: DocId, map: &'static str, key: impl Into<String>) -> Slot {
 impl Engine {
     pub(crate) fn import_v03(&mut self, a: ImportV03) -> Result<ImportReport, ApiError> {
         self.session(a.session)?;
-        let root = source::read_root(Path::new(&a.root)).map_err(|e| {
-            fail(ErrorCode::NotFound, "error.import_folder").with_param("reason", e.to_string())
-        })?;
+        // Notebooks an earlier run imported are skipped before their pages are read.
+        let lib = self.library()?;
+        let skip = |key: &str| library::imported(&lib, ids::notebook(key)).is_some();
+        let root = source::read_root_with(Path::new(&a.root), source::MAX_TOTAL_BYTES, &skip)
+            .map_err(|e| {
+                fail(ErrorCode::NotFound, "error.import_folder").with_param("reason", e.to_string())
+            })?;
         let plan = plan(&root, self.env.now_ms());
         let mut created = ImportCounts::default();
-        let mut skipped = HashSet::new();
         for nb in &plan.notebooks {
-            if library::imported(&self.library()?, nb.course).is_some() {
-                skipped.insert(nb.course);
-                self.restore_blobs(nb, &mut created)?;
-                continue;
-            }
             self.import_notebook(a.session, nb, &mut created)?;
             // Saved notebook by notebook (see the module documentation); the group the command
             // runs in saves what follows.
             self.end()?;
             self.begin();
         }
-        let mut view = self.import_view(&plan.notebooks, &skipped)?;
-        // What the plan says about a skipped notebook was reported when it was imported.
-        let mut deviations = plan.deviations;
-        let skipped_at: HashSet<u32> = plan
-            .notebooks
-            .iter()
-            .filter(|n| skipped.contains(&n.course))
-            .map(|n| n.index)
-            .collect();
-        deviations.retain(|d| !skipped_at.contains(&d.notebook));
-        view.skipped = skipped;
+        let view = self.import_view(&plan.notebooks)?;
         let mut report = ImportReport {
             ok: false,
             counts: ImportCounts {
@@ -86,33 +75,11 @@ impl Engine {
                 created_blobs: created.created_blobs,
                 ..verify::counts(&root, &view)
             },
-            deviations,
+            deviations: plan.deviations,
         };
         report.deviations.extend(verify::verify(&root, &view));
         report.finish();
         Ok(report)
-    }
-
-    /// Stores a PDF again that a page of a skipped notebook still shows and the store lost.
-    fn restore_blobs(
-        &mut self,
-        nb: &PlannedNotebook,
-        created: &mut ImportCounts,
-    ) -> Result<(), ApiError> {
-        for p in &nb.pages {
-            let Some((file, bg)) = &p.background else {
-                continue;
-            };
-            let shown = self
-                .catalogue
-                .get(&p.id)
-                .is_some_and(|m| m.kind == DocKind::Page)
-                && page::background(&self.doc(p.id)?).is_some_and(|b| b.blob == bg.blob);
-            if shown && self.store_blob(file, bg)? {
-                created.created_blobs += 1;
-            }
-        }
-        Ok(())
     }
 
     /// Stores the PDF of a background unless the store has it; true when it stored it.
@@ -308,11 +275,7 @@ impl Engine {
     }
 
     /// The result as the stored documents hold it, for the verification.
-    fn import_view(
-        &mut self,
-        notebooks: &[PlannedNotebook],
-        skipped: &HashSet<DocId>,
-    ) -> Result<ResultView, ApiError> {
+    fn import_view(&mut self, notebooks: &[PlannedNotebook]) -> Result<ResultView, ApiError> {
         let library: Vec<DocId> = self
             .library_list()?
             .courses
@@ -324,7 +287,7 @@ impl Engine {
             library,
             ..ResultView::default()
         };
-        for nb in notebooks.iter().filter(|n| !skipped.contains(&n.course)) {
+        for nb in notebooks {
             let known = library::course(&lib, nb.course).is_some()
                 && self
                     .catalogue

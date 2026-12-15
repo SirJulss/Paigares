@@ -3391,6 +3391,7 @@ dependencies = [
 name = "paigares-import-v03"
 version = "0.4.0-alpha.0"
 dependencies = [
+ "libc",
  "libm",
  "paigares-doc",
  "paigares-ink",

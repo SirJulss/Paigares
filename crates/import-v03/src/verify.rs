@@ -12,13 +12,14 @@
 //! - every page drawn from the result is the same image as drawn from 0.3 ([`raster`]); a page
 //!   too large to draw within [`raster::MAX_PAGE_WORK`] is reported as not compared.
 //!
-//! Notebooks an earlier run imported ([`ResultView::skipped`]) are not compared: the user may
-//! have changed them since. They are reported as skipped.
+//! Notebooks an earlier run imported ([`source::Notebook::skipped`]) are not compared: the user
+//! may have changed them since; the plan reports them as skipped. Notebooks the reader left out
+//! are not compared either; the plan reports them as errors.
 //!
 //! Strokes are matched by their identity ([`ids::identity`]), so a stroke at the wrong place is
 //! reported as out of order, not as lost and extra.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use paigares_ink::quant::{from_pressure, from_quanta};
 use paigares_ink::{MAX_POINTS, Stroke};
@@ -43,8 +44,6 @@ pub struct ResultView {
     pub library: Vec<DocId>,
     /// Every course of this run, in the trash or not.
     pub courses: HashMap<DocId, ResultCourse>,
-    /// The courses of notebooks an earlier run imported; this run skipped them.
-    pub skipped: HashSet<DocId>,
 }
 
 /// A course in the result.
@@ -77,8 +76,11 @@ pub struct ResultPage {
 pub fn counts(root: &Root, view: &ResultView) -> ImportCounts {
     let mut c = ImportCounts::default();
     for nb in root.notebooks.iter().filter(|n| !n.unreadable) {
-        if view.skipped.contains(&ids::notebook(&nb.key)) {
+        if nb.skipped {
             c.notebooks_skipped += 1;
+            continue;
+        }
+        if nb.left_out.is_some() {
             continue;
         }
         c.notebooks += 1;
@@ -99,26 +101,17 @@ pub fn counts(root: &Root, view: &ResultView) -> ImportCounts {
     c
 }
 
-/// Every deviation of the result from the 0.3 data (severity error), and the notebooks and
-/// pages not compared (info).
+/// Every deviation of the result from the 0.3 data (severity error), and the pages whose image
+/// was not compared (info).
 pub fn verify(root: &Root, view: &ResultView) -> Vec<Deviation> {
     let mut out = Vec::new();
     let mut expected_order: Vec<(u32, DocId)> = Vec::new();
     for (i, nb) in root.notebooks.iter().enumerate() {
         let index = i as u32;
-        if nb.unreadable {
+        if nb.unreadable || nb.skipped || nb.left_out.is_some() {
             continue;
         }
         let id = ids::notebook(&nb.key);
-        if view.skipped.contains(&id) {
-            out.push(Deviation::new(
-                DeviationKind::NotebookSkipped,
-                index,
-                None,
-                None,
-            ));
-            continue;
-        }
         let Some(course) = view.courses.get(&id).filter(|c| c.trashed == nb.trashed) else {
             out.push(Deviation::new(DeviationKind::CourseLost, index, None, None));
             continue;
