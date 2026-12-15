@@ -50,7 +50,7 @@ pub use handle::{CoreHandle, Pending};
 pub use native::SqliteBacking;
 
 use engine::Engine;
-pub use engine::{SESSIONS_MAX, SUBSCRIPTIONS_MAX, TOPICS_MAX};
+pub use engine::{FOLDS_PER_SWITCH, SESSIONS_MAX, SUBSCRIPTIONS_MAX, TOPICS_MAX};
 pub use hub::{HubCore, HubOptions};
 pub use sync::{Account, CoreReplicas};
 

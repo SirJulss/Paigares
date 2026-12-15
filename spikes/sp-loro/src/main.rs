@@ -280,6 +280,62 @@ fn open(dir: &Path) {
     println!("RESULT open_p95_ms {p95:.2}");
 }
 
+/// The worst case of folding in `position.set`: all 64 pages in memory are full lecture pages
+/// with an unfolded tail, and the reader moves on to another page. Changes the data; run it on
+/// a copy.
+fn fold(dir: &Path) {
+    let mut rng = Rng::new(11);
+    let mut ids = IdGenerator::new();
+    let core = Core::open(CoreRole::Device, dir).expect("the core opens");
+    let session = core.run(&SessionOpen {}, None).expect("a session").session;
+    let lib = core.run(&LibraryList {}, None).expect("the library");
+    let course = lib.courses[0].id;
+    let got = core.run(&CourseGet { course }, None).expect("the course");
+    let mut pages = Vec::new();
+    for s in &got.sections {
+        let list = core
+            .run(&PageList { course, section: s.id }, None)
+            .expect("the pages");
+        pages.extend(list.pages.iter().map(|p| p.id));
+    }
+    let loaded = Options::default().max_loaded_pages;
+    assert!(pages.len() > loaded, "a course larger than the cache");
+    let (written, next) = (&pages[..loaded], pages[loaded]);
+    let mut times = Vec::new();
+    let mut strokes = 0;
+    for _ in 0..10 {
+        for &page in written {
+            for _ in 0..2 {
+                let r = synth::page(&mut rng, &mut ids, 1, 1, 1_797_500_000_000)
+                    .pop()
+                    .expect("a stroke");
+                add(&core, session, page, None, r);
+            }
+        }
+        let t = Instant::now();
+        core.run(
+            &PositionSet {
+                session,
+                course,
+                page: next,
+                y: 0.0,
+            },
+            None,
+        )
+        .expect("position.set");
+        times.push(ms(t.elapsed()));
+        strokes = core.ink(&InkPage { page: written[0] }).expect("ink").records.len();
+    }
+    let p95 = report(
+        &format!(
+            "position.set with all {loaded} pages in memory unfolded ({strokes} strokes each; it folds the {} longest tails)",
+            paigares_core::FOLDS_PER_SWITCH
+        ),
+        &mut times,
+    );
+    println!("RESULT fold_all_p95_ms {p95:.2}");
+}
+
 fn memory(dir: &Path) {
     let before = status_kb("VmRSS:");
     let options = Options {
@@ -422,6 +478,7 @@ fn main() {
         "open" => open(&dir),
         "memory" => memory(&dir),
         "merge" => merge(),
+        "fold" => fold(&dir),
         "fsync" => fsync(&dir),
         "all" => {
             let me = std::env::current_exe().expect("own path");

@@ -1,9 +1,10 @@
 //! The SQLite database of a replica: connection setup, migrations and device settings.
 
 use std::fs::File;
-use std::path::Path;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
@@ -40,9 +41,32 @@ pub const SCHEMA_VERSION: u32 = MIGRATIONS.len() as u32;
 #[derive(Debug)]
 pub struct Db {
     conn: Mutex<Connection>,
+    /// The file, for housekeeping beside it; `None` in memory.
+    path: Option<PathBuf>,
     /// Holds the lock on `<file>.lock` while the database is open.
     _lock: Option<File>,
 }
+
+/// Where a database of an earlier version stands on its way to `auto_vacuum=INCREMENTAL`
+/// ([`Db::tidy`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Switch {
+    /// The database gives free pages back already.
+    Incremental,
+    /// It was rewritten just now.
+    Done,
+    /// The file system has too little room for the rewrite; tried again later.
+    NoRoom,
+    /// The rewrite failed and left the database as it was; tried again later.
+    Failed,
+    /// An attempt failed less than [`SWITCH_RETRY_S`] ago.
+    NotYet,
+}
+
+/// How long after a failed or refused switch to `auto_vacuum=INCREMENTAL` the next one waits.
+pub const SWITCH_RETRY_S: u64 = 24 * 60 * 60;
+/// When the last switch was refused or failed (seconds since 1970, in `device_kv`).
+const SWITCH_TRIED: &str = "store.auto_vacuum_tried_at";
 
 /// Opens or creates a file only its owner can read and write, and narrows one that is open to
 /// others (a file of an earlier version, or a copy). Other systems keep their defaults: there
@@ -93,31 +117,34 @@ impl Db {
         }
         let conn = Connection::open(path)?;
         // Free pages go back to the file system at quiet moments ([`Db::tidy`]). A new file
-        // gets the mode before its first table; a file of an earlier version is rewritten once.
-        let auto: i64 = conn.query_row("PRAGMA auto_vacuum", [], |r| r.get(0))?;
-        if auto != 2 {
-            conn.execute_batch("PRAGMA auto_vacuum=INCREMENTAL; VACUUM;")?;
+        // gets the mode before its first table. A file of an earlier version is not touched
+        // here: opening never fails or waits on housekeeping, and [`Db::tidy`] rewrites it
+        // when there is room.
+        let pages: i64 = conn.query_row("PRAGMA page_count", [], |r| r.get(0))?;
+        if pages == 0 {
+            conn.execute_batch("PRAGMA auto_vacuum=INCREMENTAL")?;
         }
         // WAL survives kill -9; FULL also survives power loss (plan: synchronous=FULL).
         let mode: String = conn.query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0))?;
         if !mode.eq_ignore_ascii_case("wal") {
             return Err(StoreError::NoWal(mode));
         }
-        Db::init(conn, Some(lock))
+        Db::init(conn, Some(path.to_owned()), Some(lock))
     }
 
     /// An in-memory database, for tests and throwaway replicas.
     pub fn open_in_memory() -> Result<Db, StoreError> {
-        Db::init(Connection::open_in_memory()?, None)
+        Db::init(Connection::open_in_memory()?, None, None)
     }
 
-    fn init(conn: Connection, lock: Option<File>) -> Result<Db, StoreError> {
+    fn init(conn: Connection, path: Option<PathBuf>, lock: Option<File>) -> Result<Db, StoreError> {
         conn.busy_timeout(Duration::from_secs(5))?;
         conn.execute_batch("PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;")?;
         migrate(&conn)?;
         conn.set_prepared_statement_cache_capacity(32);
         Ok(Db {
             conn: Mutex::new(conn),
+            path,
             _lock: lock,
         })
     }
@@ -130,8 +157,18 @@ impl Db {
 
     /// Gives free pages back to the file system once there are at least `min_free` of them
     /// (`incremental_vacuum`); answers how many went. Called at quiet moments, never while a
-    /// pen writes.
+    /// pen writes. A database of an earlier version is first switched to
+    /// `auto_vacuum=INCREMENTAL` ([`Db::switch`]).
     pub fn tidy(&self, min_free: u32) -> Result<u32, StoreError> {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        if self.switch(now, |c| {
+            c.execute_batch("PRAGMA auto_vacuum=INCREMENTAL; VACUUM;")
+        }) != Switch::Incremental
+        {
+            return Ok(0);
+        }
         let conn = self.conn();
         let free: u32 = conn.query_row("PRAGMA freelist_count", [], |r| r.get(0))?;
         if free < min_free.max(1) {
@@ -145,6 +182,68 @@ impl Db {
         drop(stmt);
         let left: u32 = conn.query_row("PRAGMA freelist_count", [], |r| r.get(0))?;
         Ok(free.saturating_sub(left))
+    }
+
+    /// Switches a database of an earlier version to `auto_vacuum=INCREMENTAL` with `rewrite`
+    /// (a `VACUUM`), only when its file system has room for two copies and some to spare,
+    /// and at most once in [`SWITCH_RETRY_S`] after a refusal or failure. A failure leaves the
+    /// database as it was and logs one line without content.
+    pub fn switch(
+        &self,
+        now_s: u64,
+        rewrite: impl FnOnce(&Connection) -> rusqlite::Result<()>,
+    ) -> Switch {
+        let conn = self.conn();
+        let mode: i64 = conn
+            .query_row("PRAGMA auto_vacuum", [], |r| r.get(0))
+            .unwrap_or(0);
+        if mode == 2 {
+            return Switch::Incremental;
+        }
+        let Some(path) = &self.path else {
+            return Switch::NotYet;
+        };
+        let tried: Option<Vec<u8>> = conn
+            .query_row(
+                "SELECT v FROM device_kv WHERE k = ?1",
+                [SWITCH_TRIED],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten();
+        let tried = tried
+            .and_then(|v| <[u8; 8]>::try_from(v).ok())
+            .map_or(0, u64::from_le_bytes);
+        if tried != 0 && now_s.saturating_sub(tried) < SWITCH_RETRY_S {
+            return Switch::NotYet;
+        }
+        let size: u64 = conn
+            .query_row(
+                "SELECT page_count * page_size FROM pragma_page_count, pragma_page_size",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .map_or(0, |n| n.max(0) as u64);
+        let outcome = if !room(path, 2 * size + ROOM_SPARE) {
+            Switch::NoRoom
+        } else {
+            match rewrite(&conn) {
+                Ok(()) => Switch::Done,
+                Err(e) => {
+                    eprintln!("paigares-store: switching to incremental vacuum failed: {e}");
+                    Switch::Failed
+                }
+            }
+        };
+        if outcome != Switch::Done {
+            let _ = conn.execute(
+                "INSERT INTO device_kv(k, v) VALUES (?1, ?2) \
+                 ON CONFLICT(k) DO UPDATE SET v = excluded.v",
+                params![SWITCH_TRIED, now_s.to_le_bytes().to_vec()],
+            );
+        }
+        outcome
     }
 
     /// The schema version of the open database.
@@ -183,6 +282,32 @@ fn migrate(conn: &Connection) -> Result<(), StoreError> {
     Ok(())
 }
 
+/// Room beyond two copies of the database that a switch to incremental vacuum leaves free.
+const ROOM_SPARE: u64 = 64 << 20;
+
+/// Whether the file system of `path` can take `bytes` more: writes them to a file beside it
+/// and removes it again. Writing is the one measure that works on every system and counts
+/// quotas too; it runs once in the life of a database of an earlier version.
+fn room(path: &Path, bytes: u64) -> bool {
+    let mut probe = path.as_os_str().to_owned();
+    probe.push(".room");
+    let probe = PathBuf::from(probe);
+    let fits = (|| -> std::io::Result<()> {
+        let mut file = File::create(&probe)?;
+        let chunk = vec![0u8; 1 << 20];
+        let mut left = bytes;
+        while left > 0 {
+            let n = left.min(chunk.len() as u64) as usize;
+            file.write_all(&chunk[..n])?;
+            left -= n as u64;
+        }
+        file.sync_data()
+    })()
+    .is_ok();
+    let _ = std::fs::remove_file(&probe);
+    fits
+}
+
 impl DeviceKv for Db {
     fn get(&self, key: &str) -> Result<Option<Vec<u8>>, StoreError> {
         Ok(self
@@ -209,6 +334,71 @@ impl DeviceKv for Db {
 #[cfg(test)]
 mod tidy_tests {
     use super::*;
+
+    /// Review finding: opening ran `VACUUM` to switch a database of an earlier version, and
+    /// returned its error, so on a nearly full disk the app never started after the update.
+    #[test]
+    fn an_old_database_opens_untouched_and_a_failed_switch_leaves_it_working() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("old.sqlite");
+        {
+            // A database as an earlier version left it: no auto_vacuum, WAL, a migrated schema.
+            let c = Connection::open(&path).unwrap();
+            c.execute_batch("PRAGMA journal_mode=WAL;").unwrap();
+            migrate(&c).unwrap();
+            c.execute("INSERT INTO device_kv(k, v) VALUES ('a', x'01')", [])
+                .unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        let mode = |db: &Db| -> i64 {
+            db.with_conn(|c| c.query_row("PRAGMA auto_vacuum", [], |r| r.get(0)))
+                .unwrap()
+        };
+        assert_eq!(mode(&db), 0, "opening never rewrites the database");
+        assert_eq!(db.get("a").unwrap(), Some(vec![1]));
+        // The switch fails (a full disk in the middle of the rewrite).
+        let day = SWITCH_RETRY_S;
+        let t0 = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let failed = db.switch(t0, |_| {
+            Err(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL),
+                None,
+            ))
+        });
+        assert_eq!(failed, Switch::Failed);
+        assert_eq!(mode(&db), 0);
+        db.put("b", &[2]).unwrap();
+        assert_eq!(db.get("b").unwrap(), Some(vec![2]));
+        // Not again at once, nor at the next open.
+        assert_eq!(db.switch(t0 + 60, |_| unreachable!()), Switch::NotYet);
+        drop(db);
+        let db = Db::open(&path).unwrap();
+        assert_eq!(db.switch(t0 + 120, |_| unreachable!()), Switch::NotYet);
+        assert_eq!(db.tidy(1).unwrap(), 0, "tidy does not try again either");
+        assert_eq!(mode(&db), 0);
+        // A day later it is tried again, and works.
+        let done = db.switch(t0 + day, |c| {
+            c.execute_batch("PRAGMA auto_vacuum=INCREMENTAL; VACUUM;")
+        });
+        assert_eq!(done, Switch::Done);
+        assert_eq!(mode(&db), 2);
+        assert_eq!(db.get("b").unwrap(), Some(vec![2]));
+    }
+
+    /// With too little room for the rewrite, it is not tried at all.
+    #[test]
+    fn no_room_means_no_rewrite() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.sqlite");
+        assert!(room(&path, 1 << 20));
+        assert!(
+            !dir.path().join("t.sqlite.room").exists(),
+            "the probe is gone"
+        );
+    }
 
     #[test]
     fn free_pages_go_back_to_the_file_system() {

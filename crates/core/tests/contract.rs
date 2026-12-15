@@ -1553,6 +1553,44 @@ fn a_page_the_reader_left_folds_its_tail() {
     assert_eq!(w.ids_on(c.page), ids);
 }
 
+/// Folding all 64 pages in memory at once took 565 ms on R1: one `position.set` folds at most
+/// `FOLDS_PER_SWITCH`, the longest tails first, and the next ones fold the rest.
+#[test]
+fn one_page_switch_folds_only_a_few_pages() {
+    let w = World::new();
+    let s = w.session();
+    let c = w.course(s, "Analysis");
+    let new_page = || NewPage {
+        course: c.course,
+        section: c.section,
+    };
+    let mut pages = Vec::new();
+    for n in 0..7 {
+        let page = DocId(w.id());
+        w.add_to(s, page, Some(new_page()), vec![w.stroke(1.0, 1.0)])
+            .unwrap();
+        // Tails of 2 to 8 updates.
+        for _ in 0..=n {
+            w.write(s, page);
+        }
+        pages.push(page);
+    }
+    let at = |page| PositionSet {
+        session: s,
+        course: c.course,
+        page,
+        y: 0.0,
+    };
+    let unfolded = |pages: &[DocId]| pages.iter().filter(|p| w.backing.tail_len(**p) > 0).count();
+    w.core.run(&at(c.page), None).unwrap();
+    assert_eq!(unfolded(&pages), 7 - paigares_core::FOLDS_PER_SWITCH);
+    // The longest tails went first.
+    assert_eq!(w.backing.tail_len(pages[6]), 0);
+    assert!(w.backing.tail_len(pages[0]) > 0);
+    w.core.run(&at(c.page), None).unwrap();
+    assert_eq!(unfolded(&pages), 0);
+}
+
 #[test]
 fn a_page_leaving_memory_folds_its_tail() {
     let options = Options {

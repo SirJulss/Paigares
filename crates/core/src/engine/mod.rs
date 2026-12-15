@@ -167,6 +167,9 @@ pub(crate) struct Engine {
     reading: HashMap<SessionId, DocId>,
 }
 
+/// Most pages one `position.set` folds (SP-LORO: a page of a lecture folds in about 9 ms on
+/// R1, all 64 in memory in 565 ms); the next page switches fold the rest.
+pub const FOLDS_PER_SWITCH: usize = 4;
 /// Most sessions one owner (a window) holds; with one more, its oldest is closed.
 pub const SESSIONS_MAX: usize = 16;
 /// Most subscriptions one owner (a window) holds; with one more, its oldest ends.
