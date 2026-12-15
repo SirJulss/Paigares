@@ -53,7 +53,7 @@ merge 2 x 500 strokes, core (check on a fork, import, save): n = 10, p50 8.69 ms
 | Merge 2 × 500 strokes | ≤ 200 ms | p95 9.7 ms | pass |
 | Undo per origin | works | ADR-0038's key journal, core property I10 | pass |
 | fsync p95 | ≤ 20 ms | 5.9 ms | pass |
-| 10,000 property cases converge | all | see ADR-0006 | pass |
+| 10,000 property cases converge | all | 10,000 of 10,000, release, 779 s | pass |
 
 ## What changed in the product
 
