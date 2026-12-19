@@ -10,6 +10,14 @@ pub trait Env: Send + Sync + 'static {
     fn now_ms(&self) -> u64;
     /// Fills `out` with random bytes (session ids, Loro peers, the ids of a new installation).
     fn random(&self, out: &mut [u8]);
+    /// Fills `out` with bytes for a secret (device tokens, pairing codes) and answers whether
+    /// they are fit for one; a caller refuses to make the secret on `false`. [`SystemEnv`]
+    /// answers `false` instead of falling back to anything weaker than the operating system's
+    /// randomness. The default is [`Env::random`], for the seeded environments of tests.
+    fn secret(&self, out: &mut [u8]) -> bool {
+        self.random(out);
+        true
+    }
 }
 
 /// The system clock and the operating system's randomness.
@@ -35,6 +43,10 @@ impl Env for SystemEnv {
                 *b = (x >> 56) as u8;
             }
         }
+    }
+
+    fn secret(&self, out: &mut [u8]) -> bool {
+        getrandom::fill(out).is_ok()
     }
 }
 
