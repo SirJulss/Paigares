@@ -17,6 +17,9 @@ use crate::ops::SectionRef;
 pub const SEARCH_PAGE: u32 = 50;
 /// Longest query in characters; the core searches with the start of a longer one.
 pub const QUERY_MAX: usize = 200;
+/// Shortest query in characters (spaces not counted): a shorter one finds nothing, as the UI
+/// does not search it (docs/screens/search.md).
+pub const QUERY_MIN: usize = 2;
 /// Most pages of one PDF whose text `search.set_pdf_text` takes.
 pub const PDF_PAGES_MAX: usize = 5_000;
 /// Most bytes of text for one PDF.
@@ -29,6 +32,7 @@ pub const PDF_TEXT_MAX: usize = 8 * 1024 * 1024;
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct SearchFind {
     /// What the person typed; only the first [`QUERY_MAX`] characters and twelve words count.
+    /// Fewer than [`QUERY_MIN`] characters other than spaces find nothing.
     /// Words are matched in any order; every word must match.
     pub text: String,
     /// Only this course.

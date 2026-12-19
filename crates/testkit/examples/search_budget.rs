@@ -9,7 +9,8 @@
 //! have: a few hundred common words, every course a few thousand words of its own (made of
 //! syllables, Zipf-distributed), technical stems shared by all, compounds and numbers. Then
 //! `search.find` runs a mix of queries as a person types them: word starts, whole words, typos,
-//! umlauts spelled out, two words, one letter and words found nowhere.
+//! umlauts spelled out, two words, two letters (the shortest query the UI sends; one letter finds
+//! nothing) and words found nowhere.
 //!
 //! The row's measure is p95 per query: every query of the mix must meet it, so the result is
 //! the worst query's p95 over its runs.
@@ -311,8 +312,9 @@ fn main() {
     println!("first query after open (loads the words): {cold:.1} ms");
 
     let queries = [
-        "a",
         "au",
+        "ab",
+        "ei",
         "aut",
         "auto",
         "autom",

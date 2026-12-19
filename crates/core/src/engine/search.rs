@@ -25,7 +25,7 @@ use paigares_doc::loro::LoroDoc;
 use paigares_doc::{DocKind, notebook, page};
 use paigares_model::ops::SectionRef;
 use paigares_model::search::{
-    HitKind, PDF_PAGES_MAX, PDF_TEXT_MAX, QUERY_MAX, SEARCH_PAGE, SearchFind, SearchHit,
+    HitKind, PDF_PAGES_MAX, PDF_TEXT_MAX, QUERY_MAX, QUERY_MIN, SEARCH_PAGE, SearchFind, SearchHit,
     SearchRebuild, SearchRebuilt, SearchResults, SearchSetPdfText, TextRange,
 };
 use paigares_model::{ApiError, DocId, ErrorCode, SectionKind};
@@ -491,6 +491,15 @@ impl Engine {
         let text: String = a.text.chars().take(QUERY_MAX).collect();
         if let Some(course) = a.course {
             self.live_course(course)?;
+        }
+        // One character is not a search (the UI's rule, docs/screens/search.md).
+        if text.chars().filter(|c| !c.is_whitespace()).count() < QUERY_MIN {
+            return Ok(SearchResults {
+                hits: Vec::new(),
+                total: 0,
+                next: None,
+                pending: self.unindexed.len() as u32,
+            });
         }
         // The order of hits with the same score: courses as the library lists them, then
         // lectures and pages in order. Nothing in the trash has a place, so it is left out.
