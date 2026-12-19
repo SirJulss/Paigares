@@ -18,8 +18,9 @@
 //!   `trusted_schema=OFF`), SQLite's `integrity_check`, every document (loaded and checked like
 //!   the core loads it), and every blob a page refers to as its background.
 //! - **Restore** treats the backup as untrusted: it may sit on a share someone else can write.
-//!   It refuses a data directory that is in use (its database lock is held; the lock stays held
-//!   to the end) or that is not empty, unless `replace`, and `replace` only moves an empty
+//!   It refuses a data directory that is in use (a writer holds its lock, [`lock_data_dir`];
+//!   the restore then holds it alone, and a lock beside the directory, to the end) or that is
+//!   not empty, unless `replace`, and `replace` only moves an empty
 //!   directory or a Paigares data directory aside, never deleting it. It reads the manifest
 //!   once, copies the files that manifest names (only paths a backup can hold) into a hidden
 //!   directory beside the data directory, and checks that copy, the one it will use, with the
@@ -80,6 +81,15 @@ const TEMP_MARK: &str = ".paigares-temp";
 
 /// Ends the name of a run's lock file, beside its hidden directory ([`Hidden`]).
 const LOCK_SUFFIX: &str = ".lock";
+
+/// The lock file in a data directory. Every writer holds it shared while it writes: the core of
+/// the app, the server and the importer ([`Core::open`], [`crate::HubCore::open_dir`]) and a
+/// backup ([`lock_data_dir`]). A restore holds it alone.
+const DATA_LOCK: &str = ".paigares-lock";
+
+/// Ends the name of the lock a restore holds beside the data directory it replaces
+/// (`.<name>.restoring`).
+const GATE_SUFFIX: &str = ".restoring";
 
 /// Marks a restored copy as complete and checked ([`RestoreMark`]).
 const RESTORE_MARK: &str = ".paigares-restore";
@@ -142,10 +152,18 @@ struct Hidden {
 }
 
 impl Hidden {
-    /// Ends the run: the lock file goes, then the lock. Not a `Drop`: a killed run leaves both,
-    /// and the next run's [`sweep`] knows it by its free lock.
+    /// Ends the run: the lock file goes, then the lock. While the directory is still there (a
+    /// copy a failed restore leaves, a removal that failed) the lock file stays, free, so a
+    /// later [`sweep`] finds the directory. Not a `Drop`: a killed run leaves both, and the
+    /// next run's sweep knows it by its free lock.
     fn release(self) {
-        let _ = fs::remove_file(&self.lock_path);
+        if self
+            .dir
+            .symlink_metadata()
+            .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+        {
+            let _ = fs::remove_file(&self.lock_path);
+        }
         drop(self.lock);
     }
 }
@@ -206,7 +224,8 @@ fn hidden_beside(path: &Path, tag: &str) -> Result<Hidden, ApiError> {
         builder.mode(0o700);
     }
     if let Err(e) = builder.create(&hidden.dir) {
-        hidden.release();
+        // Whatever is under that name is not ours: the lock file goes either way.
+        let _ = fs::remove_file(&hidden.lock_path);
         return Err(io_error(e));
     }
     if let Err(e) = write_file(&hidden.dir.join(TEMP_MARK), b"") {
@@ -217,46 +236,147 @@ fn hidden_beside(path: &Path, tag: &str) -> Result<Hidden, ApiError> {
     Ok(hidden)
 }
 
-/// Removes hidden directories in `parent` that a stopped run left: the name passes `ours`, the
-/// directory carries the mark, and nobody holds the lock file beside it. The lock file goes with
-/// it, and alone when its directory is gone. Anything else stays.
+/// The target name in `.<target>.<tag>-<pid>-<ms>-<n>`, the only form in which
+/// [`hidden_beside`] names a run's directory; `None` for any other name.
+fn run_target<'a>(name: &'a str, tag: &str) -> Option<&'a str> {
+    let rest = name.strip_prefix('.')?;
+    let marker = format!(".{tag}-");
+    let at = rest.rfind(&marker)?;
+    let run = &rest[at + marker.len()..];
+    let numbers = run.split('-').count() == 3
+        && run
+            .split('-')
+            .all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    (at > 0 && numbers).then(|| &rest[..at])
+}
+
+/// Removes what stopped runs left in `parent`, for run directory names that pass `ours`:
+/// - a directory whose lock file is free (marked or not: a run killed before its mark), and
+///   the lock file after it;
+/// - a marked directory without a lock file (a run that ended and left it);
+/// - a free lock file whose directory is gone.
+///
+/// A run holds its lock file from before its directory exists until after it is gone, so none
+/// of these is a running one. Anything else stays: a held lock, a directory with neither mark
+/// nor lock file, any other name.
 fn sweep(parent: &Path, ours: impl Fn(&str) -> bool) {
     let Ok(entries) = fs::read_dir(parent) else {
         return;
     };
+    let mut runs = BTreeSet::new();
     for entry in entries.flatten() {
-        let name = entry.file_name();
-        let Some(name) = name.to_str() else {
+        let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
             continue;
         };
-        if !name.starts_with('.') || !ours(name) {
-            continue;
+        let base = name.strip_suffix(LOCK_SUFFIX).unwrap_or(&name);
+        if ours(base) {
+            runs.insert(base.to_owned());
         }
-        let Some(dir_name) = name.strip_suffix(LOCK_SUFFIX) else {
-            continue;
+    }
+    for base in runs {
+        let dir = parent.join(&base);
+        let lock_path = lock_of(&dir);
+        let lock = match open_regular(&lock_path) {
+            Ok(lock) => {
+                if lock.try_lock().is_err() {
+                    continue;
+                }
+                Some(lock)
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(_) => continue,
         };
-        let lock_path = entry.path();
-        let Ok(lock) = open_regular(&lock_path) else {
-            continue;
-        };
-        if lock.try_lock().is_err() {
-            continue;
-        }
-        let dir = parent.join(dir_name);
         match dir.symlink_metadata() {
             Ok(m) if m.is_dir() => {
                 let marked = dir
                     .join(TEMP_MARK)
                     .symlink_metadata()
                     .is_ok_and(|m| m.is_file());
-                if !marked || fs::remove_dir_all(&dir).is_err() {
+                if (lock.is_none() && !marked) || fs::remove_dir_all(&dir).is_err() {
                     continue;
                 }
             }
-            Ok(_) => continue,
-            Err(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            _ => continue,
         }
-        let _ = fs::remove_file(&lock_path);
+        if lock.is_some() {
+            let _ = fs::remove_file(&lock_path);
+        }
+    }
+}
+
+/// The lock a restore holds beside the data directory `data` while it replaces it. Beside,
+/// because on Windows the restore lets go of the lock inside ([`DATA_LOCK`]) before it can move
+/// the directory aside.
+fn gate_of(data: &Path) -> Result<PathBuf, ApiError> {
+    Ok(parent_of(data).join(format!(".{}{GATE_SUFFIX}", file_name(data)?)))
+}
+
+/// Opens the lock file at `path`, creating it owner-only.
+fn lock_file(path: &Path) -> io::Result<File> {
+    let mut options = File::options();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)
+}
+
+fn restore_running() -> ApiError {
+    fail(ErrorCode::Conflict, "error.restore_running")
+}
+
+/// Fails with `error.restore_running` while a restore holds the lock beside `data`.
+fn check_gate(data: &Path) -> Result<(), ApiError> {
+    match open_regular(&gate_of(data)?) {
+        Ok(gate) => match gate.try_lock_shared() {
+            Ok(()) => Ok(()),
+            Err(fs::TryLockError::WouldBlock) => Err(restore_running()),
+            Err(fs::TryLockError::Error(e)) => Err(io_error(e)),
+        },
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(io_error(e)),
+    }
+}
+
+/// Takes the data directory lock of a writer ([`DATA_LOCK`], shared) in the existing directory
+/// `dir`, before anything is written; held as long as the answer lives. Fails with
+/// `error.restore_running` while a restore replaces `dir`.
+pub(crate) fn lock_data_dir(dir: &Path) -> Result<File, ApiError> {
+    let lock = lock_file(&dir.join(DATA_LOCK)).map_err(io_error)?;
+    match lock.try_lock_shared() {
+        Ok(()) => {}
+        Err(fs::TryLockError::WouldBlock) => return Err(restore_running()),
+        Err(fs::TryLockError::Error(e)) => return Err(io_error(e)),
+    }
+    // After the lock: a restore takes the lock beside before it lets go of the one inside, so a
+    // writer that got the inner one in between sees it here.
+    check_gate(dir)?;
+    Ok(lock)
+}
+
+/// Takes the data directory lock at `path` alone, for a restore; `error.restore_in_use` while a
+/// writer holds it.
+fn lock_alone(path: &Path) -> Result<File, ApiError> {
+    let lock = lock_file(path).map_err(io_error)?;
+    match lock.try_lock() {
+        Ok(()) => Ok(lock),
+        Err(fs::TryLockError::WouldBlock) => Err(fail(ErrorCode::Conflict, "error.restore_in_use")),
+        Err(fs::TryLockError::Error(e)) => Err(io_error(e)),
+    }
+}
+
+/// The lock a restore holds beside the data directory; it goes when the restore ends.
+struct Gate {
+    path: PathBuf,
+    _lock: File,
+}
+
+impl Drop for Gate {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
     }
 }
 
@@ -296,9 +416,10 @@ pub(crate) fn backup_with(
         return Err(fail(ErrorCode::Conflict, "error.backup_target_exists"));
     }
     file_name(target)?;
-    // Only this target's leftovers: another backup into the same parent may be running.
-    let prefix = format!(".{}.partial-", file_name(target)?);
-    sweep(&parent_of(target), |n| n.starts_with(&prefix));
+    // Held while the data directory is read: no restore moves it meanwhile.
+    let _data_lock = lock_data_dir(data)?;
+    // Leftovers of every target: a running backup holds its lock file.
+    sweep(&parent_of(target), |n| run_target(n, "partial").is_some());
     let partial = hidden_beside(target, "partial")?;
     let report = match fill(data, &partial.dir, &databases, step) {
         Ok(report) => report,
@@ -701,7 +822,12 @@ pub(crate) fn restore_with(
         Err(e) if e.kind() == io::ErrorKind::NotFound => false,
         Err(e) => return Err(io_error(e)),
     };
+    let mut data_lock = None;
     if exists {
+        let inner = data.join(DATA_LOCK);
+        if inner.symlink_metadata().is_ok() {
+            data_lock = Some(lock_alone(&inner)?);
+        }
         for db in DATABASES {
             match hold_lock(&data.join(db)) {
                 Ok(Some(lock)) => held.push(lock),
@@ -736,12 +862,26 @@ pub(crate) fn restore_with(
             });
         }
     };
+    if exists && !empty && data_lock.is_none() {
+        data_lock = Some(lock_alone(&data.join(DATA_LOCK))?);
+    }
+    if let Some(lock) = data_lock {
+        held.push(lock);
+    }
     if !exists {
         fs::create_dir_all(&parent).map_err(io_error)?;
     }
+    let gate_path = gate_of(data)?;
+    let gate = lock_file(&gate_path).map_err(io_error)?;
+    if gate.try_lock().is_err() {
+        return Err(fail(ErrorCode::Conflict, "error.restore_in_use"));
+    }
+    let _gate = Gate {
+        path: gate_path,
+        _lock: gate,
+    };
     // Copies a stopped restore left for this directory (finished ones are gone above).
-    let prefix = format!(".{name}.restore-");
-    sweep(&parent, |n| n.starts_with(&prefix));
+    sweep(&parent, |n| run_target(n, "restore") == Some(name.as_str()));
     let staged = hidden_beside(data, "restore")?;
     let aside = (exists && !empty).then(|| aside_name(data));
     let prepared = prepare(
@@ -771,8 +911,9 @@ pub(crate) fn restore_with(
 
     // The swap. Until the copy is in place every failure puts things back as they were.
     // Windows refuses to move a directory while a file in it is open, so there the earlier
-    // directory's locks go just before it moves: a process that opens it in between makes the
-    // move fail, and the restore changes nothing. Elsewhere they stay held to the end.
+    // directory's locks go just before it moves. The lock beside it stays: a writer that gets
+    // in between stops at it before it writes ([`lock_data_dir`]). Elsewhere the locks inside
+    // stay held to the end too.
     #[cfg(windows)]
     held.clear();
     let cleared = match &aside {
@@ -977,6 +1118,8 @@ pub fn finish_restore(data: &Path) -> Result<(), ApiError> {
     let Some(name) = data.file_name().and_then(|n| n.to_str()) else {
         return Ok(());
     };
+    // A restore that is still running puts its copy in place itself.
+    check_gate(data)?;
     let parent = parent_of(data);
     let prefix = format!(".{name}.restore-");
     let Ok(entries) = fs::read_dir(&parent) else {
@@ -1214,8 +1357,14 @@ mod tests {
         };
         kill("a");
         kill("nightly-2026-12-18");
-        // Two directories, each with its lock file.
-        assert_eq!(hidden(&shelf).len(), 4);
+        // The second backup already took what the first left: one directory and its lock file.
+        let killed = hidden(&shelf);
+        assert_eq!(killed.len(), 2);
+        assert!(
+            killed
+                .iter()
+                .all(|n| n.starts_with(".nightly-2026-12-18.partial-"))
+        );
         // Killed after the directory was made, before its mark: empty, lock file free.
         fs::create_dir(shelf.join(".b.partial-11-22-3")).unwrap();
         fs::write(shelf.join(".b.partial-11-22-3.lock"), "").unwrap();

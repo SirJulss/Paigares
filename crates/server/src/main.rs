@@ -123,6 +123,9 @@ fn cannot(what: &str, e: &paigares_model::ApiError) -> ExitCode {
         "error.restore_in_use" => {
             "the data directory is in use; close the app or stop the server first".to_owned()
         }
+        "error.restore_running" => {
+            "a restore is replacing the data directory; try again when it is done".to_owned()
+        }
         "error.restore_not_empty" => {
             "the data directory is not empty; add --replace to move it aside".to_owned()
         }
