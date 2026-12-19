@@ -36,9 +36,9 @@ Skills: `vectorlab-ux-skills:page-patterns`, `vectorlab-ux-skills:surfaces`.
   1. **Header**, 56 dp, the same height as the editor's bar below which it sits: the heading "Reinschrift" (`type-h3`), then at the trailing edge Vollbild (`maximize-2`; in Vollbild Vollbild beenden, `minimize-2`) and Schließen (`x`).
   2. **Count row**, only when something is uncertain: "7 Lesarten prüfen" as a list row with a chevron; it filters the panel to the uncertain blocks, lowest confidence first (product spec §6.4), with "Alle Blöcke" as the way back in the same row. Absent when nothing is uncertain (P7).
   3. **The document**, typeset as the PDF will be (E4): course and lecture heading with the date, then the blocks in page order, KaTeX in the panel. Uncertain tokens carry a dotted underline in the warning colour; a reading KaTeX cannot parse shows its ink crop with a solid underline; unread blocks show their ink crop and a quiet "wird gelesen" dot; slides appear as figures with their ink over them (plan, "Seiten").
-- **Vollbild:** the panel covers the whole area under the bar; the page column is hidden, the bar stays as it is. Tapping a writing tool in the bar (Stift, Textmarker, Radierer, Lasso) leaves Vollbild for Beides with that tool, so the bar never holds a control that does nothing. Esc or F leaves Vollbild.
-- **Medium (600–839 dp):** see "Three concepts for medium" below; the recommendation is an overlay: the panel slides over the right 360 dp of the page without a scrim, the page keeps its size and stays writable to the left of it.
-- **Compact:** the panel is a full-screen sheet over the editor; its header holds the heading and Schließen (no Vollbild). The phone's reading mode of the plan is a separate screen (`editor.md`, open question 6).
+- **Vollbild:** the panel covers the whole area under the bar; the page column is hidden, the bar stays as it is. Tapping a writing tool or "+" in the bar (Stift, Textmarker, Radierer, Lasso, +) leaves Vollbild for Beides with that tool, so the bar never holds a control that does nothing. Esc or F leaves Vollbild.
+- **Medium (720–839 dp):** see "Three concepts for medium" below; the panel slides over the right 360 dp of the page without a scrim (default, owner may change), the page keeps its zoom and stays writable to the left of it: 360 to 479 dp of the page stay visible. **Below 720 dp** (narrow medium windows) the panel is the full-screen sheet of compact, because less than 360 dp of visible page is too little to write beside.
+- **Compact:** the panel is a full-screen sheet over the editor; its header holds the heading and Schließen (no Vollbild). The phone's reading mode of the plan is a separate screen (`editor.md`, open question 2).
 - **Linking the two panes:** tapping a block highlights its strokes on the page within 100 ms (plan, P2) and scrolls the page there if they are out of view; a lasso selection on the page highlights its blocks in the panel. The panel follows the page: after the pen is lifted and 2 s have passed, it scrolls to the block of the page part in view, unless the student scrolled the panel in the last 10 s. It never scrolls while the student scrolls it.
 - **Pen rule:** while the pen is down the panel neither calls the core nor writes to the DOM. Readings that arrive meanwhile are applied at the lift, in one frame, without moving the block the student is looking at (scroll anchoring on the block in view).
 - **Page share:** Beides gives the page 60 % on expanded by the plan's rule; the student chose to see both. With the panel closed the editor's shares apply.
@@ -61,7 +61,7 @@ Owner decision 4: corrections are saved and pair the handwriting with the correc
 
 - A correction is synced data in the page document (`corrections`, ADR-0011): key `reading:<smallest anchor stroke id>`, payload the corrected LaTeX (`reading{text}`), the anchor `{member stroke ids, bbox, input hash at the time of the correction}`, author and time (architecture §4.5). The anchor's stroke ids point to the handwriting itself, which never changes in place; so every correction is a pair of exact strokes and corrected LaTeX, on every device, for as long as the page exists.
 - Confirming an uncertain reading with Übernehmen stores the same kind of correction with the shown text, so a confirmed reading is a pair too, and it exports as LaTeX instead of ink from then on (CLAUDE.md: uncertain readings export as ink until the owner confirms them).
-- The machine reading that was corrected stays in `readings` (model, prompt version, time) only while its region hash matches; readings without a matching region go after 30 days (plan, "Datenmodell und Speicher"). Whether the correction should also keep what it replaced is open question 2.
+- The machine reading that was corrected stays in `readings` (model, prompt version, time) only while its region hash matches; readings without a matching region go after 30 days (plan, "Datenmodell und Speicher"). Whether the correction should also keep what it replaced is open question 1, gated on its own ADR.
 - No machine overwrites a correction; re-readings land in the count row's list and can be undone (plan, "Erkennen und Korrigieren").
 
 ### Does recognition learn from corrections?
@@ -177,7 +177,7 @@ Checks: du-form; buttons name the action; no "OK"; no middle dots; "Lesart", nev
 | `block.cancel` | Abbrechen / Cancel | – | Esc | L | context | context | context | the field open |
 | `block.sameFix` | Auch die {count} gleichen Lesarten… | – | – | W | content | content | content | after a correction with identical readings |
 
-Keyboard scope: 1–3, E, J and K (next and previous block), Enter and Esc act only while focus is in the panel; with focus on the page, 1, 2 and E are the editor's Stift, Textmarker and Radierer (`editor.md`, "Keyboard map"). Tab moves between header controls, the count row and the blocks; inside the block list the arrow keys move the selection (E2).
+Keyboard scope: 1–3, E, J and K (next and previous block), Enter and Esc act only while focus is in the panel outside a text field (scope `panel`, `editor.md`); inside the LaTeX field no single-letter or digit key acts as a shortcut, only Enter (save), Shift+Enter (new line) and Esc (cancel); with focus on the page, 1, 2 and E are the editor's Stift, Textmarker and Radierer (`editor.md`, "Keyboard map"). Tab moves between header controls, the count row and the blocks; inside the block list the arrow keys move the selection (E2).
 
 | Width class | Controls added at rest by the panel | Budget |
 | --- | --- | --- |
@@ -219,8 +219,9 @@ Keyboard scope: 1–3, E, J and K (next and previous block), Enter and Esc act o
 8. A source KaTeX cannot parse keeps the field open with a translated message; nothing is saved; the text stays.
 9. With the keyboard alone: V opens the panel, Tab reaches the first block, Enter expands it, E edits, Enter saves, Esc cancels; 1 picks the first alternative only while focus is in the panel, and 1 on the page still switches to the Stift.
 10. A screen reader announces the panel as a region named "Reinschrift", uncertain tokens as "unsicher", and a saved correction once (polite).
-11. On 800 × 1280 the panel overlays the right 360 dp without a scrim and the page keeps its zoom; on 412 × 915 it is a full-screen sheet with Schließen only.
+11. On 800 × 1280 the panel overlays the right 360 dp without a scrim, the page keeps its zoom and 440 dp of it stay visible; at 700 × 1000 the panel is the full-screen sheet; on 412 × 915 it is a full-screen sheet with Schließen only.
 12. With no reader, the panel shows unread blocks as ink and the row with Einstellungen öffnen; nothing is lost and the blocks are read once a reader is there.
+13. With focus in the LaTeX field, typing "1", "E", "J" or "V" enters the character; no alternative is picked, no block changes, the pen does not switch and the panel does not close; only Enter, Shift+Enter and Esc act.
 
 ## Performance
 
@@ -242,7 +243,7 @@ Before a screen (CLAUDE.md §4): `vectorlab-ux-skills:page-patterns` (Split Pane
 
 Decided on 19 December 2026: few-shot after SP-FEWSHOT (above). The rest are this spec's recommendations, taken as defaults; the owner may change them.
 
-1. **Keep what the correction replaced.** Default, owner may change: the correction's payload also keeps the replaced reading's text, model and prompt version, because readings without a matching region go after 30 days and the spike compares the model's reading with the corrected one. A data-model change: `architecture.md` and the ADR of SP-FEWSHOT record it.
-2. **Medium widths:** the panel overlays the right 360 dp of the page (concept B above). Default, owner may change.
+1. **Keep what the correction replaced (open, gated on an ADR).** Readings without a matching region go after 30 days, so later only the corrected half of a pair remains, and SP-FEWSHOT may want the wrong reading too. Storing the replaced reading's text, model and prompt version in the correction changes the corrections format of ADR-0011 and architecture §4.5; it needs its own ADR first. Until then the plan's format stays: `reading{text}` with anchor, author and time.
+2. **Medium widths:** from 720 dp the panel overlays the right 360 dp of the page (concept B above), below 720 dp it is the sheet. Default, owner may change.
 3. **Remember the view per device:** the panel's state (closed, open, Vollbild) is a device setting in `prefs`, starting from the plan's table (tablet Handschrift, Beides from 840 dp, laptop Beides). Default, owner may change.
 4. **No resizable divider** in this version; the 40 % width is fixed. Default, owner may change.

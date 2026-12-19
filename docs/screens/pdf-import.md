@@ -67,8 +67,8 @@ Skills: `ui-ux-behaves:ui-ux` with `ui-ux-passive`, `ui-ux-active` and `ui-ux-di
 | Container | Behave key | Trigger | What the user sees |
 | --- | --- | --- | --- |
 | Window | `drop.hover` | a file is dragged over | the drop hint of the screen |
-| | `drop.rejected` | more than one file, or a file that is not a PDF (from Test 3, in the editor: neither a PDF nor a PNG, JPEG or WebP image) | the error card: "Lege eine PDF nach der anderen ab." / "Das ist keine PDF." with "Paigares importiert hier nur PDFs." |
-| Entry | `action.pick` | `pdf.import` from ⋮ (Kurs; editor until Test 3) or from "+" › PDF… (editor from Test 3) | the system file dialog, filtered to `.pdf`; cancel does nothing and returns focus to ⋮ |
+| | `drop.rejected` | more than one file, or a file that is not a PDF (from Test 3, in the editor: neither a PDF nor a PNG, JPEG or WebP image; the editor then shows its own messages "Paigares fügt hier nur PDFs und PNG-, JPEG- und WebP-Bilder hinzu." and, for several files including an image with a PDF, "Lege eine Datei nach der anderen ab.", `editor.md`) | the error card: "Lege eine PDF nach der anderen ab." / "Das ist keine PDF." with "Paigares importiert hier nur PDFs." |
+| Entry | `action.pick` | `pdf.import` from ⋮ (Kurs; editor until Test 3) or from "+" › PDF… (editor from Test 3) | the system file dialog, filtered to `.pdf`; cancel does nothing and returns focus to where the import started: ⋮, or "+" when it started from "+" |
 | Progress | `import.reading` | after the file is chosen | the progress card at once; "Seite 0 von 30" becomes "Seite 12 von 30" as the pages are read; before the page count is known the line says "PDF wird geöffnet" |
 | | `import.cancel` | Abbrechen | the card closes; nothing was added (the import is one change at the end); no toast |
 | | `import.done` | all pages saved | the card closes, the result toast shows; the pages exist in the lecture; thumbnails and the search index follow in idle time |
@@ -190,7 +190,7 @@ Every state is captured by `tools/beauty-shots` v2 with the demo data; mock name
 
 1. Given the editor open in lecture 8 with 4 pages, when the student drops a 30-page landscape PDF, then the pages 5 to 34 exist after the progress card, each with the slide at the top and empty paper below it, and the toast says "30 Seiten in Vorlesung 8" (0 steps, plan flow table).
 2. Given the Kurs screen, when the student drops the PDF, then a new lecture with the next number holds the 30 pages and Öffnen opens its first page. Given the library, the chooser appears first, the first row is active, Enter picks it, and the import then runs as on Kurs.
-3. Given ⋮ › PDF importieren… (from Test 3 in the editor: "+" › PDF…) and a chosen file, the same import runs as for a drop; cancelling the file dialog changes nothing and returns focus to ⋮.
+3. Given ⋮ › PDF importieren… (from Test 3 in the editor: "+" › PDF…) and a chosen file, the same import runs as for a drop; cancelling the file dialog changes nothing and returns focus to ⋮, or to "+" when the import started from "+".
 4. While an import runs the student can keep writing on the open page; no stroke is delayed beyond budget row 4 (no frame over 50 ms while the pen is down), and the card does not repaint while the pen is down.
 5. Abbrechen during the import adds nothing; the import is one journal entry, so Mod+Z (`edit.undo`) and the toast's Rückgängig both undo the whole import, the pages or the new lecture going into the trash; no ink on an older page changes in any case.
 6. After a crash or `kill -9` during an import, the next start shows no half-imported lecture and no orphaned pages; the notes written before are intact.
