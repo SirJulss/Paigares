@@ -1,7 +1,6 @@
 //! The SQLite database of a replica: connection setup, migrations and device settings.
 
 use std::fs::File;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -55,7 +54,8 @@ pub enum Switch {
     Incremental,
     /// It was rewritten just now.
     Done,
-    /// The file system has too little room for the rewrite; tried again later.
+    /// The file system has too little room for the rewrite, or its free space is unknown;
+    /// tried again later.
     NoRoom,
     /// The rewrite failed and left the database as it was; tried again later.
     Failed,
@@ -115,11 +115,14 @@ impl Db {
                 drop(private(&side)?);
             }
         }
+        // An earlier build probed free space with a file beside the database; a kill while it
+        // wrote left the file behind.
+        let _ = std::fs::remove_file(beside(".room"));
         let conn = Connection::open(path)?;
         // Free pages go back to the file system at quiet moments ([`Db::tidy`]). A new file
         // gets the mode before its first table. A file of an earlier version is not touched
-        // here: opening never fails or waits on housekeeping, and [`Db::tidy`] rewrites it
-        // when there is room.
+        // here: opening never fails or waits on housekeeping, and [`Db::convert`] rewrites it
+        // at a quiet moment when there is room.
         let pages: i64 = conn.query_row("PRAGMA page_count", [], |r| r.get(0))?;
         if pages == 0 {
             conn.execute_batch("PRAGMA auto_vacuum=INCREMENTAL")?;
@@ -156,19 +159,10 @@ impl Db {
     }
 
     /// Gives free pages back to the file system once there are at least `min_free` of them
-    /// (`incremental_vacuum`); answers how many went. Called at quiet moments, never while a
-    /// pen writes. A database of an earlier version is first switched to
-    /// `auto_vacuum=INCREMENTAL` ([`Db::switch`]).
+    /// (`incremental_vacuum`); answers how many went. Cheap enough for the pause after a page
+    /// switch; it never rewrites the database (a database of an earlier version gives nothing
+    /// back until [`Db::convert`] switched it).
     pub fn tidy(&self, min_free: u32) -> Result<u32, StoreError> {
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
-        if self.switch(now, |c| {
-            c.execute_batch("PRAGMA auto_vacuum=INCREMENTAL; VACUUM;")
-        }) != Switch::Incremental
-        {
-            return Ok(0);
-        }
         let conn = self.conn();
         let free: u32 = conn.query_row("PRAGMA freelist_count", [], |r| r.get(0))?;
         if free < min_free.max(1) {
@@ -184,13 +178,38 @@ impl Db {
         Ok(free.saturating_sub(left))
     }
 
-    /// Switches a database of an earlier version to `auto_vacuum=INCREMENTAL` with `rewrite`
-    /// (a `VACUUM`), only when its file system has room for two copies and some to spare,
-    /// and at most once in [`SWITCH_RETRY_S`] after a refusal or failure. A failure leaves the
+    /// Switches a database of an earlier version to `auto_vacuum=INCREMENTAL` (a `VACUUM`
+    /// that rewrites the file). It takes as long as writing the database twice, so the caller
+    /// runs it only when nobody writes (the core: when the last window closed).
+    pub fn convert(&self) -> Switch {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let available = self
+            .path
+            .as_deref()
+            .and_then(Path::parent)
+            .map(|dir| {
+                if dir.as_os_str().is_empty() {
+                    Path::new(".")
+                } else {
+                    dir
+                }
+            })
+            .and_then(|dir| fs4::available_space(dir).ok());
+        self.switch(now, available, |c| {
+            c.execute_batch("PRAGMA auto_vacuum=INCREMENTAL; VACUUM;")
+        })
+    }
+
+    /// [`Db::convert`] with the time, the free bytes of the file system (`None` when unknown)
+    /// and the rewrite given: rewrites only with room for two copies and some to spare, and at
+    /// most once in [`SWITCH_RETRY_S`] after a refusal or failure. A failure leaves the
     /// database as it was and logs one line without content.
     pub fn switch(
         &self,
         now_s: u64,
+        available: Option<u64>,
         rewrite: impl FnOnce(&Connection) -> rusqlite::Result<()>,
     ) -> Switch {
         let conn = self.conn();
@@ -200,9 +219,9 @@ impl Db {
         if mode == 2 {
             return Switch::Incremental;
         }
-        let Some(path) = &self.path else {
+        if self.path.is_none() {
             return Switch::NotYet;
-        };
+        }
         let tried: Option<Vec<u8>> = conn
             .query_row(
                 "SELECT v FROM device_kv WHERE k = ?1",
@@ -225,7 +244,7 @@ impl Db {
                 |r| r.get::<_, i64>(0),
             )
             .map_or(0, |n| n.max(0) as u64);
-        let outcome = if !room(path, 2 * size + ROOM_SPARE) {
+        let outcome = if available.is_none_or(|free| free < 2 * size + ROOM_SPARE) {
             Switch::NoRoom
         } else {
             match rewrite(&conn) {
@@ -285,29 +304,6 @@ fn migrate(conn: &Connection) -> Result<(), StoreError> {
 /// Room beyond two copies of the database that a switch to incremental vacuum leaves free.
 const ROOM_SPARE: u64 = 64 << 20;
 
-/// Whether the file system of `path` can take `bytes` more: writes them to a file beside it
-/// and removes it again. Writing is the one measure that works on every system and counts
-/// quotas too; it runs once in the life of a database of an earlier version.
-fn room(path: &Path, bytes: u64) -> bool {
-    let mut probe = path.as_os_str().to_owned();
-    probe.push(".room");
-    let probe = PathBuf::from(probe);
-    let fits = (|| -> std::io::Result<()> {
-        let mut file = File::create(&probe)?;
-        let chunk = vec![0u8; 1 << 20];
-        let mut left = bytes;
-        while left > 0 {
-            let n = left.min(chunk.len() as u64) as usize;
-            file.write_all(&chunk[..n])?;
-            left -= n as u64;
-        }
-        file.sync_data()
-    })()
-    .is_ok();
-    let _ = std::fs::remove_file(&probe);
-    fits
-}
-
 impl DeviceKv for Db {
     fn get(&self, key: &str) -> Result<Option<Vec<u8>>, StoreError> {
         Ok(self
@@ -362,7 +358,7 @@ mod tidy_tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_secs();
-        let failed = db.switch(t0, |_| {
+        let failed = db.switch(t0, Some(u64::MAX), |_| {
             Err(rusqlite::Error::SqliteFailure(
                 rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL),
                 None,
@@ -373,14 +369,20 @@ mod tidy_tests {
         db.put("b", &[2]).unwrap();
         assert_eq!(db.get("b").unwrap(), Some(vec![2]));
         // Not again at once, nor at the next open.
-        assert_eq!(db.switch(t0 + 60, |_| unreachable!()), Switch::NotYet);
+        assert_eq!(
+            db.switch(t0 + 60, Some(u64::MAX), |_| unreachable!()),
+            Switch::NotYet
+        );
         drop(db);
         let db = Db::open(&path).unwrap();
-        assert_eq!(db.switch(t0 + 120, |_| unreachable!()), Switch::NotYet);
+        assert_eq!(
+            db.switch(t0 + 120, Some(u64::MAX), |_| unreachable!()),
+            Switch::NotYet
+        );
         assert_eq!(db.tidy(1).unwrap(), 0, "tidy does not try again either");
         assert_eq!(mode(&db), 0);
         // A day later it is tried again, and works.
-        let done = db.switch(t0 + day, |c| {
+        let done = db.switch(t0 + day, Some(u64::MAX), |c| {
             c.execute_batch("PRAGMA auto_vacuum=INCREMENTAL; VACUUM;")
         });
         assert_eq!(done, Switch::Done);
@@ -388,16 +390,58 @@ mod tidy_tests {
         assert_eq!(db.get("b").unwrap(), Some(vec![2]));
     }
 
-    /// With too little room for the rewrite, it is not tried at all.
+    /// With too little room for the rewrite, or free space unknown, it is not tried at all.
     #[test]
     fn no_room_means_no_rewrite() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("t.sqlite");
-        assert!(room(&path, 1 << 20));
-        assert!(
-            !dir.path().join("t.sqlite.room").exists(),
-            "the probe is gone"
+        let path = dir.path().join("old.sqlite");
+        {
+            let c = Connection::open(&path).unwrap();
+            c.execute_batch("PRAGMA journal_mode=WAL;").unwrap();
+            migrate(&c).unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        assert_eq!(
+            db.switch(0, Some(1 << 20), |_| unreachable!()),
+            Switch::NoRoom
         );
+        assert_eq!(
+            db.switch(SWITCH_RETRY_S, None, |_| unreachable!()),
+            Switch::NoRoom
+        );
+        // On this machine there is room, and the real query finds it.
+        assert!(fs4::available_space(dir.path()).unwrap() > 0);
+    }
+
+    /// Review finding: the probe file of an earlier build stays behind when the app is killed
+    /// while it writes; opening removes it.
+    #[test]
+    fn a_stale_probe_file_is_removed_at_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.sqlite");
+        std::fs::write(dir.path().join("t.sqlite.room"), vec![0u8; 4096]).unwrap();
+        drop(Db::open(&path).unwrap());
+        assert!(!dir.path().join("t.sqlite.room").exists());
+    }
+
+    /// Review finding: `tidy` runs right after `position.set`, before the next stroke; it only
+    /// gives free pages back and never rewrites the database.
+    #[test]
+    fn tidy_never_rewrites_an_old_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("old.sqlite");
+        {
+            let c = Connection::open(&path).unwrap();
+            c.execute_batch("PRAGMA journal_mode=WAL;").unwrap();
+            migrate(&c).unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        assert_eq!(db.tidy(1).unwrap(), 0);
+        let mode: i64 = db
+            .with_conn(|c| c.query_row("PRAGMA auto_vacuum", [], |r| r.get(0)))
+            .unwrap();
+        assert_eq!(mode, 0);
+        assert_eq!(db.get(SWITCH_TRIED).unwrap(), None, "not even tried");
     }
 
     #[test]
