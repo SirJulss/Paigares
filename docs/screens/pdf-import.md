@@ -5,13 +5,13 @@
 | Id | `pdf-import` |
 | Milestone | Test 2 (27 December 2026) |
 | Scope tier | v1 (plan, "Umfang": "PDF-Folien mit Schreibplatz darunter"); Test 2 brings "Datei wählen" and dropping into the window, not the "+" sheet (plan, 15 December 2026) |
-| Spec status | draft |
+| Spec status | draft; backend questions open (see "Open questions" 7 to 10) |
 | Beauty tier | rare (bar 8): every action of the new surfaces is W or R (ADR-0036). The ⋮ menus of two frequent screens gain one row each; their resting controls do not change (see "Changes to other specs") |
 | Depends on | `course`, `editor`, `library` (where the entries and the drop live); the PDF backend (page backgrounds, text extraction, blob store); `search` (the text found afterwards) |
 
 ## Job
 
-In the first week of a course the student gets the slide PDF (about 3 MB, 30 pages) from the lecturer, mostly on the laptop. They drop it onto the window, or pick it with "Datei wählen", and want to write under the slides in the next lecture. Once per lecture; mouse, keyboard or finger and pen on the convertible. The screen says what happened and keeps the notes safe.
+In the first week of a course the student gets the slide PDF (about 3 MB, 30 pages) from the lecturer, mostly on the laptop. They drop it onto the window, or pick it with "Datei wählen", and want to write under the slides in the next lecture. About once a week in the first weeks of a course (W: `ins.pdf` and `import.pdf` in ux-design-system.md; the plan's registry table has no row for it, so that document decides); mouse, keyboard or finger and pen on the convertible. The screen says what happened and keeps the notes safe.
 
 ## Decision: its own screen or a change to Bibliothek or Kurs?
 
@@ -72,7 +72,7 @@ Skills: `ui-ux-behaves:ui-ux` with `ui-ux-passive`, `ui-ux-active` and `ui-ux-di
 | Progress | `import.reading` | after the file is chosen | the progress card at once; "Seite 0 von 30" becomes "Seite 12 von 30" as the pages are read; before the page count is known the line says "PDF wird geöffnet" |
 | | `import.cancel` | Abbrechen | the card closes; nothing was added (the import is one change at the end); no toast |
 | | `import.done` | all pages saved | the card closes, the result toast shows; the pages exist in the lecture; thumbnails and the search index follow in idle time |
-| Errors | `import.tooLarge` | file over the blob limit or over the page limit | error card "Die PDF ist zu groß" and the numbers: "Sie hat 600 MB, erlaubt sind 512 MB." or "Sie hat 2.400 Seiten, erlaubt sind 2.000." Way out: "Teile die PDF in kleinere Dateien." Nothing was added |
+| Errors | `import.tooLarge` | file over the blob limit or over the page limit | error card "Die PDF ist zu groß" and the numbers: "Die PDF hat 600 MB, erlaubt sind 512 MB." or "Die PDF hat 2.400 Seiten, erlaubt sind 2.000." Way out: "Teile die PDF in kleinere Dateien." Nothing was added |
 | | `import.unreadable` | corrupt, truncated or unsupported PDF | "Paigares kann diese PDF nicht lesen." and "Öffne sie in einem PDF-Programm und speichere sie neu." |
 | | `import.encrypted` | password-protected | "Die PDF ist mit einem Passwort geschützt." and "Entferne den Schutz und importiere sie erneut." |
 | | `import.saveFailed` | the store could not write (disk full, permission) | "Paigares konnte die Seiten nicht speichern. Es wurde nichts hinzugefügt." and "Gib Speicher frei und versuche es erneut." with Erneut versuchen. Existing notes are untouched (P2) |
@@ -86,6 +86,15 @@ Rules to check: while the pen is down nothing here interrupts or repaints (P5); 
 ## Compare
 
 Skill: `ui-design-review:ui-compare`. The UXKIN tools were not connected in this session, so no real product journey was opened (ui-compare: no screens described that nobody saw). Platform conventions: note apps either open a sheet that asks where to put a dropped file, or import into the open document and show a toast with undo. Paigares takes the second where the destination is known and the first (the chooser) only in the library, because the plan counts a drop as 0 steps.
+
+| Product | How it solves this moment | Worth taking over? |
+| --- | --- | --- |
+| Goodnotes | not opened | unknown |
+| Notability | not opened | unknown |
+| OneNote or Samsung Notes | not opened | unknown |
+| Xournal++ or another open-source peer | not opened | unknown |
+
+What Paigares does differently, and why: see the paragraph above; it rests on conventions, not on a product I looked at.
 
 ## Copy
 
@@ -110,8 +119,8 @@ Skills: `design:ux-copy`, then an `unslop:unslop` pass on both languages. Propos
 | `error_pdf_not_pdf` | Das ist keine PDF. | That is not a PDF. | |
 | `error_pdf_not_pdf_body` | Paigares importiert hier nur PDFs. | Paigares imports only PDFs here. | |
 | `error_pdf_too_large` | Die PDF ist zu groß | The PDF is too large | heading |
-| `error_pdf_too_large_size` | Sie hat {size}, erlaubt sind {limit}. | It is {size}; the limit is {limit}. | sizes in MB |
-| `error_pdf_too_large_pages` | Sie hat {pages} Seiten, erlaubt sind {limit}. | It has {pages} pages; the limit is {limit}. | |
+| `error_pdf_too_large_size` | Die PDF hat {size}, erlaubt sind {limit}. | The PDF is {size}; the limit is {limit}. | sizes in MB |
+| `error_pdf_too_large_pages` | Die PDF hat {pages} Seiten, erlaubt sind {limit}. | The PDF has {pages} pages; the limit is {limit}. | |
 | `error_pdf_too_large_way` | Teile die PDF in kleinere Dateien. | Split the PDF into smaller files. | way out |
 | `error_pdf_unreadable` | Paigares kann diese PDF nicht lesen. | Paigares can’t read this PDF. | heading |
 | `error_pdf_unreadable_way` | Öffne sie in einem PDF-Programm und speichere sie neu. | Open it in a PDF program and save it again. | way out |
@@ -134,7 +143,7 @@ Every control comes from the action registry (ADR-0022). Frequency on this scree
 | `pdf.import` | PDF importieren… / Import PDF… | file-input | Mod+O (apps) | W | menu | menu | menu | Kurs and editor, not read-only |
 | `pdf.cancel` | Abbrechen / Cancel | x | Esc | W | context | context | context | an import runs |
 | `pdf.open` | Öffnen / Open | arrow-right | – | W | toast | toast | toast | after an import |
-| `pdf.undo` | Rückgängig / Undo | undo-2 | Mod+Z while the toast is shown | W | toast | toast | toast | after an import, 10 s |
+| `pdf.undo` | Rückgängig / Undo | undo-2 | – (Mod+Z is `edit.undo`) | W | toast | toast | toast | after an import, 10 s; calls `edit.undo` |
 | `pdf.retry` | Erneut versuchen / Try again | rotate-cw | – | R | context | context | context | after `import.saveFailed` |
 | `pdf.dismiss` | Schließen / Close | x | Esc | R | context | context | context | an error card shows |
 | `pdf.choose` | (the course rows) | – | Enter | W | content | content | content | chooser open |
@@ -183,7 +192,7 @@ Every state is captured by `tools/beauty-shots` v2 with the demo data; mock name
 2. Given the Kurs screen, when the student drops the PDF, then a new lecture with the next number holds the 30 pages and Öffnen opens its first page. Given the library, the chooser appears first, the first row is active, Enter picks it, and the import then runs as on Kurs.
 3. Given ⋮ › PDF importieren… and a chosen file, the same import runs as for a drop; cancelling the file dialog changes nothing and returns focus to ⋮.
 4. While an import runs the student can keep writing on the open page; no stroke is delayed beyond budget row 4 (no frame over 50 ms while the pen is down), and the card does not repaint while the pen is down.
-5. Abbrechen during the import adds nothing; Rückgängig within 10 s puts the new pages or the new lecture into the trash and Ctrl+Z restores them; no ink on an older page changes in any case.
+5. Abbrechen during the import adds nothing; the import is one journal entry, so Mod+Z (`edit.undo`) and the toast's Rückgängig both undo the whole import, the pages or the new lecture going into the trash; no ink on an older page changes in any case.
 6. After a crash or `kill -9` during an import, the next start shows no half-imported lecture and no orphaned pages; the notes written before are intact.
 7. A 600 MB file, a 2,400-page file, a corrupt file, a password-protected file and a write failure each show their own message with what is safe and one way out; nothing is added.
 8. A PDF without text shows the second toast line; a PDF with text is found by `search` once indexed.
@@ -223,3 +232,7 @@ Before a screen (CLAUDE.md §4): page-patterns and surfaces (no page: progress c
 4. **Limits.** The screen shows the core's numbers. The server's defaults are 512 MB and 2,000 pages; the desktop's own limit and the phone's (200 MB test in SP-IPC-ANDROID) may be lower. The backend agent reports them.
 5. **Undo for an import.** Rückgängig puts the pages into the trash (30 days). Options: that; delete outright (not allowed by E1's logic: nothing here is destructive, and ink may have been written already). Recommendation: the trash.
 6. **Name of the lecture.** The imported file name could become the lecture's title ("Folien VL3"). The plan gives lectures no title in Test 1. Recommendation: no title; the search finds slide text anyway. Revisit with the sheets in 0.6.
+7. **Per-page progress and cancel.** The progress card needs a progress event per page (or per few pages) and a cancel call that leaves nothing behind. Neither the plan nor the architecture names them. Ask the PDF backend; without events the card shows only "PDF wird geöffnet" and a bar that does not move.
+8. **Encrypted and unreadable as separate errors.** The two messages need the backend to tell a password-protected PDF from a corrupt one. If it cannot, both fall under `import.unreadable` and the password sentence goes.
+9. **A "has text" flag.** The second toast line ("Die PDF enthält keinen Text.") needs a per-import flag or count of pages with text. Without it the line goes.
+10. **Layout rule for portrait pages.** The plan says portrait PDFs become plain pages; it does not say whether the page takes the PDF page's own aspect (as `meta.bg` for the 0.3 import) or A4 with the PDF scaled. The backend agent decides and this spec's "Pages made from the PDF" follows.
