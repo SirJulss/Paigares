@@ -23,6 +23,12 @@ use crate::{Core, EventSink, Reply, Request};
 pub const GROUP_MAX: usize = 64;
 /// Longest time the core collects calls for one group before it saves them.
 pub const GROUP_WINDOW: Duration = Duration::from_millis(20);
+/// Background work (the search index catching up) waits this long after the last call: while
+/// someone writes, calls come more often, and the work stays out of their way.
+pub const QUIET: Duration = Duration::from_millis(300);
+/// Longest slice of background work. A call that arrives during one waits at most this long
+/// (plan, budget row 9: a stroke is saved within 50 ms).
+pub const SLICE_MS: u64 = 8;
 
 /// What the resolver and the waiter share.
 struct Slot<T> {
@@ -199,9 +205,23 @@ impl CoreHandle {
 
 fn run(core: &Core, rx: &Receiver<Message>) {
     let mut held: Option<Message> = None;
+    let mut last_call = Instant::now();
     loop {
         let first = match held.take() {
             Some(m) => m,
+            // Nothing queued and work waiting: a slice of it once it has been quiet for a
+            // while, and only between calls. With nothing waiting the thread sleeps until the
+            // next call, so an idle core never wakes.
+            None if core.index_pending() > 0 => {
+                match rx.recv_timeout(QUIET.saturating_sub(last_call.elapsed())) {
+                    Ok(m) => m,
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        core.index_step(SLICE_MS);
+                        continue;
+                    }
+                    Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                }
+            }
             None => match rx.recv() {
                 Ok(m) => m,
                 Err(_) => return,
@@ -243,6 +263,7 @@ fn run(core: &Core, rx: &Receiver<Message>) {
         for (resolver, reply) in resolvers.into_iter().zip(replies) {
             resolver.resolve(reply);
         }
+        last_call = Instant::now();
     }
 }
 

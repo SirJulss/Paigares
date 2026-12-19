@@ -102,22 +102,51 @@ pub enum Write {
         /// The value.
         value: Vec<u8>,
     },
-    /// Sets what a document contributes to the search index.
+    /// Sets what a document contributes to the search index; it no longer waits.
     Index(IndexDoc),
-    /// Removes a document from the search index.
+    /// Removes a document from the search index; it no longer waits.
     Unindex {
         /// The document.
         doc: DocId,
     },
-    /// Stores the text of a PDF's pages (page 1 first) for search.
+    /// Marks a document the search index has not caught up with.
+    IndexDirty {
+        /// The document.
+        doc: DocId,
+        /// The document changed, not only the PDF text it shows.
+        reload: bool,
+    },
+    /// Stores the text of PDF pages line by line, in place of what those pages had.
     PdfText {
         /// The PDF's hash.
         pdf: Hash,
-        /// The text of each page.
-        pages: Vec<String>,
+        /// Pages (from 1) and their lines.
+        pages: Vec<(u32, Vec<PdfLine>)>,
+        /// These are all pages of the PDF: the text of any other page goes.
+        whole: bool,
     },
-    /// Replaces the whole search index (the PDF texts stay).
-    RebuildIndex(Vec<IndexDoc>),
+    /// Deletes the text of PDFs no indexed page shows (once nothing changed waits).
+    PdfGc,
+}
+
+/// A line of text on a PDF page, with its rectangle (x0, y0, x1, y1 in points of the page as
+/// shown, from its top left).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PdfLine {
+    /// The text.
+    pub text: String,
+    /// Where it is.
+    pub rect: [i32; 4],
+}
+
+/// What the search index holds, and the documents it has not caught up with (`true`: the
+/// document changed; `false`: only the text of the PDF it shows).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct IndexState {
+    /// Every indexed document.
+    pub docs: Vec<IndexDoc>,
+    /// The documents waiting.
+    pub dirty: Vec<(DocId, bool)>,
 }
 
 /// What a document contributes to the search index: derived from the documents, written in the
@@ -160,6 +189,19 @@ pub struct SearchArgs<'a> {
     pub offset: usize,
     /// Most hits to answer.
     pub limit: usize,
+    /// Names searched beside the index, as `(key, course, text)`; one hit per key.
+    pub labels: &'a [(u32, DocId, String)],
+}
+
+/// What a hit matched.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HitWhat {
+    /// A course title.
+    Title,
+    /// A line of PDF text.
+    Pdf,
+    /// The label with this key.
+    Label(u32),
 }
 
 /// Where a hit is.
@@ -169,8 +211,8 @@ pub struct HitPlace {
     pub course: DocId,
     /// The page.
     pub page: Option<DocId>,
-    /// A course title; otherwise PDF text.
-    pub title: bool,
+    /// What matched.
+    pub what: HitWhat,
 }
 
 /// A hit from the storage.
@@ -184,6 +226,8 @@ pub struct FoundHit {
     pub snippet: String,
     /// The matching words of the snippet, `[start, end)` in UTF-16 code units.
     pub marks: Vec<(u32, u32)>,
+    /// The PDF line's rectangle.
+    pub rect: Option<[i32; 4]>,
 }
 
 /// One page of hits from the storage.
@@ -250,10 +294,9 @@ pub trait Backing: Send {
         let _ = hash;
         Ok(false)
     }
-    /// What the search index holds, or `None` when it was never built from the documents (the
-    /// core then builds it on open). Storage that keeps no index answers `None`.
-    fn search_index(&mut self) -> Result<Option<Vec<IndexDoc>>, BackingError> {
-        Ok(None)
+    /// What the search index holds and which documents wait for it.
+    fn search_state(&mut self) -> Result<IndexState, BackingError> {
+        Ok(IndexState::default())
     }
     /// Searches the index. Storage without full-text search refuses.
     fn search(
@@ -277,9 +320,10 @@ struct MemState {
     docs: BTreeMap<DocId, MemDoc>,
     kv: BTreeMap<String, Vec<u8>>,
     blobs: BTreeMap<Hash, Vec<u8>>,
-    /// The search index; `None` until it is built.
-    index: Option<BTreeMap<DocId, IndexDoc>>,
-    pdf_text: BTreeMap<Hash, Vec<String>>,
+    /// The search index's places, without entries (memory storage does not search).
+    index: BTreeMap<DocId, IndexDoc>,
+    dirty: BTreeMap<DocId, bool>,
+    pdf_text: BTreeMap<(Hash, u32), Vec<PdfLine>>,
     applies: u64,
     fail_at: Option<(u64, BackingError)>,
 }
@@ -357,8 +401,9 @@ impl Backing for MemoryBacking {
                 Write::KvPut { .. }
                 | Write::Index(_)
                 | Write::Unindex { .. }
+                | Write::IndexDirty { .. }
                 | Write::PdfText { .. }
-                | Write::RebuildIndex(_) => {}
+                | Write::PdfGc => {}
             }
         }
         for w in writes {
@@ -415,26 +460,44 @@ impl Backing for MemoryBacking {
                 }
                 Write::Delete { doc } => {
                     s.docs.remove(&doc);
-                    if let Some(index) = s.index.as_mut() {
-                        index.remove(&doc);
-                    }
+                    s.index.remove(&doc);
+                    s.dirty.remove(&doc);
                 }
                 Write::KvPut { key, value } => {
                     s.kv.insert(key, value);
                 }
                 Write::Index(d) => {
-                    s.index.get_or_insert_default().insert(d.owner, d);
+                    s.dirty.remove(&d.owner);
+                    s.index.insert(d.owner, d);
                 }
                 Write::Unindex { doc } => {
-                    if let Some(index) = s.index.as_mut() {
-                        index.remove(&doc);
+                    s.index.remove(&doc);
+                    s.dirty.remove(&doc);
+                }
+                Write::IndexDirty { doc, reload } => {
+                    let r = s.dirty.entry(doc).or_insert(reload);
+                    *r |= reload;
+                }
+                Write::PdfText { pdf, pages, whole } => {
+                    if whole {
+                        s.pdf_text.retain(|(p, _), _| *p != pdf);
+                    }
+                    for (page, lines) in pages {
+                        s.pdf_text.insert((pdf, page), lines);
                     }
                 }
-                Write::PdfText { pdf, pages } => {
-                    s.pdf_text.insert(pdf, pages);
-                }
-                Write::RebuildIndex(docs) => {
-                    s.index = Some(docs.into_iter().map(|d| (d.owner, d)).collect());
+                Write::PdfGc => {
+                    if !s.dirty.values().any(|&r| r) {
+                        let shown: std::collections::BTreeSet<Hash> = s
+                            .index
+                            .values()
+                            .filter_map(|d| match d.source {
+                                IndexSource::Pdf { blob, .. } => Some(blob),
+                                IndexSource::Title(_) => None,
+                            })
+                            .collect();
+                        s.pdf_text.retain(|(p, _), _| shown.contains(p));
+                    }
                 }
             }
         }
@@ -475,19 +538,19 @@ impl Backing for MemoryBacking {
         Ok(self.state().blobs.contains_key(hash))
     }
 
-    fn search_index(&mut self) -> Result<Option<Vec<IndexDoc>>, BackingError> {
-        Ok(self
-            .state()
-            .index
-            .as_ref()
-            .map(|i| i.values().cloned().collect()))
+    fn search_state(&mut self) -> Result<IndexState, BackingError> {
+        let s = self.state();
+        Ok(IndexState {
+            docs: s.index.values().cloned().collect(),
+            dirty: s.dirty.iter().map(|(d, r)| (*d, *r)).collect(),
+        })
     }
 }
 
 impl MemoryBacking {
-    /// The text stored for a PDF's pages, for tests.
-    pub fn pdf_text(&self, pdf: &Hash) -> Option<Vec<String>> {
-        self.state().pdf_text.get(pdf).cloned()
+    /// The lines stored for a PDF page, for tests.
+    pub fn pdf_text(&self, pdf: &Hash, page: u32) -> Option<Vec<PdfLine>> {
+        self.state().pdf_text.get(&(*pdf, page)).cloned()
     }
 
     /// Drops a stored blob, for tests of a lost blob.

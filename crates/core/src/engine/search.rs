@@ -1,18 +1,25 @@
 //! Search: keeping the index in step with the documents, and the queries.
 //!
 //! What a document contributes to the index ([`IndexDoc`]) is derived from the document alone:
-//! a course its title, a page the PDF page behind it. [`Engine::end`] compares it with what the
-//! index holds for every document the group changed and writes the difference in the same
-//! group, so after a crash the index matches the documents. A rebuild derives it for every
-//! document and replaces the index in one write.
+//! a course its title, a page the PDF page behind it. Every write of the engine goes through
+//! [`Engine::save`], which keeps the index right in the same transaction:
 //!
-//! What is in the trash stays in the index; a query leaves it out, so a restore needs no
-//! reindexing. The PDF text itself comes from `search.set_pdf_text`; the storage keeps it next
-//! to the index and indexes it for every page that shows the PDF.
+//! - a document whose contribution the writer derived ([`Engine::end`] for every document a
+//!   group changed, the pairing for every document it writes again) gets its entries written
+//!   at once;
+//! - any other document written is marked as waiting, and so are the pages that show a PDF
+//!   whose text arrived (`search.set_pdf_text`). [`Engine::index_step`] works through what waits
+//!   in short slices at quiet moments ([`crate::CoreHandle`]), never ahead of a call, so a
+//!   database from before the index opens at once and big PDFs never hold up a stroke.
+//!
+//! What waits survives a restart (it is on disk with the documents), and `search.find` says how
+//! many documents still wait. What is in the trash stays in the index; a query leaves it out,
+//! so a restore needs no reindexing. The names of lectures ("Vorlesung 3") are derived from the
+//! courses at query time, because they follow the lectures, not the index.
 //!
 //! Queries and texts never reach a log or an error message.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use paigares_doc::loro::LoroDoc;
 use paigares_doc::{DocKind, notebook, page};
@@ -21,11 +28,17 @@ use paigares_model::search::{
     HitKind, PDF_PAGES_MAX, PDF_TEXT_MAX, QUERY_MAX, SEARCH_PAGE, SearchFind, SearchHit,
     SearchRebuild, SearchRebuilt, SearchResults, SearchSetPdfText, TextRange,
 };
-use paigares_model::{ApiError, DocId, ErrorCode};
+use paigares_model::{ApiError, DocId, ErrorCode, SectionKind};
 
 use super::read::section_ref;
 use super::{Engine, fail, internal, storage};
-use crate::backing::{BackingError, HitPlace, IndexDoc, IndexSource, SearchArgs, Write};
+use crate::backing::{
+    BackingError, HitPlace, HitWhat, IndexDoc, IndexSource, PdfLine, SearchArgs, Write,
+};
+
+/// The documents of one slice of [`Engine::index_step`] at most, so a slice of quick
+/// documents still ends.
+const SLICE_DOCS: usize = 256;
 
 /// A page's place for the order of hits: its position in the course, its lecture and number.
 struct PagePlace {
@@ -34,153 +47,372 @@ struct PagePlace {
     number: u32,
 }
 
+/// What a list of writes does to the index, worked out before it is saved.
+#[derive(Default)]
+pub(super) struct IndexEffect {
+    /// Documents whose place in the index the writes set (`None`: removed).
+    set: Vec<(DocId, Option<IndexDoc>)>,
+    /// Documents that wait afterwards, and whether they changed.
+    waiting: BTreeMap<DocId, bool>,
+}
+
+/// The names of a section kind with number `n`, in German and English and as the plan
+/// abbreviates them (plan, "Begriffe": "Vorlesung (VL)", "Übungsblatt (Blatt)").
+fn section_names(kind: SectionKind, n: u16) -> Vec<String> {
+    let names: &[&str] = match kind {
+        SectionKind::Lecture => &["Vorlesung", "VL", "Lecture"],
+        SectionKind::Tutorial => &["Übung", "Tutorial"],
+        SectionKind::Sheet => &["Übungsblatt", "Blatt", "Exercise sheet", "Sheet"],
+        SectionKind::Exam => &["Klausur", "Exam"],
+    };
+    names.iter().map(|name| format!("{name} {n}")).collect()
+}
+
+/// What a document of `kind` contributes, from its content.
+fn contribution(
+    id: DocId,
+    kind: DocKind,
+    parent: Option<DocId>,
+    doc: &LoroDoc,
+) -> Option<IndexDoc> {
+    match kind {
+        DocKind::Notebook => {
+            let title = notebook::title(doc);
+            (!title.is_empty()).then_some(IndexDoc {
+                owner: id,
+                course: id,
+                page: None,
+                source: IndexSource::Title(title),
+            })
+        }
+        DocKind::Page => {
+            let course = parent?;
+            page::background(doc).map(|bg| IndexDoc {
+                owner: id,
+                course,
+                page: Some(id),
+                source: IndexSource::Pdf {
+                    blob: bg.blob,
+                    page: bg.page,
+                },
+            })
+        }
+        DocKind::Library | DocKind::Private => None,
+    }
+}
+
+fn indexable(kind: DocKind) -> bool {
+    matches!(kind, DocKind::Notebook | DocKind::Page)
+}
+
 impl Engine {
     /// What `id` contributes to the index now, from its document.
-    pub(super) fn index_doc(
-        &mut self,
-        id: DocId,
-        cache: bool,
-    ) -> Result<Option<IndexDoc>, ApiError> {
+    fn index_doc(&mut self, id: DocId, cache: bool) -> Result<Option<IndexDoc>, ApiError> {
         let Some(meta) = self.catalogue.get(&id).copied() else {
             return Ok(None);
         };
-        match meta.kind {
-            DocKind::Notebook => {
-                let nb = self.read_doc(id, cache)?;
-                let title = notebook::title(&nb);
-                Ok((!title.is_empty()).then_some(IndexDoc {
-                    owner: id,
-                    course: id,
-                    page: None,
-                    source: IndexSource::Title(title),
-                }))
-            }
-            DocKind::Page => {
-                let Some(course) = meta.parent else {
-                    return Ok(None);
-                };
-                let doc = self.read_doc(id, cache)?;
-                Ok(page::background(&doc).map(|bg| IndexDoc {
-                    owner: id,
-                    course,
-                    page: Some(id),
-                    source: IndexSource::Pdf {
-                        blob: bg.blob,
-                        page: bg.page,
-                    },
-                }))
-            }
-            DocKind::Library | DocKind::Private => Ok(None),
+        if !indexable(meta.kind) {
+            return Ok(None);
         }
-    }
-
-    /// A document's main replica; without `cache` one that is not loaded is read without
-    /// keeping it, so a rebuild does not fill memory with every page.
-    fn read_doc(&mut self, id: DocId, cache: bool) -> Result<LoroDoc, ApiError> {
-        if cache || self.docs.contains_key(&id) {
-            self.doc(id)
+        let doc = if cache || self.docs.contains_key(&id) {
+            self.doc(id)?
         } else {
-            self.load_checked(id)
+            // Not kept: indexing in the background does not fill memory with every page.
+            self.load_checked(id)?
+        };
+        Ok(contribution(id, meta.kind, meta.parent, &doc))
+    }
+
+    /// The index write for a document whose content is `doc`, for writers that hold it.
+    pub(super) fn index_write(
+        id: DocId,
+        kind: DocKind,
+        parent: Option<DocId>,
+        doc: &LoroDoc,
+    ) -> Write {
+        match contribution(id, kind, parent, doc) {
+            Some(d) => Write::Index(d),
+            None => Write::Unindex { doc: id },
         }
     }
 
-    /// The index as the documents say it should be. A document that cannot be read is left
-    /// out: it is not searchable, and everything else still is.
-    pub(super) fn derive_index(&mut self) -> Vec<IndexDoc> {
-        let mut ids: Vec<DocId> = self
-            .catalogue
-            .values()
-            .filter(|m| matches!(m.kind, DocKind::Notebook | DocKind::Page))
-            .map(|m| m.id)
-            .collect();
-        ids.sort_unstable();
-        ids.into_iter()
-            .filter_map(|id| self.index_doc(id, false).ok().flatten())
-            .collect()
+    /// Saves `writes` in one transaction and keeps the index right with them: documents in
+    /// `checked` had their contribution worked out by the writer (an [`Write::Index`] or
+    /// [`Write::Unindex`] among the writes, or none because it did not change); every other
+    /// document written waits for [`Engine::index_step`]. On an error nothing changed.
+    pub(super) fn save(
+        &mut self,
+        mut writes: Vec<Write>,
+        checked: &HashSet<DocId>,
+    ) -> Result<(), BackingError> {
+        if writes.is_empty() {
+            return Ok(());
+        }
+        let effect = self.index_effect(&writes, checked);
+        for (&doc, &reload) in &effect.waiting {
+            if self.unindexed.get(&doc).is_none_or(|&was| reload && !was) {
+                writes.push(Write::IndexDirty { doc, reload });
+            }
+        }
+        self.backing.apply(writes)?;
+        for (id, doc) in effect.set {
+            self.unindexed.remove(&id);
+            match doc {
+                Some(doc) => self.index.insert(id, doc),
+                None => self.index.remove(&id),
+            };
+        }
+        for (doc, reload) in effect.waiting {
+            *self.unindexed.entry(doc).or_insert(reload) |= reload;
+        }
+        Ok(())
     }
 
-    /// Queues a rebuild of the whole index from the documents in the current group.
-    pub(super) fn queue_rebuild(&mut self) -> usize {
-        let docs = self.derive_index();
-        let n = docs.len();
-        self.batch.index_rebuilt = Some(docs.iter().map(|d| (d.owner, d.clone())).collect());
-        self.batch.writes.push(Write::RebuildIndex(docs));
-        n
+    /// What `writes` do to the index, in their order, as the storage applies them.
+    fn index_effect(&self, writes: &[Write], checked: &HashSet<DocId>) -> IndexEffect {
+        let mut kinds: HashMap<DocId, DocKind> = HashMap::new();
+        let mut changed: BTreeSet<DocId> = BTreeSet::new();
+        let mut set: HashMap<DocId, Option<IndexDoc>> = HashMap::new();
+        let mut order: Vec<DocId> = Vec::new();
+        let mut waiting: BTreeMap<DocId, bool> = BTreeMap::new();
+        let mut place = |id: DocId, doc: Option<IndexDoc>, set: &mut HashMap<_, _>| {
+            if set.insert(id, doc).is_none() {
+                order.push(id);
+            }
+        };
+        for w in writes {
+            match w {
+                Write::Create { doc, kind, .. } => {
+                    kinds.insert(*doc, *kind);
+                    if indexable(*kind) && !checked.contains(doc) {
+                        changed.insert(*doc);
+                    }
+                }
+                Write::Append { doc, .. } => {
+                    let kind = kinds
+                        .get(doc)
+                        .copied()
+                        .or_else(|| self.catalogue.get(doc).map(|m| m.kind));
+                    if kind.is_none_or(indexable) && !checked.contains(doc) {
+                        changed.insert(*doc);
+                    }
+                }
+                Write::Delete { doc } | Write::Unindex { doc } => {
+                    changed.remove(doc);
+                    waiting.remove(doc);
+                    place(*doc, None, &mut set);
+                }
+                Write::Index(d) => {
+                    changed.remove(&d.owner);
+                    waiting.remove(&d.owner);
+                    place(d.owner, Some(d.clone()), &mut set);
+                }
+                Write::IndexDirty { doc, reload } => {
+                    *waiting.entry(*doc).or_insert(*reload) |= *reload;
+                }
+                Write::PdfText { pdf, pages, whole } => {
+                    let shows = |d: &IndexDoc| match d.source {
+                        IndexSource::Pdf { blob, page } => {
+                            blob == *pdf && (*whole || pages.iter().any(|(n, _)| *n == page))
+                        }
+                        IndexSource::Title(_) => false,
+                    };
+                    let mut showing: Vec<DocId> = self
+                        .index
+                        .values()
+                        .filter(|d| !set.contains_key(&d.owner) && shows(d))
+                        .map(|d| d.owner)
+                        .collect();
+                    showing.extend(set.values().flatten().filter(|d| shows(d)).map(|d| d.owner));
+                    for doc in showing {
+                        waiting.entry(doc).or_insert(false);
+                    }
+                }
+                Write::Summary { .. }
+                | Write::HubSeq { .. }
+                | Write::KvPut { .. }
+                | Write::PdfGc => {}
+            }
+        }
+        for doc in changed {
+            waiting.insert(doc, true);
+        }
+        IndexEffect {
+            set: order
+                .into_iter()
+                .map(|id| (id, set.remove(&id).flatten()))
+                .collect(),
+            waiting,
+        }
     }
 
-    /// The index writes for the documents the group changed, and what the index holds after
-    /// them.
+    /// The index writes for the documents a group changed: a document whose contribution
+    /// differs from the index, or that waits, gets it written. Answers the documents worked
+    /// out; one that cannot be read now is left to wait, and the group is saved anyway.
     pub(super) fn index_changes(
         &mut self,
         touched: &[DocId],
-        rebuilt: Option<&HashMap<DocId, IndexDoc>>,
         writes: &mut Vec<Write>,
-    ) -> Result<Vec<(DocId, Option<IndexDoc>)>, ApiError> {
-        let mut changes = Vec::new();
+    ) -> HashSet<DocId> {
+        let mut checked = HashSet::new();
         for &id in touched {
-            let want = self.index_doc(id, true)?;
-            let base = match rebuilt {
-                Some(rebuilt) => rebuilt.get(&id),
-                None => self.index.get(&id),
-            };
-            if want.as_ref() == base {
+            let Ok(want) = self.index_doc(id, true) else {
                 continue;
+            };
+            if self.unindexed.contains_key(&id) || want.as_ref() != self.index.get(&id) {
+                writes.push(match want {
+                    Some(doc) => Write::Index(doc),
+                    None => Write::Unindex { doc: id },
+                });
             }
-            writes.push(match &want {
-                Some(doc) => Write::Index(doc.clone()),
-                None => Write::Unindex { doc: id },
-            });
-            changes.push((id, want));
+            checked.insert(id);
         }
-        Ok(changes)
+        checked
     }
 
-    /// Whether the index on disk and in memory is what the documents say. The answer names
+    /// Documents the index has not caught up with.
+    pub(crate) fn index_pending(&self) -> usize {
+        self.unindexed.len()
+    }
+
+    /// One slice of background indexing: documents that wait, for about `budget_ms`, saved in
+    /// one transaction. Answers how many still wait. A document that cannot be read leaves the
+    /// index (it is not searchable) rather than waiting for ever.
+    pub(crate) fn index_step(&mut self, budget_ms: u64) -> usize {
+        if self.unindexed.is_empty() {
+            return 0;
+        }
+        let started = self.env.now_ms();
+        // Courses first: a few titles make the library searchable early.
+        let mut queue: Vec<(DocId, bool)> = self.unindexed.iter().map(|(d, r)| (*d, *r)).collect();
+        queue.sort_by_key(|(id, _)| {
+            let course = self
+                .catalogue
+                .get(id)
+                .is_some_and(|m| m.kind == DocKind::Notebook);
+            (!course, *id)
+        });
+        let mut writes = Vec::new();
+        let mut checked = HashSet::new();
+        for (id, reload) in queue.into_iter().take(SLICE_DOCS) {
+            let known = (!reload).then(|| self.index.get(&id).cloned()).flatten();
+            let write = match known {
+                // Only the text changed: the place is known, the document is not read.
+                Some(doc) => Write::Index(doc),
+                None => match self.index_doc(id, false) {
+                    Ok(Some(doc)) => Write::Index(doc),
+                    Ok(None) | Err(_) => Write::Unindex { doc: id },
+                },
+            };
+            writes.push(write);
+            checked.insert(id);
+            if self.env.now_ms().saturating_sub(started) >= budget_ms {
+                break;
+            }
+        }
+        if checked.len() == self.unindexed.len() {
+            // Caught up: text of PDFs no page shows any more goes.
+            writes.push(Write::PdfGc);
+        }
+        // A failure leaves everything waiting; the next quiet moment tries again.
+        let _ = self.save(writes, &checked);
+        self.unindexed.len()
+    }
+
+    /// Whether the index on disk and in memory is what the documents say for every document
+    /// that does not wait, and whether disk and memory agree on what waits. The answer names
     /// counts, never content.
     pub(crate) fn check_index(&mut self) -> Result<(), String> {
-        let derived: HashMap<DocId, IndexDoc> = self
-            .derive_index()
+        let mut ids: Vec<DocId> = self
+            .catalogue
+            .values()
+            .filter(|m| indexable(m.kind))
+            .map(|m| m.id)
+            .collect();
+        ids.sort_unstable();
+        let mut derived: HashMap<DocId, IndexDoc> = HashMap::new();
+        for id in ids {
+            if self.unindexed.contains_key(&id) {
+                continue;
+            }
+            if let Ok(Some(d)) = self.index_doc(id, false) {
+                derived.insert(id, d);
+            }
+        }
+        let state = self.backing.search_state().map_err(|e| e.to_string())?;
+        let waiting: HashMap<DocId, bool> = state.dirty.into_iter().collect();
+        let stored: HashMap<DocId, IndexDoc> = state
+            .docs
             .into_iter()
+            .filter(|d| !waiting.contains_key(&d.owner))
             .map(|d| (d.owner, d))
             .collect();
-        let stored = self
-            .backing
-            .search_index()
-            .map_err(|e| e.to_string())?
-            .ok_or("the search index was never built")?;
-        let stored: HashMap<DocId, IndexDoc> = stored.into_iter().map(|d| (d.owner, d)).collect();
+        let memory: HashMap<DocId, IndexDoc> = self
+            .index
+            .iter()
+            .filter(|(k, _)| !self.unindexed.contains_key(k))
+            .map(|(k, v)| (*k, v.clone()))
+            .collect();
         let differ = |a: &HashMap<DocId, IndexDoc>| {
             derived.iter().filter(|(k, v)| a.get(k) != Some(v)).count()
                 + a.keys().filter(|k| !derived.contains_key(k)).count()
         };
-        match (differ(&stored), differ(&self.index)) {
-            (0, 0) => Ok(()),
-            (disk, memory) => Err(format!(
-                "search index: {} documents derived, {disk} differ on disk, {memory} in memory",
-                derived.len()
+        let waits_differ = waiting != self.unindexed;
+        match (differ(&stored), differ(&memory), waits_differ) {
+            (0, 0, false) => Ok(()),
+            (disk, memory, _) => Err(format!(
+                "search index: {} documents derived, {disk} differ on disk, {memory} in \
+                 memory; {} wait on disk, {} in memory",
+                derived.len(),
+                waiting.len(),
+                self.unindexed.len()
             )),
         }
     }
 
     pub(crate) fn search_set_pdf_text(&mut self, a: SearchSetPdfText) -> Result<(), ApiError> {
         self.session(a.session)?;
-        let bytes: usize = a.pages.iter().map(String::len).sum();
+        let bytes: usize = a.pages.iter().flatten().map(|l| l.text.len() + 16).sum();
         if a.pages.len() > PDF_PAGES_MAX || bytes > PDF_TEXT_MAX {
             return Err(fail(ErrorCode::PayloadTooLarge, "error.payload_too_large")
                 .with_param("max", PDF_TEXT_MAX));
         }
+        // Stored now, indexed at the next quiet moments: a long PDF never holds up a stroke.
         self.batch.writes.push(Write::PdfText {
             pdf: a.pdf,
-            pages: a.pages,
+            pages: (1u32..)
+                .zip(a.pages)
+                .map(|(n, lines)| {
+                    let lines = lines
+                        .into_iter()
+                        .map(|l| PdfLine {
+                            text: l.text,
+                            rect: l.rect,
+                        })
+                        .collect();
+                    (n, lines)
+                })
+                .collect(),
+            whole: true,
         });
         Ok(())
     }
 
     pub(crate) fn search_rebuild(&mut self, a: SearchRebuild) -> Result<SearchRebuilt, ApiError> {
         self.session(a.session)?;
-        Ok(SearchRebuilt {
-            documents: self.queue_rebuild() as u32,
-        })
+        let mut ids: Vec<DocId> = self
+            .catalogue
+            .values()
+            .filter(|m| indexable(m.kind))
+            .map(|m| m.id)
+            .collect();
+        ids.sort_unstable();
+        let documents = ids.len() as u32;
+        self.batch.writes.extend(
+            ids.into_iter()
+                .map(|doc| Write::IndexDirty { doc, reload: true }),
+        );
+        Ok(SearchRebuilt { documents })
     }
 
     pub(crate) fn search_find(&mut self, a: SearchFind) -> Result<SearchResults, ApiError> {
@@ -194,6 +426,9 @@ impl Engine {
         let library = self.library_list()?;
         let mut courses: HashMap<DocId, (u32, String)> = HashMap::new();
         let mut pages: HashMap<DocId, PagePlace> = HashMap::new();
+        // Sections by label key: the course, its place, the first page and the rank.
+        let mut sections: Vec<(DocId, SectionRef, Option<DocId>, u32)> = Vec::new();
+        let mut labels: Vec<(u32, DocId, String)> = Vec::new();
         for (rank, c) in (0u32..).zip(library.courses) {
             if a.course.is_some_and(|only| only != c.id) {
                 continue;
@@ -204,13 +439,22 @@ impl Engine {
                 if notebook::trashed(&nb, sid.0).is_some() {
                     continue;
                 }
-                for (number, (pid, _)) in (1u32..).zip(Self::live_pages(&nb, sid)) {
+                let at = section_ref(sid, &entry);
+                let live = Self::live_pages(&nb, sid);
+                let key = sections.len() as u32;
+                sections.push((c.id, at, live.first().map(|(p, _)| *p), seq + 1));
+                labels.extend(
+                    section_names(at.kind, at.number)
+                        .into_iter()
+                        .map(|name| (key, c.id, name)),
+                );
+                for (number, (pid, _)) in (1u32..).zip(live) {
                     seq += 1;
                     pages.insert(
                         pid,
                         PagePlace {
                             seq,
-                            section: section_ref(sid, &entry),
+                            section: at,
                             number,
                         },
                     );
@@ -224,14 +468,18 @@ impl Engine {
             course: a.course,
             offset,
             limit: SEARCH_PAGE as usize,
+            labels: &labels,
         };
         let mut rank = |p: &HitPlace| {
             let (course, _) = courses.get(&p.course)?;
-            if p.title {
-                return Some([*course, 0, 0]);
+            match p.what {
+                HitWhat::Title => Some([*course, 0, 0]),
+                HitWhat::Label(key) => {
+                    let (_, _, _, seq) = sections.get(key as usize)?;
+                    Some([*course, *seq, 0])
+                }
+                HitWhat::Pdf => Some([*course, pages.get(&p.page?)?.seq, 1]),
             }
-            let place = pages.get(&p.page?)?;
-            Some([*course, place.seq, 0])
         };
         let found = match self.backing.search(&args, &mut rank) {
             Ok(found) => found,
@@ -242,34 +490,50 @@ impl Engine {
         };
         let mut hits = Vec::with_capacity(found.hits.len());
         for h in found.hits {
-            let title = courses
+            let course_title = courses
                 .get(&h.place.course)
                 .map(|(_, t)| t.clone())
                 .ok_or_else(|| internal("a hit outside the library"))?;
-            let place = h.place.page.and_then(|p| pages.get(&p));
+            let matches = h
+                .marks
+                .into_iter()
+                .map(|(start, end)| TextRange { start, end })
+                .collect();
+            let (kind, section, page, page_number) = match h.place.what {
+                HitWhat::Title => (HitKind::Course, None, None, None),
+                HitWhat::Label(key) => {
+                    let (_, at, first, _) = sections
+                        .get(key as usize)
+                        .ok_or_else(|| internal("a label hit without its section"))?;
+                    (HitKind::Section, Some(*at), *first, None)
+                }
+                HitWhat::Pdf => {
+                    let place = h.place.page.and_then(|p| pages.get(&p));
+                    (
+                        HitKind::Pdf,
+                        place.map(|p| p.section),
+                        h.place.page,
+                        place.map(|p| p.number),
+                    )
+                }
+            };
             hits.push(SearchHit {
-                kind: if h.place.title {
-                    HitKind::Course
-                } else {
-                    HitKind::Pdf
-                },
+                kind,
                 course: h.place.course,
-                course_title: title,
-                section: place.map(|p| p.section),
-                page: h.place.page,
-                page_number: place.map(|p| p.number),
+                course_title,
+                section,
+                page,
+                page_number,
                 snippet: h.snippet,
-                matches: h
-                    .marks
-                    .into_iter()
-                    .map(|(start, end)| TextRange { start, end })
-                    .collect(),
+                matches,
+                rect: h.rect,
             });
         }
         let seen = offset + hits.len();
         Ok(SearchResults {
             total: found.total as u32,
             next: (seen < found.total).then_some(seen as u32),
+            pending: self.unindexed.len() as u32,
             hits,
         })
     }

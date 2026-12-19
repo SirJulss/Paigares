@@ -695,7 +695,11 @@ describe('MockBackend', () => {
     expect([first.total, first.hits.length, first.next]).toEqual([60, 50, 50]);
     const second = await api.call('search.find', { text: 'seminar', cursor: must(first.next) });
     expect([second.hits.length, second.next]).toEqual([10, undefined]);
-    await api.call('search.set_pdf_text', { session, pdf: 'a'.repeat(64), pages: ['Folie'] });
+    await api.call('search.set_pdf_text', {
+      session,
+      pdf: 'a'.repeat(64),
+      pages: [[{ text: 'Folie', rect: [0, 0, 10, 10] }]],
+    });
     expect((await find('folie')).total).toBe(0);
     expect(await api.call('search.rebuild', { session })).toEqual({ documents: 62 });
   });

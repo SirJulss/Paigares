@@ -625,6 +625,7 @@ export class MockBackend implements Backend {
         })),
         total: hits.length,
         ...(seen < hits.length ? { next: seen } : {}),
+        pending: 0,
       };
     },
     // The mock has no PDFs: it takes the text and finds nothing in it.

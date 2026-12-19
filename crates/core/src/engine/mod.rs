@@ -112,8 +112,6 @@ struct Batch {
     mutations: u64,
     /// A command failed after it had changed memory: the whole group is taken back.
     failed: Option<ApiError>,
-    /// The search index as a rebuild in this group writes it.
-    index_rebuilt: Option<HashMap<DocId, IndexDoc>>,
 }
 
 /// The writes of one journalled command, made on the session's replicas.
@@ -157,6 +155,9 @@ pub(crate) struct Engine {
     catalogue: HashMap<DocId, DocMeta>,
     /// What the search index holds for each document, as last saved.
     index: HashMap<DocId, IndexDoc>,
+    /// Documents the index has not caught up with, and whether they changed (otherwise only
+    /// the PDF text they show); the same as on disk.
+    unindexed: HashMap<DocId, bool>,
     docs: HashMap<DocId, Loaded>,
     /// Courses whose leftovers were cleared and whose due trash was purged in this run.
     swept: HashSet<DocId>,
@@ -244,6 +245,7 @@ impl Engine {
             device_prefs,
             catalogue: rows.into_iter().map(|m| (m.id, m)).collect(),
             index: HashMap::new(),
+            unindexed: HashMap::new(),
             docs: HashMap::new(),
             swept: HashSet::new(),
             sessions: HashMap::new(),
@@ -265,16 +267,12 @@ impl Engine {
         // Both documents must load and pass their checks, or the core does not start.
         engine.doc(engine.library)?;
         engine.doc(engine.private)?;
-        let index = engine.backing.search_index().map_err(storage)?;
+        // The index as saved; what waits is indexed at quiet moments, never here.
+        let state = engine.backing.search_state().map_err(storage)?;
+        engine.index = state.docs.into_iter().map(|d| (d.owner, d)).collect();
+        engine.unindexed = state.dirty.into_iter().collect();
         // Housekeeping; if it cannot be saved now it runs again at the next start.
         engine.begin();
-        match index {
-            Some(docs) => engine.index = docs.into_iter().map(|d| (d.owner, d)).collect(),
-            // A database from before the search index: build it from the documents.
-            None => {
-                engine.queue_rebuild();
-            }
-        }
         if let Err(e) = engine.sweep_library() {
             engine.batch.failed = Some(e);
         }
@@ -323,7 +321,7 @@ impl Engine {
             key: IDENTITY_KEY.to_owned(),
             value: serde_json::to_vec(&identity).map_err(internal)?,
         });
-        self.backing.apply(writes).map_err(storage)?;
+        self.save(writes, &HashSet::new()).map_err(storage)?;
         self.catalogue = self
             .backing
             .catalogue()
@@ -402,30 +400,12 @@ impl Engine {
             .collect();
         let mut touched: Vec<DocId> = batch.touched.iter().copied().collect();
         touched.sort_unstable();
-        let indexed =
-            match self.index_changes(&touched, batch.index_rebuilt.as_ref(), &mut batch.writes) {
-                Ok(changes) => changes,
-                Err(e) => {
-                    self.rollback(batch);
-                    return Err(e);
-                }
-            };
-        if !batch.writes.is_empty()
-            && let Err(e) = self.backing.apply(std::mem::take(&mut batch.writes))
-        {
+        let checked = self.index_changes(&touched, &mut batch.writes);
+        if let Err(e) = self.save(std::mem::take(&mut batch.writes), &checked) {
             self.rollback(batch);
             return Err(storage(e));
         }
         self.changed.extend(saved);
-        if let Some(rebuilt) = batch.index_rebuilt.take() {
-            self.index = rebuilt;
-        }
-        for (id, doc) in indexed {
-            match doc {
-                Some(doc) => self.index.insert(id, doc),
-                None => self.index.remove(&id),
-            };
-        }
         let compact = std::mem::take(&mut batch.compact);
         let mut events = std::mem::take(&mut batch.events);
         self.compact(compact, &mut events);

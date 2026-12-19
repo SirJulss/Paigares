@@ -3350,6 +3350,7 @@ dependencies = [
  "paigares-sync",
  "paigares-testkit",
  "proptest",
+ "rusqlite",
  "serde",
  "serde_json",
  "tempfile",

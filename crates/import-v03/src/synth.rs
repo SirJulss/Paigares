@@ -271,7 +271,7 @@ pub fn write(root: &Path, large: bool) -> io::Result<()> {
     }
     put(
         &pages.join("p2.json"),
-        &json!({"id": "p2", "format": "a4", "paper": "blank", "latex": false, "bg": {"file": name, "page": 1, "w": 595, "h": 842}, "bgIndex": [], "strokes": on_pdf}),
+        &json!({"id": "p2", "format": "a4", "paper": "blank", "latex": false, "bg": {"file": name, "page": 1, "w": 595, "h": 842}, "bgIndex": [{"t": "Pumping-Lemma für reguläre Sprachen", "bb": [40.4, 60, 555, 84]}, {"t": " ", "bb": [0, 0, 1, 1]}, {"bb": [1, 2, 3, 4]}], "strokes": on_pdf}),
     )?;
     let pts = line(&mut rng, 100.0, 300.0, 700.0, 0.0, 60);
     put(

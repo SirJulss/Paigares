@@ -14,13 +14,24 @@ fn pdf(n: u8) -> Hash {
     Hash::from_bytes([n; 32])
 }
 
-/// A library for tests: courses with titles, pages showing pages of PDFs.
+/// One line of PDF text at a made-up place.
+fn line(text: &str, n: i32) -> PdfLine {
+    PdfLine {
+        text: text.to_owned(),
+        rect: [10, 20 * n, 500, 20 * n + 12],
+    }
+}
+
+/// A library for tests: courses with titles, pages showing pages of PDFs. It writes what the
+/// core writes: the index entries of a document, and new PDF text followed by the documents
+/// that show it.
 struct Lib {
     db: Db,
     /// Course → its rank (most recently changed first).
     courses: HashMap<DocId, u32>,
     /// Page → its position.
     pages: HashMap<DocId, u32>,
+    docs: HashMap<DocId, IndexDoc>,
 }
 
 impl Lib {
@@ -29,53 +40,82 @@ impl Lib {
     }
 
     fn on(db: Db) -> Lib {
-        // A fresh database counts as built: nothing to index yet.
-        db.rebuild_search(&[]).unwrap();
         Lib {
             db,
             courses: HashMap::new(),
             pages: HashMap::new(),
+            docs: HashMap::new(),
         }
     }
 
+    fn put(&mut self, d: IndexDoc) {
+        self.db.apply(&[Op::Index(d.clone())]).unwrap();
+        self.docs.insert(d.owner, d);
+    }
+
     fn course(&mut self, id: u128, title: &str) {
-        self.courses.insert(doc(id), self.courses.len() as u32);
-        self.db
-            .apply(&[Op::Index(IndexDoc {
-                owner: doc(id),
-                course: doc(id),
-                page: None,
-                source: IndexSource::Title(title.into()),
-            })])
-            .unwrap();
+        let n = self.courses.len() as u32;
+        self.courses.entry(doc(id)).or_insert(n);
+        self.put(IndexDoc {
+            owner: doc(id),
+            course: doc(id),
+            page: None,
+            source: IndexSource::Title(title.into()),
+        });
     }
 
     /// Page `id` of course `course` shows PDF page `n` of PDF `p`.
     fn page(&mut self, course: u128, id: u128, p: u8, n: u32) {
-        self.pages.insert(doc(id), self.pages.len() as u32);
-        self.db
-            .apply(&[Op::Index(IndexDoc {
-                owner: doc(id),
-                course: doc(course),
-                page: Some(doc(id)),
-                source: IndexSource::Pdf {
-                    blob: pdf(p),
-                    page: n,
-                },
-            })])
-            .unwrap();
+        let at = self.pages.len() as u32;
+        self.pages.entry(doc(id)).or_insert(at);
+        self.put(IndexDoc {
+            owner: doc(id),
+            course: doc(course),
+            page: Some(doc(id)),
+            source: IndexSource::Pdf {
+                blob: pdf(p),
+                page: n,
+            },
+        });
     }
 
+    /// The text of every page of PDF `p`, one line per page.
     fn text(&self, p: u8, pages: &[&str]) {
-        self.db
-            .apply(&[Op::PdfText {
-                pdf: pdf(p),
-                pages: pages.iter().map(|s| s.to_string()).collect(),
-            }])
-            .unwrap();
+        let pages = (1u32..)
+            .zip(pages)
+            .map(|(n, t)| (n, vec![line(t, 1)]))
+            .collect();
+        self.lines(p, pages, true);
+    }
+
+    fn lines(&self, p: u8, pages: Vec<(u32, Vec<PdfLine>)>, whole: bool) {
+        let mut ops = vec![Op::PdfText {
+            pdf: pdf(p),
+            pages,
+            whole,
+        }];
+        let mut showing: Vec<&IndexDoc> = self
+            .docs
+            .values()
+            .filter(|d| matches!(d.source, IndexSource::Pdf { blob, .. } if blob == pdf(p)))
+            .collect();
+        showing.sort_by_key(|d| d.owner);
+        ops.extend(showing.into_iter().map(|d| Op::Index(d.clone())));
+        self.db.apply(&ops).unwrap();
     }
 
     fn find_in(&self, q: &str, course: Option<DocId>, offset: usize, limit: usize) -> SearchPage {
+        self.find_with(q, course, offset, limit, &[])
+    }
+
+    fn find_with(
+        &self,
+        q: &str,
+        course: Option<DocId>,
+        offset: usize,
+        limit: usize,
+        labels: &[Label],
+    ) -> SearchPage {
         let mut rank = |p: &Place| {
             let c = *self.courses.get(&p.course)?;
             let at = p
@@ -88,6 +128,7 @@ impl Lib {
             course,
             offset,
             limit,
+            labels,
         };
         self.db.search(&query, &mut rank).unwrap()
     }
@@ -407,26 +448,51 @@ fn all_hits(lib: &Lib) -> Vec<Vec<(String, i64)>> {
 }
 
 #[test]
-fn a_rebuild_gives_the_same_results() {
+fn indexing_again_gives_the_same_results() {
     let ti = theory();
     let before = all_hits(&ti);
-    let docs = ti.db.search_index().unwrap().unwrap();
-    assert_eq!(docs.len(), 8);
-    ti.db.rebuild_search(&docs).unwrap();
+    let state = ti.db.search_state().unwrap();
+    assert_eq!(state.docs.len(), 8);
+    assert!(state.dirty.is_empty());
+    let ops: Vec<Op> = state.docs.iter().cloned().map(Op::Index).collect();
+    ti.db.apply(&ops).unwrap();
     assert_eq!(all_hits(&ti), before);
-    assert_eq!(ti.db.search_index().unwrap().unwrap(), docs);
+    assert_eq!(ti.db.search_state().unwrap(), state);
     assert!(ti.db.search_integrity_ok().unwrap());
+    // From nothing: the same documents into an empty index.
+    let fresh = Lib::new();
+    fresh.lines(
+        1,
+        (1u32..)
+            .zip(
+                ti.db
+                    .with_conn(|c| {
+                        (1..=6)
+                            .map(|n| page_lines(c, pdf(1), n))
+                            .collect::<rusqlite::Result<Vec<_>>>()
+                    })
+                    .unwrap(),
+            )
+            .collect(),
+        true,
+    );
+    let fresh = Lib {
+        courses: ti.courses.clone(),
+        pages: ti.pages.clone(),
+        ..fresh
+    };
+    fresh.db.apply(&ops).unwrap();
+    assert_eq!(all_hits(&fresh), before);
 }
 
 #[test]
-fn new_rules_derive_the_entries_again_on_open() {
+fn new_rules_index_every_document_again() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("library.sqlite");
     let mut ti = theory();
+    let docs: Vec<IndexDoc> = ti.db.search_state().unwrap().docs;
     ti.db = Db::open(&path).unwrap();
-    ti.db.rebuild_search(&[]).unwrap();
-    // The same library, in a file this time.
-    let docs = theory().db.search_index().unwrap().unwrap();
+    ti.docs = docs.iter().map(|d| (d.owner, d.clone())).collect();
     ti.text(
         1,
         &[
@@ -438,38 +504,181 @@ fn new_rules_derive_the_entries_again_on_open() {
             "Atonaten mit Ausgabe",
         ],
     );
-    ti.db.rebuild_search(&docs).unwrap();
-    let before = all_hits(&ti);
-    // An older build wrote the entries with other rules, and wrote them wrong.
     ti.db
-        .with_conn(|c| {
-            c.execute_batch(
-                "UPDATE meta SET v = 0 WHERE k = 'search.version';
-                 DELETE FROM search_src WHERE id IN (SELECT id FROM search_src LIMIT 3);",
-            )
-        })
+        .apply(&docs.iter().cloned().map(Op::Index).collect::<Vec<_>>())
         .unwrap();
-    let Lib { db, courses, pages } = ti;
+    let before = all_hits(&ti);
+    // An older build wrote the entries with other rules.
+    ti.db
+        .with_conn(|c| c.execute("UPDATE meta SET v = 0 WHERE k = 'search.version'", []))
+        .unwrap();
+    let Lib {
+        db, courses, pages, ..
+    } = ti;
     drop(db);
     let ti = Lib {
         db: Db::open(&path).unwrap(),
         courses,
         pages,
+        docs: HashMap::new(),
     };
+    // Opening only marks them; the old entries answer meanwhile.
+    let state = ti.db.search_state().unwrap();
+    assert_eq!(state.docs, docs);
+    let mut waiting: Vec<(DocId, bool)> = docs.iter().map(|d| (d.owner, false)).collect();
+    waiting.sort();
+    assert_eq!(state.dirty, waiting);
+    assert_eq!(all_hits(&ti), before);
+    ti.db
+        .apply(&docs.iter().cloned().map(Op::Index).collect::<Vec<_>>())
+        .unwrap();
+    assert!(ti.db.search_state().unwrap().dirty.is_empty());
     assert_eq!(all_hits(&ti), before);
     assert!(ti.db.search_integrity_ok().unwrap());
 }
 
 #[test]
-fn an_old_database_is_not_built() {
-    let db = Db::open_in_memory().unwrap();
+fn a_database_from_before_the_index_waits_for_every_document() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("library.sqlite");
+    crate::create_at_schema(&path, 2).unwrap();
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        for n in 1..=3u128 {
+            conn.execute(
+                "INSERT INTO docs(id, kind) VALUES (?1, 2)",
+                [doc(n).0.as_bytes().as_slice()],
+            )
+            .unwrap();
+        }
+    }
+    let db = Db::open(&path).unwrap();
+    let state = db.search_state().unwrap();
+    assert!(state.docs.is_empty());
     assert_eq!(
-        db.search_index().unwrap(),
-        None,
-        "the core builds it from the documents"
+        state.dirty,
+        (1..=3).map(|n| (doc(n), true)).collect::<Vec<_>>()
     );
-    db.rebuild_search(&[]).unwrap();
-    assert_eq!(db.search_index().unwrap(), Some(Vec::new()));
+}
+
+#[test]
+fn pdf_text_goes_with_the_last_page_that_shows_it() {
+    let mut lib = Lib::new();
+    lib.course(1, "K");
+    lib.page(1, 11, 1, 1);
+    lib.page(1, 12, 1, 2);
+    lib.text(1, &["Grenzwert", "Folge"]);
+    assert_eq!(lib.db.pdfs_with_text().unwrap(), [pdf(1)]);
+    lib.db.apply(&[Op::Delete { doc: doc(11) }]).unwrap();
+    assert_eq!(
+        lib.db.pdfs_with_text().unwrap(),
+        [pdf(1)],
+        "page 12 shows it"
+    );
+    // A page deleted and written again in one group keeps it.
+    lib.db
+        .apply(&[
+            Op::Delete { doc: doc(12) },
+            Op::Index(lib.docs[&doc(12)].clone()),
+        ])
+        .unwrap();
+    assert_eq!(lib.db.pdfs_with_text().unwrap(), [pdf(1)]);
+    // While a changed document waits, nothing goes: it may show the PDF.
+    lib.db
+        .apply(&[
+            Op::IndexDirty {
+                doc: doc(13),
+                reload: true,
+            },
+            Op::Delete { doc: doc(12) },
+        ])
+        .unwrap();
+    assert_eq!(lib.db.pdfs_with_text().unwrap(), [pdf(1)]);
+    lib.db
+        .apply(&[Op::Unindex { doc: doc(13) }, Op::PdfGc])
+        .unwrap();
+    assert!(lib.db.pdfs_with_text().unwrap().is_empty());
+    let left: i64 = lib
+        .db
+        .with_conn(|c| c.query_row("SELECT count(*) FROM pdf_text", [], |r| r.get(0)))
+        .unwrap();
+    assert_eq!(left, 0);
+}
+
+#[test]
+fn pdf_lines_are_entries_with_their_place() {
+    let mut lib = Lib::new();
+    lib.course(1, "K");
+    lib.page(1, 11, 1, 1);
+    lib.lines(
+        1,
+        vec![(
+            1,
+            vec![
+                line("Definition: endlicher Automat", 1),
+                line("Ein Zustand ist akzeptierend", 2),
+            ],
+        )],
+        true,
+    );
+    // Every word must be on one line, as in 0.3.
+    assert!(lib.find("endlicher Zustand").is_empty());
+    let page = lib.find_in("endlicher Automat", None, 0, 10);
+    assert_eq!(page.total, 1);
+    assert_eq!(page.hits[0].score, 100);
+    assert_eq!(page.hits[0].rect, Some([10, 20, 500, 32]));
+    let page = lib.find_in("zustand", None, 0, 10);
+    assert_eq!(page.hits[0].rect, Some([10, 40, 500, 52]));
+    assert_eq!(page.hits[0].snippet, "Ein Zustand ist akzeptierend");
+    // A page's text alone, without the rest of the PDF.
+    lib.lines(1, vec![(1, vec![line("Kellerautomat", 1)])], false);
+    assert!(lib.find("zustand").is_empty());
+    assert_eq!(lib.texts("keller"), ["Kellerautomat"]);
+}
+
+#[test]
+fn labels_are_searched_like_titles() {
+    let mut lib = Lib::new();
+    lib.course(1, "Theoretische Informatik");
+    lib.course(2, "Analysis");
+    let labels: Vec<Label> = [
+        (1, 1, "Vorlesung 3"),
+        (1, 1, "VL 3"),
+        (1, 1, "Lecture 3"),
+        (2, 1, "Vorlesung 4"),
+        (3, 2, "Vorlesung 3"),
+    ]
+    .iter()
+    .map(|&(key, course, text)| Label {
+        key,
+        course: doc(course),
+        text: text.to_owned(),
+    })
+    .collect();
+    let page = lib.find_with("vorlesung 3", None, 0, 10, &labels);
+    let got: Vec<(PlaceKind, String, i64)> = page
+        .hits
+        .iter()
+        .map(|h| (h.place.kind, h.snippet.clone(), h.score))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (PlaceKind::Label(1), "Vorlesung 3".to_owned(), 105),
+            (PlaceKind::Label(3), "Vorlesung 3".to_owned(), 105),
+        ]
+    );
+    assert_eq!(page.hits[0].marks, [(0, 9), (10, 11)]);
+    let vl = lib.find_with("VL 3", None, 0, 10, &labels);
+    assert_eq!(vl.total, 1);
+    assert_eq!(vl.hits[0].snippet, "VL 3");
+    // Only the course asked for; a label's words alone are enough to search.
+    assert_eq!(
+        lib.find_with("vorlesung", Some(doc(2)), 0, 10, &labels)
+            .total,
+        1
+    );
+    assert!(lib.find("vorlesung").is_empty());
 }
 
 #[test]
@@ -509,5 +718,209 @@ fn typo_terms_share_the_start_they_matched() {
     assert_eq!(
         lib.find_in("Wahrscheinlichkietsraum", None, 0, 100).total,
         60
+    );
+}
+// ---------------------------------------------------------------- found in review
+
+#[test]
+fn hostile_queries_neither_fail_nor_change_hits() {
+    let ti = theory();
+    let clean = ti.find("automat");
+    assert!(!clean.is_empty());
+    for q in [
+        "\"automat",
+        "automat\"",
+        "\"automat\"",
+        "automat*",
+        "*automat",
+        "^automat",
+        "automat)",
+        "(automat",
+        "-automat",
+        "+automat",
+        "automat'",
+        "automat\0",
+        "automat:",
+        "\"\"\"automat",
+    ] {
+        let got = ti.find_in(q, None, 0, 200);
+        assert_eq!(
+            got.hits
+                .iter()
+                .map(|h| (h.snippet.clone(), h.score))
+                .collect::<Vec<_>>(),
+            clean,
+            "{q:?}"
+        );
+    }
+    for q in [
+        "\"",
+        "\"\"",
+        "*",
+        "^",
+        ":",
+        "(",
+        ")",
+        "NEAR",
+        "NEAR(a b, 2)",
+        "AND",
+        "OR",
+        "NOT",
+        "automat OR zustand",
+        "automat AND NOT zustand",
+        "a\" OR \"b",
+        "norm : x",
+        "\u{0}",
+        "😀",
+        "😀automat",
+        "-- ; DROP TABLE search_src",
+        &"\"".repeat(500),
+        &"automat ".repeat(100),
+        &"x".repeat(5000),
+    ] {
+        let r = ti.db.search(
+            &SearchQuery {
+                text: q,
+                course: None,
+                offset: 0,
+                limit: 50,
+                labels: &[],
+            },
+            &mut |_| Some([0, 0, 0]),
+        );
+        assert!(r.is_ok(), "{q:?}: {:?}", r.err());
+    }
+}
+
+#[test]
+fn marks_cover_whole_words_in_utf16() {
+    let mut lib = Lib::new();
+    lib.course(1, "S");
+    let filler = "😀👨\u{200D}👩\u{200D}👧 ".repeat(30);
+    let texts = [
+        format!("{filler} Übergänge x\u{20D7}vektor e\u{301}cole {filler}"),
+        format!("{filler}Zustände\u{20D7} ẞtraße 𝔸𝔹 Zustände"),
+        "U\u{308}bergänge".to_owned(),
+    ];
+    lib.text(1, &texts.iter().map(String::as_str).collect::<Vec<_>>());
+    for n in 1..=3 {
+        lib.page(1, 10 + u128::from(n), 1, n);
+    }
+    for q in ["ubergange", "vektor", "ecole", "zustande", "strasse"] {
+        for h in lib.find_in(q, None, 0, 10).hits {
+            let u: Vec<u16> = h.snippet.encode_utf16().collect();
+            assert!(!h.marks.is_empty(), "{q}");
+            for (s, e) in &h.marks {
+                let part = String::from_utf16(&u[*s as usize..*e as usize]).unwrap();
+                let w: Vec<_> = text::words(&part).collect();
+                assert_eq!(w.len(), 1, "{q}: mark {part:?} in {:?}", h.snippet);
+                assert_eq!(w[0].1, part, "{q}: mark is exactly one word");
+            }
+        }
+    }
+}
+
+#[test]
+fn snippets_cut_between_graphemes() {
+    let mut lib = Lib::new();
+    lib.course(1, "S");
+    // No spaces before the match: the start is cut by count.
+    let text = format!("{}Zielwort", "👨\u{200D}👩\u{200D}👧".repeat(40));
+    lib.text(1, &[&text]);
+    lib.page(1, 11, 1, 1);
+    let h = &lib.find_in("zielwort", None, 0, 10).hits[0];
+    let after = h.snippet.trim_start_matches('…');
+    assert!(
+        after.starts_with('👨'),
+        "snippet starts mid-grapheme: {:?}",
+        after.chars().take(3).collect::<String>()
+    );
+}
+
+/// The FTS filter must never drop an entry that 0.3's rules score.
+#[test]
+fn the_filter_keeps_every_entry_the_rules_score() {
+    let mut s: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mut rnd = |n: u64| {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        s % n
+    };
+    let alpha: Vec<char> = "aeinrstuäöüß".chars().collect();
+    let word = |rnd: &mut dyn FnMut(u64) -> u64| {
+        let len = 1 + rnd(11) as usize;
+        (0..len)
+            .map(|_| alpha[rnd(alpha.len() as u64) as usize])
+            .collect::<String>()
+    };
+    let mut lib = Lib::new();
+    lib.course(1, "S");
+    let mut pages = Vec::new();
+    for _ in 0..150 {
+        let n = 1 + rnd(8);
+        pages.push((0..n).map(|_| word(&mut rnd)).collect::<Vec<_>>().join(" "));
+    }
+    lib.text(1, &pages.iter().map(String::as_str).collect::<Vec<_>>());
+    for n in 1..=150 {
+        lib.page(1, 1000 + u128::from(n), 1, n);
+    }
+    let conn = lib.db.conn();
+    let all: Vec<(String, String)> = conn
+        .prepare("SELECT norm, text FROM search_src")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    drop(conn);
+    let mut bad = Vec::new();
+    for _ in 0..400 {
+        let nq = 1 + rnd(3);
+        let q = (0..nq)
+            .map(|_| {
+                // mostly mutate a page word
+                let p = &pages[rnd(pages.len() as u64) as usize];
+                let ws: Vec<&str> = p.split(' ').collect();
+                let mut w: Vec<char> = ws[rnd(ws.len() as u64) as usize].chars().collect();
+                match rnd(4) {
+                    0 if w.len() > 2 => {
+                        w.remove(rnd(w.len() as u64) as usize);
+                    }
+                    1 => {
+                        let i = rnd(w.len() as u64 + 1) as usize;
+                        w.insert(i, alpha[rnd(alpha.len() as u64) as usize]);
+                    }
+                    2 if w.len() > 3 => {
+                        w.truncate(w.len() - 1 - rnd(2) as usize);
+                    }
+                    _ => {}
+                }
+                w.into_iter().collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        let query = Query::new(&q);
+        let conn = lib.db.conn();
+        let vocab = lib.db.vocab(&conn).unwrap();
+        drop(conn);
+        let found = query.match_words(&vocab);
+        let brute = if found.iter().any(HashMap::is_empty) {
+            0
+        } else {
+            all.iter()
+                .filter(|(n, t)| query.score(n, t, false, &found).is_some())
+                .count()
+        };
+        let got = lib.find_in(&q, None, 0, 10_000).total;
+        if got != brute {
+            bad.push((q, got, brute));
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "{} of 400 differ, e.g. {:?}",
+        bad.len(),
+        &bad[..bad.len().min(5)]
     );
 }

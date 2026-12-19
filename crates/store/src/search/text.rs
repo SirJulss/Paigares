@@ -254,6 +254,38 @@ fn phrases(toks: &[[String; 3]]) -> Vec<String> {
     out
 }
 
+/// Whether a text may be cut between `chars[i - 1]` and `chars[i]` without splitting what
+/// people see as one character: not before a combining mark, a joiner, a variation selector, an
+/// emoji modifier or a tag, not after a zero-width joiner, and not inside a pair of regional
+/// indicators (a flag). A small part of Unicode's grapheme rules (UAX #29), enough for snippets
+/// of slide text.
+fn cluster_edge(chars: &[char], i: usize) -> bool {
+    if i == 0 || i >= chars.len() {
+        return true;
+    }
+    let (a, b) = (chars[i - 1], chars[i]);
+    let extends = |c: char| {
+        is_combining_mark(c)
+            || matches!(c, '\u{200C}' | '\u{200D}' | '\u{FE00}'..='\u{FE0F}'
+                | '\u{1F3FB}'..='\u{1F3FF}' | '\u{E0020}'..='\u{E007F}'
+                | '\u{E0100}'..='\u{E01EF}')
+    };
+    let regional = |c: char| matches!(c, '\u{1F1E6}'..='\u{1F1FF}');
+    if extends(b) || a == '\u{200D}' {
+        return false;
+    }
+    if regional(a) && regional(b) {
+        // Flags pair up from the start of the run.
+        let run = chars[..i]
+            .iter()
+            .rev()
+            .take_while(|&&c| regional(c))
+            .count();
+        return run % 2 == 0;
+    }
+    true
+}
+
 // ------------------------------------------------------------------ queries
 
 /// How a vocabulary word matches a query word: (kind, distance), kind 0 the same word, 1 its
@@ -443,6 +475,14 @@ impl Query {
                 && sp > pos
             {
                 end = sp;
+            }
+            // Never inside a character as people see it (an emoji with joiners, a letter
+            // with its accents): the cut moves out to the cluster's edge.
+            while start > 0 && !cluster_edge(&chars, start) {
+                start -= 1;
+            }
+            while end < len && !cluster_edge(&chars, end) {
+                end += 1;
             }
             let mut out = String::with_capacity(4 * (end - start) + 6);
             if start > 0 {
