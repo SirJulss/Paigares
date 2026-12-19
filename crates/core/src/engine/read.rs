@@ -218,20 +218,23 @@ impl Engine {
         section: SectionId,
     ) -> Result<Pages, ApiError> {
         let (nb, entry) = self.live_section(course, section)?;
-        let pages = Self::live_pages(&nb, section)
-            .into_iter()
-            .zip(1u32..)
-            .map(|((id, _), number)| {
-                let m = self.catalogue.get(&id);
-                PageSummary {
-                    id,
-                    number,
-                    rev: m.map_or(0, |m| m.rev),
-                    strokes: m.map_or(0, |m| m.strokes),
-                    ink_bottom: m.map_or(0.0, |m| m.ink_bottom),
-                }
-            })
-            .collect();
+        let mut pages = Vec::new();
+        for ((id, _), number) in Self::live_pages(&nb, section).into_iter().zip(1u32..) {
+            let m = self.catalogue.get(&id).copied();
+            // The background lives in the page document, so a listed page is loaded (cached).
+            let background = match m {
+                Some(_) => page::background(&self.doc(id)?),
+                None => None,
+            };
+            pages.push(PageSummary {
+                id,
+                number,
+                rev: m.map_or(0, |m| m.rev),
+                strokes: m.map_or(0, |m| m.strokes),
+                ink_bottom: m.map_or(0.0, |m| m.ink_bottom),
+                background,
+            });
+        }
         Ok(Pages {
             course,
             section: section_ref(section, &entry),

@@ -22,6 +22,7 @@ use crate::api::ApiError;
 use crate::enums::{HighlighterId, InkId, PaperFormat, PaperPattern, SectionKind, Tool};
 use crate::id::{DocId, Id, SectionId, SessionId, StrokeId, UserId};
 use crate::import::{ImportReport, ImportV03};
+use crate::pdf::{BlobRead, PdfImport, PdfImported};
 use crate::wire::Binary;
 
 // ---------------------------------------------------------------------------------------------
@@ -470,6 +471,10 @@ pub struct PageSummary {
     /// The lowest point of its ink in page units after transforms, 0 without ink; endless paper
     /// grows to it.
     pub ink_bottom: f32,
+    /// Its PDF background (a slide), absent without one. The UI draws page `page` of the PDF
+    /// `blob` (read with `blob.read`) into `rect`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<PageBackground>,
 }
 
 /// Moves a page to the trash.
@@ -1477,6 +1482,11 @@ api! {
     /// Imports notes of Paigares 0.3 (the version before the rebuild) from a folder and checks
     /// the result.
     command "import.legacy" ImportV03 => ImportReport, no_undo;
+
+    /// Imports a PDF as slides: one page per PDF page at the end of a lecture.
+    command "pdf.import" PdfImport => PdfImported, undo;
+    /// Reads bytes of a stored blob (a PDF for pdf.js).
+    query_bin "blob.read" BlobRead => Binary, no_undo;
 }
 
 #[cfg(test)]
