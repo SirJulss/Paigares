@@ -1745,6 +1745,7 @@ export type Role = 'owner' | 'editor' | 'viewer';
 export type SearchFind = {
   /**
    * What the person typed; only the first [`QUERY_MAX`] characters and twelve words count.
+   * Fewer than [`QUERY_MIN`] characters other than spaces find nothing.
    * Words are matched in any order; every word must match.
    */
   text: string;
