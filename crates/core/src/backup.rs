@@ -1186,11 +1186,13 @@ mod tests {
             .collect()
     }
 
-    /// Review findings C3 and the recheck: a killed backup's hidden directory is removed by the
-    /// next backup to the same target. Leftovers of other targets (another backup may be just
-    /// starting them), a run that still holds its lock and a look-alike without the mark stay.
+    /// Review finding C3 and the rechecks of PR 35: a backup removes what killed backups left
+    /// in its parent, for any target (a dated nightly name never comes back): a directory with
+    /// a free lock file, marked or not (killed before the mark), and a marked one whose lock
+    /// file is gone. A run that still holds its lock, a directory without mark or lock file and
+    /// names a backup never makes stay.
     #[test]
-    fn the_next_backup_to_a_target_removes_only_its_own_leftovers() {
+    fn the_next_backup_removes_what_killed_runs_left() {
         let dir = tempfile::tempdir().unwrap();
         let data = dir.path().join("data");
         data_dir(&data, "id");
@@ -1211,17 +1213,25 @@ mod tests {
             assert!(killed.is_err());
         };
         kill("a");
-        kill("e");
+        kill("nightly-2026-12-18");
         // Two directories, each with its lock file.
         assert_eq!(hidden(&shelf).len(), 4);
-        let other = hidden(&shelf)
-            .into_iter()
-            .find(|n| n.starts_with(".e.") && !n.ends_with(LOCK_SUFFIX))
-            .unwrap();
-        // A run that is still going (its lock held) and a directory that is not ours.
-        let running = hidden_beside(&shelf.join("a"), "partial").unwrap();
-        let foreign = shelf.join(".a.partial-1-2");
-        fs::create_dir(&foreign).unwrap();
+        // Killed after the directory was made, before its mark: empty, lock file free.
+        fs::create_dir(shelf.join(".b.partial-11-22-3")).unwrap();
+        fs::write(shelf.join(".b.partial-11-22-3.lock"), "").unwrap();
+        // Marked, its lock file gone (a copy a failed run left behind).
+        fs::create_dir(shelf.join(".c.partial-11-22-4")).unwrap();
+        fs::write(shelf.join(".c.partial-11-22-4").join(TEMP_MARK), "").unwrap();
+        // A lock file whose directory is gone.
+        fs::write(shelf.join(".f.partial-11-22-6.lock"), "").unwrap();
+        // Stays: a run that is still going, a directory with neither mark nor lock file, and
+        // names that are not a run's.
+        let running = hidden_beside(&shelf.join("g"), "partial").unwrap();
+        fs::create_dir(shelf.join(".d.partial-11-22-5")).unwrap();
+        for foreign in [".a.partial-1-2", ".a.partial-x-1-2", ".h.partial-1-2-3-4"] {
+            fs::create_dir(shelf.join(foreign)).unwrap();
+            fs::write(shelf.join(foreign).join(TEMP_MARK), "").unwrap();
+        }
         backup(&req("a")).unwrap();
         let mut left = hidden(&shelf);
         left.sort();
@@ -1234,9 +1244,10 @@ mod tests {
         let mut want = vec![
             format!("{running_name}{LOCK_SUFFIX}"),
             running_name,
+            ".d.partial-11-22-5".to_owned(),
             ".a.partial-1-2".to_owned(),
-            format!("{other}{LOCK_SUFFIX}"),
-            other,
+            ".a.partial-x-1-2".to_owned(),
+            ".h.partial-1-2-3-4".to_owned(),
         ];
         want.sort();
         assert_eq!(left, want);
@@ -1248,6 +1259,94 @@ mod tests {
             .unwrap()
             .ok
         );
+    }
+
+    /// Recheck of PR 35: a run that ends while its directory is still there (a copy a failed
+    /// restore leaves, a removal that failed) keeps the lock file, free, so a later sweep finds
+    /// the directory; a run whose directory is gone takes its lock file along.
+    #[test]
+    fn a_run_leaves_its_lock_file_while_its_directory_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let kept = hidden_beside(&dir.path().join("a"), "restore").unwrap();
+        let (kept_dir, kept_lock) = (kept.dir.clone(), kept.lock_path.clone());
+        kept.release();
+        assert!(kept_dir.is_dir());
+        let lock = File::open(&kept_lock).unwrap();
+        lock.try_lock().unwrap();
+        drop(lock);
+        let gone = hidden_beside(&dir.path().join("b"), "partial").unwrap();
+        let gone_lock = gone.lock_path.clone();
+        fs::remove_dir_all(&gone.dir).unwrap();
+        gone.release();
+        assert!(!gone_lock.exists());
+    }
+
+    /// Recheck of PR 35: while a restore runs, nothing writes into the data directory it is
+    /// replacing. The core of the app, the server or the importer, the hub and a backup all
+    /// stop with `error.restore_running`: here once inside the restore, and once against the
+    /// lock a restore keeps beside the directory (on Windows the only one while the directory
+    /// moves aside).
+    #[test]
+    fn nothing_writes_into_a_data_directory_a_restore_replaces() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source");
+        data_dir(&source, "NEW");
+        let backup_dir = dir.path().join("backup");
+        backup(&BackupCreate {
+            data: s(&source),
+            target: s(&backup_dir),
+        })
+        .unwrap();
+        let data = dir.path().join("data");
+        data_dir(&data, "OLD");
+        let running = |e: ApiError| assert_eq!(e.msg_key, "error.restore_running", "{e:?}");
+        let mut checked = false;
+        let r = restore_with(
+            &BackupRestore {
+                backup: s(&backup_dir),
+                data: s(&data),
+                replace: true,
+            },
+            &mut |at| {
+                if at == RestoreStep::Marked {
+                    running(Core::open(CoreRole::Device, &data).unwrap_err());
+                    running(crate::HubCore::open_dir(&data).map(drop).unwrap_err());
+                    running(
+                        backup(&BackupCreate {
+                            data: s(&data),
+                            target: s(&data.with_file_name("during")),
+                        })
+                        .unwrap_err(),
+                    );
+                    checked = true;
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert!(r.restored && checked);
+        assert!(
+            !hidden(dir.path()).iter().any(|n| n.starts_with(".data.")),
+            "the restore leaves nothing beside the data directory"
+        );
+
+        // The lock beside the directory alone, as a restore holds it on Windows.
+        let gate = dir.path().join(".data.restoring");
+        let held = File::create(&gate).unwrap();
+        held.try_lock().unwrap();
+        running(Core::open(CoreRole::Device, &data).unwrap_err());
+        running(crate::HubCore::open_dir(&data).map(drop).unwrap_err());
+        running(
+            backup(&BackupCreate {
+                data: s(&data),
+                target: s(&dir.path().join("during")),
+            })
+            .unwrap_err(),
+        );
+        drop(held);
+        // A lock file a killed restore left is free and stops nobody.
+        drop(Core::open(CoreRole::Device, &data).unwrap());
+        drop(crate::HubCore::open_dir(&data).unwrap());
     }
 
     /// Recheck finding: a marked copy left by a restore killed before it moved the earlier
