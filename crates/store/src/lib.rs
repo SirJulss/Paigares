@@ -30,7 +30,7 @@ use std::io::{Read, Seek};
 use paigares_model::{DocId, Hash, UserId};
 
 pub use blob::FsBlobStore;
-pub use db::{Db, SCHEMA_VERSION};
+pub use db::{Db, SCHEMA_VERSION, SchemaObject, expected_schema};
 pub use docs::{DocRow, Op};
 
 /// Position of an update in a document's local log.

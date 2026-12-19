@@ -141,7 +141,7 @@ impl Db {
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
         conn.busy_timeout(Duration::from_secs(5))?;
-        conn.execute_batch("PRAGMA query_only=1;")?;
+        conn.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA query_only=1;")?;
         let found = user_version(&conn)?;
         if found > SCHEMA_VERSION {
             return Err(StoreError::TooNew {
@@ -166,6 +166,12 @@ impl Db {
         Ok(lines)
     }
 
+    /// Every object of the schema (tables, indexes, triggers, views), sorted, read from
+    /// `sqlite_schema` without running any of them.
+    pub fn schema_objects(&self) -> Result<Vec<SchemaObject>, StoreError> {
+        schema_objects(&self.conn())
+    }
+
     /// An in-memory database, for tests and throwaway replicas.
     pub fn open_in_memory() -> Result<Db, StoreError> {
         Db::init(Connection::open_in_memory()?, None, None)
@@ -173,7 +179,10 @@ impl Db {
 
     fn init(conn: Connection, path: Option<PathBuf>, lock: Option<File>) -> Result<Db, StoreError> {
         conn.busy_timeout(Duration::from_secs(5))?;
-        conn.execute_batch("PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;")?;
+        // Views and triggers never call functions with side effects, whoever wrote the file.
+        conn.execute_batch(
+            "PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF;",
+        )?;
         migrate(&conn)?;
         conn.set_prepared_statement_cache_capacity(32);
         Ok(Db {
@@ -292,6 +301,35 @@ impl Db {
     ) -> rusqlite::Result<T> {
         f(&self.conn())
     }
+}
+
+/// One row of `sqlite_schema`: type, name, table and the SQL that created it.
+pub type SchemaObject = (String, String, String, Option<String>);
+
+fn schema_objects(conn: &Connection) -> Result<Vec<SchemaObject>, StoreError> {
+    let mut stmt = conn.prepare(
+        "SELECT type, name, tbl_name, sql FROM sqlite_schema ORDER BY type, name, tbl_name",
+    )?;
+    let rows = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .collect::<Result<_, _>>()?;
+    Ok(rows)
+}
+
+/// The schema objects of a database this build's migrations brought to `version`: what a backup
+/// of that version must hold, nothing more and nothing different.
+pub fn expected_schema(version: u32) -> Result<Vec<SchemaObject>, StoreError> {
+    if version > SCHEMA_VERSION {
+        return Err(StoreError::TooNew {
+            found: version,
+            known: SCHEMA_VERSION,
+        });
+    }
+    let conn = Connection::open_in_memory()?;
+    for sql in MIGRATIONS.iter().take(version as usize) {
+        conn.execute_batch(sql)?;
+    }
+    schema_objects(&conn)
 }
 
 pub(crate) fn user_version(conn: &Connection) -> Result<u32, StoreError> {
@@ -501,6 +539,30 @@ mod tests {
         let again = Db::open(&path).unwrap();
         assert_eq!(again.schema_version().unwrap(), SCHEMA_VERSION);
         assert_eq!(again.get("k").unwrap().as_deref(), Some(&b"v"[..]));
+    }
+
+    /// A database this build made has exactly the expected schema, and views and triggers in
+    /// it never call untrusted functions.
+    #[test]
+    fn the_schema_is_what_the_migrations_make() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(&dir.path().join("library.sqlite")).unwrap();
+        let found = db.schema_objects().unwrap();
+        assert_eq!(found, expected_schema(SCHEMA_VERSION).unwrap());
+        assert!(found.iter().any(|o| o.0 == "table" && o.1 == "updates"));
+        assert!(expected_schema(SCHEMA_VERSION + 1).is_err());
+        let trusted: i64 = db
+            .with_conn(|c| c.query_row("PRAGMA trusted_schema", [], |r| r.get(0)))
+            .unwrap();
+        assert_eq!(trusted, 0);
+        db.with_conn(|c| {
+            c.execute_batch("CREATE TRIGGER t AFTER INSERT ON meta BEGIN SELECT 1; END;")
+        })
+        .unwrap();
+        assert_ne!(
+            db.schema_objects().unwrap(),
+            expected_schema(SCHEMA_VERSION).unwrap()
+        );
     }
 
     #[test]

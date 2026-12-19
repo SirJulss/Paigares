@@ -127,6 +127,23 @@ fn cannot(what: &str, e: &paigares_model::ApiError) -> ExitCode {
             "the data directory is not empty; add --replace to move it aside".to_owned()
         }
         "error.restore_not_a_directory" => "the data path is not a directory".to_owned(),
+        "error.restore_not_paigares" => {
+            "the folder is not a Paigares data directory; --replace only moves an empty folder \
+             or a data directory aside"
+                .to_owned()
+        }
+        "error.restore_unfinished" => format!(
+            "the restore stopped half way and could not put the earlier data directory back; \
+             the checked copy waits beside it, and the next start of the app or server, or the \
+             next restore, puts it in place{}",
+            match e.params.get("aside") {
+                Some(paigares_model::ErrorParam::Text(a)) => format!(
+                    "; the earlier data directory is {}",
+                    paigares_model::backup::escape(a)
+                ),
+                _ => String::new(),
+            }
+        ),
         "error.backup_changed" => "the backup changed while it was copied".to_owned(),
         _ => format!("{e} {:?}", e.params),
     };
@@ -172,8 +189,9 @@ fn run_verify(args: VerifyArgs) -> ExitCode {
     }
 }
 
-/// Exit codes: 0 when restored, 1 when the backup has a defect (nothing changed), 2 when the
-/// restore cannot run (nothing changed).
+/// Exit codes: 0 when restored, 1 when the backup has a defect, 2 when the restore cannot run.
+/// With 1 and 2 the data directory is as it was, except after `error.restore_unfinished`, whose
+/// message says where things are.
 fn run_restore(args: RestoreArgs) -> ExitCode {
     use paigares_model::backup::BackupRestore;
     match paigares_core::backup::restore(&BackupRestore {
