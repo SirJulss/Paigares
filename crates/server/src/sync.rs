@@ -36,7 +36,7 @@ use axum::http::HeaderMap;
 use axum::http::header::AUTHORIZATION;
 use axum::response::{IntoResponse, Response};
 use paigares_core::HubCore;
-use paigares_model::hub::{Authorized, DeviceAuth};
+use paigares_model::hub::{Authorized, DeviceAuth, DeviceInfo, DeviceRevoke, HubCall};
 use paigares_model::{ApiError, DeviceId, ErrorCode};
 use paigares_sync::{
     Author, ConnId, Frame, Hub, HubConfig, MAX_FRAME_BYTES, Out, PING_INTERVAL_MS,
@@ -227,6 +227,30 @@ impl Shared {
         self.report_backlogs();
         let outs = self.hub.tick(&mut self.store, now_ms());
         self.dispatch(outs);
+    }
+
+    /// Runs an operation of the server's command line and answers its JSON. A revocation
+    /// closes the connections of every device it reached ([`Shared::revoke`]).
+    pub fn call(&mut self, call: &HubCall) -> Result<serde_json::Value, ApiError> {
+        match call {
+            HubCall::DeviceRevoke(req) => {
+                let devices = self.revoke(req)?;
+                serde_json::to_value(devices).map_err(|e| {
+                    ApiError::new(ErrorCode::Internal).with_param("reason", e.to_string())
+                })
+            }
+            other => self.store.call(other),
+        }
+    }
+
+    /// Revokes a device and every device paired through it, and closes all their open
+    /// connections in the same step, from the list the store answers.
+    pub fn revoke(&mut self, req: &DeviceRevoke) -> Result<Vec<DeviceInfo>, ApiError> {
+        let devices = self.store.device_revoke(req)?;
+        for d in &devices {
+            self.revoked(d.id);
+        }
+        Ok(devices)
     }
 
     /// Tells the open connections of a revoked device and closes them.
