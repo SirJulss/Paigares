@@ -181,21 +181,35 @@ fn hash_of(bytes: Vec<u8>) -> rusqlite::Result<Hash> {
 }
 
 /// The lines a document contributes, as stored now.
-fn source_lines(tx: &Connection, doc: &IndexDoc) -> rusqlite::Result<Vec<PdfLine>> {
+/// `count` source lines of a document from line `from` on: a title is one line.
+fn source_lines(
+    tx: &Connection,
+    doc: &IndexDoc,
+    from: u32,
+    count: u32,
+) -> rusqlite::Result<Vec<PdfLine>> {
     match &doc.source {
-        IndexSource::Title(t) => Ok(vec![PdfLine {
+        IndexSource::Title(t) if from == 0 && count > 0 => Ok(vec![PdfLine {
             text: t.clone(),
             rect: [0; 4],
         }]),
-        IndexSource::Pdf { blob, page } => page_lines(tx, *blob, *page),
+        IndexSource::Title(_) => Ok(Vec::new()),
+        IndexSource::Pdf { blob, page } => page_lines(tx, *blob, *page, from, count),
     }
 }
 
-fn page_lines(conn: &Connection, pdf: Hash, page: u32) -> rusqlite::Result<Vec<PdfLine>> {
+fn page_lines(
+    conn: &Connection,
+    pdf: Hash,
+    page: u32,
+    from: u32,
+    count: u32,
+) -> rusqlite::Result<Vec<PdfLine>> {
     conn.prepare_cached(
-        "SELECT text, x0, y0, x1, y1 FROM pdf_text WHERE pdf = ?1 AND page = ?2 ORDER BY line",
+        "SELECT text, x0, y0, x1, y1 FROM pdf_text WHERE pdf = ?1 AND page = ?2
+         ORDER BY line LIMIT ?4 OFFSET ?3",
     )?
-    .query_map(params![pdf.as_bytes(), page], |r| {
+    .query_map(params![pdf.as_bytes(), page, from, i64::from(count)], |r| {
         Ok(PdfLine {
             text: r.get(0)?,
             rect: [r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?],
@@ -274,33 +288,50 @@ fn shown_pdf(tx: &Connection, owner: &[u8]) -> rusqlite::Result<Option<Hash>> {
 /// Writes a document's place in the index and its entries; answers the PDF it showed before,
 /// when that was another.
 pub(crate) fn index(tx: &Connection, doc: &IndexDoc) -> rusqlite::Result<Option<Hash>> {
+    index_lines(tx, doc, 0, u32::MAX, true)
+}
+
+/// Writes part of a document's entries (see [`crate::Op::IndexLines`]); answers the PDF it
+/// showed before, when that was another.
+pub(crate) fn index_lines(
+    tx: &Connection,
+    doc: &IndexDoc,
+    from: u32,
+    count: u32,
+    last: bool,
+) -> rusqlite::Result<Option<Hash>> {
     let owner = doc.owner.0.as_bytes();
-    let before = shown_pdf(tx, owner)?;
     let (kind, title, pdf, pdf_page) = match &doc.source {
         IndexSource::Title(t) => (KIND_TITLE, Some(t.as_str()), None, None),
         IndexSource::Pdf { blob, page } => (KIND_PDF, None, Some(*blob), Some(*page)),
     };
-    tx.prepare_cached(
-        "INSERT INTO search_doc(owner, kind, course, page, title, pdf, pdf_page)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-         ON CONFLICT(owner) DO UPDATE SET kind = excluded.kind, course = excluded.course,
-           page = excluded.page, title = excluded.title, pdf = excluded.pdf,
-           pdf_page = excluded.pdf_page",
-    )?
-    .execute(params![
-        owner,
-        kind,
-        doc.course.0.as_bytes(),
-        doc.page.as_ref().map(|p| p.0.as_bytes().as_slice()),
-        title,
-        pdf.as_ref().map(|p| p.as_bytes().as_slice()),
-        pdf_page
-    ])?;
-    drop_entries(tx, owner)?;
-    for line in source_lines(tx, doc)? {
+    let mut before = None;
+    if from == 0 {
+        before = shown_pdf(tx, owner)?;
+        tx.prepare_cached(
+            "INSERT INTO search_doc(owner, kind, course, page, title, pdf, pdf_page)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(owner) DO UPDATE SET kind = excluded.kind, course = excluded.course,
+               page = excluded.page, title = excluded.title, pdf = excluded.pdf,
+               pdf_page = excluded.pdf_page",
+        )?
+        .execute(params![
+            owner,
+            kind,
+            doc.course.0.as_bytes(),
+            doc.page.as_ref().map(|p| p.0.as_bytes().as_slice()),
+            title,
+            pdf.as_ref().map(|p| p.as_bytes().as_slice()),
+            pdf_page
+        ])?;
+        drop_entries(tx, owner)?;
+    }
+    for line in source_lines(tx, doc, from, count)? {
         add_entry(tx, owner, &line, pdf.is_some())?;
     }
-    undirty(tx, owner)?;
+    if last {
+        undirty(tx, owner)?;
+    }
     Ok(before.filter(|b| Some(*b) != pdf))
 }
 
@@ -334,6 +365,9 @@ pub(crate) fn pdf_text(
     whole: bool,
 ) -> rusqlite::Result<()> {
     let blob = pdf.as_bytes();
+    // New text: whatever page showed this PDF before, its text is wanted again.
+    tx.prepare_cached("DELETE FROM pdf_gone WHERE pdf = ?1")?
+        .execute([blob])?;
     if whole {
         tx.prepare_cached("DELETE FROM pdf_text WHERE pdf = ?1")?
             .execute([blob])?;
@@ -366,33 +400,62 @@ pub(crate) fn pdf_text(
 }
 
 /// Deletes the text of the PDFs (`only` these, or all) that no indexed document shows, unless a
-/// changed document waits to be indexed: it may show one of them.
-pub(crate) fn pdf_gc(tx: &Connection, only: Option<&[Hash]>) -> rusqlite::Result<()> {
+/// changed document waits to be indexed: it may show one of them. Then the PDFs of `only` are
+/// remembered in `pdf_gone` for the next full sweep. A full sweep keeps the text of the PDFs in
+/// `keep` (their blob is stored, so pages may show them later) unless a page showed them and
+/// went.
+pub(crate) fn pdf_gc(
+    tx: &Connection,
+    only: Option<&[Hash]>,
+    keep: &[Hash],
+) -> rusqlite::Result<()> {
     let waiting: bool = tx
         .prepare_cached("SELECT EXISTS(SELECT 1 FROM search_dirty WHERE reload = 1)")?
         .query_row([], |r| r.get(0))?;
     if waiting {
+        if let Some(pdfs) = only {
+            let mut gone =
+                tx.prepare_cached("INSERT INTO pdf_gone(pdf) VALUES (?1) ON CONFLICT DO NOTHING")?;
+            for pdf in pdfs {
+                gone.execute([pdf.as_bytes()])?;
+            }
+        }
         return Ok(());
     }
+    let mut del = tx.prepare_cached(
+        "DELETE FROM pdf_text WHERE pdf = ?1
+         AND NOT EXISTS (SELECT 1 FROM search_doc WHERE pdf = ?1)",
+    )?;
     match only {
         Some(pdfs) => {
-            let mut del = tx.prepare_cached(
-                "DELETE FROM pdf_text WHERE pdf = ?1
-                 AND NOT EXISTS (SELECT 1 FROM search_doc WHERE pdf = ?1)",
-            )?;
             for pdf in pdfs {
                 del.execute([pdf.as_bytes()])?;
             }
         }
         None => {
-            tx.prepare_cached(
-                "DELETE FROM pdf_text
-                 WHERE pdf NOT IN (SELECT pdf FROM search_doc WHERE pdf IS NOT NULL)",
-            )?
-            .execute([])?;
+            let gone: Vec<Hash> = tx
+                .prepare_cached("SELECT pdf FROM pdf_gone")?
+                .query_map([], |r| hash_of(r.get(0)?))?
+                .collect::<Result<_, _>>()?;
+            for pdf in orphans(tx)? {
+                if gone.contains(&pdf) || !keep.contains(&pdf) {
+                    del.execute([pdf.as_bytes()])?;
+                }
+            }
+            tx.prepare_cached("DELETE FROM pdf_gone")?.execute([])?;
         }
     }
     Ok(())
+}
+
+/// PDFs with stored text that no indexed document shows.
+fn orphans(conn: &Connection) -> rusqlite::Result<Vec<Hash>> {
+    conn.prepare_cached(
+        "SELECT DISTINCT pdf FROM pdf_text
+         WHERE pdf NOT IN (SELECT pdf FROM search_doc WHERE pdf IS NOT NULL) ORDER BY pdf",
+    )?
+    .query_map([], |r| hash_of(r.get(0)?))?
+    .collect()
 }
 
 /// Every `search_doc` row.
@@ -477,7 +540,21 @@ impl Db {
 
     /// The lines stored for page `page` (from 1) of the PDF `pdf`.
     pub fn pdf_page_text(&self, pdf: Hash, page: u32) -> Result<Vec<PdfLine>, StoreError> {
-        Ok(page_lines(&self.conn(), pdf, page)?)
+        Ok(page_lines(&self.conn(), pdf, page, 0, u32::MAX)?)
+    }
+
+    /// PDFs with stored text that no indexed document shows.
+    pub fn pdf_orphans(&self) -> Result<Vec<Hash>, StoreError> {
+        Ok(orphans(&self.conn())?)
+    }
+
+    /// How many lines of a PDF page are stored.
+    pub fn pdf_line_count(&self, pdf: Hash, page: u32) -> Result<u32, StoreError> {
+        let n: u32 = self
+            .conn()
+            .prepare_cached("SELECT count(*) FROM pdf_text WHERE pdf = ?1 AND page = ?2")?
+            .query_row(params![pdf.as_bytes(), page], |r| r.get(0))?;
+        Ok(n)
     }
 
     /// PDFs with stored text.
@@ -618,10 +695,11 @@ impl Db {
             );
         }
         let filter = fts_filter(&q, &found);
-        // Every document's place once (a few thousand rows), ranked by the caller; the entries
-        // then need no join, which a query without a filter would pay on every line.
+        // Every document's place once (a few thousand rows); the entries then need no join,
+        // which a query without a filter would pay on every line. Only documents with a
+        // matching line are ranked by the caller.
         let course = query.course;
-        let mut places: HashMap<Vec<u8>, Option<(Place, RankKey)>> = HashMap::new();
+        let mut places: HashMap<Vec<u8>, Place> = HashMap::new();
         {
             let mut docs =
                 conn.prepare_cached("SELECT owner, kind, course, page FROM search_doc")?;
@@ -639,14 +717,12 @@ impl Db {
                         PlaceKind::Pdf
                     },
                 };
-                let at = if course.is_none_or(|c| c == place.course) {
-                    rank(&place).map(|key| (place, key))
-                } else {
-                    None
-                };
-                places.insert(owner, at);
+                if course.is_none_or(|c| c == place.course) {
+                    places.insert(owner, place);
+                }
             }
         }
+        let mut ranked: HashMap<DocId, Option<RankKey>> = HashMap::new();
         let sql = format!(
             "SELECT s.id, s.owner, s.norm, CASE WHEN ?2 THEN s.text ELSE '' END FROM {}",
             if filter.is_some() {
@@ -659,29 +735,43 @@ impl Db {
         let mut rows = stmt.query(params![filter, q.words.len() > 1])?;
         while let Some(r) = rows.next()? {
             let owner = r.get_ref(1)?.as_blob().map_err(rusqlite::Error::from)?;
-            let Some(Some((place, key))) = places.get(owner).copied() else {
+            let Some(&place) = places.get(owner) else {
                 continue;
             };
+            // A page has its best line already: no other line can beat it.
+            if best
+                .get(&HitId::Doc(place.owner))
+                .is_some_and(|b| b.score >= text::SCORE_MAX)
+            {
+                continue;
+            }
             let norm = r.get_ref(2)?.as_str().map_err(rusqlite::Error::from)?;
             let full = r.get_ref(3)?.as_str().map_err(rusqlite::Error::from)?;
             let title = place.kind == PlaceKind::Title;
             let Some(score) = q.score(norm, full, title, &found) else {
                 continue;
             };
-            offer(
-                HitId::Doc(place.owner),
-                Best {
-                    score,
-                    key,
-                    place,
-                    row: Some(r.get(0)?),
-                    label: None,
-                },
-            );
+            let key = *ranked.entry(place.owner).or_insert_with(|| rank(&place));
+            let Some(key) = key else {
+                continue;
+            };
+            let id = HitId::Doc(place.owner);
+            if best.get(&id).is_none_or(|had| score > had.score) {
+                best.insert(
+                    id,
+                    Best {
+                        score,
+                        key,
+                        place,
+                        row: Some(r.get(0)?),
+                        label: None,
+                    },
+                );
+            }
         }
         drop(rows);
         let mut hits: Vec<(HitId, Best)> = best.into_iter().collect();
-        hits.sort_by(|(ia, a), (ib, b)| {
+        let order = |(ia, a): &(HitId, Best), (ib, b): &(HitId, Best)| {
             b.score
                 .cmp(&a.score)
                 .then_with(|| a.key.cmp(&b.key))
@@ -692,8 +782,15 @@ impl Db {
                     (HitId::Doc(_), HitId::Label(_)) => std::cmp::Ordering::Greater,
                     (HitId::Doc(_), HitId::Doc(_)) => std::cmp::Ordering::Equal,
                 })
-        });
+        };
         let total = hits.len();
+        // Only the hits up to the end of the asked page need their order.
+        let end = query.offset.saturating_add(query.limit).min(total);
+        if end > 0 && end < total {
+            hits.select_nth_unstable_by(end - 1, order);
+            hits.truncate(end);
+        }
+        hits.sort_by(order);
         let mut entry =
             conn.prepare_cached("SELECT text, x0, y0, x1, y1 FROM search_src WHERE id = ?1")?;
         let mut out = Vec::new();

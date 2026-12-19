@@ -37,8 +37,10 @@ const MIGRATIONS: &[&str] = &[
     // data), `search_src` one entry per title or PDF line with its words in `norm`, `search_fts`
     // the trigram index over `norm`, `search_vocab` the words with their counts, and
     // `search_dirty` the documents the index has not caught up with (`reload`: the document
-    // changed, not only its text). Every document is waiting at first, so a database from
-    // before the index is indexed in the background, never while it opens.
+    // changed, not only its text), and `pdf_gone` the PDFs that lost their last showing page
+    // while others waited (their text goes at the next full sweep). Every document is waiting at
+    // first, so a database from before the index is indexed in the background, never while it
+    // opens.
     "CREATE TABLE search_doc(
        owner BLOB PRIMARY KEY, kind INT NOT NULL, course BLOB NOT NULL, page BLOB,
        title TEXT, pdf BLOB, pdf_page INT) WITHOUT ROWID;
@@ -59,6 +61,7 @@ const MIGRATIONS: &[&str] = &[
      END;
      CREATE TABLE search_vocab(word TEXT PRIMARY KEY, n INT NOT NULL) WITHOUT ROWID;
      CREATE TABLE search_dirty(owner BLOB PRIMARY KEY, reload INT NOT NULL) WITHOUT ROWID;
+     CREATE TABLE pdf_gone(pdf BLOB PRIMARY KEY) WITHOUT ROWID;
      INSERT INTO search_dirty(owner, reload) SELECT id, 1 FROM docs;
      INSERT INTO meta(k, v) VALUES ('search.version', 1);",
 ];

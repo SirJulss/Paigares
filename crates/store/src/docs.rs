@@ -99,6 +99,20 @@ pub enum Op {
     },
     /// Sets what a document contributes to the search index; it is no longer waiting.
     Index(IndexDoc),
+    /// Writes part of a document's entries: its place and the first lines when `from` is 0
+    /// (the old entries go), then `count` lines of the page from line `from` on. With `last` the
+    /// document no longer waits; otherwise it still does, and the next part follows. A large
+    /// page so is indexed in short transactions.
+    IndexLines {
+        /// The document's place and source.
+        doc: IndexDoc,
+        /// The first line (0 starts over).
+        from: u32,
+        /// How many lines.
+        count: u32,
+        /// The document is complete with this part.
+        last: bool,
+    },
     /// Removes a document from the search index; it is no longer waiting.
     Unindex {
         /// The document.
@@ -122,8 +136,12 @@ pub enum Op {
         whole: bool,
     },
     /// Deletes the text of every PDF that no indexed page shows, unless documents wait to be
-    /// indexed again (one of them may show it).
-    PdfGc,
+    /// indexed again (one of them may show it). The text of a PDF in `keep` stays (its blob is
+    /// stored: pages may show it later), unless a page showed it and went.
+    PdfGc {
+        /// PDFs whose text stays though no page shows them.
+        keep: Vec<Hash>,
+    },
 }
 
 fn id_of(bytes: Vec<u8>) -> rusqlite::Result<Id> {
@@ -199,14 +217,18 @@ impl Db {
             apply_one(&tx, op, &mut gone)?;
         }
         if !gone.is_empty() {
-            search::pdf_gc(&tx, Some(&gone))?;
+            search::pdf_gc(&tx, Some(&gone), &[])?;
         }
         tx.commit()?;
         drop(conn);
         let searched = |op: &Op| {
             matches!(
                 op,
-                Op::Index(_) | Op::Unindex { .. } | Op::PdfGc | Op::Delete { .. }
+                Op::Index(_)
+                    | Op::IndexLines { .. }
+                    | Op::Unindex { .. }
+                    | Op::PdfGc { .. }
+                    | Op::Delete { .. }
             )
         };
         if ops.iter().any(searched) {
@@ -357,10 +379,16 @@ fn apply_one(tx: &Transaction<'_>, op: &Op, gone: &mut Vec<Hash>) -> Result<(), 
             gone.extend(search::unindex(tx, *doc)?);
         }
         Op::Index(doc) => gone.extend(search::index(tx, doc)?),
+        Op::IndexLines {
+            doc,
+            from,
+            count,
+            last,
+        } => gone.extend(search::index_lines(tx, doc, *from, *count, *last)?),
         Op::Unindex { doc } => gone.extend(search::unindex(tx, *doc)?),
         Op::IndexDirty { doc, reload } => search::dirty(tx, *doc, *reload)?,
         Op::PdfText { pdf, pages, whole } => search::pdf_text(tx, *pdf, pages, *whole)?,
-        Op::PdfGc => search::pdf_gc(tx, None)?,
+        Op::PdfGc { keep } => search::pdf_gc(tx, None, keep)?,
         Op::KvPut { key, value } => {
             tx.prepare_cached(
                 "INSERT INTO device_kv(k, v) VALUES (?1, ?2)
