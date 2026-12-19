@@ -74,6 +74,9 @@ libm = "0.2.15"
 # the tree through Tauri, rusqlite and others.
 libc = "0.2.191"
 blake3 = "1.8.9"
+# Free space of a file system (statvfs, GetDiskFreeSpaceExW) without unsafe code of ours, for
+# the store's one-time switch to incremental vacuum (ADR-0045).
+fs4 = { version = "1.1.1", default-features = false }
 loro = "=1.20.0"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 # ts-rs ignores `serde(transparent)` and `serde(other)` with a warning per type; the generated

@@ -139,6 +139,9 @@ pub trait Backing: Send {
     fn tidy(&mut self) -> Result<(), BackingError> {
         Ok(())
     }
+    /// Long housekeeping that rewrites the storage (a database of an earlier version switched
+    /// to giving free space back). Called only when nobody writes.
+    fn convert(&mut self) {}
     /// A device setting.
     fn kv_get(&mut self, key: &str) -> Result<Option<Vec<u8>>, BackingError>;
     /// Stores a blob (a PDF, later photos) under its BLAKE3 hash, durably; storing the same

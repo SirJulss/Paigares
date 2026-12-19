@@ -42,6 +42,7 @@ libc.workspace = true
 
 [dev-dependencies]
 paigares-testkit.workspace = true
+rusqlite.workspace = true
 proptest.workspace = true
 tempfile.workspace = true
 
