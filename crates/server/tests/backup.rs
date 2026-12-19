@@ -125,8 +125,19 @@ fn a_killed_backup_never_looks_complete() {
             backing.blob_put(&blob).unwrap();
         }
     }
-    let mut complete = 0;
-    for (n, delay_ms) in [0u64, 2, 5, 10, 20, 40, 80, 160].into_iter().enumerate() {
+    let (mut complete, mut unfinished) = (0, 0);
+    // `None`: no kill, the run ends by itself; so at least one backup is complete.
+    let delays = [
+        Some(0u64),
+        Some(2),
+        Some(5),
+        Some(10),
+        Some(20),
+        Some(40),
+        Some(80),
+        None,
+    ];
+    for (n, delay_ms) in delays.into_iter().enumerate() {
         let target = dir.path().join(format!("backup-{n}"));
         let mut child = Command::new(env!("CARGO_BIN_EXE_paigares"))
             .arg("backup")
@@ -135,18 +146,31 @@ fn a_killed_backup_never_looks_complete() {
             .stdout(std::process::Stdio::null())
             .spawn()
             .unwrap();
-        std::thread::sleep(Duration::from_millis(delay_ms));
-        // SIGKILL on Unix: no clean-up runs.
-        let _ = child.kill();
-        let _ = child.wait();
+        if let Some(ms) = delay_ms {
+            std::thread::sleep(Duration::from_millis(ms));
+            // SIGKILL on Unix: no clean-up runs.
+            let _ = child.kill();
+        }
+        let status = child.wait().unwrap();
+        if delay_ms.is_none() {
+            assert!(status.success());
+        }
         if target.exists() {
             complete += 1;
             let out = paigares(&[Path::new("verify"), &target]);
-            assert_eq!(out.status.code(), Some(0), "{delay_ms} ms: {}", text(&out));
+            assert_eq!(
+                out.status.code(),
+                Some(0),
+                "{delay_ms:?} ms: {}",
+                text(&out)
+            );
+        } else {
+            unfinished += 1;
         }
     }
-    // At least the first kills land before the end, so something was left unfinished.
-    assert!(complete < 8, "every backup finished before its kill");
+    // A kill after 0 ms always lands before the end; the run without a kill always finishes.
+    assert!(unfinished >= 1, "no kill landed before the end");
+    assert!(complete >= 1, "no backup finished");
 }
 
 #[test]
