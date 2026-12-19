@@ -1,0 +1,221 @@
+# Screen: PDF importieren (Import PDF)
+
+| Field | Value |
+| --- | --- |
+| Id | `pdf-import` |
+| Milestone | Test 2 (27 December 2026) |
+| Scope tier | v1 (plan, "Umfang": "PDF-Folien mit Schreibplatz darunter"); Test 2 brings "Datei wählen" and dropping into the window, not the "+" sheet (plan, 15 December 2026) |
+| Spec status | draft |
+| Beauty tier | rare (bar 8): every action of the new surfaces is W or R (ADR-0036). The ⋮ menus of two frequent screens gain one row each; their resting controls do not change (see "Changes to other specs") |
+| Depends on | `course`, `editor`, `library` (where the entries and the drop live); the PDF backend (page backgrounds, text extraction, blob store); `search` (the text found afterwards) |
+
+## Job
+
+In the first week of a course the student gets the slide PDF (about 3 MB, 30 pages) from the lecturer, mostly on the laptop. They drop it onto the window, or pick it with "Datei wählen", and want to write under the slides in the next lecture. Once per lecture; mouse, keyboard or finger and pen on the convertible. Wrong results here cost the evening before the lecture, so the screen says clearly what happened and keeps the notes safe.
+
+## Decision: its own screen or a change to Bibliothek or Kurs?
+
+Neither a page nor a change to the resting layout of a frequent screen. The import is an action with three short-lived surfaces (a drop hint, a progress card, a result toast), one tiny chooser, and two menu rows. Reasons, from the plan and `.ux-profile.md`:
+
+- The plan's flow table gives slides no screen: "drop the PDF onto the session: 0 steps, or + → PDF → file: 2 + file".
+- The plan keeps the "+" sheet for 0.6, and Bibliothek and Kurs hold no resting control for importing: an R or W action at rest is not allowed (P3), and the Kurs screen has three controls at rest by design.
+- A PDF belongs to a lecture, so the destination is known from where the student is. Only the library has no destination.
+
+So: a new spec for the surfaces, the registry action `pdf.import` in the ⋮ menu of Kurs and of the editor, and a drop target on the whole window of Bibliothek, Kurs and the editor. The two menu rows are the "visible alternative" to dragging (WCAG 2.5.7).
+
+## Pattern
+
+Skills: `vectorlab-ux-skills:page-patterns`, `vectorlab-ux-skills:surfaces`, `vectorlab-ux-skills:loaders`.
+
+- **Pattern:** surfaces, no page. The system file dialog for "Datei wählen"; an inline progress card; a toast; for the library only, a bottom sheet (compact) or anchored panel (medium, expanded) to choose the course.
+- **Where the pages go** (decided by where the student is; no destination field):
+
+| Where | Destination | Why |
+| --- | --- | --- |
+| Editor, any lecture | appended after the last page of the open lecture | never shifts a page the student wrote on; the plan's flow "drop onto the session" |
+| Kurs | a new lecture, numbered next, dated today, that holds the pages | the week-1 case: one PDF, one lecture. A student who wants the slides in an older lecture opens it and drops there |
+| Bibliothek | the chooser asks for the course (newest first, the first row preselected), then as Kurs | the library has no destination |
+| Einstellungen, Papierkorb, other screens | not a drop target; the drop is ignored and the webview never opens the file | the file would otherwise replace the app window |
+
+- **Pages made from the PDF:** a landscape slide becomes one page with the slide at the top, full width, and empty writable paper below it ("Schreibplatz darunter"); a portrait PDF page becomes one plain page with the PDF as its background. Pages with a PDF background are always light, with the light ink set (plan, "Folien- oder Fotohintergrund"). Layout and the `meta.bg` record belong to the PDF backend; this spec fixes what the student sees.
+- **Anatomy of the surfaces:**
+  1. **Drop hint**, while a file is dragged over the window (`dragenter` to `dragleave`; event-driven, no timer): a 2 px inset outline in `--accent` around the window area and one line in the middle on `--surface` with `--border`: "PDF hier ablegen: in Vorlesung 9" (editor), "PDF hier ablegen: neue Vorlesung" (Kurs), "PDF hier ablegen" (Bibliothek). Fades in through opacity (100 ms); with reduced motion it simply appears. Not shown while the pen is down.
+  2. **Progress card**, bottom edge of the window on compact, bottom end on wider widths, `--z-toast`, 360 px wide at most: the file name (truncated in the middle, so ".pdf" stays), the line "Seite 12 von 30", a 4 px bar filled by `transform: scaleX`, and the button Abbrechen. It is `role="status"`; the page behind stays usable, so a student can keep writing while a large deck imports. While the pen is down the card does not repaint, and it catches up at pen-up (plan, P5).
+  3. **Result toast**: "30 Seiten in Vorlesung 9" with the actions Öffnen and Rückgängig, 10 s, waits while the pen is down and for 2 s after. If the PDF held no text, a second line: "Die PDF enthält keinen Text. Die Suche findet darin nichts."
+  4. **Error card**, the progress card's place, stays until dismissed: the heading says what happened, one line what is safe, one way out, the button Schließen (and Erneut versuchen only where a retry can work).
+  5. **Course chooser** (Bibliothek drop only): the heading "In welchen Kurs?", the list of courses (72 dp rows as the library; fewer than 50 rows: a count line, above 50 the pager of the library, E3), the first row active, Enter picks, Esc cancels (the file is not imported). Under the heading the file name and page count ("Folien_VL3.pdf, 30 Seiten").
+- **Narrow line:** below 600 px the progress card and the toast are full width above the bottom edge (clear of the editor's bar and of the on-screen keyboard); the chooser is a bottom sheet. On touch there is no drag and drop, so "Datei wählen" in the ⋮ menu is the way, and it opens the Android or system picker.
+- **Left out in Test 2:** the "+" sheet's PDF entry (0.6), exercise sheets from a dropped PDF (0.6; the plan's "Blatt anlegen" flow), several files at once, dropping images, importing from a link, choosing a page range, a preview before the import.
+- **Page share:** not applicable; the card sits over the paper only at its edge and never over the writing area while the pen is down (it is dismissed from the pen path by not repainting).
+
+### Three concepts for what a drop does (CLAUDE.md, "An open design question")
+
+The plan says only "PDFs kommen über 'Datei wählen' oder Ziehen ins Fenster". The flow table counts a drop as 0 steps.
+
+| Concept | What happens | For | Against |
+| --- | --- | --- | --- |
+| A, always ask | A sheet opens with the file, a destination (new lecture or an existing one) and the button "PDF importieren" | The destination is always visible; one place for options later | One extra step on every drop (1 instead of 0); a dialog-like surface for a three-second job |
+| B, context decides, no question | The drop imports at once into the place the table above names; progress card, result toast with Rückgängig | 0 steps as in the flow table; the toast's undo makes a wrong choice cheap; fits "nothing pops up" | A wrong destination is learned from the toast; the library has no context |
+| C, context decides, ask only in the library | B for editor and Kurs, the chooser for the library | 0 steps where the context is clear; asks only where it must | Two behaviours to learn |
+
+Recommendation: C (this spec). Where the destination is known, B's speed counts and Rückgängig covers a mistake; the library has no destination, so the question is real there. If the owner's test shows wrong destinations, move to A.
+
+## Behaves
+
+Skills: `ui-ux-behaves:ui-ux` with `ui-ux-passive`, `ui-ux-active` and `ui-ux-dialog`.
+
+| Container | Behave key | Trigger | What the user sees |
+| --- | --- | --- | --- |
+| Window | `drop.hover` | a file is dragged over | the drop hint of the screen |
+| | `drop.rejected` | more than one file, or a file that is not a PDF | the error card: "Lege eine PDF nach der anderen ab." / "Das ist keine PDF." with "Paigares importiert hier nur PDFs." |
+| Entry | `action.pick` | `pdf.import` from ⋮ | the system file dialog, filtered to `.pdf`; cancel does nothing and returns focus to ⋮ |
+| Progress | `import.reading` | after the file is chosen | the progress card at once; "Seite 0 von 30" becomes "Seite 12 von 30" as the pages are read; before the page count is known the line says "PDF wird geöffnet" |
+| | `import.cancel` | Abbrechen | the card closes; nothing was added (the import is one change at the end); no toast |
+| | `import.done` | all pages saved | the card closes, the result toast shows; the pages exist in the lecture; thumbnails and the search index follow in idle time |
+| Errors | `import.tooLarge` | file over the blob limit or over the page limit | error card "Die PDF ist zu groß" and the numbers: "Sie hat 600 MB, erlaubt sind 512 MB." or "Sie hat 2.400 Seiten, erlaubt sind 2.000." Way out: "Teile die PDF in kleinere Dateien." Nothing was added |
+| | `import.unreadable` | corrupt, truncated or unsupported PDF | "Paigares kann diese PDF nicht lesen." and "Öffne sie in einem PDF-Programm und speichere sie neu." |
+| | `import.encrypted` | password-protected | "Die PDF ist mit einem Passwort geschützt." and "Entferne den Schutz und importiere sie erneut." |
+| | `import.saveFailed` | the store could not write (disk full, permission) | "Paigares konnte die Seiten nicht speichern. Es wurde nichts hinzugefügt." and "Gib Speicher frei und versuche es erneut." with Erneut versuchen. Existing notes are untouched (P2) |
+| | `import.interrupted` | the app closes or crashes mid-import | on the next start nothing of the import exists and no half lecture is shown (acceptance 6) |
+| Chooser | `table.ready` | Bibliothek drop | the course list; the first row active |
+| | `table.empty` | Bibliothek drop with no course | no chooser: the error card "Lege zuerst einen Kurs an." with the way out Kurs anlegen (the library's own action) |
+| Toast | `action.undo` | Rückgängig | the new pages (or the new lecture) go to the trash (E1: reversible, nothing is deleted); a toast "Import rückgängig gemacht." is not shown, the pages simply vanish and the trash holds them 30 days |
+
+Rules to check: while the pen is down nothing here interrupts or repaints (P5); no dialog (everything is reversible: Abbrechen before the end, Rückgängig after); errors state what is safe and offer one way out (P7); the file's content is never logged, and the file name stays out of crash reports.
+
+## Compare
+
+Skill: `ui-design-review:ui-compare`. No real product was opened. The comparison uses conventions: note apps either open a sheet that asks where to put a dropped file, or import into the open document and show a toast with undo. Paigares takes the second where the destination is known and the first (the chooser) only in the library, because the plan counts a drop as 0 steps.
+
+## Copy
+
+Skills: `design:ux-copy`, then an `unslop:unslop` pass on both languages. Proposed keys only; `packages/i18n` does not change in this pull request.
+
+| Key | Deutsch | English | Note |
+| --- | --- | --- | --- |
+| `action_pdf_import` | PDF importieren… | Import PDF… | menu row; the plan's "Datei wählen" is this action's file dialog; "…" because it asks for more input |
+| `pdf_drop_lecture` | PDF hier ablegen: in Vorlesung {number} | Drop the PDF here: into lecture {number} | drop hint, editor |
+| `pdf_drop_course` | PDF hier ablegen: neue Vorlesung | Drop the PDF here: new lecture | drop hint, Kurs |
+| `pdf_drop_library` | PDF hier ablegen | Drop the PDF here | drop hint, Bibliothek |
+| `pdf_choose_course_title` | In welchen Kurs? | Into which course? | chooser heading |
+| `pdf_choose_course_file` | {name}, {pages} Seiten | {name}, {pages} pages | plural |
+| `pdf_opening` | PDF wird geöffnet | Opening PDF | progress, before the page count is known |
+| `pdf_progress` | Seite {done} von {total} | Page {done} of {total} | progress |
+| `action_pdf_cancel` | Abbrechen | Cancel | existing key |
+| `toast_pdf_imported` | {count} Seiten in Vorlesung {number} | {count} pages in lecture {number} | plural; one: "1 Seite in Vorlesung 9" |
+| `pdf_no_text` | Die PDF enthält keinen Text. Die Suche findet darin nichts. | The PDF has no text. Search finds nothing in it. | second line of the toast |
+| `action_pdf_open` | Öffnen | Open | toast action, opens the first imported page |
+| `action_undo` | Rückgängig | Undo | existing key |
+| `error_pdf_multiple` | Lege eine PDF nach der anderen ab. | Drop one PDF at a time. | |
+| `error_pdf_not_pdf` | Das ist keine PDF. | That is not a PDF. | |
+| `error_pdf_not_pdf_body` | Paigares importiert hier nur PDFs. | Paigares imports only PDFs here. | |
+| `error_pdf_too_large` | Die PDF ist zu groß | The PDF is too large | heading |
+| `error_pdf_too_large_size` | Sie hat {size}, erlaubt sind {limit}. | It is {size}; the limit is {limit}. | sizes in MB |
+| `error_pdf_too_large_pages` | Sie hat {pages} Seiten, erlaubt sind {limit}. | It has {pages} pages; the limit is {limit}. | |
+| `error_pdf_too_large_way` | Teile die PDF in kleinere Dateien. | Split the PDF into smaller files. | way out |
+| `error_pdf_unreadable` | Paigares kann diese PDF nicht lesen. | Paigares can’t read this PDF. | heading |
+| `error_pdf_unreadable_way` | Öffne sie in einem PDF-Programm und speichere sie neu. | Open it in a PDF program and save it again. | way out |
+| `error_pdf_encrypted` | Die PDF ist mit einem Passwort geschützt. | The PDF is protected with a password. | heading |
+| `error_pdf_encrypted_way` | Entferne den Schutz und importiere sie erneut. | Remove the protection and import it again. | way out |
+| `error_pdf_save` | Paigares konnte die Seiten nicht speichern. Es wurde nichts hinzugefügt. | Paigares could not save the pages. Nothing was added. | |
+| `error_pdf_save_way` | Gib Speicher frei und versuche es erneut. | Free up space and try again. | |
+| `error_pdf_no_course` | Lege zuerst einen Kurs an. | Create a course first. | |
+| `action_retry` | Erneut versuchen | Try again | existing key |
+| `action_close` | Schließen | Close | existing key if present |
+
+Checks: du-form; every button starts with a verb; "Vorlesung 9", never "Termin"; no middle dots; no exclamation marks; no "Bitte". The limits come from the core's error as numbers; the screen never hard-codes 512 MB or 2,000 pages (architecture §6.4 gives `blob_max = 536870912` and `pdf_pages_max = 2000` as server defaults; the desktop core may differ).
+
+## Registry actions
+
+Every control comes from the action registry (ADR-0022). Frequency on this screen: M several times a minute, L every lecture, W weekly, R rarely.
+
+| Action id | Label de / en | Icon | Shortcut | Frequency here | Compact | Medium | Expanded | Visible when |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `pdf.import` | PDF importieren… / Import PDF… | file-input | Mod+O (apps) | W | menu | menu | menu | Kurs and editor, not read-only |
+| `pdf.cancel` | Abbrechen / Cancel | x | Esc | W | context | context | context | an import runs |
+| `pdf.open` | Öffnen / Open | arrow-right | – | W | toast | toast | toast | after an import |
+| `pdf.undo` | Rückgängig / Undo | undo-2 | Mod+Z while the toast is shown | W | toast | toast | toast | after an import, 10 s |
+| `pdf.retry` | Erneut versuchen / Try again | rotate-cw | – | R | context | context | context | after `import.saveFailed` |
+| `pdf.dismiss` | Schließen / Close | x | Esc | R | context | context | context | an error card shows |
+| `pdf.choose` | (the course rows) | – | Enter | W | content | content | content | chooser open |
+
+At rest these screens show nothing of the import: Kurs keeps its 3 controls, the editor its bar, the library its controls. `pdf.import` is registered once and placed in the ⋮ menu of Kurs (menu rows 3 → 4, budget 6) and of the editor. `pdf.cancel`, `pdf.open`, `pdf.undo`, `pdf.retry` and `pdf.dismiss` live on short-lived surfaces: the progress card shows 1 control, the toast 2, the error card 1 or 2, the chooser rows are list content (budget 6 per surface).
+
+| Width class | Controls added at rest | Budget |
+| --- | --- | --- |
+| Compact | 0 (during an import: 1 on the card) | ≤ 8 |
+| Medium | 0 | ≤ 12 |
+| Expanded | 0 | ≤ 12 |
+| Each context surface (card, toast, chooser) | ≤ 2 | ≤ 6 |
+
+Gestures on this screen and their visible substitute:
+
+| Gesture | Action | Visible substitute |
+| --- | --- | --- |
+| Drag a PDF onto the window | import | ⋮ › PDF importieren… (Kurs, editor), then the system file dialog |
+| Tap outside the chooser | cancel | Esc, and the chooser's close on compact (the sheet's own close button) |
+
+## States
+
+Every state is captured by `tools/beauty-shots` v2 with the demo data; mock names are proposals. A state without a screenshot fails the round (cap: Praktikabilität ≤ 6).
+
+| State | How to reach it | Screenshot name |
+| --- | --- | --- |
+| Menu row | ⋮ in Kurs and in the editor | `pdf-import-menu-course`, `pdf-import-menu-editor` |
+| Drop hint, editor | `?mock=dragover` on the editor | `pdf-import-drop-editor` |
+| Drop hint, Kurs and Bibliothek | same on the screens | `pdf-import-drop-course`, `pdf-import-drop-library` |
+| Chooser | drop in Bibliothek, `?mock=demo` | `pdf-import-choose` |
+| Progress | `?mock=pdf&latency=1500`, 12 of 30 | `pdf-import-progress` |
+| Result toast | the mock finishes | `pdf-import-done` |
+| Result with no text | `?mock=pdf-notext` | `pdf-import-no-text` |
+| Error, too large | `?mock=pdf-large` | `pdf-import-too-large` |
+| Error, unreadable | `?mock=pdf-corrupt` | `pdf-import-unreadable` |
+| Error, password | `?mock=pdf-encrypted` | `pdf-import-encrypted` |
+| Error, not saved | `?mock=pdf-savefail` | `pdf-import-save-failed` |
+| Error, not a PDF or several files | `?mock=pdf-notpdf` | `pdf-import-not-pdf` |
+| Offline | not applicable: the import is local; the text blob follows by sync | none |
+| Compact with the progress card | 412 × 915 | `pdf-import-progress-compact` |
+| Dark theme | every state above in `paigares-dark` | `*-dark` |
+
+## Acceptance criteria
+
+1. Given the editor open in lecture 8 with 4 pages, when the student drops a 30-page landscape PDF, then the pages 5 to 34 exist after the progress card, each with the slide at the top and empty paper below it, and the toast says "30 Seiten in Vorlesung 8" (0 steps, plan flow table).
+2. Given the Kurs screen, when the student drops the PDF, then a new lecture with the next number holds the 30 pages and Öffnen opens its first page. Given the library, the chooser appears first, the first row is active, Enter picks it, and the import then runs as on Kurs.
+3. Given ⋮ › PDF importieren… and a chosen file, the same import runs as for a drop; cancelling the file dialog changes nothing and returns focus to ⋮.
+4. While an import runs the student can keep writing on the open page; no stroke is delayed beyond budget row 4 (no frame over 50 ms while the pen is down), and the card does not repaint while the pen is down.
+5. Abbrechen during the import adds nothing; Rückgängig within 10 s puts the new pages or the new lecture into the trash and Ctrl+Z restores them; no ink on an older page changes in any case.
+6. After a crash or `kill -9` during an import, the next start shows no half-imported lecture and no orphaned pages; the notes written before are intact.
+7. A 600 MB file, a 2,400-page file, a corrupt file, a password-protected file and a write failure each show their own message with what is safe and one way out; nothing is added.
+8. A PDF without text shows the second toast line; a PDF with text is found by `search` once indexed.
+9. With the keyboard alone, ⋮, PDF importieren…, file dialog works; the card's Abbrechen is reachable by Tab and closes with Esc; the chooser is a listbox with the first row active.
+10. A screen reader announces the progress card as a status ("Seite 12 von 30", at most once every 10 pages, not every page), the toast on arrival, and each error with its heading.
+11. At 360, 412, 800, 1280 and 1920 px nothing scrolls sideways; the card and toast never cover the editor's bar; targets are 48 dp on touch and pen, 40 px with a mouse only; axe finds nothing serious or critical, light and dark.
+12. The webview never opens a dropped file itself, on any screen, including Einstellungen and the trash.
+
+## Performance
+
+Budget rows: 4 and 8 (writing and memory during an import: the import runs in a worker or the core, a 200 MB PDF stays inside row 8, plan SP-IPC-ANDROID); 5 (the drop hint, the chooser and the file dialog open within 100 ms); 9 (saving: the import is one change and one durable commit at the end); 12 (no timer or animation frame once the import is over). **A new hot path brings its measurement** (CLAUDE.md): proposal for a new row, "Import of a 30-page, 3 MB slide PDF: all pages writable ≤ 3 s on R1 desktop, nightly", to be agreed with the PDF backend (open question 3).
+
+## Beauty round
+
+Filled in after the round; evidence in `docs/reviews/pdf-import/<date>/`. Tier: rare, bar 8 (ADR-0036); it never blocks a release, and open findings become issues. The two menu rows in Kurs and editor are checked in those screens' own rounds.
+
+| Date | Loop | Tier (bar) | Minimalismus | Gesamtwirkung hell | Gesamtwirkung dunkel | Praktikabilität | Zu viel? | Result | Evidence |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| | 1 | rare (8) | | | | | | | |
+
+## Changes to other specs
+
+Needed in the build pull request, not made here so that this one touches only new files:
+
+- `course.md` and `editor.md`: one registry row `pdf.import` in the ⋮ menu and a new state "menu open" shot; the drop hint as a state. Resting controls do not change. Both are frequent screens, so their rounds re-run at bar 9 when their screenshots change.
+- `library.md`: a drop hint and the chooser as states. No resting control changes.
+
+## Open questions
+
+1. **What a drop does.** Three concepts above. Recommendation: C (context decides, the library asks). Needs the owner's yes because it fixes where slides go.
+2. **Where do slides land in an old lecture?** This spec appends after the last page of the open lecture. Options: append (this spec); insert after the current page; ask. Recommendation: append, because inserting shifts pages the student wrote on and the plan's slide pages are meant to be written under.
+3. **Budget row for the import.** Proposal in "Performance" (30 pages, 3 MB, writable ≤ 3 s on R1). The PDF backend should measure first; the owner sets the number.
+4. **Limits.** The screen shows the core's numbers. The server's defaults are 512 MB and 2,000 pages; the desktop's own limit and the phone's (200 MB test in SP-IPC-ANDROID) may be lower. The backend agent reports them.
+5. **Undo for an import.** Rückgängig puts the pages into the trash (30 days). Options: that; delete outright (not allowed by E1's logic: nothing here is destructive, and ink may have been written already). Recommendation: the trash.
+6. **Name of the lecture.** The imported file name could become the lecture's title ("Folien VL3"). The plan gives lectures no title in Test 1. Recommendation: no title; the search finds slide text anyway. Revisit with the sheets in 0.6.
