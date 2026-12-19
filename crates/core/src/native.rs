@@ -149,6 +149,10 @@ impl Backing for SqliteBacking {
         self.db.compact_head(doc, snapshot).map_err(error)
     }
 
+    fn convert(&mut self) {
+        self.db.convert();
+    }
+
     fn tidy(&mut self) -> Result<(), BackingError> {
         // 1 MiB of free pages at SQLite's 4 KiB page size.
         self.db.tidy(256).map(|_| ()).map_err(error)

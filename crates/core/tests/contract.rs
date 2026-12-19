@@ -1614,6 +1614,51 @@ fn a_page_leaving_memory_folds_its_tail() {
     assert_eq!(w.ids_on(c.page), ids);
 }
 
+/// Review finding: switching a database of an earlier version to incremental vacuum (a
+/// `VACUUM`, plus a probe of free space) ran in the turn of `position.set`, so the next stroke
+/// save waited for it. It runs only when the last window closes its session.
+#[test]
+fn an_old_database_is_rewritten_only_when_no_window_is_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join(paigares_core::DATABASE_FILE);
+    {
+        // A file of an earlier version: WAL, no auto_vacuum, not empty.
+        let c = rusqlite::Connection::open(&file).unwrap();
+        c.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE earlier(x);")
+            .unwrap();
+    }
+    let mode = || -> i64 {
+        rusqlite::Connection::open(&file)
+            .unwrap()
+            .query_row("PRAGMA auto_vacuum", [], |r| r.get(0))
+            .unwrap()
+    };
+    let ask = |core: &Core, name: &str, args: serde_json::Value| core.call(name, &args).unwrap();
+    let core = Core::open(CoreRole::Device, dir.path()).unwrap();
+    let session = ask(&core, "session.open", serde_json::json!({}))["session"].clone();
+    let created = ask(
+        &core,
+        "course.create",
+        serde_json::json!({"session": session, "id": "01KCB0JR000000000000000001",
+            "section": "01KCB0JR000000000000000002", "title": "Analysis"}),
+    );
+    ask(
+        &core,
+        "position.set",
+        serde_json::json!({"session": session, "course": created["course"],
+            "page": created["page"], "y": 0.0}),
+    );
+    assert_eq!(mode(), 0, "never while a window is open");
+    ask(
+        &core,
+        "session.close",
+        serde_json::json!({"session": session}),
+    );
+    assert_eq!(mode(), 2, "rewritten once the last window closed");
+    let lib = ask(&core, "library.list", serde_json::json!({}));
+    assert_eq!(lib["courses"][0]["title"], "Analysis");
+}
+
 #[test]
 fn sqlite_keeps_the_library_across_processes() {
     let dir = tempfile::tempdir().unwrap();
