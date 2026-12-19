@@ -129,7 +129,7 @@ pub(crate) struct Txn {
 
 impl Txn {
     /// Starts a unit: the writes up to [`Txn::end_unit`] carry one stroke from one place to
-    /// another, and undo takes them back as a whole or not at all.
+    /// another, or take one stroke away, and undo takes them back as a whole or not at all.
     pub(crate) fn begin_unit(&mut self) {
         self.units += 1;
         self.unit = self.units;

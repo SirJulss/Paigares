@@ -13,9 +13,10 @@
 //! made it) is skipped as well: ink is never put where nobody can reach it. Keys that fail a
 //! test are skipped and the rest of the step applies, so undo never takes back another
 //! session's change (plan, invariant I10). The keys that carry one stroke from one place to
-//! another (`ink.move_to_page`; a stroke and the pieces a precise erase cut it into) are a unit
-//! of their step: if one of them fails a test, all of them are skipped, so a stroke another
-//! window erased or moved on stays where that window left it. What was actually written becomes
+//! another (`ink.move_to_page`; a stroke and the pieces a precise erase cut it into), and the keys
+//! of a stroke erased whole, are a unit of their step: if one of them fails a test, all of them
+//! are skipped, so a stroke another window erased, moved on or wrote again stays as that window
+//! left it. What was actually written becomes
 //! the step for the opposite direction. A step that changes nothing is dropped and the next one is
 //! tried, so one press always does something while anything is left.
 //!
