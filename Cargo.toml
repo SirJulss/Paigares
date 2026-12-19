@@ -76,7 +76,7 @@ libc = "0.2.191"
 blake3 = "1.8.9"
 loro = "=1.20.0"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
-# Search: NFKC and NFKD for folding words as 0.3 did (ADR-0041).
+# Search: NFKC and NFKD for folding words as 0.3 did (ADR-0042).
 unicode-normalization = "0.1.26"
 # ts-rs ignores `serde(transparent)` and `serde(other)` with a warning per type; the generated
 # TypeScript is right for both (ids carry an explicit `ts(type = "string")`).
