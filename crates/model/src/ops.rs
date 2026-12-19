@@ -23,6 +23,7 @@ use crate::enums::{HighlighterId, InkId, PaperFormat, PaperPattern, SectionKind,
 use crate::id::{DocId, Id, SectionId, SessionId, StrokeId, UserId};
 use crate::import::{ImportReport, ImportV03};
 use crate::pdf::{BlobRead, PdfFile, PdfFileInfo, PdfImport, PdfImported, PdfRead};
+use crate::search::{SearchFind, SearchRebuild, SearchRebuilt, SearchResults, SearchSetPdfText};
 use crate::wire::Binary;
 
 // ---------------------------------------------------------------------------------------------
@@ -1504,6 +1505,12 @@ api! {
     command "pdf.import" PdfImport => PdfImported, undo;
     /// Reads bytes of a stored blob (a PDF for pdf.js).
     query_bin "blob.read" BlobRead => Binary, no_undo;
+    /// Searches titles and PDF text.
+    query "search.find" SearchFind => SearchResults, no_undo;
+    /// Hands over the text of a PDF's pages for search.
+    command "search.set_pdf_text" SearchSetPdfText => (), no_undo;
+    /// Builds the search index again from the documents.
+    command "search.rebuild" SearchRebuild => SearchRebuilt, no_undo;
 }
 
 #[cfg(test)]

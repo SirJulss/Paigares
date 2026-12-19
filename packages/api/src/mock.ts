@@ -7,6 +7,8 @@
 // events. Where it differs from the core it says so:
 // - nothing is saved; a reload starts from the seed again;
 // - stroke bytes are checked only for their version byte and bounds, not fully decoded;
+// - search finds course titles only, with the core's spellings (umlauts, ß, word starts, words
+//   inside compounds) but without typo matching; every hit scores the same, in library order;
 // - undo compares fields of rows (a course's title, a stroke's transform) and remembers which
 //   session wrote each of them last, where the core keeps keys of Loro maps and their peers. The
 //   outcome is the same (docs/api/test1.md §5).
@@ -761,6 +763,40 @@ export class MockBackend implements Backend {
       if (!bytes) throw fail('not_found', 'error.blob_not_found');
       const start = Math.min(offset, bytes.length);
       return bytes.slice(start, Math.min(bytes.length, start + Math.min(len, BLOB_READ_MAX)));
+    },
+    'search.find': ({ text, course, cursor }) => {
+      if (course) this.#liveCourse(course);
+      const query = searchWords(text.slice(0, LIMITS.queryMax));
+      const listed = this.#handlers['library.list']({}).courses;
+      const hits = query.length
+        ? listed
+            .filter((c) => !course || c.id === course)
+            .map((c) => ({ c, matches: searchMatches(c.title, query) }))
+            .filter((h) => h.matches !== null)
+        : [];
+      const from = cursor ?? 0;
+      const page = hits.slice(from, from + LIMITS.searchPage);
+      const seen = from + page.length;
+      return {
+        hits: page.map(({ c, matches }) => ({
+          kind: 'course' as const,
+          course: c.id,
+          course_title: c.title,
+          snippet: c.title,
+          matches: matches ?? [],
+        })),
+        total: hits.length,
+        ...(seen < hits.length ? { next: seen } : {}),
+      };
+    },
+    // The mock has no PDFs: it takes the text and finds nothing in it.
+    'search.set_pdf_text': ({ session }) => {
+      this.#session(session);
+      return null;
+    },
+    'search.rebuild': ({ session }) => {
+      this.#session(session);
+      return { documents: this.#courses.size };
     },
   };
 
@@ -1525,6 +1561,43 @@ function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
 
 function checkIds(ids: readonly StrokeId[]): void {
   if (ids.length > LIMITS.idsMax) throw fail('payload_too_large', 'error.too_many_ids');
+}
+
+/** A word three ways, as the core spells it: as written (NFKC, lower case, ß as ss), without
+ * accents and with the umlauts spelled out. */
+function searchForms(word: string): string[] {
+  const base = word.normalize('NFKC').toLowerCase().replace(/ß/g, 'ss');
+  const strip = (w: string) => w.normalize('NFKD').replace(/\p{M}/gu, '');
+  return [
+    ...new Set([
+      base,
+      strip(base),
+      strip(base.replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue')),
+    ]),
+  ];
+}
+
+const WORD = /[\p{L}\p{N}]+/gu;
+
+/** The words of a query, each in its spellings; at most twelve. */
+function searchWords(text: string): string[][] {
+  return [...text.matchAll(WORD)].slice(0, 12).map((m) => searchForms(m[0]));
+}
+
+/** Where the words of `text` match the query (UTF-16 ranges), or null when a query word matches
+ * none: a word of four letters or more anywhere in a word, a shorter one at its start. */
+function searchMatches(text: string, query: string[][]): { start: number; end: number }[] | null {
+  const words = [...text.matchAll(WORD)].map((m) => ({
+    start: m.index,
+    end: m.index + m[0].length,
+    forms: searchForms(m[0]),
+  }));
+  const hit = (forms: string[], q: string[]) =>
+    forms.some((f) => q.some((v) => ([...v].length >= 4 ? f.includes(v) : f.startsWith(v))));
+  if (!query.every((q) => words.some((w) => hit(w.forms, q)))) return null;
+  return words
+    .filter((w) => query.some((q) => hit(w.forms, q)))
+    .map(({ start, end }) => ({ start, end }));
 }
 
 /** The core's title rule (`check_title` in crates/model). */

@@ -357,6 +357,33 @@ impl Child {
                     self.confirm(&effect, &result);
                 }
             }
+            96 if self.pick(3) == 0 => {
+                // A new name and PDF text: the search index changes with the documents.
+                let course = self.course;
+                let title = format!("Kurs {}", self.seq);
+                self.step(Effect::default(), |core| {
+                    core.run(
+                        &CourseRename {
+                            session,
+                            course,
+                            title,
+                        },
+                        None,
+                    )
+                });
+                let pdf = paigares_model::Hash::of(&self.seq.to_le_bytes());
+                let pages = vec![format!("Folie {} Pumpinglemma", self.seq); 3];
+                self.call(&Effect::default(), |core| {
+                    core.run(
+                        &paigares_model::search::SearchSetPdfText {
+                            session,
+                            pdf,
+                            pages,
+                        },
+                        None,
+                    )
+                });
+            }
             96 => {
                 let section = SectionId(self.id());
                 let course = self.course;
@@ -555,8 +582,17 @@ fn inspect(dir: &Path, known: &Ink, totals: &mut Totals) -> Ink {
             backing.db().integrity_ok().expect("integrity_check runs"),
             "SQLite is damaged"
         );
+        assert!(
+            backing
+                .db()
+                .search_integrity_ok()
+                .expect("the search check runs"),
+            "the full-text index or its words disagree with the entries"
+        );
     }
     let core = open(dir);
+    // The search index on disk is exactly what the documents say.
+    core.check_search_index().expect("the search index");
     let mut pages: BTreeSet<DocId> = known.keys().copied().collect();
     let mut summaries: BTreeMap<DocId, PageSummary> = BTreeMap::new();
     for course in core

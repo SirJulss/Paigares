@@ -1,0 +1,478 @@
+//! `search.find`, `search.set_pdf_text` and `search.rebuild` through the core on SQLite: titles
+//! and PDF text are found, the trash is left out, pages of hits, and the index follows every
+//! change, a rebuild and a database from before the index.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use paigares_core::{Core, DATABASE_FILE, ManualEnv, MemoryBacking, Options, SqliteBacking};
+use paigares_import_v03::synth;
+use paigares_model::import::ImportV03;
+use paigares_model::ops::*;
+use paigares_model::search::*;
+use paigares_model::{CoreRole, DocId, ErrorCode, Hash, IdGenerator, SectionId, SessionId};
+
+const START_MS: u64 = 1_797_400_000_000;
+
+struct Lib {
+    core: Core,
+    env: Arc<ManualEnv>,
+    session: SessionId,
+    ids: IdGenerator,
+}
+
+fn open(dir: &Path, env: &Arc<ManualEnv>) -> Core {
+    let backing = SqliteBacking::open(&dir.join(DATABASE_FILE)).unwrap();
+    Core::with(
+        CoreRole::Device,
+        Box::new(backing),
+        env.clone(),
+        Options::default(),
+    )
+    .unwrap()
+}
+
+impl Lib {
+    fn new(dir: &Path) -> Lib {
+        let env = Arc::new(ManualEnv::new(7, START_MS));
+        let core = open(dir, &env);
+        let session = core.run(&SessionOpen {}, None).unwrap().session;
+        Lib {
+            core,
+            env,
+            session,
+            ids: IdGenerator::new(),
+        }
+    }
+
+    fn reopen(&mut self, dir: &Path) {
+        self.core = Core::new(CoreRole::Device);
+        self.core = open(dir, &self.env);
+        self.session = self.core.run(&SessionOpen {}, None).unwrap().session;
+    }
+
+    fn id(&mut self) -> paigares_model::Id {
+        self.env.advance(1);
+        self.ids.next(START_MS, [9; 10])
+    }
+
+    fn course(&mut self, title: &str) -> CourseCreated {
+        let (id, section) = (DocId(self.id()), SectionId(self.id()));
+        self.env.advance(1000);
+        self.core
+            .run(
+                &CourseCreate {
+                    session: self.session,
+                    id,
+                    section,
+                    title: title.into(),
+                },
+                None,
+            )
+            .unwrap()
+    }
+
+    fn find_in(&self, text: &str, course: Option<DocId>, cursor: Option<u32>) -> SearchResults {
+        self.core
+            .run(
+                &SearchFind {
+                    text: text.into(),
+                    course,
+                    cursor,
+                },
+                None,
+            )
+            .unwrap()
+    }
+
+    fn snippets(&self, text: &str) -> Vec<String> {
+        self.find_in(text, None, None)
+            .hits
+            .into_iter()
+            .map(|h| h.snippet)
+            .collect()
+    }
+
+    fn pdf_text(&self, pdf: Hash, pages: &[&str]) {
+        self.core
+            .run(
+                &SearchSetPdfText {
+                    session: self.session,
+                    pdf,
+                    pages: pages.iter().map(|p| p.to_string()).collect(),
+                },
+                None,
+            )
+            .unwrap();
+    }
+}
+
+#[test]
+fn titles_are_found_and_follow_renames_and_the_trash() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut lib = Lib::new(dir.path());
+    let ti = lib.course("Theoretische Informatik");
+    let la = lib.course("Lineare Algebra");
+    lib.course("Übungen zur Analysis");
+
+    let got = lib.find_in("informatik", None, None);
+    assert_eq!(got.total, 1);
+    assert_eq!(got.next, None);
+    let hit = &got.hits[0];
+    assert_eq!(hit.kind, HitKind::Course);
+    assert_eq!(hit.course, ti.course);
+    assert_eq!(hit.course_title, "Theoretische Informatik");
+    assert_eq!((hit.section, hit.page, hit.page_number), (None, None, None));
+    assert_eq!(hit.snippet, "Theoretische Informatik");
+    assert_eq!(hit.matches, [TextRange { start: 13, end: 23 }]);
+
+    assert_eq!(lib.snippets("ubungen"), ["Übungen zur Analysis"]);
+    assert_eq!(lib.snippets("uebungen ana"), ["Übungen zur Analysis"]);
+    assert_eq!(
+        lib.snippets("Algbera"),
+        ["Lineare Algebra"],
+        "a swap is one typo"
+    );
+
+    // A rename, its undo and redo.
+    lib.core
+        .run(
+            &CourseRename {
+                session: lib.session,
+                course: la.course,
+                title: "Analytische Geometrie".into(),
+            },
+            None,
+        )
+        .unwrap();
+    assert!(lib.snippets("algebra").is_empty());
+    assert_eq!(lib.snippets("geometrie"), ["Analytische Geometrie"]);
+    lib.core
+        .run(
+            &Undo {
+                session: lib.session,
+            },
+            None,
+        )
+        .unwrap();
+    assert_eq!(lib.snippets("algebra"), ["Lineare Algebra"]);
+    lib.core
+        .run(
+            &Redo {
+                session: lib.session,
+            },
+            None,
+        )
+        .unwrap();
+    assert!(lib.snippets("algebra").is_empty());
+
+    // The trash is left out, a restore brings the course back.
+    lib.core
+        .run(
+            &CourseTrash {
+                session: lib.session,
+                course: ti.course,
+            },
+            None,
+        )
+        .unwrap();
+    assert!(lib.snippets("informatik").is_empty());
+    lib.core
+        .run(
+            &TrashRestore {
+                session: lib.session,
+                target: TrashRef::Course { course: ti.course },
+            },
+            None,
+        )
+        .unwrap();
+    assert_eq!(lib.snippets("informatik"), ["Theoretische Informatik"]);
+    lib.core.check_search_index().unwrap();
+
+    // After a restart the index is still there.
+    lib.reopen(dir.path());
+    assert_eq!(lib.snippets("informatik"), ["Theoretische Informatik"]);
+    lib.core.check_search_index().unwrap();
+}
+
+#[test]
+fn hits_come_in_pages_of_fifty() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut lib = Lib::new(dir.path());
+    for n in 0..120 {
+        lib.course(&format!("Seminar {n}"));
+    }
+    let first = lib.find_in("seminar", None, None);
+    assert_eq!(
+        (first.total, first.hits.len(), first.next),
+        (120, 50, Some(50))
+    );
+    // The most recently changed course first.
+    assert_eq!(first.hits[0].course_title, "Seminar 119");
+    let second = lib.find_in("seminar", None, first.next);
+    assert_eq!((second.hits.len(), second.next), (50, Some(100)));
+    let third = lib.find_in("seminar", None, second.next);
+    assert_eq!((third.hits.len(), third.next), (20, None));
+    let mut all: Vec<String> = [first, second, third]
+        .into_iter()
+        .flat_map(|p| p.hits)
+        .map(|h| h.course_title)
+        .collect();
+    assert_eq!(all.len(), 120);
+    all.sort();
+    all.dedup();
+    assert_eq!(all.len(), 120, "no hit twice");
+    // One course only.
+    let one = lib.find_in(
+        "seminar",
+        Some(lib.find_in("seminar 7", None, None).hits[0].course),
+        None,
+    );
+    assert_eq!(one.total, 1);
+    assert_eq!(one.hits[0].course_title, "Seminar 7");
+    // A query of many words searches with the first twelve, a very long one with its start.
+    let long = format!("seminar {}", "x".repeat(5000));
+    assert_eq!(lib.find_in(&long, None, None).total, 0);
+    assert_eq!(lib.find_in("", None, None).total, 0);
+}
+
+#[test]
+fn pdf_text_is_found_on_the_pages_that_show_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let v03 = tempfile::tempdir().unwrap();
+    synth::write(v03.path(), true).unwrap();
+    let lib = Lib::new(dir.path());
+    let report = lib
+        .core
+        .run(
+            &ImportV03 {
+                session: lib.session,
+                root: v03.path().to_string_lossy().into_owned(),
+            },
+            None,
+        )
+        .unwrap();
+    assert!(report.ok, "{}", report.text());
+    // The imported pages show this PDF; its text was never handed over.
+    let pdf = Hash::of(&synth::tiny_pdf(&[(595, 842), (842, 595)]));
+    assert_eq!(lib.find_in("Kellerautomat", None, None).total, 0);
+
+    lib.pdf_text(
+        pdf,
+        &[
+            "Satz 3.1: Jede reguläre Sprache ist kontextfrei.",
+            "Kellerautomaten erkennen kontextfreie Sprachen",
+        ],
+    );
+    let got = lib.find_in("kellerautomat", None, None);
+    assert_eq!(got.total, 1);
+    let hit = &got.hits[0];
+    assert_eq!(hit.kind, HitKind::Pdf);
+    assert_eq!(
+        hit.snippet,
+        "Kellerautomaten erkennen kontextfreie Sprachen"
+    );
+    assert_eq!(hit.matches, [TextRange { start: 0, end: 15 }]);
+    let section = hit.section.expect("the lecture");
+    assert_eq!(section.number, 1);
+    let page = hit.page.expect("the page");
+    let pages = lib
+        .core
+        .run(
+            &PageList {
+                course: hit.course,
+                section: section.id,
+            },
+            None,
+        )
+        .unwrap();
+    let number = pages.pages.iter().position(|p| p.id == page).unwrap() as u32 + 1;
+    assert_eq!(hit.page_number, Some(number));
+
+    // The whole word first, then the start of a word.
+    let both: Vec<(HitKind, String)> = lib
+        .find_in("kontextfrei", None, None)
+        .hits
+        .into_iter()
+        .map(|h| (h.kind, h.snippet))
+        .collect();
+    assert_eq!(
+        both,
+        [
+            (
+                HitKind::Pdf,
+                "Satz 3.1: Jede reguläre Sprache ist kontextfrei.".to_owned()
+            ),
+            (
+                HitKind::Pdf,
+                "Kellerautomaten erkennen kontextfreie Sprachen".to_owned()
+            ),
+        ]
+    );
+    // A page in the trash is left out.
+    lib.core
+        .run(
+            &PageTrash {
+                session: lib.session,
+                page,
+            },
+            None,
+        )
+        .unwrap();
+    assert_eq!(lib.find_in("kellerautomat", None, None).total, 0);
+    lib.core
+        .run(
+            &Undo {
+                session: lib.session,
+            },
+            None,
+        )
+        .unwrap();
+    assert_eq!(lib.find_in("kellerautomat", None, None).total, 1);
+    lib.core.check_search_index().unwrap();
+}
+
+/// A fixed set of queries and what they find, to compare an index with another.
+fn picture(lib: &Lib) -> Vec<(String, Vec<String>)> {
+    [
+        "informatik",
+        "kontextfrei",
+        "a",
+        "rithmen",
+        "Algbera",
+        "sprache",
+        "theoretische inf",
+    ]
+    .iter()
+    .map(|q| (q.to_string(), lib.snippets(q)))
+    .collect()
+}
+
+fn library(lib: &mut Lib, v03: &Path) {
+    lib.course("Theoretische Informatik");
+    lib.course("Lineare Algebra");
+    lib.core
+        .run(
+            &ImportV03 {
+                session: lib.session,
+                root: v03.to_string_lossy().into_owned(),
+            },
+            None,
+        )
+        .unwrap();
+    lib.pdf_text(
+        Hash::of(&synth::tiny_pdf(&[(595, 842), (842, 595)])),
+        &[
+            "Jede reguläre Sprache ist kontextfrei.",
+            "Kontextfreie Sprachen",
+        ],
+    );
+}
+
+#[test]
+fn a_rebuild_gives_the_same_results() {
+    let dir = tempfile::tempdir().unwrap();
+    let v03 = tempfile::tempdir().unwrap();
+    synth::write(v03.path(), true).unwrap();
+    let mut lib = Lib::new(dir.path());
+    library(&mut lib, v03.path());
+    let before = picture(&lib);
+    assert!(
+        before.iter().all(|(_, hits)| !hits.is_empty()),
+        "{before:?}"
+    );
+    let rebuilt = lib
+        .core
+        .run(
+            &SearchRebuild {
+                session: lib.session,
+            },
+            None,
+        )
+        .unwrap();
+    assert!(rebuilt.documents >= 9, "{rebuilt:?}");
+    assert_eq!(picture(&lib), before);
+    lib.core.check_search_index().unwrap();
+
+    // A database from before the search index (Test 1): the first open builds it.
+    drop(std::mem::replace(
+        &mut lib.core,
+        Core::new(CoreRole::Device),
+    ));
+    {
+        let backing = SqliteBacking::open(&dir.path().join(DATABASE_FILE)).unwrap();
+        backing
+            .db()
+            .with_conn(|c| {
+                c.execute_batch(
+                    "DELETE FROM meta WHERE k = 'search.version';
+                     DELETE FROM search_doc; DELETE FROM search_src; DELETE FROM search_vocab;",
+                )
+            })
+            .unwrap();
+    }
+    lib.reopen(dir.path());
+    assert_eq!(picture(&lib), before);
+    lib.core.check_search_index().unwrap();
+}
+
+#[test]
+fn the_pdf_hook_checks_its_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let lib = Lib::new(dir.path());
+    let too_many = vec![String::new(); PDF_PAGES_MAX + 1];
+    let err = lib
+        .core
+        .run(
+            &SearchSetPdfText {
+                session: lib.session,
+                pdf: Hash::of(b"x"),
+                pages: too_many,
+            },
+            None,
+        )
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::PayloadTooLarge);
+    let err = lib
+        .core
+        .run(
+            &SearchSetPdfText {
+                session: SessionId(paigares_model::Id::from_u128(1)),
+                pdf: Hash::of(b"x"),
+                pages: Vec::new(),
+            },
+            None,
+        )
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::NotFound);
+}
+
+#[test]
+fn memory_storage_keeps_the_index_but_cannot_search() {
+    let backing = MemoryBacking::new();
+    let env = Arc::new(ManualEnv::new(7, START_MS));
+    let core = Core::with(CoreRole::Device, Box::new(backing), env, Options::default()).unwrap();
+    let session = core.run(&SessionOpen {}, None).unwrap().session;
+    core.run(
+        &CourseCreate {
+            session,
+            id: DocId(paigares_model::Id::from_u128(5)),
+            section: SectionId(paigares_model::Id::from_u128(6)),
+            title: "Analysis".into(),
+        },
+        None,
+    )
+    .unwrap();
+    core.check_search_index().unwrap();
+    let err = core
+        .run(
+            &SearchFind {
+                text: "analysis".into(),
+                course: None,
+                cursor: None,
+            },
+            None,
+        )
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::NotImplemented);
+}
