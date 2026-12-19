@@ -1,6 +1,6 @@
-# ADR-0043: `libc` in `paigares-store` for opening backup files
+# ADR-0044: `libc` in `paigares-store` for opening backup files
 
-**Status:** Accepted
+**Status:** Accepted; extends [ADR-0040](0040-libc-for-safe-opens.md) to `paigares-store`
 
 **Date:** 2026-12-19
 
@@ -31,4 +31,4 @@
 ## Links
 
 - Pull request #35, plan "Entscheidungen beim Bau" (Backups)
-- [ADR-0040](0040-libc-for-safe-opens.md)
+- [ADR-0040](0040-libc-for-safe-opens.md), which this record extends to `paigares-store`
