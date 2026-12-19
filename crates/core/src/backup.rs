@@ -1038,11 +1038,11 @@ mod tests {
             .collect()
     }
 
-    /// Review finding C3: a killed backup's hidden directory is removed by the next backup into
-    /// the same parent; one whose run still holds the lock, and a look-alike without the mark,
-    /// stay.
+    /// Review findings C3 and the recheck: a killed backup's hidden directory is removed by the
+    /// next backup to the same target. Leftovers of other targets (another backup may be just
+    /// starting them), a run that still holds its lock and a look-alike without the mark stay.
     #[test]
-    fn the_next_backup_removes_what_a_killed_one_left() {
+    fn the_next_backup_to_a_target_removes_only_its_own_leftovers() {
         let dir = tempfile::tempdir().unwrap();
         let data = dir.path().join("data");
         data_dir(&data, "id");
@@ -1052,20 +1052,28 @@ mod tests {
             data: s(&data),
             target: s(&shelf.join(name)),
         };
-        let killed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            backup_with(&req("a"), &mut |s| {
-                if s == Step::Manifest {
-                    panic!("killed");
-                }
-            })
-        }));
-        assert!(killed.is_err());
-        assert_eq!(hidden(&shelf).len(), 1);
+        let kill = |name: &str| {
+            let killed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                backup_with(&req(name), &mut |s| {
+                    if s == Step::Manifest {
+                        panic!("killed");
+                    }
+                })
+            }));
+            assert!(killed.is_err());
+        };
+        kill("a");
+        kill("e");
+        assert_eq!(hidden(&shelf).len(), 2);
+        let other = hidden(&shelf)
+            .into_iter()
+            .find(|n| n.starts_with(".e."))
+            .unwrap();
         // A run that is still going (its lock held) and a directory that is not ours.
-        let running = hidden_beside(&shelf.join("b"), "partial").unwrap();
-        let foreign = shelf.join(".c.partial-1-2");
+        let running = hidden_beside(&shelf.join("a"), "partial").unwrap();
+        let foreign = shelf.join(".a.partial-1-2");
         fs::create_dir(&foreign).unwrap();
-        backup(&req("d")).unwrap();
+        backup(&req("a")).unwrap();
         let mut left = hidden(&shelf);
         left.sort();
         let mut want = vec![
@@ -1075,18 +1083,116 @@ mod tests {
                 .unwrap()
                 .to_string_lossy()
                 .into_owned(),
-            ".c.partial-1-2".to_owned(),
+            ".a.partial-1-2".to_owned(),
+            other,
         ];
         want.sort();
         assert_eq!(left, want);
-        assert!(!shelf.join("d").join(TEMP_MARK).exists(), "the mark leaves");
+        assert!(!shelf.join("a").join(TEMP_MARK).exists(), "the mark leaves");
         assert!(
             verify(&BackupVerify {
-                backup: s(&shelf.join("d"))
+                backup: s(&shelf.join("a"))
             })
             .unwrap()
             .ok
         );
+    }
+
+    /// Recheck finding: a marked copy left by a restore killed before it moved the earlier
+    /// directory is not a pending restore. When the data directory goes missing later, opening
+    /// it must not bring that old copy back; the copy stays where it is.
+    #[test]
+    fn a_stale_marked_copy_is_not_adopted() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source");
+        data_dir(&source, "NEW");
+        let backup_dir = dir.path().join("backup");
+        backup(&BackupCreate {
+            data: s(&source),
+            target: s(&backup_dir),
+        })
+        .unwrap();
+        let data = dir.path().join("data");
+        data_dir(&data, "OLD");
+        let killed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            restore_with(
+                &BackupRestore {
+                    backup: s(&backup_dir),
+                    data: s(&data),
+                    replace: true,
+                },
+                &mut |s| {
+                    if s == RestoreStep::Marked {
+                        panic!("killed");
+                    }
+                    Ok(())
+                },
+            )
+        }));
+        assert!(killed.is_err());
+        // Later the person moves the data directory away themselves.
+        fs::rename(&data, dir.path().join("moved")).unwrap();
+        drop(Core::open(CoreRole::Device, &data).unwrap());
+        assert!(!data.join(INSTANCE_FILE).exists(), "the old copy came back");
+        assert_eq!(
+            hidden(dir.path())
+                .iter()
+                .filter(|n| n.starts_with(".data.restore-"))
+                .count(),
+            1,
+            "the copy stays in place"
+        );
+    }
+
+    /// Recheck finding: a pending copy is checked before it is adopted; one changed after the
+    /// restore checked it (here a planted trigger) is left in place and opening reports it.
+    #[test]
+    fn a_pending_copy_that_fails_the_check_is_not_adopted() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source");
+        data_dir(&source, "NEW");
+        let backup_dir = dir.path().join("backup");
+        backup(&BackupCreate {
+            data: s(&source),
+            target: s(&backup_dir),
+        })
+        .unwrap();
+        let data = dir.path().join("data");
+        data_dir(&data, "OLD");
+        let killed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            restore_with(
+                &BackupRestore {
+                    backup: s(&backup_dir),
+                    data: s(&data),
+                    replace: true,
+                },
+                &mut |s| {
+                    if s == RestoreStep::Cleared {
+                        panic!("killed");
+                    }
+                    Ok(())
+                },
+            )
+        }));
+        assert!(killed.is_err());
+        let copy = hidden(dir.path())
+            .into_iter()
+            .find(|n| n.starts_with(".data.restore-"))
+            .unwrap();
+        let copy = dir.path().join(copy);
+        {
+            let db = Db::open(&copy.join(DATABASE_FILE)).unwrap();
+            db.with_conn(|c| {
+                c.execute_batch(
+                    "CREATE TRIGGER t AFTER INSERT ON updates BEGIN \
+                     DELETE FROM updates WHERE doc = NEW.doc AND seq = NEW.seq; END;",
+                )
+            })
+            .unwrap();
+        }
+        assert!(Core::open(CoreRole::Device, &data).is_err());
+        assert!(!data.exists(), "no empty library in its place");
+        assert!(copy.is_dir(), "the copy stays in place");
     }
 
     /// Review finding C2: a restore that fails at any step before the copy is in place leaves
