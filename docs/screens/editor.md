@@ -24,6 +24,8 @@ Skills: `vectorlab-ux-skills:page-patterns` (canvas exception E2), `vectorlab-ux
   3. Export stays in ⋮ and gets its own surface (`docs/screens/export.md`).
   4. A Reinschrift button (the owner's "LaTeX button") sits directly left of ⋮ at the right end of the bar. It slides the Reinschrift in from the right, beside the handwriting.
 
+Answers of the owner on 19 December 2026 (PR #38): the button is named "Reinschrift" with the Lucide icon `sigma` (Σ), no new glossary term; "+" ships with Test 3; a PDF through "+" is always appended as pages. The remaining questions are decided by this spec's recommendations, marked "default, owner may change".
+
 ### Anatomy, medium and expanded
 
 One 56 dp top bar, in this order:
@@ -36,7 +38,7 @@ One 56 dp top bar, in this order:
 | Right end | +, Reinschrift, ⋮ | Test 3 for + and Reinschrift |
 
 - **Controls at rest:** 7 until Test 3 (8 with Wiederholen); 9 from Test 3 (10 with Wiederholen). Group gaps of 8 dp; the right-end group is aligned to the trailing edge, so Reinschrift and ⋮ never move when Wiederholen appears.
-- **Reinschrift replaces Ansicht.** The plan's Ansicht menu (`view.menu`: Handschrift, Beides, Reinschrift, "7 Lesarten prüfen", Inhalt, Seitenübersicht) does not come back to the bar. The Reinschrift button is its replacement: closed panel is the plan's Handschrift, open panel is Beides, the panel's Vollbild is Reinschrift. The count "7 Lesarten prüfen" is the first row of the panel (`latex-panel.md`); Seitenübersicht and zoom stay in ⋮ as since 13 December 2026. Inhalt finds its place with 0.6 (open question 5).
+- **Reinschrift replaces Ansicht.** The plan's Ansicht menu (`view.menu`: Handschrift, Beides, Reinschrift, "7 Lesarten prüfen", Inhalt, Seitenübersicht) does not come back to the bar. The Reinschrift button is its replacement: closed panel is the plan's Handschrift, open panel is Beides, the panel's Vollbild is Reinschrift. The count "7 Lesarten prüfen" is the first row of the panel (`latex-panel.md`); Seitenübersicht and zoom stay in ⋮ as since 13 December 2026. Inhalt finds its place with 0.6 (open question 1).
 - **Below the bar** the desk with the page stack (the ink engine's host). With the panel open (from Test 3), the panel takes the right part of the window under the bar (widths in `latex-panel.md`); the bar keeps its full width and its order.
 - **Transient:** the page indicator "Vorlesung 8, Seite 3 von 12" at the trailing edge of the page column while scrolling (it names the lecture, which no other visible text does on a phone), the selection toolbar next to a lasso selection or a placed image, popovers, the toast (bottom centre, 16 dp above the window's bottom edge and its safe area; plan, "Hinweise unten").
 
@@ -50,9 +52,9 @@ Test 1 has no reading mode (it needs the Reinschrift), so the editor is in write
 | From Test 3 | ‹, Stift, Textmarker, Radierer, Rückgängig, (Wiederholen), Reinschrift, ⋮ | 7, 8 with Wiederholen |
 
 - **The phone keeps two writing tools**, as the plan's "Handy 2" did: Stift and Textmarker are exactly those two.
-- **"+" is in ⋮ on compact** (the plan's compact ⋮ already holds "Hinzufügen"): with "+" in the bar, compact would have 9 controls with Wiederholen, one over the budget of 8 (open question 2).
+- **"+" is in ⋮ on compact** (the plan's compact ⋮ already holds "Hinzufügen"): with "+" in the bar, compact would have 9 controls with Wiederholen, one over the budget of 8. Default, owner may change: placing images is a desk and tablet job.
 - Lasso, Seitenübersicht and zoom are in ⋮. While the Lasso is the tool and nothing is selected, ⋮ shows the pressed look (accent background; its description "Lasso ist an"), so the bar says which tool is active. Once a selection exists, the selection toolbar starts with the Lasso, pressed (pressing it ends the selection and returns to the tool used before), and ⋮ is plain again: one pressed Lasso on screen, not two.
-- **Reinschrift on compact** opens the panel full screen (E2: on compact a panel becomes a sheet). Its header has only Schließen; Vollbild does not exist there. The phone's reading mode of the plan (Reinschrift first, bottom bar Schreiben, Inhalt, Suchen, Foto, Mehr) is a screen of its own and not specified here (open question 6).
+- **Reinschrift on compact** opens the panel full screen (E2: on compact a panel becomes a sheet). Its header has only Schließen; Vollbild does not exist there. The phone's reading mode of the plan (Reinschrift first, bottom bar Schreiben, Inhalt, Suchen, Foto, Mehr) is a screen of its own, specified once Test 3 brings the Reinschrift (open question 2).
 - The toast sits 8 dp above the bottom bar.
 
 ### Popovers and surfaces
@@ -86,7 +88,7 @@ Rules:
 - **The pen is never blocked.** During the placement a pen-down on the image or a handle moves or scales it; a pen-down anywhere else ends the placement and starts a stroke in the same contact, so no stroke is lost and no extra tap is needed. Nothing waits for the file: the image is read and stored before it appears (typically well under 100 ms on R1 for a photo; budget row 5), and a pen-down during that time writes normally and the image appears after the lift.
 - **Ink stays on top.** Images lie under all ink on their page, so writing on an image works and the highlighter marks it.
 - **What is stored:** the file as a blob (BLAKE3, unchanged up to the core's limit) and one item on the page with the blob, its rectangle and its z-order (`items` in the page document, plan "Datenmodell und Speicher"). Exports carry it: the Handschrift-PDF and the image export draw it, the Lern-PDF and the LaTeX project include it as a figure (`graphicx`), recognition reads none of it (S, plan "Vorlesungsinhalte").
-- **PDF via "+"** runs the import of `pdf-import.md` (pages appended to the open lecture, progress card, toast with Rückgängig). Placing one PDF page as a picture is open question 3.
+- **PDF via "+"** runs the import of `pdf-import.md`: its pages are appended to the open lecture, also for a one-page PDF (owner, 19 December 2026), with the progress card and the toast with Rückgängig. A PDF page is never placed as a picture.
 
 ### Three concepts for placing an image (CLAUDE.md, "An open design question")
 
@@ -186,7 +188,7 @@ Skills: `design:ux-copy`, then an `unslop:unslop` pass on both languages. Propos
 | `error_image_too_large_way` | Verkleinere es und füge es erneut ein. | Make it smaller and insert it again. | |
 | `error_image_unreadable` | Paigares kann dieses Bild nicht lesen. | Paigares can’t read this image. | |
 | `error_image_save` | Das Bild ließ sich nicht speichern. Es wurde nichts hinzugefügt. | The image could not be saved. Nothing was added. | with Erneut versuchen (`action_retry`) |
-| `action_typeset` | Reinschrift | Typeset | the button left of ⋮; pressed while the panel is open (`aria-pressed`); name to be confirmed (open question 1) |
+| `action_typeset` | Reinschrift | Typeset | the button left of ⋮; pressed while the panel is open (`aria-pressed`); decided by the owner, 19 December 2026 |
 | `typeset_description` | LaTeX aus deiner Handschrift | LaTeX from your handwriting | accessible description and second tooltip line; "LaTeX" is allowed by the glossary |
 | `action_export` | Exportieren… | Export… | ⋮ row; `export.md` |
 | `action_pen` (old values) | Stift 1 … Stift 4 | Pen 1 … Pen 4 | removed |
@@ -212,7 +214,7 @@ Glossary: "Textmarker" is new. The plan's Werkzeuge list "Marker" as a Stiftart;
 | `insert.sheet` | Hinzufügen / Insert | plus | I | W in this version (REST_EXCEPTIONS) | menu | bar | bar | from Test 3; not read-only |
 | `insert.image` | Bild… / Image… | image | – | W | content (popover) | content (popover) | content (popover) | "+" open |
 | `pdf.import` | PDF… / PDF… (`pdf-import.md`: PDF importieren…) | file-input | Mod+O | W | content (popover) | content (popover) | content (popover) | "+" open, from Test 3; until then ⋮ |
-| `view.typeset` | Reinschrift / Typeset | sigma (proposal, open question 1) | V | L | bar | bar | bar | from Test 3; pressed while the panel is open |
+| `view.typeset` | Reinschrift / Typeset | sigma | V | L | bar | bar | bar | from Test 3; pressed while the panel is open |
 | `view.menu` | Ansicht / View | file-search | – | – | – | – | – | removed: `view.typeset` replaces it (V moves to it) |
 | `more.open` | Mehr / More | ellipsis-vertical | – | L | bar | bar | bar | |
 | `view.pages` | Seitenübersicht / Page overview | layout-grid | G | W | menu | menu | menu | |
@@ -329,16 +331,9 @@ Before a screen (CLAUDE.md §4), for the changes of 19 December 2026: `vectorlab
 
 ## Open questions
 
-1. **Name and icon of the Reinschrift button.** The owner calls it the LaTeX button and wants a LaTeX symbol; the glossary calls the view Reinschrift and avoids "TeX". Three concepts:
-   - A: label "Reinschrift", description "LaTeX aus deiner Handschrift", icon Lucide `sigma` (Σ, in the icon family, readable at 24 px). One term for the view, as the glossary wants.
-   - B: label "LaTeX" everywhere; the glossary's `view-typeset` changes to LaTeX, and Handschrift, Beides, Reinschrift go from the UI.
-   - C: label "Reinschrift", icon a "TeX" lettermark drawn to Lucide's rules (24 px grid, stroke 1.75); the only icon not from `lucide-static`.
+Decided by the owner on 19 December 2026: the button is "Reinschrift" with Lucide `sigma` (Σ) and its description "LaTeX aus deiner Handschrift", no new glossary term; "+" ships with Test 3; a PDF through "+" is appended as pages, also a one-page PDF; "+" on the phone stays in ⋮ (default, owner may change). The rest are defaults, owner may change:
 
-   Recommendation: A, with `sigma` as the provisional icon; C if the owner wants the TeX letters themselves.
-2. **"+" on the phone.** Compact has room for 8; with "+" in the bar it would be 9 with Wiederholen. This spec puts "+" into ⋮ on compact (as the plan's compact ⋮ already does). Options: that; "+" in the bar and Wiederholen into ⋮ on compact; "+" instead of Textmarker. Recommendation: ⋮, because placing images is a desk and tablet job.
-3. **PDF via "+": pages or a picture?** Options: always append the pages (this spec, `pdf-import.md`); a one-page PDF is placed like an image and a longer one appended; ask on every PDF. Recommendation: the second, if the owner places single-page PDFs (a handout, a graph) often; else the first.
-4. **When "+" ships.** This spec ties "+" to Test 3, because image items need the page items and blobs of the PDF slides. Options: Test 3; the next build after Test 2; 0.6 as the plan had. Recommendation: Test 3.
-5. **Where Inhalt goes in 0.6** now that the Ansicht menu is gone: in ⋮, as a second panel on the left, or as a section of the Reinschrift panel. To decide with 0.6.
-6. **The phone's reading mode** (plan, "Kompakt, Lesen") needs its own spec once Test 3 brings the Reinschrift; until then Reinschrift on the phone opens the panel full screen.
-7. The Stift popover has no pressure curve: `PenPreset` has no field for it and the ink engine has no setting. Needs a model field and an engine option first (unchanged since Test 1).
-8. **Migration of the four saved pens.** Proposal for the build: the Stift takes the first saved pen that is not a Marker, the Textmarker the first Marker (else yellow); the other two are dropped from `prefs` on this device. Strokes keep their own tool and colour, so no ink changes.
+1. **Where Inhalt goes in 0.6** now that the Ansicht menu is gone: a row in ⋮ until 0.6 decides with its own spec.
+2. **The phone's reading mode** (plan, "Kompakt, Lesen") gets its own spec with Test 3; until then Reinschrift on the phone opens the panel full screen.
+3. The Stift popover has no pressure curve: `PenPreset` has no field for it and the ink engine has no setting. Needs a model field and an engine option first (unchanged since Test 1).
+4. **Migration of the four saved pens.** Default, owner may change: the Stift takes the first saved pen that is not a Marker, the Textmarker the first Marker (else yellow); the other two are dropped from `prefs` on this device. Strokes keep their own tool and colour, so no ink changes.

@@ -72,7 +72,9 @@ What the plan has:
 - **v1.1:** "Alternativen nach eigenen Korrekturen" (plan, "Umfang"): the alternative chips are re-ranked by the student's own past fixes; the fix statistics are private data (product spec §7, "Private and shared data").
 - **Nothing more:** the plan does not feed corrections back into the model, neither as prompt examples nor as training data. Models change only through `models/manifest.toml`, behind the golden gates of ADR-0013, and recognition goes only through the `Recognizer` interface.
 
-So this spec stores the pairs and leaves the learning mechanism to the owner (open question 1). It invents none.
+**Owner decision of 19 December 2026: few-shot after a spike.** Corrections go to the model as examples, only through the `Recognizer` interface: with each crop, the recognizer sends up to k of the student's own correction pairs from the same course (ink crop and corrected LaTeX). The number k, how the pairs are chosen and the prompt template live in `models/manifest.toml`, so a model change changes no product code. Pairs never leave the student's devices and home server.
+
+Before it is built, the time-boxed spike SP-FEWSHOT (`docs/spikes.md`) measures on the golden set whether it improves recognition within budget row 10. It runs only when Test 3 needs it (CLAUDE.md, spike rule). Until it passes, and if it fails, the fallback applies: the plan's same fix in the course (v1) and the re-ranked alternatives (v1.1), and the model sees no correction. The panel looks the same either way; the spike changes only what the recognizer sends.
 
 ### Three concepts for medium widths (CLAUDE.md, "An open design question")
 
@@ -84,7 +86,7 @@ The plan opens Beides only from 840 dp and puts it into a bottom sheet on a tabl
 | B, overlay | the panel slides over the right 360 dp of the page, no scrim; the page keeps its zoom and stays writable to the left | the page never shrinks; the panel still comes from the right as the owner wants | the panel covers the page's right edge while open |
 | C, bottom sheet | the plan's 40 % bottom sheet | the page keeps its full width | contradicts "from the right"; two behaviours to learn |
 
-Recommendation and spec: B. The upright tablet is where the student writes, so the page must not shrink, and the panel is closed with one tap when the right edge is needed.
+Spec: B (default, owner may change). The upright tablet is where the student writes, so the page must not shrink, and the panel is closed with one tap when the right edge is needed.
 
 ## Behaves
 
@@ -164,7 +166,7 @@ Checks: du-form; buttons name the action; no "OK"; no middle dots; "Lesart", nev
 
 | Action id | Label de / en | Icon | Shortcut | Frequency here | Compact | Medium | Expanded | Visible when |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `view.typeset` | Reinschrift / Typeset | sigma (proposal) | V | L | bar | bar | bar | registered in `editor.md` |
+| `view.typeset` | Reinschrift / Typeset | sigma | V | L | bar | bar | bar | registered in `editor.md` |
 | `typeset.fullscreen` | Vollbild, Vollbild beenden / Full screen, Exit full screen | maximize-2, minimize-2 | F | L | – | header | header | panel open |
 | `typeset.close` | Schließen / Close | x | – (V) | L | header | header | header | panel open |
 | `typeset.check` | {count} Lesarten prüfen / Check {count} readings | – | – | L | row | row | row | something uncertain |
@@ -238,12 +240,9 @@ Before a screen (CLAUDE.md §4): `vectorlab-ux-skills:page-patterns` (Split Pane
 
 ## Open questions
 
-1. **Should recognition learn from corrections, and how?** The plan stores the pairs and, in v1.1, re-ranks alternatives by the student's own fixes; it does not feed corrections to the model. Options:
-   - A, as the plan: pairs are stored; v1 has "same fix in the course", v1.1 the re-ranked alternatives. The model never sees a correction.
-   - B, few-shot examples: the `Recognizer` sends, with each crop, up to k of the student's own correction pairs from the same course (ink crop and corrected LaTeX) as examples; the number k and the prompt template live in `models/manifest.toml`, so a model change changes no product code. Needs a measurement first: extra image tokens per example cost reading time (budget row 10), and the golden gates of ADR-0013 must show the gain. Pairs never leave the student's devices and home server.
-   - C, the golden set: an explicit, owner-only export of correction pairs into the private repository `SirJulss/paigares-golden`, so the nightly golden run measures the models on the owner's real handwriting and picks the best one (and a later fine-tune has data). Never into this repository (CLAUDE.md §5).
+Decided on 19 December 2026: few-shot after SP-FEWSHOT (above). The rest are this spec's recommendations, taken as defaults; the owner may change them.
 
-   Recommendation: A now and C soon, because C makes every model choice better without touching the reading path; B only after a time-boxed spike shows it beats A on the golden set within budget row 10.
-2. **Keep what the correction replaced?** Machine readings without a matching region go after 30 days, so later only the corrected half of a pair remains. Options: leave the model as it is; add the replaced reading's text, model and prompt version to the correction's payload (a data-model change for `architecture.md` and a new ADR line). Recommendation: add it if the owner picks B or C in question 1, because both need the wrong reading next to the right one.
-3. **Remember the view per device?** Proposal: the panel's state (closed, open, Vollbild) is a device setting in `prefs`, starting from the plan's table (tablet Handschrift, Beides from 840 dp, laptop Beides). Options: remember per device; always start closed. Recommendation: remember.
-4. **Resizable divider?** Not in this spec; the 40 % width is fixed. Add a drag handle with a keyboard equivalent if the owner's test asks for it.
+1. **Keep what the correction replaced.** Default, owner may change: the correction's payload also keeps the replaced reading's text, model and prompt version, because readings without a matching region go after 30 days and the spike compares the model's reading with the corrected one. A data-model change: `architecture.md` and the ADR of SP-FEWSHOT record it.
+2. **Medium widths:** the panel overlays the right 360 dp of the page (concept B above). Default, owner may change.
+3. **Remember the view per device:** the panel's state (closed, open, Vollbild) is a device setting in `prefs`, starting from the plan's table (tablet Handschrift, Beides from 840 dp, laptop Beides). Default, owner may change.
+4. **No resizable divider** in this version; the 40 % width is fixed. Default, owner may change.
