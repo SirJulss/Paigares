@@ -54,7 +54,8 @@ fn a_flate_bomb_stays_within_a_fixed_memory_budget() {
     // Resets the peak resident size to the current one.
     std::fs::write("/proc/self/clear_refs", "5").unwrap();
     let base = status_bytes("VmRSS:");
-    core.run(
+    core.run_as(
+        "main",
         &PdfImport {
             session: s,
             course,

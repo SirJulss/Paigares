@@ -191,6 +191,7 @@ struct MemState {
     blobs: BTreeMap<Hash, Vec<u8>>,
     applies: u64,
     loads: u64,
+    copies: u64,
     fail_at: Option<(u64, BackingError)>,
 }
 
@@ -385,6 +386,7 @@ impl Backing for MemoryBacking {
 
 impl BlobSink for MemoryBacking {
     fn put(&self, src: &mut dyn std::io::Read) -> Result<Hash, BackingError> {
+        self.state().copies += 1;
         let mut bytes = Vec::new();
         src.read_to_end(&mut bytes)
             .map_err(|e| BackingError::Other(e.to_string()))?;
@@ -395,6 +397,11 @@ impl BlobSink for MemoryBacking {
 }
 
 impl MemoryBacking {
+    /// How many copies into the blob store ([`BlobSink::put`]) started so far, for tests.
+    pub fn blob_copies(&self) -> u64 {
+        self.state().copies
+    }
+
     /// How many documents were loaded so far, for tests of what a query reads.
     pub fn loads(&self) -> u64 {
         self.state().loads

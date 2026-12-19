@@ -844,7 +844,7 @@ describe('MockBackend', () => {
     const fresh2 = api.dropPdf('slides.pdf', bytes);
     for (const [bad, key] of [
       [[{ w: 1, h: 1000 }], 'error.pdf_page_size'],
-      [[], 'error.pdf_pages'],
+      [[], 'error.pdf_empty'],
     ] as const) {
       const err = await rejects(
         api.call('pdf.import', {

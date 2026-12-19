@@ -2,12 +2,14 @@
 //! becomes pages of a lecture with the PDF's pages as backgrounds.
 //!
 //! The core never parses the PDF (ADR-0041): pdf.js in the UI reports the page sizes, which
-//! [`slide_backgrounds`] bounds. The core reads only files the app's native side granted
-//! ([`Engine::grant_file`]), only regular files of at most [`PDF_BYTES_MAX`] bytes that start
-//! like a PDF, without blocking on a pipe, and streams them with a fixed buffer.
+//! [`slide_backgrounds`] bounds. The core reads only files the app's native side dropped and
+//! granted to one window ([`open_dropped`], [`Engine::grant_file`]): opened once at the drop,
+//! a regular file and not a link, of at most [`PDF_BYTES_MAX`] bytes that starts like a PDF,
+//! without blocking on a pipe. Reads and the copy use that handle, never the engine.
 //!
 //! `pdf.import` runs in three parts so the engine is never held while a file is copied
-//! (`Core::pdf_import`): [`Engine::pdf_check`] checks the arguments and names the file,
+//! (`Core::pdf_import`, one import at a time): [`Engine::pdf_check`] checks the arguments and
+//! marks the grant busy,
 //! [`copy_pdf`] streams it into the blob store without the engine, and [`Engine::pdf_commit`]
 //! writes the pages in one step. A refused import stores nothing; a crash or a lecture that went
 //! to the trash between the copy and the commit leaves an unused blob, which the blob GC
@@ -15,7 +17,8 @@
 
 use std::collections::VecDeque;
 use std::io::{Read, Seek, SeekFrom};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 use paigares_doc::value::id_key;
 use paigares_doc::{DocKind, key, notebook, page};
@@ -35,19 +38,42 @@ use crate::journal::Slot;
 /// junk before it).
 const HEADER_WINDOW: usize = 1024;
 
-/// A file the app's native side granted (a drop on a window).
-#[derive(Clone, Debug)]
+/// A dropped file, opened once when it was dropped ([`open_dropped`]). Every later read and the
+/// copy use this handle, so the file pdf.js measured is the file stored, and no path is opened
+/// again.
+#[derive(Debug)]
+pub struct Opened {
+    file: Mutex<std::fs::File>,
+    size: u64,
+}
+
+/// What a drop gave: the file's name and the opened file, or why it cannot be imported.
+#[derive(Debug)]
+pub struct DroppedFile {
+    name: String,
+    opened: Result<Arc<Opened>, ApiError>,
+}
+
+/// A file the app's native side granted to one window.
+#[derive(Debug)]
 pub(crate) struct Grant {
     token: FileToken,
-    path: PathBuf,
+    window: String,
+    file: DroppedFile,
+    /// An import of it is running (between `pdf_check` and its end).
+    busy: bool,
 }
 
 /// The granted files, oldest first.
 pub(crate) type Grants = VecDeque<Grant>;
 
 fn token_unknown() -> ApiError {
-    // Says nothing about any path: a token is either granted or not.
+    // Says nothing about any path or window: a token is either granted to the caller or not.
     fail(ErrorCode::NotFound, "error.file_token")
+}
+
+fn busy() -> ApiError {
+    fail(ErrorCode::Conflict, "error.file_busy")
 }
 
 fn unreadable() -> ApiError {
@@ -62,18 +88,43 @@ fn too_large() -> ApiError {
     fail(ErrorCode::PayloadTooLarge, "error.pdf_too_large").with_param("max", PDF_BYTES_MAX)
 }
 
-/// Opens a granted file: a regular file (a link to one is fine: the person dropped it) of at
-/// most [`PDF_BYTES_MAX`] bytes. On Unix a pipe or device is opened without blocking and then
-/// refused. Answers the file and its size.
-fn open_granted(path: &Path) -> Result<(std::fs::File, u64), ApiError> {
+/// Opens a dropped file once: a regular file, not a link (`O_NOFOLLOW` on Unix, the reparse
+/// point itself on Windows, so a link is refused as not a file), of at most [`PDF_BYTES_MAX`]
+/// bytes with `%PDF-` in its first KiB. On Unix a pipe or device is opened without blocking and
+/// then refused (ADR-0040). Runs on the thread that received the drop, never under the engine.
+pub fn open_dropped(path: &Path) -> DroppedFile {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    DroppedFile {
+        name,
+        opened: open(path).map(Arc::new),
+    }
+}
+
+fn open(path: &Path) -> Result<Opened, ApiError> {
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NONBLOCK);
+        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
     }
-    let file = options.open(path).map_err(|_| unreadable())?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_FLAG_OPEN_REPARSE_POINT: a link is opened itself, and is not a file.
+        options.custom_flags(0x0020_0000);
+    }
+    let mut file = options.open(path).map_err(|e| {
+        // ELOOP: the last part of the path is a link.
+        #[cfg(unix)]
+        if e.raw_os_error() == Some(libc::ELOOP) {
+            return not_a_pdf();
+        }
+        unreadable()
+    })?;
     let meta = file.metadata().map_err(|_| unreadable())?;
     if !meta.is_file() {
         return Err(not_a_pdf());
@@ -81,21 +132,37 @@ fn open_granted(path: &Path) -> Result<(std::fs::File, u64), ApiError> {
     if meta.len() > PDF_BYTES_MAX {
         return Err(too_large());
     }
-    Ok((file, meta.len()))
-}
-
-/// Reads the start of the file and checks for `%PDF-` within the first KiB.
-fn read_header(file: &mut std::fs::File) -> Result<Vec<u8>, ApiError> {
     let mut head = Vec::with_capacity(HEADER_WINDOW + 5);
     file.by_ref()
         .take((HEADER_WINDOW + 5) as u64)
         .read_to_end(&mut head)
         .map_err(|_| unreadable())?;
-    if head.windows(5).any(|w| w == b"%PDF-") {
-        Ok(head)
-    } else {
-        Err(not_a_pdf())
+    if !head.windows(5).any(|w| w == b"%PDF-") {
+        return Err(not_a_pdf());
     }
+    Ok(Opened {
+        file: Mutex::new(file),
+        size: meta.len(),
+    })
+}
+
+impl Opened {
+    fn file(&self) -> std::sync::MutexGuard<'_, std::fs::File> {
+        self.file.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+/// Reads up to `len` (at most 4 MiB) bytes from `offset` of an opened file, without the engine.
+pub(crate) fn read_range(opened: &Opened, offset: u64, len: u32) -> Result<Binary, ApiError> {
+    let mut file = opened.file();
+    file.seek(SeekFrom::Start(offset))
+        .map_err(|_| unreadable())?;
+    let mut out = Vec::new();
+    (&mut *file)
+        .take(u64::from(len.min(BLOB_READ_MAX)))
+        .read_to_end(&mut out)
+        .map_err(|_| unreadable())?;
+    Ok(Binary(out))
 }
 
 /// A reader that fails once more than `left` bytes came through, so a file that grew past the
@@ -122,13 +189,13 @@ impl<R: Read> Read for Capped<R> {
     }
 }
 
-/// Streams a granted PDF into the blob store, without the engine, with a fixed buffer (the
+/// Streams an opened PDF into the blob store, without the engine, with a fixed buffer (the
 /// store's 64 KiB). Answers the blob's hash.
-pub(crate) fn copy_pdf(path: &Path, sink: &dyn BlobSink) -> Result<Hash, ApiError> {
-    let (mut file, _) = open_granted(path)?;
-    let head = read_header(&mut file)?;
+pub(crate) fn copy_pdf(opened: &Opened, sink: &dyn BlobSink) -> Result<Hash, ApiError> {
+    let mut file = opened.file();
+    file.seek(SeekFrom::Start(0)).map_err(|_| unreadable())?;
     let mut src = Capped {
-        inner: std::io::Cursor::new(head).chain(file),
+        inner: &mut *file,
         left: PDF_BYTES_MAX,
         over: false,
     };
@@ -147,36 +214,36 @@ fn slot(doc: DocId, map: &'static str, key: impl Into<String>) -> Slot {
     }
 }
 
-/// What `pdf_check` found: the file to copy.
-pub(crate) struct Checked {
-    pub(crate) path: PathBuf,
-}
-
 fn page_error(key: &'static str) -> ApiError {
-    if key == "error.pdf_pages" {
-        fail(ErrorCode::PayloadTooLarge, key).with_param("max", paigares_model::pdf::PDF_PAGES_MAX)
-    } else {
-        fail(ErrorCode::BadRequest, key)
+    match key {
+        "error.pdf_pages" => fail(ErrorCode::PayloadTooLarge, key)
+            .with_param("max", paigares_model::pdf::PDF_PAGES_MAX),
+        _ => fail(ErrorCode::BadRequest, key),
     }
 }
 
 impl Engine {
-    /// Grants a file the app's native side received (a drop on the window `window`) and tells
-    /// the UI. Answers the token. The oldest grant beyond [`FILE_GRANTS_MAX`] is dropped.
-    pub(crate) fn grant_file(&mut self, path: PathBuf, window: &str) -> FileToken {
+    /// Grants a dropped file to the window `window` and tells that window (only). Answers the
+    /// token. The oldest grant beyond [`FILE_GRANTS_MAX`] is dropped, unless an import of it
+    /// runs.
+    pub(crate) fn grant_file(&mut self, file: DroppedFile, window: &str) -> FileToken {
         let mut bytes = [0u8; 16];
         self.env.random(&mut bytes);
         let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-        let name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
+        let name = file.name.clone();
         self.grants.push_back(Grant {
             token: token.clone(),
-            path,
+            window: window.to_owned(),
+            file,
+            busy: false,
         });
         while self.grants.len() > FILE_GRANTS_MAX {
-            self.grants.pop_front();
+            match self.grants.iter().position(|g| !g.busy) {
+                Some(i) => {
+                    self.grants.remove(i);
+                }
+                None => break,
+            }
         }
         self.emit(Event::FileDropped {
             token: token.clone(),
@@ -186,50 +253,73 @@ impl Engine {
         token
     }
 
-    fn granted(&self, token: &str) -> Result<PathBuf, ApiError> {
+    /// Drops the grants of a window that closed or reloaded.
+    pub(crate) fn release_grants(&mut self, window: &str) {
+        self.grants.retain(|g| g.window != window);
+    }
+
+    /// The grant of `token`, if it was granted to the window `owner`.
+    fn grant(&mut self, token: &str, owner: Option<&str>) -> Result<&mut Grant, ApiError> {
+        let owner = owner.ok_or_else(token_unknown)?;
         self.grants
-            .iter()
-            .find(|g| g.token == token)
-            .map(|g| g.path.clone())
+            .iter_mut()
+            .find(|g| g.token == token && g.window == owner)
             .ok_or_else(token_unknown)
     }
 
-    pub(crate) fn pdf_file(&mut self, token: &str) -> Result<PdfFileInfo, ApiError> {
-        let path = self.granted(token)?;
-        let (mut file, size) = open_granted(&path)?;
-        read_header(&mut file)?;
+    fn opened(grant: &Grant) -> Result<Arc<Opened>, ApiError> {
+        if grant.busy {
+            return Err(busy());
+        }
+        grant.file.opened.clone()
+    }
+
+    pub(crate) fn pdf_file(
+        &mut self,
+        token: &str,
+        owner: Option<&str>,
+    ) -> Result<PdfFileInfo, ApiError> {
+        let grant = self.grant(token, owner)?;
+        let opened = grant.file.opened.clone()?;
         Ok(PdfFileInfo {
-            name: path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default(),
-            size,
+            name: grant.file.name.clone(),
+            size: opened.size,
         })
     }
 
-    pub(crate) fn pdf_read(&mut self, a: &PdfRead) -> Result<Binary, ApiError> {
-        let path = self.granted(&a.token)?;
-        let (mut file, _) = open_granted(&path)?;
-        read_header(&mut file)?;
-        file.seek(SeekFrom::Start(a.offset))
-            .map_err(|_| unreadable())?;
-        let mut out = Vec::new();
-        file.take(u64::from(a.len.min(BLOB_READ_MAX)))
-            .read_to_end(&mut out)
-            .map_err(|_| unreadable())?;
-        Ok(Binary(out))
+    /// The file `pdf.read` reads, outside the engine ([`read_range`]).
+    pub(crate) fn pdf_read_file(
+        &mut self,
+        a: &PdfRead,
+        owner: Option<&str>,
+    ) -> Result<Arc<Opened>, ApiError> {
+        Self::opened(self.grant(&a.token, owner)?)
     }
 
     /// The first part of `pdf.import`: everything that can be checked before the file is
-    /// copied, so a refused import stores nothing.
-    pub(crate) fn pdf_check(&mut self, a: &PdfImport) -> Result<Checked, ApiError> {
+    /// copied, so a refused import stores nothing. Marks the grant busy, so no second import
+    /// copies it; [`Engine::pdf_unbusy`] or the commit end that.
+    pub(crate) fn pdf_check(
+        &mut self,
+        a: &PdfImport,
+        owner: Option<&str>,
+    ) -> Result<Arc<Opened>, ApiError> {
         self.session(a.session)?;
         slide_backgrounds(Hash::of(b""), &a.pages).map_err(page_error)?;
         if !(a.new_lecture && self.section_missing(a.course, a.section)?) {
             self.live_section(a.course, a.section)?;
         }
-        let path = self.granted(&a.token)?;
-        Ok(Checked { path })
+        let grant = self.grant(&a.token, owner)?;
+        let opened = Self::opened(grant)?;
+        grant.busy = true;
+        Ok(opened)
+    }
+
+    /// Ends a failed import: its grant can be imported again.
+    pub(crate) fn pdf_unbusy(&mut self, token: &str) {
+        if let Some(g) = self.grants.iter_mut().find(|g| g.token == token) {
+            g.busy = false;
+        }
     }
 
     /// The last part of `pdf.import`: the PDF is stored as `blob`; checks again and writes the
@@ -237,10 +327,11 @@ impl Engine {
     pub(crate) fn pdf_commit(
         &mut self,
         a: &PdfImport,
+        owner: Option<&str>,
         blob: Hash,
     ) -> Result<PdfImported, ApiError> {
         self.session(a.session)?;
-        self.granted(&a.token)?;
+        self.grant(&a.token, owner)?;
         let backgrounds = slide_backgrounds(blob, &a.pages).map_err(page_error)?;
         let pdf_pages = backgrounds.len() as u32;
         if !self.backing.blob_has(&blob).map_err(storage)? {
