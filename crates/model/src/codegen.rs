@@ -181,13 +181,14 @@ fn api_file(cfg: &Config, decls: &BTreeMap<String, String>) -> String {
     s.push_str("};\n\n");
     let _ = writeln!(
         s,
-        "/** Limits of the contract (crates/model/src/ops.rs). */\nexport const LIMITS = {{\n  /** Longest course title in characters after trimming. */\n  titleMax: {},\n  /** Most stroke ids in one request or ink batch. */\n  idsMax: {},\n  /** Steps an undo journal keeps. */\n  undoLimit: {},\n  /** Days an item stays in the trash. */\n  trashDays: {},\n  /** Search hits per page. */\n  searchPage: {},\n  /** Characters of a search query that count. */\n  queryMax: {},\n}} as const;",
+        "/** Limits of the contract (crates/model/src/ops.rs). */\nexport const LIMITS = {{\n  /** Longest course title in characters after trimming. */\n  titleMax: {},\n  /** Most stroke ids in one request or ink batch. */\n  idsMax: {},\n  /** Steps an undo journal keeps. */\n  undoLimit: {},\n  /** Days an item stays in the trash. */\n  trashDays: {},\n  /** Search hits per page. */\n  searchPage: {},\n  /** Characters of a search query that count. */\n  queryMax: {},\n  /** Fewest characters (spaces not counted) of a search query that finds anything. */\n  queryMin: {},\n}} as const;",
         ops::TITLE_MAX,
         ops::IDS_MAX,
         ops::UNDO_LIMIT,
         ops::TRASH_DAYS,
         crate::search::SEARCH_PAGE,
-        crate::search::QUERY_MAX
+        crate::search::QUERY_MAX,
+        crate::search::QUERY_MIN
     );
     s
 }

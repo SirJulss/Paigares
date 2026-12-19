@@ -248,6 +248,20 @@ fn titles_are_found_and_follow_renames_and_the_trash() {
 }
 
 #[test]
+fn one_character_finds_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut lib = Lib::new(dir.path());
+    lib.course("Analysis");
+    lib.course("A");
+    for q in ["a", "A", " a ", "\u{e4}", "  "] {
+        let got = lib.find_in(q, None, None);
+        assert_eq!((got.total, got.hits.len()), (0, 0), "{q:?}");
+    }
+    // Two characters search.
+    assert_eq!(lib.find_in("an", None, None).total, 1);
+}
+
+#[test]
 fn hits_come_in_pages_of_fifty() {
     let dir = tempfile::tempdir().unwrap();
     let mut lib = Lib::new(dir.path());
@@ -401,7 +415,7 @@ fn picture(lib: &Lib) -> Vec<(String, Vec<String>)> {
     [
         "informatik",
         "kontextfrei",
-        "a",
+        "al",
         "rithmen",
         "Algbera",
         "sprache",

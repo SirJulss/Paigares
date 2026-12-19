@@ -604,7 +604,9 @@ export class MockBackend implements Backend {
 
     'search.find': ({ text, course, cursor }) => {
       if (course) this.#liveCourse(course);
-      const query = searchWords(text.slice(0, LIMITS.queryMax));
+      const typed = text.slice(0, LIMITS.queryMax);
+      const query =
+        [...typed.replace(/\s/gu, '')].length < LIMITS.queryMin ? [] : searchWords(typed);
       const listed = this.#handlers['library.list']({}).courses;
       const hits = query.length
         ? listed
