@@ -1329,7 +1329,7 @@ mod tests {
         assert!(killed.is_err());
         let copy = hidden(dir.path())
             .into_iter()
-            .find(|n| n.starts_with(".data.restore-"))
+            .find(|n| n.starts_with(".data.restore-") && !n.ends_with(LOCK_SUFFIX))
             .unwrap();
         let copy = dir.path().join(copy);
         {
