@@ -128,6 +128,10 @@ pub struct RestoreReport {
     /// Where the earlier data directory went (`--replace`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moved_aside: Option<String>,
+    /// The restored directory is in place, but the system did not confirm that the rename
+    /// reached the disk.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unsynced: bool,
 }
 
 /// One defect of a backup.
@@ -190,6 +194,10 @@ pub enum DefectKind {
     DatabaseUnreadable,
     /// SQLite's `integrity_check` found damage.
     DatabaseCorrupt,
+    /// The database's tables, indexes, triggers or views differ from what this build's
+    /// migrations create (an extra trigger, a view in place of a table). Nothing in the database
+    /// is read after this.
+    SchemaAltered,
     /// The database's schema differs from the manifest's.
     SchemaDiffers,
     /// A document's stored updates do not load.
@@ -214,6 +222,7 @@ impl DefectKind {
             DefectKind::FileHash => "file_hash",
             DefectKind::DatabaseUnreadable => "database_unreadable",
             DefectKind::DatabaseCorrupt => "database_corrupt",
+            DefectKind::SchemaAltered => "schema_altered",
             DefectKind::SchemaDiffers => "schema_differs",
             DefectKind::DocUnreadable => "doc_unreadable",
             DefectKind::DocInvalid => "doc_invalid",
@@ -222,12 +231,26 @@ impl DefectKind {
     }
 }
 
+/// `text` with every control character written as `\u{…}` (and `\` as `\\`), so a file name
+/// from a manifest cannot start a new report line or send terminal escapes.
+pub fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            c if c.is_control() => out.push_str(&format!("\\u{{{:x}}}", u32::from(c))),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 fn defect_lines(out: &mut String, defects: &[Defect]) {
     use std::fmt::Write;
     for d in defects {
         let _ = write!(out, "defect {}", d.kind.as_str());
         if let Some(path) = &d.path {
-            let _ = write!(out, " file {path}");
+            let _ = write!(out, " file {}", escape(path));
         }
         if let Some(doc) = d.doc {
             let _ = write!(out, " document {doc}");
@@ -284,8 +307,33 @@ impl RestoreReport {
             "Not restored: the backup has defects; the data directory is unchanged.\n"
         });
         if let Some(old) = &self.moved_aside {
-            out.push_str(&format!("The earlier data directory is now {old}\n"));
+            out.push_str(&format!(
+                "The earlier data directory is now {}\n",
+                escape(old)
+            ));
+        }
+        if self.unsynced {
+            out.push_str(
+                "The system did not confirm that the restored directory is on disk; \
+                 run sync before switching the machine off.\n",
+            );
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn escape_keeps_text_and_writes_controls_visibly() {
+        assert_eq!(escape("blobs/ab/üx"), "blobs/ab/üx");
+        assert_eq!(escape("a\nb\x1b[2J\\"), "a\\u{a}b\\u{1b}[2J\\\\");
+        let r = VerifyReport {
+            defects: vec![Defect::new(DefectKind::FileMissing).at("x\nPaigares backup check: ok")],
+            ..VerifyReport::default()
+        };
+        assert_eq!(r.text().lines().count(), 3);
     }
 }

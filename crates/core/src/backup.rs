@@ -1,32 +1,43 @@
 //! `paigares backup`, `verify` and `restore` (plan "Datenmodell und Speicher", Backup;
 //! architecture §5.6). The layout and the reports are in [`paigares_model::backup`]; the storage
-//! pieces (the `VACUUM INTO` copy, hashing copies, the blob list, the lock check) in
+//! pieces (the `VACUUM INTO` copy, hashing copies, the blob list, the lock check, the schema) in
 //! [`paigares_store::backup`].
 //!
 //! - **Backup** works while the app or the server writes: the database is copied with
 //!   `VACUUM INTO`, which reads one consistent snapshot, and the blobs after it. Blobs are
 //!   written before any document refers to them and nothing removes a blob yet, so every blob
-//!   the snapshot refers to is there when the blobs are copied. Everything goes into a hidden
-//!   directory beside the target (`.<name>.partial-…`), the manifest last, and only then is the
-//!   directory renamed to the target: a backup that was killed never has the target's name nor
-//!   a manifest. A failed run removes its own hidden directory.
+//!   the snapshot refers to is there when the blobs are copied (a future blob collector must
+//!   keep what a running backup may still copy). Everything goes into a hidden directory beside
+//!   the target (`.<name>.partial-…`, marked and locked as ours), the manifest last, and only
+//!   then is the directory renamed to the target: a backup that was killed never has the
+//!   target's name nor a manifest. A failed run removes its own hidden directory; the next
+//!   backup into the same parent removes those a killed run left (marked, lock free).
 //! - **Verify** reads the backup and changes nothing: the manifest, every file's size and BLAKE3
-//!   hash, SQLite's `integrity_check`, every document (loaded and checked like the core loads
-//!   it), and every blob a page refers to as its background.
-//! - **Restore** refuses a data directory that is in use (its database lock is held; the lock
-//!   stays held to the end, so nobody opens the old directory meanwhile) or that is not empty,
-//!   unless `replace`. It checks the backup, copies it into a hidden directory beside the data
-//!   directory (checking every hash again while copying), opens the copy once (the database
-//!   migrates and switches to WAL), then moves an earlier directory aside (never deleting it) and
-//!   renames the copy into place.
+//!   hash, the database's schema (exactly what this build's migrations create: no extra or
+//!   different table, index, trigger or view, checked before anything else is read, and with
+//!   `trusted_schema=OFF`), SQLite's `integrity_check`, every document (loaded and checked like
+//!   the core loads it), and every blob a page refers to as its background.
+//! - **Restore** treats the backup as untrusted: it may sit on a share someone else can write.
+//!   It refuses a data directory that is in use (its database lock is held; the lock stays held
+//!   to the end) or that is not empty, unless `replace`, and `replace` only moves an empty
+//!   directory or a Paigares data directory aside, never deleting it. It reads the manifest
+//!   once, copies the files that manifest names (only paths a backup can hold) into a hidden
+//!   directory beside the data directory, and checks that copy, the one it will use, with the
+//!   same manifest. It opens the copy once (the database migrates and switches to WAL), marks it
+//!   complete, moves the earlier directory aside and renames the copy into place.
+//! - **A restore that stops between those two renames** leaves no data directory but a complete,
+//!   marked copy beside it. [`finish_restore`] (run by the next restore and by
+//!   [`Core::open`](crate::Core::open) before it would create an empty library) renames that copy
+//!   into place. Without a complete mark nothing is renamed: the earlier directory was never
+//!   moved.
 //!
 //! A restored device or server needs nothing more for sync: Loro peer ids are random per run,
 //! so no counter is reused, and the hub draws a new epoch every time it opens, so devices list
 //! again from the start and send what the restored hub lacks.
 
 use std::collections::BTreeSet;
-use std::fs;
-use std::io;
+use std::fs::{self, File};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -39,10 +50,11 @@ use paigares_model::backup::{
 };
 use paigares_model::{ApiError, CoreRole, ErrorCode, Hash};
 use paigares_store::backup::{
-    blob_files, copy_file, create_private_dir, hash_file, hold_lock, snapshot_into, sync_dir,
-    write_file,
+    blob_files, copy_file, create_private_dir, hash_file, hold_lock, open_regular, snapshot_into,
+    sync_dir, write_file,
 };
-use paigares_store::{Db, SCHEMA_VERSION, StoreError};
+use paigares_store::{Db, SCHEMA_VERSION, StoreError, expected_schema};
+use serde::{Deserialize, Serialize};
 
 use crate::engine::{fail, internal};
 use crate::{Core, DATABASE_FILE};
@@ -61,6 +73,12 @@ const BLOBS: &str = "blobs";
 
 /// The largest manifest read: about 300,000 files.
 const MANIFEST_MAX: u64 = 64 << 20;
+
+/// Marks a hidden directory of a backup or restore run as ours; the run holds a lock on it.
+const TEMP_MARK: &str = ".paigares-temp";
+
+/// Marks a restored copy as complete and checked ([`RestoreMark`]).
+const RESTORE_MARK: &str = ".paigares-restore";
 
 fn io_error(e: io::Error) -> ApiError {
     if e.kind() == io::ErrorKind::StorageFull {
@@ -90,23 +108,37 @@ fn blob_path(hash: &Hash) -> String {
     format!("{BLOBS}/{}/{hex}", &hex[..2])
 }
 
-/// The path of `rel` (with `/`) under `dir`.
+/// The path of `rel` (with `/`) under `dir`. Only for paths [`valid_path`] accepted.
 fn under(dir: &Path, rel: &str) -> PathBuf {
     rel.split('/')
         .fold(dir.to_path_buf(), |p, part| p.join(part))
 }
 
-/// Creates the hidden directory `.<name>.<tag>-<pid>-<ms>` beside `path` (owner-only on Unix).
-/// It fails if it exists, so two runs never share one.
-fn hidden_beside(path: &Path, tag: &str) -> Result<PathBuf, ApiError> {
-    let name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .ok_or_else(|| fail(ErrorCode::BadRequest, "error.backup_path"))?;
-    let parent = match path.parent() {
+fn parent_of(path: &Path) -> PathBuf {
+    match path.parent() {
         Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
         _ => PathBuf::from("."),
-    };
+    }
+}
+
+fn file_name(path: &Path) -> Result<&str, ApiError> {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| fail(ErrorCode::BadRequest, "error.backup_path"))
+}
+
+/// A hidden directory of this run beside a target, with its mark locked.
+struct Hidden {
+    dir: PathBuf,
+    lock: File,
+}
+
+/// Creates the hidden directory `.<name>.<tag>-<pid>-<ms>` beside `path` (owner-only on Unix)
+/// with its mark, and locks the mark for the run. It fails if it exists, so two runs never
+/// share one.
+fn hidden_beside(path: &Path, tag: &str) -> Result<Hidden, ApiError> {
+    let name = file_name(path)?;
+    let parent = parent_of(path);
     if !parent.is_dir() {
         return Err(fail(ErrorCode::NotFound, "error.backup_parent_missing"));
     }
@@ -118,13 +150,45 @@ fn hidden_beside(path: &Path, tag: &str) -> Result<PathBuf, ApiError> {
         builder.mode(0o700);
     }
     builder.create(&dir).map_err(io_error)?;
-    Ok(dir)
+    let lock = (|| {
+        write_file(&dir.join(TEMP_MARK), b"")?;
+        let lock = File::options().write(true).open(dir.join(TEMP_MARK))?;
+        lock.try_lock().map_err(io::Error::other)?;
+        Ok(lock)
+    })();
+    match lock {
+        Ok(lock) => Ok(Hidden { dir, lock }),
+        Err(e) => {
+            let _ = fs::remove_dir_all(&dir);
+            Err(io_error(e))
+        }
+    }
 }
 
-fn parent_of(path: &Path) -> PathBuf {
-    match path.parent() {
-        Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
-        _ => PathBuf::from("."),
+/// Removes hidden directories in `parent` that a stopped run left: the name passes `ours`, the
+/// directory carries the mark, and nobody holds its lock. Anything else stays.
+fn sweep(parent: &Path, ours: impl Fn(&str) -> bool) {
+    let Ok(entries) = fs::read_dir(parent) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if !name.starts_with('.') || !ours(name) {
+            continue;
+        }
+        let dir = entry.path();
+        if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+            continue;
+        }
+        let Ok(mark) = open_regular(&dir.join(TEMP_MARK)) else {
+            continue;
+        };
+        if mark.try_lock().is_ok() {
+            let _ = fs::remove_dir_all(&dir);
+        }
     }
 }
 
@@ -163,20 +227,25 @@ pub(crate) fn backup_with(
     if target.symlink_metadata().is_ok() {
         return Err(fail(ErrorCode::Conflict, "error.backup_target_exists"));
     }
+    file_name(target)?;
+    sweep(&parent_of(target), |n| n.contains(".partial-"));
     let partial = hidden_beside(target, "partial")?;
-    let report = match fill(data, &partial, &databases, step) {
+    let report = match fill(data, &partial.dir, &databases, step) {
         Ok(report) => report,
         Err(e) => {
             // Our own hidden directory, never the data.
-            let _ = fs::remove_dir_all(&partial);
+            let _ = fs::remove_dir_all(&partial.dir);
             return Err(e);
         }
     };
     step(Step::Rename);
-    if let Err(e) = fs::rename(&partial, target) {
-        let _ = fs::remove_dir_all(&partial);
+    if let Err(e) = fs::rename(&partial.dir, target) {
+        let _ = fs::remove_dir_all(&partial.dir);
         return Err(io_error(e));
     }
+    // Under the target's name no sweep looks for it any more; the mark is not in the manifest.
+    drop(partial.lock);
+    let _ = fs::remove_file(target.join(TEMP_MARK));
     sync_dir(&parent_of(target)).map_err(io_error)?;
     Ok(report)
 }
@@ -256,17 +325,17 @@ fn fill(
     Ok(report)
 }
 
-/// Reads and parses the manifest, or names why it cannot.
+/// Reads and parses the manifest, or names why it cannot. It is read through
+/// [`open_regular`]: no link is followed and no pipe waited on.
 fn read_manifest(dir: &Path) -> Result<Manifest, DefectKind> {
-    let path = dir.join(MANIFEST_FILE);
-    let meta = match path.symlink_metadata() {
-        Ok(m) if m.is_file() => m,
-        _ => return Err(DefectKind::ManifestMissing),
-    };
-    if meta.len() > MANIFEST_MAX {
+    let file = open_regular(&dir.join(MANIFEST_FILE)).map_err(|_| DefectKind::ManifestMissing)?;
+    let mut bytes = Vec::new();
+    file.take(MANIFEST_MAX + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| DefectKind::ManifestUnreadable)?;
+    if bytes.len() as u64 > MANIFEST_MAX {
         return Err(DefectKind::ManifestUnreadable);
     }
-    let bytes = fs::read(&path).map_err(|_| DefectKind::ManifestUnreadable)?;
     let manifest: Manifest =
         serde_json::from_slice(&bytes).map_err(|_| DefectKind::ManifestUnreadable)?;
     if manifest.format != FORMAT {
@@ -278,7 +347,8 @@ fn read_manifest(dir: &Path) -> Result<Manifest, DefectKind> {
     Ok(manifest)
 }
 
-/// Whether `path` is one a backup holds, and for a blob the hash its name gives.
+/// Whether `path` is one a backup holds, and for a blob the hash its name gives. Nothing else
+/// is ever read from or written to: no `..`, no absolute path, no other file name.
 fn valid_path(path: &str, databases: &[String]) -> Option<Option<Hash>> {
     if path == INSTANCE_FILE || (DATABASES.contains(&path) && databases.iter().any(|d| d == path)) {
         return Some(None);
@@ -301,14 +371,18 @@ pub fn verify(req: &BackupVerify) -> Result<VerifyReport, ApiError> {
     if !dir.is_dir() {
         return Err(fail(ErrorCode::NotFound, "error.backup_not_found"));
     }
+    match read_manifest(dir) {
+        Ok(manifest) => verify_with(dir, &manifest),
+        Err(kind) => Ok(VerifyReport {
+            defects: vec![Defect::new(kind).at(MANIFEST_FILE)],
+            ..VerifyReport::default()
+        }),
+    }
+}
+
+/// Checks the files in `dir` against `manifest`, which was read once by the caller.
+fn verify_with(dir: &Path, manifest: &Manifest) -> Result<VerifyReport, ApiError> {
     let mut report = VerifyReport::default();
-    let manifest = match read_manifest(dir) {
-        Ok(m) => m,
-        Err(kind) => {
-            report.defects.push(Defect::new(kind).at(MANIFEST_FILE));
-            return Ok(report);
-        }
-    };
     if manifest.schema > SCHEMA_VERSION {
         report
             .defects
@@ -362,7 +436,14 @@ pub fn verify(req: &BackupVerify) -> Result<VerifyReport, ApiError> {
             }
         }
     }
+    let mut databases = BTreeSet::new();
     for name in &manifest.databases {
+        if !DATABASES.contains(&name.as_str()) || !databases.insert(name.as_str()) {
+            report
+                .defects
+                .push(Defect::new(DefectKind::PathInvalid).at(name.clone()));
+            continue;
+        }
         if !seen.contains(name.as_str()) {
             report
                 .defects
@@ -370,16 +451,18 @@ pub fn verify(req: &BackupVerify) -> Result<VerifyReport, ApiError> {
             continue;
         }
         let path = dir.join(name);
-        if !path.is_file() {
+        if !path.symlink_metadata().is_ok_and(|m| m.is_file()) {
             continue;
         }
-        check_database(&path, name, &manifest, &blobs_there, &mut report);
+        check_database(&path, name, manifest, &blobs_there, &mut report);
     }
     report.ok = report.defects.is_empty();
     Ok(report)
 }
 
-/// The integrity, the documents and their blobs of one database of a backup.
+/// The schema, the integrity, the documents and their blobs of one database of a backup. The
+/// schema comes first: a planted trigger or a view in place of a table is reported, and nothing
+/// that could run it is read.
 fn check_database(
     path: &Path,
     name: &str,
@@ -399,6 +482,24 @@ fn check_database(
             return;
         }
     };
+    let Ok(version) = db.schema_version() else {
+        report.defects.push(defect(DefectKind::DatabaseUnreadable));
+        return;
+    };
+    if version != manifest.schema {
+        report.defects.push(defect(DefectKind::SchemaDiffers));
+    }
+    match (db.schema_objects(), expected_schema(version)) {
+        (Ok(found), Ok(expected)) if found == expected => {}
+        (Err(_), _) => {
+            report.defects.push(defect(DefectKind::DatabaseUnreadable));
+            return;
+        }
+        _ => {
+            report.defects.push(defect(DefectKind::SchemaAltered));
+            return;
+        }
+    }
     match db.integrity_check() {
         Ok(lines) if lines == ["ok"] => {}
         Ok(_) => report.defects.push(defect(DefectKind::DatabaseCorrupt)),
@@ -406,10 +507,6 @@ fn check_database(
             report.defects.push(defect(DefectKind::DatabaseUnreadable));
             return;
         }
-    }
-    match db.schema_version() {
-        Ok(v) if v == manifest.schema => {}
-        _ => report.defects.push(defect(DefectKind::SchemaDiffers)),
     }
     let rows = match db.docs() {
         Ok(rows) => rows,
@@ -465,11 +562,57 @@ fn load(db: &Db, id: paigares_model::DocId) -> Option<LoroDoc> {
     Some(doc)
 }
 
+/// The mark of a complete, checked restore copy, waiting to be renamed into place.
+#[derive(Debug, Serialize, Deserialize)]
+struct RestoreMark {
+    /// The data directory's name (beside the copy).
+    data: String,
+    /// Where the earlier data directory went, by name beside it.
+    aside: Option<String>,
+    /// When the copy was complete, in ms since the Unix epoch.
+    at_ms: u64,
+}
+
+/// Where a restore run is; tests fail it at each step, or stop it there as a kill would.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RestoreStep {
+    /// The files are copied and checked.
+    Checked,
+    /// The copy opened.
+    Opened,
+    /// The copy carries its complete mark.
+    Marked,
+    /// The earlier directory is gone from its place (moved aside, or removed when empty).
+    Cleared,
+    /// The copy is in place; what follows only makes it durable.
+    Renamed,
+}
+
 /// Restores a backup ([`BackupRestore`]).
 pub fn restore(req: &BackupRestore) -> Result<RestoreReport, ApiError> {
+    restore_with(req, &mut |_| Ok(()))
+}
+
+/// Whether a directory holds Paigares data: one of the databases or the server's identity.
+fn is_data_dir(dir: &Path) -> bool {
+    DATABASES
+        .iter()
+        .chain([INSTANCE_FILE].iter())
+        .any(|name| dir.join(name).symlink_metadata().is_ok_and(|m| m.is_file()))
+}
+
+pub(crate) fn restore_with(
+    req: &BackupRestore,
+    step: &mut dyn FnMut(RestoreStep) -> io::Result<()>,
+) -> Result<RestoreReport, ApiError> {
     let backup = Path::new(&req.backup);
     let data = Path::new(&req.data);
-    // The cheap refusals first; the locks stay held until the end.
+    let name = file_name(data)?.to_owned();
+    let parent = parent_of(data);
+    // A restore that stopped between its renames is finished first.
+    finish_restore(data).map_err(io_error)?;
+
+    // The cheap refusals; the locks stay held until the end.
     let mut held = Vec::new();
     let mut empty = true;
     let exists = match data.symlink_metadata() {
@@ -479,8 +622,8 @@ pub fn restore(req: &BackupRestore) -> Result<RestoreReport, ApiError> {
         Err(e) => return Err(io_error(e)),
     };
     if exists {
-        for name in DATABASES {
-            match hold_lock(&data.join(name)) {
+        for db in DATABASES {
+            match hold_lock(&data.join(db)) {
                 Ok(Some(lock)) => held.push(lock),
                 Ok(None) => {}
                 Err(StoreError::Locked) => {
@@ -493,52 +636,198 @@ pub fn restore(req: &BackupRestore) -> Result<RestoreReport, ApiError> {
         if !empty && !req.replace {
             return Err(fail(ErrorCode::Conflict, "error.restore_not_empty"));
         }
-    }
-    let checked = verify(&BackupVerify {
-        backup: req.backup.clone(),
-    })?;
-    if !checked.ok {
-        return Ok(RestoreReport {
-            restored: false,
-            verify: checked,
-            moved_aside: None,
-        });
-    }
-    let manifest = read_manifest(backup)
-        .map_err(|kind| internal(format!("the manifest changed: {}", kind.as_str())))?;
-    if !exists {
-        fs::create_dir_all(parent_of(data)).map_err(io_error)?;
-    }
-    let staged = hidden_beside(data, "restore")?;
-    if let Err(e) = stage(backup, &staged, &manifest) {
-        // Our own hidden directory, never the data.
-        let _ = fs::remove_dir_all(&staged);
-        return Err(e);
-    }
-    let moved_aside = if !exists {
-        None
-    } else if empty {
-        fs::remove_dir(data).map_err(io_error)?;
-        None
-    } else {
-        let aside = aside_name(data);
-        fs::rename(data, &aside).map_err(io_error)?;
-        Some(aside)
-    };
-    if let Err(e) = fs::rename(&staged, data) {
-        // Put the earlier directory back; the copy stays beside it.
-        if let Some(aside) = &moved_aside {
-            let _ = fs::rename(aside, data);
+        if !empty && !is_data_dir(data) {
+            return Err(fail(ErrorCode::Conflict, "error.restore_not_paigares"));
         }
-        return Err(io_error(e));
     }
-    sync_dir(&parent_of(data)).map_err(io_error)?;
+    if !backup.is_dir() {
+        return Err(fail(ErrorCode::NotFound, "error.backup_not_found"));
+    }
+    // The manifest is read once; everything below uses this copy of it.
+    let manifest = match read_manifest(backup) {
+        Ok(m) => m,
+        Err(kind) => {
+            return Ok(RestoreReport {
+                verify: VerifyReport {
+                    defects: vec![Defect::new(kind).at(MANIFEST_FILE)],
+                    ..VerifyReport::default()
+                },
+                ..RestoreReport::default()
+            });
+        }
+    };
+    if !exists {
+        fs::create_dir_all(&parent).map_err(io_error)?;
+    }
+    // Copies a stopped restore left for this directory (finished ones are gone above).
+    let prefix = format!(".{name}.restore-");
+    sweep(&parent, |n| n.starts_with(&prefix));
+    let staged = hidden_beside(data, "restore")?;
+    let aside = (exists && !empty).then(|| aside_name(data));
+    let prepared = prepare(
+        backup,
+        &staged.dir,
+        &name,
+        aside.as_deref(),
+        &manifest,
+        step,
+    );
+    let checked = match prepared {
+        Ok(Ok(report)) => report,
+        Ok(Err(report)) => {
+            let _ = fs::remove_dir_all(&staged.dir);
+            return Ok(RestoreReport {
+                verify: report,
+                ..RestoreReport::default()
+            });
+        }
+        Err(e) => {
+            let _ = fs::remove_dir_all(&staged.dir);
+            return Err(e);
+        }
+    };
+
+    // The swap. Until the copy is in place every failure puts things back as they were.
+    let cleared = match &aside {
+        Some(aside) => fs::rename(data, aside),
+        None if exists => fs::remove_dir(data),
+        None => Ok(()),
+    }
+    .and_then(|()| step(RestoreStep::Cleared));
+    let put_back = || -> io::Result<()> {
+        if data.symlink_metadata().is_ok() {
+            return Ok(());
+        }
+        match &aside {
+            Some(aside) => fs::rename(aside, data),
+            None if exists => create_private_dir(data),
+            None => Ok(()),
+        }
+    };
+    if let Err(e) = cleared {
+        return match put_back() {
+            Ok(()) => {
+                let _ = fs::remove_dir_all(&staged.dir);
+                Err(io_error(e))
+            }
+            Err(_) => Err(unfinished(&aside)),
+        };
+    }
+    let renamed = fs::rename(&staged.dir, data);
+    if let Err(e) = renamed {
+        // [`finish_restore`] in another process may have done it already.
+        let done = !staged.dir.exists() && data.join(RESTORE_MARK).exists();
+        if !done {
+            return match put_back() {
+                Ok(()) => {
+                    let _ = fs::remove_dir_all(&staged.dir);
+                    Err(io_error(e))
+                }
+                Err(_) => Err(unfinished(&aside)),
+            };
+        }
+    }
+    // Restored. A failure from here on leaves the restored directory in place.
+    drop(staged.lock);
     drop(held);
+    let unsynced = step(RestoreStep::Renamed)
+        .and_then(|()| clear_marks(data))
+        .and_then(|()| sync_dir(&parent))
+        .is_err();
     Ok(RestoreReport {
         restored: true,
         verify: checked,
-        moved_aside: moved_aside.map(|p| p.to_string_lossy().into_owned()),
+        moved_aside: aside.map(|p| p.to_string_lossy().into_owned()),
+        unsynced,
     })
+}
+
+/// The restore stopped half way and could not put the earlier directory back: the complete copy
+/// waits beside the data directory, and the next open of it finishes the restore.
+fn unfinished(aside: &Option<PathBuf>) -> ApiError {
+    let e = fail(ErrorCode::Internal, "error.restore_unfinished");
+    match aside {
+        Some(a) => e.with_param("aside", a.to_string_lossy().into_owned()),
+        None => e,
+    }
+}
+
+fn clear_marks(data: &Path) -> io::Result<()> {
+    for mark in [RESTORE_MARK, TEMP_MARK] {
+        match fs::remove_file(data.join(mark)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Copies the files `manifest` names into `dir`, checks the copy with the same manifest, opens
+/// it once and marks it complete. Answers the check, or its defects when the copy is not good.
+fn prepare(
+    backup: &Path,
+    dir: &Path,
+    name: &str,
+    aside: Option<&Path>,
+    manifest: &Manifest,
+    step: &mut dyn FnMut(RestoreStep) -> io::Result<()>,
+) -> Result<Result<VerifyReport, VerifyReport>, ApiError> {
+    let mut dirs = BTreeSet::new();
+    let mut copied = BTreeSet::new();
+    for file in &manifest.files {
+        // Only paths a backup holds, each once; the check below reports the others.
+        if valid_path(&file.path, &manifest.databases).is_none()
+            || !copied.insert(file.path.as_str())
+        {
+            continue;
+        }
+        let dst = under(dir, &file.path);
+        if let Some(parent) = dst.parent()
+            && parent != dir
+            && dirs.insert(parent.to_path_buf())
+        {
+            create_private_dir(parent).map_err(io_error)?;
+        }
+        match copy_file(&under(backup, &file.path), &dst) {
+            Ok(_) => {}
+            // Missing or not a regular file: the check names it.
+            Err(e)
+                if e.kind() == io::ErrorKind::NotFound
+                    || e.kind() == io::ErrorKind::InvalidInput => {}
+            Err(e) => return Err(io_error(e)),
+        }
+    }
+    // What is checked is the copy this restore will use, not the backup, which may change.
+    let report = verify_with(dir, manifest)?;
+    if !report.ok {
+        return Ok(Err(report));
+    }
+    step(RestoreStep::Checked).map_err(io_error)?;
+    for d in dirs.iter().rev() {
+        sync_dir(d).map_err(io_error)?;
+    }
+    // Opened once here, so the result is known to open before it replaces anything: the
+    // database migrates to this build's schema and switches to WAL.
+    for db in &manifest.databases {
+        if db == DATABASE_FILE {
+            drop(Core::open(CoreRole::Device, dir)?);
+        } else if DATABASES.contains(&db.as_str()) {
+            drop(Db::open(&dir.join(db)).map_err(store_error)?);
+        }
+    }
+    step(RestoreStep::Opened).map_err(io_error)?;
+    let mark = RestoreMark {
+        data: name.to_owned(),
+        aside: aside
+            .and_then(|a| a.file_name())
+            .map(|n| n.to_string_lossy().into_owned()),
+        at_ms: now_ms(),
+    };
+    let json = serde_json::to_vec(&mark).map_err(internal)?;
+    write_file(&dir.join(RESTORE_MARK), &json).map_err(io_error)?;
+    sync_dir(dir).map_err(io_error)?;
+    step(RestoreStep::Marked).map_err(io_error)?;
+    Ok(Ok(report))
 }
 
 /// `<data>.before-restore-<ms>`, with a counter if that exists.
@@ -559,43 +848,70 @@ fn aside_name(data: &Path) -> PathBuf {
     candidate
 }
 
-/// Copies the files of the backup into `dir`, checking each hash again, and opens the result
-/// once.
-fn stage(backup: &Path, dir: &Path, manifest: &Manifest) -> Result<(), ApiError> {
-    let mut dirs = BTreeSet::new();
-    for file in &manifest.files {
-        let dst = under(dir, &file.path);
-        if let Some(parent) = dst.parent()
-            && parent != dir
-            && dirs.insert(parent.to_path_buf())
-        {
-            create_private_dir(parent).map_err(io_error)?;
+/// Finishes a restore that stopped between moving the earlier directory away and renaming the
+/// checked copy into place: when `data` is missing and a complete, marked copy for it waits
+/// beside it, the newest such copy becomes `data`. When `data` exists, only the marks a restore
+/// left in it are removed. Cheap when there is nothing to do: one look at `data`.
+///
+/// [`Core::open`](crate::Core::open) runs this first, so it never creates an empty library
+/// where a restore was meant to be.
+pub fn finish_restore(data: &Path) -> io::Result<()> {
+    match data.symlink_metadata() {
+        Ok(_) => {
+            if data.join(RESTORE_MARK).symlink_metadata().is_ok() {
+                clear_marks(data)?;
+            }
+            return Ok(());
         }
-        let (hash, size) = copy_file(&under(backup, &file.path), &dst).map_err(io_error)?;
-        if hash != file.blake3 || size != file.size {
-            return Err(fail(ErrorCode::Conflict, "error.backup_changed")
-                .with_param("file", file.path.clone()));
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    let Some(name) = data.file_name().and_then(|n| n.to_str()) else {
+        return Ok(());
+    };
+    let parent = parent_of(data);
+    let prefix = format!(".{name}.restore-");
+    let Ok(entries) = fs::read_dir(&parent) else {
+        return Ok(());
+    };
+    let mut best: Option<(u64, PathBuf)> = None;
+    for entry in entries.flatten() {
+        let Some(n) = entry.file_name().to_str().map(str::to_owned) else {
+            continue;
+        };
+        if !n.starts_with(&prefix) {
+            continue;
+        }
+        let dir = entry.path();
+        if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+            continue;
+        }
+        let Ok(file) = open_regular(&dir.join(RESTORE_MARK)) else {
+            continue;
+        };
+        let mut bytes = Vec::new();
+        if file.take(64 * 1024).read_to_end(&mut bytes).is_err() {
+            continue;
+        }
+        let Ok(mark) = serde_json::from_slice::<RestoreMark>(&bytes) else {
+            continue;
+        };
+        if mark.data == name && best.as_ref().is_none_or(|(at, _)| mark.at_ms > *at) {
+            best = Some((mark.at_ms, dir));
         }
     }
-    for d in dirs.iter().rev() {
-        sync_dir(d).map_err(io_error)?;
+    if let Some((_, dir)) = best {
+        fs::rename(&dir, data)?;
+        clear_marks(data)?;
+        sync_dir(&parent)?;
     }
-    // Opened once here, so the result is known to open before it replaces anything: the
-    // database migrates to this build's schema and switches to WAL.
-    for name in &manifest.databases {
-        if name == DATABASE_FILE {
-            drop(Core::open(CoreRole::Device, dir)?);
-        } else {
-            drop(Db::open(&dir.join(name)).map_err(store_error)?);
-        }
-    }
-    sync_dir(dir).map_err(io_error)?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use paigares_model::ErrorCode;
 
     /// A backup stopped at any step, as by `kill -9` (no clean-up runs), leaves no directory
     /// under the target's name; what it left is under a hidden name and has no manifest until
@@ -702,5 +1018,225 @@ mod tests {
             valid_path(&format!("blobs/{}/{}", &hex[..2], hex.to_uppercase()), &dbs),
             None
         );
+    }
+
+    fn s(p: &Path) -> String {
+        p.to_string_lossy().into_owned()
+    }
+
+    /// A data directory the core opened, told apart by its identity file.
+    fn data_dir(dir: &Path, id: &str) {
+        drop(Core::open(CoreRole::Device, dir).unwrap());
+        fs::write(dir.join(INSTANCE_FILE), id).unwrap();
+    }
+
+    fn hidden(parent: &Path) -> Vec<String> {
+        fs::read_dir(parent)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with('.'))
+            .collect()
+    }
+
+    /// Review finding C3: a killed backup's hidden directory is removed by the next backup into
+    /// the same parent; one whose run still holds the lock, and a look-alike without the mark,
+    /// stay.
+    #[test]
+    fn the_next_backup_removes_what_a_killed_one_left() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        data_dir(&data, "id");
+        let shelf = dir.path().join("shelf");
+        fs::create_dir(&shelf).unwrap();
+        let req = |name: &str| BackupCreate {
+            data: s(&data),
+            target: s(&shelf.join(name)),
+        };
+        let killed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            backup_with(&req("a"), &mut |s| {
+                if s == Step::Manifest {
+                    panic!("killed");
+                }
+            })
+        }));
+        assert!(killed.is_err());
+        assert_eq!(hidden(&shelf).len(), 1);
+        // A run that is still going (its lock held) and a directory that is not ours.
+        let running = hidden_beside(&shelf.join("b"), "partial").unwrap();
+        let foreign = shelf.join(".c.partial-1-2");
+        fs::create_dir(&foreign).unwrap();
+        backup(&req("d")).unwrap();
+        let mut left = hidden(&shelf);
+        left.sort();
+        let mut want = vec![
+            running
+                .dir
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned(),
+            ".c.partial-1-2".to_owned(),
+        ];
+        want.sort();
+        assert_eq!(left, want);
+        assert!(!shelf.join("d").join(TEMP_MARK).exists(), "the mark leaves");
+        assert!(
+            verify(&BackupVerify {
+                backup: s(&shelf.join("d"))
+            })
+            .unwrap()
+            .ok
+        );
+    }
+
+    /// Review finding C2: a restore that fails at any step before the copy is in place leaves
+    /// the data directory as it was and no hidden copy; one that fails after it (a sync)
+    /// reports the restore with `unsynced`.
+    #[test]
+    fn a_failed_restore_changes_nothing_and_leaves_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source");
+        data_dir(&source, "NEW");
+        let backup_dir = dir.path().join("backup");
+        backup(&BackupCreate {
+            data: s(&source),
+            target: s(&backup_dir),
+        })
+        .unwrap();
+        for stop in [
+            RestoreStep::Checked,
+            RestoreStep::Opened,
+            RestoreStep::Marked,
+            RestoreStep::Cleared,
+        ] {
+            for (case, old) in [("full", Some("OLD")), ("empty", None), ("missing", None)] {
+                let parent = dir.path().join(format!("{stop:?}-{case}"));
+                fs::create_dir(&parent).unwrap();
+                let data = parent.join("data");
+                match (case, old) {
+                    (_, Some(id)) => data_dir(&data, id),
+                    ("empty", _) => fs::create_dir(&data).unwrap(),
+                    _ => {}
+                }
+                let e = restore_with(
+                    &BackupRestore {
+                        backup: s(&backup_dir),
+                        data: s(&data),
+                        replace: true,
+                    },
+                    &mut |s| {
+                        if s == stop {
+                            Err(io::Error::other("injected"))
+                        } else {
+                            Ok(())
+                        }
+                    },
+                )
+                .unwrap_err();
+                assert_eq!(e.code, ErrorCode::Internal, "{stop:?} {case}");
+                assert_eq!(hidden(&parent), Vec::<String>::new(), "{stop:?} {case}");
+                match (case, old) {
+                    (_, Some(id)) => {
+                        assert_eq!(fs::read_to_string(data.join(INSTANCE_FILE)).unwrap(), id);
+                        assert_eq!(fs::read_dir(&parent).unwrap().count(), 1, "nothing aside");
+                    }
+                    ("empty", _) => assert_eq!(fs::read_dir(&data).unwrap().count(), 0),
+                    _ => assert!(!data.exists()),
+                }
+            }
+        }
+        let data = dir.path().join("synced").join("data");
+        let r = restore_with(
+            &BackupRestore {
+                backup: s(&backup_dir),
+                data: s(&data),
+                replace: false,
+            },
+            &mut |s| {
+                if s == RestoreStep::Renamed {
+                    Err(io::Error::other("injected"))
+                } else {
+                    Ok(())
+                }
+            },
+        );
+        let r = r.unwrap();
+        assert!(r.restored && r.unsynced);
+        assert!(r.text().contains("did not confirm"));
+        assert_eq!(fs::read_to_string(data.join(INSTANCE_FILE)).unwrap(), "NEW");
+    }
+
+    /// Review finding C1: a restore killed at any step leaves either the earlier data directory
+    /// or, once the earlier one is out of the way, a marked copy that the next open puts in
+    /// place, never an empty library. The earlier directory is never lost.
+    #[test]
+    fn a_restore_killed_at_any_step_opens_on_the_old_or_the_restored_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source");
+        data_dir(&source, "NEW");
+        let backup_dir = dir.path().join("backup");
+        backup(&BackupCreate {
+            data: s(&source),
+            target: s(&backup_dir),
+        })
+        .unwrap();
+        for stop in [
+            RestoreStep::Checked,
+            RestoreStep::Opened,
+            RestoreStep::Marked,
+            RestoreStep::Cleared,
+            RestoreStep::Renamed,
+        ] {
+            for old in [Some("OLD"), None] {
+                let parent = dir.path().join(format!("{stop:?}-{}", old.is_some()));
+                fs::create_dir(&parent).unwrap();
+                let data = parent.join("data");
+                if let Some(id) = old {
+                    data_dir(&data, id);
+                }
+                let req = BackupRestore {
+                    backup: s(&backup_dir),
+                    data: s(&data),
+                    replace: true,
+                };
+                let killed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    restore_with(&req, &mut |s| {
+                        if s == stop {
+                            panic!("killed");
+                        }
+                        Ok(())
+                    })
+                }));
+                assert!(killed.is_err());
+                let restored = !matches!(stop, RestoreStep::Checked | RestoreStep::Opened)
+                    && (old.is_none() || stop != RestoreStep::Marked);
+                // The next start of the app.
+                drop(Core::open(CoreRole::Device, &data).unwrap());
+                let id = fs::read_to_string(data.join(INSTANCE_FILE)).ok();
+                let want = if restored { Some("NEW") } else { old };
+                assert_eq!(id.as_deref(), want, "{stop:?} {old:?}");
+                assert!(!data.join(RESTORE_MARK).exists());
+                if restored && old.is_some() {
+                    let aside: Vec<_> = fs::read_dir(&parent)
+                        .unwrap()
+                        .map(|e| e.unwrap().path())
+                        .filter(|p| p.to_string_lossy().contains("before-restore"))
+                        .collect();
+                    assert_eq!(aside.len(), 1, "{stop:?}");
+                    assert_eq!(
+                        fs::read_to_string(aside[0].join(INSTANCE_FILE)).unwrap(),
+                        "OLD"
+                    );
+                }
+                // A later restore cleans up what is left and works.
+                let again = restore_with(&req, &mut |_| Ok(())).unwrap();
+                assert!(again.restored, "{stop:?} {old:?}");
+                assert!(
+                    hidden(&parent).is_empty(),
+                    "{stop:?} {old:?}: {:?}",
+                    hidden(&parent)
+                );
+            }
+        }
     }
 }

@@ -60,20 +60,36 @@ pub fn snapshot_into(src: &Path, dst: &Path) -> Result<u32, StoreError> {
     Ok(schema)
 }
 
-/// Opens `path` for reading only if it is a regular file, not a link or anything else.
-fn open_regular(path: &Path) -> io::Result<File> {
-    if !path.symlink_metadata()?.is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "not a regular file",
-        ));
+/// Opens a regular file for reading without following a link or waiting on a pipe: on Unix
+/// with `O_NOFOLLOW | O_NONBLOCK`, then checks the open file itself, so nothing swapped in after
+/// a look is followed or blocks (ADR-0042; the same as `paigares_import_v03::source`, which the
+/// crate graph does not let the store use). Anything that is not a regular file is
+/// [`io::ErrorKind::InvalidInput`].
+pub fn open_regular(path: &Path) -> io::Result<File> {
+    let not_regular = || io::Error::new(io::ErrorKind::InvalidInput, "not a regular file");
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
-    let file = File::open(path)?;
+    #[cfg(not(unix))]
+    {
+        if !path.symlink_metadata()?.is_file() {
+            return Err(not_regular());
+        }
+    }
+    let file = options.open(path).map_err(|e| {
+        // O_NOFOLLOW on a link.
+        #[cfg(unix)]
+        if e.raw_os_error() == Some(libc::ELOOP) {
+            return not_regular();
+        }
+        e
+    })?;
     if !file.metadata()?.is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "not a regular file",
-        ));
+        return Err(not_regular());
     }
     Ok(file)
 }

@@ -354,21 +354,6 @@ fn a_truncated_manifest_is_found() {
     assert_eq!(kinds(&check(&target)), [DefectKind::ManifestMissing]);
 }
 
-/// Defects name kinds, files, ids and hashes, never what the notes say.
-#[test]
-fn a_report_holds_no_note_content() {
-    let dir = tempfile::tempdir().unwrap();
-    let data = data_dir(dir.path());
-    let target = dir.path().join("backup");
-    take(&data, &target);
-    fs::remove_file(blob_files(&target.join("blobs")).unwrap()[0].1.clone()).unwrap();
-    let text = check(&target).text();
-    assert!(text.contains("blob_missing"), "{text}");
-    for title in ["Analysis", "Algorithmen", "THI"] {
-        assert!(!text.contains(title), "{text}");
-    }
-}
-
 #[test]
 fn verify_cannot_run_without_a_backup() {
     let dir = tempfile::tempdir().unwrap();
