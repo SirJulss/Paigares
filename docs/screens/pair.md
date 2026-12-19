@@ -5,7 +5,7 @@
 | Id | `pair` |
 | Milestone | Test 2 (27 December 2026) |
 | Scope tier | v1 (plan, "Umfang": "Dein Konto am Heimserver, Geräte koppeln"); Test 2 builds the code and link flow and the device list |
-| Spec status | draft |
+| Spec status | draft; four points wait for the owner (see "Open questions": 1, 2, 5 and the device list) |
 | Beauty tier | rare (bar 8): every action is R (ADR-0036) |
 | Depends on | `settings` (the section "Heimserver" lives there and gets a pointer from `settings.md`); the home server's pairing endpoints (sync and server branches) |
 
@@ -77,7 +77,7 @@ Rules to check: nothing here appears while the pen is down; the home server's na
 
 ## Compare
 
-Skill: `ui-design-review:ui-compare`. No real product was opened. The comparison uses platform conventions only: devices of one owner are usually paired with a short-lived code or a link copied from the first device, and the new device shows what it is about to join. Paigares takes the short code with a copy link, shows what it connects to (name, address, fingerprint) before it connects, and keeps the code valid only 10 minutes with 5 tries, as the plan sets. It does not take a QR in Test 2.
+Skill: `ui-design-review:ui-compare`. The UXKIN tools were not connected in this session, so no real product journey was opened (ui-compare: no screens described that nobody saw). Platform conventions only: devices of one owner are usually paired with a short-lived code or a link copied from the first device, and the new device shows what it is about to join. Paigares takes the short code with a copy link, shows what it connects to (name, address, fingerprint) before it connects, and keeps the code valid only 10 minutes with 5 tries, as the plan sets. It does not take a QR in Test 2.
 
 ## Copy
 
@@ -86,7 +86,7 @@ Skills: `design:ux-copy`, then an `unslop:unslop` pass on both languages; `verbs
 | Key | Deutsch | English | Note |
 | --- | --- | --- | --- |
 | `pair_title` | Mit Heimserver verbinden | Connect home server | H1 and row label with … in the section |
-| `pair_address_label` | Adresse des Heimservers | Home server address | |
+| `pair_address_label` | Adresse | Address | the H1 already names the home server (no stutter) | |
 | `pair_address_hint` | Zum Beispiel https://heimserver.example.ts.net. Du kannst auch den Koppel-Link einfügen. | For example https://homeserver.example.ts.net. You can also paste the pairing link. | helper |
 | `pair_code_label` | Code | Code | |
 | `pair_code_hint` | 8 Zeichen von einem schon verbundenen Gerät. Gilt 10 Minuten. | 8 characters from a device that is already connected. Valid for 10 minutes. | helper |
@@ -225,11 +225,15 @@ Filled in after the round; evidence in `docs/reviews/pair/<date>/`. Tier: rare, 
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | | 1 | rare (8) | | | | | | | |
 
+## Skills run
+
+Before a screen (CLAUDE.md §4): page-patterns (Form as wizard, Settings section), surfaces (slide-over for the code, dialog for Trennen), ui-ux with ui-ux-form, ui-ux-passive and ui-ux-dialog, ui-compare (no UXKIN tools, so conventions only), ux-copy and unslop on the DE and EN texts. Changes: the address label shortened to "Adresse" (stutter with the H1), the primary's label changes instead of a disabled button, Trennen's dialog focuses Abbrechen.
+
 ## Open questions
 
-1. **Loopback in Test 2.** The plan says `http://` is always refused, and Test 2 runs server and sync on `127.0.0.1` (plan, 15 December 2026). Options: (a) refuse `http://` everywhere and test with the mock and a local TLS certificate pinned by fingerprint; (b) accept `http://127.0.0.1`, `http://localhost` and `http://[::1]` only, for the Test 2 run on R1; (c) a hidden developer setting. Recommendation: (b), loopback only, never another host; it needs the owner's yes because it relaxes a line of the threat table.
-2. **The first device and the account.** "Das erste Konto ist Admin", and the server prints a one-time setup code. Options: (a) the owner creates the account with the CLI (`paigares user add`), which prints a normal pairing code; the app only pairs; (b) the app takes the setup code in the same code field and asks for an account name; (c) a separate first-start screen. Recommendation: (a) for Test 2: no account screen, the owner is the only person.
+1. **Loopback in Test 2 (open, owner decides).** The plan says `http://` is always refused, and Test 2 runs server and sync on `127.0.0.1` (plan, 15 December 2026). Options: (a) refuse `http://` everywhere and test with the mock and a local TLS certificate pinned by fingerprint; (b) accept `http://127.0.0.1`, `http://localhost` and `http://[::1]` only, for the Test 2 run on R1; (c) a hidden developer setting. Recommendation: (b), loopback only, never another host; it relaxes a line of the threat table. Until the owner answers, the spec and the tests assume (a): `http://` is refused everywhere.
+2. **The first device and the account (open, owner decides).** "Das erste Konto ist Admin", and the server prints a one-time setup code. Options: (a) the owner creates the account with the CLI (`paigares user add`), which prints a normal pairing code; the app only pairs; (b) the app takes the setup code in the same code field and asks for an account name; (c) a separate first-start screen. Recommendation: (a) for Test 2: no account screen, the owner is the only person. Not decided; no account screen is specified here.
 3. **QR code and scanner.** Options: (a) none in Test 2 (this spec); (b) show the QR on the connected device, scan comes with Android; (c) both. Recommendation: (a); the plan's "QR scannen" returns with the Android app, together with the renderer's ADR.
 4. **"Mit Heimserver verbinden" on the first start of the library.** The UX design puts it as a secondary action in the empty state. Options: keep it in Einstellungen only (4 taps); or add it to the empty state as a second R action at rest (needs an entry in `REST_EXCEPTIONS` and changes a frequent screen, bar 9). Recommendation: Einstellungen only for Test 2, and watch the owner's test.
-5. **Device list and Trennen in Test 2.** The plan names revoking per device (threat table) but does not put it into Test 2. Options: include it (this spec; the server needs the endpoint anyway for lost devices); leave the list out and let the CLI revoke. Recommendation: include; the list is also the only place that shows the pairing worked.
+5. **Device list and Trennen in Test 2 (open, owner decides).** Everything in this spec about the device list, the dialog and the keys `devices_*`, `device_*` and `action_device_revoke` is conditional on this answer. The plan names revoking per device (threat table) but does not put it into Test 2. Options: include it (this spec; the server needs the endpoint anyway for lost devices); leave the list out and let the CLI revoke. Recommendation: include; the list is also the only place that shows the pairing worked. Not decided.
 6. **Wording of "Trennen".** The plan says "widerrufen" in the threat table and `.ux-profile.md` says "revoke a device". Recommendation: "Trennen" in the UI, because "Zugriff widerrufen" reads like an account term.

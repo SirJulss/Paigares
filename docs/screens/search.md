@@ -31,7 +31,7 @@ Skills: `vectorlab-ux-skills:page-patterns`, `vectorlab-ux-skills:surfaces`.
   - Snippets are text nodes with the match ranges from the core; no HTML from PDF text ever reaches the DOM (plan, threat table: strict CSP, `textContent`).
 - **Scope:** one scope in Test 2, all courses. The plan's chips (Kurs, Art, Markierung, Zeit) fall away first when time is short (15 December 2026), and there are no marks and no readings yet to filter. `>` commands and `:12` page jumps come with the command palette in M4 and are not in this screen; they would be dead input. Strg+F in the editor opens this same overlay (the plan's "Strg+F im Termin" needs a scope token, which comes with the chips).
 - **Entry points:** `search.open` in the library header (a visible name plus the shortcut hint "Strg K" from expanded width, the icon alone on compact), in the ⋮ menu of the course and of the editor (plan: ⋮ holds Suchen), and Strg+K or `/` everywhere except while writing (`/` is a single-letter shortcut and can be switched off in Einstellungen › Barrierefreiheit).
-- **Opening a hit:** the overlay closes and the target opens (see "Open a hit" below). Back (Alt+←, ‹) returns to the screen the overlay was opened on; the overlay does not reopen. Strg+K again opens it empty with the old query selected, so typing replaces it.
+- **Opening a hit:** the overlay closes and the target opens (see "Open a hit" below). Back (Alt+←, ‹) returns to the screen the overlay was opened on; the overlay does not reopen. Strg+K again opens it empty.
 - **Narrow line:** below 600 px (or below 480 px height) the overlay is a full-screen sheet: the field in the first row with `search.close` at the start as ‹ (so the thumb finds it), the rows full width, the pager buttons full width under the list. With the on-screen keyboard open the field stays at the top and the list scrolls above the keyboard; at 412 × 585 at least three rows stay visible. Focus returns to the opener on close.
 - **Page share:** not applicable (the overlay holds no page).
 
@@ -70,7 +70,7 @@ Rules to check: nothing in the overlay runs while the pen is down (it cannot ope
 
 ## Compare
 
-Skill: `ui-design-review:ui-compare`. No real product was opened; the comparison uses platform conventions. Command-palette overlays (centred panel, one field, list below, Enter opens the first hit, Esc closes) are the shared convention on desktop; note apps show the matching text in a snippet with the place beneath. Paigares follows both and leaves out filters, saved searches and recent searches in Test 2: they are outside Test 2's scope (plan, 15 December 2026) and would make the list longer than the answer.
+Skill: `ui-design-review:ui-compare`. No real product was opened; the comparison uses platform conventions. The UXKIN tools were not connected in this session, so no real product journey was opened (ui-compare: no screens described that nobody saw). Platform convention: command-palette overlays on desktop (centred panel, one field, list below, Enter opens the first hit, Esc closes); note apps show the matching text in a snippet with the place beneath. Paigares follows both and leaves out filters, saved searches and recent searches in Test 2: they are outside Test 2's scope (plan, 15 December 2026) and would make the list longer than the answer.
 
 ## Copy
 
@@ -193,6 +193,10 @@ Needed in the build pull request, not made here so that this one touches only ne
 - `library.md`: the header gains `search.open` (2 controls at rest); the sentence "Left out in Test 1: search" is lifted for search only; the overlay is its own state, so no new library screenshot. A frequent screen, so the round re-runs at bar 9.
 - `course.md` and `editor.md`: one row `search.open` in the ⋮ menu; no change at rest.
 
+## Skills run
+
+Before a screen (CLAUDE.md §4): page-patterns and surfaces (overlay holding a list, as the profile fixes), ui-ux with ui-ux-table, ui-ux-passive and ui-ux-dialog, ui-compare (no UXKIN tools, so conventions only), ux-copy and unslop on the DE and EN texts. Changes: "remember the last query" cut; loading dims the list instead of showing a spinner or skeleton.
+
 ## Open questions
 
 1. **Entry on the library: icon or visible name.** Options: icon plus name "Suchen  Strg K" from expanded width and icon alone below (this spec; the UX design asks for a visible name); icon alone everywhere; a search field in the header. Recommendation: this spec, because a field in the header is a second place to type and the header budget is two controls.
@@ -200,4 +204,3 @@ Needed in the build pull request, not made here so that this one touches only ne
 3. **Does the backend report an indexing state?** `search_indexing` needs a count of PDFs still waiting. If the core has no such signal, the line goes and a hit that arrives late is simply added when the student types again. Recommendation: ask the backend; do not build a timer to guess.
 4. **Match rectangle for the outline.** Needs the PDF text positions per slide from pdf.js. If they are not stored, the hit opens at the slide's top without the outline. Recommendation: the outline is nice to have; the right page and slide matter first.
 5. **Strg+F in the editor.** The plan says it searches the open lecture. Without chips there is no scope, so it opens the same overlay. Options: that (this spec); do nothing until the chips return; an in-lecture scope token. Recommendation: this spec; revisit with the chips.
-6. **Keeping the last query.** This spec reopens with the old query selected (one more small behaviour than the plan lists). Recommendation: keep it; cut it if the owner finds it odd.
