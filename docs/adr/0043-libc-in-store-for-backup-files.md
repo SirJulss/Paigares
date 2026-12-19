@@ -1,4 +1,4 @@
-# ADR-0042: `libc` in `paigares-store` for opening backup files
+# ADR-0043: `libc` in `paigares-store` for opening backup files
 
 **Status:** Accepted
 
