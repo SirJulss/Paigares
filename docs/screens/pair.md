@@ -1,0 +1,235 @@
+# Screen: Koppeln (Pair)
+
+| Field | Value |
+| --- | --- |
+| Id | `pair` |
+| Milestone | Test 2 (27 December 2026) |
+| Scope tier | v1 (plan, "Umfang": "Dein Konto am Heimserver, Geräte koppeln"); Test 2 builds the code and link flow and the device list |
+| Spec status | draft |
+| Beauty tier | rare (bar 8): every action is R (ADR-0036) |
+| Depends on | `settings` (the section "Heimserver" lives there and gets a pointer from `settings.md`); the home server's pairing endpoints (sync and server branches) |
+
+## Job
+
+Once per device, and again after a reinstall: the student connects a new device to their own home server, or shows a code on a connected device so another one can join. Keyboard and mouse on R1 in Test 2; pen and finger work the same. Expanded and medium; compact must work but has no scanner in Test 2.
+
+The spec covers three surfaces that belong together:
+
+1. **Verbinden** (the new device): a page, route `#/pair`.
+2. **Gerät koppeln** (the connected device): a slide-over (expanded, medium) or bottom sheet (compact) that shows the code.
+3. **Heimserver** (section of Einstellungen): status line, the two entry rows and the device list.
+
+## Pattern
+
+Skills: `vectorlab-ux-skills:page-patterns`, `vectorlab-ux-skills:surfaces`.
+
+- **Pattern:** Verbinden is the Form pattern as a wizard (plan: "Settings; Assistent"). It stays one page with three states instead of three pages, so the way back is always one `‹`. Gerät koppeln is a surface (surfaces: a code to read plus two actions is a slide-over or sheet, never a page). Heimserver is a section of the Settings pattern.
+- **Anatomy of Verbinden, top to bottom** (one column capped at the page width):
+  1. Header: `‹ Zurück` (to Einstellungen), H1 "Mit Heimserver verbinden". Nothing is saved before the last button, so `‹` is also the way to cancel; there is no second "Abbrechen".
+  2. Two fields: "Adresse des Heimservers" and "Code", each with a visible label and a helper line (never a placeholder). The address field also takes the whole pairing link (`paigares://pair?s=…&c=…&fp=…`): pasted, it fills address and code and keeps the fingerprint out of sight until the identity card shows it.
+  3. **Identity card** (state 2), directly under the fields: "Heimserver „Name“", the address, and, only when the certificate is pinned, the SHA-256 fingerprint in groups of four (Atkinson Hyperlegible Mono, one line per 16 characters). It appears when the address field loses focus or a link is pasted, after `GET /api/v1/hello` answered. Editing address or code removes the card again.
+  4. Under the card: the field "Name dieses Geräts", prefilled with the platform ("Linux", "Windows", "Android"; never the host name, which can hold a real name).
+  5. **Courses block** (only when this device holds courses): the heading "7 Kurse werden hochgeladen", one hint line, one row per course with its name, meta line and a switch (on). A switch that is off keeps that course `local_only`. When the device holds no course but the home server does: one line "Die Kurse deines Heimservers kommen auf dieses Gerät."
+  6. One primary button. Its label follows the state: "Heimserver prüfen" before the card (Enter in either field also runs it), then "Verbinden mit Name (Adresse)" (plan, screen table).
+- **State 3, done:** the form is replaced by "Verbunden mit Name", one line ("7 Kurse werden hochgeladen." or "Dein Heimserver hält N Kurse.") and the primary "Zu den Kursen". `‹` still works and leaves for Einstellungen.
+- **Anatomy of Gerät koppeln:** title "Gerät koppeln"; one instruction line; the code in two groups of four (`--type-h2`, Atkinson Hyperlegible Mono, selectable; the screen shows the characters as the home server sends them, and the server's alphabet is its business); the line "Gilt bis 14:32"; buttons "Koppel-Link kopieren" and "Schließen". After the code expires or is used, the code is replaced by the matching message, and "Neuen Code zeigen" joins the buttons. Three controls at most.
+- **Anatomy of the section Heimserver in Einstellungen** (rows of the Settings pattern, `data-place="row"`):
+  - not connected: a text line "Nicht verbunden. Deine Notizen sind auf diesem Gerät." and one row "Mit Heimserver verbinden…" (opens `#/pair`);
+  - connected: a text line "Verbunden mit Name, zuletzt synchronisiert 14:02" and one row "Gerät koppeln…" (opens the slide-over); then the heading "Geräte" and one row per device: name (label), meta line "zuletzt am 19.12.2026", for the own device the word "Dieses Gerät" in the meta line, and the button "Trennen" at the row's end.
+  - The device list shows fewer than 50 rows by design (E3: a count line only, no pager).
+- **Narrow line:** below 600 px the page margin is 16 px, the primary button sits at the foot, full width, in thumb reach, and the form scrolls above it; with the on-screen keyboard open the fields stay on screen. The slide-over becomes a bottom sheet, the buttons full width, one under the other. Device rows put "Trennen" on its own line under the meta line (as the Papierkorb rows do).
+- **Left out in Test 2:** the QR code and the camera scan (the Android app waits; a code nobody can scan is a dead feature, and a QR renderer is a dependency without a need yet), Tailscale and WireGuard set-up help, the account and people screens (plan: collaboration comes after v1.0), the admin's first-start setup code (see open question 2).
+- **Page share:** not applicable.
+
+## Behaves
+
+Skills: `ui-ux-behaves:ui-ux` with `ui-ux-form`, `ui-ux-passive` and `ui-ux-dialog`.
+
+| Container | Behave key | Trigger | What the user sees |
+| --- | --- | --- | --- |
+| Verbinden | `form.ready` | page opens | the two empty fields; the primary "Heimserver prüfen"; focus in the address field |
+| | `field.invalid` | on-blur, on-submit | under the field and `aria-invalid`: empty address, not a valid address, `http://` ("Paigares verbindet nur über https://."), code not 8 characters; cleared on the next keystroke |
+| | `form.checking` | on-async, after 100 ms | the line "Paigares prüft den Heimserver." (`role="status"`) under the address field; the fields stay editable; nothing before 100 ms |
+| | `form.identity` | hello answered | the identity card; the primary changes its label; focus stays where it was |
+| | `form.submitting` | on-submit | the button stays and shows the line "Paigares verbindet."; a second press does nothing; the fields are read-only |
+| | `pair.codeWrong` | server answers wrong code | under the code field: "Der Code stimmt nicht. Prüfe ihn auf dem anderen Gerät." and, when the server says so, "Noch 3 Versuche."; the code field is selected for retyping |
+| | `pair.codeExpired` | server answers expired | under the code field: "Der Code ist abgelaufen. Zeige auf dem anderen Gerät einen neuen Code." |
+| | `pair.codeLocked` | 5 wrong tries | under the code field: "Der Code ist nach 5 Fehlversuchen gesperrt. Zeige auf dem anderen Gerät einen neuen Code." |
+| | `pair.rateLimited` | 20 failures per hour from this network | a message block: "Zu viele Fehlversuche aus diesem Netz. Versuche es in einer Stunde wieder." no retry button |
+| | `pair.unreachable` | hello or connect: no answer, timeout, DNS | a message block in place of the card: heading "Der Heimserver ist nicht erreichbar", the sentence "Deine Notizen sind auf diesem Gerät sicher. Prüfe Adresse und Netz.", and Erneut versuchen; the fields keep their content. Stays until dismissed or retried (errors do not time out). |
+| | `pair.insecure` | `http://` | handled as `field.invalid` above; no connection attempt, no loopback exception (open question 1) |
+| | `pair.certificate` | self-signed certificate and no fingerprint | message block: "Der Heimserver hat ein eigenes Zertifikat. Füge den Koppel-Link vom anderen Gerät ein, damit Paigares es prüfen kann." |
+| | `pair.fingerprint` | certificate differs from the link's fingerprint | message block: "Das Zertifikat passt nicht zum Fingerabdruck im Koppel-Link. Paigares hat nicht verbunden." No way to override; the way out is a new link. |
+| | `pair.version` | `min_client` or `protocol` mismatch | message block: "Paigares und der Heimserver passen nicht zusammen. Aktualisiere das ältere von beiden." |
+| | `pair.failed` | connect failed after the card (network cut, server error) | message block: "Das Verbinden hat nicht geklappt. Es wurde nichts geändert." with Erneut versuchen |
+| | `pair.done` | connected | state 3; the title moves focus to the H1 of the done state; the live region says "Verbunden mit Name" |
+| Gerät koppeln | `sheet.loading` | code requested, after 100 ms | the sheet with a skeleton line where the code goes |
+| | `sheet.ready` | code received | the code, the validity line, the two buttons; focus on the code (selectable) |
+| | `sheet.codeExpired` | the expiry time passes (one timer set to that time, no countdown) | the code gives way to "Der Code ist abgelaufen."; "Neuen Code zeigen" appears and takes focus |
+| | `sheet.codeUsed` | the home server reports the device joined | "„Laptop“ ist verbunden." (live region); "Neuen Code zeigen" and "Schließen" |
+| | `sheet.error` | no code (home server unreachable, offline) | "Ohne Verbindung zum Heimserver gibt es keinen Code. Deine Notizen sind auf diesem Gerät sicher." with Erneut versuchen |
+| Device row | `dialog.confirm` | Trennen | a dialog that names the device (irreversible, E1): "„Laptop“ trennen?", body "Das Gerät kann sich danach nicht mehr synchronisieren. Seine Notizen bleiben auf ihm. Du kannst es neu koppeln.", buttons Abbrechen (focused) and „Laptop“ trennen (danger colour) |
+| | `dialog.error` | revoke failed | the message inside the dialog, which stays open |
+| | `action.done` | revoked | the row goes; focus moves to the next row, else to the heading "Geräte"; live region "„Laptop“ ist getrennt." No toast needed. |
+| Own device | `dialog.confirm` | Trennen on the own row | same dialog, text "„Dieses Gerät“ trennen?", body "Dieses Gerät synchronisiert danach nicht mehr. Deine Notizen bleiben auf ihm." |
+
+Rules to check: nothing here appears while the pen is down; the home server's name, address and fingerprint reach the screen only as text nodes; a pairing link only fills the form and never connects by itself (plan, threat table: deep links fill only this screen).
+
+## Compare
+
+Skill: `ui-design-review:ui-compare`. No real product was opened. The comparison uses platform conventions only: devices of one owner are usually paired with a short-lived code or a link copied from the first device, and the new device shows what it is about to join. Paigares takes the short code with a copy link, shows what it connects to (name, address, fingerprint) before it connects, and keeps the code valid only 10 minutes with 5 tries, as the plan sets. It does not take a QR in Test 2.
+
+## Copy
+
+Skills: `design:ux-copy`, then an `unslop:unslop` pass on both languages; `verbs`, `labels`, `errors`. Proposed keys only; `packages/i18n` does not change in this pull request.
+
+| Key | Deutsch | English | Note |
+| --- | --- | --- | --- |
+| `pair_title` | Mit Heimserver verbinden | Connect home server | H1 and row label with … in the section |
+| `pair_address_label` | Adresse des Heimservers | Home server address | |
+| `pair_address_hint` | Zum Beispiel https://heimserver.example.ts.net. Du kannst auch den Koppel-Link einfügen. | For example https://homeserver.example.ts.net. You can also paste the pairing link. | helper |
+| `pair_code_label` | Code | Code | |
+| `pair_code_hint` | 8 Zeichen von einem schon verbundenen Gerät. Gilt 10 Minuten. | 8 characters from a device that is already connected. Valid for 10 minutes. | helper |
+| `action_pair_check` | Heimserver prüfen | Check home server | primary before the card |
+| `action_pair_connect` | Verbinden mit {name} ({host}) | Connect to {name} ({host}) | primary after the card; the plan's wording |
+| `pair_checking` | Paigares prüft den Heimserver. | Paigares is checking the home server. | status |
+| `pair_connecting` | Paigares verbindet. | Paigares is connecting. | status |
+| `pair_identity_title` | Heimserver „{name}“ | Home server “{name}” | card heading |
+| `pair_identity_fingerprint` | Fingerabdruck | Fingerprint | label |
+| `pair_device_name_label` | Name dieses Geräts | Name of this device | |
+| `pair_courses_title` | {count} Kurse werden hochgeladen | {count} courses will be uploaded | plural; one: "1 Kurs wird hochgeladen" |
+| `pair_courses_hint` | Ausgeschaltete Kurse bleiben nur auf diesem Gerät. | Courses you switch off stay on this device only. | |
+| `pair_courses_from_server` | Die Kurse deines Heimservers kommen auf dieses Gerät. | The courses on your home server will come to this device. | |
+| `pair_done_title` | Verbunden mit {name} | Connected to {name} | |
+| `pair_done_upload` | {count} Kurse werden hochgeladen. | {count} courses are being uploaded. | plural |
+| `action_pair_done` | Zu den Kursen | Go to courses | |
+| `error_pair_address_required` | Gib die Adresse deines Heimservers ein. | Enter the address of your home server. | |
+| `error_pair_https` | Paigares verbindet nur über https://. | Paigares connects only over https://. | |
+| `error_pair_code_length` | Der Code hat 8 Zeichen. | The code has 8 characters. | |
+| `error_pair_code_wrong` | Der Code stimmt nicht. Prüfe ihn auf dem anderen Gerät. | The code is wrong. Check it on the other device. | |
+| `pair_tries_left` | Noch {count} Versuche. | {count} tries left. | plural |
+| `error_pair_code_expired` | Der Code ist abgelaufen. Zeige auf dem anderen Gerät einen neuen Code. | The code has expired. Show a new code on the other device. | |
+| `error_pair_code_locked` | Der Code ist nach 5 Fehlversuchen gesperrt. Zeige auf dem anderen Gerät einen neuen Code. | The code is locked after 5 wrong tries. Show a new code on the other device. | |
+| `error_pair_rate` | Zu viele Fehlversuche aus diesem Netz. Versuche es in einer Stunde wieder. | Too many wrong tries from this network. Try again in an hour. | |
+| `pair_unreachable_title` | Der Heimserver ist nicht erreichbar | The home server can’t be reached | |
+| `pair_unreachable_body` | Deine Notizen sind auf diesem Gerät sicher. Prüfe Adresse und Netz. | Your notes are safe on this device. Check the address and the network. | |
+| `error_pair_certificate` | Der Heimserver hat ein eigenes Zertifikat. Füge den Koppel-Link vom anderen Gerät ein, damit Paigares es prüfen kann. | The home server has its own certificate. Paste the pairing link from the other device so Paigares can check it. | |
+| `error_pair_fingerprint` | Das Zertifikat passt nicht zum Fingerabdruck im Koppel-Link. Paigares hat nicht verbunden. | The certificate does not match the fingerprint in the pairing link. Paigares did not connect. | |
+| `error_pair_version` | Paigares und der Heimserver passen nicht zusammen. Aktualisiere das ältere von beiden. | Paigares and the home server do not match. Update the older one. | |
+| `error_pair_failed` | Das Verbinden hat nicht geklappt. Es wurde nichts geändert. | Connecting did not work. Nothing was changed. | |
+| `action_retry` | Erneut versuchen | Try again | existing key, reused |
+| `pair_show_title` | Gerät koppeln | Pair device | glossary term |
+| `pair_show_hint` | Öffne auf dem neuen Gerät Einstellungen › Heimserver und gib diesen Code ein. | On the new device, open Settings › Home server and enter this code. | |
+| `pair_show_valid` | Gilt bis {time} | Valid until {time} | |
+| `pair_show_expired` | Der Code ist abgelaufen. | The code has expired. | |
+| `pair_show_used` | „{name}“ ist verbunden. | “{name}” is connected. | live region |
+| `pair_show_error` | Ohne Verbindung zum Heimserver gibt es keinen Code. Deine Notizen sind auf diesem Gerät sicher. | Without a connection to the home server there is no code. Your notes are safe on this device. | |
+| `action_pair_link_copy` | Koppel-Link kopieren | Copy pairing link | |
+| `toast_pair_link_copied` | Koppel-Link kopiert. | Pairing link copied. | |
+| `action_pair_code_new` | Neuen Code zeigen | Show new code | |
+| `action_close` | Schließen | Close | existing key if present |
+| `server_title` | Heimserver | Home server | section heading |
+| `server_none` | Nicht verbunden. Deine Notizen sind auf diesem Gerät. | Not connected. Your notes are on this device. | |
+| `server_status` | Verbunden mit {name}, zuletzt synchronisiert {time} | Connected to {name}, last synced {time} | no middle dot |
+| `devices_title` | Geräte | Devices | |
+| `device_this` | Dieses Gerät | This device | meta line |
+| `device_last_seen` | zuletzt am {date} | last seen {date} | |
+| `action_device_revoke` | Trennen | Unpair | row button; accessible name "„{name}“ trennen" |
+| `device_revoke_title` | „{name}“ trennen? | Unpair “{name}”? | |
+| `device_revoke_body` | Das Gerät kann sich danach nicht mehr synchronisieren. Seine Notizen bleiben auf ihm. Du kannst es neu koppeln. | The device can no longer sync afterwards. Its notes stay on it. You can pair it again. | |
+| `device_revoke_this_body` | Dieses Gerät synchronisiert danach nicht mehr. Deine Notizen bleiben auf ihm. | This device will no longer sync. Your notes stay on it. | |
+| `device_revoke_confirm` | „{name}“ trennen | Unpair “{name}” | danger button names the item |
+| `device_revoked` | „{name}“ ist getrennt. | “{name}” is unpaired. | live region |
+
+Checks: du-form; every button starts with a verb; no middle dots; "Heimserver" and "Gerät koppeln" from the glossary; "Server" never stands alone; no exclamation marks, no "Bitte". The glossary has no term for the end of a pairing: request to add `unpair` ("trennen", "Unpair") to `packages/i18n/glossary.json` in the pull request that builds the screen.
+
+## Registry actions
+
+Every control comes from the action registry (ADR-0022). Frequency on this screen: M several times a minute, L every lecture, W weekly, R rarely.
+
+| Action id | Label de / en | Icon | Shortcut | Frequency here | Compact | Medium | Expanded | Visible when |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `nav.back` | Zurück / Back | chevron-left | Alt+← | L | header | header | header | on `#/pair` |
+| `server.connect` | Mit Heimserver verbinden… / Connect home server… | server | – | R | row (Einstellungen) | row | row | not connected |
+| `pair.check` | Heimserver prüfen / Check home server | search-check | Enter in a field | R | content (foot) | content | content | no card yet |
+| `pair.connect` | Verbinden mit … / Connect to … | link | Enter in a field | R | content (foot) | content | content | card shown, no error |
+| `pair.retry` | Erneut versuchen / Try again | rotate-cw | – | R | content | content | content | after `pair.unreachable`, `pair.failed`, `sheet.error` |
+| `pair.done` | Zu den Kursen / Go to courses | arrow-right | – | R | content (foot) | content | content | state 3 |
+| `device.pair` | Gerät koppeln… / Pair device… | monitor-smartphone | – | R | row | row | row | connected |
+| `pair.link.copy` | Koppel-Link kopieren / Copy pairing link | copy | – | R | context | context | context | code shown |
+| `pair.code.new` | Neuen Code zeigen / Show new code | refresh-cw | – | R | context | context | context | code expired or used |
+| `pair.close` | Schließen / Close | x | Esc | R | context | context | context | slide-over open |
+| `device.revoke` | Trennen / Unpair | unplug | – | R | row | row | row | connected, per device |
+
+`ux-design-system.md` gives `device.pair` the icon `qr-code`; Test 2 shows no QR, so the action uses `monitor-smartphone` until the QR returns. Every icon named here must be in the sprite (`cargo xtask sprite`); a missing one is added in the build pull request. The device rows' "Trennen" and the dialog's two buttons are content of a row and a dialog.
+
+| Width class | Controls at rest (counting rule) | Budget |
+| --- | --- | --- |
+| Compact, Verbinden | ‹ and the one primary = 2 (fields, switches and the identity card are form content) | ≤ 8 |
+| Medium, Verbinden | same | ≤ 12 |
+| Expanded, Verbinden | same | ≤ 12 |
+| Gerät koppeln (context surface) | Koppel-Link kopieren, Schließen; plus Neuen Code zeigen after expiry = 2 to 3 | ≤ 6 |
+| Device rows in Einstellungen | rows of the Settings pattern, `data-place="row"`, not counted (as in `settings.md`) | |
+
+Gestures: none. Every action has a button; the shortcuts are Enter in a field and Esc.
+
+## States
+
+Every state is captured by `tools/beauty-shots` v2 with demo data (`?mock=…` names are proposals for the mock backend).
+
+| State | How to reach it | Screenshot name |
+| --- | --- | --- |
+| Verbinden, empty | `#/pair` | `pair-ready` |
+| Identity card with courses | `#/pair?mock=server`, address typed | `pair-identity` |
+| Identity card, pinned fingerprint | pasted link in the mock | `pair-fingerprint` |
+| Checking | `?mock=server&latency=1500` | `pair-checking` |
+| Wrong code | `?mock=codewrong` | `pair-code-wrong` |
+| Code expired | `?mock=codeexpired` | `pair-code-expired` |
+| Rate limited | `?mock=ratelimit` | `pair-rate-limited` |
+| Home server unreachable | `?mock=fail` | `pair-unreachable` |
+| Certificate or fingerprint problem | `?mock=certificate`, `?mock=fingerprint` | `pair-certificate`, `pair-fingerprint-mismatch` |
+| Done | successful connect in the mock | `pair-done` |
+| Gerät koppeln, code shown | Einstellungen › Gerät koppeln | `pair-show` |
+| Gerät koppeln, expired and used | `?mock=codeexpired`, `?mock=codeused` | `pair-show-expired`, `pair-show-used` |
+| Gerät koppeln, error | `?mock=offline` | `pair-show-error` |
+| Section Heimserver, not connected | `#/settings`, mock `server=none` | `pair-section-none` |
+| Section Heimserver, connected with 3 devices | `#/settings`, mock `server=ok` | `pair-section-ready` |
+| Revoke dialog | Trennen on a row | `pair-revoke` |
+| Loading | `latency=1500` on the section and the sheet | `pair-loading` |
+| Offline | the sheet and the check with the network cut: `pair.unreachable`, `sheet.error` | `pair-offline` |
+| Dark theme | every state above in `paigares-dark` | `*-dark` |
+
+## Acceptance criteria
+
+1. Given a connected device, when the student opens Einstellungen › Heimserver › Gerät koppeln, then the code, its validity time and the two buttons show within 3 steps from the library (⋮, Einstellungen, Gerät koppeln).
+2. Given a pairing link pasted into the address field, then address and code are filled, the identity card shows name, address and, for a pinned certificate, the fingerprint, and nothing connects until the primary button is pressed.
+3. Given a new device with 7 courses, when the student pairs, then the courses block says "7 Kurse werden hochgeladen"; a course whose switch is off stays `local_only` and is not uploaded. A new device is paired in at most 4 taps from the library (⋮, Einstellungen, Mit Heimserver verbinden, Verbinden mit …) plus typing.
+4. With keyboard alone the whole flow works: Tab order is `‹`, address, code, device name, switches, primary; Enter in a field runs the primary; Esc in the slide-over closes it and returns focus to "Gerät koppeln…".
+5. A wrong code shows "Der Code stimmt nicht…" under the code field, keeps the address, selects the code and does not reveal whether the address was right; an expired code, a locked code and rate limiting each show their own message with the way out (a new code on the other device).
+6. If the home server is not reachable, nothing is changed on the device, the fields keep their content and the message says the notes are safe; Erneut versuchen repeats the call.
+7. `http://` addresses are refused in the form before any request; a certificate that is not trusted and has no fingerprint, or does not match it, never connects.
+8. A screen reader announces: the status lines ("Paigares prüft den Heimserver.") and results ("Verbunden mit Name", "„Laptop“ ist verbunden.") through one polite live region; each error is tied to its field with `aria-describedby`; the code is announced character by character in groups of four; the revoke dialog names the device.
+9. Trennen opens a dialog that names the device with Abbrechen focused; after the revoke the row is gone and the next row has focus; a revoked device's next sync call fails with a message that offers Mit Heimserver verbinden… (sync group, not this screen).
+10. The code expiry runs on a single timer set to the expiry time; with the slide-over closed or the page left no timer remains (budget row 12).
+11. At 360, 412, 800, 1280 and 1920 px nothing scrolls sideways; targets are 48 dp on touch and pen and 40 px with a mouse only; axe finds nothing serious or critical, light and dark.
+
+## Performance
+
+Budget rows: 5 (opening the slide-over and the page p95 ≤ 100 ms to the next paint, with the code arriving after the request); 12 (no timer or animation frame at rest, apart from the one expiry timer while the code is on screen). The pairing round trips are not on a budget row; they are covered by the server's own tests.
+
+## Beauty round
+
+Filled in after the round; evidence in `docs/reviews/pair/<date>/`. Tier: rare, bar 8 (ADR-0036); the screen never blocks a release and open findings become issues.
+
+| Date | Loop | Tier (bar) | Minimalismus | Gesamtwirkung hell | Gesamtwirkung dunkel | Praktikabilität | Zu viel? | Result | Evidence |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| | 1 | rare (8) | | | | | | | |
+
+## Open questions
+
+1. **Loopback in Test 2.** The plan says `http://` is always refused, and Test 2 runs server and sync on `127.0.0.1` (plan, 15 December 2026). Options: (a) refuse `http://` everywhere and test with the mock and a local TLS certificate pinned by fingerprint; (b) accept `http://127.0.0.1`, `http://localhost` and `http://[::1]` only, for the Test 2 run on R1; (c) a hidden developer setting. Recommendation: (b), loopback only, never another host; it needs the owner's yes because it relaxes a line of the threat table.
+2. **The first device and the account.** "Das erste Konto ist Admin", and the server prints a one-time setup code. Options: (a) the owner creates the account with the CLI (`paigares user add`), which prints a normal pairing code; the app only pairs; (b) the app takes the setup code in the same code field and asks for an account name; (c) a separate first-start screen. Recommendation: (a) for Test 2: no account screen, the owner is the only person.
+3. **QR code and scanner.** Options: (a) none in Test 2 (this spec); (b) show the QR on the connected device, scan comes with Android; (c) both. Recommendation: (a); the plan's "QR scannen" returns with the Android app, together with the renderer's ADR.
+4. **"Mit Heimserver verbinden" on the first start of the library.** The UX design puts it as a secondary action in the empty state. Options: keep it in Einstellungen only (4 taps); or add it to the empty state as a second R action at rest (needs an entry in `REST_EXCEPTIONS` and changes a frequent screen, bar 9). Recommendation: Einstellungen only for Test 2, and watch the owner's test.
+5. **Device list and Trennen in Test 2.** The plan names revoking per device (threat table) but does not put it into Test 2. Options: include it (this spec; the server needs the endpoint anyway for lost devices); leave the list out and let the CLI revoke. Recommendation: include; the list is also the only place that shows the pairing worked.
+6. **Wording of "Trennen".** The plan says "widerrufen" in the threat table and `.ux-profile.md` says "revoke a device". Recommendation: "Trennen" in the UI, because "Zugriff widerrufen" reads like an account term.
