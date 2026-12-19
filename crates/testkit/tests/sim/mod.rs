@@ -46,6 +46,10 @@ pub struct Knobs {
     pub part_bytes: usize,
     /// Batches the hub rejects while faults are on, per mille.
     pub reject_per_mille: u32,
+    /// Bytes queued for a connection above which the hub starts no new batch.
+    pub backlog_bytes: usize,
+    /// Extra delay in ms of everything the hub sends to the last device: a slow device.
+    pub slow_ms: u64,
 }
 
 impl Default for Knobs {
@@ -56,6 +60,8 @@ impl Default for Knobs {
             changes_page: cfg.changes_page,
             part_bytes: cfg.part_bytes,
             reject_per_mille: 0,
+            backlog_bytes: cfg.backlog_bytes,
+            slow_ms: 0,
         }
     }
 }
@@ -66,6 +72,7 @@ impl Knobs {
         (cfg.updates_per_s, cfg.burst) = self.rate;
         cfg.changes_page = self.changes_page;
         cfg.part_bytes = self.part_bytes;
+        cfg.backlog_bytes = self.backlog_bytes;
         cfg
     }
 }
@@ -310,8 +317,12 @@ impl Sim {
         let hub_env = Arc::new(ManualEnv::new(seed ^ 0xbeef, START_MS));
         let inner = HubCore::open(Box::new(hub_backing.clone()), hub_env.clone(), hub_options)
             .expect("the hub opens");
+        let mut net = SimNet::new(seed, START_MS, faults);
+        if knobs.slow_ms > 0 {
+            net.slow(node(devices.len() - 1), knobs.slow_ms);
+        }
         Sim {
-            net: SimNet::new(seed, START_MS, faults),
+            net,
             hub: Hub::new(knobs.hub()),
             store: Recording {
                 inner,
@@ -376,6 +387,18 @@ impl Sim {
     fn send_from(&mut self, d: usize, frames: Vec<Frame>) {
         for f in frames {
             self.net.send(node(d), HUB, f.encode());
+        }
+    }
+
+    /// Tells the hub what is on its way to each device, as the server reports its queues;
+    /// counts the calls that find a backlog over the limit (`paced`).
+    fn report_backlogs(&mut self) {
+        for (&conn, &d) in &self.conns {
+            let queued = self.net.queued(HUB, node(d), Vec::len);
+            if queued > self.knobs.backlog_bytes {
+                *self.seen.entry("paced").or_default() += 1;
+            }
+            self.hub.backlog(conn, queued);
         }
     }
 
@@ -538,6 +561,7 @@ impl Sim {
                 return;
             };
             let now = self.hub_now();
+            self.report_backlogs();
             let outs = self.hub.receive(conn, frame, &mut self.store, now);
             self.apply(outs);
         } else {
@@ -571,6 +595,7 @@ impl Sim {
     fn tick(&mut self) {
         self.last_tick = self.net.now();
         let now = self.hub_now();
+        self.report_backlogs();
         let outs = self.hub.tick(&mut self.store, now);
         self.apply(outs);
         for d in 0..self.devices.len() {

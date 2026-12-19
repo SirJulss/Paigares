@@ -198,12 +198,19 @@ fn knobs() -> impl Strategy<Value = Knobs> {
     let parts = prop_oneof![3 => Just(paigares_sync::MAX_PART_BYTES), 1 => 512usize..4096];
     let rate = prop_oneof![3 => Just((50u32, 200u32)), 1 => (1u32..4, 2u32..8)];
     let reject = prop_oneof![4 => Just(0u32), 1 => 10u32..150];
-    (page, parts, rate, reject).prop_map(|(changes_page, part_bytes, rate, reject)| Knobs {
-        rate,
-        changes_page,
-        part_bytes,
-        reject_per_mille: reject,
-    })
+    // A small backlog limit and a slow last device steer the hub into pacing.
+    let backlog = prop_oneof![3 => Just(paigares_sync::MAX_BATCH_BYTES), 1 => 256usize..4096];
+    let slow = prop_oneof![3 => Just(0u64), 1 => 50u64..2_000];
+    (page, parts, rate, reject, backlog, slow).prop_map(
+        |(changes_page, part_bytes, rate, reject, backlog_bytes, slow_ms)| Knobs {
+            rate,
+            changes_page,
+            part_bytes,
+            reject_per_mille: reject,
+            backlog_bytes,
+            slow_ms,
+        },
+    )
 }
 
 fn case() -> impl Strategy<Value = Case> {
@@ -1107,6 +1114,15 @@ fn the_knobs_reach_the_rare_paths() {
         rejecting.get("error").is_some_and(|n| *n > 0),
         "{rejecting:?}"
     );
+    let paced = with(
+        Knobs {
+            backlog_bytes: 512,
+            slow_ms: 500,
+            ..Knobs::default()
+        },
+        0,
+    );
+    assert!(paced.get("paced").is_some_and(|n| *n > 0), "{paced:?}");
     let paired = run_sim(&Case {
         before_pairing: 4,
         ..base.clone()
@@ -1172,6 +1188,8 @@ fn a_course_undone_during_a_change_round_does_not_hold_it_open() {
             changes_page: 1000,
             part_bytes: 262080,
             reject_per_mille: 0,
+            // Found before pacing knobs existed: no pacing, no slow device.
+            ..Knobs::default()
         },
         before_pairing: 0,
         ops: vec![

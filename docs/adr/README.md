@@ -52,6 +52,7 @@ ADR-0001 to ADR-0033 follow the ADR list in [architecture §14](../design/archit
 | [0039](0039-ipc-surface-test1.md) | The IPC surface of Test 1 | Accepted for desktop | |
 | [0040](0040-libc-for-safe-opens.md) | `libc` for opening untrusted files without following links | Accepted | |
 | [0041](0041-pdf-slides-import.md) | PDF slides import without a PDF parser in the core | Accepted | |
+| [0043](0043-websocket-through-axum.md) | The sync WebSocket through axum's `ws` feature | Accepted | |
 | [0044](0044-libc-in-store-for-backup-files.md) | `libc` in `paigares-store` for opening backup files | Accepted; extends ADR-0040 | |
 
 Every spike of the plan settles at least one ADR; [`docs/spikes.md`](../spikes.md) has the exit criteria, fallbacks and what each spike needs from the owner.

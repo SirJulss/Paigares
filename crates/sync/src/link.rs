@@ -112,6 +112,9 @@ pub struct Link {
     pub peer: Option<VersionVector>,
     /// The batch waiting for its `Ack`.
     pub flight: Option<Flight>,
+    /// The batch last sent again after [`RESEND_MS`]: its late `Ack` still counts, so a device
+    /// that is slow to acknowledge a large batch is not sent the same batch forever.
+    pub resent: Option<Flight>,
     /// Why this document does not sync on this connection, if it does not.
     pub blocked: Option<String>,
     /// Client: when `Join` was sent and `Joined` has not come yet.
@@ -140,10 +143,20 @@ impl Link {
         match self.flight.take() {
             Some(f) if f.batch == batch => {
                 self.learn(&f.vv);
+                self.resent = None;
                 true
             }
             other => {
                 self.flight = other;
+                let Some(old) = self.resent.take_if(|r| r.batch == batch) else {
+                    return false;
+                };
+                self.learn(&old.vv);
+                // The batch in flight is the same one sent again: acknowledged with it.
+                if self.flight.as_ref().is_some_and(|f| f.vv == old.vv) {
+                    self.flight = None;
+                    return true;
+                }
                 false
             }
         }
@@ -208,7 +221,7 @@ impl Link {
             .as_ref()
             .is_some_and(|f| now.saturating_sub(f.at) >= RESEND_MS)
         {
-            self.flight = None;
+            self.resent = self.flight.take();
             return true;
         }
         false
@@ -520,12 +533,48 @@ mod tests {
         assert!(!link.expire(RESEND_MS - 1));
         assert!(link.expire(RESEND_MS));
         assert_eq!(link.flush(doc(), &mut src, &mut next, RESEND_MS).len(), 1);
-        assert!(!link.acked(1), "the first batch is gone");
         assert!(link.acked(2));
+        assert!(!link.acked(1), "the first batch is gone");
         assert!(
             link.flush(doc(), &mut src, &mut next, RESEND_MS).is_empty(),
             "all sent"
         );
         assert!(!link.pending(src.version(doc()).as_ref()));
+    }
+
+    #[test]
+    fn a_late_ack_of_a_resent_batch_counts() {
+        let src = LoroDoc::new();
+        src.get_map("m").insert("k", 1).unwrap();
+        src.commit();
+        let mut src = One(src);
+        let mut link = Link {
+            joined: true,
+            peer: Some(VersionVector::default()),
+            ..Link::default()
+        };
+        let mut next = Batches::default();
+        assert_eq!(link.flush(doc(), &mut src, &mut next, 0).len(), 1);
+        // The device is slow: the batch goes again before its `Ack` comes.
+        assert!(link.expire(RESEND_MS));
+        assert_eq!(link.flush(doc(), &mut src, &mut next, RESEND_MS).len(), 1);
+        assert!(
+            link.acked(1),
+            "the late `Ack` covers the same batch sent again"
+        );
+        assert!(link.flight.is_none());
+        assert!(!link.pending(src.version(doc()).as_ref()));
+
+        // A newer change in between: the late `Ack` raises the bound, the new batch waits.
+        src.0.get_map("m").insert("k", 2).unwrap();
+        src.0.commit();
+        assert_eq!(link.flush(doc(), &mut src, &mut next, 0).len(), 1);
+        assert!(link.expire(RESEND_MS));
+        src.0.get_map("m").insert("k", 3).unwrap();
+        src.0.commit();
+        assert_eq!(link.flush(doc(), &mut src, &mut next, RESEND_MS).len(), 1);
+        assert!(!link.acked(3), "the batch in flight carries more");
+        assert!(link.flight.is_some());
+        assert!(link.acked(4));
     }
 }

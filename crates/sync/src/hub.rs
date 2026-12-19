@@ -19,8 +19,14 @@
 //!   batches being joined at most twice the largest batch ([`Inbox::max_bytes`]).
 //! - **Push:** after a change, every other connection joined to the document gets what it
 //!   lacks; connections that may read it but have not joined get `DocChanged`.
+//! - **Pacing:** the embedder reports the bytes still queued for each connection
+//!   ([`Hub::backlog`]). No new batch starts while more than [`HubConfig::backlog_bytes`] (one
+//!   largest batch) wait; the documents held back that way are kept per connection and sent
+//!   by the next call that finds the queue low enough, whatever its frame. A batch still in a
+//!   queue that long is not sent again. A slow but live device gets its documents one after
+//!   another instead of a backlog the hub made itself.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use paigares_model::{DeviceId, DocId, ErrorCode, Role, UserId};
 
@@ -96,6 +102,8 @@ pub struct HubConfig {
     pub part_bytes: usize,
     /// Most documents one connection may join or be told about.
     pub max_links: usize,
+    /// Bytes queued for a connection above which no new batch starts ([`Hub::backlog`]).
+    pub backlog_bytes: usize,
 }
 
 impl HubConfig {
@@ -113,6 +121,7 @@ impl HubConfig {
             changes_page: CHANGES_PAGE,
             part_bytes: MAX_PART_BYTES,
             max_links: 65_536,
+            backlog_bytes: MAX_BATCH_BYTES,
         }
     }
 }
@@ -200,7 +209,54 @@ struct Conn {
     batch_budget: Bucket,
     byte_budget: Bucket,
     join_budget: Bucket,
+    out: Outbound,
+}
+
+/// What a connection has on its way out, for pacing.
+#[derive(Debug)]
+struct Outbound {
     batches: Batches,
+    /// Above this many bytes queued, no new batch starts.
+    limit: usize,
+    /// Bytes queued for the connection and not yet taken by its socket, as the embedder last
+    /// reported them ([`Hub::backlog`]).
+    reported: usize,
+    /// [`Outbound::reported`] plus the batches started during the current call.
+    backlog: usize,
+    /// Documents whose batch was held back because too much was queued.
+    held: BTreeSet<DocId>,
+}
+
+impl Outbound {
+    /// Sends what `doc` lacks on `link`, or holds the document back while too much is queued.
+    fn flush(
+        &mut self,
+        conn: ConnId,
+        doc: DocId,
+        link: &mut Link,
+        store: &mut dyn HubStore,
+        now: u64,
+    ) -> Vec<Out> {
+        if self.backlog > self.limit {
+            self.held.insert(doc);
+            return Vec::new();
+        }
+        self.held.remove(&doc);
+        let frames = link.flush(doc, store, &mut self.batches, now);
+        self.backlog += batch_bytes(&frames);
+        frames.into_iter().map(|f| send(conn, f)).collect()
+    }
+}
+
+/// Bytes of the batches among `frames`, for the backlog.
+fn batch_bytes(frames: &[Frame]) -> usize {
+    frames
+        .iter()
+        .map(|f| match f {
+            Frame::Update { bytes, .. } => bytes.len(),
+            _ => 0,
+        })
+        .sum()
 }
 
 /// The server side of all sync connections.
@@ -286,9 +342,43 @@ impl Hub {
                     false,
                     now,
                 ),
-                batches: Batches::new(self.cfg.part_bytes),
+                out: Outbound {
+                    batches: Batches::new(self.cfg.part_bytes),
+                    limit: self.cfg.backlog_bytes,
+                    reported: 0,
+                    backlog: 0,
+                    held: BTreeSet::new(),
+                },
             },
         );
+    }
+
+    /// The bytes queued for `conn` that its socket has not taken yet. The embedder reports
+    /// this before each call; the hub starts no new batch while more than one largest batch
+    /// waits, and sends none again while anything waits.
+    pub fn backlog(&mut self, conn: ConnId, bytes: usize) {
+        if let Some(c) = self.conns.get_mut(&conn) {
+            c.out.reported = bytes;
+        }
+    }
+
+    /// Starts a call: what was queued is what the embedder last reported (an embedder that
+    /// never reports leaves every backlog at zero, and nothing is paced), and the documents
+    /// held back go out where the queue is low enough now.
+    fn begin(&mut self, store: &mut dyn HubStore, now: u64) -> Vec<Out> {
+        let mut out = Vec::new();
+        for (&id, c) in &mut self.conns {
+            c.out.backlog = c.out.reported;
+            if c.phase != ConnPhase::Open {
+                continue;
+            }
+            for doc in std::mem::take(&mut c.out.held) {
+                if let Some(link) = c.links.get_mut(&doc) {
+                    out.extend(c.out.flush(id, doc, link, store, now));
+                }
+            }
+        }
+        out
     }
 
     /// A connection ended.
@@ -299,7 +389,7 @@ impl Hub {
     /// Timers: closes connections that never said `Hello`, sends again what was not
     /// acknowledged.
     pub fn tick(&mut self, store: &mut dyn HubStore, now: u64) -> Vec<Out> {
-        let mut out = Vec::new();
+        let mut out = self.begin(store, now);
         let ids: Vec<ConnId> = self.conns.keys().copied().collect();
         for id in ids {
             let Some(c) = self.conns.get_mut(&id) else {
@@ -315,9 +405,14 @@ impl Hub {
                 ConnPhase::Open => {
                     c.inbox.expire(now);
                     for (doc, link) in &mut c.links {
-                        link.expire(now);
-                        for f in link.flush(*doc, store, &mut c.batches, now) {
-                            out.push(send(id, f));
+                        if c.out.backlog > c.out.limit {
+                            // A batch still in a long queue was not lost: its clock starts
+                            // once the queue is low again.
+                            if let Some(flight) = &mut link.flight {
+                                flight.at = now;
+                            }
+                        } else if link.expire(now) {
+                            out.extend(c.out.flush(id, *doc, link, store, now));
                         }
                     }
                 }
@@ -334,7 +429,7 @@ impl Hub {
         store: &mut dyn HubStore,
         now: u64,
     ) -> Vec<Out> {
-        let mut out = Vec::new();
+        let mut out = self.begin(store, now);
         let cfg = self.cfg.clone();
         let Some(c) = self.conns.get_mut(&conn) else {
             return out;
@@ -457,9 +552,7 @@ impl Hub {
                         vv: encode_vv(&ours),
                     },
                 ));
-                for f in link.flush(doc, store, &mut c.batches, now) {
-                    out.push(send(conn, f));
-                }
+                out.extend(c.out.flush(conn, doc, link, store, now));
             }
             Frame::Update {
                 doc,
@@ -536,9 +629,7 @@ impl Hub {
                                 link.learn(&end);
                             }
                             out.push(send(conn, Frame::Ack { doc, batch }));
-                            for f in link.flush(doc, store, &mut c.batches, now) {
-                                out.push(send(conn, f));
-                            }
+                            out.extend(c.out.flush(conn, doc, link, store, now));
                         }
                         if changed {
                             out.extend(self.changed(doc, conn, store, now));
@@ -566,9 +657,7 @@ impl Hub {
                 if let Some(link) = c.links.get_mut(&doc)
                     && link.acked(batch)
                 {
-                    for f in link.flush(doc, store, &mut c.batches, now) {
-                        out.push(send(conn, f));
-                    }
+                    out.extend(c.out.flush(conn, doc, link, store, now));
                 }
             }
             Frame::Want { doc, vv } => {
@@ -578,9 +667,7 @@ impl Hub {
                 if let Some(link) = c.links.get_mut(&doc) {
                     link.peer = Some(vv);
                     link.flight = None;
-                    for f in link.flush(doc, store, &mut c.batches, now) {
-                        out.push(send(conn, f));
-                    }
+                    out.extend(c.out.flush(conn, doc, link, store, now));
                 }
             }
             Frame::Ping { t0 } => out.push(send(
@@ -626,9 +713,7 @@ impl Hub {
             }
             match c.links.get_mut(&doc) {
                 Some(link) if link.joined => {
-                    for f in link.flush(doc, store, &mut c.batches, now) {
-                        out.push(send(id, f));
-                    }
+                    out.extend(c.out.flush(id, doc, link, store, now));
                 }
                 _ => {
                     if store.role(c.who.user, doc).is_some() {

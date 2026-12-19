@@ -5,8 +5,18 @@
 //! then imported, saved with the next `hub_seq` in one atomic write, and only then
 //! acknowledged. Documents load on first use and at most 256 stay in memory (plan, "Pflege").
 //!
-//! This is the stub for Test 2: one account, so every document is the owner's. Accounts,
-//! access control, the persisted peer table and the server's purge come with the server.
+//! The account, pairing and devices are here too ([`accounts`], commands of
+//! [`paigares_model::hub`]). Test 2 has one account, so every document is the owner's; access
+//! control per course and the server's purge come with collaboration after v1.0.
+//!
+//! What survives a restart: the documents with their `hub_seq`, the account, the devices with
+//! their token hashes, and the peer table (which person each Loro peer is bound to), saved in
+//! the same write as the batch that bound the peer. What does not need to: the version vector
+//! of each document follows from the document itself, and a client's version vector is
+//! learned again from its `Join` on every connection. Pairing codes and the failure counts of
+//! the exchange live in memory; a restart voids the codes, as in 0.3.
+
+mod accounts;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -20,6 +30,7 @@ use paigares_sync::{Author, HubStore, Imported, Source, VersionVector};
 use crate::backing::{Backing, BackingError, DocMeta, Write};
 use crate::engine::internal;
 use crate::env::Env;
+use accounts::{Accounts, PEERS_KEY, decode_peers, encode_peers};
 
 /// The file name of the server's database inside its data directory (architecture §5.1).
 pub const HUB_DATABASE_FILE: &str = "paigares.sqlite";
@@ -69,6 +80,7 @@ pub struct HubCore {
     /// Peers bound to a person by their first batch.
     bound: HashMap<u64, UserId>,
     tick: u64,
+    accounts: Accounts,
 }
 
 impl std::fmt::Debug for HubCore {
@@ -98,6 +110,14 @@ impl HubCore {
             .map(|m| (m.id, m))
             .collect();
         let head = catalogue.values().map(|m| m.hub_seq).max().unwrap_or(0);
+        let accounts = Accounts::load(backing.as_mut())?;
+        let bound = match backing.kv_get(PEERS_KEY).map_err(internal)? {
+            Some(bytes) => decode_peers(&bytes)
+                .map_err(internal)?
+                .into_iter()
+                .collect(),
+            None => HashMap::new(),
+        };
         let mut bytes = [0u8; 8];
         env.random(&mut bytes);
         // 0 is the epoch of a client that never met a server.
@@ -110,8 +130,9 @@ impl HubCore {
             docs: HashMap::new(),
             head,
             epoch,
-            bound: HashMap::new(),
+            bound,
             tick: 0,
+            accounts,
         })
     }
 
@@ -132,6 +153,11 @@ impl HubCore {
             Arc::new(crate::SystemEnv),
             HubOptions::default(),
         )
+    }
+
+    /// The person a Loro peer is bound to, if it sent a batch.
+    pub fn bound(&self, peer: u64) -> Option<UserId> {
+        self.bound.get(&peer).copied()
     }
 
     /// Every document held, by id.
@@ -270,6 +296,22 @@ impl HubCore {
             at: now,
         });
         writes.push(Write::HubSeq { doc, seq });
+        // A peer is bound in the same write as its first batch, so a restart never forgets a
+        // binding that a stored change relies on.
+        let fresh: Vec<u64> = checked
+            .peers
+            .iter()
+            .copied()
+            .filter(|p| !self.bound.contains_key(p))
+            .collect();
+        if !fresh.is_empty() {
+            let user = author.user;
+            let table = self.bound.iter().chain(fresh.iter().map(|p| (p, &user)));
+            writes.push(Write::KvPut {
+                key: PEERS_KEY.to_owned(),
+                value: encode_peers(table),
+            });
+        }
         if let Err(e) = self.backing.apply(writes) {
             // The replica in memory ran ahead of the disk: read it again next time.
             self.docs.remove(&doc);
@@ -366,9 +408,13 @@ impl HubStore for HubCore {
         list
     }
 
-    fn role(&mut self, _user: UserId, _doc: DocId) -> Option<Role> {
-        // One account in Test 2: every document is the owner's.
-        Some(Role::Owner)
+    fn role(&mut self, user: UserId, _doc: DocId) -> Option<Role> {
+        // One account in Test 2: every document is the owner's. Without an account no device
+        // is paired, so nobody connects (the simulator signs its devices in without one).
+        match self.accounts.owner() {
+            Some(owner) if owner != user => None,
+            _ => Some(Role::Owner),
+        }
     }
 
     fn import(&mut self, doc: DocId, bytes: &[u8], author: &Author) -> Imported {

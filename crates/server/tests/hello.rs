@@ -51,9 +51,11 @@ fn version_le(a: &str, b: &str) -> bool {
     }
 }
 
+/// A request as a local app sends it: `Host` names the loopback address.
 async fn get(app: axum::Router, path: &str) -> (StatusCode, Vec<u8>) {
+    let request = Request::get(path).header("host", "127.0.0.1:8795");
     let response = app
-        .oneshot(Request::get(path).body(Body::empty()).unwrap())
+        .oneshot(request.body(Body::empty()).unwrap())
         .await
         .unwrap();
     let status = response.status();

@@ -12,24 +12,42 @@
 //! - `tls_listen` (later) serves apps on a WireGuard address with a pinned self-signed
 //!   certificate.
 //!
-//! Routes so far: `GET /api/v1/hello` (no authentication) and `GET /livez`. Subcommands so far:
-//! `serve`, `import-v03`, `backup`, `verify`, `restore`; to come: `user`.
+//! Routes so far: `GET /api/v1/hello` (no authentication), `POST /api/v1/pair` (a pairing
+//! code for a device token), `POST /api/v1/pair/code` (a paired device asks for a code to
+//! show), `GET /api/v1/sync` (the WebSocket of a paired device, [`sync`])
+//! and `GET /livez`. The command line reaches the running server through its administration
+//! socket ([`admin`]) for `user`, `pair` and `device`; `import-v03`, `backup`, `verify` and
+//! `restore` work on a data directory.
+//!
+//! Test 2 runs the server only on loopback or a unix socket (plan, "Entscheidungen beim Bau",
+//! SP-TAILNET, and the owner's loopback exception of 19 December 2026): [`bind`] refuses every
+//! address outside 127.0.0.0/8 and ::1, whatever the configuration says. Addresses are IPs,
+//! never host names, so the check is on the address that is bound, not on a name like
+//! `localhost`.
 
+pub mod admin;
 pub mod config;
 pub mod instance;
+pub mod sync;
 
 use std::future::Future;
+use std::net::IpAddr;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::Json;
 use axum::Router;
-use axum::extract::State;
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::StatusCode;
+use axum::http::header::{HOST, ORIGIN, RETRY_AFTER};
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
-use paigares_core::Core;
-use paigares_model::{ApiError, AuthMethod, CoreRole, ErrorCode, Id, ServerHello};
+use axum::routing::{get, post};
+use paigares_core::{Core, HubCore, HubOptions, MemoryBacking, SystemEnv};
+use paigares_model::hub::PairExchange;
+use paigares_model::{ApiError, AuthMethod, CoreRole, ErrorCode, ErrorParam, Id, ServerHello};
 
 pub use config::{Config, Listen};
 
@@ -38,23 +56,55 @@ pub use config::{Config, Listen};
 /// above the server's own version.
 pub const MIN_CLIENT: &str = "0.4.0-alpha.0";
 
+/// The largest body of `POST /api/v1/pair`.
+pub const PAIR_BODY_MAX: usize = 4 * 1024;
+
 /// What the handlers share.
 #[derive(Debug)]
 pub struct AppState {
     core: Core,
     hello: ServerHello,
+    sync: Arc<sync::Sync>,
+    /// Where the data lives; `None` for a server in memory (tests).
+    data_dir: Option<PathBuf>,
 }
 
 impl AppState {
-    /// The state for a configuration: reads the instance id from `server.data_dir`, or creates
-    /// it on the first start.
+    /// The state for a configuration: opens the server's database in `server.data_dir` (the
+    /// documents, the account and the devices) and reads the instance id there, creating both
+    /// on the first start.
     pub fn open(config: &Config) -> std::io::Result<Arc<AppState>> {
-        let instance = instance::load_or_create(&config.server.data_dir)?;
-        Ok(AppState::new(config, instance))
+        let dir = &config.server.data_dir;
+        // The database first: it creates the directory for the server's account alone.
+        let hub = HubCore::open_dir(dir).map_err(|e| {
+            std::io::Error::other(format!(
+                "cannot open the server's database: {e} {:?}",
+                e.params
+            ))
+        })?;
+        let instance = instance::load_or_create(dir)?;
+        Ok(AppState::with_hub(config, instance, hub, Some(dir.clone())))
     }
 
-    /// The state for a configuration and a known instance id.
+    /// The state for a configuration and a known instance id, with everything in memory.
     pub fn new(config: &Config, instance: Id) -> Arc<AppState> {
+        let hub = match HubCore::open(
+            Box::new(MemoryBacking::new()),
+            Arc::new(SystemEnv),
+            HubOptions::default(),
+        ) {
+            Ok(hub) => hub,
+            Err(e) => unreachable!("an empty hub in memory always opens: {e}"),
+        };
+        AppState::with_hub(config, instance, hub, None)
+    }
+
+    fn with_hub(
+        config: &Config,
+        instance: Id,
+        hub: HubCore,
+        data_dir: Option<PathBuf>,
+    ) -> Arc<AppState> {
         let core = Core::new(CoreRole::Hub);
         let caps = core.capabilities();
         let mut auth = vec![AuthMethod::Token, AuthMethod::Pairing];
@@ -72,12 +122,23 @@ impl AppState {
             auth,
             time: 0,
         };
-        Arc::new(AppState { core, hello })
+        let sync = Arc::new(sync::Sync::new(hub, &hello.version, MIN_CLIENT));
+        Arc::new(AppState {
+            core,
+            hello,
+            sync,
+            data_dir,
+        })
     }
 
     /// The core of this server.
     pub fn core(&self) -> &Core {
         &self.core
+    }
+
+    /// The hub with its store and connections.
+    pub fn sync(&self) -> &Arc<sync::Sync> {
+        &self.sync
     }
 }
 
@@ -85,9 +146,77 @@ impl AppState {
 pub fn router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/api/v1/hello", get(hello))
+        .route(
+            "/api/v1/pair",
+            post(pair).layer(DefaultBodyLimit::max(PAIR_BODY_MAX)),
+        )
+        .route("/api/v1/pair/code", post(pair_code))
+        .route("/api/v1/sync", get(sync::upgrade))
         .route("/livez", get(livez))
         .fallback(not_found)
+        .layer(middleware::from_fn(same_server))
         .with_state(state)
+}
+
+/// Refuses a request that a web page of another site could have sent (DNS rebinding, or a
+/// page posting across sites): `Host` must name the server on loopback ([`loopback_host`]),
+/// and an `Origin`, when there is one, must be the server itself. Apps send no `Origin`.
+async fn same_server(request: Request, next: Next) -> Response {
+    let headers = request.headers();
+    // HTTP/2 carries the host in the authority of the URI.
+    let host = match headers.get(HOST) {
+        Some(h) => h.to_str().ok(),
+        None => request.uri().authority().map(|a| a.as_str()),
+    };
+    let Some(host) = host.filter(|h| loopback_host(h)) else {
+        return error_response(ApiError::new(ErrorCode::Forbidden).with_key("error.host_refused"));
+    };
+    if let Some(origin) = headers.get(ORIGIN) {
+        let own = origin.to_str().ok().is_some_and(|o| {
+            ["http://", "https://"].iter().any(|scheme| {
+                o.strip_prefix(scheme)
+                    .is_some_and(|rest| rest.eq_ignore_ascii_case(host))
+            })
+        });
+        if !own {
+            return error_response(
+                ApiError::new(ErrorCode::Forbidden).with_key("error.origin_refused"),
+            );
+        }
+    }
+    next.run(request).await
+}
+
+/// Whether a `Host` header names this server on loopback: an address in 127.0.0.0/8 or `[::1]`,
+/// or `localhost`, each with an optional port. A site's own name never passes, so a page that
+/// rebinds its name to 127.0.0.1 is refused. `localhost` passes because no other site can carry
+/// that name. The tailnet name joins with the tailnet listener (SP-TAILNET).
+pub fn loopback_host(host: &str) -> bool {
+    let (name, port) = match host.strip_prefix('[') {
+        Some(rest) => match rest.split_once(']') {
+            Some((ip, tail)) => (ip, tail),
+            None => return false,
+        },
+        None => match host.split_once(':') {
+            Some((name, _)) => (name, &host[name.len()..]),
+            None => (host, ""),
+        },
+    };
+    let port_ok = port.is_empty()
+        || port
+            .strip_prefix(':')
+            .is_some_and(|p| p.parse::<u16>().is_ok());
+    let bracketed = host.starts_with('[');
+    let name_ok = if bracketed {
+        name.parse::<std::net::Ipv6Addr>()
+            .is_ok_and(|ip| loopback_only(IpAddr::V6(ip)))
+    } else {
+        name.eq_ignore_ascii_case("localhost")
+            || name
+                .parse::<std::net::Ipv4Addr>()
+                .is_ok_and(|ip| ip.is_loopback())
+    };
+    port_ok && name_ok
 }
 
 async fn hello(State(state): State<Arc<AppState>>) -> Json<ServerHello> {
@@ -96,6 +225,63 @@ async fn hello(State(state): State<Arc<AppState>>) -> Json<ServerHello> {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
     Json(hello)
+}
+
+/// `POST /api/v1/pair`: a new device exchanges a pairing code for its token and the account.
+async fn pair(
+    State(state): State<Arc<AppState>>,
+    body: Result<Json<PairExchange>, JsonRejection>,
+) -> Response {
+    let Json(req) = match body {
+        Ok(body) => body,
+        Err(e) => {
+            return error_response(
+                ApiError::new(ErrorCode::BadRequest)
+                    .with_key("error.bad_arguments")
+                    .with_param("reason", e.body_text()),
+            );
+        }
+    };
+    let result = state
+        .sync
+        .with(move |s| s.store().pair_exchange(&req))
+        .await
+        .and_then(|r| r);
+    match result {
+        Ok(paired) => {
+            tracing::info!(device = %paired.device, "a device paired");
+            Json(paired).into_response()
+        }
+        Err(e) => error_response(e),
+    }
+}
+
+/// `POST /api/v1/pair/code`: a paired device asks for a code to show (Einstellungen ›
+/// Heimserver › Gerät koppeln). Needs its device token; a device paired with the code is
+/// recorded as paired by this one, and revoking this one revokes it too.
+async fn pair_code(State(state): State<Arc<AppState>>, headers: axum::http::HeaderMap) -> Response {
+    let Some(token) = sync::bearer(&headers) else {
+        return error_response(
+            ApiError::new(ErrorCode::Unauthorized).with_key("error.token_missing"),
+        );
+    };
+    let result = state
+        .sync
+        .with(move |s| {
+            let who = s
+                .store()
+                .device_auth(&paigares_model::hub::DeviceAuth { token })?;
+            s.store().pair_code(
+                &paigares_model::hub::PairCodeCreate {},
+                paigares_model::hub::PairedBy::Device(who.device),
+            )
+        })
+        .await
+        .and_then(|r| r);
+    match result {
+        Ok(code) => Json(code).into_response(),
+        Err(e) => error_response(e),
+    }
 }
 
 /// Liveness only: the process answers. Readiness (`/readyz`: database writable, disk free,
@@ -108,11 +294,32 @@ async fn not_found() -> Response {
     error_response(ApiError::new(ErrorCode::NotFound))
 }
 
-/// An error as the JSON envelope with the code's HTTP status.
+/// An error as the JSON envelope with the code's HTTP status; a `429` carries `Retry-After`
+/// from the parameter `retry_after_s`.
 pub fn error_response(error: ApiError) -> Response {
     let status =
         StatusCode::from_u16(error.code.http_status()).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-    (status, Json(error.into_envelope())).into_response()
+    let retry = match error.params.get("retry_after_s") {
+        Some(ErrorParam::Int(s)) if error.code == ErrorCode::RateLimited => Some(s.to_string()),
+        _ => None,
+    };
+    let mut response = (status, Json(error.into_envelope())).into_response();
+    if let Some(s) = retry.and_then(|s| s.parse().ok()) {
+        response.headers_mut().insert(RETRY_AFTER, s);
+    }
+    response
+}
+
+/// Whether a TCP address is one the server may listen on without TLS: loopback only
+/// (127.0.0.0/8 or ::1). An IPv4-mapped IPv6 address counts as its IPv4 address.
+pub fn loopback_only(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_loopback(),
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => v4.is_loopback(),
+            None => v6.is_loopback(),
+        },
+    }
 }
 
 /// A bound listener, ready to serve.
@@ -143,6 +350,12 @@ impl Bound {
 /// delete data.
 pub async fn bind(listen: &Listen) -> std::io::Result<Bound> {
     match listen {
+        Listen::Tcp(addr) if !loopback_only(addr.ip()) => Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!(
+                "refusing to listen on {addr}: only loopback (127.0.0.0/8, ::1) or a unix socket"
+            ),
+        )),
         Listen::Tcp(addr) => Ok(Bound::Tcp(tokio::net::TcpListener::bind(addr).await?)),
         #[cfg(unix)]
         Listen::Unix(path) => {
@@ -185,6 +398,41 @@ pub async fn bind(listen: &Listen) -> std::io::Result<Bound> {
     }
 }
 
+/// Runs the whole server on `bound` until `shutdown` completes: the routes, the hub's timers
+/// and, with a data directory on a unix system, the administration socket. Open sync
+/// connections end when it stops.
+pub async fn run(
+    state: Arc<AppState>,
+    bound: Bound,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> std::io::Result<()> {
+    #[cfg(unix)]
+    if let Some(dir) = &state.data_dir {
+        let listener = admin::bind(dir).await.map_err(|e| {
+            std::io::Error::new(
+                e.kind(),
+                format!(
+                    "cannot open the administration socket {}: {e}",
+                    admin::socket_path(dir).display()
+                ),
+            )
+        })?;
+        tokio::spawn(admin::serve(
+            listener,
+            state.sync.clone(),
+            admin::socket_path(dir),
+        ));
+    }
+    tokio::spawn(state.sync.clone().tick());
+    let sync = state.sync.clone();
+    let app = router(state);
+    serve(bound, app, async move {
+        shutdown.await;
+        sync.stop();
+    })
+    .await
+}
+
 /// Serves `app` on `bound` until `shutdown` completes, then finishes open requests.
 pub async fn serve(
     bound: Bound,
@@ -204,6 +452,46 @@ pub async fn serve(
                 .await;
             let _ = std::fs::remove_file(&path);
             result
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::loopback_host;
+
+    #[test]
+    fn hosts_that_name_the_server_on_loopback() {
+        for host in [
+            "127.0.0.1",
+            "127.0.0.1:8795",
+            "127.4.5.6:1",
+            "[::1]",
+            "[::1]:8795",
+            "localhost",
+            "LOCALHOST:8795",
+        ] {
+            assert!(loopback_host(host), "{host}");
+        }
+        for host in [
+            "",
+            "rebind.attacker.example",
+            "rebind.attacker.example:8795",
+            "127.0.0.1.nip.io",
+            "localhost.attacker.example",
+            "192.168.1.5:8795",
+            "0.0.0.0:8795",
+            "[::]:8795",
+            "[::ffff:10.0.0.1]",
+            "::1",
+            "127.1",
+            "127.0.0.1:",
+            "127.0.0.1:99999",
+            "127.0.0.1:8795:1",
+            "[::1]8795",
+            "[::1",
+        ] {
+            assert!(!loopback_host(host), "{host}");
         }
     }
 }
