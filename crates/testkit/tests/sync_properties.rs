@@ -1157,3 +1157,101 @@ fn a_page_asked_twice_is_not_counted_from_both_answers() {
     };
     run_case(&c).unwrap();
 }
+
+/// Found by CI on PR #35 (19 December 2026, seed 6499030221661206937): device 1 undid a course
+/// it had joined while a change round named it. The round waited for the deleted document to
+/// catch up, which it never did, so device 1 never went quiet again until it reconnected.
+#[test]
+fn a_course_undone_during_a_change_round_does_not_hold_it_open() {
+    let c = Case {
+        seed: 6499030221661206937,
+        skews: vec![-954145, -1515656],
+        faults: (23, 16, 8),
+        knobs: Knobs {
+            rate: (50, 200),
+            changes_page: 1000,
+            part_bytes: 262080,
+            reject_per_mille: 0,
+        },
+        before_pairing: 0,
+        ops: vec![
+            Op::Add {
+                d: 25,
+                page: 159,
+                n: 3,
+            },
+            Op::Erase {
+                d: 159,
+                page: 195,
+                pick: 41,
+            },
+            Op::Add {
+                d: 225,
+                page: 206,
+                n: 3,
+            },
+            Op::Course(203),
+            Op::Section { d: 37, course: 128 },
+            Op::Erase {
+                d: 109,
+                page: 120,
+                pick: 198,
+            },
+            Op::Restyle {
+                d: 81,
+                page: 46,
+                pick: 86,
+            },
+            Op::Undo(173),
+            Op::Add {
+                d: 106,
+                page: 13,
+                n: 1,
+            },
+            Op::Erase {
+                d: 167,
+                page: 66,
+                pick: 217,
+            },
+            Op::Add {
+                d: 156,
+                page: 189,
+                n: 1,
+            },
+            Op::Erase {
+                d: 3,
+                page: 215,
+                pick: 62,
+            },
+            Op::Online(207),
+            Op::Crash(147),
+            Op::Erase {
+                d: 116,
+                page: 6,
+                pick: 151,
+            },
+            Op::RestartHub,
+            Op::Erase {
+                d: 92,
+                page: 86,
+                pick: 12,
+            },
+            Op::Backup,
+            Op::Add {
+                d: 98,
+                page: 155,
+                n: 2,
+            },
+            Op::Undo(126),
+            Op::Undo(94),
+            Op::Pump(307),
+            Op::Erase {
+                d: 73,
+                page: 0,
+                pick: 160,
+            },
+            Op::Backup,
+        ],
+    };
+    run_case(&c).unwrap();
+}

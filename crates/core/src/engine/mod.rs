@@ -381,7 +381,8 @@ impl Engine {
             .writes
             .iter()
             .filter_map(|w| match w {
-                Write::Append { doc, .. } => Some(*doc),
+                // A deleted document counts too: the sync client lets go of it.
+                Write::Append { doc, .. } | Write::Delete { doc } => Some(*doc),
                 _ => None,
             })
             .collect();
