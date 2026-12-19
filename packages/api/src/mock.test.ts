@@ -65,7 +65,7 @@ describe('MockBackend', () => {
     expect(typeof api.call).toBe('function');
     // The handler map is typed against OPS, so a missing handler fails `tsc`; this checks the
     // names at runtime as well.
-    expect(Object.keys(OPS).length).toBe(32);
+    expect(Object.keys(OPS).length).toBe(34);
   });
 
   it('creates a course with Vorlesung 1 and its first page', async () => {
@@ -766,23 +766,32 @@ describe('MockBackend', () => {
     }
   });
 
-  it('imports PDF slides as pages with backgrounds, once per lecture', async () => {
+  it('imports a dropped PDF as pages with backgrounds, once per lecture', async () => {
     const { api, session, course, section, page } = await setup();
     const bytes = new TextEncoder().encode('%PDF-1.4 slides');
-    api.addPdf(
-      '/home/p/slides.pdf',
-      [
-        [595, 842],
-        [960, 540],
-      ],
-      bytes,
-    );
+    const pages = [
+      { w: 595, h: 842 },
+      { w: 960, h: 540 },
+    ];
+    const dropped: string[] = [];
+    api.events([{ topic: 'files' }], (e) => {
+      if (e.type === 'file_dropped') dropped.push(e.token);
+    });
+    const token = api.dropPdf('slides.pdf', bytes);
+    await Promise.resolve();
+    expect(dropped).toEqual([token]);
+    expect(await api.call('pdf.file', { token })).toEqual({
+      name: 'slides.pdf',
+      size: bytes.length,
+    });
+    expect(await api.call('pdf.read', { token, offset: 1, len: 3 })).toEqual(bytes.slice(1, 4));
     const done = await api.call('pdf.import', {
       session,
       course,
       section,
       new_lecture: false,
-      path: '/home/p/slides.pdf',
+      token,
+      pages,
     });
     expect(done.pdf_pages).toBe(2);
     expect(done.created).toBe(1);
@@ -797,12 +806,18 @@ describe('MockBackend', () => {
     expect(await api.call('blob.read', { blob: done.blob, offset: 5, len: 3 })).toEqual(
       bytes.slice(5, 8),
     );
+    // The token is used up.
+    const used = await rejects(
+      api.call('pdf.import', { session, course, section, new_lecture: false, token, pages }),
+    );
+    expect(used.msgKey).toBe('error.file_token');
     const again = await api.call('pdf.import', {
       session,
       course,
       section,
       new_lecture: false,
-      path: '/home/p/slides.pdf',
+      token: api.dropPdf('slides.pdf', bytes),
+      pages,
     });
     expect(again.created).toBe(0);
     expect(again.pages).toEqual(done.pages);
@@ -816,7 +831,8 @@ describe('MockBackend', () => {
       course,
       section: lecture,
       new_lecture: true,
-      path: '/home/p/slides.pdf',
+      token: api.dropPdf('slides.pdf', bytes),
+      pages,
     });
     expect(fresh.pages[0]).toBe(firstPageId(lecture));
     expect((await api.call('course.get', { course })).sections.map((x) => x.number)).toEqual([
@@ -824,18 +840,28 @@ describe('MockBackend', () => {
     ]);
     await api.call('edit.undo', { session });
     expect((await api.call('course.get', { course })).sections).toHaveLength(1);
-    expect(
-      (
-        await rejects(
-          api.call('pdf.import', {
-            session,
-            course,
-            section,
-            path: '/nope.pdf',
-            new_lecture: false,
-          }),
-        )
-      ).msgKey,
-    ).toBe('error.pdf_unreadable');
+
+    const fresh2 = api.dropPdf('slides.pdf', bytes);
+    for (const [bad, key] of [
+      [[{ w: 1, h: 1000 }], 'error.pdf_page_size'],
+      [[], 'error.pdf_pages'],
+    ] as const) {
+      const err = await rejects(
+        api.call('pdf.import', {
+          session,
+          course,
+          section,
+          new_lecture: false,
+          token: fresh2,
+          pages: [...bad],
+        }),
+      );
+      expect(err.msgKey).toBe(key);
+    }
+    const text = api.dropPdf('notes.txt', new TextEncoder().encode('just notes'));
+    expect((await rejects(api.call('pdf.file', { token: text }))).msgKey).toBe('error.pdf_invalid');
+    expect((await rejects(api.call('pdf.file', { token: 'nope' }))).msgKey).toBe(
+      'error.file_token',
+    );
   });
 });

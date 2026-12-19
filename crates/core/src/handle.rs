@@ -122,6 +122,7 @@ enum Message {
     ),
     Unsubscribe(u32),
     Release(String),
+    Grant(std::path::PathBuf, String),
 }
 
 /// A handle to a core that runs on its own thread. Cheap to clone; the thread ends when the
@@ -195,9 +196,29 @@ impl CoreHandle {
     pub fn release(&self, owner: &str) {
         let _ = self.tx.send(Message::Release(owner.to_owned()));
     }
+
+    /// Grants a file dropped on the window `window` ([`Core::grant_file`]); the UI hears of it
+    /// through `file_dropped`. Never blocks the caller (the window's event loop).
+    pub fn grant_file(&self, path: std::path::PathBuf, window: &str) {
+        let _ = self.tx.send(Message::Grant(path, window.to_owned()));
+    }
 }
 
-fn run(core: &Core, rx: &Receiver<Message>) {
+/// Runs a call that holds the engine only for moments ([`Core::runs_alone`]: `pdf.import`
+/// copies a file of up to 256 MiB) on a worker of its own, so the queue goes on meanwhile.
+fn alone(core: &Arc<Core>, request: Request, resolver: Resolver<Result<Reply, ApiError>>) {
+    let core = core.clone();
+    let spawned = std::thread::Builder::new()
+        .name("paigares-import".into())
+        .spawn(move || resolver.resolve(core.request(&request)));
+    // Without a thread the resolver is dropped with the closure: the call answers `None`, which
+    // the caller turns into `unavailable`.
+    if let Err(e) = spawned {
+        eprintln!("paigares-core: no import thread: {e}");
+    }
+}
+
+fn run(core: &Arc<Core>, rx: &Receiver<Message>) {
     let mut held: Option<Message> = None;
     loop {
         let first = match held.take() {
@@ -208,7 +229,15 @@ fn run(core: &Core, rx: &Receiver<Message>) {
             },
         };
         let (request, resolver) = match first {
+            Message::Call(request, resolver) if Core::runs_alone(&request) => {
+                alone(core, request, resolver);
+                continue;
+            }
             Message::Call(request, resolver) => (request, resolver),
+            Message::Grant(path, window) => {
+                core.grant_file(path, &window);
+                continue;
+            }
             Message::Subscribe(topics, owner, sink, resolver) => {
                 resolver.resolve(core.subscribe(topics, owner, sink));
                 continue;
@@ -227,6 +256,9 @@ fn run(core: &Core, rx: &Receiver<Message>) {
         let (mut requests, mut resolvers) = (vec![request], vec![resolver]);
         while requests.len() < GROUP_MAX && started.elapsed() < GROUP_WINDOW {
             match rx.try_recv() {
+                Ok(Message::Call(request, resolver)) if Core::runs_alone(&request) => {
+                    alone(core, request, resolver);
+                }
                 Ok(Message::Call(request, resolver)) => {
                     requests.push(request);
                     resolvers.push(resolver);

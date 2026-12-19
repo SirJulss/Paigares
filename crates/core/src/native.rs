@@ -1,20 +1,19 @@
 //! The SQLite backing of devices and the server (`paigares-store`).
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use paigares_doc::DocKind;
 use paigares_model::{DocId, Hash};
 use paigares_store::{BlobState, BlobStore, Db, DeviceKv, FsBlobStore, Op, StoreError, UpdateMeta};
 
-use crate::backing::{Backing, BackingError, DocMeta, StoredDoc, Write};
+use crate::backing::{Backing, BackingError, BlobSink, DocMeta, StoredDoc, Write};
 
 /// A replica's SQLite database as the core's storage, with its blobs in `blobs/` next to it.
 #[derive(Debug)]
 pub struct SqliteBacking {
     db: Db,
-    blob_dir: PathBuf,
-    /// Opened on the first blob, so a data folder without blobs gets no `blobs/`.
-    blobs: Option<FsBlobStore>,
+    blobs: Arc<LazyBlobs>,
     /// The data directory lock of a writer, held as long as the backing
     /// ([`crate::backup::lock_data_dir`]); last, so it goes after the database.
     dir_lock: Option<std::fs::File>,
@@ -27,8 +26,10 @@ impl SqliteBacking {
     pub fn open(path: &Path) -> Result<SqliteBacking, BackingError> {
         Ok(SqliteBacking {
             db: Db::open(path).map_err(error)?,
-            blob_dir: path.with_file_name("blobs"),
-            blobs: None,
+            blobs: Arc::new(LazyBlobs {
+                dir: path.with_file_name("blobs"),
+                store: Mutex::new(None),
+            }),
             dir_lock: None,
         })
     }
@@ -158,30 +159,14 @@ impl Backing for SqliteBacking {
     }
 
     fn blob_put(&mut self, bytes: &[u8]) -> Result<Hash, BackingError> {
-        if self.blobs.is_none() {
-            let store = FsBlobStore::open(&self.blob_dir).map_err(|e| error(e.into()))?;
-            self.blobs = Some(store);
-        }
-        let store = self
-            .blobs
-            .as_ref()
-            .ok_or_else(|| BackingError::Other("no blob store".into()))?;
-        store
-            .put(None, &mut &bytes[..])
-            .map(|meta| meta.hash)
-            .map_err(error)
+        self.blobs.put(&mut &bytes[..])
     }
 
     fn blob_has(&mut self, hash: &Hash) -> Result<bool, BackingError> {
-        let store = match &self.blobs {
-            Some(s) => s,
-            None if self.blob_dir.is_dir() => {
-                let store = FsBlobStore::open(&self.blob_dir).map_err(|e| error(e.into()))?;
-                self.blobs.insert(store)
-            }
-            None => return Ok(false),
-        };
-        Ok(store.state(hash) == BlobState::Present)
+        Ok(match self.blobs.store(false)? {
+            Some(store) => store.state(hash) == BlobState::Present,
+            None => false,
+        })
     }
 
     fn blob_read(
@@ -191,14 +176,7 @@ impl Backing for SqliteBacking {
         len: usize,
     ) -> Result<Option<Vec<u8>>, BackingError> {
         use std::io::{Read, Seek, SeekFrom};
-        if self.blobs.is_none() {
-            if !self.blob_dir.is_dir() {
-                return Ok(None);
-            }
-            let store = FsBlobStore::open(&self.blob_dir).map_err(|e| error(e.into()))?;
-            self.blobs = Some(store);
-        }
-        let Some(store) = &self.blobs else {
+        let Some(store) = self.blobs.store(false)? else {
             return Ok(None);
         };
         let Some(mut file) = store.open(hash).map_err(error)? else {
@@ -209,5 +187,38 @@ impl Backing for SqliteBacking {
         let mut out = Vec::new();
         file.take(len as u64).read_to_end(&mut out).map_err(io)?;
         Ok(Some(out))
+    }
+
+    fn blob_sink(&mut self) -> Option<Arc<dyn BlobSink>> {
+        Some(self.blobs.clone())
+    }
+}
+
+/// The blob store in `blobs/`, opened on first use, so a data folder without blobs gets no
+/// `blobs/`. Shared with the core's import worker, which stores a PDF without the engine.
+#[derive(Debug)]
+struct LazyBlobs {
+    dir: PathBuf,
+    store: Mutex<Option<Arc<FsBlobStore>>>,
+}
+
+impl LazyBlobs {
+    /// The store; `None` when it does not exist and `create` is false.
+    fn store(&self, create: bool) -> Result<Option<Arc<FsBlobStore>>, BackingError> {
+        let mut slot = self.store.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.is_none() && (create || self.dir.is_dir()) {
+            let store = FsBlobStore::open(&self.dir).map_err(|e| error(e.into()))?;
+            *slot = Some(Arc::new(store));
+        }
+        Ok(slot.clone())
+    }
+}
+
+impl BlobSink for LazyBlobs {
+    fn put(&self, src: &mut dyn std::io::Read) -> Result<Hash, BackingError> {
+        let store = self
+            .store(true)?
+            .ok_or_else(|| BackingError::Other("no blob store".into()))?;
+        store.put(None, src).map(|meta| meta.hash).map_err(error)
     }
 }

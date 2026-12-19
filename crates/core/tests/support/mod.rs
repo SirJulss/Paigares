@@ -9,6 +9,8 @@ use paigares_model::wire::{InkBatch, InkRecord};
 use paigares_model::{ApiError, CoreRole, DocId, Id, IdGenerator, SectionId, SessionId, StrokeId};
 use paigares_testkit::{Rng, synth};
 
+pub mod pdfgen;
+
 pub const START_MS: u64 = 1_797_400_000_000;
 pub const DAY_MS: u64 = 86_400_000;
 

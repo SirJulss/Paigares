@@ -225,6 +225,15 @@ fn check_notebook(doc: &LoroDoc) -> Result<(), Invalid> {
         id_keyed(k)?;
         parses::<PageEntry>(v).map(|_| ())
     })?;
+    each(doc, notebook::BACKGROUNDS, |k, v| {
+        id_keyed(k)?;
+        let bg: paigares_model::ops::PageBackground = parses(v)?;
+        if page::background_valid(&bg) {
+            Ok(())
+        } else {
+            Err("not a PDF page from 1 with a rectangle a page can show")
+        }
+    })?;
     each(doc, notebook::TRASH, |k, v| {
         id_keyed(k)?;
         parses::<TrashEntry>(v).map(|_| ())

@@ -10,9 +10,9 @@
 // - undo compares fields of rows (a course's title, a stroke's transform) and remembers which
 //   session wrote each of them last, where the core keeps keys of Loro maps and their peers. The
 //   outcome is the same (docs/api/test1.md §5).
-// - it reads no files: `pdf.import` takes only paths registered with `addPdf`, whose page sizes
-//   are given instead of parsed; their blob hash is a stand-in, not BLAKE3, and new slide pages
-//   get fresh ids instead of derived ones.
+// - it reads no files: `dropPdf` stands in for a drop on the window and grants bytes in memory;
+//   their blob hash is a stand-in, not BLAKE3, and new slide pages get fresh ids instead of
+//   derived ones.
 
 import { BackendError, type Backend, type Req, type Res } from './backend';
 import { LIMITS, OPS, type OpName } from './generated/api';
@@ -97,15 +97,18 @@ interface PageRow {
   background?: PageBackground;
 }
 
-/** A PDF the mock pretends to read at a path (`addPdf`). */
-interface MockPdf {
-  blob: string;
+/** A file the mock pretends was dropped (`dropPdf`). */
+interface MockFile {
+  name: string;
   bytes: Uint8Array;
-  sizes: [number, number][];
 }
 
-/** Most pages of an imported PDF, as `PDF_PAGES_MAX` in crates/model. */
+/** Limits of `pdf.import`, as in crates/model/src/pdf.rs. */
 const PDF_PAGES_MAX = 2000;
+const PDF_SIDE_MIN = 1;
+const PDF_SIDE_MAX = 14_400;
+const PDF_ASPECT_MAX = 8;
+const FILE_GRANTS_MAX = 16;
 /** Most bytes one `blob.read` answers, as `BLOB_READ_MAX` in crates/model. */
 const BLOB_READ_MAX = 4 * 1024 * 1024;
 
@@ -221,6 +224,8 @@ function eventTopic(event: ApiEvent): string {
       return 'prefs';
     case 'trash_changed':
       return 'trash';
+    case 'file_dropped':
+      return 'files';
   }
 }
 
@@ -237,10 +242,6 @@ export function matrixAfter(m: Matrix, first: Matrix): Matrix {
     f(a * e1 + c * f1 + e),
     f(b * e1 + d * f1 + g),
   ];
-}
-
-function w1(v: number): boolean {
-  return Number.isFinite(v) && v > 0;
 }
 
 /** The Test 1 contract in memory. */
@@ -267,7 +268,8 @@ export class MockBackend implements Backend {
   #position: Position | null = null;
   #prefs: Prefs = defaultPrefs();
   /** PDFs `pdf.import` can read, by path, and the stored blobs. */
-  readonly #pdfFiles = new Map<string, MockPdf>();
+  /** Granted files by token, oldest first (insertion order). */
+  readonly #grants = new Map<string, MockFile>();
   readonly #blobs = new Map<string, Uint8Array>();
 
   constructor(options: MockOptions = {}) {
@@ -277,14 +279,30 @@ export class MockBackend implements Backend {
   }
 
   /**
-   * Makes `path` readable for `pdf.import` as a PDF with pages of these sizes in points (width,
-   * height as shown). The bytes are what `blob.read` returns; the mock does not parse them.
+   * Stands in for a file dropped on the window: grants it and sends `file_dropped` with the
+   * token, as the app's native side does. Answers the token.
    */
-  addPdf(path: string, sizes: [number, number][], bytes: Uint8Array = new Uint8Array()): void {
-    const blob = standInHash(
-      new Uint8Array([...bytes, ...new Uint8Array(new Float64Array(sizes.flat()).buffer)]),
-    );
-    this.#pdfFiles.set(path, { blob, bytes: bytes.slice(), sizes: sizes.map(([w, h]) => [w, h]) });
+  dropPdf(name: string, bytes: Uint8Array, window = 'main'): string {
+    const token = [...this.newId()]
+      .map((c) => c.charCodeAt(0).toString(16))
+      .join('')
+      .slice(0, 32);
+    this.#grants.set(token, { name, bytes: bytes.slice() });
+    while (this.#grants.size > FILE_GRANTS_MAX) {
+      const oldest = this.#grants.keys().next().value;
+      if (oldest === undefined) break;
+      this.#grants.delete(oldest);
+    }
+    this.#emit([{ type: 'file_dropped', token, name, window }]);
+    return token;
+  }
+
+  #granted(token: string): MockFile {
+    const file = this.#grants.get(token);
+    if (!file) throw fail('not_found', 'error.file_token');
+    const head = new TextDecoder('latin1').decode(file.bytes.slice(0, 1029));
+    if (!head.includes('%PDF-')) throw fail('bad_request', 'error.pdf_invalid');
+    return file;
   }
 
   /** A fresh id from the mock's generator (demo data and tests). */
@@ -649,24 +667,38 @@ export class MockBackend implements Backend {
       throw fail('not_implemented', 'error.not_implemented');
     },
 
-    'pdf.import': ({ session, course, section, new_lecture, path }) => {
+    'pdf.file': ({ token }) => {
+      const file = this.#granted(token);
+      return { name: file.name, size: file.bytes.length };
+    },
+    'pdf.read': ({ token, offset, len }) => {
+      const bytes = this.#granted(token).bytes;
+      const start = Math.min(offset, bytes.length);
+      return bytes.slice(start, Math.min(bytes.length, start + Math.min(len, BLOB_READ_MAX)));
+    },
+    'pdf.import': ({ session, course, section, new_lecture, token, pages: sizes }) => {
       const s = this.#session(session);
+      if (sizes.length === 0 || sizes.length > PDF_PAGES_MAX) {
+        throw fail('payload_too_large', 'error.pdf_pages', { max: PDF_PAGES_MAX });
+      }
+      const side = (v: number) => Number.isFinite(v) && v >= PDF_SIDE_MIN && v <= PDF_SIDE_MAX;
+      for (const { w, h } of sizes) {
+        const ratio = Math.fround(h / w);
+        if (!side(w) || !side(h) || ratio < 1 / PDF_ASPECT_MAX || ratio > PDF_ASPECT_MAX) {
+          throw fail('bad_request', 'error.pdf_page_size');
+        }
+      }
       this.#liveCourse(course);
       const newLecture = new_lecture && !this.#sections.has(section);
       if (!newLecture) this.#liveSection(course, section);
-      const pdf = this.#pdfFiles.get(path);
-      if (!pdf) throw fail('not_found', 'error.pdf_unreadable', { reason: 'not found' });
-      if (pdf.sizes.length === 0 || pdf.sizes.length > PDF_PAGES_MAX) {
-        throw fail('payload_too_large', 'error.pdf_pages', { max: PDF_PAGES_MAX });
-      }
-      const backgrounds: PageBackground[] = pdf.sizes.map(([w, h], i) => ({
+      const file = this.#granted(token);
+      const pdf = { blob: standInHash(file.bytes), bytes: file.bytes };
+      const backgrounds: PageBackground[] = sizes.map(({ w, h }, i) => ({
         blob: pdf.blob,
         page: i + 1,
-        rect: { x: 0, y: 0, w: 1000, h: Math.fround((1000 * h) / w) },
+        rect: { x: 0, y: 0, w: 1000, h: Math.fround(1000 * Math.fround(h / w)) },
       }));
-      if (backgrounds.some((b) => !(w1(b.rect.h) && b.rect.h >= 1 && b.rect.h <= 1e6))) {
-        throw fail('bad_request', 'error.pdf_page_size');
-      }
+      this.#grants.delete(token);
       this.#blobs.set(pdf.blob, pdf.bytes);
       const all = [...this.#pages.values()].filter((p) => p.section === section);
       const showing = all

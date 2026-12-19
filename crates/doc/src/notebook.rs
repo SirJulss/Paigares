@@ -5,12 +5,14 @@
 //! sections    SectionId → {kind, number, created}
 //! page_index  PageDocId → {section, order, created}
 //! trash       SectionId | PageDocId → {at, n?}     n: the page's number when it was trashed
+//! backgrounds PageDocId → {blob, page, rect}       a copy of the page's `meta.bg`, for lists
 //! ```
 //!
 //! An entry of `sections` and `page_index` is written once and then only removed (undo of its
 //! creation, or purge). What can change later has its own key: `meta.title`, `meta.paper` and
 //! the `trash` entry, so a rename, a paper change and a trip to the trash never overwrite one
-//! another.
+//! another. `backgrounds` repeats a page's PDF background, written in the same change as the
+//! page's own `meta.bg`, so `page.list` shows slides without loading every page document.
 
 use loro::LoroDoc;
 use paigares_model::ops::Paper;
@@ -26,6 +28,8 @@ pub const SECTIONS: &str = "sections";
 pub const PAGE_INDEX: &str = "page_index";
 /// Root map: sections and pages in the trash.
 pub const TRASH: &str = "trash";
+/// Root map: a copy of each slide page's `meta.bg`, for the page list.
+pub const BACKGROUNDS: &str = "backgrounds";
 /// `meta.title`: the course's name.
 pub const TITLE: &str = "title";
 /// `meta.paper`: the course's paper.
@@ -129,6 +133,13 @@ pub fn pages_of(doc: &LoroDoc, section: SectionId) -> Vec<(DocId, PageEntry)> {
     let mut out = pages(doc);
     out.retain(|(_, e)| e.section == section);
     out
+}
+
+/// The listed background of a page (the copy in `backgrounds`), if it has a valid one.
+pub fn background(doc: &LoroDoc, page: DocId) -> Option<paigares_model::ops::PageBackground> {
+    map_get(doc, BACKGROUNDS, &id_key(page.0))
+        .and_then(|v| from_value::<paigares_model::ops::PageBackground>(&v))
+        .filter(crate::page::background_valid)
 }
 
 /// The trash entry of a section or page, if it is in the trash.

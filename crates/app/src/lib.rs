@@ -14,6 +14,8 @@
 //!   directory [`DATA_DIR_ENV`] names (tests, support). A build that loads its UI from the dev
 //!   server never opens that library: it keeps its own next to it ([`library_dir`]);
 //! - a window's sessions and subscriptions end when the window closes or reloads;
+//! - a file dropped on a window goes to the core as a grant ([`CoreHandle::grant_file`]); the
+//!   page gets a token, never reads a path;
 //! - the window shows the app's own pages only: every other navigation is refused
 //!   ([`own_page`]), because the CSP does not cover `location.href`;
 //! - `pg://`: a GET-only scheme for blobs and thumbnails, served to this app's own WebView only;
@@ -281,10 +283,19 @@ fn with_commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             }
         })
         .on_window_event(|window, event| {
-            if matches!(event, WindowEvent::Destroyed)
-                && let Some(core) = window.try_state::<CoreHandle>()
-            {
-                core.release(window.label());
+            let Some(core) = window.try_state::<CoreHandle>() else {
+                return;
+            };
+            match event {
+                WindowEvent::Destroyed => core.release(window.label()),
+                // Files reach the core only from here, never as a path from the page
+                // (ADR-0017): the core grants each one and gives the page a token.
+                WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
+                    for path in paths {
+                        core.grant_file(path.clone(), window.label());
+                    }
+                }
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![

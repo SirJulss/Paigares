@@ -164,6 +164,18 @@ pub trait Backing: Send {
         let _ = (hash, offset, len);
         Ok(None)
     }
+    /// The blob store as a handle that works without the engine, for storing a large file on
+    /// a worker thread; `None` for storage without blobs.
+    fn blob_sink(&mut self) -> Option<Arc<dyn BlobSink>> {
+        None
+    }
+}
+
+/// Stores blobs from any thread. A read error stores nothing.
+pub trait BlobSink: Send + Sync {
+    /// Streams `src` into the store under its BLAKE3 hash and answers the hash; storing the
+    /// same bytes again changes nothing.
+    fn put(&self, src: &mut dyn std::io::Read) -> Result<Hash, BackingError>;
 }
 
 #[derive(Debug, Default)]
@@ -178,6 +190,7 @@ struct MemState {
     kv: BTreeMap<String, Vec<u8>>,
     blobs: BTreeMap<Hash, Vec<u8>>,
     applies: u64,
+    loads: u64,
     fail_at: Option<(u64, BackingError)>,
 }
 
@@ -222,7 +235,9 @@ impl Backing for MemoryBacking {
     }
 
     fn load(&mut self, doc: DocId) -> Result<Option<StoredDoc>, BackingError> {
-        Ok(self.state().docs.get(&doc).map(|d| d.stored.clone()))
+        let mut s = self.state();
+        s.loads += 1;
+        Ok(s.docs.get(&doc).map(|d| d.stored.clone()))
     }
 
     fn apply(&mut self, writes: Vec<Write>) -> Result<(), BackingError> {
@@ -351,6 +366,10 @@ impl Backing for MemoryBacking {
         Ok(self.state().blobs.contains_key(hash))
     }
 
+    fn blob_sink(&mut self) -> Option<Arc<dyn BlobSink>> {
+        Some(Arc::new(self.clone()))
+    }
+
     fn blob_read(
         &mut self,
         hash: &Hash,
@@ -364,7 +383,28 @@ impl Backing for MemoryBacking {
     }
 }
 
+impl BlobSink for MemoryBacking {
+    fn put(&self, src: &mut dyn std::io::Read) -> Result<Hash, BackingError> {
+        let mut bytes = Vec::new();
+        src.read_to_end(&mut bytes)
+            .map_err(|e| BackingError::Other(e.to_string()))?;
+        let hash = Hash::of(&bytes);
+        self.state().blobs.entry(hash).or_insert(bytes);
+        Ok(hash)
+    }
+}
+
 impl MemoryBacking {
+    /// How many documents were loaded so far, for tests of what a query reads.
+    pub fn loads(&self) -> u64 {
+        self.state().loads
+    }
+
+    /// How many blobs are stored, for tests.
+    pub fn blob_count(&self) -> usize {
+        self.state().blobs.len()
+    }
+
     /// Drops a stored blob, for tests of a lost blob.
     pub fn drop_blob(&self, hash: &Hash) {
         self.state().blobs.remove(hash);

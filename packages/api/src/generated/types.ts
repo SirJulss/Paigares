@@ -90,7 +90,22 @@ export type ApiEvent =
        */
       error: ApiError;
     }
-  | { type: 'saved' };
+  | { type: 'saved' }
+  | {
+      type: 'file_dropped';
+      /**
+       * The single-use grant.
+       */
+      token: string;
+      /**
+       * The file name, without the folder.
+       */
+      name: string;
+      /**
+       * The window it was dropped on (its label).
+       */
+      window: string;
+    };
 
 /**
  * Light, dark, or as the system says. The names are those of the private document's `prefs`
@@ -1261,27 +1276,56 @@ export type PaperFormat = 'a4' | 'endless';
 export type PaperPattern = 'grid' | 'lined' | 'dotted' | 'blank';
 
 /**
- * Imports a PDF as slides: page after page at the end of a lecture, each with its PDF page as
- * the background over the full page width, in the PDF page's aspect ratio (rotation included).
+ * Describes a granted file: its name and size, after checking that it is a regular file of
+ * at most [`PDF_BYTES_MAX`] bytes that starts like a PDF (`%PDF-` within the first KiB).
+ */
+export type PdfFile = {
+  /**
+   * The grant.
+   */
+  token: string;
+};
+
+/**
+ * A granted file that looks like a PDF.
+ */
+export type PdfFileInfo = {
+  /**
+   * Its file name, without the folder.
+   */
+  name: string;
+  /**
+   * Its size in bytes.
+   */
+  size: number;
+};
+
+/**
+ * Imports a granted PDF as slides: page after page at the end of a lecture, each with its PDF
+ * page as the background over the full page width, in the page's aspect ratio.
  *
- * - The core reads `path` itself (ADR-0017: "Rust reads picked files itself"): a regular file
- *   the user picked with "Datei wählen" or dropped into the window, at most
- *   [`PDF_BYTES_MAX`] bytes with at most [`PDF_PAGES_MAX`] pages. A file that is not a PDF,
- *   is encrypted with a password, or has a page no page could show is refused; nothing is
- *   stored then.
- * - The PDF is stored as a blob under its BLAKE3 hash before any page names it.
+ * - `pages` are the sizes pdf.js reported for the file, in page order: 1 to
+ *   [`PDF_PAGES_MAX`] of them, each side [`PDF_SIDE_MIN`] to [`PDF_SIDE_MAX`] points, height
+ *   per width within 1/[`PDF_ASPECT_MAX`] to [`PDF_ASPECT_MAX`]; otherwise
+ *   `error.pdf_page_size` or `error.pdf_pages`, and nothing is stored.
+ * - The core copies the file into the blob store (BLAKE3) on a worker, not on its queue, and
+ *   only after the arguments passed; the write of the pages is one step. The grant is used up
+ *   when the pages are written.
  * - When the lecture has only its first page and nothing is on it, the first slide goes onto
  *   that page; every other slide gets a new page.
  * - Importing a PDF into a lecture that already shows it (any of its pages, in the trash or
- *   not) changes nothing and answers with those pages: a retry or a second drop does not
- *   double the slides. Into another lecture it imports again, with the same blob.
+ *   not) changes nothing and answers with those pages. Into another lecture it imports again,
+ *   with the same blob.
  * - Where a drop lands (owner's decision of 19 December 2026): in the editor append to its
  *   lecture (`new_lecture: false`); in Kurs a new lecture (`new_lecture: true`); in the library
  *   the caller first lets the person choose the course, then imports as in Kurs.
  * - A portrait page sits like a landscape one: the full page width, as tall as its aspect ratio
- *   needs (A4 portrait about 1414 units); ink goes below it on endless paper as usual.
- * - Encrypted (`error.pdf_encrypted`), not a PDF or broken (`error.pdf_invalid`) and not
- *   readable from disk (`error.pdf_unreadable`) are separate errors.
+ *   needs (A4 portrait about 1414 units).
+ * - Errors: `error.file_token` (unknown or used grant; says nothing about any path),
+ *   `error.pdf_unreadable` (the granted file cannot be read now), `error.pdf_invalid` (not a
+ *   regular file or no `%PDF-` header), `error.pdf_too_large`, `error.pdf_pages`,
+ *   `error.pdf_page_size`. An encrypted or broken PDF is pdf.js's to report
+ *   (`PasswordException`, `InvalidPDFException`); the UI never sends its pages.
  * - One undo step (`edit.undo` takes the pages, and a new lecture, back).
  */
 export type PdfImport = {
@@ -1305,9 +1349,13 @@ export type PdfImport = {
    */
   new_lecture: boolean;
   /**
-   * The PDF file, as the file dialog or the drop event named it.
+   * The grant of the dropped file.
    */
-  path: string;
+  token: string;
+  /**
+   * The page sizes pdf.js reported for it.
+   */
+  pages: Array<PdfPageSize>;
 };
 
 /**
@@ -1334,6 +1382,39 @@ export type PdfImported = {
    * The session's undo state after the command.
    */
   undo: UndoState;
+};
+
+/**
+ * The size of one PDF page as pdf.js shows it (its view box after rotation), in points.
+ */
+export type PdfPageSize = {
+  /**
+   * Width.
+   */
+  w: number;
+  /**
+   * Height.
+   */
+  h: number;
+};
+
+/**
+ * Reads bytes of a granted file, for pdf.js before the import. Like `blob.read`: at most
+ * `len` and at most [`BLOB_READ_MAX`], fewer at the end, none past it.
+ */
+export type PdfRead = {
+  /**
+   * The grant.
+   */
+  token: string;
+  /**
+   * The first byte.
+   */
+  offset: number;
+  /**
+   * How many bytes.
+   */
+  len: number;
 };
 
 /**
@@ -1914,7 +1995,8 @@ export type Topic =
     }
   | { topic: 'prefs' }
   | { topic: 'trash' }
-  | { topic: 'status' };
+  | { topic: 'status' }
+  | { topic: 'files' };
 
 /**
  * The trash, most recently trashed first.
