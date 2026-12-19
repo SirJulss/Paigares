@@ -64,7 +64,7 @@ v1 ist Release 1.0 und enthält nur, was in den ersten Semesterwochen gebraucht 
 
 | Funktion | Stufe | Grund |
 |---|---|---|
-| 4 gespeicherte Stifte (Handy 2): Füller mit Druck, Kugelschreiber, Bleistift (nie gesetzt), Marker; 7 Tinten, 5 Markerfarben | v1 | häufigste Aktion |
+| 1 Stift und 1 Textmarker (auch am Handy beide): Stift als Füller mit Druck, Kugelschreiber oder Bleistift (nie gesetzt) mit 7 Tinten; Textmarker mit 5 Farben | v1 | häufigste Aktion; am 19.12.2026 von dir statt 4 gespeicherter Stifte gewählt |
 | Strich- und Präzisionsradierer, Radierende, Seitentaste; Lasso mit den 0.3-Aktionen und „Auf Seite verschieben…“ | v1 | Werkzeugsatz von 0.3 |
 | Halten zum Einrasten; Kritzeln zum Radieren (an ab M5) | v1 | Diagramme ohne Formenleiste |
 | Rückgängig über alle Seiten, Handflächenerkennung, Fingermodus, Händigkeit | v1 | Grundwerkzeug |
@@ -80,12 +80,12 @@ v1 ist Release 1.0 und enthält nur, was in den ersten Semesterwochen gebraucht 
 | Private Markierungen ★ ? ☐, Gliederung, Lernen-Tab | v1 | ersetzen Tags |
 | Freie Tags, Stundenplan-Import, Punktezähler | später | |
 | Geometrie-Analyse ohne Modell; Lesen von Text, Formeln, Beschriftungen, Code | v1 | Kernversprechen |
-| Ansichten Handschrift, Beides, Reinschrift; Prüfliste; „Diagramm prüfen“ | v1 | ein Drittel bis die Hälfte der Formeln braucht eine Korrektur |
+| Ansichten Handschrift, Beides, Reinschrift als Panel von rechts mit Vollbild, LaTeX darin korrigieren; Prüfliste; „Diagramm prüfen“ | v1 | ein Drittel bis die Hälfte der Formeln braucht eine Korrektur; Panel nach deiner Entscheidung vom 19.12.2026 |
 | Alternativen nach eigenen Korrekturen, MathLive | v1.1 | braucht Korrekturhistorie |
 | Text, Mathe, Umgebungen, Tabellen (auch T-Konten), Wahrheitstabellen, KV-Diagramme als Vorlage, Matrizen, Grammatiken, Automaten, Flussdiagramme, Bäume, Graphen, UML-Klassen, Funktionsgraphen mit „Exakt zeichnen“, Code (auch HTML, CSS, JavaScript), Pseudocode | v1 | enthält deine vier Beispiele; KV-Diagramme und Web-Code wegen Digitaltechnik und Webengineering |
 | Zuerst Logikgatter und Timing (Digitaltechnik), Gantt und Netzpläne (Projektmanagement), Sequenzdiagramme (Webengineering); danach Beweisbäume, Bitfelder, ER, Arrays, Turingband, CYK, Venn, Nassi-Shneiderman, B-Bäume, Histogramme | v1.1 | in v1 Skizze mit gelesenen Beschriftungen; Reihenfolge nach deinen Modulen |
 | Kommutative Diagramme, Petri-Netze, BPMN, Mindmaps, Railroad, 3D | nur Skizze | selten |
-| „+“-Blatt mit 10 Einträgen, Bilder und PDFs ablegen, getippte Textbox | v1 | ein Einstieg für Nicht-Handschriftliches |
+| „+“ in der Leiste: Bild oder PDF wählen, das Bild an seine Stelle ziehen (ab Test 3); „+“-Blatt mit 10 Einträgen, getippte Textbox | v1 | ein Einstieg für Nicht-Handschriftliches; „+“ in der Leiste nach deiner Entscheidung vom 19.12.2026 |
 | Tafelfoto mit Ecken, 3 Filtern, Ablage per Zeitfenster | v1 | deine Wahl |
 | Text in Tafelfotos suchen, „Teilen an Paigares“ | v1.1 | 1.024 Bild-Tokens pro Foto |
 | Karteikarten: Vorschläge, Lasso → Karte, FSRS, 2 Knöpfe | v1 | deine Wahl |
@@ -95,6 +95,7 @@ v1 ist Release 1.0 und enthält nur, was in den ersten Semesterwochen gebraucht 
 | Live-Striche beim Zeichnen, Folgen-Modus, „Eigene Kopie anlegen“ | v1.1 | Grundlagen liegen ab v1 |
 | Offline-first, Sync, Koppeln, Servermodi (a) und (b), Web-UI, LaTeX-PDF im Container, Papierkorb, Backups, Archiv | v1 | feste Vorgabe |
 | Lern-PDF, Handschrift-PDF, LaTeX-Projekt, Abgabe-PDF, Formel kopieren | v1 | erste Wochen |
+| Export als Bild (PNG) und Seitenauswahl mit Vorschaubildern und „Alles exportieren“ | v1 | deine Entscheidung vom 19.12.2026 |
 | Offline-Web-App fürs iPad | v1.1 | braucht Service Worker |
 | Kommentare, öffentliche Links, Sync ohne Server, Ende-zu-Ende-Verschlüsselung, InkML, Xournal++, mehrere Fenster | später | Lesen und Suche am Server brauchen lesbare Daten |
 | Deutsch und Englisch, 19 Theme-Varianten, Kürzel, Befehlspalette, Screenreader | v1 | feste Vorgabe |
@@ -370,7 +371,7 @@ Breitenklassen: kompakt unter 600 dp (oder unter 480 dp Höhe), mittel 600–839
   |---|---|
   | Organisation | Kurs, Vorlesung (VL), Übung, Übungsblatt (Blatt), Klausur; „Termin“ ist nur der Oberbegriff in Plan und Datenmodell, die Oberfläche nennt immer die Art („Vorlesung 9“, „Blatt 5“) |
   | Ansichten | Handschrift, Beides, Reinschrift (Ink, Split, Typeset) |
-  | Werkzeuge | Stift, Füller, Kugelschreiber, Bleistift, Marker, Radierer |
+  | Werkzeuge | Stift, Füller, Kugelschreiber, Bleistift, Textmarker, Radierer |
   | Bearbeiten | Rückgängig, Wiederholen; „Wiederherstellen“ nur für Papierkorb und Versionen; Hinzufügen (+); „Einfügen“ nur fürs Einfügen aus der Zwischenablage |
   | Erkennung | Lesart, Lesen als, Zu prüfen |
   | Markieren und Lernen | Wichtig, Unklar, Zu erledigen; Lernen, Nochmal, Gewusst |
@@ -420,8 +421,8 @@ Desktop oder Convertible quer 1440 × 900
 | Klasse | Leiste | In Ruhe | Maximum |
 |---|---|---|---|
 | Kompakt, Lesen | oben ‹ Kurs, Ansichtsschalter; unten Schreiben, Inhalt, Suchen, Foto, Mehr (beschriftet) | 7 | 7 |
-| Kompakt, Schreiben | Fertig, Stift 1, Stift 2, Radierer, Rückgängig, (Wiederholen), ⋮ | 6 | 7 |
-| Mittel und breit | ‹ Kurs, Stift 1–4, Radierer, Lasso, Rückgängig, (Wiederholen), +, Ansicht, ⋮ | 11 | 12 |
+| Kompakt, Schreiben | Fertig, Stift, Textmarker, Radierer, Rückgängig, (Wiederholen), Reinschrift, ⋮ | 7 | 8 |
+| Mittel und breit | ‹ Kurs, Stift, Textmarker, Radierer, Lasso, Rückgängig, (Wiederholen), +, Reinschrift, ⋮ | 9 | 10 |
 
 - **Zählregel:**
   - Jedes fokussierbare oder antippbare Element in Ruhe zählt, auch Wiederholen und Präsenz-Chips, sobald sie bedienbar sind.
@@ -429,7 +430,7 @@ Desktop oder Convertible quer 1440 × 900
   - Ein Segment-Schalter zählt pro Segment.
   - Kontextflächen (Auswahlleiste, Sheets, Popover) haben eine eigene Grenze von 6 Bedienelementen. Nicht dazu zählen die Menüs ⋮ und Ansicht, das Stift-Feld und Inhaltswahlen wie die 10 Einträge des „+“-Blatts oder die Alternativen einer Lesart.
 - **Menüs:**
-  - Ansicht ist mittel und breit ein Menü: zuerst „7 Lesarten prüfen“, dann Handschrift, Beides, Reinschrift, Inhalt, Seitenübersicht. Kompakt ist sie ein Schalter zwischen Reinschrift und Handschrift; dort führen Lernen-Tab und Heute-Zeile zu „Zu prüfen“.
+  - Seit 19.12.2026 ersetzt der Knopf Reinschrift das Menü Ansicht (Entscheidungen beim Bau): Panel zu ist Handschrift, offen Beides, Vollbild Reinschrift; „7 Lesarten prüfen“ steht im Panel, Seitenübersicht im ⋮, Inhalt kommt mit 0.6. Kompakt öffnet Reinschrift das Panel als Vollbild-Blatt; dort führen Lernen-Tab und Heute-Zeile zu „Zu prüfen“.
   - ⋮ hält, nach Bereich getrennt, Status, Suchen, Exportieren, Kurs teilen, Offline behalten, Versionen der Seite, Zoom, Fingermodus und Einstellungen. Im kompakten Schreibmodus nur Lasso, Hinzufügen, Zoom, Mehr.
 - **„+“-Blatt:** Foto, PDF, Text, Code, Tabelle, Wahrheitstabelle, KV-Diagramm, Funktionsgraph, Matrix, UML-Klasse. Die Reihenfolge ist pro Fachprofil fest (Tabelle unter Organisation). Flussdiagramme, Automaten und Bäume werden gezeichnet, nicht über „+“ hinzugefügt.
 
@@ -439,10 +440,10 @@ Desktop oder Convertible quer 1440 × 900
 
 | id | Taste | Freq. | kompakt / mittel, breit |
 |---|---|---|---|
-| `pen.1–4`, `tool.eraser`, `edit.undo` | 1–4, E, Strg+Z | M | Leiste (kompakt 2 Stifte) |
+| `pen.main`, `pen.marker`, `tool.eraser`, `edit.undo` | 1, 2, E, Strg+Z | M | Leiste |
 | `edit.redo` | Strg+Umschalt+Z | L | reservierter Slot |
 | `tool.lasso`, `insert.sheet` | L, I | L | ⋮ / Leiste |
-| `view.menu`, `nav.back`, `more.open` | V, Alt+← | L | Leiste |
+| `view.typeset` (Reinschrift, ersetzt `view.menu`), `nav.back`, `more.open` | V, Alt+← | L | Leiste |
 | `find.open` | Strg+K | L am Handy, sonst W | Leiste / ⋮ |
 | `mode.write`, `photo.board` | W öffnet, Esc beendet den Schreibmodus; Foto ohne Taste | L | nur kompakt; sonst unter + |
 | `sel.*` (Farbe, Lesen als, Markieren, Kopieren, Löschen, Mehr) | Strg+C, Entf, M | L | Auswahlleiste |
@@ -1246,3 +1247,7 @@ Entscheidungen, die beim Bau fielen, wo der Plan schweigt oder die Entwürfe abw
 - **19.12.2026, PDF-Import in Test 2:** Keine eigene Seite, sondern Ablegen ins Fenster und „PDF importieren…“ im ⋮ von Kurs und Editor, eine PDF pro Import (`docs/screens/pdf-import.md`). Das Ziel richtet sich nach dem Ort: im Editor werden die Seiten an die Vorlesung angehängt, in Kurs entsteht eine neue Vorlesung, in der Bibliothek fragt zuerst eine kurze Kurswahl.
 - **19.12.2026, Loopback ohne TLS:** `http://` und `ws://` sind nur für Loopback erlaubt, geprüft an der aufgelösten IP-Adresse (127.0.0.0/8, ::1) oder an einem Unix-Socket, nie allein am Namen „localhost“; jede andere Adresse braucht TLS, auch im Heimnetz. Das ändert die Zeile der Bedrohungstabelle „`http://` wird immer abgewiesen“ (Gefälschte Header, Phishing per Deep Link) nur für Loopback. Die Änderung am Code bekommt einen Test und eine `/security-review`, weil sie Sync und Koppeln berührt.
 - **19.12.2026, erstes Konto:** Das erste Konto legt die Server-CLI an (`paigares user add`); die App hat keinen Konto-Screen.
+- **19.12.2026, Stift und Textmarker:** Ein Stift und ein Textmarker ersetzen die 4 gespeicherten Stifte (deine Entscheidung). Die Leiste hat einen Knopf Stift, dessen Popover Stiftart (Füller, Kugelschreiber, Bleistift), Farbe (7 Tinten) und Breite hält, und daneben einen Knopf Textmarker mit 5 Farben und Breite. Am Handy stehen beide in der Leiste, wie vorher 2 Stifte. Tasten 1 und 2; 3 und 4 tun nichts mehr. Der Füller reagiert weiter auf Druck. Das ersetzt die Stifte unter „Schreiben“ und in der Leisten- und Registertabelle von „Oberfläche“; „Marker“ heißt in der Oberfläche „Textmarker“. Beim Umstieg übernimmt der Stift den ersten gespeicherten Stift, der kein Marker ist, der Textmarker den ersten Marker; Striche behalten Werkzeug und Farbe (`docs/screens/editor.md`, `settings.md`).
+- **19.12.2026, „+“ in der Leiste:** „+“ steht ab Test 3 in der Editor-Leiste, nicht erst mit dem „+“-Blatt in 0.6 (deine Entscheidung): Bild… oder PDF… wählen; ein Bild erscheint ausgewählt im sichtbaren Teil der Seite, du ziehst es an seine Stelle, skalierst es an den Ecken und verschiebst es später mit dem Lasso; Einfügen samt Platzieren ist ein Rückgängig-Schritt, und der Stift schreibt jederzeit weiter. PDF… läuft wie „PDF importieren…“, das damit im Editor aus ⋮ nach „+“ wandert. Weil „+“ bis zu den Vorlagen von 0.6 und 0.7 nur Bild und PDF hält, ist es dort W; der Eintrag `insert.sheet` in `REST_EXCEPTIONS` erlaubt es in Ruhe (mittel und breit), weil du es so willst. Kompakt steht „+“ im ⋮, sonst wären es mit Wiederholen 9 statt 8 Bedienelemente (`docs/screens/editor.md`, `pdf-import.md`).
+- **19.12.2026, Export:** Exportieren bleibt im ⋮ des Editors (deine Entscheidung). Neu in v1: Export als Bild (PNG, 200 dpi, eine Datei pro Seite, mehrere als ZIP) neben den PDFs, und eine Seitenauswahl mit Vorschaubildern und „Alles exportieren“ oben. Der Export ist ein Slide-over, ein seltener Screen (Stufe 8), und kommt mit Test 3 (`docs/screens/export.md`).
+- **19.12.2026, Reinschrift-Knopf und Panel:** Ein Knopf Reinschrift (dein „LaTeX-Knopf“) steht ganz rechts in der Leiste, direkt links von ⋮; Reihenfolge …, +, Reinschrift, ⋮ in jeder Breite. Symbol vorläufig Σ (Lucide `sigma`), als Alternative ein eigenes TeX-Zeichen im Lucide-Stil; Name und Symbol sind offen für dich. Der Knopf schiebt die Reinschrift als Panel von rechts neben die Handschrift (breit 40 %, mindestens 360 dp; mittel vorgeschlagen über dem rechten Seitenrand; kompakt Vollbild-Blatt), mit Vollbild und Schließen. Er ersetzt den Knopf Ansicht: Panel zu ist Handschrift, offen Beides, Vollbild Reinschrift; „7 Lesarten prüfen“ ist die erste Zeile im Panel. Im Panel korrigierst du LaTeX: Alternative antippen oder „LaTeX bearbeiten“ mit Vorschau und Enter. Jede Korrektur wird wie im Datenmodell gespeichert (`corrections`, Anker mit Strich-IDs und Regionen-Hash), also als Paar aus Handschrift und korrigiertem LaTeX; eine bestätigte Lesart exportiert als LaTeX, eine unbestätigte als Tinte. Dass die Erkennung daraus lernt, sieht der Plan nur als „Alternativen nach eigenen Korrekturen“ in v1.1 vor; ob Korrekturen als Beispiele über den `Recognizer` oder ins Golden Set gehen, ist eine offene Frage an dich. Das Panel gehört zu Test 3, weil die Reinschrift dort kommt (`docs/screens/latex-panel.md`).

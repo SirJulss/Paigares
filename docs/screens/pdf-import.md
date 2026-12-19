@@ -4,7 +4,7 @@
 | --- | --- |
 | Id | `pdf-import` |
 | Milestone | Test 2 (27 December 2026) |
-| Scope tier | v1 (plan, "Umfang": "PDF-Folien mit Schreibplatz darunter"); Test 2 brings "Datei wählen" and dropping into the window, not the "+" sheet (plan, 15 December 2026) |
+| Scope tier | v1 (plan, "Umfang": "PDF-Folien mit Schreibplatz darunter"); Test 2 brings "Datei wählen" and dropping into the window, not the "+" sheet (plan, 15 December 2026); from Test 3 the editor's entry is "+" › PDF… in the bar (owner decision of 19 December 2026, `editor.md`) |
 | Spec status | draft; backend questions open (see "Open questions" 7 to 10) |
 | Beauty tier | rare (bar 8): every action of the new surfaces is W or R (ADR-0036). The ⋮ menus of two frequent screens gain one row each; their resting controls do not change (see "Changes to other specs") |
 | Depends on | `course`, `editor`, `library` (where the entries and the drop live); the PDF backend (page backgrounds, text extraction, blob store); `search` (the text found afterwards) |
@@ -18,10 +18,10 @@ In the first week of a course the student gets the slide PDF (about 3 MB, 30 pag
 Neither a page nor a change to the resting layout of a frequent screen. The import is an action with three short-lived surfaces (a drop hint, a progress card, a result toast), one tiny chooser, and two menu rows. Reasons, from the plan and `.ux-profile.md`:
 
 - The plan's flow table gives slides no screen: "drop the PDF onto the session: 0 steps, or + → PDF → file: 2 + file".
-- The plan keeps the "+" sheet for 0.6, and Bibliothek and Kurs hold no resting control for importing: an R or W action at rest is not allowed (P3), and the Kurs screen has three controls at rest by design.
+- The plan kept the "+" sheet for 0.6; since the owner's decision of 19 December 2026 "+" comes to the editor bar with Test 3, holding Bild… and PDF… (`editor.md`). Bibliothek and Kurs hold no resting control for importing: an R or W action at rest is not allowed (P3), and the Kurs screen has three controls at rest by design.
 - A PDF belongs to a lecture, so the destination is known from where the student is. Only the library has no destination.
 
-So: a new spec for the surfaces, the registry action `pdf.import` in the ⋮ menu of Kurs and of the editor, and a drop target on the whole window of Bibliothek, Kurs and the editor. The two menu rows are the "visible alternative" to dragging (WCAG 2.5.7).
+So: a new spec for the surfaces, the registry action `pdf.import` in the ⋮ menu of Kurs and of the editor (in the editor from Test 3 in the "+" popover instead of ⋮, one route), and a drop target on the whole window of Bibliothek, Kurs and the editor. The two menu rows are the "visible alternative" to dragging (WCAG 2.5.7).
 
 ## Pattern
 
@@ -45,7 +45,7 @@ Skills: `vectorlab-ux-skills:page-patterns`, `vectorlab-ux-skills:surfaces`, `ve
   4. **Error card**, the progress card's place, stays until dismissed: the heading says what happened, one line what is safe, one way out, the button Schließen (and Erneut versuchen only where a retry can work).
   5. **Course chooser** (Bibliothek drop only): the heading "In welchen Kurs?", the list of courses (72 dp rows as the library; fewer than 50 rows: a count line, above 50 the pager of the library, E3), the first row active, Enter picks, Esc cancels (the file is not imported). Under the heading the file name and page count ("Folien_VL3.pdf, 30 Seiten").
 - **Narrow line:** below 600 px the progress card and the toast are full width above the bottom edge (clear of the editor's bar and of the on-screen keyboard); the chooser is a bottom sheet. On touch there is no drag and drop, so "Datei wählen" in the ⋮ menu is the way, and it opens the Android or system picker.
-- **Left out in Test 2:** the "+" sheet's PDF entry (0.6), exercise sheets from a dropped PDF (0.6; the plan's "Blatt anlegen" flow), several files at once, dropping images, importing from a link, choosing a page range, a preview before the import.
+- **Left out in Test 2:** the PDF entry of "+" (Test 3, `editor.md`), exercise sheets from a dropped PDF (0.6; the plan's "Blatt anlegen" flow), several files at once, dropping images (from Test 3 an image dropped onto a page of the editor is placed where it lands, `editor.md`; elsewhere it stays `drop.rejected`), importing from a link, choosing a page range, a preview before the import.
 - **Page share:** not applicable; the card sits over the paper only at its edge and never over the writing area while the pen is down (it is dismissed from the pen path by not repainting).
 
 ### Three concepts for what a drop does (CLAUDE.md, "An open design question")
@@ -67,8 +67,8 @@ Skills: `ui-ux-behaves:ui-ux` with `ui-ux-passive`, `ui-ux-active` and `ui-ux-di
 | Container | Behave key | Trigger | What the user sees |
 | --- | --- | --- | --- |
 | Window | `drop.hover` | a file is dragged over | the drop hint of the screen |
-| | `drop.rejected` | more than one file, or a file that is not a PDF | the error card: "Lege eine PDF nach der anderen ab." / "Das ist keine PDF." with "Paigares importiert hier nur PDFs." |
-| Entry | `action.pick` | `pdf.import` from ⋮ | the system file dialog, filtered to `.pdf`; cancel does nothing and returns focus to ⋮ |
+| | `drop.rejected` | more than one file, or a file that is not a PDF (from Test 3, in the editor: neither a PDF nor a PNG, JPEG or WebP image) | the error card: "Lege eine PDF nach der anderen ab." / "Das ist keine PDF." with "Paigares importiert hier nur PDFs." |
+| Entry | `action.pick` | `pdf.import` from ⋮ (Kurs; editor until Test 3) or from "+" › PDF… (editor from Test 3) | the system file dialog, filtered to `.pdf`; cancel does nothing and returns focus to ⋮ |
 | Progress | `import.reading` | after the file is chosen | the progress card at once; "Seite 0 von 30" becomes "Seite 12 von 30" as the pages are read; before the page count is known the line says "PDF wird geöffnet" |
 | | `import.cancel` | Abbrechen | the card closes; nothing was added (the import is one change at the end); no toast |
 | | `import.done` | all pages saved | the card closes, the result toast shows; the pages exist in the lecture; thumbnails and the search index follow in idle time |
@@ -140,7 +140,7 @@ Every control comes from the action registry (ADR-0022). Frequency on this scree
 
 | Action id | Label de / en | Icon | Shortcut | Frequency here | Compact | Medium | Expanded | Visible when |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `pdf.import` | PDF importieren… / Import PDF… | file-input | Mod+O (apps) | W | menu | menu | menu | Kurs and editor, not read-only |
+| `pdf.import` | PDF importieren… / Import PDF… (in the "+" popover: PDF… / PDF…) | file-input | Mod+O (apps) | W | menu | menu | menu | Kurs and editor, not read-only; in the editor from Test 3 in the "+" popover (content), no longer in ⋮ |
 | `pdf.cancel` | Abbrechen / Cancel | x | Esc | W | context | context | context | an import runs |
 | `pdf.open` | Öffnen / Open | arrow-right | – | W | toast | toast | toast | after an import |
 | `pdf.undo` | Rückgängig / Undo | undo-2 | – (Mod+Z is `edit.undo`) | W | toast | toast | toast | after an import, 10 s; calls `edit.undo` |
@@ -161,7 +161,7 @@ Gestures on this screen and their visible substitute:
 
 | Gesture | Action | Visible substitute |
 | --- | --- | --- |
-| Drag a PDF onto the window | import | ⋮ › PDF importieren… (Kurs, editor), then the system file dialog |
+| Drag a PDF onto the window | import | ⋮ › PDF importieren… (Kurs; editor until Test 3) or "+" › PDF… (editor from Test 3), then the system file dialog |
 | Tap outside the chooser | cancel | Esc, and the chooser's close on compact (the sheet's own close button) |
 
 ## States
@@ -190,7 +190,7 @@ Every state is captured by `tools/beauty-shots` v2 with the demo data; mock name
 
 1. Given the editor open in lecture 8 with 4 pages, when the student drops a 30-page landscape PDF, then the pages 5 to 34 exist after the progress card, each with the slide at the top and empty paper below it, and the toast says "30 Seiten in Vorlesung 8" (0 steps, plan flow table).
 2. Given the Kurs screen, when the student drops the PDF, then a new lecture with the next number holds the 30 pages and Öffnen opens its first page. Given the library, the chooser appears first, the first row is active, Enter picks it, and the import then runs as on Kurs.
-3. Given ⋮ › PDF importieren… and a chosen file, the same import runs as for a drop; cancelling the file dialog changes nothing and returns focus to ⋮.
+3. Given ⋮ › PDF importieren… (from Test 3 in the editor: "+" › PDF…) and a chosen file, the same import runs as for a drop; cancelling the file dialog changes nothing and returns focus to ⋮.
 4. While an import runs the student can keep writing on the open page; no stroke is delayed beyond budget row 4 (no frame over 50 ms while the pen is down), and the card does not repaint while the pen is down.
 5. Abbrechen during the import adds nothing; the import is one journal entry, so Mod+Z (`edit.undo`) and the toast's Rückgängig both undo the whole import, the pages or the new lecture going into the trash; no ink on an older page changes in any case.
 6. After a crash or `kill -9` during an import, the next start shows no half-imported lecture and no orphaned pages; the notes written before are intact.
@@ -217,7 +217,8 @@ Filled in after the round; evidence in `docs/reviews/pdf-import/<date>/`. Tier: 
 
 Needed in the build pull request, not made here so that this one touches only new files:
 
-- `course.md` and `editor.md`: one registry row `pdf.import` in the ⋮ menu and a new state "menu open" shot; the drop hint as a state. Resting controls do not change. Both are frequent screens, so their rounds re-run at bar 9 when their screenshots change.
+- `editor.md` carries `pdf.import` since 19 December 2026: in ⋮ until Test 3, then in the "+" popover of the bar.
+- `course.md`: one registry row `pdf.import` in the ⋮ menu and a new state "menu open" shot; the drop hint as a state. Resting controls do not change. Both are frequent screens, so their rounds re-run at bar 9 when their screenshots change.
 - `library.md`: a drop hint and the chooser as states. No resting control changes.
 
 ## Skills run

@@ -10,7 +10,7 @@
 
 ## Job
 
-A few times per semester the student changes the theme, the language, a saved pen, the gestures, the writing hand or the finger mode; mostly on R1 with pen or mouse. A rare screen (tier 8).
+A few times per semester the student changes the theme, the language, the Stift or the Textmarker, the gestures, the writing hand or the finger mode; mostly on R1 with pen or mouse. A rare screen (tier 8).
 
 ## Pattern
 
@@ -18,16 +18,16 @@ A few times per semester the student changes the theme, the language, a saved pe
 - **Anatomy:** header: ‹ Zurück, H1 "Einstellungen". Sections:
   1. **Darstellung:** System, Hell, Dunkel as a segmented control (its name "Hell oder dunkel" is for assistive technology only; the section heading names it on screen); the theme fields Helles Thema and Dunkles Thema, only the one the chosen mode uses (both for System), each the name (the select's label) over the select; the select holds the variants of its tone (19 in total; "angepasst" marks adjusted ones), drawn as the app's field with the rows' chevron turned down instead of the native arrow, and leads with the theme's swatch as its icon: a small chip of the theme's paper with three ink dots rendered in that theme, so a light theme stays a small spot in dark mode. The swatch is a picture inside the field, not a separate control. With System, side by side from medium, stacked 16 px apart on phones.
   2. **Sprache:** System, Deutsch, English (radio group; "System" as in Darstellung); a hint that the app reloads.
-  3. **Schreiben:** Stifte (four rows: dot with a ring in the strong border colour, an ink in its own colour and a highlighter in its bright base colour, `--hl-<id>-swatch`, the same on light and dark (owner decision E8); name and summary ("Füller, Tinte"; English in sentence case, "Fountain pen, ink"), a chevron pointing down (it unfolds in place, it does not lead away); each row unfolds the same pen editor as the editor's popover in place below it, as a disclosure, so it never covers another section; here it takes the row's full width and, where the row is at least 560 px wide, splits into two columns: Stiftart (one segmented control, with the note "Der Füller reagiert auf Druck." under it for the Füller) beside Farbe and Breite; where the row is at least 660 px wide, the four pen types stand in one row across the top and Farbe and Breite share the row below, so both columns end together; one row open at a time, the chevron turns up, the opened editor scrolls just into view, Escape folds it and returns focus to the row); Gesten (two switches whose right edge lines up with the Stifte card and the theme fields; only the label text keeps the 65ch measure); Schreibhand (Rechts, Links); Mit dem Finger schreiben (Automatisch, Immer); Linux-Stifthelfer (Automatisch, Aus), shown only in the desktop app on Linux (not in the browser, not on Android).
+  3. **Schreiben:** Stift und Textmarker (two rows since the owner's decision of 19 December 2026, which replaced the four saved pens: dot with a ring in the strong border colour, the Stift's ink in its own colour and the Textmarker in its bright base colour, `--hl-<id>-swatch`, the same on light and dark (owner decision E8); name and summary ("Stift: Füller, Tinte", "Textmarker: Gelb"; English in sentence case, "Pen: Fountain pen, ink"), a chevron pointing down (it unfolds in place, it does not lead away); each row unfolds the same editor as the editor's popover in place below it, as a disclosure, so it never covers another section; for the Stift it takes the row's full width and, where the row is at least 560 px wide, splits into two columns: Stiftart (one segmented control with Füller, Kugelschreiber, Bleistift, with the note "Der Füller reagiert auf Druck." under it for the Füller) beside Farbe and Breite; where the row is at least 660 px wide, the three pen types stand in one row across the top and Farbe and Breite share the row below, so both columns end together; the Textmarker's editor holds Farbe (5 colours) and Breite only; one row open at a time, the chevron turns up, the opened editor scrolls just into view, Escape folds it and returns focus to the row); Gesten (two switches whose right edge lines up with the Stifte card and the theme fields; only the label text keeps the 65ch measure); Schreibhand (Rechts, Links); Mit dem Finger schreiben (Automatisch, Immer); Linux-Stifthelfer (Automatisch, Aus), shown only in the desktop app on Linux (not in the browser, not on Android).
 - Every control saves itself (`prefs.set`), no save button; a failure shows under the control and the old value returns.
 - **Narrow line:** one column at full width; the theme fields stack; the pen editor stays one column.
-- **Headings:** section headings in `type-h3`; the group headings Stifte and Gesten in `type-label`, like the field labels, with extra space above. Four type sizes on the screen.
+- **Headings:** section headings in `type-h3`; the group headings Stift und Textmarker and Gesten in `type-label`, like the field labels, with extra space above. Four type sizes on the screen.
 
 ## Behaves
 
 | Container | Behave key | Trigger | What the user sees |
 | --- | --- | --- | --- |
-| Page | `page.loading` | `prefs.get` after 100 ms | the shell mounts the screen without waiting for the session or the preferences: the header with Zurück at once; three skeleton sections after 100 ms, shaped like the real ones (a heading bar over the segmented control and the theme fields; over the language control and its hint; over the Stifte label and the four pen rows); the busy region is a named section |
+| Page | `page.loading` | `prefs.get` after 100 ms | the shell mounts the screen without waiting for the session or the preferences: the header with Zurück at once; three skeleton sections after 100 ms, shaped like the real ones (a heading bar over the segmented control and the theme fields; over the language control and its hint; over the Stift und Textmarker label and the two rows); the busy region is a named section |
 | | `page.ready` | loaded | the form |
 | | `page.error` | `prefs.get` failed | "Die Einstellungen ließen sich nicht laden. Deine Notizen sind auf diesem Gerät sicher." with Erneut versuchen, no card around it |
 | Control | `status.error` | `prefs.set` failed | "Die Einstellung ließ sich nicht speichern. Versuche es erneut." under the control |
@@ -45,7 +45,7 @@ No real product opened (UXKIN unreachable). Platform settings lists group by top
 | `settings_appearance`, `appearance_mode` | Darstellung; Hell oder dunkel | Appearance; Light or dark |
 | `theme_light`, `theme_dark` | Helles Thema; Dunkles Thema | Light theme; Dark theme |
 | `settings_language`, `language_hint` | Sprache; Paigares lädt neu, sobald du die Sprache wechselst. | Language; Paigares reloads when you switch the language. |
-| `settings_pens`, `settings_gestures` | Stifte; Gesten | Pens; Gestures |
+| `settings_pens`, `settings_gestures` | Stift und Textmarker; Gesten | Pen and highlighter; Gestures |
 | `gesture_taps` | Mit zwei Fingern tippen macht rückgängig, mit drei wiederholt | Two-finger tap undoes, three-finger tap redoes |
 | `gesture_barrel` | Stift umdrehen oder Seitentaste drücken radiert | Eraser end and barrel button erase |
 | `settings_hand`, `hand_hint` | Schreibhand; Die Auswahlleiste erscheint auf der Seite der freien Hand. | Writing hand; The selection bar appears on the side of your free hand. |
@@ -65,7 +65,8 @@ The form controls are the rows of the Settings pattern (list content); they carr
 | State | How to reach it | Screenshot name |
 | --- | --- | --- |
 | Ready | `#/settings` | `settings-ready` |
-| Pen editor open (in place) | Stifte › Stift 2 | `settings-pen` |
+| Pen editor open (in place) | Stift und Textmarker › Stift | `settings-pen` |
+| Highlighter editor open (in place) | Stift und Textmarker › Textmarker | `settings-marker` |
 | Loading | `latency=1500` | `settings-loading` |
 | Error | `?mock=fail` | `settings-error` |
 | Dark theme | all above | `*-dark` |
@@ -91,4 +92,5 @@ Row 5: each change is one call.
 
 ## Open questions
 
-1. The Linux pen helper row is decided by the Tauri shell plus `navigator.userAgent`; the app shell could report the platform instead.
+1. The section Stift und Textmarker changed on 19 December 2026 (four rows became two); `settings` is rare (bar 8), so the change gets a short round of its own when it is built.
+2. The Linux pen helper row is decided by the Tauri shell plus `navigator.userAgent`; the app shell could report the platform instead.
