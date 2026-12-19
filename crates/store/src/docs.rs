@@ -7,9 +7,10 @@
 //! are never rewritten: a snapshot is written and the updates it covers are deleted in one
 //! transaction ([`Db::compact`]).
 
-use paigares_model::{DocId, Id};
+use paigares_model::{DocId, Hash, Id};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
+use crate::search::{self, IndexDoc};
 use crate::{Db, Seq, StoreError, Stored, UpdateMeta};
 
 /// A document in the catalogue: everything about it except its content.
@@ -96,6 +97,23 @@ pub enum Op {
         /// The value.
         value: Vec<u8>,
     },
+    /// Sets what a document contributes to the search index.
+    Index(IndexDoc),
+    /// Removes a document from the search index.
+    Unindex {
+        /// The document.
+        doc: DocId,
+    },
+    /// Stores the text of every page of a PDF (page 1 first) and indexes it again for every
+    /// page that shows the PDF.
+    PdfText {
+        /// The PDF's hash.
+        pdf: Hash,
+        /// The text of each page.
+        pages: Vec<String>,
+    },
+    /// Replaces the whole search index; the PDF texts stay.
+    RebuildSearch(Vec<IndexDoc>),
 }
 
 fn id_of(bytes: Vec<u8>) -> rusqlite::Result<Id> {
@@ -168,6 +186,20 @@ impl Db {
             apply_one(&tx, op)?;
         }
         tx.commit()?;
+        drop(conn);
+        let searched = |op: &Op| {
+            matches!(
+                op,
+                Op::Index(_)
+                    | Op::Unindex { .. }
+                    | Op::PdfText { .. }
+                    | Op::RebuildSearch(_)
+                    | Op::Delete { .. }
+            )
+        };
+        if ops.iter().any(searched) {
+            self.forget_vocab();
+        }
         Ok(())
     }
 
@@ -310,7 +342,12 @@ fn apply_one(tx: &Transaction<'_>, op: &Op) -> Result<(), StoreError> {
                 .execute([id])?;
             tx.prepare_cached("DELETE FROM docs WHERE id = ?1")?
                 .execute([id])?;
+            search::unindex(tx, *doc)?;
         }
+        Op::Index(doc) => search::index(tx, doc)?,
+        Op::Unindex { doc } => search::unindex(tx, *doc)?,
+        Op::PdfText { pdf, pages } => search::pdf_text(tx, *pdf, pages)?,
+        Op::RebuildSearch(docs) => search::rebuild(tx, docs)?,
         Op::KvPut { key, value } => {
             tx.prepare_cached(
                 "INSERT INTO device_kv(k, v) VALUES (?1, ?2)

@@ -4,9 +4,14 @@ use std::path::{Path, PathBuf};
 
 use paigares_doc::DocKind;
 use paigares_model::{DocId, Hash};
-use paigares_store::{BlobState, BlobStore, Db, DeviceKv, FsBlobStore, Op, StoreError, UpdateMeta};
+use paigares_store::{
+    BlobState, BlobStore, Db, DeviceKv, FsBlobStore, Op, Place, SearchQuery, StoreError, UpdateMeta,
+};
 
-use crate::backing::{Backing, BackingError, DocMeta, StoredDoc, Write};
+use crate::backing::{
+    Backing, BackingError, DocMeta, FoundHit, FoundPage, HitPlace, IndexDoc, IndexSource, Rank,
+    SearchArgs, StoredDoc, Write,
+};
 
 /// A replica's SQLite database as the core's storage, with its blobs in `blobs/` next to it.
 #[derive(Debug)]
@@ -59,6 +64,30 @@ const fn kind_code(kind: DocKind) -> u8 {
         DocKind::Notebook => 2,
         DocKind::Page => 3,
         DocKind::Private => 4,
+    }
+}
+
+fn to_store(doc: IndexDoc) -> paigares_store::IndexDoc {
+    paigares_store::IndexDoc {
+        owner: doc.owner,
+        course: doc.course,
+        page: doc.page,
+        source: match doc.source {
+            IndexSource::Title(t) => paigares_store::IndexSource::Title(t),
+            IndexSource::Pdf { blob, page } => paigares_store::IndexSource::Pdf { blob, page },
+        },
+    }
+}
+
+fn from_store(doc: paigares_store::IndexDoc) -> IndexDoc {
+    IndexDoc {
+        owner: doc.owner,
+        course: doc.course,
+        page: doc.page,
+        source: match doc.source {
+            paigares_store::IndexSource::Title(t) => IndexSource::Title(t),
+            paigares_store::IndexSource::Pdf { blob, page } => IndexSource::Pdf { blob, page },
+        },
     }
 }
 
@@ -139,6 +168,12 @@ impl Backing for SqliteBacking {
                 Write::HubSeq { doc, seq } => Op::HubSeq { doc, seq },
                 Write::Delete { doc } => Op::Delete { doc },
                 Write::KvPut { key, value } => Op::KvPut { key, value },
+                Write::Index(doc) => Op::Index(to_store(doc)),
+                Write::Unindex { doc } => Op::Unindex { doc },
+                Write::PdfText { pdf, pages } => Op::PdfText { pdf, pages },
+                Write::RebuildIndex(docs) => {
+                    Op::RebuildSearch(docs.into_iter().map(to_store).collect())
+                }
             })
             .collect();
         self.db.apply(&ops).map_err(error)
@@ -182,5 +217,48 @@ impl Backing for SqliteBacking {
             None => return Ok(false),
         };
         Ok(store.state(hash) == BlobState::Present)
+    }
+
+    fn search_index(&mut self) -> Result<Option<Vec<IndexDoc>>, BackingError> {
+        Ok(self
+            .db
+            .search_index()
+            .map_err(error)?
+            .map(|docs| docs.into_iter().map(from_store).collect()))
+    }
+
+    fn search(
+        &mut self,
+        args: &SearchArgs<'_>,
+        rank: &mut Rank<'_>,
+    ) -> Result<FoundPage, BackingError> {
+        let query = SearchQuery {
+            text: args.text,
+            course: args.course,
+            offset: args.offset,
+            limit: args.limit,
+        };
+        let place = |p: &Place| HitPlace {
+            course: p.course,
+            page: p.page,
+            title: p.title,
+        };
+        let found = self
+            .db
+            .search(&query, &mut |p: &Place| rank(&place(p)))
+            .map_err(error)?;
+        Ok(FoundPage {
+            total: found.total,
+            hits: found
+                .hits
+                .into_iter()
+                .map(|h| FoundHit {
+                    place: place(&h.place),
+                    score: h.score,
+                    snippet: h.snippet,
+                    marks: h.marks,
+                })
+                .collect(),
+        })
     }
 }

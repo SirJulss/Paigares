@@ -17,6 +17,7 @@
 mod import;
 mod ink;
 mod read;
+mod search;
 mod sync;
 mod undo;
 mod write;
@@ -35,7 +36,7 @@ use paigares_model::wire::{Binary, CallFrame};
 use paigares_model::{ApiError, DocId, ErrorCode, Id, IdGenerator, SessionId, StrokeId, UserId};
 use serde::{Deserialize, Serialize};
 
-use crate::backing::{Backing, BackingError, DocMeta, Write};
+use crate::backing::{Backing, BackingError, DocMeta, IndexDoc, Write};
 use crate::bounds::Bounds;
 use crate::env::Env;
 use crate::journal::{ALONE, Change, Journal, Slot, Step};
@@ -111,6 +112,8 @@ struct Batch {
     mutations: u64,
     /// A command failed after it had changed memory: the whole group is taken back.
     failed: Option<ApiError>,
+    /// The search index as a rebuild in this group writes it.
+    index_rebuilt: Option<HashMap<DocId, IndexDoc>>,
 }
 
 /// The writes of one journalled command, made on the session's replicas.
@@ -152,6 +155,8 @@ pub(crate) struct Engine {
     private: DocId,
     device_prefs: DevicePrefs,
     catalogue: HashMap<DocId, DocMeta>,
+    /// What the search index holds for each document, as last saved.
+    index: HashMap<DocId, IndexDoc>,
     docs: HashMap<DocId, Loaded>,
     /// Courses whose leftovers were cleared and whose due trash was purged in this run.
     swept: HashSet<DocId>,
@@ -189,6 +194,7 @@ pub(crate) fn internal(e: impl std::fmt::Display) -> ApiError {
 fn storage(e: BackingError) -> ApiError {
     match e {
         BackingError::Full(_) => ApiError::new(ErrorCode::StorageFull),
+        BackingError::Unsupported => fail(ErrorCode::NotImplemented, "error.not_implemented"),
         BackingError::Other(m) => internal(m),
     }
 }
@@ -237,6 +243,7 @@ impl Engine {
             private: DocId::default(),
             device_prefs,
             catalogue: rows.into_iter().map(|m| (m.id, m)).collect(),
+            index: HashMap::new(),
             docs: HashMap::new(),
             swept: HashSet::new(),
             sessions: HashMap::new(),
@@ -258,8 +265,16 @@ impl Engine {
         // Both documents must load and pass their checks, or the core does not start.
         engine.doc(engine.library)?;
         engine.doc(engine.private)?;
+        let index = engine.backing.search_index().map_err(storage)?;
         // Housekeeping; if it cannot be saved now it runs again at the next start.
         engine.begin();
+        match index {
+            Some(docs) => engine.index = docs.into_iter().map(|d| (d.owner, d)).collect(),
+            // A database from before the search index: build it from the documents.
+            None => {
+                engine.queue_rebuild();
+            }
+        }
         if let Err(e) = engine.sweep_library() {
             engine.batch.failed = Some(e);
         }
@@ -385,6 +400,16 @@ impl Engine {
                 _ => None,
             })
             .collect();
+        let mut touched: Vec<DocId> = batch.touched.iter().copied().collect();
+        touched.sort_unstable();
+        let indexed =
+            match self.index_changes(&touched, batch.index_rebuilt.as_ref(), &mut batch.writes) {
+                Ok(changes) => changes,
+                Err(e) => {
+                    self.rollback(batch);
+                    return Err(e);
+                }
+            };
         if !batch.writes.is_empty()
             && let Err(e) = self.backing.apply(std::mem::take(&mut batch.writes))
         {
@@ -392,6 +417,15 @@ impl Engine {
             return Err(storage(e));
         }
         self.changed.extend(saved);
+        if let Some(rebuilt) = batch.index_rebuilt.take() {
+            self.index = rebuilt;
+        }
+        for (id, doc) in indexed {
+            match doc {
+                Some(doc) => self.index.insert(id, doc),
+                None => self.index.remove(&id),
+            };
+        }
         let compact = std::mem::take(&mut batch.compact);
         let mut events = std::mem::take(&mut batch.events);
         self.compact(compact, &mut events);
@@ -510,6 +544,20 @@ impl Engine {
             l.used = self.tick;
             return Ok(l.doc.clone());
         }
+        let doc = self.load_checked(id)?;
+        self.docs.insert(
+            id,
+            Loaded {
+                doc: doc.clone(),
+                used: self.tick,
+                bounds: HashMap::new(),
+            },
+        );
+        Ok(doc)
+    }
+
+    /// Reads a document from the backing and checks it, without keeping it in memory.
+    fn load_checked(&mut self, id: DocId) -> Result<LoroDoc, ApiError> {
         let kind = self
             .catalogue
             .get(&id)
@@ -531,14 +579,6 @@ impl Engine {
             }
         }
         check_doc(&doc, Some(kind)).map_err(|e| internal(format!("document {id}: {e}")))?;
-        self.docs.insert(
-            id,
-            Loaded {
-                doc: doc.clone(),
-                used: self.tick,
-                bounds: HashMap::new(),
-            },
-        );
         Ok(doc)
     }
 
@@ -1156,6 +1196,12 @@ impl Engine {
             // The browser build reads no folders.
             #[cfg(not(feature = "native"))]
             Call::ImportV03(_) => Err(fail(ErrorCode::NotImplemented, "error.not_implemented")),
+            Call::SearchFind(a) => json(&self.search_find(a)?),
+            Call::SearchSetPdfText(a) => {
+                self.search_set_pdf_text(a)?;
+                json(&())
+            }
+            Call::SearchRebuild(a) => json(&self.search_rebuild(a)?),
         }
     }
 

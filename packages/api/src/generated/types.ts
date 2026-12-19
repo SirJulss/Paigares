@@ -599,6 +599,11 @@ export type Hash = string;
 export type HighlighterId = 'yellow' | 'green' | 'blue' | 'pink' | 'orange';
 
 /**
+ * What a hit found.
+ */
+export type HitKind = 'course' | 'pdf';
+
+/**
  * A 128-bit id (UUID layout). The text form is 26 characters of Crockford base32.
  */
 export type Id = string;
@@ -1513,6 +1518,124 @@ export type ReviewId = string;
 export type Role = 'owner' | 'editor' | 'viewer';
 
 /**
+ * Searches titles and PDF text, best hits first: by how well they match, then by course
+ * (most recently changed first), lecture and page. Courses, lectures and pages in the trash are
+ * left out.
+ */
+export type SearchFind = {
+  /**
+   * What the person typed; only the first [`QUERY_MAX`] characters and twelve words count.
+   * Words are matched in any order; every word must match.
+   */
+  text: string;
+  /**
+   * Only this course.
+   */
+  course?: DocId | null;
+  /**
+   * The `next` of the previous answer, for the following page; absent for the first.
+   */
+  cursor?: number | null;
+};
+
+/**
+ * A hit, with where to open it.
+ */
+export type SearchHit = {
+  /**
+   * What it found.
+   */
+  kind: HitKind;
+  /**
+   * The course.
+   */
+  course: DocId;
+  /**
+   * The course's name.
+   */
+  course_title: string;
+  /**
+   * The lecture, for a page.
+   */
+  section?: SectionRef | null;
+  /**
+   * The page.
+   */
+  page?: DocId | null;
+  /**
+   * The page's position among its lecture's pages, from 1 ("Seite 4").
+   */
+  page_number?: number | null;
+  /**
+   * About 120 characters around the first match, "…" where cut.
+   */
+  snippet: string;
+  /**
+   * The words of the snippet that matched.
+   */
+  matches: Array<TextRange>;
+};
+
+/**
+ * Builds the search index again from the documents. The core does it on its own when the
+ * index is missing; this is for repairs. Not part of the undo journal.
+ */
+export type SearchRebuild = {
+  /**
+   * The session.
+   */
+  session: SessionId;
+};
+
+/**
+ * What the rebuild indexed.
+ */
+export type SearchRebuilt = {
+  /**
+   * Documents in the index: courses and pages with a PDF.
+   */
+  documents: number;
+};
+
+/**
+ * One page of hits.
+ */
+export type SearchResults = {
+  /**
+   * At most [`SEARCH_PAGE`] hits.
+   */
+  hits: Array<SearchHit>;
+  /**
+   * All hits of the query, on every page.
+   */
+  total: number;
+  /**
+   * The cursor of the next page, if there is one.
+   */
+  next?: number | null;
+};
+
+/**
+ * Hands over the text of a PDF's pages, page 1 first, from whoever extracted it. Every page
+ * that shows the PDF is searchable by it from then on, also pages added later. New text for
+ * the same PDF replaces the old. Not part of the undo journal.
+ */
+export type SearchSetPdfText = {
+  /**
+   * The session.
+   */
+  session: SessionId;
+  /**
+   * The PDF's BLAKE3 hash, as in a page's background.
+   */
+  pdf: Hash;
+  /**
+   * The text of each page, at most [`PDF_PAGES_MAX`] pages and [`PDF_TEXT_MAX`] bytes.
+   */
+  pages: Array<string>;
+};
+
+/**
  * Creates the next lecture of a course: number = highest lecture number of the course + 1,
  * counting lectures in the trash too, with its first page ([`first_page_id`]). The UI
  * generates the id (UUIDv7); repeating the call with the same id and course returns the
@@ -1760,6 +1883,21 @@ export type Subject =
   | 'stoch'
   | 'general'
   | 'unknown';
+
+/**
+ * A part of a snippet that matched, `[start, end)` in UTF-16 code units (JavaScript string
+ * offsets).
+ */
+export type TextRange = {
+  /**
+   * First code unit.
+   */
+  start: number;
+  /**
+   * One past the last.
+   */
+  end: number;
+};
 
 /**
  * The writing tool (byte 2).

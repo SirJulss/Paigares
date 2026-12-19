@@ -65,7 +65,7 @@ describe('MockBackend', () => {
     expect(typeof api.call).toBe('function');
     // The handler map is typed against OPS, so a missing handler fails `tsc`; this checks the
     // names at runtime as well.
-    expect(Object.keys(OPS).length).toBe(30);
+    expect(Object.keys(OPS).length).toBe(33);
   });
 
   it('creates a course with Vorlesung 1 and its first page', async () => {
@@ -663,6 +663,41 @@ describe('MockBackend', () => {
       (await rejects(api.call('trash.purge', { session, targets: [{ kind: 'course', course }] })))
         .msgKey,
     ).toBe('error.not_in_trash');
+  });
+
+  it('finds course titles with umlauts, ß and word starts, in pages of 50', async () => {
+    const { api, session, course } = await setup();
+    await api.call('course.create', newCourse(session, 'Übungen zur Straßenplanung'));
+    const find = (text: string) => api.call('search.find', { text });
+    const one = await find('informatik');
+    expect(one.total).toBe(1);
+    expect(one.next).toBeUndefined();
+    expect(must(one.hits[0])).toEqual({
+      kind: 'course',
+      course,
+      course_title: 'Theoretische Informatik',
+      snippet: 'Theoretische Informatik',
+      matches: [{ start: 13, end: 23 }],
+    });
+    for (const q of ['ubungen', 'uebungen', 'ÜBUNGEN', 'strassen', 'üb str']) {
+      expect((await find(q)).hits.map((h) => h.course_title)).toEqual([
+        'Übungen zur Straßenplanung',
+      ]);
+    }
+    expect((await find('planung')).total).toBe(1);
+    expect((await find('lan')).total).toBe(0);
+    expect((await find('')).total).toBe(0);
+    await api.call('course.trash', { session, course });
+    expect((await find('informatik')).total).toBe(0);
+    for (let n = 0; n < 60; n++)
+      await api.call('course.create', newCourse(session, `Seminar ${n}`));
+    const first = await api.call('search.find', { text: 'seminar' });
+    expect([first.total, first.hits.length, first.next]).toEqual([60, 50, 50]);
+    const second = await api.call('search.find', { text: 'seminar', cursor: must(first.next) });
+    expect([second.hits.length, second.next]).toEqual([10, undefined]);
+    await api.call('search.set_pdf_text', { session, pdf: 'a'.repeat(64), pages: ['Folie'] });
+    expect((await find('folie')).total).toBe(0);
+    expect(await api.call('search.rebuild', { session })).toEqual({ documents: 62 });
   });
 
   it('sends events to the subscribed topics', async () => {

@@ -102,13 +102,109 @@ pub enum Write {
         /// The value.
         value: Vec<u8>,
     },
+    /// Sets what a document contributes to the search index.
+    Index(IndexDoc),
+    /// Removes a document from the search index.
+    Unindex {
+        /// The document.
+        doc: DocId,
+    },
+    /// Stores the text of a PDF's pages (page 1 first) for search.
+    PdfText {
+        /// The PDF's hash.
+        pdf: Hash,
+        /// The text of each page.
+        pages: Vec<String>,
+    },
+    /// Replaces the whole search index (the PDF texts stay).
+    RebuildIndex(Vec<IndexDoc>),
 }
+
+/// What a document contributes to the search index: derived from the documents, written in the
+/// same group as the change it follows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IndexDoc {
+    /// The document: a course, or a page.
+    pub owner: DocId,
+    /// The course.
+    pub course: DocId,
+    /// The page.
+    pub page: Option<DocId>,
+    /// What it contributes.
+    pub source: IndexSource,
+}
+
+/// The searchable part of a document.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum IndexSource {
+    /// A course's title.
+    Title(String),
+    /// Page `page` (from 1) of the PDF `blob`, shown behind a page; its text comes from
+    /// [`Write::PdfText`].
+    Pdf {
+        /// The PDF's hash.
+        blob: Hash,
+        /// The PDF page, from 1.
+        page: u32,
+    },
+}
+
+/// A search for the storage.
+#[derive(Clone, Copy, Debug)]
+pub struct SearchArgs<'a> {
+    /// What the person typed.
+    pub text: &'a str,
+    /// Only this course.
+    pub course: Option<DocId>,
+    /// Hits to skip.
+    pub offset: usize,
+    /// Most hits to answer.
+    pub limit: usize,
+}
+
+/// Where a hit is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HitPlace {
+    /// The course.
+    pub course: DocId,
+    /// The page.
+    pub page: Option<DocId>,
+    /// A course title; otherwise PDF text.
+    pub title: bool,
+}
+
+/// A hit from the storage.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FoundHit {
+    /// Where it is.
+    pub place: HitPlace,
+    /// Its score; higher is better.
+    pub score: i64,
+    /// The text around the first match.
+    pub snippet: String,
+    /// The matching words of the snippet, `[start, end)` in UTF-16 code units.
+    pub marks: Vec<(u32, u32)>,
+}
+
+/// One page of hits from the storage.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FoundPage {
+    /// The hits.
+    pub hits: Vec<FoundHit>,
+    /// All hits.
+    pub total: usize,
+}
+
+/// Orders hits of the same score (smaller first) and drops those it answers `None` for.
+pub type Rank<'a> = dyn FnMut(&HitPlace) -> Option<[u32; 3]> + 'a;
 
 /// Why the storage failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BackingError {
     /// The disk is full.
     Full(String),
+    /// This storage cannot do it (search in memory).
+    Unsupported,
     /// Anything else.
     Other(String),
 }
@@ -117,6 +213,7 @@ impl std::fmt::Display for BackingError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             BackingError::Full(m) => write!(f, "storage full: {m}"),
+            BackingError::Unsupported => write!(f, "not supported by this storage"),
             BackingError::Other(m) => write!(f, "storage: {m}"),
         }
     }
@@ -153,6 +250,20 @@ pub trait Backing: Send {
         let _ = hash;
         Ok(false)
     }
+    /// What the search index holds, or `None` when it was never built from the documents (the
+    /// core then builds it on open). Storage that keeps no index answers `None`.
+    fn search_index(&mut self) -> Result<Option<Vec<IndexDoc>>, BackingError> {
+        Ok(None)
+    }
+    /// Searches the index. Storage without full-text search refuses.
+    fn search(
+        &mut self,
+        args: &SearchArgs<'_>,
+        rank: &mut Rank<'_>,
+    ) -> Result<FoundPage, BackingError> {
+        let _ = (args, rank);
+        Err(BackingError::Unsupported)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -166,6 +277,9 @@ struct MemState {
     docs: BTreeMap<DocId, MemDoc>,
     kv: BTreeMap<String, Vec<u8>>,
     blobs: BTreeMap<Hash, Vec<u8>>,
+    /// The search index; `None` until it is built.
+    index: Option<BTreeMap<DocId, IndexDoc>>,
+    pdf_text: BTreeMap<Hash, Vec<String>>,
     applies: u64,
     fail_at: Option<(u64, BackingError)>,
 }
@@ -240,7 +354,11 @@ impl Backing for MemoryBacking {
                         return Err(BackingError::Other(format!("unknown document {doc}")));
                     }
                 }
-                Write::KvPut { .. } => {}
+                Write::KvPut { .. }
+                | Write::Index(_)
+                | Write::Unindex { .. }
+                | Write::PdfText { .. }
+                | Write::RebuildIndex(_) => {}
             }
         }
         for w in writes {
@@ -297,9 +415,26 @@ impl Backing for MemoryBacking {
                 }
                 Write::Delete { doc } => {
                     s.docs.remove(&doc);
+                    if let Some(index) = s.index.as_mut() {
+                        index.remove(&doc);
+                    }
                 }
                 Write::KvPut { key, value } => {
                     s.kv.insert(key, value);
+                }
+                Write::Index(d) => {
+                    s.index.get_or_insert_default().insert(d.owner, d);
+                }
+                Write::Unindex { doc } => {
+                    if let Some(index) = s.index.as_mut() {
+                        index.remove(&doc);
+                    }
+                }
+                Write::PdfText { pdf, pages } => {
+                    s.pdf_text.insert(pdf, pages);
+                }
+                Write::RebuildIndex(docs) => {
+                    s.index = Some(docs.into_iter().map(|d| (d.owner, d)).collect());
                 }
             }
         }
@@ -339,9 +474,22 @@ impl Backing for MemoryBacking {
     fn blob_has(&mut self, hash: &Hash) -> Result<bool, BackingError> {
         Ok(self.state().blobs.contains_key(hash))
     }
+
+    fn search_index(&mut self) -> Result<Option<Vec<IndexDoc>>, BackingError> {
+        Ok(self
+            .state()
+            .index
+            .as_ref()
+            .map(|i| i.values().cloned().collect()))
+    }
 }
 
 impl MemoryBacking {
+    /// The text stored for a PDF's pages, for tests.
+    pub fn pdf_text(&self, pdf: &Hash) -> Option<Vec<String>> {
+        self.state().pdf_text.get(pdf).cloned()
+    }
+
     /// Drops a stored blob, for tests of a lost blob.
     pub fn drop_blob(&self, hash: &Hash) {
         self.state().blobs.remove(hash);
