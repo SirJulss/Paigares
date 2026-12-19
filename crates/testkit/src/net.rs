@@ -69,6 +69,8 @@ pub struct SimNet<M> {
     epochs: BTreeMap<(Node, Node), u64>,
     cut: BTreeSet<Node>,
     stats: Stats,
+    /// Extra delay in ms of everything sent to a node: a slow device.
+    slow: BTreeMap<Node, u64>,
 }
 
 fn pair(a: Node, b: Node) -> (Node, Node) {
@@ -87,6 +89,7 @@ impl<M: Clone> SimNet<M> {
             epochs: BTreeMap::new(),
             cut: BTreeSet::new(),
             stats: Stats::default(),
+            slow: BTreeMap::new(),
         }
     }
 
@@ -136,8 +139,9 @@ impl<M: Clone> SimNet<M> {
         } else {
             1
         };
+        let slow = self.slow.get(&to).copied().unwrap_or(0);
         for _ in 0..copies {
-            let at = self.now + self.delay();
+            let at = self.now + self.delay() + slow;
             self.order += 1;
             self.queue.push(Packet {
                 at,
@@ -168,6 +172,25 @@ impl<M: Clone> SimNet<M> {
     /// Whether `node` is cut off.
     pub fn is_cut(&self, node: Node) -> bool {
         self.cut.contains(&node)
+    }
+
+    /// Makes everything sent to `node` take `extra_ms` longer: a slow device.
+    pub fn slow(&mut self, node: Node, extra_ms: u64) {
+        self.slow.insert(node, extra_ms);
+    }
+
+    /// The size of what is on its way from `from` to `to` and will arrive, by `len`: the
+    /// backlog of a connection.
+    pub fn queued(&self, from: Node, to: Node, len: impl Fn(&M) -> usize) -> usize {
+        let epoch = self.epochs.get(&pair(from, to)).copied().unwrap_or(0);
+        if self.cut.contains(&from) || self.cut.contains(&to) {
+            return 0;
+        }
+        self.queue
+            .iter()
+            .filter(|p| p.from == from && p.to == to && p.epoch == epoch)
+            .map(|p| len(&p.msg))
+            .sum()
     }
 
     /// Nothing is on its way.
