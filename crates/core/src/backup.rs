@@ -133,33 +133,44 @@ struct Hidden {
     lock: File,
 }
 
-/// Creates the hidden directory `.<name>.<tag>-<pid>-<ms>` beside `path` (owner-only on Unix)
+/// Creates the hidden directory `.<name>.<tag>-<pid>-<ms>-<n>` beside `path` (owner-only on Unix)
 /// with its mark, and locks the mark for the run. It fails if it exists, so two runs never
-/// share one.
+/// share one. The directory is made and locked under `.<name>.new-<tag>-…`, which no sweep
+/// looks at, and renamed only then: a sweep never sees it without its lock held.
 fn hidden_beside(path: &Path, tag: &str) -> Result<Hidden, ApiError> {
     let name = file_name(path)?;
     let parent = parent_of(path);
     if !parent.is_dir() {
         return Err(fail(ErrorCode::NotFound, "error.backup_parent_missing"));
     }
-    let dir = parent.join(format!(".{name}.{tag}-{}-{}", std::process::id(), now_ms()));
+    // The counter keeps two runs of one process in the same millisecond apart.
+    static RUNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let run = format!("{}-{}-{n}", std::process::id(), now_ms());
+    let fresh = parent.join(format!(".{name}.new-{tag}-{run}"));
+    let dir = parent.join(format!(".{name}.{tag}-{run}"));
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
         builder.mode(0o700);
     }
-    builder.create(&dir).map_err(io_error)?;
+    builder.create(&fresh).map_err(io_error)?;
     let lock = (|| {
-        write_file(&dir.join(TEMP_MARK), b"")?;
-        let lock = File::options().write(true).open(dir.join(TEMP_MARK))?;
+        write_file(&fresh.join(TEMP_MARK), b"")?;
+        let lock = File::options().write(true).open(fresh.join(TEMP_MARK))?;
         lock.try_lock().map_err(io::Error::other)?;
+        if dir.symlink_metadata().is_ok() {
+            return Err(io::Error::from(io::ErrorKind::AlreadyExists));
+        }
+        // The lock is on the open file and moves with the directory.
+        fs::rename(&fresh, &dir)?;
         Ok(lock)
     })();
     match lock {
         Ok(lock) => Ok(Hidden { dir, lock }),
         Err(e) => {
-            let _ = fs::remove_dir_all(&dir);
+            let _ = fs::remove_dir_all(&fresh);
             Err(io_error(e))
         }
     }
@@ -228,7 +239,9 @@ pub(crate) fn backup_with(
         return Err(fail(ErrorCode::Conflict, "error.backup_target_exists"));
     }
     file_name(target)?;
-    sweep(&parent_of(target), |n| n.contains(".partial-"));
+    // Only this target's leftovers: another backup into the same parent may be running.
+    let prefix = format!(".{}.partial-", file_name(target)?);
+    sweep(&parent_of(target), |n| n.starts_with(&prefix));
     let partial = hidden_beside(target, "partial")?;
     let report = match fill(data, &partial.dir, &databases, step) {
         Ok(report) => report,
@@ -571,7 +584,15 @@ struct RestoreMark {
     aside: Option<String>,
     /// When the copy was complete, in ms since the Unix epoch.
     at_ms: u64,
+    /// The files of the copy as it stands after its one open (the databases migrated), so
+    /// [`finish_restore`] checks it again before adopting it.
+    manifest: Manifest,
 }
+
+/// How long a marked copy that moved no earlier directory aside (the data directory was empty
+/// or missing) counts as a pending restore: later, a missing data directory means the person
+/// removed it, and the copy is old.
+const PENDING_MS: u64 = 24 * 60 * 60 * 1000;
 
 /// Where a restore run is; tests fail it at each step, or stop it there as a kill would.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -610,7 +631,7 @@ pub(crate) fn restore_with(
     let name = file_name(data)?.to_owned();
     let parent = parent_of(data);
     // A restore that stopped between its renames is finished first.
-    finish_restore(data).map_err(io_error)?;
+    finish_restore(data)?;
 
     // The cheap refusals; the locks stay held until the end.
     let mut held = Vec::new();
@@ -816,12 +837,22 @@ fn prepare(
         }
     }
     step(RestoreStep::Opened).map_err(io_error)?;
+    let mut opened = manifest.clone();
+    opened.schema = SCHEMA_VERSION;
+    for file in &mut opened.files {
+        if manifest.databases.contains(&file.path) {
+            let (hash, size) = hash_file(&dir.join(&file.path)).map_err(io_error)?;
+            file.blake3 = hash;
+            file.size = size;
+        }
+    }
     let mark = RestoreMark {
         data: name.to_owned(),
         aside: aside
             .and_then(|a| a.file_name())
             .map(|n| n.to_string_lossy().into_owned()),
         at_ms: now_ms(),
+        manifest: opened,
     };
     let json = serde_json::to_vec(&mark).map_err(internal)?;
     write_file(&dir.join(RESTORE_MARK), &json).map_err(io_error)?;
@@ -849,22 +880,29 @@ fn aside_name(data: &Path) -> PathBuf {
 }
 
 /// Finishes a restore that stopped between moving the earlier directory away and renaming the
-/// checked copy into place: when `data` is missing and a complete, marked copy for it waits
-/// beside it, the newest such copy becomes `data`. When `data` exists, only the marks a restore
-/// left in it are removed. Cheap when there is nothing to do: one look at `data`.
+/// checked copy into place. When `data` is missing, it looks for marked copies for it beside
+/// it and adopts the newest *pending* one, after checking it again like `verify` (files,
+/// schema, integrity, documents, blobs) against the manifest in its mark:
 ///
-/// [`Core::open`](crate::Core::open) runs this first, so it never creates an empty library
-/// where a restore was meant to be.
-pub fn finish_restore(data: &Path) -> io::Result<()> {
+/// - pending means the restore had moved the earlier directory aside (that directory exists),
+///   or, when there was none to move, the mark is less than [`PENDING_MS`] old;
+/// - any other marked copy is stale (a restore killed before it cleared the way): it stays
+///   where it is, a line on stderr names it, and nothing is adopted;
+/// - a pending copy that fails the check stays where it is too, and the answer is an error, so
+///   no empty library is created in its place.
+///
+/// When `data` exists, only the marks a restore left in it are removed. Cheap when there is
+/// nothing to do: one look at `data`. [`Core::open`](crate::Core::open) runs this first.
+pub fn finish_restore(data: &Path) -> Result<(), ApiError> {
     match data.symlink_metadata() {
         Ok(_) => {
             if data.join(RESTORE_MARK).symlink_metadata().is_ok() {
-                clear_marks(data)?;
+                clear_marks(data).map_err(io_error)?;
             }
             return Ok(());
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e),
+        Err(e) => return Err(io_error(e)),
     }
     let Some(name) = data.file_name().and_then(|n| n.to_str()) else {
         return Ok(());
@@ -874,7 +912,8 @@ pub fn finish_restore(data: &Path) -> io::Result<()> {
     let Ok(entries) = fs::read_dir(&parent) else {
         return Ok(());
     };
-    let mut best: Option<(u64, PathBuf)> = None;
+    let now = now_ms();
+    let mut best: Option<(RestoreMark, PathBuf)> = None;
     for entry in entries.flatten() {
         let Some(n) = entry.file_name().to_str().map(str::to_owned) else {
             continue;
@@ -886,26 +925,53 @@ pub fn finish_restore(data: &Path) -> io::Result<()> {
         if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
             continue;
         }
-        let Ok(file) = open_regular(&dir.join(RESTORE_MARK)) else {
+        let Some(mark) = read_mark(&dir) else {
             continue;
         };
-        let mut bytes = Vec::new();
-        if file.take(64 * 1024).read_to_end(&mut bytes).is_err() {
+        if mark.data != name {
             continue;
         }
-        let Ok(mark) = serde_json::from_slice::<RestoreMark>(&bytes) else {
-            continue;
+        let pending = match &mark.aside {
+            Some(aside) => valid_name(aside) && parent.join(aside).is_dir(),
+            None => now.saturating_sub(mark.at_ms) < PENDING_MS,
         };
-        if mark.data == name && best.as_ref().is_none_or(|(at, _)| mark.at_ms > *at) {
-            best = Some((mark.at_ms, dir));
+        if !pending {
+            eprintln!(
+                "paigares: an old restore copy {} is not used; remove it when it is not needed",
+                paigares_model::backup::escape(&dir.to_string_lossy())
+            );
+            continue;
+        }
+        if best.as_ref().is_none_or(|(b, _)| mark.at_ms > b.at_ms) {
+            best = Some((mark, dir));
         }
     }
-    if let Some((_, dir)) = best {
-        fs::rename(&dir, data)?;
-        clear_marks(data)?;
-        sync_dir(&parent)?;
+    let Some((mark, dir)) = best else {
+        return Ok(());
+    };
+    let report = verify_with(&dir, &mark.manifest)?;
+    if !report.ok {
+        return Err(fail(ErrorCode::Conflict, "error.restore_copy_defective")
+            .with_param("copy", dir.to_string_lossy().into_owned()));
     }
+    fs::rename(&dir, data).map_err(io_error)?;
+    clear_marks(data).map_err(io_error)?;
+    sync_dir(&parent).map_err(io_error)?;
     Ok(())
+}
+
+/// A single file name, no path.
+fn valid_name(name: &str) -> bool {
+    !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\'])
+}
+
+fn read_mark(dir: &Path) -> Option<RestoreMark> {
+    let file = open_regular(&dir.join(RESTORE_MARK)).ok()?;
+    let mut bytes = Vec::new();
+    file.take(MANIFEST_MAX + 64 * 1024)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    serde_json::from_slice(&bytes).ok()
 }
 
 #[cfg(test)]

@@ -211,7 +211,7 @@ impl Core {
     pub fn open(role: CoreRole, dir: &std::path::Path) -> Result<Core, ApiError> {
         // A restore that stopped between its two renames is finished, never replaced by an
         // empty library.
-        backup::finish_restore(dir).map_err(engine::internal)?;
+        backup::finish_restore(dir)?;
         private_dir(dir).map_err(engine::internal)?;
         let backing = SqliteBacking::open(&dir.join(DATABASE_FILE)).map_err(engine::internal)?;
         Core::with(

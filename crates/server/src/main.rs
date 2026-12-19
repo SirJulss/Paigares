@@ -132,6 +132,14 @@ fn cannot(what: &str, e: &paigares_model::ApiError) -> ExitCode {
              or a data directory aside"
                 .to_owned()
         }
+        "error.restore_copy_defective" => format!(
+            "an interrupted restore left a copy that now fails the check, so it is not used; \
+             it stays at {} and the earlier data directory stays beside it",
+            match e.params.get("copy") {
+                Some(paigares_model::ErrorParam::Text(c)) => paigares_model::backup::escape(c),
+                _ => "its place".to_owned(),
+            }
+        ),
         "error.restore_unfinished" => format!(
             "the restore stopped half way and could not put the earlier data directory back; \
              the checked copy waits beside it, and the next start of the app or server, or the \
