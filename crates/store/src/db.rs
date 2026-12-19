@@ -71,7 +71,7 @@ const SWITCH_TRIED: &str = "store.auto_vacuum_tried_at";
 /// Opens or creates a file only its owner can read and write, and narrows one that is open to
 /// others (a file of an earlier version, or a copy). Other systems keep their defaults: there
 /// the profile directory is private already.
-fn private(path: &Path) -> std::io::Result<File> {
+pub(crate) fn private(path: &Path) -> std::io::Result<File> {
     let mut options = File::options();
     options.create(true).truncate(false).write(true);
     #[cfg(unix)]
@@ -130,6 +130,40 @@ impl Db {
             return Err(StoreError::NoWal(mode));
         }
         Db::init(conn, Some(path.to_owned()), Some(lock))
+    }
+
+    /// Opens an existing database for reading only: no lock, no migration, no side files beyond
+    /// what SQLite needs to read. For checking a backup, which must stay as it is; a database
+    /// written by a newer Paigares is refused with [`StoreError::TooNew`].
+    pub fn open_read_only(path: &Path) -> Result<Db, StoreError> {
+        let conn = Connection::open_with_flags(
+            path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        conn.busy_timeout(Duration::from_secs(5))?;
+        conn.execute_batch("PRAGMA query_only=1;")?;
+        let found = user_version(&conn)?;
+        if found > SCHEMA_VERSION {
+            return Err(StoreError::TooNew {
+                found,
+                known: SCHEMA_VERSION,
+            });
+        }
+        Ok(Db {
+            conn: Mutex::new(conn),
+            _lock: None,
+        })
+    }
+
+    /// SQLite's `integrity_check`: `["ok"]`, or up to 100 lines that name damaged pages,
+    /// indexes and rows by number, never their content.
+    pub fn integrity_check(&self) -> Result<Vec<String>, StoreError> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare("PRAGMA integrity_check")?;
+        let lines = stmt
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<Result<_, _>>()?;
+        Ok(lines)
     }
 
     /// An in-memory database, for tests and throwaway replicas.
@@ -260,7 +294,7 @@ impl Db {
     }
 }
 
-fn user_version(conn: &Connection) -> Result<u32, StoreError> {
+pub(crate) fn user_version(conn: &Connection) -> Result<u32, StoreError> {
     Ok(conn.query_row("PRAGMA user_version", [], |r| r.get(0))?)
 }
 

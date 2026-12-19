@@ -44,6 +44,25 @@ impl World {
         }
     }
 
+    /// A world on SQLite in `dir` (`<dir>/library.sqlite`, blobs beside it), like an app; `seed`
+    /// keeps the ids of two runs on the same directory apart. [`World::restart`] does not apply
+    /// to it.
+    pub fn on_disk(dir: &std::path::Path, seed: u64) -> World {
+        std::fs::create_dir_all(dir).unwrap();
+        let env = Arc::new(ManualEnv::new(7, START_MS));
+        let backing =
+            paigares_core::SqliteBacking::open(&dir.join(paigares_core::DATABASE_FILE)).unwrap();
+        let options = Options::default();
+        let core = Core::with(CoreRole::Device, Box::new(backing), env.clone(), options).unwrap();
+        World {
+            core,
+            env,
+            backing: MemoryBacking::new(),
+            options,
+            ids: Mutex::new((IdGenerator::new(), Rng::new(seed))),
+        }
+    }
+
     /// Ends the process and starts again on the same storage.
     pub fn restart(&mut self) {
         self.core = Core::with(

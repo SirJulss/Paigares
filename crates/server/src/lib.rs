@@ -12,8 +12,8 @@
 //! - `tls_listen` (later) serves apps on a WireGuard address with a pinned self-signed
 //!   certificate.
 //!
-//! Routes so far: `GET /api/v1/hello` (no authentication) and `GET /livez`. Subcommands to come:
-//! `user`, `backup`, `restore`, `verify`, `import-v03`.
+//! Routes so far: `GET /api/v1/hello` (no authentication) and `GET /livez`. Subcommands so far:
+//! `serve`, `import-v03`, `backup`, `verify`, `restore`; to come: `user`.
 
 pub mod config;
 pub mod instance;

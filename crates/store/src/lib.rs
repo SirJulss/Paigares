@@ -12,12 +12,15 @@
 //!   transaction, and [`Db::compact`] replaces a document's tail by a snapshot (the core asks
 //!   for it after 500 updates or 1 MiB).
 //! - **Blobs** under their BLAKE3 hash, checked while streaming in ([`FsBlobStore`]).
-//! - Later: the server's `backup` (`VACUUM INTO`, blobs, manifest), `restore` and `verify`.
+//! - **Backups** ([`backup`]): a consistent copy of a live database (`VACUUM INTO`), file copies
+//!   that hash what they write, the blob files and the lock check; `paigares_core::backup` builds
+//!   `paigares backup`, `verify` and `restore` from them.
 //!
 //! The seams other crates use are the traits [`Store`], [`BlobStore`], [`SearchIndex`] and
 //! [`DeviceKv`]. Schema changes go through `PRAGMA user_version` and forward migrations;
 //! derived tables are dropped and rebuilt instead of migrated.
 
+pub mod backup;
 mod blob;
 mod db;
 mod docs;
@@ -27,7 +30,7 @@ use std::io::{Read, Seek};
 use paigares_model::{DocId, Hash, UserId};
 
 pub use blob::FsBlobStore;
-pub use db::Db;
+pub use db::{Db, SCHEMA_VERSION};
 pub use docs::{DocRow, Op};
 
 /// Position of an update in a document's local log.
