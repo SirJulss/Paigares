@@ -704,6 +704,69 @@ async fn the_command_line_needs_the_running_server() {
     server.stop().await;
 }
 
+/// The running server holds its data directory like the app does (`.paigares-lock`, shared):
+/// `paigares backup` of it works, administration socket and all, a restore over it is refused
+/// until it stops, and it starts again on the restored data.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_running_server_holds_its_data_directory() {
+    let (dir, server, account) = setup().await;
+    let data = server.data.clone();
+    let backup = dir.path().join("backup");
+    let paigares = |args: Vec<std::ffi::OsString>| {
+        tokio::task::spawn_blocking(move || {
+            std::process::Command::new(env!("CARGO_BIN_EXE_paigares"))
+                .args(args)
+                .output()
+                .unwrap()
+        })
+    };
+    let say = |out: &std::process::Output| {
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
+    };
+
+    let out = paigares(vec![
+        "backup".into(),
+        data.clone().into(),
+        backup.clone().into(),
+    ])
+    .await
+    .unwrap();
+    assert!(out.status.success(), "{}", say(&out));
+
+    let restore = || {
+        paigares(vec![
+            "restore".into(),
+            backup.clone().into(),
+            data.clone().into(),
+            "--replace".into(),
+        ])
+    };
+    let out = restore().await.unwrap();
+    assert_eq!(out.status.code(), Some(2), "{}", say(&out));
+    assert!(say(&out).contains("in use"), "{}", say(&out));
+    // Still serving.
+    let again: Option<AccountInfo> = server
+        .admin(HubCall::AccountGet(paigares_model::hub::AccountGet {}))
+        .await
+        .unwrap();
+    assert_eq!(again.map(|a| a.user), Some(account.user));
+
+    server.stop().await;
+    let out = restore().await.unwrap();
+    assert!(out.status.success(), "{}", say(&out));
+    let server = Server::start(&data).await;
+    let restored: Option<AccountInfo> = server
+        .admin(HubCall::AccountGet(paigares_model::hub::AccountGet {}))
+        .await
+        .unwrap();
+    assert_eq!(restored.map(|a| a.user), Some(account.user));
+    server.stop().await;
+}
+
 #[tokio::test]
 async fn only_loopback_or_a_unix_socket() {
     for addr in [
