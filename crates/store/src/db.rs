@@ -398,8 +398,8 @@ pub(crate) fn user_version(conn: &Connection) -> Result<u32, StoreError> {
 }
 
 /// Creates a database file with the schema of an earlier version (`version` migrations), for
-/// tests that open what an older build left. Not for the product.
-#[doc(hidden)]
+/// tests that open what an older build left. Only with the feature `testing`.
+#[cfg(any(test, feature = "testing"))]
 pub fn create_at_schema(path: &Path, version: u32) -> Result<(), StoreError> {
     let conn = Connection::open(path)?;
     let mode: String = conn.query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0))?;

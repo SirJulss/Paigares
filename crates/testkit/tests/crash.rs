@@ -371,13 +371,18 @@ impl Child {
                         None,
                     )
                 });
-                let pdf = paigares_model::Hash::of(&self.seq.to_le_bytes());
+                // The PDF the imported slides show (none in a fresh directory: then no page
+                // shows it, and the text waits for nothing).
+                let pdf = paigares_model::Hash::of(&paigares_import_v03::synth::tiny_pdf(&[
+                    (595, 842),
+                    (842, 595),
+                ]));
                 let pages = vec![
                     vec![paigares_model::search::PdfLine {
                         text: format!("Folie {} Pumpinglemma", self.seq),
                         rect: [0, 0, 100, 10],
                     }];
-                    3
+                    2
                 ];
                 self.call(&Effect::default(), |core| {
                     core.run(
@@ -389,6 +394,27 @@ impl Child {
                         None,
                     )
                 });
+                // Background indexing, as at a quiet moment: a kill may land inside it.
+                self.core.index_step(2);
+            }
+            96 if self.pick(4) == 0 && self.sections.len() > 1 => {
+                // A lecture to the trash: its pages leave the search, their ink stays.
+                let course = self.course;
+                let at = self.pick(self.sections.len());
+                let section = self.sections[at];
+                if self.step(Effect::default(), |core| {
+                    core.run(
+                        &SectionTrash {
+                            session,
+                            course,
+                            section,
+                        },
+                        None,
+                    )
+                }) {
+                    self.sections.retain(|s| *s != section);
+                    self.pages.retain(|(s, _)| *s != section);
+                }
             }
             96 => {
                 let section = SectionId(self.id());
@@ -799,7 +825,26 @@ fn parent() {
 
     // The long run: one data directory, every child continues where the last one died.
     let dir = tempfile::tempdir().expect("a temporary directory");
-    let mut expected = Ink::new();
+    // A course from 0.3 with PDF slides comes first, so the child writes on pages that show a
+    // PDF and hands over that PDF's text: the kills also hit indexing those pages.
+    let mut expected = {
+        let v03 = tempfile::tempdir().expect("a temporary directory");
+        paigares_import_v03::synth::write(v03.path(), true).expect("a 0.3 library");
+        let core = open(dir.path());
+        let session = core.run(&SessionOpen {}, None).expect("a session").session;
+        let report = core
+            .run(
+                &paigares_model::import::ImportV03 {
+                    session,
+                    root: v03.path().to_string_lossy().into_owned(),
+                },
+                None,
+            )
+            .expect("the import");
+        assert!(report.ok, "{}", report.text());
+        drop(core);
+        inspect(dir.path(), &Ink::new(), &mut totals)
+    };
     let (resolved_before, kept, lost) = (
         totals.resolved,
         totals.in_flight_kept,
