@@ -35,10 +35,8 @@ paigares-import-v03 = { workspace = true, optional = true }
 getrandom = { workspace = true, optional = true }
 serde = { workspace = true, features = ["std"] }
 serde_json.workspace = true
-# Reads the page count and sizes of an imported PDF (ADR-0041).
-hayro-syntax.workspace = true
 
-# O_NONBLOCK, so opening a picked file that is a pipe cannot block the core (ADR-0040).
+# O_NONBLOCK, so opening a dropped file that is a pipe cannot block the core (ADR-0040).
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
 

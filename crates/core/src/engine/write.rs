@@ -481,6 +481,7 @@ impl Engine {
                     self.direct(course, |d| {
                         for k in &keys {
                             map_set(d, notebook::PAGE_INDEX, k, None)?;
+                            map_set(d, notebook::BACKGROUNDS, k, None)?;
                             map_set(d, notebook::SECTIONS, k, None)?;
                             map_set(d, notebook::TRASH, k, None)?;
                         }
@@ -504,6 +505,7 @@ impl Engine {
                         self.notebook(course)?;
                         self.direct(course, |d| {
                             map_set(d, notebook::PAGE_INDEX, &k, None)?;
+                            map_set(d, notebook::BACKGROUNDS, &k, None)?;
                             map_set(d, notebook::TRASH, &k, None)
                         })?;
                         courses.push(course);

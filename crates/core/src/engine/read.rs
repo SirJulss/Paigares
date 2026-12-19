@@ -221,11 +221,8 @@ impl Engine {
         let mut pages = Vec::new();
         for ((id, _), number) in Self::live_pages(&nb, section).into_iter().zip(1u32..) {
             let m = self.catalogue.get(&id).copied();
-            // The background lives in the page document, so a listed page is loaded (cached).
-            let background = match m {
-                Some(_) => page::background(&self.doc(id)?),
-                None => None,
-            };
+            // The course keeps a copy of each background, so no page document is loaded.
+            let background = notebook::background(&nb, id);
             pages.push(PageSummary {
                 id,
                 number,

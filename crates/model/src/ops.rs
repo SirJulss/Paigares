@@ -22,7 +22,7 @@ use crate::api::ApiError;
 use crate::enums::{HighlighterId, InkId, PaperFormat, PaperPattern, SectionKind, Tool};
 use crate::id::{DocId, Id, SectionId, SessionId, StrokeId, UserId};
 use crate::import::{ImportReport, ImportV03};
-use crate::pdf::{BlobRead, PdfImport, PdfImported};
+use crate::pdf::{BlobRead, PdfFile, PdfFileInfo, PdfImport, PdfImported, PdfRead};
 use crate::wire::Binary;
 
 // ---------------------------------------------------------------------------------------------
@@ -1113,6 +1113,8 @@ pub enum Topic {
     Trash,
     /// Saving: failures the UI must show.
     Status,
+    /// Files dropped on the app's windows.
+    Files,
 }
 
 /// An event of the core. TypeScript calls it `ApiEvent`, so it never shadows the DOM's `Event`.
@@ -1164,6 +1166,16 @@ pub enum Event {
     },
     /// Saving works again after a [`Event::SaveFailed`]. Topic `status`.
     Saved,
+    /// A file was dropped on a window: the app's native side granted it. Import it with
+    /// `pdf.import`, using the token (`crate::pdf`). Topic `files`.
+    FileDropped {
+        /// The single-use grant.
+        token: crate::pdf::FileToken,
+        /// The file name, without the folder.
+        name: String,
+        /// The window it was dropped on (its label).
+        window: String,
+    },
 }
 
 impl Event {
@@ -1177,6 +1189,7 @@ impl Event {
             Event::PrefsChanged { .. } => Topic::Prefs,
             Event::TrashChanged => Topic::Trash,
             Event::SaveFailed { .. } | Event::Saved => Topic::Status,
+            Event::FileDropped { .. } => Topic::Files,
         }
     }
 }
@@ -1483,7 +1496,11 @@ api! {
     /// the result.
     command "import.legacy" ImportV03 => ImportReport, no_undo;
 
-    /// Imports a PDF as slides: one page per PDF page at the end of a lecture.
+    /// Checks a dropped file (by its grant) and answers its name and size.
+    query "pdf.file" PdfFile => PdfFileInfo, no_undo;
+    /// Reads bytes of a dropped file (by its grant), for pdf.js before the import.
+    query_bin "pdf.read" PdfRead => Binary, no_undo;
+    /// Imports a dropped PDF as slides: one page per PDF page, in a lecture.
     command "pdf.import" PdfImport => PdfImported, undo;
     /// Reads bytes of a stored blob (a PDF for pdf.js).
     query_bin "blob.read" BlobRead => Binary, no_undo;

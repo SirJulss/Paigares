@@ -239,7 +239,13 @@ impl Engine {
                 && self.backing.blob_has(&bg.blob).map_err(storage)?
             {
                 let v = page::encode_background(bg).map_err(internal)?;
-                self.set(txn, slot(p.id, key::META, page::BG), Some(v))?;
+                self.set(txn, slot(p.id, key::META, page::BG), Some(v.clone()))?;
+                // The course's copy, for the page list.
+                self.set(
+                    txn,
+                    slot(course, notebook::BACKGROUNDS, id_key(p.id.0)),
+                    Some(v),
+                )?;
                 wrote = true;
             }
             let have: HashSet<[u8; 10]> = page::stroke_ids(&page_view)

@@ -74,9 +74,6 @@ libm = "0.2.15"
 # the tree through Tauri, rusqlite and others.
 libc = "0.2.191"
 blake3 = "1.8.9"
-# PDF slides: page count and page sizes of an imported PDF (ADR-0041). Parser only: no image
-# decoders (the UI renders pages with pdf.js).
-hayro-syntax = { version = "0.10.0", default-features = false, features = ["std"] }
 loro = "=1.20.0"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 # ts-rs ignores `serde(transparent)` and `serde(other)` with a warning per type; the generated

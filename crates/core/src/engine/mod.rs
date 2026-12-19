@@ -17,6 +17,7 @@
 mod import;
 mod ink;
 mod pdf;
+pub(crate) use pdf::copy_pdf;
 mod read;
 mod sync;
 mod undo;
@@ -166,6 +167,8 @@ pub(crate) struct Engine {
     changed: BTreeSet<DocId>,
     /// The page each session reads, from `position.set`.
     reading: HashMap<SessionId, DocId>,
+    /// Files the app's native side granted (`pdf.rs`).
+    grants: pdf::Grants,
 }
 
 /// Most pages one `position.set` folds (SP-LORO: a page of a lecture folds in about 9 ms on
@@ -248,6 +251,7 @@ impl Engine {
             save_failed: false,
             changed: BTreeSet::new(),
             reading: HashMap::new(),
+            grants: pdf::Grants::new(),
         };
         match identity {
             Some(i) => {
@@ -333,6 +337,31 @@ impl Engine {
 
     /// Runs one command or query of the group. Its answer may be handed out only after
     /// [`Engine::end`] succeeded.
+    /// Runs `body` as one command of the group, outside the call list (the parts of
+    /// `pdf.import`): a failure after a change in memory takes the group back, as in `exec`.
+    pub(crate) fn exec_with<T>(
+        &mut self,
+        name: &str,
+        body: impl FnOnce(&mut Engine) -> Result<T, ApiError>,
+    ) -> Result<T, ApiError> {
+        if let Some(e) = &self.batch.failed {
+            return Err(e.clone());
+        }
+        let mark = self.batch.mutations;
+        let result = body(self);
+        if let Err(e) = &result
+            && mark != self.batch.mutations
+        {
+            self.batch.failed = Some(internal(format!("{name} failed half-way: {e}")));
+        }
+        result
+    }
+
+    /// The blob store as a handle for workers.
+    pub(crate) fn blob_sink(&mut self) -> Option<Arc<dyn crate::backing::BlobSink>> {
+        self.backing.blob_sink()
+    }
+
     pub fn exec(&mut self, request: &Request) -> Result<Reply, ApiError> {
         if let Some(e) = &self.batch.failed {
             return Err(e.clone());
@@ -1157,7 +1186,10 @@ impl Engine {
             // The browser build reads no folders.
             #[cfg(not(feature = "native"))]
             Call::ImportV03(_) => Err(fail(ErrorCode::NotImplemented, "error.not_implemented")),
-            Call::PdfImport(a) => json(&self.pdf_import(a)?),
+            Call::PdfFile(a) => json(&self.pdf_file(&a.token)?),
+            Call::PdfRead(a) => self.pdf_read(&a).map(|Binary(b)| Reply::Bytes(b)),
+            // The copy runs without the engine: `Core::group` sends `pdf.import` there.
+            Call::PdfImport(_) => Err(internal("pdf.import runs through Core::pdf_import")),
             Call::BlobRead(a) => self.blob_read(a).map(|Binary(b)| Reply::Bytes(b)),
         }
     }

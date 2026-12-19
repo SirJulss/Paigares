@@ -1,55 +1,126 @@
 //! PDF slides: a PDF becomes pages of a lecture, each with one PDF page as its background
 //! (`meta.bg`), and the user writes on them (plan, "PDF-Folien mit Schreibplatz darunter").
 //!
-//! - `pdf.import` reads the PDF the user picked or dropped, checks it (size, page count, page
-//!   sizes; ADR-0041), stores it as a blob and appends one page per PDF page to a lecture.
-//! - `blob.read` gives the UI the bytes of a stored blob in ranges, for pdf.js (ADR-0017: no
-//!   HTTP server in the apps).
+//! The core never parses a PDF (ADR-0041). pdf.js in the UI has to load the file anyway to
+//! show it; it reports the page count and sizes, and the core only checks them against fixed
+//! limits. So no PDF, whatever it holds, can run a decoder inside the core.
 //!
-//! Text of PDF pages: the core's PDF parser (hayro-syntax) reads structure, not text; text needs the
-//! fonts' encodings. As architecture §5.3 says, pdf.js extracts it in the UI and sends it per
-//! page; the search builds the command that takes it, keyed by the page document that
-//! `page.list` names with its background.
+//! - A file comes in only through the app's native side: a drop on the window (later also a
+//!   file dialog opened from Rust). The core grants it a single-use [`FileToken`] and tells the
+//!   UI ([`crate::ops::Event::FileDropped`]); the UI never names a path (ADR-0017: "Rust reads
+//!   picked files itself").
+//! - `pdf.file` and `pdf.read` let pdf.js load the granted file in ranges.
+//! - `pdf.import` copies the file into the blob store off the core's queue and then writes the
+//!   pages in one step.
+//! - `blob.read` gives the UI a stored PDF in ranges.
+//!
+//! Text of PDF pages: pdf.js extracts it in the UI (architecture §5.3); the search defines the
+//! command that takes it, keyed by the page documents `page.list` names with their background.
 
 use serde::{Deserialize, Serialize};
 
 use crate::hash::Hash;
 use crate::id::{DocId, Id, SectionId, SessionId};
-use crate::ops::UndoState;
+use crate::ops::{PageBackground, PageRect, UndoState};
 
 /// Most bytes of an imported PDF: 256 MiB, as for the PDFs of the 0.3 import (plan, "0.3-Importer,
-/// Lesen"). A larger file is refused with `payload_too_large` before it is parsed.
+/// Lesen").
 pub const PDF_BYTES_MAX: u64 = 256 * 1024 * 1024;
 
 /// Most pages of an imported PDF (architecture §8, `pdf_pages_max`).
 pub const PDF_PAGES_MAX: u32 = 2000;
 
-/// Most bytes one `blob.read` answers: the payload limit of a call frame (4 MiB).
+/// Most bytes one `blob.read` or `pdf.read` answers: the payload limit of a call frame (4 MiB).
 pub const BLOB_READ_MAX: u32 = 4 * 1024 * 1024;
 
-/// Imports a PDF as slides: page after page at the end of a lecture, each with its PDF page as
-/// the background over the full page width, in the PDF page's aspect ratio (rotation included).
+/// Smallest and largest side of a PDF page in points (PDF 1.7 §C.2: user space is at most
+/// 14,400 units).
+pub const PDF_SIDE_MIN: f32 = 1.0;
+/// See [`PDF_SIDE_MIN`].
+pub const PDF_SIDE_MAX: f32 = 14_400.0;
+
+/// Most height per width of a slide page (and least: its inverse). A background is 1000 units
+/// wide, so it is 125 to 8,000 units tall: at most eight screens of a landscape slide, and
+/// within the 32,767-pixel canvas limit of the webviews at a zoom of 2 on a 2x display.
+pub const PDF_ASPECT_MAX: f32 = 8.0;
+
+/// Most files granted and not yet imported; a further drop drops the oldest grant.
+pub const FILE_GRANTS_MAX: usize = 16;
+
+/// A single-use grant of a file the person dropped on the window: 32 hex digits, random, valid
+/// in this process until `pdf.import` uses it or [`FILE_GRANTS_MAX`] later grants push it out.
+/// It is the only way the UI can name a file.
+pub type FileToken = String;
+
+/// The size of one PDF page as pdf.js shows it (its view box after rotation), in points.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct PdfPageSize {
+    /// Width.
+    pub w: f32,
+    /// Height.
+    pub h: f32,
+}
+
+/// Describes a granted file: its name and size, after checking that it is a regular file of
+/// at most [`PDF_BYTES_MAX`] bytes that starts like a PDF (`%PDF-` within the first KiB).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct PdfFile {
+    /// The grant.
+    pub token: FileToken,
+}
+
+/// A granted file that looks like a PDF.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct PdfFileInfo {
+    /// Its file name, without the folder.
+    pub name: String,
+    /// Its size in bytes.
+    pub size: u64,
+}
+
+/// Reads bytes of a granted file, for pdf.js before the import. Like `blob.read`: at most
+/// `len` and at most [`BLOB_READ_MAX`], fewer at the end, none past it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct PdfRead {
+    /// The grant.
+    pub token: FileToken,
+    /// The first byte.
+    pub offset: u64,
+    /// How many bytes.
+    pub len: u32,
+}
+
+/// Imports a granted PDF as slides: page after page at the end of a lecture, each with its PDF
+/// page as the background over the full page width, in the page's aspect ratio.
 ///
-/// - The core reads `path` itself (ADR-0017: "Rust reads picked files itself"): a regular file
-///   the user picked with "Datei wählen" or dropped into the window, at most
-///   [`PDF_BYTES_MAX`] bytes with at most [`PDF_PAGES_MAX`] pages. A file that is not a PDF,
-///   is encrypted with a password, or has a page no page could show is refused; nothing is
-///   stored then.
-/// - The PDF is stored as a blob under its BLAKE3 hash before any page names it.
+/// - `pages` are the sizes pdf.js reported for the file, in page order: 1 to
+///   [`PDF_PAGES_MAX`] of them, each side [`PDF_SIDE_MIN`] to [`PDF_SIDE_MAX`] points, height
+///   per width within 1/[`PDF_ASPECT_MAX`] to [`PDF_ASPECT_MAX`]; otherwise
+///   `error.pdf_page_size` or `error.pdf_pages`, and nothing is stored.
+/// - The core copies the file into the blob store (BLAKE3) on a worker, not on its queue, and
+///   only after the arguments passed; the write of the pages is one step. The grant is used up
+///   when the pages are written.
 /// - When the lecture has only its first page and nothing is on it, the first slide goes onto
 ///   that page; every other slide gets a new page.
 /// - Importing a PDF into a lecture that already shows it (any of its pages, in the trash or
-///   not) changes nothing and answers with those pages: a retry or a second drop does not
-///   double the slides. Into another lecture it imports again, with the same blob.
+///   not) changes nothing and answers with those pages. Into another lecture it imports again,
+///   with the same blob.
 /// - Where a drop lands (owner's decision of 19 December 2026): in the editor append to its
 ///   lecture (`new_lecture: false`); in Kurs a new lecture (`new_lecture: true`); in the library
 ///   the caller first lets the person choose the course, then imports as in Kurs.
 /// - A portrait page sits like a landscape one: the full page width, as tall as its aspect ratio
-///   needs (A4 portrait about 1414 units); ink goes below it on endless paper as usual.
-/// - Encrypted (`error.pdf_encrypted`), not a PDF or broken (`error.pdf_invalid`) and not
-///   readable from disk (`error.pdf_unreadable`) are separate errors.
+///   needs (A4 portrait about 1414 units).
+/// - Errors: `error.file_token` (unknown or used grant; says nothing about any path),
+///   `error.pdf_unreadable` (the granted file cannot be read now), `error.pdf_invalid` (not a
+///   regular file or no `%PDF-` header), `error.pdf_too_large`, `error.pdf_pages`,
+///   `error.pdf_page_size`. An encrypted or broken PDF is pdf.js's to report
+///   (`PasswordException`, `InvalidPDFException`); the UI never sends its pages.
 /// - One undo step (`edit.undo` takes the pages, and a new lecture, back).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct PdfImport {
     /// The session.
@@ -64,8 +135,10 @@ pub struct PdfImport {
     /// there as without this flag.
     #[serde(default)]
     pub new_lecture: bool,
-    /// The PDF file, as the file dialog or the drop event named it.
-    pub path: String,
+    /// The grant of the dropped file.
+    pub token: FileToken,
+    /// The page sizes pdf.js reported for it.
+    pub pages: Vec<PdfPageSize>,
 }
 
 /// What `pdf.import` did.
@@ -108,4 +181,83 @@ pub fn pdf_page_id(section: SectionId, blob: &Hash, page: u32) -> DocId {
         PDF_PAGE_CONTEXT,
         &[section.0.as_bytes(), blob.as_bytes(), &page.to_le_bytes()],
     ))
+}
+
+/// The backgrounds of the slides for the page sizes pdf.js reported: the full width of 1000
+/// units, as tall as each page's aspect ratio needs. Checks the limits of `pdf.import` and
+/// answers the message key of the first that fails.
+pub fn slide_backgrounds(
+    blob: Hash,
+    pages: &[PdfPageSize],
+) -> Result<Vec<PageBackground>, &'static str> {
+    if pages.is_empty() || pages.len() > PDF_PAGES_MAX as usize {
+        return Err("error.pdf_pages");
+    }
+    pages
+        .iter()
+        .zip(1u32..)
+        .map(|(p, n)| {
+            let side = |v: f32| v.is_finite() && (PDF_SIDE_MIN..=PDF_SIDE_MAX).contains(&v);
+            if !side(p.w) || !side(p.h) {
+                return Err("error.pdf_page_size");
+            }
+            let ratio = p.h / p.w;
+            if !(1.0 / PDF_ASPECT_MAX..=PDF_ASPECT_MAX).contains(&ratio) {
+                return Err("error.pdf_page_size");
+            }
+            Ok(PageBackground {
+                blob,
+                page: n,
+                rect: PageRect {
+                    x: 0.0,
+                    y: 0.0,
+                    w: 1000.0,
+                    h: 1000.0 * ratio,
+                },
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn size(w: f32, h: f32) -> PdfPageSize {
+        PdfPageSize { w, h }
+    }
+
+    #[test]
+    fn slide_sizes_are_capped() {
+        let blob = Hash::of(b"pdf");
+        let ok = slide_backgrounds(blob, &[size(595.0, 842.0), size(960.0, 540.0)]).unwrap();
+        assert!((ok[0].rect.h - 1415.126).abs() < 0.01);
+        assert_eq!(ok[1].rect.h, 562.5);
+        assert_eq!((ok[0].page, ok[1].page), (1, 2));
+        // The extreme reviewer case: 1 × 1000 pt would be 1000 × 1,000,000 units.
+        for bad in [
+            size(1.0, 1000.0),
+            size(1000.0, 1.0),
+            size(0.5, 0.5),
+            size(20_000.0, 20_000.0),
+            size(f32::NAN, 100.0),
+            size(100.0, f32::INFINITY),
+            size(-100.0, -100.0),
+        ] {
+            assert_eq!(
+                slide_backgrounds(blob, &[bad]),
+                Err("error.pdf_page_size"),
+                "{bad:?}"
+            );
+        }
+        assert!(slide_backgrounds(blob, &[size(100.0, 800.0), size(800.0, 100.0)]).is_ok());
+        assert_eq!(slide_backgrounds(blob, &[]), Err("error.pdf_pages"));
+        let many = vec![size(100.0, 100.0); PDF_PAGES_MAX as usize + 1];
+        assert_eq!(slide_backgrounds(blob, &many), Err("error.pdf_pages"));
+        let most = vec![size(100.0, 100.0); PDF_PAGES_MAX as usize];
+        assert_eq!(
+            slide_backgrounds(blob, &most).unwrap().len(),
+            PDF_PAGES_MAX as usize
+        );
+    }
 }

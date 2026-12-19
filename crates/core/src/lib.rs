@@ -321,16 +321,77 @@ impl Core {
     /// Runs several calls as one group: they share one durable write (the plan's group commit).
     /// Either the whole group is saved, or every call of it answers the error of the save.
     pub fn group(&self, requests: &[Request]) -> Vec<Result<Reply, ApiError>> {
-        let mut engine = self.engine();
-        engine.begin();
-        let mut replies: Vec<Result<Reply, ApiError>> =
-            requests.iter().map(|r| engine.exec(r)).collect();
-        if let Err(e) = engine.end() {
-            for reply in &mut replies {
-                *reply = Err(e.clone());
+        // `pdf.import` copies a file and must not hold the engine meanwhile: it runs on its
+        // own, after the group.
+        let mut replies: Vec<Option<Result<Reply, ApiError>>> = vec![None; requests.len()];
+        {
+            let mut engine = self.engine();
+            engine.begin();
+            for (reply, r) in replies.iter_mut().zip(requests) {
+                if !Self::runs_alone(r) {
+                    *reply = Some(engine.exec(r));
+                }
+            }
+            if let Err(e) = engine.end() {
+                for reply in replies.iter_mut().flatten() {
+                    *reply = Err(e.clone());
+                }
             }
         }
         replies
+            .into_iter()
+            .zip(requests)
+            .map(|(reply, r)| reply.unwrap_or_else(|| self.pdf_import(r)))
+            .collect()
+    }
+
+    /// Whether a call runs outside any group, because it holds the engine only for moments
+    /// (`pdf.import`). [`CoreHandle`] runs these on a worker, off the core's queue.
+    pub fn runs_alone(request: &Request) -> bool {
+        request.name == <paigares_model::pdf::PdfImport as Operation>::NAME
+    }
+
+    /// Runs `body` as a group of its own.
+    fn alone<T>(
+        &self,
+        name: &str,
+        body: impl FnOnce(&mut Engine) -> Result<T, ApiError>,
+    ) -> Result<T, ApiError> {
+        let mut engine = self.engine();
+        engine.begin();
+        let result = engine.exec_with(name, body);
+        engine.end()?;
+        result
+    }
+
+    /// `pdf.import` in three parts: check (engine), copy the file into the blob store (no
+    /// engine, a fixed buffer), write the pages (engine, one step). See `engine/pdf.rs`.
+    fn pdf_import(&self, request: &Request) -> Result<Reply, ApiError> {
+        use paigares_model::pdf::PdfImport;
+        let name = PdfImport::NAME;
+        let args: PdfImport = serde_json::from_value(request.args.clone()).map_err(|e| {
+            paigares_model::ops::CallError::Args(e.to_string()).into_api_error(name)
+        })?;
+        let (checked, sink) = self.alone(name, |e| Ok((e.pdf_check(&args)?, e.blob_sink())))?;
+        let sink = sink.ok_or_else(|| {
+            ApiError::new(ErrorCode::NotImplemented).with_key("error.not_implemented")
+        })?;
+        let blob = engine::copy_pdf(&checked.path, sink.as_ref())?;
+        let done = self.alone(name, |e| e.pdf_commit(&args, blob))?;
+        serde_json::to_value(done)
+            .map(Reply::Json)
+            .map_err(engine::internal)
+    }
+
+    /// Grants a file the app's native side received, dropped on the window `window`; the UI
+    /// learns of it through `file_dropped` (topic `files`) and imports it with the token.
+    pub fn grant_file(&self, path: std::path::PathBuf, window: &str) -> String {
+        let mut engine = self.engine();
+        engine.begin();
+        let token = engine.grant_file(path, window);
+        // Nothing to save; `end` delivers the event.
+        let _ = engine.end();
+        token
     }
 
     /// Subscribes `sink` to the events of `topics` and answers the subscription's id. More than

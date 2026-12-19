@@ -1,21 +1,26 @@
-//! PDF slides: `pdf.import` turns a PDF into pages with backgrounds, `page.list` names them and
-//! `blob.read` hands the PDF to the UI. The PDFs are synthetic (`synth::tiny_pdf`); hostile ones
-//! are cut, padded or mutated from it.
+//! PDF slides: a dropped file is granted, `pdf.import` turns it into pages with backgrounds
+//! from the sizes pdf.js reports, `page.list` names them without loading pages and `blob.read`
+//! hands the PDF back. The core never parses a PDF (ADR-0041); hostile files are refused or
+//! stored as bytes, never decoded.
 
 mod support;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use paigares_core::{Core, Request};
+use paigares_core::{Core, CoreHandle, MemoryBacking, Request};
 use paigares_import_v03::synth::tiny_pdf;
 use paigares_model::ops::*;
-use paigares_model::pdf::{PDF_BYTES_MAX, PDF_PAGES_MAX, PdfImport, PdfImported};
-use paigares_model::{CoreRole, DocId, ErrorCode, Hash, SectionId, SessionId};
+use paigares_model::pdf::{
+    PDF_BYTES_MAX, PDF_PAGES_MAX, PdfFile, PdfImport, PdfImported, PdfPageSize,
+};
+use paigares_model::{ApiError, CoreRole, DocId, ErrorCode, Hash, SectionId, SessionId};
 use proptest::prelude::*;
-use support::{World, key};
+use support::{World, key, pdfgen};
 
-const A4: (u32, u32) = (595, 842);
-const SLIDE: (u32, u32) = (960, 540);
+const A4: PdfPageSize = PdfPageSize { w: 595.0, h: 842.0 };
+const SLIDE: PdfPageSize = PdfPageSize { w: 960.0, h: 540.0 };
 
 fn write(dir: &Path, name: &str, bytes: &[u8]) -> PathBuf {
     let path = dir.join(name);
@@ -23,71 +28,110 @@ fn write(dir: &Path, name: &str, bytes: &[u8]) -> PathBuf {
     path
 }
 
+/// What the app does on a drop.
+fn grant(core: &Core, path: &Path) -> String {
+    core.grant_file(path.to_owned(), "main")
+}
+
+fn import_args(
+    session: SessionId,
+    course: DocId,
+    section: SectionId,
+    token: &str,
+    pages: &[PdfPageSize],
+) -> PdfImport {
+    PdfImport {
+        session,
+        course,
+        section,
+        new_lecture: false,
+        token: token.to_owned(),
+        pages: pages.to_vec(),
+    }
+}
+
 fn import(
     core: &Core,
     session: SessionId,
     course: DocId,
     section: SectionId,
-    path: &Path,
-) -> Result<PdfImported, paigares_model::ApiError> {
-    core.run(
-        &PdfImport {
-            session,
-            course,
-            section,
-            new_lecture: false,
-            path: path.to_string_lossy().into_owned(),
-        },
-        None,
+    token: &str,
+    pages: &[PdfPageSize],
+) -> Result<PdfImported, ApiError> {
+    core.run(&import_args(session, course, section, token, pages), None)
+}
+
+fn bytes(core: &Core, name: &str, args: serde_json::Value) -> Result<Vec<u8>, ApiError> {
+    core.request(&Request::json(name, args))
+        .map(paigares_core::Reply::into_bytes)
+}
+
+fn read(core: &Core, blob: Hash, offset: u64, len: u32) -> Result<Vec<u8>, ApiError> {
+    bytes(
+        core,
+        "blob.read",
+        serde_json::json!({ "blob": blob, "offset": offset, "len": len }),
     )
 }
 
-fn read(
-    core: &Core,
-    blob: Hash,
-    offset: u64,
-    len: u32,
-) -> Result<Vec<u8>, paigares_model::ApiError> {
-    core.request(&Request::json(
-        "blob.read",
-        serde_json::json!({ "blob": blob, "offset": offset, "len": len }),
-    ))
-    .map(paigares_core::Reply::into_bytes)
-}
-
-fn height(w: u32, h: u32) -> f32 {
-    (1000.0 * f64::from(h) / f64::from(w)) as f32
+fn height(p: PdfPageSize) -> f32 {
+    1000.0 * (p.h / p.w)
 }
 
 #[test]
 fn slides_become_pages_with_their_aspect_ratio() {
     let w = World::new();
     let dir = tempfile::tempdir().unwrap();
-    let pdf = tiny_pdf(&[A4, SLIDE, A4]);
-    let path = write(dir.path(), "slides.pdf", &pdf);
+    let pdf = tiny_pdf(&[(595, 842), (960, 540), (595, 842)]);
+    let path = write(dir.path(), "Folien 3.pdf", &pdf);
+    let token = grant(&w.core, &path);
     let s = w.session();
     let c = w.course(s, "Algorithmen");
 
-    let done = import(&w.core, s, c.course, c.section, &path).unwrap();
+    // pdf.js loads the granted file through the core before the import.
+    let info = w
+        .core
+        .run(
+            &PdfFile {
+                token: token.clone(),
+            },
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        (info.name.as_str(), info.size),
+        ("Folien 3.pdf", pdf.len() as u64)
+    );
+    let got = bytes(
+        &w.core,
+        "pdf.read",
+        serde_json::json!({ "token": token, "offset": 0, "len": u32::MAX }),
+    )
+    .unwrap();
+    assert_eq!(got, pdf);
+
+    let sizes = [A4, SLIDE, A4];
+    let done = import(&w.core, s, c.course, c.section, &token, &sizes).unwrap();
     assert_eq!(done.blob, Hash::of(&pdf));
     assert_eq!(done.pdf_pages, 3);
-    assert_eq!(done.pages.len(), 3);
     // The new lecture's empty first page takes the first slide.
     assert_eq!(done.pages[0], c.page);
     assert_eq!(done.created, 2);
     assert!(done.undo.can_undo);
 
     let list = w.pages(c.course, c.section);
-    let ids: Vec<DocId> = list.pages.iter().map(|p| p.id).collect();
-    assert_eq!(ids, done.pages);
-    for (p, (n, (pw, ph))) in list.pages.iter().zip([(1, A4), (2, SLIDE), (3, A4)]) {
+    assert_eq!(
+        list.pages.iter().map(|p| p.id).collect::<Vec<_>>(),
+        done.pages
+    );
+    for (p, (n, size)) in list.pages.iter().zip([(1, A4), (2, SLIDE), (3, A4)]) {
         let bg = p.background.expect("every slide page has its background");
         assert_eq!((bg.blob, bg.page), (done.blob, n));
         assert_eq!((bg.rect.x, bg.rect.y, bg.rect.w), (0.0, 0.0, 1000.0));
-        assert!((bg.rect.h - height(pw, ph)).abs() < 1e-3, "{bg:?}");
+        assert!((bg.rect.h - height(size)).abs() < 1e-3, "{bg:?}");
     }
 
-    // The UI gets the PDF back through `blob.read`, in ranges.
+    // The UI gets the stored PDF back through `blob.read`, in ranges.
     assert_eq!(read(&w.core, done.blob, 0, u32::MAX).unwrap(), pdf);
     assert_eq!(read(&w.core, done.blob, 9, 7).unwrap(), pdf[9..16]);
     assert!(
@@ -98,10 +142,12 @@ fn slides_become_pages_with_their_aspect_ratio() {
     let missing = read(&w.core, Hash::of(b"nothing"), 0, 1).unwrap_err();
     assert_eq!(missing.code, ErrorCode::NotFound);
 
+    // The grant is used up.
+    let again = import(&w.core, s, c.course, c.section, &token, &sizes).unwrap_err();
+    assert_eq!(key(&again), "error.file_token");
+
     // Ink on a slide page goes there as on any page.
-    let mut records = vec![w.stroke(100.0, 100.0)];
-    records[0].id = paigares_model::StrokeId(w.id());
-    w.add(s, done.pages[1], records).unwrap();
+    w.write(s, done.pages[1]);
     assert_eq!(w.pages(c.course, c.section).pages[1].strokes, 1);
 }
 
@@ -109,11 +155,19 @@ fn slides_become_pages_with_their_aspect_ratio() {
 fn a_lecture_with_ink_keeps_its_pages_and_gets_the_slides_after_them() {
     let w = World::new();
     let dir = tempfile::tempdir().unwrap();
-    let path = write(dir.path(), "s.pdf", &tiny_pdf(&[SLIDE, SLIDE]));
+    let path = write(dir.path(), "s.pdf", &tiny_pdf(&[(960, 540), (960, 540)]));
     let s = w.session();
     let c = w.course(s, "Mathe");
     w.write(s, c.page);
-    let done = import(&w.core, s, c.course, c.section, &path).unwrap();
+    let done = import(
+        &w.core,
+        s,
+        c.course,
+        c.section,
+        &grant(&w.core, &path),
+        &[SLIDE, SLIDE],
+    )
+    .unwrap();
     assert_eq!(done.created, 2);
     let list = w.pages(c.course, c.section);
     assert_eq!(list.pages.len(), 3);
@@ -127,13 +181,29 @@ fn a_lecture_with_ink_keeps_its_pages_and_gets_the_slides_after_them() {
 fn the_same_pdf_again_adds_nothing_and_another_lecture_shares_the_blob() {
     let w = World::new();
     let dir = tempfile::tempdir().unwrap();
-    let pdf = tiny_pdf(&[A4, A4]);
+    let pdf = tiny_pdf(&[(595, 842), (595, 842)]);
     let path = write(dir.path(), "a.pdf", &pdf);
     let copy = write(dir.path(), "copy of a.pdf", &pdf);
     let s = w.session();
     let c = w.course(s, "Theo");
-    let first = import(&w.core, s, c.course, c.section, &path).unwrap();
-    let again = import(&w.core, s, c.course, c.section, &copy).unwrap();
+    let first = import(
+        &w.core,
+        s,
+        c.course,
+        c.section,
+        &grant(&w.core, &path),
+        &[A4, A4],
+    )
+    .unwrap();
+    let again = import(
+        &w.core,
+        s,
+        c.course,
+        c.section,
+        &grant(&w.core, &copy),
+        &[A4, A4],
+    )
+    .unwrap();
     assert_eq!(again.created, 0);
     assert_eq!(again.pages, first.pages);
     assert_eq!(again.blob, first.blob);
@@ -149,7 +219,15 @@ fn the_same_pdf_again_adds_nothing_and_another_lecture_shares_the_blob() {
             None,
         )
         .unwrap();
-    let third = import(&w.core, s, c.course, c.section, &path).unwrap();
+    let third = import(
+        &w.core,
+        s,
+        c.course,
+        c.section,
+        &grant(&w.core, &path),
+        &[A4, A4],
+    )
+    .unwrap();
     assert_eq!((third.created, third.pages), (0, first.pages.clone()));
 
     let next = w
@@ -163,174 +241,55 @@ fn the_same_pdf_again_adds_nothing_and_another_lecture_shares_the_blob() {
             None,
         )
         .unwrap();
-    let other = import(&w.core, s, c.course, next.section.id, &path).unwrap();
+    let other = import(
+        &w.core,
+        s,
+        c.course,
+        next.section.id,
+        &grant(&w.core, &path),
+        &[A4, A4],
+    )
+    .unwrap();
     assert_eq!(other.blob, first.blob);
     assert_eq!(other.pages.len(), 2);
     assert!(other.pages.iter().all(|p| !first.pages.contains(p)));
+    assert_eq!(w.backing.blob_count(), 1);
 }
 
 #[test]
 fn undo_takes_the_slides_back_and_they_can_come_again() {
     let w = World::new();
     let dir = tempfile::tempdir().unwrap();
-    let path = write(dir.path(), "a.pdf", &tiny_pdf(&[A4, A4, A4]));
+    let path = write(dir.path(), "a.pdf", &tiny_pdf(&[(595, 842); 3]));
     let s = w.session();
     let c = w.course(s, "Netze");
-    let first = import(&w.core, s, c.course, c.section, &path).unwrap();
+    let first = import(
+        &w.core,
+        s,
+        c.course,
+        c.section,
+        &grant(&w.core, &path),
+        &[A4; 3],
+    )
+    .unwrap();
     w.undo(s);
     let list = w.pages(c.course, c.section);
     assert_eq!(list.pages.len(), 1);
     assert!(list.pages[0].background.is_none());
-    let again = import(&w.core, s, c.course, c.section, &path).unwrap();
+    let again = import(
+        &w.core,
+        s,
+        c.course,
+        c.section,
+        &grant(&w.core, &path),
+        &[A4; 3],
+    )
+    .unwrap();
     assert_eq!(
         again.pages, first.pages,
         "the same ids, documents used again"
     );
     assert_eq!(w.pages(c.course, c.section).pages.len(), 3);
-}
-
-#[test]
-fn slides_survive_a_restart_and_pass_the_validator() {
-    let src = tempfile::tempdir().unwrap();
-    let data = tempfile::tempdir().unwrap();
-    let pdf = tiny_pdf(&[SLIDE, A4]);
-    let path = write(src.path(), "a.pdf", &pdf);
-    let (course, section, pages) = {
-        let core = Core::open(CoreRole::Device, data.path()).unwrap();
-        let s = core.run(&SessionOpen {}, None).unwrap().session;
-        let ids = paigares_model::IdGenerator::new();
-        let mut ids = ids;
-        let course = DocId(ids.next(1_797_400_000_000, [1; 10]));
-        let section = SectionId(ids.next(1_797_400_000_001, [2; 10]));
-        core.run(
-            &CourseCreate {
-                session: s,
-                id: course,
-                section,
-                title: "Datenbanken".into(),
-            },
-            None,
-        )
-        .unwrap();
-        let done = import(&core, s, course, section, &path).unwrap();
-        (course, section, done.pages)
-    };
-    std::fs::remove_file(&path).unwrap();
-    // Loading a page runs the document validator (`check_doc`) over its `meta.bg`.
-    let core = Core::open(CoreRole::Device, data.path()).unwrap();
-    let list = core.run(&PageList { course, section }, None).unwrap();
-    assert_eq!(list.pages.iter().map(|p| p.id).collect::<Vec<_>>(), pages);
-    for p in &list.pages {
-        let bg = p.background.unwrap();
-        assert!(paigares_doc::page::background_valid(&bg));
-        core.ink(&InkPage { page: p.id }).unwrap();
-    }
-    assert!((list.pages[0].background.unwrap().rect.h - 562.5).abs() < 1e-3);
-    assert_eq!(read(&core, Hash::of(&pdf), 0, u32::MAX).unwrap(), pdf);
-}
-
-fn refused(w: &World, path: &Path) -> paigares_model::ApiError {
-    let s = w.session();
-    let c = w.course(s, "Hostile");
-    let err = import(&w.core, s, c.course, c.section, path).unwrap_err();
-    // Nothing was written.
-    let list = w.pages(c.course, c.section);
-    assert_eq!(list.pages.len(), 1);
-    assert!(list.pages[0].background.is_none());
-    err
-}
-
-#[test]
-fn broken_and_hostile_files_are_refused_without_a_panic() {
-    let w = World::new();
-    let dir = tempfile::tempdir().unwrap();
-    let good = tiny_pdf(&[A4, A4]);
-    let cases: Vec<(&str, Vec<u8>, &str)> = vec![
-        ("empty", Vec::new(), "error.pdf_invalid"),
-        ("text", b"just some notes\n".to_vec(), "error.pdf_invalid"),
-        (
-            "header only",
-            b"%PDF-1.7\n%%EOF\n".to_vec(),
-            "error.pdf_invalid",
-        ),
-        // Cut before the first page object: nothing left to repair.
-        ("cut", good[..20].to_vec(), "error.pdf_invalid"),
-        ("no pages", tiny_pdf(&[]), "error.pdf_pages"),
-        (
-            "endless page",
-            tiny_pdf(&[(41, 50_000)]),
-            "error.pdf_page_size",
-        ),
-        (
-            "self-referencing page tree",
-            b"%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n\
-              2 0 obj << /Type /Pages /Kids [2 0 R] /Count 1 >> endobj\n\
-              trailer << /Root 1 0 R >>\n%%EOF\n"
-                .to_vec(),
-            "",
-        ),
-    ];
-    for (name, bytes, want) in cases {
-        let path = write(dir.path(), &format!("{name}.pdf"), &bytes);
-        let err = refused(&w, &path);
-        if !want.is_empty() {
-            assert_eq!(key(&err), want, "{name}");
-        }
-    }
-    // A PDF cut in the middle is repaired as far as it goes, like pdf.js does: what imports
-    // is valid.
-    let s = w.session();
-    let c = w.course(s, "Cut");
-    let path = write(dir.path(), "half.pdf", &good[..good.len() / 2]);
-    if let Ok(done) = import(&w.core, s, c.course, c.section, &path) {
-        for p in w.pages(c.course, c.section).pages {
-            assert!(paigares_doc::page::background_valid(&p.background.unwrap()));
-        }
-        assert!(done.pdf_pages <= 2);
-    }
-
-    // Not a regular file.
-    let err = refused(&w, dir.path());
-    assert_eq!(key(&err), "error.pdf_invalid");
-    #[cfg(unix)]
-    {
-        let err = refused(&w, Path::new("/dev/null"));
-        assert_eq!(key(&err), "error.pdf_invalid");
-    }
-    let err = refused(&w, &dir.path().join("gone.pdf"));
-    assert_eq!(
-        (err.code, key(&err)),
-        (ErrorCode::NotFound, "error.pdf_unreadable")
-    );
-}
-
-#[test]
-fn the_size_and_page_caps_hold() {
-    let w = World::new();
-    let dir = tempfile::tempdir().unwrap();
-    // A sparse file one byte over the cap: refused from its size, never read.
-    let big = dir.path().join("big.pdf");
-    let f = std::fs::File::create(&big).unwrap();
-    f.set_len(PDF_BYTES_MAX + 1).unwrap();
-    drop(f);
-    let err = refused(&w, &big);
-    assert_eq!(
-        (err.code, key(&err)),
-        (ErrorCode::PayloadTooLarge, "error.pdf_too_large")
-    );
-
-    let many = write(
-        dir.path(),
-        "many.pdf",
-        &tiny_pdf(&vec![(100, 100); PDF_PAGES_MAX as usize + 1]),
-    );
-    let err = refused(&w, &many);
-    assert_eq!(
-        (err.code, key(&err)),
-        (ErrorCode::PayloadTooLarge, "error.pdf_pages")
-    );
-    // At the cap the PDF passes: `inspect_takes_the_page_cap` in the engine (importing 2000
-    // pages here would take the test seconds).
 }
 
 /// A drop in Kurs (or after the course chooser of the library) makes a new lecture; one undo
@@ -339,17 +298,13 @@ fn the_size_and_page_caps_hold() {
 fn a_new_lecture_comes_with_the_slides_in_one_undo_step() {
     let w = World::new();
     let dir = tempfile::tempdir().unwrap();
-    let path = write(dir.path(), "a.pdf", &tiny_pdf(&[SLIDE, A4]));
+    let path = write(dir.path(), "a.pdf", &tiny_pdf(&[(960, 540), (595, 842)]));
     let s = w.session();
     let c = w.course(s, "Kurs");
     let lecture = SectionId(w.id());
-    let args = PdfImport {
-        session: s,
-        course: c.course,
-        section: lecture,
-        new_lecture: true,
-        path: path.to_string_lossy().into_owned(),
-    };
+    let token = grant(&w.core, &path);
+    let mut args = import_args(s, c.course, lecture, &token, &[SLIDE, A4]);
+    args.new_lecture = true;
     let done = w.core.run(&args, None).unwrap();
     assert_eq!(done.created, 1);
     assert_eq!(done.pages[0], first_page_id(lecture));
@@ -363,7 +318,8 @@ fn a_new_lecture_comes_with_the_slides_in_one_undo_step() {
     );
     assert!(list.pages.iter().all(|p| p.background.is_some()));
 
-    // The same call again (a retry) adds nothing.
+    // The same call again (a retry with a new drop) adds nothing.
+    args.token = grant(&w.core, &path);
     let again = w.core.run(&args, None).unwrap();
     assert_eq!((again.created, again.pages), (0, done.pages.clone()));
 
@@ -372,11 +328,253 @@ fn a_new_lecture_comes_with_the_slides_in_one_undo_step() {
     assert_eq!(course.sections.len(), 1);
 }
 
+/// `page.list` reads the backgrounds from the course, not from every page (review of PR 34,
+/// finding 5).
+#[test]
+fn the_page_list_loads_no_page_documents() {
+    let mut w = World::new();
+    let dir = tempfile::tempdir().unwrap();
+    let n = 300;
+    let path = write(dir.path(), "a.pdf", &tiny_pdf(&vec![(960, 540); n]));
+    let s = w.session();
+    let c = w.course(s, "Viele");
+    import(
+        &w.core,
+        s,
+        c.course,
+        c.section,
+        &grant(&w.core, &path),
+        &vec![SLIDE; n],
+    )
+    .unwrap();
+    w.restart();
+    w.library();
+    let before = w.backing.loads();
+    let list = w.pages(c.course, c.section);
+    assert_eq!(list.pages.len(), n);
+    assert!(list.pages.iter().all(|p| p.background.is_some()));
+    assert!(
+        w.backing.loads() - before <= 1,
+        "only the course document may load, not its {n} pages"
+    );
+}
+
+#[test]
+fn slides_survive_a_restart_and_pass_the_validator() {
+    let src = tempfile::tempdir().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let pdf = tiny_pdf(&[(960, 540), (595, 842)]);
+    let path = write(src.path(), "a.pdf", &pdf);
+    let (course, section, pages) = {
+        let core = Core::open(CoreRole::Device, data.path()).unwrap();
+        let s = core.run(&SessionOpen {}, None).unwrap().session;
+        let mut ids = paigares_model::IdGenerator::new();
+        let course = DocId(ids.next(1_797_400_000_000, [1; 10]));
+        let section = SectionId(ids.next(1_797_400_000_001, [2; 10]));
+        core.run(
+            &CourseCreate {
+                session: s,
+                id: course,
+                section,
+                title: "Datenbanken".into(),
+            },
+            None,
+        )
+        .unwrap();
+        let done = import(
+            &core,
+            s,
+            course,
+            section,
+            &grant(&core, &path),
+            &[SLIDE, A4],
+        )
+        .unwrap();
+        (course, section, done.pages)
+    };
+    std::fs::remove_file(&path).unwrap();
+    // Loading a course and a page runs the document validator (`check_doc`) over `backgrounds`
+    // and `meta.bg`.
+    let core = Core::open(CoreRole::Device, data.path()).unwrap();
+    let list = core.run(&PageList { course, section }, None).unwrap();
+    assert_eq!(list.pages.iter().map(|p| p.id).collect::<Vec<_>>(), pages);
+    for p in &list.pages {
+        let bg = p.background.unwrap();
+        assert!(paigares_doc::page::background_valid(&bg));
+        core.ink(&InkPage { page: p.id }).unwrap();
+    }
+    assert!((list.pages[0].background.unwrap().rect.h - 562.5).abs() < 1e-3);
+    assert_eq!(read(&core, Hash::of(&pdf), 0, u32::MAX).unwrap(), pdf);
+}
+
+/// Imports `path` into a fresh course and expects a refusal that stored and wrote nothing.
+fn refused(w: &World, path: &Path, pages: &[PdfPageSize]) -> ApiError {
+    let s = w.session();
+    let c = w.course(s, "Hostile");
+    let blobs = w.backing.blob_count();
+    let token = grant(&w.core, path);
+    let err = import(&w.core, s, c.course, c.section, &token, pages).unwrap_err();
+    let list = w.pages(c.course, c.section);
+    assert_eq!(list.pages.len(), 1);
+    assert!(list.pages[0].background.is_none());
+    assert_eq!(
+        w.backing.blob_count(),
+        blobs,
+        "a refused import stores nothing"
+    );
+    err
+}
+
+#[test]
+fn broken_and_hostile_files_are_refused_and_store_nothing() {
+    let w = World::new();
+    let dir = tempfile::tempdir().unwrap();
+    let good = tiny_pdf(&[(595, 842)]);
+    for (name, bytes) in [
+        ("empty", Vec::new()),
+        ("text", b"just some notes\n".to_vec()),
+        ("late header", [vec![b' '; 2000], good.clone()].concat()),
+    ] {
+        let path = write(dir.path(), &format!("{name}.pdf"), &bytes);
+        assert_eq!(
+            key(&refused(&w, &path, &[A4])),
+            "error.pdf_invalid",
+            "{name}"
+        );
+    }
+    // Not a regular file.
+    assert_eq!(key(&refused(&w, dir.path(), &[A4])), "error.pdf_invalid");
+    #[cfg(unix)]
+    assert_eq!(
+        key(&refused(&w, Path::new("/dev/null"), &[A4])),
+        "error.pdf_invalid"
+    );
+    // Gone since the drop.
+    let gone = refused(&w, &dir.path().join("gone.pdf"), &[A4]);
+    assert_eq!(
+        (gone.code, key(&gone)),
+        (ErrorCode::NotFound, "error.pdf_unreadable")
+    );
+    assert!(
+        gone.params.is_empty(),
+        "the error says nothing about the path"
+    );
+
+    // Sizes pdf.js could never report, checked before the file is read.
+    let path = write(dir.path(), "ok.pdf", &good);
+    for sizes in [
+        vec![PdfPageSize { w: 1.0, h: 1000.0 }],
+        vec![PdfPageSize { w: 0.0, h: 0.0 }],
+        vec![PdfPageSize {
+            w: -595.0,
+            h: 842.0,
+        }],
+        vec![PdfPageSize {
+            w: 20_000.0,
+            h: 20_000.0,
+        }],
+    ] {
+        assert_eq!(key(&refused(&w, &path, &sizes)), "error.pdf_page_size");
+    }
+    let err = refused(&w, &path, &[]);
+    assert_eq!(
+        (err.code, key(&err)),
+        (ErrorCode::PayloadTooLarge, "error.pdf_pages")
+    );
+}
+
+/// A token is the only way to name a file, and an unknown one tells nothing.
+#[test]
+fn only_granted_files_can_be_read() {
+    let w = World::new();
+    let s = w.session();
+    let c = w.course(s, "Tokens");
+    for token in ["", "/etc/passwd", "00000000000000000000000000000000"] {
+        let err = import(&w.core, s, c.course, c.section, token, &[A4]).unwrap_err();
+        assert_eq!(
+            (err.code, key(&err)),
+            (ErrorCode::NotFound, "error.file_token")
+        );
+        assert!(err.params.is_empty());
+        let err = w
+            .core
+            .run(
+                &PdfFile {
+                    token: token.into(),
+                },
+                None,
+            )
+            .unwrap_err();
+        assert_eq!(key(&err), "error.file_token");
+    }
+    // The oldest of too many grants goes.
+    let dir = tempfile::tempdir().unwrap();
+    let path = write(dir.path(), "a.pdf", &tiny_pdf(&[(595, 842)]));
+    let first = grant(&w.core, &path);
+    for _ in 0..paigares_model::pdf::FILE_GRANTS_MAX {
+        grant(&w.core, &path);
+    }
+    let err = w.core.run(&PdfFile { token: first }, None).unwrap_err();
+    assert_eq!(key(&err), "error.file_token");
+}
+
+/// A drop reaches the windows as a token and a name, never as a path.
+#[test]
+fn a_drop_is_announced_with_a_token() {
+    let w = World::new();
+    let seen: Arc<std::sync::Mutex<Vec<Event>>> = Arc::default();
+    let sink: paigares_core::EventSink = {
+        let seen = seen.clone();
+        Box::new(move |e| seen.lock().unwrap().push(e.clone()))
+    };
+    w.core.subscribe(vec![Topic::Files], None, sink).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = write(dir.path(), "Folien.pdf", &tiny_pdf(&[(595, 842)]));
+    let token = w.core.grant_file(path.clone(), "editor-2");
+    assert_eq!(token.len(), 32);
+    let events = std::mem::take(&mut *seen.lock().unwrap());
+    assert_eq!(
+        events,
+        vec![Event::FileDropped {
+            token: token.clone(),
+            name: "Folien.pdf".into(),
+            window: "editor-2".into(),
+        }]
+    );
+    let json = serde_json::to_string(&events).unwrap();
+    assert!(!json.contains(dir.path().to_str().unwrap()));
+    assert_ne!(token, w.core.grant_file(path, "editor-2"));
+}
+
+#[test]
+fn the_size_and_page_caps_hold() {
+    let w = World::new();
+    let dir = tempfile::tempdir().unwrap();
+    // A sparse file one byte over the cap: refused from its size, never read.
+    let big = dir.path().join("big.pdf");
+    let f = std::fs::File::create(&big).unwrap();
+    f.set_len(PDF_BYTES_MAX + 1).unwrap();
+    drop(f);
+    let err = refused(&w, &big, &[A4]);
+    assert_eq!(
+        (err.code, key(&err)),
+        (ErrorCode::PayloadTooLarge, "error.pdf_too_large")
+    );
+
+    let path = write(dir.path(), "a.pdf", &tiny_pdf(&[(100, 100)]));
+    let many = vec![PdfPageSize { w: 100.0, h: 100.0 }; PDF_PAGES_MAX as usize + 1];
+    let err = refused(&w, &path, &many);
+    assert_eq!(
+        (err.code, key(&err)),
+        (ErrorCode::PayloadTooLarge, "error.pdf_pages")
+    );
+}
+
 #[test]
 fn a_lecture_in_the_trash_takes_no_slides() {
     let w = World::new();
     let dir = tempfile::tempdir().unwrap();
-    let path = write(dir.path(), "a.pdf", &tiny_pdf(&[A4]));
+    let path = write(dir.path(), "a.pdf", &tiny_pdf(&[(595, 842)]));
     let s = w.session();
     let c = w.course(s, "Weg");
     w.core
@@ -388,37 +586,143 @@ fn a_lecture_in_the_trash_takes_no_slides() {
             None,
         )
         .unwrap();
-    let err = import(&w.core, s, c.course, c.section, &path).unwrap_err();
+    let err = import(
+        &w.core,
+        s,
+        c.course,
+        c.section,
+        &grant(&w.core, &path),
+        &[A4],
+    )
+    .unwrap_err();
     assert_eq!(key(&err), "error.in_trash");
+    assert_eq!(w.backing.blob_count(), 0);
+}
+
+/// Review of PR 34, finding 1: a flate bomb (an object stream that inflates to 1 GiB, no xref)
+/// is stored as its bytes; nothing decodes it. Before, the parser inflated it in full and a
+/// larger one aborted the app. `pdf_memory.rs` checks the peak memory.
+#[test]
+fn a_flate_bomb_is_never_inflated() {
+    let w = World::new();
+    let dir = tempfile::tempdir().unwrap();
+    let bomb = pdfgen::flate_bomb(1024);
+    assert!(bomb.len() < 8 * 1024 * 1024);
+    let path = write(dir.path(), "bomb.pdf", &bomb);
+    let s = w.session();
+    let c = w.course(s, "Bombe");
+    let started = Instant::now();
+    let done = import(
+        &w.core,
+        s,
+        c.course,
+        c.section,
+        &grant(&w.core, &path),
+        &[PdfPageSize { w: 100.0, h: 100.0 }],
+    )
+    .unwrap();
+    assert_eq!(done.blob, Hash::of(&bomb));
+    assert!(started.elapsed() < Duration::from_secs(10));
+}
+
+/// Review of PR 34, finding 2: a file that took the old parser minutes must not hold the core.
+/// While `pdf.import` copies a file on its worker, other calls through the queue answer at once.
+#[test]
+fn an_import_never_holds_the_queue() {
+    let dir = tempfile::tempdir().unwrap();
+    // 64 MiB: a PDF header, then the nested dictionaries that made the old parser crawl.
+    let mut big = pdfgen::nested_dicts(64 * 1024 * 1024 / 5);
+    big.truncate(64 * 1024 * 1024);
+    let path = write(dir.path(), "slow.pdf", &big);
+    let backing = MemoryBacking::new();
+    let core = Arc::new(
+        Core::with(
+            CoreRole::Device,
+            Box::new(backing.clone()),
+            Arc::new(paigares_core::ManualEnv::new(7, support::START_MS)),
+            paigares_core::Options::default(),
+        )
+        .unwrap(),
+    );
+    let handle = CoreHandle::spawn(core.clone());
+    let call =
+        |name: &str, args: serde_json::Value| handle.call_blocking(Request::json(name, args));
+    let s: SessionOpened = serde_json::from_value(
+        call("session.open", serde_json::json!({}))
+            .unwrap()
+            .into_json(),
+    )
+    .unwrap();
+    let w = World::new();
+    let course = DocId(w.id());
+    let section = SectionId(w.id());
+    call(
+        "course.create",
+        serde_json::json!({"session": s.session, "id": course, "section": section, "title": "Q"}),
+    )
+    .unwrap();
+    let token = core.grant_file(path.clone(), "main");
+    let import = handle.call(Request::json(
+        "pdf.import",
+        serde_json::to_value(import_args(s.session, course, section, &token, &[SLIDE])).unwrap(),
+    ));
+    // Calls behind the import answer while it runs.
+    let mut slowest = Duration::ZERO;
+    for _ in 0..20 {
+        let t = Instant::now();
+        call("library.list", serde_json::json!({})).unwrap();
+        slowest = slowest.max(t.elapsed());
+    }
+    let done: PdfImported =
+        serde_json::from_value(import.wait().unwrap().unwrap().into_json()).unwrap();
+    assert_eq!(done.pdf_pages, 1);
+    assert!(
+        slowest < Duration::from_millis(500),
+        "a call waited {slowest:?}"
+    );
 }
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
-    /// Any change to a valid PDF either imports or is refused; the core never panics and stays
-    /// usable.
+    /// Any bytes, any reported sizes: the import either writes valid backgrounds or refuses
+    /// and stores nothing; the core never panics and stays usable. The structures the reviewer
+    /// named (xref and object streams, flate, nested dictionaries) are among the seeds; the core
+    /// reads none of them, so any bytes stand for any PDF.
     #[test]
-    fn mutated_pdfs_never_panic(edits in prop::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 1..16), cut in any::<prop::sample::Index>()) {
+    fn any_file_and_any_sizes_import_or_refuse(
+        seed in 0usize..5,
+        edits in prop::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 0..16),
+        sizes in prop::collection::vec((-10.0f32..20_000.0, -10.0f32..20_000.0), 0..6),
+    ) {
         let w = World::new();
         let dir = tempfile::tempdir().unwrap();
-        let mut bytes = tiny_pdf(&[A4, SLIDE]);
+        let mut bytes = match seed {
+            0 => tiny_pdf(&[(595, 842), (960, 540)]),
+            1 => pdfgen::xref_stream_pdf(),
+            2 => pdfgen::flate_bomb(4),
+            3 => pdfgen::nested_dicts(1000),
+            _ => b"%PDF-1.7\n".to_vec(),
+        };
         for (at, b) in edits {
             let i = at.index(bytes.len());
             bytes[i] = b;
         }
-        let keep = cut.index(bytes.len()).max(bytes.len() / 2);
-        bytes.truncate(keep);
         let path = write(dir.path(), "m.pdf", &bytes);
+        let pages: Vec<PdfPageSize> = sizes.iter().map(|&(w, h)| PdfPageSize { w, h }).collect();
         let s = w.session();
         let c = w.course(s, "Fuzz");
-        if let Ok(done) = import(&w.core, s, c.course, c.section, &path) {
-            let list = w.pages(c.course, c.section);
-            prop_assert_eq!(list.pages.len(), done.pages.len());
-            for p in &list.pages {
-                prop_assert!(paigares_doc::page::background_valid(&p.background.unwrap()));
+        match import(&w.core, s, c.course, c.section, &grant(&w.core, &path), &pages) {
+            Ok(done) => {
+                prop_assert_eq!(done.pdf_pages as usize, pages.len());
+                for p in w.pages(c.course, c.section).pages {
+                    let bg = p.background.unwrap();
+                    prop_assert!(paigares_doc::page::background_valid(&bg));
+                    prop_assert!(bg.rect.h >= 125.0 - 1e-3 && bg.rect.h <= 8000.0 + 1e-3);
+                }
             }
+            Err(_) => prop_assert_eq!(w.backing.blob_count(), 0),
         }
-        // Still usable.
         w.pages(c.course, c.section);
     }
 }
