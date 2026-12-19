@@ -1107,79 +1107,120 @@ impl Driver {
     }
 }
 
+/// Runs a sequence with two windows and fails when an undo or redo changes a facet another
+/// window wrote last (invariant I10).
+fn undo_stays_in_its_window(sequence: &[Op]) -> Result<(), TestCaseError> {
+    let mut d = Driver::new(Options::default(), true);
+    // Which window last changed each facet.
+    let mut writer: HashMap<Facet, u8> = HashMap::new();
+    let mut before = d.facets();
+    for op in sequence {
+        d.run(op);
+        let after = d.facets();
+        let window = match *op {
+            Op::Course(s) | Op::Section(s, _) | Op::Retry(s) | Op::Undo(s) | Op::Redo(s) => s,
+            Op::Add { s, .. }
+            | Op::AddPage { s, .. }
+            | Op::Collide { s, .. }
+            | Op::Erase { s, .. }
+            | Op::Transform { s, .. }
+            | Op::Restyle { s, .. }
+            | Op::Move { s, .. }
+            | Op::Rename { s, .. }
+            | Op::Paper { s, .. }
+            | Op::TrashCourse { s, .. }
+            | Op::TrashSection { s, .. }
+            | Op::TrashPage { s, .. }
+            | Op::Restore { s, .. }
+            | Op::Purge { s, .. }
+            | Op::Position { s, .. } => s,
+            Op::Prefs(_) | Op::Wait(_) | Op::Restart | Op::FailNext(_) => {
+                prop_assert_eq!(&before, &after, "{:?} changed what the windows see", op);
+                continue;
+            }
+        };
+        let undoing = matches!(op, Op::Undo(_) | Op::Redo(_));
+        let keys: BTreeSet<&Facet> = before.keys().chain(after.keys()).collect();
+        for facet in keys {
+            let (old, new) = (before.get(facet), after.get(facet));
+            if old == new || (facet.dependent() && (old.is_none() || new.is_none())) {
+                continue;
+            }
+            // A course in the trash hides its sections: no telling what happened there.
+            if let Facet::SectionExists(course, _) | Facet::SectionTrashed(course, _) = facet {
+                let hidden = |m: &BTreeMap<Facet, String>| {
+                    m.get(&Facet::CourseTrashed(*course))
+                        .is_some_and(|t| t == "true")
+                };
+                if hidden(&before) || hidden(&after) {
+                    continue;
+                }
+            }
+            if undoing {
+                prop_assert_eq!(
+                    writer.get(facet),
+                    Some(&window),
+                    "{:?} by window {} changed {:?} from {:?} to {:?}",
+                    op,
+                    window,
+                    facet,
+                    old,
+                    new
+                );
+            }
+            writer.insert(facet.clone(), window);
+        }
+        before = after;
+    }
+    Ok(())
+}
+
 #[test]
 fn i10_undo_never_touches_another_windows_change() {
     runner()
         .run(&ops(Flavour::Undo), |sequence| {
-            let mut d = Driver::new(Options::default(), true);
-            // Which window last changed each facet.
-            let mut writer: HashMap<Facet, u8> = HashMap::new();
-            let mut before = d.facets();
-            for op in &sequence {
-                d.run(op);
-                let after = d.facets();
-                let window = match *op {
-                    Op::Course(s)
-                    | Op::Section(s, _)
-                    | Op::Retry(s)
-                    | Op::Undo(s)
-                    | Op::Redo(s) => s,
-                    Op::Add { s, .. }
-                    | Op::AddPage { s, .. }
-                    | Op::Collide { s, .. }
-                    | Op::Erase { s, .. }
-                    | Op::Transform { s, .. }
-                    | Op::Restyle { s, .. }
-                    | Op::Move { s, .. }
-                    | Op::Rename { s, .. }
-                    | Op::Paper { s, .. }
-                    | Op::TrashCourse { s, .. }
-                    | Op::TrashSection { s, .. }
-                    | Op::TrashPage { s, .. }
-                    | Op::Restore { s, .. }
-                    | Op::Purge { s, .. }
-                    | Op::Position { s, .. } => s,
-                    Op::Prefs(_) | Op::Wait(_) | Op::Restart | Op::FailNext(_) => {
-                        prop_assert_eq!(&before, &after, "{:?} changed what the windows see", op);
-                        continue;
-                    }
-                };
-                let undoing = matches!(op, Op::Undo(_) | Op::Redo(_));
-                let keys: BTreeSet<&Facet> = before.keys().chain(after.keys()).collect();
-                for facet in keys {
-                    let (old, new) = (before.get(facet), after.get(facet));
-                    if old == new || (facet.dependent() && (old.is_none() || new.is_none())) {
-                        continue;
-                    }
-                    // A course in the trash hides its sections: no telling what happened there.
-                    if let Facet::SectionExists(course, _) | Facet::SectionTrashed(course, _) =
-                        facet
-                    {
-                        let hidden = |m: &BTreeMap<Facet, String>| {
-                            m.get(&Facet::CourseTrashed(*course))
-                                .is_some_and(|t| t == "true")
-                        };
-                        if hidden(&before) || hidden(&after) {
-                            continue;
-                        }
-                    }
-                    if undoing {
-                        prop_assert_eq!(
-                            writer.get(facet),
-                            Some(&window),
-                            "{:?} by window {} changed {:?} from {:?} to {:?}",
-                            op,
-                            window,
-                            facet,
-                            old,
-                            new
-                        );
-                    }
-                    writer.insert(facet.clone(), window);
-                }
-                before = after;
-            }
-            Ok(())
+            undo_stays_in_its_window(&sequence)
         })
         .unwrap();
+}
+
+/// Found on CI: window 1 erases a stroke window 0 had moved, window 0 sends its add again (a
+/// retry) and the stroke is back without the move. Window 1's undo then must not put the old
+/// transform onto window 0's stroke.
+#[test]
+fn i10_undoing_an_erase_leaves_a_stroke_another_window_wrote_again_alone() {
+    let sequence = [
+        Op::Course(0),
+        Op::Course(0),
+        Op::Add {
+            s: 0,
+            page: 2,
+            n: 1,
+            xf: false,
+        },
+        Op::Transform {
+            s: 0,
+            page: 152,
+            pick: 0,
+            m: 0,
+        },
+        Op::Course(0),
+        Op::Course(0),
+        Op::Retry(0),
+        Op::Transform {
+            s: 0,
+            page: 0,
+            pick: 0,
+            m: 0,
+        },
+        Op::Erase {
+            s: 1,
+            page: 84,
+            pick: 0,
+            pieces: false,
+        },
+        Op::Retry(0),
+        Op::Undo(1),
+    ];
+    undo_stays_in_its_window(&sequence).unwrap();
 }

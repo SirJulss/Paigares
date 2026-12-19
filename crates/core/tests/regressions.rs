@@ -209,6 +209,40 @@ fn undoing_a_cut_leaves_the_pieces_when_another_window_erased_one() {
 }
 
 #[test]
+fn undoing_an_erase_leaves_a_stroke_another_window_sent_again() {
+    let w = World::new();
+    let (a, b) = (w.session(), w.session());
+    let c = w.course(a, "Analysis");
+    let record = w.stroke(60.0, 90.0);
+    let s = record.id;
+    w.add(a, c.page, vec![record.clone()]).unwrap();
+    let _: Applied = w
+        .core
+        .run(
+            &InkTransform {
+                session: a,
+                page: c.page,
+                ids: vec![s],
+                matrix: support::SHIFT,
+            },
+            None,
+        )
+        .unwrap();
+    w.erase(b, c.page, vec![s], vec![]).unwrap();
+    // A sends its add again (a retry): the stroke is back as A wrote it, without the shift.
+    w.add(a, c.page, vec![record]).unwrap();
+    w.undo(b);
+    // B's erase is taken back as a whole or not at all: its old transform stays off A's stroke.
+    let on_page = w
+        .ink(c.page)
+        .records
+        .into_iter()
+        .find(|r| r.id == s)
+        .unwrap();
+    assert_eq!(on_page.xf, None);
+}
+
+#[test]
 fn a_move_and_a_cut_still_undo_and_redo_as_a_whole() {
     let w = World::new();
     let a = w.session();

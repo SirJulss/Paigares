@@ -6,8 +6,8 @@
 //! since (`engine/undo.rs`), so a step never takes back another window's change.
 //!
 //! Keys that carry one stroke from one place to another form a unit ([`Change::unit`]): the
-//! keys of a stroke on both pages of a move, or of a stroke and the pieces a precise erase cut
-//! it into. A unit goes back as a whole or not at all, and a purge that takes one of its keys
+//! keys of a stroke on both pages of a move, of a stroke and the pieces a precise erase cut it
+//! into, or of a stroke erased whole. A unit goes back as a whole or not at all, and a purge that takes one of its keys
 //! takes all of them, so a stroke is never on two pages and never on none.
 
 use std::collections::VecDeque;

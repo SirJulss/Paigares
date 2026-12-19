@@ -210,8 +210,13 @@ impl Engine {
             }
         }
         let (_, deltas) = self.step(a.session, |e, txn| {
+            // The keys of a stroke erased whole are one unit as well: if another window wrote
+            // the stroke again since (a retried `ink.add`), undo must not put back the parts
+            // that happen to match, such as an old transform on the new stroke.
             for id in a.remove.iter().filter(|id| !a.parents.contains(id)) {
+                txn.begin_unit();
                 e.remove_stroke(txn, a.page, *id)?;
+                txn.end_unit();
             }
             // A stroke and the pieces it was cut into are one unit of the step: undo brings
             // the stroke back only where it can take every piece away, and the other way
