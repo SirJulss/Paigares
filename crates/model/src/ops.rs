@@ -22,6 +22,7 @@ use crate::api::ApiError;
 use crate::enums::{HighlighterId, InkId, PaperFormat, PaperPattern, SectionKind, Tool};
 use crate::id::{DocId, Id, SectionId, SessionId, StrokeId, UserId};
 use crate::import::{ImportReport, ImportV03};
+use crate::search::{SearchFind, SearchRebuild, SearchRebuilt, SearchResults, SearchSetPdfText};
 use crate::wire::Binary;
 
 // ---------------------------------------------------------------------------------------------
@@ -1477,6 +1478,13 @@ api! {
     /// Imports notes of Paigares 0.3 (the version before the rebuild) from a folder and checks
     /// the result.
     command "import.legacy" ImportV03 => ImportReport, no_undo;
+
+    /// Searches titles and PDF text.
+    query "search.find" SearchFind => SearchResults, no_undo;
+    /// Hands over the text of a PDF's pages for search.
+    command "search.set_pdf_text" SearchSetPdfText => (), no_undo;
+    /// Builds the search index again from the documents.
+    command "search.rebuild" SearchRebuild => SearchRebuilt, no_undo;
 }
 
 #[cfg(test)]

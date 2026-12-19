@@ -599,6 +599,11 @@ export type Hash = string;
 export type HighlighterId = 'yellow' | 'green' | 'blue' | 'pink' | 'orange';
 
 /**
+ * What a hit found.
+ */
+export type HitKind = 'course' | 'section' | 'pdf';
+
+/**
  * A 128-bit id (UUID layout). The text form is 26 characters of Crockford base32.
  */
 export type Id = string;
@@ -1217,6 +1222,21 @@ export type PaperFormat = 'a4' | 'endless';
 export type PaperPattern = 'grid' | 'lined' | 'dotted' | 'blank';
 
 /**
+ * A line of text on a PDF page, as pdf.js gives it (0.3's `bgIndex`).
+ */
+export type PdfLine = {
+  /**
+   * The text.
+   */
+  text: string;
+  /**
+   * Where it is: x0, y0, x1, y1 in points of the PDF page as shown (rotation applied), from
+   * its top left, rounded.
+   */
+  rect: [number, number, number, number];
+};
+
+/**
  * A pen colour: one of the inks or one of the highlighter colours.
  * JSON: `{"ink": "blue"}` or `{"highlighter": "yellow"}`.
  */
@@ -1513,6 +1533,137 @@ export type ReviewId = string;
 export type Role = 'owner' | 'editor' | 'viewer';
 
 /**
+ * Searches titles, lectures and PDF text, best hits first: by how well they match, then by
+ * course (as the library lists them), lecture and page. Courses, lectures and pages in the
+ * trash are left out. A page is one hit, with its best line.
+ */
+export type SearchFind = {
+  /**
+   * What the person typed; only the first [`QUERY_MAX`] characters and twelve words count.
+   * A query without a word of [`QUERY_MIN`] letters or digits finds nothing.
+   * Words are matched in any order; every word must match.
+   */
+  text: string;
+  /**
+   * Only this course.
+   */
+  course?: DocId | null;
+  /**
+   * The `next` of the previous answer, for the following page; absent for the first.
+   */
+  cursor?: number | null;
+};
+
+/**
+ * A hit, with where to open it.
+ */
+export type SearchHit = {
+  /**
+   * What it found.
+   */
+  kind: HitKind;
+  /**
+   * The course.
+   */
+  course: DocId;
+  /**
+   * The course's name.
+   */
+  course_title: string;
+  /**
+   * The lecture: the one found, or the page's.
+   */
+  section?: SectionRef | null;
+  /**
+   * The page: the one found, or the first page of the lecture found.
+   */
+  page?: DocId | null;
+  /**
+   * The page's position among its lecture's pages, from 1 ("Seite 4").
+   */
+  page_number?: number | null;
+  /**
+   * About 120 characters around the first match, "…" where cut.
+   */
+  snippet: string;
+  /**
+   * The words of the snippet that matched.
+   */
+  matches: Array<TextRange>;
+  /**
+   * Where the PDF line is on its page, as [`PdfLine::rect`] gave it.
+   */
+  rect?: [number, number, number, number] | null;
+};
+
+/**
+ * Indexes every document again, in the background like a database from before the index.
+ * For repairs; not part of the undo journal.
+ */
+export type SearchRebuild = {
+  /**
+   * The session.
+   */
+  session: SessionId;
+};
+
+/**
+ * What the rebuild queued.
+ */
+export type SearchRebuilt = {
+  /**
+   * Documents that wait to be indexed: every course and page.
+   */
+  documents: number;
+};
+
+/**
+ * One page of hits.
+ */
+export type SearchResults = {
+  /**
+   * At most [`SEARCH_PAGE`] hits.
+   */
+  hits: Array<SearchHit>;
+  /**
+   * All hits of the query, on every page.
+   */
+  total: number;
+  /**
+   * The cursor of the next page, if there is one.
+   */
+  next?: number | null;
+  /**
+   * Documents the index has not caught up with yet (a database from before the index, PDF
+   * text that just arrived); their hits come once it has. 0 when the index is complete.
+   */
+  pending: number;
+};
+
+/**
+ * Hands over the text of a PDF's pages line by line, page 1 first, from whoever extracted it.
+ * Every page that shows the PDF is searchable by it once the index caught up (at the next quiet
+ * moments; `pending` of [`SearchResults`] counts it meanwhile), also pages added later. New
+ * text for the same PDF replaces the old. The text goes when the last page that showed the PDF
+ * goes; text no page has shown yet stays while the PDF's blob is stored.
+ * Not part of the undo journal.
+ */
+export type SearchSetPdfText = {
+  /**
+   * The session.
+   */
+  session: SessionId;
+  /**
+   * The PDF's BLAKE3 hash, as in a page's background.
+   */
+  pdf: Hash;
+  /**
+   * The lines of each page, at most [`PDF_PAGES_MAX`] pages and [`PDF_TEXT_MAX`] bytes.
+   */
+  pages: Array<Array<PdfLine>>;
+};
+
+/**
  * Creates the next lecture of a course: number = highest lecture number of the course + 1,
  * counting lectures in the trash too, with its first page ([`first_page_id`]). The UI
  * generates the id (UUIDv7); repeating the call with the same id and course returns the
@@ -1760,6 +1911,21 @@ export type Subject =
   | 'stoch'
   | 'general'
   | 'unknown';
+
+/**
+ * A part of a snippet that matched, `[start, end)` in UTF-16 code units (JavaScript string
+ * offsets).
+ */
+export type TextRange = {
+  /**
+   * First code unit.
+   */
+  start: number;
+  /**
+   * One past the last.
+   */
+  end: number;
+};
 
 /**
  * The writing tool (byte 2).

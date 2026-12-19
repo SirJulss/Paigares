@@ -102,13 +102,171 @@ pub enum Write {
         /// The value.
         value: Vec<u8>,
     },
+    /// Sets what a document contributes to the search index; it no longer waits.
+    Index(IndexDoc),
+    /// Writes part of a document's entries: its place and the old entries' removal when
+    /// `from` is 0, then `count` lines of its PDF page from line `from` on. With `last` it no
+    /// longer waits. A page with many lines is so indexed in several short transactions.
+    IndexLines {
+        /// The document's place and source.
+        doc: IndexDoc,
+        /// The first line (0 starts over).
+        from: u32,
+        /// How many lines.
+        count: u32,
+        /// The document is complete with this part.
+        last: bool,
+    },
+    /// Removes a document from the search index; it no longer waits.
+    Unindex {
+        /// The document.
+        doc: DocId,
+    },
+    /// Marks a document the search index has not caught up with.
+    IndexDirty {
+        /// The document.
+        doc: DocId,
+        /// The document changed, not only the PDF text it shows.
+        reload: bool,
+    },
+    /// Stores the text of PDF pages line by line, in place of what those pages had.
+    PdfText {
+        /// The PDF's hash.
+        pdf: Hash,
+        /// Pages (from 1) and their lines.
+        pages: Vec<(u32, Vec<PdfLine>)>,
+        /// These are all pages of the PDF: the text of any other page goes.
+        whole: bool,
+    },
+    /// Deletes the text of PDFs no indexed page shows (once nothing changed waits), except
+    /// that of the PDFs in `keep` (stored blobs a page may show later) that no page showed
+    /// before.
+    PdfGc {
+        /// PDFs whose blob is stored.
+        keep: Vec<Hash>,
+    },
 }
+
+/// A line of text on a PDF page, with its rectangle (x0, y0, x1, y1 in points of the page as
+/// shown, from its top left).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PdfLine {
+    /// The text.
+    pub text: String,
+    /// Where it is.
+    pub rect: [i32; 4],
+}
+
+/// What the search index holds, and the documents it has not caught up with (`true`: the
+/// document changed; `false`: only the text of the PDF it shows).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct IndexState {
+    /// Every indexed document.
+    pub docs: Vec<IndexDoc>,
+    /// The documents waiting.
+    pub dirty: Vec<(DocId, bool)>,
+}
+
+/// What a document contributes to the search index: derived from the documents, written in the
+/// same group as the change it follows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IndexDoc {
+    /// The document: a course, or a page.
+    pub owner: DocId,
+    /// The course.
+    pub course: DocId,
+    /// The page.
+    pub page: Option<DocId>,
+    /// What it contributes.
+    pub source: IndexSource,
+}
+
+/// The searchable part of a document.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum IndexSource {
+    /// A course's title.
+    Title(String),
+    /// Page `page` (from 1) of the PDF `blob`, shown behind a page; its text comes from
+    /// [`Write::PdfText`].
+    Pdf {
+        /// The PDF's hash.
+        blob: Hash,
+        /// The PDF page, from 1.
+        page: u32,
+    },
+}
+
+/// A search for the storage.
+#[derive(Clone, Copy, Debug)]
+pub struct SearchArgs<'a> {
+    /// What the person typed.
+    pub text: &'a str,
+    /// Only this course.
+    pub course: Option<DocId>,
+    /// Hits to skip.
+    pub offset: usize,
+    /// Most hits to answer.
+    pub limit: usize,
+    /// Names searched beside the index, as `(key, course, text)`; one hit per key.
+    pub labels: &'a [(u32, DocId, String)],
+}
+
+/// What a hit matched.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HitWhat {
+    /// A course title.
+    Title,
+    /// A line of PDF text.
+    Pdf,
+    /// The label with this key.
+    Label(u32),
+}
+
+/// Where a hit is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HitPlace {
+    /// The course.
+    pub course: DocId,
+    /// The page.
+    pub page: Option<DocId>,
+    /// What matched.
+    pub what: HitWhat,
+}
+
+/// A hit from the storage.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FoundHit {
+    /// Where it is.
+    pub place: HitPlace,
+    /// Its score; higher is better.
+    pub score: i64,
+    /// The text around the first match.
+    pub snippet: String,
+    /// The matching words of the snippet, `[start, end)` in UTF-16 code units.
+    pub marks: Vec<(u32, u32)>,
+    /// The PDF line's rectangle.
+    pub rect: Option<[i32; 4]>,
+}
+
+/// One page of hits from the storage.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FoundPage {
+    /// The hits.
+    pub hits: Vec<FoundHit>,
+    /// All hits.
+    pub total: usize,
+}
+
+/// Orders hits of the same score (smaller first) and drops those it answers `None` for.
+pub type Rank<'a> = dyn FnMut(&HitPlace) -> Option<[u32; 3]> + 'a;
 
 /// Why the storage failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BackingError {
     /// The disk is full.
     Full(String),
+    /// This storage cannot do it (search in memory).
+    Unsupported,
     /// Anything else.
     Other(String),
 }
@@ -117,6 +275,7 @@ impl std::fmt::Display for BackingError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             BackingError::Full(m) => write!(f, "storage full: {m}"),
+            BackingError::Unsupported => write!(f, "not supported by this storage"),
             BackingError::Other(m) => write!(f, "storage: {m}"),
         }
     }
@@ -153,6 +312,28 @@ pub trait Backing: Send {
         let _ = hash;
         Ok(false)
     }
+    /// What the search index holds and which documents wait for it.
+    fn search_state(&mut self) -> Result<IndexState, BackingError> {
+        Ok(IndexState::default())
+    }
+    /// How many lines of a PDF page's text are stored.
+    fn pdf_line_count(&mut self, pdf: &Hash, page: u32) -> Result<u32, BackingError> {
+        let _ = (pdf, page);
+        Ok(0)
+    }
+    /// PDFs with stored text that no indexed document shows.
+    fn pdf_orphans(&mut self) -> Result<Vec<Hash>, BackingError> {
+        Ok(Vec::new())
+    }
+    /// Searches the index. Storage without full-text search refuses.
+    fn search(
+        &mut self,
+        args: &SearchArgs<'_>,
+        rank: &mut Rank<'_>,
+    ) -> Result<FoundPage, BackingError> {
+        let _ = (args, rank);
+        Err(BackingError::Unsupported)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -166,8 +347,13 @@ struct MemState {
     docs: BTreeMap<DocId, MemDoc>,
     kv: BTreeMap<String, Vec<u8>>,
     blobs: BTreeMap<Hash, Vec<u8>>,
+    /// The search index's places, without entries (memory storage does not search).
+    index: BTreeMap<DocId, IndexDoc>,
+    dirty: BTreeMap<DocId, bool>,
+    pdf_text: BTreeMap<(Hash, u32), Vec<PdfLine>>,
     applies: u64,
     fail_at: Option<(u64, BackingError)>,
+    fail_always: Option<BackingError>,
 }
 
 /// Storage in memory. Clones share the same data, so a test "restarts" by opening a new core
@@ -189,6 +375,12 @@ impl MemoryBacking {
     pub fn fail_apply(&self, n: u64, error: BackingError) {
         let mut s = self.state();
         s.fail_at = Some((s.applies + n, error));
+    }
+
+    /// Makes every [`Backing::apply`] fail with `error` from now on (a full disk), or no more
+    /// with `None`.
+    pub fn fail_always(&self, error: Option<BackingError>) {
+        self.state().fail_always = error;
     }
 
     /// How many groups were applied (failed ones included).
@@ -217,6 +409,9 @@ impl Backing for MemoryBacking {
     fn apply(&mut self, writes: Vec<Write>) -> Result<(), BackingError> {
         let mut s = self.state();
         s.applies += 1;
+        if let Some(error) = s.fail_always.clone() {
+            return Err(error);
+        }
         if let Some((at, error)) = s.fail_at.clone()
             && at == s.applies
         {
@@ -240,7 +435,13 @@ impl Backing for MemoryBacking {
                         return Err(BackingError::Other(format!("unknown document {doc}")));
                     }
                 }
-                Write::KvPut { .. } => {}
+                Write::KvPut { .. }
+                | Write::Index(_)
+                | Write::IndexLines { .. }
+                | Write::Unindex { .. }
+                | Write::IndexDirty { .. }
+                | Write::PdfText { .. }
+                | Write::PdfGc { .. } => {}
             }
         }
         for w in writes {
@@ -297,9 +498,55 @@ impl Backing for MemoryBacking {
                 }
                 Write::Delete { doc } => {
                     s.docs.remove(&doc);
+                    s.index.remove(&doc);
+                    s.dirty.remove(&doc);
                 }
                 Write::KvPut { key, value } => {
                     s.kv.insert(key, value);
+                }
+                Write::Index(d) => {
+                    s.dirty.remove(&d.owner);
+                    s.index.insert(d.owner, d);
+                }
+                Write::IndexLines {
+                    doc, from, last, ..
+                } => {
+                    if last {
+                        s.dirty.remove(&doc.owner);
+                    }
+                    if from == 0 || last {
+                        s.index.insert(doc.owner, doc);
+                    }
+                }
+                Write::Unindex { doc } => {
+                    s.index.remove(&doc);
+                    s.dirty.remove(&doc);
+                }
+                Write::IndexDirty { doc, reload } => {
+                    let r = s.dirty.entry(doc).or_insert(reload);
+                    *r |= reload;
+                }
+                Write::PdfText { pdf, pages, whole } => {
+                    if whole {
+                        s.pdf_text.retain(|(p, _), _| *p != pdf);
+                    }
+                    for (page, lines) in pages {
+                        s.pdf_text.insert((pdf, page), lines);
+                    }
+                }
+                Write::PdfGc { keep } => {
+                    if !s.dirty.values().any(|&r| r) {
+                        let shown: std::collections::BTreeSet<Hash> = s
+                            .index
+                            .values()
+                            .filter_map(|d| match d.source {
+                                IndexSource::Pdf { blob, .. } => Some(blob),
+                                IndexSource::Title(_) => None,
+                            })
+                            .collect();
+                        s.pdf_text
+                            .retain(|(p, _), _| shown.contains(p) || keep.contains(p));
+                    }
                 }
             }
         }
@@ -339,9 +586,47 @@ impl Backing for MemoryBacking {
     fn blob_has(&mut self, hash: &Hash) -> Result<bool, BackingError> {
         Ok(self.state().blobs.contains_key(hash))
     }
+
+    fn pdf_line_count(&mut self, pdf: &Hash, page: u32) -> Result<u32, BackingError> {
+        let s = self.state();
+        Ok(s.pdf_text.get(&(*pdf, page)).map_or(0, |l| l.len() as u32))
+    }
+
+    fn pdf_orphans(&mut self) -> Result<Vec<Hash>, BackingError> {
+        let s = self.state();
+        let shown: std::collections::BTreeSet<Hash> = s
+            .index
+            .values()
+            .filter_map(|d| match d.source {
+                IndexSource::Pdf { blob, .. } => Some(blob),
+                IndexSource::Title(_) => None,
+            })
+            .collect();
+        let mut out: Vec<Hash> = s
+            .pdf_text
+            .keys()
+            .map(|(p, _)| *p)
+            .filter(|p| !shown.contains(p))
+            .collect();
+        out.dedup();
+        Ok(out)
+    }
+
+    fn search_state(&mut self) -> Result<IndexState, BackingError> {
+        let s = self.state();
+        Ok(IndexState {
+            docs: s.index.values().cloned().collect(),
+            dirty: s.dirty.iter().map(|(d, r)| (*d, *r)).collect(),
+        })
+    }
 }
 
 impl MemoryBacking {
+    /// The lines stored for a PDF page, for tests.
+    pub fn pdf_text(&self, pdf: &Hash, page: u32) -> Option<Vec<PdfLine>> {
+        self.state().pdf_text.get(&(*pdf, page)).cloned()
+    }
+
     /// Drops a stored blob, for tests of a lost blob.
     pub fn drop_blob(&self, hash: &Hash) {
         self.state().blobs.remove(hash);

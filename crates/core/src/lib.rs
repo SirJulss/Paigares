@@ -42,7 +42,10 @@ use paigares_model::ops::{Event, Operation, Topic};
 use paigares_model::wire::{Binary, InkBatch};
 use paigares_model::{ApiError, CoreRole, ErrorCode, RecognitionMode, WebMode};
 
-pub use backing::{Backing, BackingError, DocMeta, MemoryBacking, StoredDoc, Write};
+pub use backing::{
+    Backing, BackingError, DocMeta, FoundHit, FoundPage, HitPlace, HitWhat, IndexDoc, IndexSource,
+    IndexState, MemoryBacking, PdfLine, Rank, SearchArgs, StoredDoc, Write,
+};
 #[cfg(feature = "native")]
 pub use env::SystemEnv;
 pub use env::{Env, ManualEnv};
@@ -52,7 +55,7 @@ pub use handle::{CoreHandle, Pending};
 pub use native::SqliteBacking;
 
 use engine::Engine;
-pub use engine::{FOLDS_PER_SWITCH, SESSIONS_MAX, SUBSCRIPTIONS_MAX, TOPICS_MAX};
+pub use engine::{FOLDS_PER_SWITCH, SESSIONS_MAX, SLICE_LINES, SUBSCRIPTIONS_MAX, TOPICS_MAX};
 pub use hub::{HubCore, HubOptions};
 pub use sync::{Account, CoreReplicas};
 
@@ -331,6 +334,31 @@ impl Core {
             }
         }
         replies
+    }
+
+    /// Checks that the search index, on disk and in memory, is exactly what the documents say
+    /// for every document that does not wait, and that disk and memory agree on which wait
+    /// (for tests and `verify`). The error names counts, never note content.
+    pub fn check_search_index(&self) -> Result<(), String> {
+        self.engine().check_index()
+    }
+
+    /// Documents the search index has not caught up with.
+    pub fn index_pending(&self) -> usize {
+        self.engine().index_pending()
+    }
+
+    /// Indexes waiting documents for about `budget_ms` milliseconds (at least one document)
+    /// and answers how many still wait. [`CoreHandle`] calls it at quiet moments; tests call it
+    /// until it answers 0.
+    pub fn index_step(&self, budget_ms: u64) -> usize {
+        self.engine().index_step(budget_ms)
+    }
+
+    /// Slices of background indexing in a row whose save failed (a full disk, say); 0 after
+    /// one that worked. [`CoreHandle`] waits longer after each.
+    pub fn index_failures(&self) -> u32 {
+        self.engine().index_failures()
     }
 
     /// Subscribes `sink` to the events of `topics` and answers the subscription's id. More than

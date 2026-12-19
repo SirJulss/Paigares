@@ -17,6 +17,7 @@
 //! - [`import`]: the 0.3 import command and its report.
 //! - [`backup`]: backups of a data directory (`paigares backup`, `verify`, `restore`): the
 //!   requests, the manifest and the reports.
+//! - [`search`]: the search query, its hits and the PDF text it indexes.
 //! - [`wire`]: the bytes of that contract: the call frame and the ink batch v1.
 //!
 //! Rust returns error codes and parameters, never UI text; the UI translates `msg_key` with
@@ -35,6 +36,7 @@ mod hash;
 pub mod id;
 pub mod import;
 pub mod ops;
+pub mod search;
 pub mod wire;
 
 pub use api::{ApiError, AuthMethod, ErrorCode, ErrorEnvelope, ErrorParam, ServerHello};

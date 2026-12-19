@@ -357,6 +357,65 @@ impl Child {
                     self.confirm(&effect, &result);
                 }
             }
+            96 if self.pick(3) == 0 => {
+                // A new name and PDF text: the search index changes with the documents.
+                let course = self.course;
+                let title = format!("Kurs {}", self.seq);
+                self.step(Effect::default(), |core| {
+                    core.run(
+                        &CourseRename {
+                            session,
+                            course,
+                            title,
+                        },
+                        None,
+                    )
+                });
+                // The PDF the imported slides show (none in a fresh directory: then no page
+                // shows it, and the text waits for nothing).
+                let pdf = paigares_model::Hash::of(&paigares_import_v03::synth::tiny_pdf(&[
+                    (595, 842),
+                    (842, 595),
+                ]));
+                let pages = vec![
+                    vec![paigares_model::search::PdfLine {
+                        text: format!("Folie {} Pumpinglemma", self.seq),
+                        rect: [0, 0, 100, 10],
+                    }];
+                    2
+                ];
+                self.call(&Effect::default(), |core| {
+                    core.run(
+                        &paigares_model::search::SearchSetPdfText {
+                            session,
+                            pdf,
+                            pages,
+                        },
+                        None,
+                    )
+                });
+                // Background indexing, as at a quiet moment: a kill may land inside it.
+                self.core.index_step(2);
+            }
+            96 if self.pick(4) == 0 && self.sections.len() > 1 => {
+                // A lecture to the trash: its pages leave the search, their ink stays.
+                let course = self.course;
+                let at = self.pick(self.sections.len());
+                let section = self.sections[at];
+                if self.step(Effect::default(), |core| {
+                    core.run(
+                        &SectionTrash {
+                            session,
+                            course,
+                            section,
+                        },
+                        None,
+                    )
+                }) {
+                    self.sections.retain(|s| *s != section);
+                    self.pages.retain(|(s, _)| *s != section);
+                }
+            }
             96 => {
                 let section = SectionId(self.id());
                 let course = self.course;
@@ -555,8 +614,17 @@ fn inspect(dir: &Path, known: &Ink, totals: &mut Totals) -> Ink {
             backing.db().integrity_ok().expect("integrity_check runs"),
             "SQLite is damaged"
         );
+        assert!(
+            backing
+                .db()
+                .search_integrity_ok()
+                .expect("the search check runs"),
+            "the full-text index or its words disagree with the entries"
+        );
     }
     let core = open(dir);
+    // The search index on disk is exactly what the documents say.
+    core.check_search_index().expect("the search index");
     let mut pages: BTreeSet<DocId> = known.keys().copied().collect();
     let mut summaries: BTreeMap<DocId, PageSummary> = BTreeMap::new();
     for course in core
@@ -757,7 +825,26 @@ fn parent() {
 
     // The long run: one data directory, every child continues where the last one died.
     let dir = tempfile::tempdir().expect("a temporary directory");
-    let mut expected = Ink::new();
+    // A course from 0.3 with PDF slides comes first, so the child writes on pages that show a
+    // PDF and hands over that PDF's text: the kills also hit indexing those pages.
+    let mut expected = {
+        let v03 = tempfile::tempdir().expect("a temporary directory");
+        paigares_import_v03::synth::write(v03.path(), true).expect("a 0.3 library");
+        let core = open(dir.path());
+        let session = core.run(&SessionOpen {}, None).expect("a session").session;
+        let report = core
+            .run(
+                &paigares_model::import::ImportV03 {
+                    session,
+                    root: v03.path().to_string_lossy().into_owned(),
+                },
+                None,
+            )
+            .expect("the import");
+        assert!(report.ok, "{}", report.text());
+        drop(core);
+        inspect(dir.path(), &Ink::new(), &mut totals)
+    };
     let (resolved_before, kept, lost) = (
         totals.resolved,
         totals.in_flight_kept,

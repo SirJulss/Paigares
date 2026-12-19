@@ -7,9 +7,10 @@
 //! are never rewritten: a snapshot is written and the updates it covers are deleted in one
 //! transaction ([`Db::compact`]).
 
-use paigares_model::{DocId, Id};
+use paigares_model::{DocId, Hash, Id};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior, params};
 
+use crate::search::{self, IndexDoc, PdfLine};
 use crate::{Db, Seq, StoreError, Stored, UpdateMeta};
 
 /// A document in the catalogue: everything about it except its content.
@@ -96,6 +97,51 @@ pub enum Op {
         /// The value.
         value: Vec<u8>,
     },
+    /// Sets what a document contributes to the search index; it is no longer waiting.
+    Index(IndexDoc),
+    /// Writes part of a document's entries: its place and the first lines when `from` is 0
+    /// (the old entries go), then `count` lines of the page from line `from` on. With `last` the
+    /// document no longer waits; otherwise it still does, and the next part follows. A large
+    /// page so is indexed in short transactions.
+    IndexLines {
+        /// The document's place and source.
+        doc: IndexDoc,
+        /// The first line (0 starts over).
+        from: u32,
+        /// How many lines.
+        count: u32,
+        /// The document is complete with this part.
+        last: bool,
+    },
+    /// Removes a document from the search index; it is no longer waiting.
+    Unindex {
+        /// The document.
+        doc: DocId,
+    },
+    /// Marks a document as one the search index has not caught up with.
+    IndexDirty {
+        /// The document.
+        doc: DocId,
+        /// The document changed (otherwise only the text it shows).
+        reload: bool,
+    },
+    /// Stores the text of PDF pages line by line, in place of what those pages had. The
+    /// caller marks the documents that show them ([`Op::IndexDirty`]).
+    PdfText {
+        /// The PDF's hash.
+        pdf: Hash,
+        /// Pages (from 1) and their lines.
+        pages: Vec<(u32, Vec<PdfLine>)>,
+        /// The pages are all of the PDF: text of other pages goes.
+        whole: bool,
+    },
+    /// Deletes the text of every PDF that no indexed page shows, unless documents wait to be
+    /// indexed again (one of them may show it). The text of a PDF in `keep` stays (its blob is
+    /// stored: pages may show it later), unless a page showed it and went.
+    PdfGc {
+        /// PDFs whose text stays though no page shows them.
+        keep: Vec<Hash>,
+    },
 }
 
 fn id_of(bytes: Vec<u8>) -> rusqlite::Result<Id> {
@@ -164,10 +210,30 @@ impl Db {
         }
         let mut conn = self.conn();
         let tx = Transaction::new(&mut conn, TransactionBehavior::Immediate)?;
+        // PDFs that lost a page showing them: their text goes at the end unless another
+        // page shows them by then (a document written again in the same group).
+        let mut gone = Vec::new();
         for op in ops {
-            apply_one(&tx, op)?;
+            apply_one(&tx, op, &mut gone)?;
+        }
+        if !gone.is_empty() {
+            search::pdf_gc(&tx, Some(&gone), &[])?;
         }
         tx.commit()?;
+        drop(conn);
+        let searched = |op: &Op| {
+            matches!(
+                op,
+                Op::Index(_)
+                    | Op::IndexLines { .. }
+                    | Op::Unindex { .. }
+                    | Op::PdfGc { .. }
+                    | Op::Delete { .. }
+            )
+        };
+        if ops.iter().any(searched) {
+            self.forget_vocab();
+        }
         Ok(())
     }
 
@@ -236,7 +302,7 @@ impl Db {
     }
 }
 
-fn apply_one(tx: &Transaction<'_>, op: &Op) -> Result<(), StoreError> {
+fn apply_one(tx: &Transaction<'_>, op: &Op, gone: &mut Vec<Hash>) -> Result<(), StoreError> {
     match op {
         Op::Create {
             doc,
@@ -310,7 +376,19 @@ fn apply_one(tx: &Transaction<'_>, op: &Op) -> Result<(), StoreError> {
                 .execute([id])?;
             tx.prepare_cached("DELETE FROM docs WHERE id = ?1")?
                 .execute([id])?;
+            gone.extend(search::unindex(tx, *doc)?);
         }
+        Op::Index(doc) => gone.extend(search::index(tx, doc)?),
+        Op::IndexLines {
+            doc,
+            from,
+            count,
+            last,
+        } => gone.extend(search::index_lines(tx, doc, *from, *count, *last)?),
+        Op::Unindex { doc } => gone.extend(search::unindex(tx, *doc)?),
+        Op::IndexDirty { doc, reload } => search::dirty(tx, *doc, *reload)?,
+        Op::PdfText { pdf, pages, whole } => search::pdf_text(tx, *pdf, pages, *whole)?,
+        Op::PdfGc { keep } => search::pdf_gc(tx, None, keep)?,
         Op::KvPut { key, value } => {
             tx.prepare_cached(
                 "INSERT INTO device_kv(k, v) VALUES (?1, ?2)

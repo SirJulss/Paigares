@@ -17,6 +17,8 @@
 mod import;
 mod ink;
 mod read;
+mod search;
+pub use search::SLICE_LINES;
 mod sync;
 mod undo;
 mod write;
@@ -35,7 +37,7 @@ use paigares_model::wire::{Binary, CallFrame};
 use paigares_model::{ApiError, DocId, ErrorCode, Id, IdGenerator, SessionId, StrokeId, UserId};
 use serde::{Deserialize, Serialize};
 
-use crate::backing::{Backing, BackingError, DocMeta, Write};
+use crate::backing::{Backing, BackingError, DocMeta, IndexDoc, Write};
 use crate::bounds::Bounds;
 use crate::env::Env;
 use crate::journal::{ALONE, Change, Journal, Slot, Step};
@@ -152,6 +154,15 @@ pub(crate) struct Engine {
     private: DocId,
     device_prefs: DevicePrefs,
     catalogue: HashMap<DocId, DocMeta>,
+    /// What the search index holds for each document, as last saved.
+    index: HashMap<DocId, IndexDoc>,
+    /// Documents the index has not caught up with, and whether they changed (otherwise only
+    /// the PDF text they show); the same as on disk.
+    unindexed: HashMap<DocId, bool>,
+    /// The document being indexed in parts, and the line its next part starts at, of how many.
+    index_part: Option<(IndexDoc, u32, u32)>,
+    /// Slices of background indexing in a row whose save failed.
+    index_failures: u32,
     docs: HashMap<DocId, Loaded>,
     /// Courses whose leftovers were cleared and whose due trash was purged in this run.
     swept: HashSet<DocId>,
@@ -189,6 +200,7 @@ pub(crate) fn internal(e: impl std::fmt::Display) -> ApiError {
 fn storage(e: BackingError) -> ApiError {
     match e {
         BackingError::Full(_) => ApiError::new(ErrorCode::StorageFull),
+        BackingError::Unsupported => fail(ErrorCode::NotImplemented, "error.not_implemented"),
         BackingError::Other(m) => internal(m),
     }
 }
@@ -237,6 +249,10 @@ impl Engine {
             private: DocId::default(),
             device_prefs,
             catalogue: rows.into_iter().map(|m| (m.id, m)).collect(),
+            index: HashMap::new(),
+            unindexed: HashMap::new(),
+            index_part: None,
+            index_failures: 0,
             docs: HashMap::new(),
             swept: HashSet::new(),
             sessions: HashMap::new(),
@@ -258,6 +274,10 @@ impl Engine {
         // Both documents must load and pass their checks, or the core does not start.
         engine.doc(engine.library)?;
         engine.doc(engine.private)?;
+        // The index as saved; what waits is indexed at quiet moments, never here.
+        let state = engine.backing.search_state().map_err(storage)?;
+        engine.index = state.docs.into_iter().map(|d| (d.owner, d)).collect();
+        engine.unindexed = state.dirty.into_iter().collect();
         // Housekeeping; if it cannot be saved now it runs again at the next start.
         engine.begin();
         if let Err(e) = engine.sweep_library() {
@@ -308,7 +328,7 @@ impl Engine {
             key: IDENTITY_KEY.to_owned(),
             value: serde_json::to_vec(&identity).map_err(internal)?,
         });
-        self.backing.apply(writes).map_err(storage)?;
+        self.save(writes, &HashSet::new()).map_err(storage)?;
         self.catalogue = self
             .backing
             .catalogue()
@@ -385,9 +405,10 @@ impl Engine {
                 _ => None,
             })
             .collect();
-        if !batch.writes.is_empty()
-            && let Err(e) = self.backing.apply(std::mem::take(&mut batch.writes))
-        {
+        let mut touched: Vec<DocId> = batch.touched.iter().copied().collect();
+        touched.sort_unstable();
+        let checked = self.index_changes(&touched, &mut batch.writes);
+        if let Err(e) = self.save(std::mem::take(&mut batch.writes), &checked) {
             self.rollback(batch);
             return Err(storage(e));
         }
@@ -510,6 +531,20 @@ impl Engine {
             l.used = self.tick;
             return Ok(l.doc.clone());
         }
+        let doc = self.load_checked(id)?;
+        self.docs.insert(
+            id,
+            Loaded {
+                doc: doc.clone(),
+                used: self.tick,
+                bounds: HashMap::new(),
+            },
+        );
+        Ok(doc)
+    }
+
+    /// Reads a document from the backing and checks it, without keeping it in memory.
+    fn load_checked(&mut self, id: DocId) -> Result<LoroDoc, ApiError> {
         let kind = self
             .catalogue
             .get(&id)
@@ -531,14 +566,6 @@ impl Engine {
             }
         }
         check_doc(&doc, Some(kind)).map_err(|e| internal(format!("document {id}: {e}")))?;
-        self.docs.insert(
-            id,
-            Loaded {
-                doc: doc.clone(),
-                used: self.tick,
-                bounds: HashMap::new(),
-            },
-        );
         Ok(doc)
     }
 
@@ -1156,6 +1183,12 @@ impl Engine {
             // The browser build reads no folders.
             #[cfg(not(feature = "native"))]
             Call::ImportV03(_) => Err(fail(ErrorCode::NotImplemented, "error.not_implemented")),
+            Call::SearchFind(a) => json(&self.search_find(a)?),
+            Call::SearchSetPdfText(a) => {
+                self.search_set_pdf_text(a)?;
+                json(&())
+            }
+            Call::SearchRebuild(a) => json(&self.search_rebuild(a)?),
         }
     }
 

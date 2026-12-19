@@ -24,14 +24,21 @@ pub mod backup;
 mod blob;
 mod db;
 mod docs;
+mod search;
 
 use std::io::{Read, Seek};
 
 use paigares_model::{DocId, Hash, UserId};
 
 pub use blob::FsBlobStore;
+#[cfg(any(test, feature = "testing"))]
+pub use db::create_at_schema;
 pub use db::{Db, SCHEMA_VERSION, SchemaObject, expected_schema};
 pub use docs::{DocRow, Op};
+pub use search::{
+    INDEX_VERSION, IndexDoc, IndexSource, Label, PDF_PAGE_CHARS, PdfLine, Place, PlaceKind,
+    RankKey, SearchHit, SearchPage, SearchQuery, SearchState,
+};
 
 /// Position of an update in a document's local log.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
@@ -105,19 +112,6 @@ pub enum BlobState {
 pub trait ReadSeek: Read + Seek + Send {}
 
 impl<T: Read + Seek + Send> ReadSeek for T {}
-
-/// A search hit.
-#[derive(Clone, Debug, PartialEq)]
-pub struct SearchHit {
-    /// The course.
-    pub notebook: DocId,
-    /// The page, if the hit is on one.
-    pub page: Option<DocId>,
-    /// A short text around the match.
-    pub snippet: String,
-    /// BM25 with title bonus and recency; higher is better.
-    pub score: f32,
-}
 
 /// Errors of the storage layer.
 #[derive(Debug, thiserror::Error)]
@@ -210,10 +204,25 @@ pub trait BlobStore: Send + Sync {
     fn state(&self, hash: &Hash) -> BlobState;
 }
 
-/// Full-text search over readings, typed text, PDF text, titles and cards (FTS5 trigram).
+/// Full-text search over titles and PDF text (FTS5 trigram); readings, typed text and cards
+/// follow with Test 3.
 pub trait SearchIndex: Send + Sync {
-    /// The best hits for `query`, at most `limit`.
-    fn query(&self, query: &str, limit: u32) -> Result<Vec<SearchHit>, StoreError>;
+    /// The hits for `query`; `rank` orders hits of the same score and drops some.
+    fn query(
+        &self,
+        query: &SearchQuery<'_>,
+        rank: &mut dyn FnMut(&Place) -> Option<RankKey>,
+    ) -> Result<SearchPage, StoreError>;
+}
+
+impl SearchIndex for Db {
+    fn query(
+        &self,
+        query: &SearchQuery<'_>,
+        rank: &mut dyn FnMut(&Place) -> Option<RankKey>,
+    ) -> Result<SearchPage, StoreError> {
+        self.search(query, rank)
+    }
 }
 
 /// Settings that belong to this device and never sync: UI language, where handwriting is read,

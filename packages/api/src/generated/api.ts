@@ -36,6 +36,11 @@ import type {
   Purged,
   Redo,
   Restored,
+  SearchFind,
+  SearchRebuild,
+  SearchRebuilt,
+  SearchResults,
+  SearchSetPdfText,
   SectionCreate,
   SectionCreated,
   SectionTrash,
@@ -119,6 +124,12 @@ export interface Api {
    * the result.
    */
   'import.legacy': { req: ImportV03; res: ImportReport };
+  /** Searches titles and PDF text. */
+  'search.find': { req: SearchFind; res: SearchResults };
+  /** Hands over the text of a PDF's pages for search. */
+  'search.set_pdf_text': { req: SearchSetPdfText; res: null };
+  /** Builds the search index again from the documents. */
+  'search.rebuild': { req: SearchRebuild; res: SearchRebuilt };
 }
 
 /** The wire name of an operation. */
@@ -167,6 +178,9 @@ export const OPS: { readonly [K in OpName]: OpInfo } = {
   'trash.purge': { kind: 'command', bytesIn: false, bytesOut: false, undo: false },
   'trash.empty': { kind: 'command', bytesIn: false, bytesOut: false, undo: false },
   'import.legacy': { kind: 'command', bytesIn: false, bytesOut: false, undo: false },
+  'search.find': { kind: 'query', bytesIn: false, bytesOut: false, undo: false },
+  'search.set_pdf_text': { kind: 'command', bytesIn: false, bytesOut: false, undo: false },
+  'search.rebuild': { kind: 'command', bytesIn: false, bytesOut: false, undo: false },
 };
 
 /** Limits of the contract (crates/model/src/ops.rs). */
@@ -179,4 +193,10 @@ export const LIMITS = {
   undoLimit: 200,
   /** Days an item stays in the trash. */
   trashDays: 30,
+  /** Search hits per page. */
+  searchPage: 50,
+  /** Characters of a search query that count. */
+  queryMax: 200,
+  /** Letters or digits the longest word of a search query needs to find anything. */
+  queryMin: 2,
 } as const;

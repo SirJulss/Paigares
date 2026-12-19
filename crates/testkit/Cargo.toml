@@ -17,6 +17,8 @@ paigares-model.workspace = true
 [dev-dependencies]
 paigares-core = { workspace = true, features = ["native"] }
 paigares-doc.workspace = true
+paigares-import-v03.workspace = true
+serde_json.workspace = true
 paigares-store.workspace = true
 paigares-sync.workspace = true
 proptest.workspace = true
@@ -32,6 +34,11 @@ harness = false
 # `cargo run --release -p paigares-testkit --example budgets -- --check`.
 [[example]]
 name = "budgets"
+
+# Measures budget row 13 (search over 2,000 pages) on a synthetic semester:
+# `cargo run --release -p paigares-testkit --example search_budget -- --check`.
+[[example]]
+name = "search_budget"
 
 [lints]
 workspace = true

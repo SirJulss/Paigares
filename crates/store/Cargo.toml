@@ -13,10 +13,15 @@ paigares-model.workspace = true
 rusqlite.workspace = true
 blake3.workspace = true
 thiserror.workspace = true
+unicode-normalization.workspace = true
 
 # Opening backup files without following links or waiting on pipes (ADR-0044).
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
+
+[features]
+# Helpers for tests in other crates: a database file of an earlier schema.
+testing = []
 
 [dev-dependencies]
 tempfile.workspace = true

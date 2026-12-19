@@ -23,6 +23,23 @@ use crate::{Core, EventSink, Reply, Request};
 pub const GROUP_MAX: usize = 64;
 /// Longest time the core collects calls for one group before it saves them.
 pub const GROUP_WINDOW: Duration = Duration::from_millis(20);
+/// Background work (the search index catching up) waits this long after the last call: while
+/// someone writes, calls come more often, and the work stays out of their way.
+pub const QUIET: Duration = Duration::from_millis(300);
+/// Longest slice of background work. A call that arrives during one waits at most this long
+/// (plan, budget row 9: a stroke is saved within 50 ms).
+pub const SLICE_MS: u64 = 8;
+/// Longest wait before background work is tried again after failed slices (a full disk): the
+/// wait doubles from [`QUIET`] with every failure in a row, up to this.
+pub const BACKOFF_MAX: Duration = Duration::from_secs(60);
+
+/// How long background work rests after `failures` failed slices in a row.
+fn backoff(failures: u32) -> Duration {
+    if failures == 0 {
+        return Duration::ZERO;
+    }
+    QUIET.saturating_mul(1 << failures.min(16)).min(BACKOFF_MAX)
+}
 
 /// What the resolver and the waiter share.
 struct Slot<T> {
@@ -199,9 +216,27 @@ impl CoreHandle {
 
 fn run(core: &Core, rx: &Receiver<Message>) {
     let mut held: Option<Message> = None;
+    // Background work starts no earlier than this: a while after the last call, longer after
+    // failed slices.
+    let mut next_slice = Instant::now() + QUIET;
     loop {
         let first = match held.take() {
             Some(m) => m,
+            // Nothing queued and work waiting: a slice of it once it has been quiet for a
+            // while, and only between calls. With nothing waiting the thread sleeps until the
+            // next call, so an idle core never wakes.
+            None if core.index_pending() > 0 => {
+                match rx.recv_timeout(next_slice.saturating_duration_since(Instant::now())) {
+                    Ok(m) => m,
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        core.index_step(SLICE_MS);
+                        // A failed slice is not tried again at once: that would spin.
+                        next_slice = Instant::now() + backoff(core.index_failures());
+                        continue;
+                    }
+                    Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                }
+            }
             None => match rx.recv() {
                 Ok(m) => m,
                 Err(_) => return,
@@ -243,6 +278,7 @@ fn run(core: &Core, rx: &Receiver<Message>) {
         for (resolver, reply) in resolvers.into_iter().zip(replies) {
             resolver.resolve(reply);
         }
+        next_slice = next_slice.max(Instant::now() + QUIET);
     }
 }
 
@@ -252,6 +288,47 @@ mod tests {
     use std::task::Wake;
 
     use super::*;
+
+    #[test]
+    fn a_failing_slice_waits_longer_each_time() {
+        use crate::{MemoryBacking, Options, SystemEnv};
+        use paigares_model::ops::{CourseCreate, SessionOpen};
+        use paigares_model::search::SearchRebuild;
+        use paigares_model::{CoreRole, DocId, Id, SectionId};
+
+        let backing = MemoryBacking::new();
+        let core = Core::with(
+            CoreRole::Device,
+            Box::new(backing.clone()),
+            Arc::new(SystemEnv),
+            Options::default(),
+        )
+        .unwrap();
+        let session = core.run(&SessionOpen {}, None).unwrap().session;
+        core.run(
+            &CourseCreate {
+                session,
+                id: DocId(Id::from_u128(1)),
+                section: SectionId(Id::from_u128(2)),
+                title: "Kurs".into(),
+            },
+            None,
+        )
+        .unwrap();
+        core.run(&SearchRebuild { session }, None).unwrap();
+        assert!(core.index_pending() > 0);
+        // The disk is full: every save fails from now on.
+        backing.fail_always(Some(crate::BackingError::Other("disk full".into())));
+        let before = backing.applies();
+        let handle = CoreHandle::spawn(Arc::new(core));
+        std::thread::sleep(Duration::from_millis(1500));
+        let tried = backing.applies() - before;
+        // After 300 ms quiet, then 600 ms, then 1,200 ms: two tries, not a spin.
+        assert!((1..=4).contains(&tried), "{tried} tries in 1.5 s");
+        drop(handle);
+        assert_eq!(backoff(1), QUIET * 2);
+        assert_eq!(backoff(40), BACKOFF_MAX);
+    }
 
     type Answer = Pin<Box<Pending<u32>>>;
 

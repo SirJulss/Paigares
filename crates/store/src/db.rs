@@ -3,15 +3,16 @@
 use std::fs::File;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
+use crate::search::text::Vocab;
 use crate::{DeviceKv, StoreError};
 
 /// Forward migrations; entry `i` moves `user_version` from `i` to `i + 1`. Later milestones add
-/// the blob, search, derived and job tables of architecture §5.1.
+/// the blob, derived and job tables of architecture §5.1.
 const MIGRATIONS: &[&str] = &[
     // 1: replica metadata (schema, instance id, device id) and device-local settings.
     "CREATE TABLE meta(k TEXT PRIMARY KEY, v BLOB);
@@ -32,6 +33,38 @@ const MIGRATIONS: &[&str] = &[
      CREATE INDEX docs_parent ON docs(parent);
      CREATE TABLE updates(doc BLOB NOT NULL, seq INT NOT NULL, data BLOB NOT NULL,
        peer INT NOT NULL, at INT NOT NULL, PRIMARY KEY(doc, seq)) WITHOUT ROWID;",
+    // 3: the search index (architecture §5.3, `crate::search`). `search_doc` is what each
+    // document contributes, `pdf_text` the extracted text of PDF pages line by line (source
+    // data), `search_src` one entry per title or PDF line with its words in `norm`, `search_fts`
+    // the trigram index over `norm`, `search_vocab` the words with their counts, and
+    // `search_dirty` the documents the index has not caught up with (`reload`: the document
+    // changed, not only its text), and `pdf_gone` the PDFs that lost their last showing page
+    // while others waited (their text goes at the next full sweep). Every document is waiting at
+    // first, so a database from before the index is indexed in the background, never while it
+    // opens.
+    "CREATE TABLE search_doc(
+       owner BLOB PRIMARY KEY, kind INT NOT NULL, course BLOB NOT NULL, page BLOB,
+       title TEXT, pdf BLOB, pdf_page INT) WITHOUT ROWID;
+     CREATE INDEX search_doc_pdf ON search_doc(pdf) WHERE pdf IS NOT NULL;
+     CREATE TABLE pdf_text(pdf BLOB NOT NULL, page INT NOT NULL, line INT NOT NULL,
+       text TEXT NOT NULL, x0 INT NOT NULL, y0 INT NOT NULL, x1 INT NOT NULL, y1 INT NOT NULL,
+       PRIMARY KEY(pdf, page, line)) WITHOUT ROWID;
+     CREATE TABLE search_src(id INTEGER PRIMARY KEY, owner BLOB NOT NULL, text TEXT NOT NULL,
+       norm TEXT NOT NULL, x0 INT, y0 INT, x1 INT, y1 INT);
+     CREATE INDEX search_src_owner ON search_src(owner);
+     CREATE VIRTUAL TABLE search_fts USING fts5(norm, content='search_src', content_rowid='id',
+       tokenize='trigram');
+     CREATE TRIGGER search_src_ai AFTER INSERT ON search_src BEGIN
+       INSERT INTO search_fts(rowid, norm) VALUES (new.id, new.norm);
+     END;
+     CREATE TRIGGER search_src_ad AFTER DELETE ON search_src BEGIN
+       INSERT INTO search_fts(search_fts, rowid, norm) VALUES ('delete', old.id, old.norm);
+     END;
+     CREATE TABLE search_vocab(word TEXT PRIMARY KEY, n INT NOT NULL) WITHOUT ROWID;
+     CREATE TABLE search_dirty(owner BLOB PRIMARY KEY, reload INT NOT NULL) WITHOUT ROWID;
+     CREATE TABLE pdf_gone(pdf BLOB PRIMARY KEY) WITHOUT ROWID;
+     INSERT INTO search_dirty(owner, reload) SELECT id, 1 FROM docs;
+     INSERT INTO meta(k, v) VALUES ('search.version', 1);",
 ];
 
 /// The newest schema version this build knows.
@@ -43,6 +76,8 @@ pub struct Db {
     conn: Mutex<Connection>,
     /// The file, for housekeeping beside it; `None` in memory.
     path: Option<PathBuf>,
+    /// The search index's words, loaded on the first search and dropped when they change.
+    pub(crate) vocab: Mutex<Option<Arc<Vocab>>>,
     /// Holds the lock on `<file>.lock` while the database is open.
     _lock: Option<File>,
 }
@@ -154,6 +189,7 @@ impl Db {
             // No housekeeping on a database opened for reading.
             path: None,
             _lock: None,
+            vocab: Mutex::new(None),
         })
     }
 
@@ -186,10 +222,12 @@ impl Db {
             "PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF;",
         )?;
         migrate(&conn)?;
-        conn.set_prepared_statement_cache_capacity(32);
+        crate::search::upgrade(&conn)?;
+        conn.set_prepared_statement_cache_capacity(64);
         Ok(Db {
             conn: Mutex::new(conn),
             path,
+            vocab: Mutex::new(None),
             _lock: lock,
         })
     }
@@ -336,6 +374,24 @@ pub fn expected_schema(version: u32) -> Result<Vec<SchemaObject>, StoreError> {
 
 pub(crate) fn user_version(conn: &Connection) -> Result<u32, StoreError> {
     Ok(conn.query_row("PRAGMA user_version", [], |r| r.get(0))?)
+}
+
+/// Creates a database file with the schema of an earlier version (`version` migrations), for
+/// tests that open what an older build left. Only with the feature `testing`.
+#[cfg(any(test, feature = "testing"))]
+pub fn create_at_schema(path: &Path, version: u32) -> Result<(), StoreError> {
+    let conn = Connection::open(path)?;
+    let mode: String = conn.query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0))?;
+    if !mode.eq_ignore_ascii_case("wal") {
+        return Err(StoreError::NoWal(mode));
+    }
+    for (v, sql) in (1u32..).zip(MIGRATIONS).take(version as usize) {
+        let tx = Transaction::new_unchecked(&conn, TransactionBehavior::Immediate)?;
+        tx.execute_batch(sql)?;
+        tx.pragma_update(None, "user_version", v)?;
+        tx.commit()?;
+    }
+    Ok(())
 }
 
 fn migrate(conn: &Connection) -> Result<(), StoreError> {
