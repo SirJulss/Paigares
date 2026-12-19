@@ -22,6 +22,8 @@
 //! index, routing of recognition jobs, accounts and access control on the hub.
 
 mod backing;
+#[cfg(feature = "native")]
+pub mod backup;
 mod bounds;
 mod engine;
 mod env;

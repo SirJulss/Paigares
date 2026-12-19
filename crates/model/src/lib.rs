@@ -15,6 +15,8 @@
 //! - [`ops`]: the commands, queries and events of Test 1 (the `api!` list), the contract
 //!   between the Svelte UI and the core (`docs/api/test1.md`).
 //! - [`import`]: the 0.3 import command and its report.
+//! - [`backup`]: backups of a data directory (`paigares backup`, `verify`, `restore`): the
+//!   requests, the manifest and the reports.
 //! - [`wire`]: the bytes of that contract: the call frame and the ink batch v1.
 //!
 //! Rust returns error codes and parameters, never UI text; the UI translates `msg_key` with
@@ -23,6 +25,7 @@
 //! to these types. The crate builds for wasm32.
 
 pub mod api;
+pub mod backup;
 pub mod cancel;
 pub mod capabilities;
 #[cfg(feature = "ts")]

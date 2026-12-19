@@ -25,6 +25,48 @@ enum Command {
     /// on that data directory first.
     #[command(name = "import-v03")]
     ImportV03(ImportArgs),
+    /// Back up a data directory while the app or the server may be running: one consistent copy
+    /// of the database, every blob and a manifest with their BLAKE3 hashes. The backup appears
+    /// under TARGET only when it is complete.
+    Backup(BackupArgs),
+    /// Check a backup: the manifest, every hash, the database's integrity, every document and
+    /// every blob the documents need. Exits 0 when all is good, 1 on a defect, 2 when the check
+    /// cannot run.
+    Verify(VerifyArgs),
+    /// Check a backup, then make it the data directory. Close the app or stop the server on
+    /// that directory first.
+    Restore(RestoreArgs),
+}
+
+#[derive(Debug, Args)]
+struct BackupArgs {
+    /// The data directory (the app's `PAIGARES_DATA_DIR`, or the server's data directory).
+    #[arg(value_name = "DATA")]
+    data: PathBuf,
+    /// Where the backup goes; must not exist yet.
+    #[arg(value_name = "TARGET")]
+    target: PathBuf,
+}
+
+#[derive(Debug, Args)]
+struct VerifyArgs {
+    /// The backup directory.
+    #[arg(value_name = "BACKUP")]
+    backup: PathBuf,
+}
+
+#[derive(Debug, Args)]
+struct RestoreArgs {
+    /// The backup directory.
+    #[arg(value_name = "BACKUP")]
+    backup: PathBuf,
+    /// The data directory to restore into; it must be missing or empty.
+    #[arg(value_name = "DATA")]
+    data: PathBuf,
+    /// Restore into a data directory that is not empty: it is moved aside to
+    /// `<DATA>.before-restore-<time>`, never deleted.
+    #[arg(long)]
+    replace: bool,
 }
 
 #[derive(Debug, Args)]
@@ -61,6 +103,93 @@ fn main() -> ExitCode {
     match cli.command {
         Command::Serve(args) => run_serve(args),
         Command::ImportV03(args) => run_import(args),
+        Command::Backup(args) => run_backup(args),
+        Command::Verify(args) => run_verify(args),
+        Command::Restore(args) => run_restore(args),
+    }
+}
+
+fn path(p: &std::path::Path) -> String {
+    p.to_string_lossy().into_owned()
+}
+
+/// Says why a backup command could not run; exit code 2.
+fn cannot(what: &str, e: &paigares_model::ApiError) -> ExitCode {
+    let why = match e.msg_key.as_str() {
+        "error.backup_no_database" => "the data directory holds no Paigares database".to_owned(),
+        "error.backup_target_exists" => "the target exists already".to_owned(),
+        "error.backup_parent_missing" => "the directory it goes into does not exist".to_owned(),
+        "error.backup_not_found" => "the backup directory does not exist".to_owned(),
+        "error.restore_in_use" => {
+            "the data directory is in use; close the app or stop the server first".to_owned()
+        }
+        "error.restore_not_empty" => {
+            "the data directory is not empty; add --replace to move it aside".to_owned()
+        }
+        "error.restore_not_a_directory" => "the data path is not a directory".to_owned(),
+        "error.backup_changed" => "the backup changed while it was copied".to_owned(),
+        _ => format!("{e} {:?}", e.params),
+    };
+    eprintln!("paigares: {what}: {why}");
+    ExitCode::from(2)
+}
+
+/// Exit codes: 0 when the backup is complete, 1 when a blob in the data directory is damaged
+/// (the backup keeps it as it is), 2 when no backup was written.
+fn run_backup(args: BackupArgs) -> ExitCode {
+    use paigares_model::backup::BackupCreate;
+    match paigares_core::backup::backup(&BackupCreate {
+        data: path(&args.data),
+        target: path(&args.target),
+    }) {
+        Ok(report) => {
+            print!("{}", report.text());
+            if report.defects.is_empty() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        Err(e) => cannot("the backup failed", &e),
+    }
+}
+
+/// Exit codes: 0 when the backup is good, 1 on a defect, 2 when the check cannot run.
+fn run_verify(args: VerifyArgs) -> ExitCode {
+    use paigares_model::backup::BackupVerify;
+    match paigares_core::backup::verify(&BackupVerify {
+        backup: path(&args.backup),
+    }) {
+        Ok(report) => {
+            print!("{}", report.text());
+            if report.ok {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        Err(e) => cannot("the check could not run", &e),
+    }
+}
+
+/// Exit codes: 0 when restored, 1 when the backup has a defect (nothing changed), 2 when the
+/// restore cannot run (nothing changed).
+fn run_restore(args: RestoreArgs) -> ExitCode {
+    use paigares_model::backup::BackupRestore;
+    match paigares_core::backup::restore(&BackupRestore {
+        backup: path(&args.backup),
+        data: path(&args.data),
+        replace: args.replace,
+    }) {
+        Ok(report) => {
+            print!("{}", report.text());
+            if report.restored {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        Err(e) => cannot("the restore failed", &e),
     }
 }
 

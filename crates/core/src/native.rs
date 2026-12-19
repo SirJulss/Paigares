@@ -52,7 +52,7 @@ const fn kind_code(kind: DocKind) -> u8 {
     }
 }
 
-fn kind_of(code: u8) -> Option<DocKind> {
+pub(crate) fn kind_of(code: u8) -> Option<DocKind> {
     DocKind::ALL.into_iter().find(|k| kind_code(*k) == code)
 }
 

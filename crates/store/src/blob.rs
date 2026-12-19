@@ -97,7 +97,7 @@ impl BlobStore for FsBlobStore {
 }
 
 /// Creates `dir` and its missing parents, owner-only on Unix.
-fn create_private_dir(dir: &Path) -> io::Result<()> {
+pub fn create_private_dir(dir: &Path) -> io::Result<()> {
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
