@@ -21,6 +21,8 @@ pub(crate) const MAX_WORDS: usize = 12;
 pub(crate) const SNIPPET: usize = 120;
 /// A title ranks this much above other text with the same match.
 pub(crate) const TITLE_BONUS: i64 = 5;
+/// The best score a line can get without the title bonus.
+pub(crate) const SCORE_MAX: i64 = 100;
 
 // ------------------------------------------------------------------ characters as Python sees them
 
@@ -411,7 +413,7 @@ impl Query {
             self.phrase(text)
         };
         let s = if exact {
-            100 // the whole query as it stands, word for word
+            SCORE_MAX // the whole query as it stands, word for word
         } else if start {
             90 // the whole query, the last word only begun
         } else if hows.iter().all(|h| h.0 == 0) {

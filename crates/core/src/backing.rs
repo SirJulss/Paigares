@@ -104,6 +104,19 @@ pub enum Write {
     },
     /// Sets what a document contributes to the search index; it no longer waits.
     Index(IndexDoc),
+    /// Writes part of a document's entries: its place and the old entries' removal when
+    /// `from` is 0, then `count` lines of its PDF page from line `from` on. With `last` it no
+    /// longer waits. A page with many lines is so indexed in several short transactions.
+    IndexLines {
+        /// The document's place and source.
+        doc: IndexDoc,
+        /// The first line (0 starts over).
+        from: u32,
+        /// How many lines.
+        count: u32,
+        /// The document is complete with this part.
+        last: bool,
+    },
     /// Removes a document from the search index; it no longer waits.
     Unindex {
         /// The document.
@@ -125,8 +138,13 @@ pub enum Write {
         /// These are all pages of the PDF: the text of any other page goes.
         whole: bool,
     },
-    /// Deletes the text of PDFs no indexed page shows (once nothing changed waits).
-    PdfGc,
+    /// Deletes the text of PDFs no indexed page shows (once nothing changed waits), except
+    /// that of the PDFs in `keep` (stored blobs a page may show later) that no page showed
+    /// before.
+    PdfGc {
+        /// PDFs whose blob is stored.
+        keep: Vec<Hash>,
+    },
 }
 
 /// A line of text on a PDF page, with its rectangle (x0, y0, x1, y1 in points of the page as
@@ -298,6 +316,15 @@ pub trait Backing: Send {
     fn search_state(&mut self) -> Result<IndexState, BackingError> {
         Ok(IndexState::default())
     }
+    /// How many lines of a PDF page's text are stored.
+    fn pdf_line_count(&mut self, pdf: &Hash, page: u32) -> Result<u32, BackingError> {
+        let _ = (pdf, page);
+        Ok(0)
+    }
+    /// PDFs with stored text that no indexed document shows.
+    fn pdf_orphans(&mut self) -> Result<Vec<Hash>, BackingError> {
+        Ok(Vec::new())
+    }
     /// Searches the index. Storage without full-text search refuses.
     fn search(
         &mut self,
@@ -326,6 +353,7 @@ struct MemState {
     pdf_text: BTreeMap<(Hash, u32), Vec<PdfLine>>,
     applies: u64,
     fail_at: Option<(u64, BackingError)>,
+    fail_always: Option<BackingError>,
 }
 
 /// Storage in memory. Clones share the same data, so a test "restarts" by opening a new core
@@ -347,6 +375,12 @@ impl MemoryBacking {
     pub fn fail_apply(&self, n: u64, error: BackingError) {
         let mut s = self.state();
         s.fail_at = Some((s.applies + n, error));
+    }
+
+    /// Makes every [`Backing::apply`] fail with `error` from now on (a full disk), or no more
+    /// with `None`.
+    pub fn fail_always(&self, error: Option<BackingError>) {
+        self.state().fail_always = error;
     }
 
     /// How many groups were applied (failed ones included).
@@ -375,6 +409,9 @@ impl Backing for MemoryBacking {
     fn apply(&mut self, writes: Vec<Write>) -> Result<(), BackingError> {
         let mut s = self.state();
         s.applies += 1;
+        if let Some(error) = s.fail_always.clone() {
+            return Err(error);
+        }
         if let Some((at, error)) = s.fail_at.clone()
             && at == s.applies
         {
@@ -400,10 +437,11 @@ impl Backing for MemoryBacking {
                 }
                 Write::KvPut { .. }
                 | Write::Index(_)
+                | Write::IndexLines { .. }
                 | Write::Unindex { .. }
                 | Write::IndexDirty { .. }
                 | Write::PdfText { .. }
-                | Write::PdfGc => {}
+                | Write::PdfGc { .. } => {}
             }
         }
         for w in writes {
@@ -470,6 +508,16 @@ impl Backing for MemoryBacking {
                     s.dirty.remove(&d.owner);
                     s.index.insert(d.owner, d);
                 }
+                Write::IndexLines {
+                    doc, from, last, ..
+                } => {
+                    if last {
+                        s.dirty.remove(&doc.owner);
+                    }
+                    if from == 0 || last {
+                        s.index.insert(doc.owner, doc);
+                    }
+                }
                 Write::Unindex { doc } => {
                     s.index.remove(&doc);
                     s.dirty.remove(&doc);
@@ -486,7 +534,7 @@ impl Backing for MemoryBacking {
                         s.pdf_text.insert((pdf, page), lines);
                     }
                 }
-                Write::PdfGc => {
+                Write::PdfGc { keep } => {
                     if !s.dirty.values().any(|&r| r) {
                         let shown: std::collections::BTreeSet<Hash> = s
                             .index
@@ -496,7 +544,8 @@ impl Backing for MemoryBacking {
                                 IndexSource::Title(_) => None,
                             })
                             .collect();
-                        s.pdf_text.retain(|(p, _), _| shown.contains(p));
+                        s.pdf_text
+                            .retain(|(p, _), _| shown.contains(p) || keep.contains(p));
                     }
                 }
             }
@@ -536,6 +585,31 @@ impl Backing for MemoryBacking {
 
     fn blob_has(&mut self, hash: &Hash) -> Result<bool, BackingError> {
         Ok(self.state().blobs.contains_key(hash))
+    }
+
+    fn pdf_line_count(&mut self, pdf: &Hash, page: u32) -> Result<u32, BackingError> {
+        let s = self.state();
+        Ok(s.pdf_text.get(&(*pdf, page)).map_or(0, |l| l.len() as u32))
+    }
+
+    fn pdf_orphans(&mut self) -> Result<Vec<Hash>, BackingError> {
+        let s = self.state();
+        let shown: std::collections::BTreeSet<Hash> = s
+            .index
+            .values()
+            .filter_map(|d| match d.source {
+                IndexSource::Pdf { blob, .. } => Some(blob),
+                IndexSource::Title(_) => None,
+            })
+            .collect();
+        let mut out: Vec<Hash> = s
+            .pdf_text
+            .keys()
+            .map(|(p, _)| *p)
+            .filter(|p| !shown.contains(p))
+            .collect();
+        out.dedup();
+        Ok(out)
     }
 
     fn search_state(&mut self) -> Result<IndexState, BackingError> {

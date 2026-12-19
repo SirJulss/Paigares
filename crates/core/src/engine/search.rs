@@ -36,9 +36,9 @@ use crate::backing::{
     BackingError, HitPlace, HitWhat, IndexDoc, IndexSource, PdfLine, SearchArgs, Write,
 };
 
-/// The documents of one slice of [`Engine::index_step`] at most, so a slice of quick
-/// documents still ends.
-const SLICE_DOCS: usize = 256;
+/// Lines of a PDF page saved in one transaction of [`Engine::index_step`]: a page with more is
+/// indexed in parts, so no save of a slice takes long and a slice can stop between them.
+pub const SLICE_LINES: u32 = 32;
 
 /// A page's place for the order of hits: its position in the course, its lecture and number.
 struct PagePlace {
@@ -154,7 +154,17 @@ impl Engine {
                 writes.push(Write::IndexDirty { doc, reload });
             }
         }
+        // A document indexed in parts starts over when it or any PDF text changes.
+        let restart = self.index_part.as_ref().is_some_and(|(part, _, _)| {
+            let id = part.owner;
+            effect.waiting.contains_key(&id)
+                || effect.set.iter().any(|(d, _)| *d == id)
+                || writes.iter().any(|w| matches!(w, Write::PdfText { .. }))
+        });
         self.backing.apply(writes)?;
+        if restart {
+            self.index_part = None;
+        }
         for (id, doc) in effect.set {
             self.unindexed.remove(&id);
             match doc {
@@ -202,11 +212,16 @@ impl Engine {
                     waiting.remove(doc);
                     place(*doc, None, &mut set);
                 }
-                Write::Index(d) => {
+                Write::Index(d)
+                | Write::IndexLines {
+                    doc: d, last: true, ..
+                } => {
                     changed.remove(&d.owner);
                     waiting.remove(&d.owner);
                     place(d.owner, Some(d.clone()), &mut set);
                 }
+                // A part: the document still waits.
+                Write::IndexLines { last: false, .. } => {}
                 Write::IndexDirty { doc, reload } => {
                     *waiting.entry(*doc).or_insert(*reload) |= *reload;
                 }
@@ -231,7 +246,7 @@ impl Engine {
                 Write::Summary { .. }
                 | Write::HubSeq { .. }
                 | Write::KvPut { .. }
-                | Write::PdfGc => {}
+                | Write::PdfGc { .. } => {}
             }
         }
         for doc in changed {
@@ -275,48 +290,104 @@ impl Engine {
         self.unindexed.len()
     }
 
-    /// One slice of background indexing: documents that wait, for about `budget_ms`, saved in
-    /// one transaction. Answers how many still wait. A document that cannot be read leaves the
-    /// index (it is not searchable) rather than waiting for ever.
+    /// Slices of background indexing in a row whose save failed.
+    pub(crate) fn index_failures(&self) -> u32 {
+        self.index_failures
+    }
+
+    /// One slice of background indexing: documents that wait, until `budget_ms` milliseconds
+    /// are spent, at least one save. Every document is its own short transaction, and a page
+    /// with more than [`SLICE_LINES`] lines is saved in parts, so the time a slice holds the
+    /// core is about its budget plus one part. Answers how many still wait. A document that
+    /// cannot be read leaves the index (it is not searchable) rather than waiting for ever. A
+    /// failed save ends the slice; [`Engine::index_failures`] counts it.
     pub(crate) fn index_step(&mut self, budget_ms: u64) -> usize {
-        if self.unindexed.is_empty() {
-            return 0;
-        }
         let started = self.env.now_ms();
-        // Courses first: a few titles make the library searchable early.
-        let mut queue: Vec<(DocId, bool)> = self.unindexed.iter().map(|(d, r)| (*d, *r)).collect();
-        queue.sort_by_key(|(id, _)| {
+        while !self.unindexed.is_empty() {
+            let write = self.index_next();
+            if self.save(vec![write], &HashSet::new()).is_err() {
+                self.index_failures = self.index_failures.saturating_add(1);
+                self.index_part = None;
+                return self.unindexed.len();
+            }
+            self.index_failures = 0;
+            if self.unindexed.is_empty() {
+                // Caught up: text of PDFs no page shows goes, unless its blob is stored and no
+                // page showed it yet (its pages may come later).
+                let keep: Vec<_> = self
+                    .backing
+                    .pdf_orphans()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|p| self.backing.blob_has(p).unwrap_or(true))
+                    .collect();
+                if self
+                    .save(vec![Write::PdfGc { keep }], &HashSet::new())
+                    .is_err()
+                {
+                    self.index_failures = self.index_failures.saturating_add(1);
+                }
+            }
+            if self.env.now_ms().saturating_sub(started) >= budget_ms {
+                break;
+            }
+        }
+        self.unindexed.len()
+    }
+
+    /// The next write of background indexing: the next part of a page indexed in parts, or the
+    /// waiting document that comes first (courses first: a few titles make the library
+    /// searchable early).
+    fn index_next(&mut self) -> Write {
+        if let Some((doc, from, total)) = self.index_part.take()
+            && self.unindexed.contains_key(&doc.owner)
+        {
+            let last = from.saturating_add(SLICE_LINES) >= total;
+            if !last {
+                self.index_part = Some((doc.clone(), from + SLICE_LINES, total));
+            }
+            return Write::IndexLines {
+                doc,
+                from,
+                count: SLICE_LINES,
+                last,
+            };
+        }
+        let key = |id: &DocId| {
             let course = self
                 .catalogue
                 .get(id)
                 .is_some_and(|m| m.kind == DocKind::Notebook);
             (!course, *id)
-        });
-        let mut writes = Vec::new();
-        let mut checked = HashSet::new();
-        for (id, reload) in queue.into_iter().take(SLICE_DOCS) {
-            let known = (!reload).then(|| self.index.get(&id).cloned()).flatten();
-            let write = match known {
-                // Only the text changed: the place is known, the document is not read.
-                Some(doc) => Write::Index(doc),
-                None => match self.index_doc(id, false) {
-                    Ok(Some(doc)) => Write::Index(doc),
-                    Ok(None) | Err(_) => Write::Unindex { doc: id },
-                },
-            };
-            writes.push(write);
-            checked.insert(id);
-            if self.env.now_ms().saturating_sub(started) >= budget_ms {
-                break;
+        };
+        let Some((&id, &reload)) = self.unindexed.iter().min_by_key(|(id, _)| key(id)) else {
+            unreachable!("index_next runs only while documents wait");
+        };
+        let known = (!reload).then(|| self.index.get(&id).cloned()).flatten();
+        let doc = match known {
+            // Only the text changed: the place is known, the document is not read.
+            Some(doc) => doc,
+            None => match self.index_doc(id, false) {
+                Ok(Some(doc)) => doc,
+                Ok(None) | Err(_) => return Write::Unindex { doc: id },
+            },
+        };
+        let total = match doc.source {
+            IndexSource::Pdf { blob, page } => {
+                self.backing.pdf_line_count(&blob, page).unwrap_or(0)
             }
+            IndexSource::Title(_) => 0,
+        };
+        if total <= SLICE_LINES {
+            return Write::Index(doc);
         }
-        if checked.len() == self.unindexed.len() {
-            // Caught up: text of PDFs no page shows any more goes.
-            writes.push(Write::PdfGc);
+        self.index_part = Some((doc.clone(), SLICE_LINES, total));
+        Write::IndexLines {
+            doc,
+            from: 0,
+            count: SLICE_LINES,
+            last: false,
         }
-        // A failure leaves everything waiting; the next quiet moment tries again.
-        let _ = self.save(writes, &checked);
-        self.unindexed.len()
     }
 
     /// Whether the index on disk and in memory is what the documents say for every document

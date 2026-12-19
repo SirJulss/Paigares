@@ -121,7 +121,8 @@ pub struct PdfLine {
 /// Hands over the text of a PDF's pages line by line, page 1 first, from whoever extracted it.
 /// Every page that shows the PDF is searchable by it once the index caught up (at the next quiet
 /// moments; `pending` of [`SearchResults`] counts it meanwhile), also pages added later. New
-/// text for the same PDF replaces the old. The text goes when no page shows the PDF any more.
+/// text for the same PDF replaces the old. The text goes when the last page that showed the PDF
+/// goes; text no page has shown yet stays while the PDF's blob is stored.
 /// Not part of the undo journal.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]

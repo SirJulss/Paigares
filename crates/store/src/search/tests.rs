@@ -468,7 +468,7 @@ fn indexing_again_gives_the_same_results() {
                 ti.db
                     .with_conn(|c| {
                         (1..=6)
-                            .map(|n| page_lines(c, pdf(1), n))
+                            .map(|n| page_lines(c, pdf(1), n, 0, u32::MAX))
                             .collect::<rusqlite::Result<Vec<_>>>()
                     })
                     .unwrap(),
@@ -594,8 +594,12 @@ fn pdf_text_goes_with_the_last_page_that_shows_it() {
         ])
         .unwrap();
     assert_eq!(lib.db.pdfs_with_text().unwrap(), [pdf(1)]);
+    // The next full sweep takes it, though its blob is still stored: a page showed it and went.
     lib.db
-        .apply(&[Op::Unindex { doc: doc(13) }, Op::PdfGc])
+        .apply(&[
+            Op::Unindex { doc: doc(13) },
+            Op::PdfGc { keep: vec![pdf(1)] },
+        ])
         .unwrap();
     assert!(lib.db.pdfs_with_text().unwrap().is_empty());
     let left: i64 = lib
@@ -603,6 +607,75 @@ fn pdf_text_goes_with_the_last_page_that_shows_it() {
         .with_conn(|c| c.query_row("SELECT count(*) FROM pdf_text", [], |r| r.get(0)))
         .unwrap();
     assert_eq!(left, 0);
+}
+
+#[test]
+fn text_that_comes_before_its_pages_stays_while_its_blob_does() {
+    let mut lib = Lib::new();
+    lib.course(1, "K");
+    lib.text(1, &["Grenzwert"]);
+    lib.text(2, &["Ableitung"]);
+    // No page shows either yet; the blob of PDF 1 is stored, that of PDF 2 is not.
+    assert_eq!(lib.db.pdf_orphans().unwrap(), [pdf(1), pdf(2)]);
+    lib.db.apply(&[Op::PdfGc { keep: vec![pdf(1)] }]).unwrap();
+    assert_eq!(lib.db.pdfs_with_text().unwrap(), [pdf(1)]);
+    // A page added later finds it.
+    lib.page(1, 11, 1, 1);
+    assert_eq!(lib.texts("grenzwert"), ["Grenzwert"]);
+    assert!(lib.db.pdf_orphans().unwrap().is_empty());
+}
+
+#[test]
+fn a_page_is_indexed_in_parts() {
+    let mut lib = Lib::new();
+    lib.course(1, "K");
+    let lines: Vec<PdfLine> = (0..10)
+        .map(|n| line(&format!("Zeile{n} Folie"), n))
+        .collect();
+    lib.db
+        .apply(&[Op::PdfText {
+            pdf: pdf(1),
+            pages: vec![(1, lines)],
+            whole: true,
+        }])
+        .unwrap();
+    assert_eq!(lib.db.pdf_line_count(pdf(1), 1).unwrap(), 10);
+    let page = IndexDoc {
+        owner: doc(11),
+        course: doc(1),
+        page: Some(doc(11)),
+        source: IndexSource::Pdf {
+            blob: pdf(1),
+            page: 1,
+        },
+    };
+    lib.docs.insert(doc(11), page.clone());
+    lib.pages.insert(doc(11), 0);
+    lib.db
+        .apply(&[Op::IndexDirty {
+            doc: doc(11),
+            reload: false,
+        }])
+        .unwrap();
+    let part = |from, count, last| Op::IndexLines {
+        doc: page.clone(),
+        from,
+        count,
+        last,
+    };
+    lib.db.apply(&[part(0, 4, false)]).unwrap();
+    assert_eq!(lib.find("folie").len(), 1, "one hit per page");
+    assert_ne!(lib.texts("zeile7"), ["Zeile7 Folie"], "not written yet");
+    assert_eq!(lib.db.search_state().unwrap().dirty, [(doc(11), false)]);
+    lib.db.apply(&[part(4, 4, false)]).unwrap();
+    lib.db.apply(&[part(8, 4, true)]).unwrap();
+    assert_eq!(lib.texts("zeile9"), ["Zeile9 Folie"]);
+    assert!(lib.db.search_state().unwrap().dirty.is_empty());
+    assert!(lib.db.search_integrity_ok().unwrap());
+    // Starting over drops what the parts wrote.
+    lib.db.apply(&[part(0, 2, true)]).unwrap();
+    assert_ne!(lib.texts("zeile7"), ["Zeile7 Folie"]);
+    assert!(lib.db.search_integrity_ok().unwrap());
 }
 
 #[test]

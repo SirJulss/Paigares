@@ -170,6 +170,17 @@ impl Backing for SqliteBacking {
                 Write::Delete { doc } => Op::Delete { doc },
                 Write::KvPut { key, value } => Op::KvPut { key, value },
                 Write::Index(doc) => Op::Index(to_store(doc)),
+                Write::IndexLines {
+                    doc,
+                    from,
+                    count,
+                    last,
+                } => Op::IndexLines {
+                    doc: to_store(doc),
+                    from,
+                    count,
+                    last,
+                },
                 Write::Unindex { doc } => Op::Unindex { doc },
                 Write::IndexDirty { doc, reload } => Op::IndexDirty { doc, reload },
                 Write::PdfText { pdf, pages, whole } => Op::PdfText {
@@ -189,7 +200,7 @@ impl Backing for SqliteBacking {
                         .collect(),
                     whole,
                 },
-                Write::PdfGc => Op::PdfGc,
+                Write::PdfGc { keep } => Op::PdfGc { keep },
             })
             .collect();
         self.db.apply(&ops).map_err(error)
@@ -241,6 +252,14 @@ impl Backing for SqliteBacking {
             docs: state.docs.into_iter().map(from_store).collect(),
             dirty: state.dirty,
         })
+    }
+
+    fn pdf_line_count(&mut self, pdf: &Hash, page: u32) -> Result<u32, BackingError> {
+        self.db.pdf_line_count(*pdf, page).map_err(error)
+    }
+
+    fn pdf_orphans(&mut self) -> Result<Vec<Hash>, BackingError> {
+        self.db.pdf_orphans().map_err(error)
     }
 
     fn search(

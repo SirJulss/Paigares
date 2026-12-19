@@ -5,7 +5,9 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use paigares_core::{Core, DATABASE_FILE, ManualEnv, MemoryBacking, Options, SqliteBacking};
+use paigares_core::{
+    Backing, Core, DATABASE_FILE, ManualEnv, MemoryBacking, Options, SLICE_LINES, SqliteBacking,
+};
 use paigares_import_v03::synth;
 use paigares_model::import::ImportV03;
 use paigares_model::ops::*;
@@ -106,6 +108,43 @@ impl Lib {
                                 text: p.to_string(),
                                 rect: [10, 20, 500, 32],
                             }]
+                        })
+                        .collect(),
+                },
+                None,
+            )
+            .unwrap();
+    }
+
+    fn import(&self, v03: &Path) {
+        let report = self
+            .core
+            .run(
+                &ImportV03 {
+                    session: self.session,
+                    root: v03.to_string_lossy().into_owned(),
+                },
+                None,
+            )
+            .unwrap();
+        assert!(report.ok, "{}", report.text());
+    }
+
+    /// Hands over `lines` lines on each of the PDF's pages.
+    fn many_lines(&self, pdf: Hash, pages: usize, lines: usize) {
+        self.core
+            .run(
+                &SearchSetPdfText {
+                    session: self.session,
+                    pdf,
+                    pages: (0..pages)
+                        .map(|p| {
+                            (0..lines)
+                                .map(|n| PdfLine {
+                                    text: format!("Seite{p} Zeile{n} Folientext"),
+                                    rect: [10, 20, 500, 32],
+                                })
+                                .collect()
                         })
                         .collect(),
                 },
@@ -373,6 +412,31 @@ fn picture(lib: &Lib) -> Vec<(String, Vec<String>)> {
     .collect()
 }
 
+/// What a person sees of the library: every course with its title and the strokes of each of
+/// its pages, in order.
+fn content(lib: &Lib) -> Vec<(String, Vec<u32>)> {
+    let core = &lib.core;
+    let mut out = Vec::new();
+    for course in core.run(&LibraryList {}, None).unwrap().courses {
+        let got = core.run(&CourseGet { course: course.id }, None).unwrap();
+        let mut strokes = Vec::new();
+        for section in got.sections {
+            let list = core
+                .run(
+                    &PageList {
+                        course: course.id,
+                        section: section.id,
+                    },
+                    None,
+                )
+                .unwrap();
+            strokes.extend(list.pages.iter().map(|p| p.strokes));
+        }
+        out.push((course.title, strokes));
+    }
+    out
+}
+
 fn library(lib: &mut Lib, v03: &Path) {
     lib.course("Theoretische Informatik");
     lib.course("Lineare Algebra");
@@ -431,7 +495,14 @@ fn a_database_from_test_1_opens_at_once_and_is_indexed_in_the_background() {
     synth::write(v03.path(), true).unwrap();
     let mut lib = Lib::new(dir.path());
     library(&mut lib, v03.path());
-    let before = picture(&lib);
+    let before = content(&lib);
+    assert!(
+        before
+            .iter()
+            .any(|(_, strokes)| strokes.iter().sum::<u32>() > 0)
+    );
+    let titles = ["informatik", "rithmen", "Algbera", "theoretische inf"];
+    let found: Vec<Vec<String>> = titles.iter().map(|q| lib.snippets(q)).collect();
     drop(std::mem::replace(
         &mut lib.core,
         Core::new(CoreRole::Device),
@@ -461,11 +532,149 @@ fn a_database_from_test_1_opens_at_once_and_is_indexed_in_the_background() {
     assert_eq!(lib.find_in("informatik", None, None).total, 0);
     lib.core.check_search_index().unwrap();
     lib.settle();
-    // The titles are back; PDF text was never in a Test 1 database.
-    assert_eq!(lib.find_in("informatik", None, None).total, 2);
+    // Every course, title and stroke is there, the titles are found as before; PDF text was
+    // never in a Test 1 database.
+    assert_eq!(content(&lib), before);
+    let again: Vec<Vec<String>> = titles.iter().map(|q| lib.snippets(q)).collect();
+    assert_eq!(again, found);
     assert_eq!(lib.find_in("kontextfrei", None, None).total, 0);
     lib.core.check_search_index().unwrap();
-    drop(before);
+}
+
+#[test]
+fn a_slice_saves_a_bounded_number_of_lines() {
+    let dir = tempfile::tempdir().unwrap();
+    let v03 = tempfile::tempdir().unwrap();
+    synth::write(v03.path(), true).unwrap();
+    let mut lib = Lib::new(dir.path());
+    lib.import(v03.path());
+    lib.settle();
+    let lines = 4 * SLICE_LINES as usize;
+    lib.many_lines(
+        Hash::of(&synth::tiny_pdf(&[(595, 842), (842, 595)])),
+        2,
+        lines,
+    );
+    let waiting = lib.core.index_pending();
+    assert!(waiting >= 2, "{waiting}");
+    // The clock stands still, so a slice of budget 0 is one save: one part of a page.
+    lib.core.index_step(0);
+    assert_eq!(
+        lib.core.index_pending(),
+        waiting,
+        "one part, the page still waits"
+    );
+    // A restart in the middle of a page starts the page over.
+    lib.reopen(dir.path());
+    lib.core.check_search_index().unwrap();
+    let mut slices = 0;
+    while lib.core.index_step(0) > 0 {
+        slices += 1;
+    }
+    assert!(
+        slices >= waiting * 4 - 1,
+        "{slices} slices for {waiting} pages"
+    );
+    let got = lib.find_in("Seite1 Zeile127", None, None);
+    assert_eq!(got.pending, 0);
+    assert!(
+        got.hits
+            .iter()
+            .any(|h| h.snippet == "Seite1 Zeile127 Folientext"),
+        "{:?}",
+        got.hits
+    );
+    lib.core.check_search_index().unwrap();
+}
+
+#[test]
+fn a_slice_returns_soon_after_its_budget() {
+    let dir = tempfile::tempdir().unwrap();
+    let v03 = tempfile::tempdir().unwrap();
+    synth::write(v03.path(), true).unwrap();
+    // The system clock: the budget is real time.
+    let core = Core::open(CoreRole::Device, dir.path()).unwrap();
+    let session = core.run(&SessionOpen {}, None).unwrap().session;
+    let report = core
+        .run(
+            &ImportV03 {
+                session,
+                root: v03.path().to_string_lossy().into_owned(),
+            },
+            None,
+        )
+        .unwrap();
+    assert!(report.ok);
+    while core.index_step(1000) > 0 {}
+    core.run(
+        &SearchSetPdfText {
+            session,
+            pdf: Hash::of(&synth::tiny_pdf(&[(595, 842), (842, 595)])),
+            pages: (0..2)
+                .map(|p| {
+                    (0..2000)
+                        .map(|n| PdfLine {
+                            text: format!("Seite{p} Zeile{n} Folientext mit etwas mehr Inhalt"),
+                            rect: [10, 20, 500, 32],
+                        })
+                        .collect()
+                })
+                .collect(),
+        },
+        None,
+    )
+    .unwrap();
+    let started = std::time::Instant::now();
+    core.index_step(8);
+    let took = started.elapsed();
+    // 8 ms and one part of 32 lines, with a wide margin for a loaded machine; the whole
+    // 4,000 lines at once take far longer.
+    assert!(
+        took < std::time::Duration::from_millis(250),
+        "one slice took {took:?}"
+    );
+    assert!(core.index_pending() > 0);
+}
+
+#[test]
+fn text_set_before_its_pages_is_found_when_they_come() {
+    let dir = tempfile::tempdir().unwrap();
+    let v03 = tempfile::tempdir().unwrap();
+    synth::write(v03.path(), true).unwrap();
+    let bytes = synth::tiny_pdf(&[(595, 842), (842, 595)]);
+    // The PDF is stored, no page shows it yet.
+    SqliteBacking::open(&dir.path().join(DATABASE_FILE))
+        .unwrap()
+        .blob_put(&bytes)
+        .unwrap();
+    let mut lib = Lib::new(dir.path());
+    lib.course("Vorher");
+    lib.pdf_text(Hash::of(&bytes), &["", "Kontextfreie Grammatik"]);
+    // Text of a PDF whose blob is not stored goes at the next sweep.
+    lib.pdf_text(Hash::of(b"no such pdf"), &["Nirgends"]);
+    lib.core
+        .run(
+            &SearchRebuild {
+                session: lib.session,
+            },
+            None,
+        )
+        .unwrap();
+    lib.settle();
+    lib.reopen(dir.path());
+    lib.import(v03.path());
+    lib.settle();
+    let got = lib.find_in("grammatik", None, None);
+    assert_eq!(got.total, 1, "{:?}", got.hits);
+    assert_eq!(got.hits[0].snippet, "Kontextfreie Grammatik");
+    lib.core.check_search_index().unwrap();
+    drop(std::mem::replace(
+        &mut lib.core,
+        Core::new(CoreRole::Device),
+    ));
+    let backing = SqliteBacking::open(&dir.path().join(DATABASE_FILE)).unwrap();
+    assert_eq!(backing.db().pdfs_with_text().unwrap(), [Hash::of(&bytes)]);
+    lib.core.check_search_index().unwrap();
 }
 
 #[test]
