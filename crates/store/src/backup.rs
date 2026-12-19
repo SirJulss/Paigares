@@ -62,7 +62,7 @@ pub fn snapshot_into(src: &Path, dst: &Path) -> Result<u32, StoreError> {
 
 /// Opens a regular file for reading without following a link or waiting on a pipe: on Unix
 /// with `O_NOFOLLOW | O_NONBLOCK`, then checks the open file itself, so nothing swapped in after
-/// a look is followed or blocks (ADR-0042; the same as `paigares_import_v03::source`, which the
+/// a look is followed or blocks (ADR-0043; the same as `paigares_import_v03::source`, which the
 /// crate graph does not let the store use). Anything that is not a regular file is
 /// [`io::ErrorKind::InvalidInput`].
 pub fn open_regular(path: &Path) -> io::Result<File> {
