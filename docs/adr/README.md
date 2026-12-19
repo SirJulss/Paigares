@@ -1,6 +1,6 @@
 # Architecture decision records
 
-ADR-0001 to ADR-0033 follow the ADR list in [architecture §14](../design/architecture.md); ADR-0034, ADR-0035 and ADR-0036 come from the plan (section "Architektur": "ADR-Index"; ADR-0036 from the decisions of 13 December 2026). ADR-0037 to ADR-0039 record decisions of the Test 1 build that differ from Accepted or Proposed ADRs; ADR-0040, ADR-0042, ADR-0044 and ADR-0045 record dependencies of the Test 2 build. Each record uses the ADR format of the `engineering:architecture` skill, kept short: status, date, deciders, context, decision, spike, options, consequences, action items and links.
+ADR-0001 to ADR-0033 follow the ADR list in [architecture §14](../design/architecture.md); ADR-0034, ADR-0035 and ADR-0036 come from the plan (section "Architektur": "ADR-Index"; ADR-0036 from the decisions of 13 December 2026). ADR-0037 to ADR-0039 record decisions of the Test 1 build that differ from Accepted or Proposed ADRs; ADR-0040, ADR-0042, ADR-0043, ADR-0044 and ADR-0045 record dependencies of the Test 2 build. Each record uses the ADR format of the `engineering:architecture` skill, kept short: status, date, deciders, context, decision, spike, options, consequences, action items and links.
 
 ## Status
 
@@ -53,6 +53,7 @@ ADR-0001 to ADR-0033 follow the ADR list in [architecture §14](../design/archit
 | [0040](0040-libc-for-safe-opens.md) | `libc` for opening untrusted files without following links | Accepted | |
 | [0041](0041-pdf-slides-import.md) | PDF slides import without a PDF parser in the core | Accepted | |
 | [0042](0042-unicode-normalization-for-search.md) | `unicode-normalization` for search | Accepted | |
+| [0043](0043-websocket-through-axum.md) | The sync WebSocket through axum's `ws` feature | Accepted | |
 | [0044](0044-libc-in-store-for-backup-files.md) | `libc` in `paigares-store` for opening backup files | Accepted; extends ADR-0040 | |
 | [0045](0045-fs4-for-free-space.md) | `fs4` for the free space of a file system | Accepted | |
 
