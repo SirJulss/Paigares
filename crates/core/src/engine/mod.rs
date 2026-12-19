@@ -21,6 +21,7 @@ pub use pdf::{DroppedFile, open_dropped};
 pub(crate) use pdf::{copy_pdf, read_range};
 mod read;
 mod search;
+pub use search::SLICE_LINES;
 mod sync;
 mod undo;
 mod write;
@@ -161,6 +162,10 @@ pub(crate) struct Engine {
     /// Documents the index has not caught up with, and whether they changed (otherwise only
     /// the PDF text they show); the same as on disk.
     unindexed: HashMap<DocId, bool>,
+    /// The document being indexed in parts, and the line its next part starts at, of how many.
+    index_part: Option<(IndexDoc, u32, u32)>,
+    /// Slices of background indexing in a row whose save failed.
+    index_failures: u32,
     docs: HashMap<DocId, Loaded>,
     /// Courses whose leftovers were cleared and whose due trash was purged in this run.
     swept: HashSet<DocId>,
@@ -251,6 +256,8 @@ impl Engine {
             catalogue: rows.into_iter().map(|m| (m.id, m)).collect(),
             index: HashMap::new(),
             unindexed: HashMap::new(),
+            index_part: None,
+            index_failures: 0,
             docs: HashMap::new(),
             swept: HashSet::new(),
             sessions: HashMap::new(),
