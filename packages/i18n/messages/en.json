@@ -119,6 +119,8 @@
   "eraser_stroke": "Whole strokes",
   "error_change_refused": "The last change could not be saved and was taken back. Make it again.",
   "error_generic": "That didn’t work. Your notes are safe on this device.",
+  "error_restore_in_use": "The library is open. Close Paigares and stop the home server before you restore a backup.",
+  "error_restore_running": "A backup is being restored into this library. Open Paigares again when the restore is done.",
   "error_save_retry": "The last change is not saved yet. Paigares keeps trying, and the ink stays visible.",
   "error_title_empty": "Give the course a name.",
   "error_title_invalid": "The name contains characters that are not allowed. Remove tabs and line breaks.",
