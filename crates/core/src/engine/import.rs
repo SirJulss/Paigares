@@ -36,6 +36,7 @@ use paigares_model::{ApiError, DocId, ErrorCode, SectionKind, SessionId};
 
 use super::write::value;
 use super::{Engine, fail, internal, storage};
+use crate::backing::{PdfLine, Write};
 use crate::journal::Slot;
 
 fn slot(doc: DocId, map: &'static str, key: impl Into<String>) -> Slot {
@@ -109,6 +110,27 @@ impl Engine {
                 && self.store_blob(file, bg)?
             {
                 created.created_blobs += 1;
+            }
+        }
+        // The text 0.3 kept of each PDF page, so the slides are searchable as they were. It is
+        // saved before the pages' index entries of the same group, which read it.
+        for p in &nb.pages {
+            if let Some((_, bg)) = &p.background
+                && !p.bg_text.is_empty()
+            {
+                let lines = p
+                    .bg_text
+                    .iter()
+                    .map(|(text, rect)| PdfLine {
+                        text: text.clone(),
+                        rect: *rect,
+                    })
+                    .collect();
+                self.batch.writes.push(Write::PdfText {
+                    pdf: bg.blob,
+                    pages: vec![(bg.page, lines)],
+                    whole: false,
+                });
             }
         }
         let mut txn = self.txn(session)?;

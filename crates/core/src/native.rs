@@ -6,12 +6,13 @@ use std::sync::{Arc, Mutex};
 use paigares_doc::DocKind;
 use paigares_model::{DocId, Hash};
 use paigares_store::{
-    BlobState, BlobStore, Db, DeviceKv, FsBlobStore, Op, Place, SearchQuery, StoreError, UpdateMeta,
+    BlobState, BlobStore, Db, DeviceKv, FsBlobStore, Label, Op, Place, PlaceKind, SearchQuery,
+    StoreError, UpdateMeta,
 };
 
 use crate::backing::{
-    Backing, BackingError, BlobSink, DocMeta, FoundHit, FoundPage, HitPlace, IndexDoc,
-    IndexSource, Rank, SearchArgs, StoredDoc, Write,
+    Backing, BackingError, BlobSink, DocMeta, FoundHit, FoundPage, HitPlace, HitWhat, IndexDoc,
+    IndexSource, IndexState, Rank, SearchArgs, StoredDoc, Write,
 };
 
 /// A replica's SQLite database as the core's storage, with its blobs in `blobs/` next to it.
@@ -171,10 +172,25 @@ impl Backing for SqliteBacking {
                 Write::KvPut { key, value } => Op::KvPut { key, value },
                 Write::Index(doc) => Op::Index(to_store(doc)),
                 Write::Unindex { doc } => Op::Unindex { doc },
-                Write::PdfText { pdf, pages } => Op::PdfText { pdf, pages },
-                Write::RebuildIndex(docs) => {
-                    Op::RebuildSearch(docs.into_iter().map(to_store).collect())
-                }
+                Write::IndexDirty { doc, reload } => Op::IndexDirty { doc, reload },
+                Write::PdfText { pdf, pages, whole } => Op::PdfText {
+                    pdf,
+                    pages: pages
+                        .into_iter()
+                        .map(|(n, lines)| {
+                            let lines = lines
+                                .into_iter()
+                                .map(|l| paigares_store::PdfLine {
+                                    text: l.text,
+                                    rect: l.rect,
+                                })
+                                .collect();
+                            (n, lines)
+                        })
+                        .collect(),
+                    whole,
+                },
+                Write::PdfGc => Op::PdfGc,
             })
             .collect();
         self.db.apply(&ops).map_err(error)
@@ -228,12 +244,12 @@ impl Backing for SqliteBacking {
         Some(self.blobs.clone())
     }
 
-    fn search_index(&mut self) -> Result<Option<Vec<IndexDoc>>, BackingError> {
-        Ok(self
-            .db
-            .search_index()
-            .map_err(error)?
-            .map(|docs| docs.into_iter().map(from_store).collect()))
+    fn search_state(&mut self) -> Result<IndexState, BackingError> {
+        let state = self.db.search_state().map_err(error)?;
+        Ok(IndexState {
+            docs: state.docs.into_iter().map(from_store).collect(),
+            dirty: state.dirty,
+        })
     }
 
     fn search(
@@ -241,16 +257,30 @@ impl Backing for SqliteBacking {
         args: &SearchArgs<'_>,
         rank: &mut Rank<'_>,
     ) -> Result<FoundPage, BackingError> {
+        let labels: Vec<Label> = args
+            .labels
+            .iter()
+            .map(|(key, course, text)| Label {
+                key: *key,
+                course: *course,
+                text: text.clone(),
+            })
+            .collect();
         let query = SearchQuery {
             text: args.text,
             course: args.course,
             offset: args.offset,
             limit: args.limit,
+            labels: &labels,
         };
         let place = |p: &Place| HitPlace {
             course: p.course,
             page: p.page,
-            title: p.title,
+            what: match p.kind {
+                PlaceKind::Title => HitWhat::Title,
+                PlaceKind::Pdf => HitWhat::Pdf,
+                PlaceKind::Label(key) => HitWhat::Label(key),
+            },
         };
         let found = self
             .db
@@ -266,6 +296,7 @@ impl Backing for SqliteBacking {
                     score: h.score,
                     snippet: h.snippet,
                     marks: h.marks,
+                    rect: h.rect,
                 })
                 .collect(),
         })

@@ -636,7 +636,7 @@ export type HighlighterId = 'yellow' | 'green' | 'blue' | 'pink' | 'orange';
 /**
  * What a hit found.
  */
-export type HitKind = 'course' | 'pdf';
+export type HitKind = 'course' | 'section' | 'pdf';
 
 /**
  * A 128-bit id (UUID layout). The text form is 26 characters of Crockford base32.
@@ -1427,6 +1427,21 @@ export type PdfRead = {
 };
 
 /**
+ * A line of text on a PDF page, as pdf.js gives it (0.3's `bgIndex`).
+ */
+export type PdfLine = {
+  /**
+   * The text.
+   */
+  text: string;
+  /**
+   * Where it is: x0, y0, x1, y1 in points of the PDF page as shown (rotation applied), from
+   * its top left, rounded.
+   */
+  rect: [number, number, number, number];
+};
+
+/**
  * A pen colour: one of the inks or one of the highlighter colours.
  * JSON: `{"ink": "blue"}` or `{"highlighter": "yellow"}`.
  */
@@ -1723,9 +1738,9 @@ export type ReviewId = string;
 export type Role = 'owner' | 'editor' | 'viewer';
 
 /**
- * Searches titles and PDF text, best hits first: by how well they match, then by course
- * (most recently changed first), lecture and page. Courses, lectures and pages in the trash are
- * left out.
+ * Searches titles, lectures and PDF text, best hits first: by how well they match, then by
+ * course (as the library lists them), lecture and page. Courses, lectures and pages in the
+ * trash are left out. A page is one hit, with its best line.
  */
 export type SearchFind = {
   /**
@@ -1760,11 +1775,11 @@ export type SearchHit = {
    */
   course_title: string;
   /**
-   * The lecture, for a page.
+   * The lecture: the one found, or the page's.
    */
   section?: SectionRef | null;
   /**
-   * The page.
+   * The page: the one found, or the first page of the lecture found.
    */
   page?: DocId | null;
   /**
@@ -1779,11 +1794,15 @@ export type SearchHit = {
    * The words of the snippet that matched.
    */
   matches: Array<TextRange>;
+  /**
+   * Where the PDF line is on its page, as [`PdfLine::rect`] gave it.
+   */
+  rect?: [number, number, number, number] | null;
 };
 
 /**
- * Builds the search index again from the documents. The core does it on its own when the
- * index is missing; this is for repairs. Not part of the undo journal.
+ * Indexes every document again, in the background like a database from before the index.
+ * For repairs; not part of the undo journal.
  */
 export type SearchRebuild = {
   /**
@@ -1793,11 +1812,11 @@ export type SearchRebuild = {
 };
 
 /**
- * What the rebuild indexed.
+ * What the rebuild queued.
  */
 export type SearchRebuilt = {
   /**
-   * Documents in the index: courses and pages with a PDF.
+   * Documents that wait to be indexed: every course and page.
    */
   documents: number;
 };
@@ -1818,12 +1837,19 @@ export type SearchResults = {
    * The cursor of the next page, if there is one.
    */
   next?: number | null;
+  /**
+   * Documents the index has not caught up with yet (a database from before the index, PDF
+   * text that just arrived); their hits come once it has. 0 when the index is complete.
+   */
+  pending: number;
 };
 
 /**
- * Hands over the text of a PDF's pages, page 1 first, from whoever extracted it. Every page
- * that shows the PDF is searchable by it from then on, also pages added later. New text for
- * the same PDF replaces the old. Not part of the undo journal.
+ * Hands over the text of a PDF's pages line by line, page 1 first, from whoever extracted it.
+ * Every page that shows the PDF is searchable by it once the index caught up (at the next quiet
+ * moments; `pending` of [`SearchResults`] counts it meanwhile), also pages added later. New
+ * text for the same PDF replaces the old. The text goes when no page shows the PDF any more.
+ * Not part of the undo journal.
  */
 export type SearchSetPdfText = {
   /**
@@ -1835,9 +1861,9 @@ export type SearchSetPdfText = {
    */
   pdf: Hash;
   /**
-   * The text of each page, at most [`PDF_PAGES_MAX`] pages and [`PDF_TEXT_MAX`] bytes.
+   * The lines of each page, at most [`PDF_PAGES_MAX`] pages and [`PDF_TEXT_MAX`] bytes.
    */
-  pages: Array<string>;
+  pages: Array<Array<PdfLine>>;
 };
 
 /**
