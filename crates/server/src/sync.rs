@@ -8,18 +8,20 @@
 //!
 //! - One lock guards the hub, the store and the table of connections; calls into it run on
 //!   the blocking pool, because the store writes SQLite.
-//! - Each connection has a queue of [`QUEUE`] frames and [`QUEUE_BYTES`]. A connection that
-//!   falls that far behind is closed, and so is one whose socket takes longer than
-//!   [`SEND_TIMEOUT`] to take a frame or that says nothing for [`IDLE`] (twice the client's
-//!   ping interval: a half-open connection); the device reconnects and catches up from its
-//!   version vectors.
+//! - Each connection has a queue. Before every call the hub learns how many bytes wait in
+//!   each queue ([`Hub::backlog`]) and starts no new batch while more than one largest batch
+//!   waits, so a slow but live device is paced, never closed for a backlog the server made.
+//!   A connection closes only when its socket takes no frame for [`SEND_TIMEOUT`] or the
+//!   device says nothing for [`IDLE`] (twice the client's ping interval: a half-open
+//!   connection); the device reconnects and catches up from its version vectors.
 //! - A tick every second lets the hub close connections that never said `Hello` and send again
 //!   what was not acknowledged.
 //! - Revoking a device sends `Revoked` to its open connections and closes them.
-//! - A device holds at most [`CONNS_PER_DEVICE`] connections; more get `429`. The upgrade
-//!   checks the token and the count, and opening the connection checks both again under the
-//!   same lock that registers it, so a revocation or a crowd of upgrades in between never
-//!   leaves a connection that should not exist.
+//! - A device holds at most [`CONNS_PER_DEVICE`] connections. The upgrade takes one of the
+//!   device's slots or answers `429` with `Retry-After`, before any `101`; the slot is given
+//!   back when the connection ends or the upgrade fails. Opening the connection checks the
+//!   token and the count again under the lock that registers it, so a revocation in between
+//!   sends `Revoked` and closes with code 1008, and a count over the cap closes with 1013.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -28,7 +30,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::extract::State;
 use axum::extract::ws::{
-    Message, WebSocket, WebSocketUpgrade, rejection::WebSocketUpgradeRejection,
+    CloseFrame, Message, WebSocket, WebSocketUpgrade, rejection::WebSocketUpgradeRejection,
 };
 use axum::http::HeaderMap;
 use axum::http::header::AUTHORIZATION;
@@ -37,17 +39,11 @@ use paigares_core::HubCore;
 use paigares_model::hub::{Authorized, DeviceAuth};
 use paigares_model::{ApiError, DeviceId, ErrorCode};
 use paigares_sync::{
-    Author, ConnId, Frame, Hub, HubConfig, MAX_BATCH_BYTES, MAX_FRAME_BYTES, Out, PING_INTERVAL_MS,
+    Author, ConnId, Frame, Hub, HubConfig, MAX_FRAME_BYTES, Out, PING_INTERVAL_MS,
 };
 use tokio::sync::{mpsc, watch};
 
 use crate::{AppState, error_response};
-
-/// Frames waiting for one connection before it counts as stuck and is closed.
-pub const QUEUE: usize = 1024;
-
-/// Bytes waiting for one connection before it counts as stuck: two whole batches.
-pub const QUEUE_BYTES: usize = 2 * MAX_BATCH_BYTES;
 
 /// Longest wait for the socket to take one frame.
 pub const SEND_TIMEOUT: Duration = Duration::from_secs(30);
@@ -70,25 +66,26 @@ pub(crate) fn now_ms() -> u64 {
 
 struct Conn {
     device: DeviceId,
-    tx: mpsc::Sender<Vec<u8>>,
+    tx: mpsc::UnboundedSender<Vec<u8>>,
     /// Bytes queued and not yet taken by the socket.
     queued: Arc<AtomicUsize>,
 }
 
 /// The sending end of a connection's queue, counting bytes.
 struct Queue {
-    tx: mpsc::Sender<Vec<u8>>,
+    tx: mpsc::UnboundedSender<Vec<u8>>,
     queued: Arc<AtomicUsize>,
 }
 
 /// The receiving end of a connection's queue.
 struct Outbox {
-    rx: mpsc::Receiver<Vec<u8>>,
+    rx: mpsc::UnboundedReceiver<Vec<u8>>,
     queued: Arc<AtomicUsize>,
 }
 
 fn queue() -> (Queue, Outbox) {
-    let (tx, rx) = mpsc::channel(QUEUE);
+    // Unbounded: the hub paces what it queues ([`Hub::backlog`]).
+    let (tx, rx) = mpsc::unbounded_channel();
     let queued = Arc::new(AtomicUsize::new(0));
     (
         Queue {
@@ -100,14 +97,11 @@ fn queue() -> (Queue, Outbox) {
 }
 
 impl Conn {
-    /// Queues a frame; false when the connection is too far behind.
+    /// Queues a frame; false when the connection's task is gone.
     fn push(&self, bytes: Vec<u8>) -> bool {
-        let len = bytes.len();
         // Counted before it is queued, so the sender never takes away more than was added.
-        if self.queued.fetch_add(len, Ordering::AcqRel) + len > QUEUE_BYTES {
-            return false;
-        }
-        self.tx.try_send(bytes).is_ok()
+        self.queued.fetch_add(bytes.len(), Ordering::AcqRel);
+        self.tx.send(bytes).is_ok()
     }
 }
 
@@ -166,7 +160,6 @@ impl Shared {
                         continue;
                     };
                     if !c.push(frame.encode()) {
-                        tracing::warn!(conn, "sync connection fell behind; closing it");
                         self.drop_conn(conn);
                     }
                 }
@@ -212,19 +205,26 @@ impl Shared {
             .filter(|c| c.device == who.device)
             .count();
         if open >= CONNS_PER_DEVICE {
-            return Err(ApiError::new(ErrorCode::RateLimited)
-                .with_key("error.too_many_connections")
-                .with_param("retry_after_s", 5u32));
+            return Err(too_many());
         }
         Ok(who)
     }
 
+    /// Tells the hub what waits in each connection's queue, so it paces new batches.
+    fn report_backlogs(&mut self) {
+        for (id, c) in &self.conns {
+            self.hub.backlog(*id, c.queued.load(Ordering::Acquire));
+        }
+    }
+
     fn receive(&mut self, conn: ConnId, frame: Frame) {
+        self.report_backlogs();
         let outs = self.hub.receive(conn, frame, &mut self.store, now_ms());
         self.dispatch(outs);
     }
 
     fn tick(&mut self) {
+        self.report_backlogs();
         let outs = self.hub.tick(&mut self.store, now_ms());
         self.dispatch(outs);
     }
@@ -259,6 +259,27 @@ pub struct Sync {
     stop: watch::Sender<bool>,
     /// [`IDLE`], in ms; tests shorten it.
     idle_ms: AtomicU64,
+    /// Connections each device holds or is upgrading; never more than [`CONNS_PER_DEVICE`].
+    slots: Arc<Mutex<BTreeMap<DeviceId, usize>>>,
+}
+
+/// One of a device's [`CONNS_PER_DEVICE`] slots, from the upgrade until the connection ends;
+/// dropping it gives the slot back, also when the upgrade fails.
+struct Slot {
+    slots: Arc<Mutex<BTreeMap<DeviceId, usize>>>,
+    device: DeviceId,
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        let mut slots = self.slots.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = slots.get_mut(&self.device) {
+            *n = n.saturating_sub(1);
+            if *n == 0 {
+                slots.remove(&self.device);
+            }
+        }
+    }
 }
 
 impl Sync {
@@ -273,7 +294,22 @@ impl Sync {
             })),
             stop: watch::channel(false).0,
             idle_ms: AtomicU64::new(u64::try_from(IDLE.as_millis()).unwrap_or(u64::MAX)),
+            slots: Arc::default(),
         }
+    }
+
+    /// Takes one of `device`'s slots, if it has one free. Its own lock, held only to count.
+    fn slot(&self, device: DeviceId) -> Option<Slot> {
+        let mut slots = self.slots.lock().unwrap_or_else(|e| e.into_inner());
+        let n = slots.entry(device).or_insert(0);
+        if *n >= CONNS_PER_DEVICE {
+            return None;
+        }
+        *n += 1;
+        Some(Slot {
+            slots: self.slots.clone(),
+            device,
+        })
     }
 
     /// Sets the silence after which a connection counts as gone, for connections opened from
@@ -351,24 +387,43 @@ pub async fn upgrade(
         );
     };
     let checked = token.clone();
-    if let Err(e) = state
+    let who = match state
         .sync
-        .with(move |s| s.admit(checked).map(|_| ()))
+        .with(move |s| s.admit(checked))
         .await
         .and_then(|r| r)
     {
-        return error_response(e);
-    }
+        Ok(who) => who,
+        Err(e) => return error_response(e),
+    };
+    // The slot is taken before the `101`, so a crowd of upgrades gets `429`, not a socket
+    // that closes at once.
+    let Some(slot) = state.sync.slot(who.device) else {
+        return error_response(too_many());
+    };
     let ws = match ws {
         Ok(ws) => ws,
         Err(rejection) => return rejection.into_response(),
     };
     ws.max_message_size(MAX_FRAME_BYTES)
         .max_frame_size(MAX_FRAME_BYTES)
-        .on_upgrade(move |socket| connection(state, token, socket))
+        .on_upgrade(move |socket| connection(state, token, slot, socket))
 }
 
-async fn connection(state: Arc<AppState>, token: String, mut socket: WebSocket) {
+fn too_many() -> ApiError {
+    ApiError::new(ErrorCode::RateLimited)
+        .with_key("error.too_many_connections")
+        .with_param("retry_after_s", 5u32)
+}
+
+/// WebSocket close code for a revoked device: policy violation.
+const CLOSE_REVOKED: u16 = 1008;
+/// WebSocket close code for a device over its connection cap: try again later.
+const CLOSE_TRY_LATER: u16 = 1013;
+
+async fn connection(state: Arc<AppState>, token: String, slot: Slot, mut socket: WebSocket) {
+    // Held until the connection ends.
+    let _slot = slot;
     let sync = &state.sync;
     let (queue, mut outbox) = queue();
     // The token and the count again, now under the lock that registers the connection: a
@@ -376,12 +431,20 @@ async fn connection(state: Arc<AppState>, token: String, mut socket: WebSocket) 
     let (conn, who) = match sync.with(move |s| s.open(token, queue)).await {
         Ok(Ok(opened)) => opened,
         Ok(Err(refused)) => {
-            if refused == Refused::Revoked {
-                let _ = socket
-                    .send(Message::Binary(Frame::Revoked.encode().into()))
-                    .await;
-            }
-            let _ = socket.send(Message::Close(None)).await;
+            let (code, reason) = match refused {
+                Refused::Revoked => {
+                    let _ = socket
+                        .send(Message::Binary(Frame::Revoked.encode().into()))
+                        .await;
+                    (CLOSE_REVOKED, "device revoked")
+                }
+                Refused::Full => (CLOSE_TRY_LATER, "too many connections"),
+            };
+            let close = CloseFrame {
+                code,
+                reason: reason.into(),
+            };
+            let _ = socket.send(Message::Close(Some(close))).await;
             return;
         }
         Err(_) => return,
