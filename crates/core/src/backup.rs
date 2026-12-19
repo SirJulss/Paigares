@@ -32,8 +32,9 @@
 //!   moved.
 //!
 //! A restored device or server needs nothing more for sync: Loro peer ids are random per run,
-//! so no counter is reused, and the hub draws a new epoch every time it opens, so devices list
-//! again from the start and send what the restored hub lacks.
+//! so no counter is reused, and the hub ([`crate::HubCore`]) draws a new epoch every time it
+//! opens, so devices list again from the start and send what the restored hub lacks.
+//! [`crate::HubCore::open_dir`] runs [`finish_restore`] like [`Core::open`].
 
 use std::collections::BTreeSet;
 use std::fs::{self, File};
@@ -63,7 +64,7 @@ use crate::{Core, DATABASE_FILE};
 pub const INSTANCE_FILE: &str = "instance-id";
 
 /// The database of the home server in its data directory (architecture §5.1).
-pub const HUB_DATABASE_FILE: &str = "paigares.sqlite";
+pub const HUB_DATABASE_FILE: &str = crate::hub::HUB_DATABASE_FILE;
 
 /// The databases a data directory can hold: a device's, a hub's.
 const DATABASES: [&str; 2] = [DATABASE_FILE, HUB_DATABASE_FILE];
@@ -832,8 +833,8 @@ fn prepare(
     for db in &manifest.databases {
         if db == DATABASE_FILE {
             drop(Core::open(CoreRole::Device, dir)?);
-        } else if DATABASES.contains(&db.as_str()) {
-            drop(Db::open(&dir.join(db)).map_err(store_error)?);
+        } else if db == HUB_DATABASE_FILE {
+            drop(crate::HubCore::open_dir(dir)?);
         }
     }
     step(RestoreStep::Opened).map_err(io_error)?;
