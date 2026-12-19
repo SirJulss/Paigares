@@ -41,6 +41,7 @@ fn now_ms() -> u64 {
 /// A server on its data directory, serving on a random port of 127.0.0.1.
 struct Server {
     addr: SocketAddr,
+    state: Arc<AppState>,
     data: PathBuf,
     stop: Option<oneshot::Sender<()>>,
     task: tokio::task::JoinHandle<std::io::Result<()>>,
@@ -67,11 +68,12 @@ impl Server {
             .unwrap();
         let addr: SocketAddr = bound.describe().parse().unwrap();
         let (stop, stopped) = oneshot::channel::<()>();
-        let task = tokio::spawn(run(state, bound, async move {
+        let task = tokio::spawn(run(state.clone(), bound, async move {
             let _ = stopped.await;
         }));
         let server = Server {
             addr,
+            state,
             data: data.to_owned(),
             stop: Some(stop),
             task,
@@ -83,6 +85,20 @@ impl Server {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         server
+    }
+
+    /// Open sync connections, as the hub counts them.
+    async fn connections(&self) -> usize {
+        self.state.sync().with(|s| s.connections()).await.unwrap()
+    }
+
+    /// Waits until the hub counts `n` open connections.
+    async fn connections_reach(&self, n: usize) {
+        let deadline = Instant::now() + PATIENCE;
+        while self.connections().await != n {
+            assert!(Instant::now() < deadline, "the hub keeps connections open");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
     }
 
     async fn stop(mut self) {
@@ -136,13 +152,24 @@ impl Server {
         token: Option<&str>,
         body: &serde_json::Value,
     ) -> (u16, serde_json::Value, String) {
+        let auth = token.map_or(String::new(), |t| format!("Authorization: Bearer {t}\r\n"));
+        let headers = format!("Host: {}\r\n{auth}", self.addr);
+        self.request("POST", path, &headers, body).await
+    }
+
+    /// A raw request with the given header lines (each ending in CRLF; `Host` included).
+    async fn request(
+        &self,
+        method: &str,
+        path: &str,
+        headers: &str,
+        body: &serde_json::Value,
+    ) -> (u16, serde_json::Value, String) {
         let body = serde_json::to_vec(body).unwrap();
         let mut stream = tokio::net::TcpStream::connect(self.addr).await.unwrap();
-        let auth = token.map_or(String::new(), |t| format!("Authorization: Bearer {t}\r\n"));
         let head = format!(
-            "POST {path} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\n{auth}\
+            "{method} {path} HTTP/1.1\r\n{headers}Content-Type: application/json\r\n\
              Content-Length: {}\r\nConnection: close\r\n\r\n",
-            self.addr,
             body.len()
         );
         stream.write_all(head.as_bytes()).await.unwrap();
@@ -487,19 +514,6 @@ async fn wrong_and_reused_codes_are_refused() {
     assert_eq!(status, 400);
     assert_eq!(envelope["error"]["code"], "bad_request");
 
-    // Guessing is limited: after five failures (two so far) even the right code waits, with
-    // Retry-After.
-    let fresh = server.code().await;
-    for _ in 0..3 {
-        assert_eq!(server.pair(&wrong, "Laptop").await.unwrap_err().0, 401);
-    }
-    let (status, envelope, head) = server
-        .pair_raw(&serde_json::json!({"code": fresh, "name": "Laptop", "platform": "linux"}))
-        .await;
-    assert_eq!(status, 429);
-    assert_eq!(envelope["error"]["msg_key"], "error.pair_rate_limited");
-    assert!(head.contains("\r\nretry-after: "), "{head}");
-
     // Only a paired device gets a code over HTTP.
     let (status, body) = server.code_for(None).await;
     assert_eq!(
@@ -639,4 +653,173 @@ async fn only_loopback_or_a_unix_socket() {
     }
     // A host name is never an address to listen on.
     assert!(Listen::parse("localhost:8795").is_err());
+}
+
+/// What a rebinding page or another local program sends: a foreign `Host` and `Origin`.
+const FOREIGN: &str = "Host: rebind.attacker.example\r\nOrigin: http://rebind.attacker.example\r\n";
+
+fn pairing(code: &str) -> serde_json::Value {
+    serde_json::json!({"code": code, "name": "Laptop", "platform": "linux"})
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_revoke_during_the_upgrade_leaves_no_live_connection() {
+    let (_dir, server, _account) = setup().await;
+    for round in 0..10 {
+        let code = server.code().await;
+        let paired = server.pair(&code, "Phone").await.unwrap();
+        let (socket, _) = tokio::join!(
+            server.connect(Some(&paired.token)),
+            server.admin::<DeviceInfo>(HubCall::DeviceRevoke(DeviceRevoke {
+                device: paired.device,
+            })),
+        );
+        let device = Device::new(round);
+        if let Ok(socket) = socket {
+            let (_stop, task) = online(&device, socket, 0x40 + round);
+            let end = tokio::time::timeout(Duration::from_secs(5), task)
+                .await
+                .expect("a revoked device's connection ends")
+                .unwrap();
+            assert_eq!(end, End::Revoked, "round {round}");
+        }
+        server.connections_reach(0).await;
+    }
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_connection_cap_holds_under_concurrent_upgrades() {
+    let (_dir, server, _account) = setup().await;
+    let code = server.code().await;
+    let paired = server.pair(&code, "Laptop").await.unwrap();
+    let attempts = (0..32).map(|_| server.connect(Some(&paired.token)));
+    let sockets: Vec<_> = futures_util::future::join_all(attempts)
+        .await
+        .into_iter()
+        .filter_map(Result::ok)
+        .collect();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let open = server.connections().await;
+    assert!(
+        open <= paigares_server::sync::CONNS_PER_DEVICE,
+        "{open} connections for one device"
+    );
+    drop(sockets);
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn foreign_pages_and_junk_cannot_lock_out_pairing() {
+    let (_dir, server, _account) = setup().await;
+    let code = server.code().await;
+    let wrong = format!(
+        "{}{}",
+        &code[..8],
+        if code.ends_with('A') { "B" } else { "A" }
+    );
+
+    // A rebinding page: foreign Host and Origin are refused before anything counts.
+    for _ in 0..10 {
+        let (status, _, _) = server
+            .request("POST", "/api/v1/pair", FOREIGN, &pairing(&wrong))
+            .await;
+        assert_eq!(status, 403);
+    }
+    let (status, _, _) = server
+        .request(
+            "GET",
+            "/api/v1/hello",
+            "Host: rebind.attacker.example\r\n",
+            &serde_json::json!({}),
+        )
+        .await;
+    assert_eq!(status, 403, "a rebinding page cannot read hello either");
+    // The right Host with a foreign Origin is refused too.
+    let headers = format!(
+        "Host: {}\r\nOrigin: http://rebind.attacker.example\r\n",
+        server.addr
+    );
+    let (status, _, _) = server
+        .request("POST", "/api/v1/pair", &headers, &pairing(&wrong))
+        .await;
+    assert_eq!(status, 403);
+
+    // Junk is a bad request and never counts as a failure.
+    for junk in ["x", "", "ABCD-EFG0", "ABCDEFGHJK"] {
+        let (status, _, _) = server.pair_raw(&pairing(junk)).await;
+        assert_eq!(status, 400, "{junk:?}");
+    }
+    assert!(server.pair(&code, "Laptop").await.is_ok());
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn while_guessing_is_limited_a_new_code_still_pairs() {
+    let (_dir, server, _account) = setup().await;
+    let code = server.code().await;
+    let wrong = format!(
+        "{}{}",
+        &code[..8],
+        if code.ends_with('A') { "B" } else { "A" }
+    );
+    let mut limited = false;
+    for _ in 0..1000 {
+        if server.pair(&wrong, "Laptop").await.unwrap_err().0 == 429 {
+            limited = true;
+            break;
+        }
+    }
+    assert!(limited, "guessing is limited");
+    // Even the right short code waits, with Retry-After.
+    let (status, envelope, head) = server.pair_raw(&pairing(&code)).await;
+    assert_eq!(status, 429);
+    assert_eq!(envelope["error"]["msg_key"], "error.pair_rate_limited");
+    assert!(head.contains("\r\nretry-after: "), "{head}");
+    // A code made now is long enough that guessing it is hopeless, so no limit applies.
+    let long = server.code().await;
+    assert_eq!(long.len(), 19, "16 characters in four groups: {long}");
+    assert_eq!(server.pair(&wrong, "Laptop").await.unwrap_err().0, 429);
+    assert!(server.pair(&long, "Laptop").await.is_ok());
+    // A paired device's code is long too.
+    let paired = server.pair(&server.code().await, "Phone").await.unwrap();
+    let (status, body) = server.code_for(Some(&paired.token)).await;
+    assert_eq!(status, 200);
+    assert_eq!(body["code"].as_str().unwrap().len(), 19);
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_silent_connection_is_closed() {
+    let (_dir, server, _account) = setup().await;
+    let code = server.code().await;
+    let paired = server.pair(&code, "Laptop").await.unwrap();
+    server
+        .state
+        .sync()
+        .set_idle_timeout(Duration::from_millis(800));
+    let mut socket = server.connect(Some(&paired.token)).await.unwrap();
+    let mut client = Client::new(
+        ClientConfig::new(APP, "linux", 9, ReadingRoute::Auto),
+        Cursor::default(),
+    );
+    for frame in client.connect(now_ms()) {
+        socket
+            .send(Message::Binary(frame.encode().into()))
+            .await
+            .unwrap();
+    }
+    // Read whatever comes and never answer: the server closes the connection.
+    let closed = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            match socket.next().await {
+                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return,
+                Some(Ok(_)) => {}
+            }
+        }
+    })
+    .await;
+    assert!(closed.is_ok(), "the silent connection stays open");
+    server.connections_reach(0).await;
+    server.stop().await;
 }
