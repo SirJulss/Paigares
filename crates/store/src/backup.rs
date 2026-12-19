@@ -55,8 +55,9 @@ pub fn snapshot_into(src: &Path, dst: &Path) -> Result<u32, StoreError> {
         return Err(StoreError::NoWal(mode));
     }
     drop(out);
-    // SQLite does not sync the output of `VACUUM INTO`.
-    File::open(dst)?.sync_all()?;
+    // SQLite does not sync the output of `VACUUM INTO`. Windows flushes a file only through a
+    // handle that may write to it.
+    File::options().write(true).open(dst)?.sync_all()?;
     Ok(schema)
 }
 
@@ -153,8 +154,9 @@ pub fn write_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     out.sync_all()
 }
 
-/// Makes the entries of `dir` durable (a rename into it, a new file). Not every system can
-/// open a directory for this; there it does nothing.
+/// Makes the entries of `dir` durable (a rename into it, a new file). Only Unix syncs a
+/// directory: Windows cannot open one as a file (`File::open` answers "Access is denied") and
+/// has no call that syncs a directory's entries, so there it does nothing.
 pub fn sync_dir(dir: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {

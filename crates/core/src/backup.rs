@@ -8,9 +8,9 @@
 //!   written before any document refers to them and nothing removes a blob yet, so every blob
 //!   the snapshot refers to is there when the blobs are copied (a future blob collector must
 //!   keep what a running backup may still copy). Everything goes into a hidden directory beside
-//!   the target (`.<name>.partial-…`, marked and locked as ours), the manifest last, and only
-//!   then is the directory renamed to the target: a backup that was killed never has the
-//!   target's name nor a manifest. A failed run removes its own hidden directory; the next
+//!   the target (`.<name>.partial-…`, marked as ours, locked by a file beside it), the
+//!   manifest last, and only then is the directory renamed to the target: a backup that was
+//!   killed never has the target's name nor a manifest. A failed run removes its own hidden directory; the next
 //!   backup into the same parent removes those a killed run left (marked, lock free).
 //! - **Verify** reads the backup and changes nothing: the manifest, every file's size and BLAKE3
 //!   hash, the database's schema (exactly what this build's migrations create: no extra or
@@ -75,8 +75,11 @@ const BLOBS: &str = "blobs";
 /// The largest manifest read: about 300,000 files.
 const MANIFEST_MAX: u64 = 64 << 20;
 
-/// Marks a hidden directory of a backup or restore run as ours; the run holds a lock on it.
+/// Marks a hidden directory of a backup or restore run as ours.
 const TEMP_MARK: &str = ".paigares-temp";
+
+/// Ends the name of a run's lock file, beside its hidden directory ([`Hidden`]).
+const LOCK_SUFFIX: &str = ".lock";
 
 /// Marks a restored copy as complete and checked ([`RestoreMark`]).
 const RESTORE_MARK: &str = ".paigares-restore";
@@ -128,16 +131,37 @@ fn file_name(path: &Path) -> Result<&str, ApiError> {
         .ok_or_else(|| fail(ErrorCode::BadRequest, "error.backup_path"))
 }
 
-/// A hidden directory of this run beside a target, with its mark locked.
+/// A hidden directory of this run beside a target, marked as ours, and the run's lock.
+///
+/// The lock is a file beside the directory (`<dir>.lock`), never in it: Windows refuses to
+/// rename a directory while a file in it is open, and the run keeps its lock across the rename.
 struct Hidden {
     dir: PathBuf,
+    lock_path: PathBuf,
     lock: File,
 }
 
+impl Hidden {
+    /// Ends the run: the lock file goes, then the lock. Not a `Drop`: a killed run leaves both,
+    /// and the next run's [`sweep`] knows it by its free lock.
+    fn release(self) {
+        let _ = fs::remove_file(&self.lock_path);
+        drop(self.lock);
+    }
+}
+
+/// The lock file of the hidden directory `dir`.
+fn lock_of(dir: &Path) -> PathBuf {
+    let mut path = dir.as_os_str().to_owned();
+    path.push(LOCK_SUFFIX);
+    PathBuf::from(path)
+}
+
 /// Creates the hidden directory `.<name>.<tag>-<pid>-<ms>-<n>` beside `path` (owner-only on Unix)
-/// with its mark, and locks the mark for the run. It fails if it exists, so two runs never
-/// share one. The directory is made and locked under `.<name>.new-<tag>-…`, which no sweep
-/// looks at, and renamed only then: a sweep never sees it without its lock held.
+/// with its mark, and its lock file beside it, locked for the run. It fails if either exists, so
+/// two runs never share one. The lock file is made and locked under `.<name>.new-<tag>-…`, which
+/// no sweep looks at, and renamed only then (an open file can be renamed on every system): a
+/// sweep never sees it free while the run goes on.
 fn hidden_beside(path: &Path, tag: &str) -> Result<Hidden, ApiError> {
     let name = file_name(path)?;
     let parent = parent_of(path);
@@ -148,37 +172,54 @@ fn hidden_beside(path: &Path, tag: &str) -> Result<Hidden, ApiError> {
     static RUNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let run = format!("{}-{}-{n}", std::process::id(), now_ms());
-    let fresh = parent.join(format!(".{name}.new-{tag}-{run}"));
+    let fresh = parent.join(format!(".{name}.new-{tag}-{run}{LOCK_SUFFIX}"));
     let dir = parent.join(format!(".{name}.{tag}-{run}"));
+    let lock_path = lock_of(&dir);
+    let mut options = File::options();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let lock = options.open(&fresh).map_err(io_error)?;
+    let locked = (|| {
+        lock.try_lock().map_err(io::Error::other)?;
+        if dir.symlink_metadata().is_ok() || lock_path.symlink_metadata().is_ok() {
+            return Err(io::Error::from(io::ErrorKind::AlreadyExists));
+        }
+        fs::rename(&fresh, &lock_path)
+    })();
+    if let Err(e) = locked {
+        let _ = fs::remove_file(&fresh);
+        return Err(io_error(e));
+    }
+    let hidden = Hidden {
+        dir,
+        lock_path,
+        lock,
+    };
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
         builder.mode(0o700);
     }
-    builder.create(&fresh).map_err(io_error)?;
-    let lock = (|| {
-        write_file(&fresh.join(TEMP_MARK), b"")?;
-        let lock = File::options().write(true).open(fresh.join(TEMP_MARK))?;
-        lock.try_lock().map_err(io::Error::other)?;
-        if dir.symlink_metadata().is_ok() {
-            return Err(io::Error::from(io::ErrorKind::AlreadyExists));
-        }
-        // The lock is on the open file and moves with the directory.
-        fs::rename(&fresh, &dir)?;
-        Ok(lock)
-    })();
-    match lock {
-        Ok(lock) => Ok(Hidden { dir, lock }),
-        Err(e) => {
-            let _ = fs::remove_dir_all(&fresh);
-            Err(io_error(e))
-        }
+    if let Err(e) = builder.create(&hidden.dir) {
+        hidden.release();
+        return Err(io_error(e));
     }
+    if let Err(e) = write_file(&hidden.dir.join(TEMP_MARK), b"") {
+        let _ = fs::remove_dir_all(&hidden.dir);
+        hidden.release();
+        return Err(io_error(e));
+    }
+    Ok(hidden)
 }
 
 /// Removes hidden directories in `parent` that a stopped run left: the name passes `ours`, the
-/// directory carries the mark, and nobody holds its lock. Anything else stays.
+/// directory carries the mark, and nobody holds the lock file beside it. The lock file goes with
+/// it, and alone when its directory is gone. Anything else stays.
 fn sweep(parent: &Path, ours: impl Fn(&str) -> bool) {
     let Ok(entries) = fs::read_dir(parent) else {
         return;
@@ -191,16 +232,31 @@ fn sweep(parent: &Path, ours: impl Fn(&str) -> bool) {
         if !name.starts_with('.') || !ours(name) {
             continue;
         }
-        let dir = entry.path();
-        if !dir.symlink_metadata().is_ok_and(|m| m.is_dir()) {
-            continue;
-        }
-        let Ok(mark) = open_regular(&dir.join(TEMP_MARK)) else {
+        let Some(dir_name) = name.strip_suffix(LOCK_SUFFIX) else {
             continue;
         };
-        if mark.try_lock().is_ok() {
-            let _ = fs::remove_dir_all(&dir);
+        let lock_path = entry.path();
+        let Ok(lock) = open_regular(&lock_path) else {
+            continue;
+        };
+        if lock.try_lock().is_err() {
+            continue;
         }
+        let dir = parent.join(dir_name);
+        match dir.symlink_metadata() {
+            Ok(m) if m.is_dir() => {
+                let marked = dir
+                    .join(TEMP_MARK)
+                    .symlink_metadata()
+                    .is_ok_and(|m| m.is_file());
+                if !marked || fs::remove_dir_all(&dir).is_err() {
+                    continue;
+                }
+            }
+            Ok(_) => continue,
+            Err(_) => {}
+        }
+        let _ = fs::remove_file(&lock_path);
     }
 }
 
@@ -249,17 +305,19 @@ pub(crate) fn backup_with(
         Err(e) => {
             // Our own hidden directory, never the data.
             let _ = fs::remove_dir_all(&partial.dir);
+            partial.release();
             return Err(e);
         }
     };
     step(Step::Rename);
     if let Err(e) = fs::rename(&partial.dir, target) {
         let _ = fs::remove_dir_all(&partial.dir);
+        partial.release();
         return Err(io_error(e));
     }
     // Under the target's name no sweep looks for it any more; the mark is not in the manifest.
-    drop(partial.lock);
     let _ = fs::remove_file(target.join(TEMP_MARK));
+    partial.release();
     sync_dir(&parent_of(target)).map_err(io_error)?;
     Ok(report)
 }
@@ -698,6 +756,7 @@ pub(crate) fn restore_with(
         Ok(Ok(report)) => report,
         Ok(Err(report)) => {
             let _ = fs::remove_dir_all(&staged.dir);
+            staged.release();
             return Ok(RestoreReport {
                 verify: report,
                 ..RestoreReport::default()
@@ -705,11 +764,17 @@ pub(crate) fn restore_with(
         }
         Err(e) => {
             let _ = fs::remove_dir_all(&staged.dir);
+            staged.release();
             return Err(e);
         }
     };
 
     // The swap. Until the copy is in place every failure puts things back as they were.
+    // Windows refuses to move a directory while a file in it is open, so there the earlier
+    // directory's locks go just before it moves: a process that opens it in between makes the
+    // move fail, and the restore changes nothing. Elsewhere they stay held to the end.
+    #[cfg(windows)]
+    held.clear();
     let cleared = match &aside {
         Some(aside) => fs::rename(data, aside),
         None if exists => fs::remove_dir(data),
@@ -727,30 +792,34 @@ pub(crate) fn restore_with(
         }
     };
     if let Err(e) = cleared {
-        return match put_back() {
+        let answer = match put_back() {
             Ok(()) => {
                 let _ = fs::remove_dir_all(&staged.dir);
                 Err(io_error(e))
             }
             Err(_) => Err(unfinished(&aside)),
         };
+        staged.release();
+        return answer;
     }
     let renamed = fs::rename(&staged.dir, data);
     if let Err(e) = renamed {
         // [`finish_restore`] in another process may have done it already.
         let done = !staged.dir.exists() && data.join(RESTORE_MARK).exists();
         if !done {
-            return match put_back() {
+            let answer = match put_back() {
                 Ok(()) => {
                     let _ = fs::remove_dir_all(&staged.dir);
                     Err(io_error(e))
                 }
                 Err(_) => Err(unfinished(&aside)),
             };
+            staged.release();
+            return answer;
         }
     }
     // Restored. A failure from here on leaves the restored directory in place.
-    drop(staged.lock);
+    staged.release();
     drop(held);
     let unsynced = step(RestoreStep::Renamed)
         .and_then(|()| clear_marks(data))
@@ -956,6 +1025,13 @@ pub fn finish_restore(data: &Path) -> Result<(), ApiError> {
             .with_param("copy", dir.to_string_lossy().into_owned()));
     }
     fs::rename(&dir, data).map_err(io_error)?;
+    // The lock file of the restore that made the copy, unless that restore still runs.
+    let lock_path = lock_of(&dir);
+    if let Ok(lock) = open_regular(&lock_path)
+        && lock.try_lock().is_ok()
+    {
+        let _ = fs::remove_file(&lock_path);
+    }
     clear_marks(data).map_err(io_error)?;
     sync_dir(&parent).map_err(io_error)?;
     Ok(())
@@ -1042,9 +1118,14 @@ mod tests {
                         .unwrap()
                         .to_string_lossy()
                         .starts_with(&format!(".killed-{n}.partial-"))
+                        && p.is_dir()
                 })
                 .collect();
             assert_eq!(left.len(), 1, "stopped at {stop:?}");
+            // Its lock file stays beside it, free, so the next backup's sweep can take both.
+            let lock = File::open(lock_of(&left[0])).unwrap();
+            lock.try_lock().unwrap();
+            drop(lock);
             let report = verify(&BackupVerify {
                 backup: left[0].to_string_lossy().into_owned(),
             })
@@ -1131,10 +1212,11 @@ mod tests {
         };
         kill("a");
         kill("e");
-        assert_eq!(hidden(&shelf).len(), 2);
+        // Two directories, each with its lock file.
+        assert_eq!(hidden(&shelf).len(), 4);
         let other = hidden(&shelf)
             .into_iter()
-            .find(|n| n.starts_with(".e."))
+            .find(|n| n.starts_with(".e.") && !n.ends_with(LOCK_SUFFIX))
             .unwrap();
         // A run that is still going (its lock held) and a directory that is not ours.
         let running = hidden_beside(&shelf.join("a"), "partial").unwrap();
@@ -1143,14 +1225,17 @@ mod tests {
         backup(&req("a")).unwrap();
         let mut left = hidden(&shelf);
         left.sort();
+        let running_name = running
+            .dir
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
         let mut want = vec![
-            running
-                .dir
-                .file_name()
-                .unwrap()
-                .to_string_lossy()
-                .into_owned(),
+            format!("{running_name}{LOCK_SUFFIX}"),
+            running_name,
             ".a.partial-1-2".to_owned(),
+            format!("{other}{LOCK_SUFFIX}"),
             other,
         ];
         want.sort();
@@ -1204,7 +1289,7 @@ mod tests {
         assert_eq!(
             hidden(dir.path())
                 .iter()
-                .filter(|n| n.starts_with(".data.restore-"))
+                .filter(|n| n.starts_with(".data.restore-") && !n.ends_with(LOCK_SUFFIX))
                 .count(),
             1,
             "the copy stays in place"
