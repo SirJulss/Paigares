@@ -31,9 +31,9 @@ use std::io::{Read, Seek};
 use paigares_model::{DocId, Hash, UserId};
 
 pub use blob::FsBlobStore;
-pub use db::{Db, SCHEMA_VERSION, SchemaObject, expected_schema};
 #[cfg(any(test, feature = "testing"))]
 pub use db::create_at_schema;
+pub use db::{Db, SCHEMA_VERSION, SchemaObject, expected_schema};
 pub use docs::{DocRow, Op};
 pub use search::{
     INDEX_VERSION, IndexDoc, IndexSource, Label, PDF_PAGE_CHARS, PdfLine, Place, PlaceKind,
