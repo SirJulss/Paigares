@@ -107,8 +107,6 @@ struct Batch {
     compact: BTreeSet<DocId>,
     /// Give free pages back to the file system after the save (a quiet moment).
     tidy: bool,
-    /// The last session closed: long housekeeping may run after the save.
-    quiet: bool,
     /// Counts changes to memory, so `exec` can tell a command that failed half-way.
     mutations: u64,
     /// A command failed after it had changed memory: the whole group is taken back.
@@ -401,9 +399,6 @@ impl Engine {
         if batch.tidy {
             // Housekeeping: a failure only leaves the file larger until the next time.
             let _ = self.backing.tidy();
-        }
-        if batch.quiet {
-            self.backing.convert();
         }
         self.deliver(&events);
         Ok(())
@@ -1122,8 +1117,6 @@ impl Engine {
                 if let Some(s) = self.sessions.remove(&a.session) {
                     self.batch.closed.push((a.session, s));
                 }
-                // No window is open, so no stroke waits for the next save.
-                self.batch.quiet = self.sessions.is_empty();
                 json(&())
             }
             Call::LibraryList(_) => json(&self.library_list()?),
