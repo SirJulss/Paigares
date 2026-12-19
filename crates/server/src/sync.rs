@@ -8,14 +8,21 @@
 //!
 //! - One lock guards the hub, the store and the table of connections; calls into it run on
 //!   the blocking pool, because the store writes SQLite.
-//! - Each connection has a queue of [`QUEUE`] frames. A connection that falls that far behind
-//!   is closed; the device reconnects and catches up from its version vectors.
+//! - Each connection has a queue of [`QUEUE`] frames and [`QUEUE_BYTES`]. A connection that
+//!   falls that far behind is closed, and so is one whose socket takes longer than
+//!   [`SEND_TIMEOUT`] to take a frame or that says nothing for [`IDLE`] (twice the client's
+//!   ping interval: a half-open connection); the device reconnects and catches up from its
+//!   version vectors.
 //! - A tick every second lets the hub close connections that never said `Hello` and send again
 //!   what was not acknowledged.
 //! - Revoking a device sends `Revoked` to its open connections and closes them.
-//! - A device holds at most [`CONNS_PER_DEVICE`] connections; more get `429`.
+//! - A device holds at most [`CONNS_PER_DEVICE`] connections; more get `429`. The upgrade
+//!   checks the token and the count, and opening the connection checks both again under the
+//!   same lock that registers it, so a revocation or a crowd of upgrades in between never
+//!   leaves a connection that should not exist.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -29,13 +36,24 @@ use axum::response::{IntoResponse, Response};
 use paigares_core::HubCore;
 use paigares_model::hub::{Authorized, DeviceAuth};
 use paigares_model::{ApiError, DeviceId, ErrorCode};
-use paigares_sync::{Author, ConnId, Frame, Hub, HubConfig, MAX_FRAME_BYTES, Out};
+use paigares_sync::{
+    Author, ConnId, Frame, Hub, HubConfig, MAX_BATCH_BYTES, MAX_FRAME_BYTES, Out, PING_INTERVAL_MS,
+};
 use tokio::sync::{mpsc, watch};
 
 use crate::{AppState, error_response};
 
 /// Frames waiting for one connection before it counts as stuck and is closed.
 pub const QUEUE: usize = 1024;
+
+/// Bytes waiting for one connection before it counts as stuck: two whole batches.
+pub const QUEUE_BYTES: usize = 2 * MAX_BATCH_BYTES;
+
+/// Longest wait for the socket to take one frame.
+pub const SEND_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Silence after which a connection counts as gone: twice the client's ping interval.
+pub const IDLE: Duration = Duration::from_millis(2 * PING_INTERVAL_MS);
 
 /// Open connections one device may hold; the app needs one, a restart may briefly overlap.
 pub const CONNS_PER_DEVICE: usize = 4;
@@ -53,6 +71,61 @@ pub(crate) fn now_ms() -> u64 {
 struct Conn {
     device: DeviceId,
     tx: mpsc::Sender<Vec<u8>>,
+    /// Bytes queued and not yet taken by the socket.
+    queued: Arc<AtomicUsize>,
+}
+
+/// The sending end of a connection's queue, counting bytes.
+struct Queue {
+    tx: mpsc::Sender<Vec<u8>>,
+    queued: Arc<AtomicUsize>,
+}
+
+/// The receiving end of a connection's queue.
+struct Outbox {
+    rx: mpsc::Receiver<Vec<u8>>,
+    queued: Arc<AtomicUsize>,
+}
+
+fn queue() -> (Queue, Outbox) {
+    let (tx, rx) = mpsc::channel(QUEUE);
+    let queued = Arc::new(AtomicUsize::new(0));
+    (
+        Queue {
+            tx,
+            queued: queued.clone(),
+        },
+        Outbox { rx, queued },
+    )
+}
+
+impl Conn {
+    /// Queues a frame; false when the connection is too far behind.
+    fn push(&self, bytes: Vec<u8>) -> bool {
+        let len = bytes.len();
+        // Counted before it is queued, so the sender never takes away more than was added.
+        if self.queued.fetch_add(len, Ordering::AcqRel) + len > QUEUE_BYTES {
+            return false;
+        }
+        self.tx.try_send(bytes).is_ok()
+    }
+}
+
+impl Outbox {
+    async fn next(&mut self) -> Option<Vec<u8>> {
+        let bytes = self.rx.recv().await?;
+        self.queued.fetch_sub(bytes.len(), Ordering::AcqRel);
+        Some(bytes)
+    }
+}
+
+/// Why opening a connection was refused after the upgrade.
+#[derive(Debug, PartialEq, Eq)]
+enum Refused {
+    /// The token stopped working: the device was revoked.
+    Revoked,
+    /// The device has [`CONNS_PER_DEVICE`] connections already.
+    Full,
 }
 
 /// The hub, its store and the open connections.
@@ -92,7 +165,7 @@ impl Shared {
                     let Some(c) = self.conns.get(&conn) else {
                         continue;
                     };
-                    if c.tx.try_send(frame.encode()).is_err() {
+                    if !c.push(frame.encode()) {
                         tracing::warn!(conn, "sync connection fell behind; closing it");
                         self.drop_conn(conn);
                     }
@@ -102,14 +175,21 @@ impl Shared {
         }
     }
 
-    fn open(&mut self, who: Authorized, tx: mpsc::Sender<Vec<u8>>) -> ConnId {
+    /// Checks the token and the device's connections, both under this lock, and registers
+    /// the connection with the hub.
+    fn open(&mut self, token: String, queue: Queue) -> Result<(ConnId, Authorized), Refused> {
+        let who = self.admit(token).map_err(|e| match e.code {
+            ErrorCode::RateLimited => Refused::Full,
+            _ => Refused::Revoked,
+        })?;
         self.next += 1;
         let conn = self.next;
         self.conns.insert(
             conn,
             Conn {
                 device: who.device,
-                tx,
+                tx: queue.tx,
+                queued: queue.queued,
             },
         );
         self.hub.open(
@@ -120,7 +200,23 @@ impl Shared {
             },
             now_ms(),
         );
-        conn
+        Ok((conn, who))
+    }
+
+    /// Who a token belongs to, if the device may open one more connection.
+    fn admit(&self, token: String) -> Result<Authorized, ApiError> {
+        let who = self.store.device_auth(&DeviceAuth { token })?;
+        let open = self
+            .conns
+            .values()
+            .filter(|c| c.device == who.device)
+            .count();
+        if open >= CONNS_PER_DEVICE {
+            return Err(ApiError::new(ErrorCode::RateLimited)
+                .with_key("error.too_many_connections")
+                .with_param("retry_after_s", 5u32));
+        }
+        Ok(who)
     }
 
     fn receive(&mut self, conn: ConnId, frame: Frame) {
@@ -143,7 +239,7 @@ impl Shared {
             .collect();
         for conn in conns {
             if let Some(c) = self.conns.get(&conn) {
-                let _ = c.tx.try_send(Frame::Revoked.encode());
+                let _ = c.push(Frame::Revoked.encode());
             }
             self.drop_conn(conn);
         }
@@ -161,6 +257,8 @@ impl Shared {
 pub struct Sync {
     shared: Arc<Mutex<Shared>>,
     stop: watch::Sender<bool>,
+    /// [`IDLE`], in ms; tests shorten it.
+    idle_ms: AtomicU64,
 }
 
 impl Sync {
@@ -174,7 +272,15 @@ impl Sync {
                 next: 0,
             })),
             stop: watch::channel(false).0,
+            idle_ms: AtomicU64::new(u64::try_from(IDLE.as_millis()).unwrap_or(u64::MAX)),
         }
+    }
+
+    /// Sets the silence after which a connection counts as gone, for connections opened from
+    /// now on. [`IDLE`] unless a test needs it shorter.
+    pub fn set_idle_timeout(&self, idle: Duration) {
+        let ms = u64::try_from(idle.as_millis()).unwrap_or(u64::MAX);
+        self.idle_ms.store(ms, Ordering::Relaxed);
     }
 
     fn lock(shared: &Mutex<Shared>) -> MutexGuard<'_, Shared> {
@@ -244,45 +350,51 @@ pub async fn upgrade(
             ApiError::new(ErrorCode::Unauthorized).with_key("error.token_missing"),
         );
     };
-    let who = match state
+    let checked = token.clone();
+    if let Err(e) = state
         .sync
-        .with(move |s| {
-            let who = s.store.device_auth(&DeviceAuth { token })?;
-            let open = s.conns.values().filter(|c| c.device == who.device).count();
-            if open >= CONNS_PER_DEVICE {
-                return Err(ApiError::new(ErrorCode::RateLimited)
-                    .with_key("error.too_many_connections")
-                    .with_param("retry_after_s", 5u32));
-            }
-            Ok(who)
-        })
+        .with(move |s| s.admit(checked).map(|_| ()))
         .await
         .and_then(|r| r)
     {
-        Ok(who) => who,
-        Err(e) => return error_response(e),
-    };
+        return error_response(e);
+    }
     let ws = match ws {
         Ok(ws) => ws,
         Err(rejection) => return rejection.into_response(),
     };
     ws.max_message_size(MAX_FRAME_BYTES)
         .max_frame_size(MAX_FRAME_BYTES)
-        .on_upgrade(move |socket| connection(state, who, socket))
+        .on_upgrade(move |socket| connection(state, token, socket))
 }
 
-async fn connection(state: Arc<AppState>, who: Authorized, mut socket: WebSocket) {
+async fn connection(state: Arc<AppState>, token: String, mut socket: WebSocket) {
     let sync = &state.sync;
-    let (tx, mut rx) = mpsc::channel::<Vec<u8>>(QUEUE);
-    let Ok(conn) = sync.with(move |s| s.open(who, tx)).await else {
-        return;
+    let (queue, mut outbox) = queue();
+    // The token and the count again, now under the lock that registers the connection: a
+    // revocation or other upgrades may have come between the upgrade and this point.
+    let (conn, who) = match sync.with(move |s| s.open(token, queue)).await {
+        Ok(Ok(opened)) => opened,
+        Ok(Err(refused)) => {
+            if refused == Refused::Revoked {
+                let _ = socket
+                    .send(Message::Binary(Frame::Revoked.encode().into()))
+                    .await;
+            }
+            let _ = socket.send(Message::Close(None)).await;
+            return;
+        }
+        Err(_) => return,
     };
     tracing::debug!(conn, device = %who.device, "sync connection opened");
+    let idle = Duration::from_millis(sync.idle_ms.load(Ordering::Relaxed));
     let stop = stopped(sync.stop.subscribe());
     tokio::pin!(stop);
+    let mut heard = tokio::time::Instant::now();
     loop {
         tokio::select! {
             message = socket.recv() => {
+                heard = tokio::time::Instant::now();
                 let bytes = match message {
                     Some(Ok(Message::Binary(bytes))) => bytes,
                     // The WebSocket layer answers pings itself.
@@ -298,19 +410,32 @@ async fn connection(state: Arc<AppState>, who: Authorized, mut socket: WebSocket
                     break;
                 }
             }
-            out = rx.recv() => match out {
+            out = outbox.next() => match out {
                 Some(bytes) => {
-                    if socket.send(Message::Binary(bytes.into())).await.is_err() {
+                    let sent = tokio::select! {
+                        sent = tokio::time::timeout(
+                            SEND_TIMEOUT,
+                            socket.send(Message::Binary(bytes.into())),
+                        ) => matches!(sent, Ok(Ok(()))),
+                        () = &mut stop => false,
+                    };
+                    if !sent {
+                        tracing::debug!(conn, "the socket does not take frames; closing");
                         break;
                     }
                 }
                 // The hub closed the connection; what it queued before is sent.
                 None => break,
             },
+            () = tokio::time::sleep_until(heard + idle) => {
+                tracing::debug!(conn, "the device went silent; closing");
+                break;
+            }
             () = &mut stop => break,
         }
     }
     let _ = sync.with(move |s| s.drop_conn(conn)).await;
-    let _ = socket.send(Message::Close(None)).await;
+    // A socket that stopped taking frames gets no long goodbye.
+    let _ = tokio::time::timeout(Duration::from_secs(1), socket.send(Message::Close(None))).await;
     tracing::debug!(conn, "sync connection closed");
 }
