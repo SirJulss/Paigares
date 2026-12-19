@@ -12,9 +12,12 @@ use paigares_sync::{
 
 struct HubSide {
     stored: BTreeMap<DocId, usize>,
+    /// How often a document was read.
+    reads: usize,
 }
 impl Source for HubSide {
     fn version(&mut self, _: DocId) -> Option<VersionVector> {
+        self.reads += 1;
         None
     }
     fn export(&mut self, _: DocId, _: &VersionVector) -> Result<Vec<u8>, String> {
@@ -46,9 +49,12 @@ impl HubStore for HubSide {
 struct Dev {
     docs: BTreeMap<DocId, usize>,
     vv: VersionVector,
+    /// How often a document was read.
+    reads: usize,
 }
 impl Source for Dev {
     fn version(&mut self, d: DocId) -> Option<VersionVector> {
+        self.reads += 1;
         self.docs.contains_key(&d).then(|| self.vv.clone())
     }
     fn export(&mut self, d: DocId, _: &VersionVector) -> Result<Vec<u8>, String> {
@@ -128,12 +134,14 @@ fn device(docs: impl IntoIterator<Item = (u128, usize)>) -> Dev {
             .map(|(id, len)| (DocId(Id::from_u128(id)), len))
             .collect(),
         vv: l.oplog_vv(),
+        reads: 0,
     }
 }
 
 fn hub_side() -> HubSide {
     HubSide {
         stored: BTreeMap::new(),
+        reads: 0,
     }
 }
 
@@ -186,9 +194,7 @@ fn one_connection_is_held_to_the_byte_rate() {
 
 fn open_hub(cfg: HubConfig) -> (Hub, HubSide, u64) {
     let mut hub = Hub::new(cfg);
-    let mut store = HubSide {
-        stored: BTreeMap::new(),
-    };
+    let mut store = hub_side();
     let who = Author {
         user: UserId(Id::from_u128(1)),
         device: DeviceId(Id::from_u128(2)),
@@ -294,4 +300,130 @@ fn joins_the_server_refused_leave_the_join_window() {
         60,
         "every document the server allows is joined"
     );
+}
+
+/// Review finding: a `Join` answered with `RateLimited` (the hub's cap of documents per
+/// connection) held its place in the join window and was asked again every 10 s, so up to 32
+/// of them blocked every other join on that connection.
+#[test]
+fn joins_over_the_hubs_cap_leave_the_join_window() {
+    let mut dev = device((1..=100).map(|i| (i, 100)));
+    let mut client = Client::new(
+        ClientConfig::new("0.4.0-alpha.0", "linux", 1, ReadingRoute::Auto),
+        Cursor::default(),
+    );
+    let mut now = 1_000_000u64;
+    client.connect(now);
+    let welcome = Frame::Welcome(paigares_sync::Welcome {
+        protocol: paigares_model::PROTOCOL,
+        server: "0.4.0".into(),
+        min_client: "0.4.0-alpha.0".into(),
+        user: UserId(Id::from_u128(1)),
+        device: DeviceId(Id::from_u128(2)),
+        hub_seq: 0,
+        epoch: 1,
+        now_ms: now,
+    });
+    let mut out = client.receive(welcome, &mut dev, now);
+    let mut joined = std::collections::BTreeSet::new();
+    let mut refused = 0;
+    for _ in 0..60 {
+        let mut next = Vec::new();
+        for f in std::mem::take(&mut out) {
+            let Frame::Join { doc, .. } = f else { continue };
+            // The hub is full for the first 40 documents.
+            let answer = if doc <= DocId(Id::from_u128(40)) {
+                refused += 1;
+                Frame::Error {
+                    doc: Some(doc),
+                    code: paigares_model::ErrorCode::RateLimited,
+                    reason: Some("too many documents on one connection".into()),
+                }
+            } else {
+                joined.insert(doc);
+                Frame::Joined {
+                    doc,
+                    role: Role::Owner,
+                    vv: vec![],
+                }
+            };
+            next.extend(client.receive(answer, &mut dev, now));
+        }
+        now += 1_000;
+        next.extend(client.tick(&mut dev, now));
+        out = next;
+    }
+    assert_eq!(joined.len(), 60, "every other document is joined");
+    assert_eq!(
+        refused, 40,
+        "a refused join is not asked again on this connection"
+    );
+}
+
+/// Review finding: every tick flushed every joined document, which loads each one in the core
+/// (and pushes others out of its cache): once a second on a phone, and the main cost of the
+/// sync property. A tick with nothing to resend reads no document.
+#[test]
+fn a_quiet_tick_reads_no_document() {
+    let mut dev = device((1..=100).map(|i| (i, 100)));
+    let mut store = hub_side();
+    run(&mut dev, &mut store, 20, |s| s.stored.len() == 100);
+    assert_eq!(store.stored.len(), 100);
+    let mut client = Client::new(
+        ClientConfig::new("0.4.0-alpha.0", "linux", 1, ReadingRoute::Auto),
+        Cursor::default(),
+    );
+    // A client with every document joined and nothing to send.
+    let now = 1_000_000u64;
+    client.connect(now);
+    let welcome = Frame::Welcome(paigares_sync::Welcome {
+        protocol: paigares_model::PROTOCOL,
+        server: "0.4.0".into(),
+        min_client: "0.4.0-alpha.0".into(),
+        user: UserId(Id::from_u128(1)),
+        device: DeviceId(Id::from_u128(2)),
+        hub_seq: 0,
+        epoch: 1,
+        now_ms: now,
+    });
+    let vv = dev.vv.encode();
+    let mut joins: Vec<Frame> = client.receive(welcome, &mut dev, now);
+    while !joins.is_empty() {
+        let mut next = Vec::new();
+        for f in std::mem::take(&mut joins) {
+            if let Frame::Join { doc, .. } = f {
+                let joined = Frame::Joined {
+                    doc,
+                    role: Role::Owner,
+                    vv: vv.clone(),
+                };
+                next.extend(client.receive(joined, &mut dev, now));
+            }
+        }
+        joins = next;
+    }
+    dev.reads = 0;
+    for s in 1..=5 {
+        let out = client.tick(&mut dev, now + s * 1_000);
+        assert!(
+            out.iter().all(|f| matches!(f, Frame::Ping { .. })),
+            "{out:?}"
+        );
+    }
+    assert_eq!(dev.reads, 0, "documents read by five quiet ticks");
+}
+
+/// The same on the server: a tick with nothing to resend reads no document of any connection.
+#[test]
+fn a_quiet_hub_tick_reads_no_document() {
+    let (mut hub, mut store, now) = open_hub(HubConfig::new("0.4.0", "0.4.0-alpha.0"));
+    for i in 0..100u128 {
+        let doc = DocId(Id::from_u128(10_000 + i));
+        hub.receive(1, Frame::Join { doc, vv: vec![] }, &mut store, now);
+    }
+    store.reads = 0;
+    for s in 1..=5 {
+        hub.tick(&mut store, now + s * 1_000);
+    }
+    assert_eq!(store.reads, 0, "documents read by five quiet ticks");
 }
