@@ -12,7 +12,7 @@ A database of an earlier version is switched once to `auto_vacuum=INCREMENTAL` w
 
 ## Decision
 
-`paigares-store` uses `fs4` 1.1 with its default features off and calls only `fs4::available_space`. That function wraps `statvfs` (through `rustix`) and `GetDiskFreeSpaceExW` (through `windows-sys`) in safe code. The switch then runs only when the free space is at least twice the database plus 64 MiB, and only when the last window has closed its session. If the free space is unknown, the switch does not run.
+`paigares-store` uses `fs4` 1.1 with its default features off and calls only `fs4::available_space`. That function wraps `statvfs` (through `rustix`) and `GetDiskFreeSpaceExW` (through `windows-sys`) in safe code. The switch runs once while the database opens, before the first session, and only when the free space is at least twice the database plus 64 MiB. It runs at open because a phone rarely closes cleanly, so a later moment such as the last window closing may never come. On R1 it costs 0.14 to 0.25 s, once, for a course of 100 pages (6.6 MiB). If the free space is unknown, the switch does not run.
 
 ## Options considered
 
