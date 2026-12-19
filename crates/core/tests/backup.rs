@@ -544,3 +544,120 @@ fn a_hub_data_directory_round_trips() {
     let db = Db::open(&restored.join(backup::HUB_DATABASE_FILE)).unwrap();
     assert_eq!(db.get("hub.k").unwrap().as_deref(), Some(&b"v"[..]));
 }
+
+/// A home server's data directory after sync (PR #32): `paigares.sqlite` with the documents
+/// of a device. It backs up, verifies and restores, the restored hub holds the same documents
+/// and change counter, and it opens with a new epoch, so devices list again.
+#[test]
+fn a_synced_hub_backs_up_restores_and_opens_with_a_new_epoch() {
+    use paigares_core::HubCore;
+    use paigares_sync::{Author, HubStore, Imported, Source, VersionVector};
+
+    let dir = tempfile::tempdir().unwrap();
+    let w = World::new();
+    let session = w.session();
+    let c = w.course(session, "Analysis");
+    for _ in 0..3 {
+        w.write(session, c.page);
+    }
+    let hub_dir = dir.path().join("hub");
+    let author = Author {
+        user: w.core.account().user,
+        device: paigares_model::DeviceId(paigares_model::Id::from_u128(1)),
+    };
+    let (held, head, first_epoch) = {
+        let mut hub = HubCore::open_dir(&hub_dir).unwrap();
+        let mut device = w.core.replicas();
+        let mut docs = paigares_sync::Replicas::held(&mut device);
+        docs.sort_unstable();
+        for doc in docs {
+            let bytes = device.export(doc, &VersionVector::default()).unwrap();
+            let imported = hub.import(doc, &bytes, &author);
+            assert!(matches!(imported, Imported::Applied { .. }), "{imported:?}");
+        }
+        (hub.held(), hub.head(), hub.epoch())
+    };
+    assert!(held.len() >= 4 && head > 0);
+    fs::write(hub_dir.join(INSTANCE_FILE), "01JFAKEINSTANCEID000000000\n").unwrap();
+
+    let target = dir.path().join("backup");
+    take(&hub_dir, &target);
+    assert_eq!(manifest(&target).databases, [backup::HUB_DATABASE_FILE]);
+    let report = check(&target);
+    assert!(report.ok, "{}", report.text());
+    assert_eq!(report.docs as usize, held.len());
+    let restored = dir.path().join("restored");
+    let r = backup::restore(&BackupRestore {
+        backup: s(&target),
+        data: s(&restored),
+        replace: false,
+    })
+    .unwrap();
+    assert!(r.restored, "{}", r.text());
+    let mut hub = HubCore::open_dir(&restored).unwrap();
+    assert_eq!(hub.held(), held);
+    assert_eq!(hub.head(), head);
+    assert_ne!(
+        hub.epoch(),
+        first_epoch,
+        "a new epoch, so devices list again"
+    );
+    assert!(
+        !restored.join(DATABASE_FILE).exists(),
+        "no device database appears"
+    );
+}
+
+/// A hub restore stopped between its renames is finished by the next start of the server.
+#[test]
+fn the_hub_finishes_an_interrupted_restore() {
+    use paigares_core::HubCore;
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source");
+    drop(HubCore::open_dir(&source).unwrap());
+    fs::write(source.join(INSTANCE_FILE), "NEW").unwrap();
+    let target = dir.path().join("backup");
+    take(&source, &target);
+    // An interrupted restore: the checked, marked copy waits and the data directory is gone.
+    let hub_dir = dir.path().join("hub");
+    let r = backup::restore(&BackupRestore {
+        backup: s(&target),
+        data: s(&hub_dir),
+        replace: false,
+    })
+    .unwrap();
+    assert!(r.restored);
+    let copy = dir.path().join(".hub.restore-interrupted");
+    fs::rename(&hub_dir, &copy).unwrap();
+    fs::write(
+        copy.join(".paigares-restore"),
+        format!(
+            "{{\"data\":\"hub\",\"aside\":null,\"at_ms\":{},\"manifest\":{}}}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis(),
+            serde_json::to_string(&opened_manifest(&copy, &manifest(&target))).unwrap()
+        ),
+    )
+    .unwrap();
+    drop(HubCore::open_dir(&hub_dir).unwrap());
+    assert_eq!(
+        fs::read_to_string(hub_dir.join(INSTANCE_FILE)).unwrap(),
+        "NEW"
+    );
+    assert!(!copy.exists());
+}
+
+/// `m` with the databases as they are in `dir` now.
+fn opened_manifest(dir: &Path, m: &Manifest) -> Manifest {
+    let mut m = m.clone();
+    for f in &mut m.files {
+        if m.databases.contains(&f.path) {
+            let (h, size) = paigares_store::backup::hash_file(&dir.join(&f.path)).unwrap();
+            f.blake3 = h;
+            f.size = size;
+        }
+    }
+    m
+}

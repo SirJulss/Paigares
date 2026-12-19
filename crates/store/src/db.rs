@@ -151,6 +151,8 @@ impl Db {
         }
         Ok(Db {
             conn: Mutex::new(conn),
+            // No housekeeping on a database opened for reading.
+            path: None,
             _lock: None,
         })
     }
