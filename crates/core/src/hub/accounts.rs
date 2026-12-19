@@ -25,7 +25,8 @@ use paigares_model::hub::{
     AccountCreate, AccountInfo, Authorized, DEVICES_MAX, DeviceAuth, DeviceInfo, DeviceRevoke,
     HubCall, PAIR_CODE_ALPHABET, PAIR_CODE_LEN, PAIR_CODE_LONG_LEN, PAIR_CODE_TTL_MS,
     PAIR_CODES_MAX, PAIR_FAILURE_WINDOW_MS, PAIR_FAILURES_MAX, PAIR_TRIES_SHOWN, PairCode,
-    PairCodeCreate, PairExchange, Paired, TOKEN_PREFIX, check_name, check_platform, parse_code,
+    PairCodeCreate, PairExchange, Paired, PairedBy, TOKEN_PREFIX, check_name, check_platform,
+    parse_code,
 };
 use paigares_model::{ApiError, DeviceId, DocId, ErrorCode, Hash, Id, UserId};
 use serde::{Deserialize, Serialize};
@@ -70,8 +71,8 @@ struct StoredDevice {
 pub(super) struct Accounts {
     account: Option<AccountInfo>,
     devices: Vec<StoredDevice>,
-    /// Hashes of waiting codes with their expiry, oldest first.
-    codes: Vec<(Hash, u64)>,
+    /// Hashes of waiting codes with their expiry and who made them, oldest first.
+    codes: Vec<(Hash, u64, PairedBy)>,
     /// Hashes of codes that expired or were used, so a late try hears which; kept for an hour.
     spent: VecDeque<(Hash, Spent, u64)>,
     /// Times of the failed exchanges in the window, oldest first.
@@ -100,12 +101,37 @@ fn read<T: for<'de> Deserialize<'de>>(
     }
 }
 
+/// Reads the device list, migrating rows from before `paired_by`: they read as
+/// [`PairedBy::Unknown`] and the list is written back once with the field, so every row on
+/// disk names who paired it from then on.
+fn load_devices(backing: &mut dyn Backing) -> Result<Vec<StoredDevice>, ApiError> {
+    let Some(rows) = read::<Vec<serde_json::Value>>(backing, DEVICES_KEY)? else {
+        return Ok(Vec::new());
+    };
+    let old = rows.iter().any(|r| r.get("paired_by").is_none());
+    let devices: Vec<StoredDevice> = rows
+        .into_iter()
+        .map(serde_json::from_value)
+        .collect::<Result<_, _>>()
+        .map_err(|e| internal(format!("{DEVICES_KEY}: {e}")))?;
+    if old {
+        let value = serde_json::to_vec(&devices).map_err(internal)?;
+        backing
+            .apply(vec![Write::KvPut {
+                key: DEVICES_KEY.to_owned(),
+                value,
+            }])
+            .map_err(storage)?;
+    }
+    Ok(devices)
+}
+
 impl Accounts {
     /// Reads the account and the devices from the server's database.
     pub(super) fn load(backing: &mut dyn Backing) -> Result<Accounts, ApiError> {
         Ok(Accounts {
             account: read(backing, ACCOUNT_KEY)?,
-            devices: read(backing, DEVICES_KEY)?.unwrap_or_default(),
+            devices: load_devices(backing)?,
             codes: Vec::new(),
             spent: VecDeque::new(),
             failures: VecDeque::new(),
@@ -217,7 +243,7 @@ impl HubCore {
 
     /// A new pairing code, valid for 10 minutes and one device: 8 characters, or 16 while the
     /// failure budget is spent.
-    pub fn pair_code(&mut self, _req: &PairCodeCreate) -> Result<PairCode, ApiError> {
+    pub fn pair_code(&mut self, _req: &PairCodeCreate, by: PairedBy) -> Result<PairCode, ApiError> {
         if self.accounts.account.is_none() {
             return Err(ApiError::new(ErrorCode::Conflict).with_key("error.no_account"));
         }
@@ -246,7 +272,7 @@ impl HubCore {
         if codes.len() >= PAIR_CODES_MAX {
             codes.remove(0);
         }
-        codes.push((Hash::of(code.as_bytes()), expires));
+        codes.push((Hash::of(code.as_bytes()), expires, by));
         let groups: Vec<&str> = (0..len).step_by(4).map(|i| &code[i..i + 4]).collect();
         Ok(PairCode {
             code: groups.join("-"),
@@ -270,9 +296,9 @@ impl HubCore {
     fn expire_codes(&mut self, now: u64) {
         let (live, gone): (Vec<_>, Vec<_>) = std::mem::take(&mut self.accounts.codes)
             .into_iter()
-            .partition(|(_, until)| *until > now);
+            .partition(|(_, until, _)| *until > now);
         self.accounts.codes = live;
-        for (code, until) in gone {
+        for (code, until, _) in gone {
             self.spend(code, Spent::Expired, until);
         }
     }
@@ -338,7 +364,7 @@ impl HubCore {
         }
         self.expire_codes(now);
         let hash = Hash::of(typed.as_bytes());
-        let found = self.accounts.codes.iter().position(|(c, _)| *c == hash);
+        let found = self.accounts.codes.iter().position(|(c, _, _)| *c == hash);
         let (Some(slot), Some(account)) = (found, self.accounts.account.clone()) else {
             let left = self.pair_failed(now);
             let spent = self
@@ -380,6 +406,7 @@ impl HubCore {
                 platform: req.platform.clone(),
                 created: now,
                 revoked: None,
+                paired_by: self.accounts.codes[slot].2,
             },
             token_hash: token_hash(&token),
         };
@@ -388,7 +415,7 @@ impl HubCore {
         // The code is used up only once the device is stored.
         self.persist(DEVICES_KEY, &devices)?;
         self.accounts.devices = devices;
-        let (used, _) = self.accounts.codes.remove(slot);
+        let (used, _, _) = self.accounts.codes.remove(slot);
         self.spend(used, Spent::Used, now);
         Ok(Paired {
             device: device.info.id,
@@ -429,21 +456,49 @@ impl HubCore {
             .collect()
     }
 
-    /// Revokes a device: its token is refused from now on. Revoking it again changes nothing.
-    pub fn device_revoke(&mut self, req: &DeviceRevoke) -> Result<DeviceInfo, ApiError> {
-        let i = self
+    /// Revokes a device and every device paired through it, recursively: their tokens are
+    /// refused from now on and the codes they made stop working. Answers the devices this
+    /// revoked, the named one first; revoking it again revokes nothing more.
+    pub fn device_revoke(&mut self, req: &DeviceRevoke) -> Result<Vec<DeviceInfo>, ApiError> {
+        if !self
             .accounts
             .devices
             .iter()
-            .position(|d| d.info.id == req.device)
-            .ok_or_else(|| ApiError::new(ErrorCode::NotFound).with_key("error.device_unknown"))?;
-        if self.accounts.devices[i].info.revoked.is_none() {
-            let mut devices = self.accounts.devices.clone();
-            devices[i].info.revoked = Some(self.env.now_ms());
+            .any(|d| d.info.id == req.device)
+        {
+            return Err(ApiError::new(ErrorCode::NotFound).with_key("error.device_unknown"));
+        }
+        // The device and everything paired through it, revoked or not, in pairing order.
+        let mut tree = vec![req.device];
+        let mut i = 0;
+        while i < tree.len() {
+            let parent = tree[i];
+            for d in &self.accounts.devices {
+                if d.info.paired_by == PairedBy::Device(parent) && !tree.contains(&d.info.id) {
+                    tree.push(d.info.id);
+                }
+            }
+            i += 1;
+        }
+        let now = self.env.now_ms();
+        let mut devices = self.accounts.devices.clone();
+        let mut revoked = Vec::new();
+        for id in &tree {
+            if let Some(d) = devices.iter_mut().find(|d| d.info.id == *id)
+                && (d.info.revoked.is_none() || *id == req.device)
+            {
+                d.info.revoked.get_or_insert(now);
+                revoked.push(d.info.clone());
+            }
+        }
+        if devices != self.accounts.devices {
             self.persist(DEVICES_KEY, &devices)?;
             self.accounts.devices = devices;
         }
-        Ok(self.accounts.devices[i].info.clone())
+        self.accounts
+            .codes
+            .retain(|(_, _, by)| !matches!(by, PairedBy::Device(id) if tree.contains(id)));
+        Ok(revoked)
     }
 
     /// Runs an operation of the server's command line and answers its JSON.
@@ -451,7 +506,9 @@ impl HubCore {
         let value = match call {
             HubCall::AccountCreate(req) => serde_json::to_value(self.account_create(req)?),
             HubCall::AccountGet(_) => serde_json::to_value(self.account()),
-            HubCall::PairCodeCreate(req) => serde_json::to_value(self.pair_code(req)?),
+            HubCall::PairCodeCreate(req) => {
+                serde_json::to_value(self.pair_code(req, PairedBy::Cli)?)
+            }
             HubCall::DeviceList(_) => serde_json::to_value(self.devices()),
             HubCall::DeviceRevoke(req) => serde_json::to_value(self.device_revoke(req)?),
         };

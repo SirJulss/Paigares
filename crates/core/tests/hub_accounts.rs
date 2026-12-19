@@ -5,7 +5,7 @@ mod support;
 
 use std::sync::Arc;
 
-use paigares_core::{Env, HubCore, HubOptions, ManualEnv, MemoryBacking};
+use paigares_core::{Backing, Env, HubCore, HubOptions, ManualEnv, MemoryBacking, Write};
 use paigares_doc::loro::{LoroDoc, VersionVector};
 use paigares_model::hub::*;
 use paigares_model::{DeviceId, ErrorCode, Id, Role};
@@ -52,7 +52,18 @@ impl Server {
     }
 
     fn code(&mut self) -> String {
-        self.hub.pair_code(&PairCodeCreate {}).unwrap().code
+        self.hub
+            .pair_code(&PairCodeCreate {}, PairedBy::Cli)
+            .unwrap()
+            .code
+    }
+
+    /// A code that a paired device asks for (`POST /api/v1/pair/code`).
+    fn code_from(&mut self, device: paigares_model::DeviceId) -> String {
+        self.hub
+            .pair_code(&PairCodeCreate {}, PairedBy::Device(device))
+            .unwrap()
+            .code
     }
 
     fn exchange(&mut self, code: &str) -> Result<Paired, paigares_model::ApiError> {
@@ -76,7 +87,10 @@ fn other(code: &str) -> String {
 fn one_account_survives_a_restart() {
     let mut s = Server::new();
     assert_eq!(s.hub.account(), None);
-    let err = s.hub.pair_code(&PairCodeCreate {}).unwrap_err();
+    let err = s
+        .hub
+        .pair_code(&PairCodeCreate {}, PairedBy::Cli)
+        .unwrap_err();
     assert_eq!(key(&err), "error.no_account");
     let err = s
         .hub
@@ -310,7 +324,12 @@ fn a_revoked_token_is_refused_also_after_a_restart() {
             device: laptop.device,
         })
         .unwrap();
-    assert!(revoked.revoked.is_some());
+    assert_eq!(
+        revoked.len(),
+        1,
+        "the phone came from the command line, not the laptop"
+    );
+    assert!(revoked[0].revoked.is_some());
     let err = s
         .hub
         .device_auth(&DeviceAuth {
@@ -372,7 +391,12 @@ fn the_command_line_reaches_every_operation() {
     let list: Vec<DeviceInfo> =
         serde_json::from_value(s.hub.call(&HubCall::DeviceList(DeviceList {})).unwrap()).unwrap();
     assert_eq!(list.len(), 1);
-    let gone: DeviceInfo = serde_json::from_value(
+    assert_eq!(
+        list[0].paired_by,
+        PairedBy::Cli,
+        "a code from the command line"
+    );
+    let gone: Vec<DeviceInfo> = serde_json::from_value(
         s.hub
             .call(&HubCall::DeviceRevoke(DeviceRevoke {
                 device: paired.device,
@@ -380,7 +404,8 @@ fn the_command_line_reaches_every_operation() {
             .unwrap(),
     )
     .unwrap();
-    assert!(gone.revoked.is_some());
+    assert_eq!(gone.len(), 1);
+    assert!(gone[0].revoked.is_some());
 }
 
 #[test]
@@ -419,4 +444,130 @@ fn the_peer_table_survives_a_restart() {
             "peer {p} after a restart"
         );
     }
+}
+
+#[test]
+fn revoking_a_device_revokes_every_device_paired_through_it() {
+    // A stolen token must not survive its revocation by pairing a second device.
+    let mut s = Server::with_account();
+    let code = s.code();
+    let laptop = s.exchange(&code).unwrap();
+    let code = s.code_from(laptop.device);
+    let tablet = s.exchange(&code).unwrap();
+    let code = s.code_from(tablet.device);
+    let phone = s.exchange(&code).unwrap();
+    let code = s.code();
+    let desktop = s.exchange(&code).unwrap();
+    // A code the tablet made and nobody used yet.
+    let waiting = s.code_from(tablet.device);
+
+    let by = |s: &Server, id| {
+        s.hub
+            .devices()
+            .into_iter()
+            .find(|d| d.id == id)
+            .unwrap()
+            .paired_by
+    };
+    assert_eq!(by(&s, laptop.device), PairedBy::Cli);
+    assert_eq!(by(&s, tablet.device), PairedBy::Device(laptop.device));
+    assert_eq!(by(&s, phone.device), PairedBy::Device(tablet.device));
+
+    let revoked = s
+        .hub
+        .device_revoke(&DeviceRevoke {
+            device: laptop.device,
+        })
+        .unwrap();
+    let ids: Vec<_> = revoked.iter().map(|d| d.id).collect();
+    assert_eq!(ids, vec![laptop.device, tablet.device, phone.device]);
+    for token in [&laptop.token, &tablet.token, &phone.token] {
+        let err = s
+            .hub
+            .device_auth(&DeviceAuth {
+                token: token.clone(),
+            })
+            .unwrap_err();
+        assert_eq!(key(&err), "error.device_revoked");
+    }
+    assert!(
+        s.hub
+            .device_auth(&DeviceAuth {
+                token: desktop.token.clone()
+            })
+            .is_ok()
+    );
+    // The code the tablet made is void with it.
+    assert_eq!(
+        key(&s.exchange(&waiting).unwrap_err()),
+        "error.pair_code_invalid"
+    );
+    // Revoking again revokes nothing more.
+    let again = s
+        .hub
+        .device_revoke(&DeviceRevoke {
+            device: laptop.device,
+        })
+        .unwrap();
+    assert_eq!(again.len(), 1);
+    // It all survives a restart.
+    s.restart();
+    assert_eq!(by(&s, phone.device), PairedBy::Device(tablet.device));
+    assert!(
+        s.hub
+            .devices()
+            .iter()
+            .filter(|d| d.revoked.is_some())
+            .count()
+            == 3
+    );
+}
+
+#[test]
+fn devices_stored_before_paired_by_are_migrated() {
+    // A device row as the server wrote it before it recorded who paired a device.
+    let mut s = Server::with_account();
+    let token_hash = paigares_model::Hash::of(b"pgd_old");
+    let old = serde_json::json!([{
+        "id": paigares_model::DeviceId(Id::from_u128(5)),
+        "name": "Old laptop",
+        "platform": "linux",
+        "created": 1,
+        "token_hash": token_hash,
+    }]);
+    s.backing
+        .apply(vec![Write::KvPut {
+            key: "hub.devices".into(),
+            value: serde_json::to_vec(&old).unwrap(),
+        }])
+        .unwrap();
+    s.restart();
+    let devices = s.hub.devices();
+    assert_eq!(devices.len(), 1);
+    assert_eq!(devices[0].name, "Old laptop");
+    assert_eq!(devices[0].paired_by, PairedBy::Unknown);
+    // Written back once with the field.
+    let stored: serde_json::Value =
+        serde_json::from_slice(&s.backing.kv_get("hub.devices").unwrap().unwrap()).unwrap();
+    assert_eq!(stored[0]["paired_by"], "unknown");
+    // New devices name who paired them, and the old one can still be revoked.
+    let code = s.code();
+    let new = s.exchange(&code).unwrap();
+    s.restart();
+    let by = |id| {
+        s.hub
+            .devices()
+            .into_iter()
+            .find(|d| d.id == id)
+            .unwrap()
+            .paired_by
+    };
+    assert_eq!(by(new.device), PairedBy::Cli);
+    let revoked = s
+        .hub
+        .device_revoke(&DeviceRevoke {
+            device: paigares_model::DeviceId(Id::from_u128(5)),
+        })
+        .unwrap();
+    assert_eq!(revoked.len(), 1);
 }

@@ -14,7 +14,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use paigares_model::hub::HubCall;
+use paigares_model::hub::{DeviceInfo, HubCall};
 use paigares_model::{ApiError, ErrorCode};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
@@ -164,8 +164,14 @@ async fn answer(stream: tokio::net::UnixStream, sync: &Sync) -> std::io::Result<
             let result = sync
                 .with(move |s| {
                     let result = s.store().call(&call);
-                    if let (HubCall::DeviceRevoke(req), Ok(_)) = (&call, &result) {
-                        s.revoked(req.device);
+                    // Every device the revocation reached loses its open connections.
+                    if let (HubCall::DeviceRevoke(_), Ok(value)) = (&call, &result)
+                        && let Ok(devices) =
+                            serde_json::from_value::<Vec<DeviceInfo>>(value.clone())
+                    {
+                        for d in devices {
+                            s.revoked(d.id);
+                        }
                     }
                     result
                 })
