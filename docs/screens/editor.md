@@ -3,35 +3,131 @@
 | Field | Value |
 | --- | --- |
 | Id | `editor` |
-| Milestone | Test 1 (20 December 2026) |
+| Milestone | Test 1 (20 December 2026); bar changes of 19 December 2026: Stift and Textmarker with the next build, "+" and the Reinschrift button with Test 3 (31 December 2026) |
 | Scope tier | v1; Test 1: Handschrift only (no Beides, Reinschrift, Inhalt, +, search, photos) |
-| Spec status | built; first round blocked on 13 December 2026, fresh round running (owner decision) |
-| Depends on | `course`; the ink engine `@paigares/ink` (README is the API) |
+| Spec status | built for Test 1; the bar of 19 December 2026 is a draft (owner decisions 1, 2 and 4 of that day, plan "Entscheidungen beim Bau") |
+| Beauty tier | frequent (bar 9): Stift, Textmarker, Radierer and Rückgängig are M at rest (ADR-0036) |
+| Depends on | `course`; the ink engine `@paigares/ink` (README is the API); from Test 3 `latex-panel` (the Reinschrift beside the page), `export` (from ⋮) and `pdf-import` (its editor entry moves into "+") |
 
 ## Job
 
-The student writes during a 90-minute lecture with the pen on R1 (convertible, niri on Wayland), mostly expanded in landscape and medium upright: several pen switches and undos a minute, the eraser and the lasso a few times per lecture, the page overview and zoom now and then.
+The student writes during a 90-minute lecture with the pen on R1 (convertible, niri on Wayland), mostly expanded in landscape and medium upright: many switches between the pen and the highlighter and several undos a minute, the eraser and the lasso a few times per lecture, an image or the slide PDF now and then, a look at the Reinschrift beside the page after a formula, the page overview and zoom now and then.
 
 ## Pattern
 
 Skills: `vectorlab-ux-skills:page-patterns` (canvas exception E2), `vectorlab-ux-skills:surfaces`.
 
-- **Pattern:** canvas exception E2 of `.ux-profile.md`. No panels in Test 1.
-- **Anatomy, medium and expanded:** one 56 dp top bar: ‹ Kurs (the course name, as in the plan's tablet bar "[‹ ThI]", in a fixed width with an ellipsis, so Stift 1–4 start at the same x in every course; on a medium window too narrow for the whole bar the width gives way, never for a longer name), Stift 1–4 | Radierer, Lasso, Rückgängig, (Wiederholen) | ⋮: 9 controls at rest, 10 with Wiederholen. Until Test 3 brings the Reinschrift views the bar has no Ansicht (plan, "Ansicht bis Test 3"); zoom and Seitenübersicht are in ⋮, and Ansicht comes back to the bar with Handschrift, Beides and Reinschrift. Below it the desk with the page stack (the ink engine's host). Transient: the page indicator "Vorlesung 8, Seite 3 von 12" at the trailing edge while scrolling (it names the lecture, which no other visible text does on a phone), the selection toolbar next to a lasso selection, popovers, the toast (at the bottom centre, 16 dp above the window's bottom edge and its safe area; plan, "Hinweise unten").
-- **Compact (phones, phones sideways):** Test 1 has no reading mode (it needs the Reinschrift), so the editor is always in write mode: a 64 dp bottom bar ‹, Stift 1, Stift 2, Radierer, Rückgängig, (Wiederholen), ⋮ (6 at rest, 7 with Wiederholen); Lasso, Seitenübersicht and zoom move into ⋮. The toast sits 8 dp above the bottom bar. While the Lasso is the tool and nothing is selected, ⋮ shows the pressed look (accent background; its description "Lasso ist an"), so the bar says which tool is active. Once a selection exists, the selection toolbar starts with the Lasso, pressed (pressing it ends the selection and returns to the pen used before), and ⋮ is plain again: one pressed Lasso on screen, not two.
-- **Pen popover** (tap the active pen; anchored, non-modal): Stiftart as one segmented control (Füller, Kugelschreiber, Bleistift, Marker, two by two in one frame), Farbe (7 inks in one row at every width, down to 360 px, each a full target; or 5 highlighter colours for the Marker; no colour name beside the heading, the chosen swatch shows it), Breite (slider with the value in mm). No hint text: the pressure note lives in Einstellungen. Changes apply at once to the preset (`prefs.set pens`); a pen-down on the page closes it.
+- **Pattern:** canvas exception E2 of `.ux-profile.md`. From Test 3 one panel: the Reinschrift beside the page, following the Split Pane rules of E2 (its own spec, `docs/screens/latex-panel.md`). Inhalt (the outline) comes with 0.6 and is not in this spec.
+- **What changed on 19 December 2026** (owner decisions, plan "Entscheidungen beim Bau"):
+  1. One Stift and one Textmarker replace the four saved pens (Stift 1–4).
+  2. "+" sits in the bar: pick an image or a PDF and drag the image straight to its place on the page.
+  3. Export stays in ⋮ and gets its own surface (`docs/screens/export.md`).
+  4. A Reinschrift button (the owner's "LaTeX button") sits directly left of ⋮ at the right end of the bar. It slides the Reinschrift in from the right, beside the handwriting.
+
+### Anatomy, medium and expanded
+
+One 56 dp top bar, in this order:
+
+| Group | Controls | From |
+| --- | --- | --- |
+| Back | ‹ Kurs (the course name, as in the plan's tablet bar "[‹ ThI]", in a fixed width with an ellipsis, so Stift starts at the same x in every course; on a medium window too narrow for the whole bar the width gives way, never for a longer name) | Test 1 |
+| Writing | Stift, Textmarker | next build |
+| Editing | Radierer, Lasso, Rückgängig, (Wiederholen) | Test 1 |
+| Right end | +, Reinschrift, ⋮ | Test 3 for + and Reinschrift |
+
+- **Controls at rest:** 7 until Test 3 (8 with Wiederholen); 9 from Test 3 (10 with Wiederholen). Group gaps of 8 dp; the right-end group is aligned to the trailing edge, so Reinschrift and ⋮ never move when Wiederholen appears.
+- **Reinschrift replaces Ansicht.** The plan's Ansicht menu (`view.menu`: Handschrift, Beides, Reinschrift, "7 Lesarten prüfen", Inhalt, Seitenübersicht) does not come back to the bar. The Reinschrift button is its replacement: closed panel is the plan's Handschrift, open panel is Beides, the panel's Vollbild is Reinschrift. The count "7 Lesarten prüfen" is the first row of the panel (`latex-panel.md`); Seitenübersicht and zoom stay in ⋮ as since 13 December 2026. Inhalt finds its place with 0.6 (open question 5).
+- **Below the bar** the desk with the page stack (the ink engine's host). With the panel open (from Test 3), the panel takes the right part of the window under the bar (widths in `latex-panel.md`); the bar keeps its full width and its order.
+- **Transient:** the page indicator "Vorlesung 8, Seite 3 von 12" at the trailing edge of the page column while scrolling (it names the lecture, which no other visible text does on a phone), the selection toolbar next to a lasso selection or a placed image, popovers, the toast (bottom centre, 16 dp above the window's bottom edge and its safe area; plan, "Hinweise unten").
+
+### Anatomy, compact (phones, phones sideways)
+
+Test 1 has no reading mode (it needs the Reinschrift), so the editor is in write mode: a 64 dp bottom bar.
+
+| | Bar | At rest |
+| --- | --- | --- |
+| Until Test 3 | ‹, Stift, Textmarker, Radierer, Rückgängig, (Wiederholen), ⋮ | 6, 7 with Wiederholen |
+| From Test 3 | ‹, Stift, Textmarker, Radierer, Rückgängig, (Wiederholen), Reinschrift, ⋮ | 7, 8 with Wiederholen |
+
+- **The phone keeps two writing tools**, as the plan's "Handy 2" did: Stift and Textmarker are exactly those two.
+- **"+" is in ⋮ on compact** (the plan's compact ⋮ already holds "Hinzufügen"): with "+" in the bar, compact would have 9 controls with Wiederholen, one over the budget of 8 (open question 2).
+- Lasso, Seitenübersicht and zoom are in ⋮. While the Lasso is the tool and nothing is selected, ⋮ shows the pressed look (accent background; its description "Lasso ist an"), so the bar says which tool is active. Once a selection exists, the selection toolbar starts with the Lasso, pressed (pressing it ends the selection and returns to the tool used before), and ⋮ is plain again: one pressed Lasso on screen, not two.
+- **Reinschrift on compact** opens the panel full screen (E2: on compact a panel becomes a sheet). Its header has only Schließen; Vollbild does not exist there. The phone's reading mode of the plan (Reinschrift first, bottom bar Schreiben, Inhalt, Suchen, Foto, Mehr) is a screen of its own and not specified here (open question 6).
+- The toast sits 8 dp above the bottom bar.
+
+### Popovers and surfaces
+
+- **Stift popover** (tap the active Stift; anchored, non-modal): Stiftart as one segmented control in one row (Füller, Kugelschreiber, Bleistift; the Marker left the Stiftart, it is the Textmarker now), Farbe (7 inks in one row at every width, down to 360 px, each a full target; no colour name beside the heading, the chosen swatch shows it), Breite (slider with the value in mm). No hint text: the pressure note ("Der Füller reagiert auf Druck.") lives in Einstellungen. Changes apply at once (`prefs.set pens`); a pen-down on the page closes the popover.
+- **Textmarker popover** (tap the active Textmarker): Farbe (5 highlighter colours, swatches in their bright base colour, E8), Breite (slider in mm). The same frame and order as the Stift popover, without Stiftart.
 - **Eraser popover** (tap the active eraser): Radierart (Ganze Striche, Genau), Größe (Klein, Mittel, Groß).
-- **Selection:** the selected strokes carry a 2 px outline in the lasso colour at 45 % under the ink, and a dashed frame with four corner handles shows their box (for dragging and scaling); no tint fills the box, so unselected ink that crosses it does not look selected.
-- **Selection toolbar** (≤ 6): Farbe, Kopieren, Auf Seite verschieben…, Löschen; on compact the pressed Lasso first (ends the selection). On medium and expanded it sits above the selection and flips below when there is no room; on compact it docks 8 px above the bottom bar, in thumb reach, and where it would cover the selection there it sits above the selection. It aligns with the selection's edge on the side of the free hand (left edge for right-handers).
+- **"+" popover** (from Test 3; tap "+" or press I; anchored under "+", non-modal): a short menu of content choices, each a 48 dp row with icon and name: Bild… and PDF…. The later entries of the plan's "+" sheet (Text, Code, Tabelle and the templates) join it in the order of the course's Fachprofil when their release brings them (getippte Textbox and Foto with 0.6, templates with 0.7). Choosing Bild… or PDF… opens the system file dialog; cancelling it returns focus to "+".
+- **Placing an image** (from Test 3): see "Placing an image" below.
+- **Selection:** the selected strokes carry a 2 px outline in the lasso colour at 45 % under the ink, and a dashed frame with four corner handles shows their box (for dragging and scaling); no tint fills the box, so unselected ink that crosses it does not look selected. A selected image shows the same frame and handles; scaling an image keeps its aspect ratio.
+- **Selection toolbar** (≤ 6): Farbe, Kopieren, Auf Seite verschieben…, Löschen; Farbe is absent when only images are selected; on compact the pressed Lasso first (ends the selection). On medium and expanded it sits above the selection and flips below when there is no room; on compact it docks 8 px above the bottom bar, in thumb reach, and where it would cover the selection there it sits above the selection. It aligns with the selection's edge on the side of the free hand (left edge for right-handers).
 - **Names on touch:** every icon control shows its tooltip (label and shortcut) on mouse and pen hover and on keyboard focus; on touch a long press (500 ms) shows it, and the lift does not run the action. A tap runs at once; nothing shows while the pen is down.
-- **View block in ⋮** (until Test 3): Seitenübersicht, then the zoom row (ux-design §8.13): Verkleinern and Vergrößern as icons with their names and shortcuts as tooltips, Seitenbreite as text between them, starting in the text column of the other rows, with its shortcut at its end like the other rows (where a pointer can hover; Strg+0); one row, each a full target. The same entries, order and wording at every width. Ansicht (`view.menu`) stays in the registry for Test 3 with no place at any width, and its shortcut V does nothing until then, so no key opens an empty menu.
-- **⋮ menu:** medium and expanded: the view block first, then Einfügen (only with something copied); compact: Lasso and Einfügen first (so ⋮ shows the tool it stands for at its top), then the view block. Then at every width Mit dem Finger schreiben (a checkbox item: the hand icon, and its state as a box at the trailing edge, empty when off), Seite in den Papierkorb, Einstellungen…, and last, behind its own separator, Vorlesung in den Papierkorb: away from Seite in den Papierkorb, so one mis-tap does not take the whole lecture (short round of 13 December 2026). Both trash entries show the toast with Rückgängig.
+- **⋮ menu:** medium and expanded: the view block first (Seitenübersicht, then the zoom row: Verkleinern and Vergrößern as icons with their names and shortcuts as tooltips, Seitenbreite as text between them, starting in the text column of the other rows, with Strg+0 at its end where a pointer can hover; one row, each a full target), then Einfügen (only with something copied), then Exportieren… (from Test 3; `export.md`), then Mit dem Finger schreiben (a checkbox item: the hand icon, and its state as a box at the trailing edge, empty when off), Seite in den Papierkorb, Einstellungen…, and last, behind its own separator, Vorlesung in den Papierkorb (away from Seite in den Papierkorb, so one mis-tap does not take the whole lecture; short round of 13 December 2026). Compact: Lasso, Hinzufügen… (from Test 3) and Einfügen first, then the same rows as on the wider widths. Both trash entries show the toast with Rückgängig. Until Test 3, PDF importieren… stays in ⋮ after Einfügen, as `pdf-import.md` specifies for Test 2; from Test 3 it leaves ⋮ for "+" › PDF… (one route, not two).
 - **Seitenübersicht:** a full-height sheet (slide-over on medium and expanded, full screen on compact) with one thumbnail per page, the blank page after the last one with a dashed edge and "Leere Seite"; tapping one scrolls there and closes the sheet; Esc closes.
-- **Page share:** compact ≥ 80 %, medium ≥ 88 %, expanded ≥ 90 %: only the bar is not page.
+- **Page share** with the panel closed: compact ≥ 80 %, medium ≥ 88 %, expanded ≥ 90 %: only the bar is not page. With the panel open the page share is the panel spec's (`latex-panel.md`); the student chose to see both.
+
+### Placing an image (from Test 3)
+
+Owner decision 2: tap "+" in the bar, pick an image, drag it to the place on the page where it belongs.
+
+1. **Pick:** "+" › Bild… opens the system file dialog for PNG, JPEG and WebP. On the desktop a file dragged from the file manager onto a page does the same in one move and lands where it is dropped (see `pdf-import.md` for the drop hint).
+2. **Appears selected:** the image appears at once on the page that fills most of the view, centred in the visible part of that page, at its own size but at most 60 % of the page width (never scaled up). It is selected: the dashed frame with four corner handles, and the selection toolbar. A screen reader hears "Bild eingefügt. Ziehe es an seine Stelle oder verschiebe es mit den Pfeiltasten."
+3. **Drag to place:** pen, finger or mouse drag the image anywhere on the page, also to another page of the lecture by dragging past the page edge (the view scrolls at the edge as for a lasso selection); the arrow keys move it by 1 mm, with Shift by 10 mm.
+4. **Resize:** the corner handles scale it with a fixed aspect ratio, from 10 mm on its shorter side to the page width.
+5. **Done:** tapping or writing outside the image, Esc or Enter ends the placement. There is no Fertig button and no placement mode to leave: a placed image is simply a selection.
+6. **Later:** the Lasso selects an image whose centre lies inside the loop; it then moves, scales, copies, moves to another page or goes away (Löschen) like ink. The eraser never erases an image.
+
+Rules:
+
+- **One undo step.** Inserting the image together with every move and resize until the placement ends is one journal step; Rückgängig removes the image entirely. Each later lasso move or scale is its own step, as for ink.
+- **The pen is never blocked.** During the placement a pen-down on the image or a handle moves or scales it; a pen-down anywhere else ends the placement and starts a stroke in the same contact, so no stroke is lost and no extra tap is needed. Nothing waits for the file: the image is read and stored before it appears (typically well under 100 ms on R1 for a photo; budget row 5), and a pen-down during that time writes normally and the image appears after the lift.
+- **Ink stays on top.** Images lie under all ink on their page, so writing on an image works and the highlighter marks it.
+- **What is stored:** the file as a blob (BLAKE3, unchanged up to the core's limit) and one item on the page with the blob, its rectangle and its z-order (`items` in the page document, plan "Datenmodell und Speicher"). Exports carry it: the Handschrift-PDF and the image export draw it, the Lern-PDF and the LaTeX project include it as a figure (`graphicx`), recognition reads none of it (S, plan "Vorlesungsinhalte").
+- **PDF via "+"** runs the import of `pdf-import.md` (pages appended to the open lecture, progress card, toast with Rückgängig). Placing one PDF page as a picture is open question 3.
+
+### Three concepts for placing an image (CLAUDE.md, "An open design question")
+
+| Concept | What happens | For | Against |
+| --- | --- | --- | --- |
+| A, appears selected | The image appears in the visible part of the page, selected; drag it where it belongs | works with pen, finger, mouse and keyboard; no new mode; the selection frame is already known from the lasso | one drag after the file dialog |
+| B, follows the pointer | The image hangs at the pointer until a tap drops it | one tap places it with a mouse | no hover on touch; the pen's next contact is ambiguous (drop or write?); fails P6 |
+| C, tray to drag from | The file goes into a tray in the "+" popover; the student drags its thumbnail onto the page | drag and drop in the literal sense | an extra surface on the page; a long drag from the bar across the page; awkward with a finger |
+
+Recommendation and spec: A. It is the owner's "drag it straight to the place" with every input, and the pen never has to guess what its next contact does.
+
+## Keyboard map
+
+Single-letter shortcuts work only while the page has focus and can be switched off (Einstellungen › Barrierefreiheit). New on 19 December 2026 in bold.
+
+| Key | Action | Note |
+| --- | --- | --- |
+| **1** | Stift | was Stift 1 |
+| **2** | Textmarker | was Stift 2; **3 and 4 do nothing** from the next build, so no key switches to a pen that no longer exists |
+| E | Radierer | |
+| L | Lasso | |
+| **I** | "+" popover | the plan's key for `insert.sheet`; from Test 3 |
+| **V** | Reinschrift panel open or closed | the plan's key for Ansicht (inert since 13 December 2026); from Test 3 |
+| **F** | Vollbild of the panel on or off | only while the panel is open on medium and expanded; does nothing otherwise. Mod+F stays Suchen (`search.md`) |
+| G | Seitenübersicht | |
+| Mod+Z, Mod+Shift+Z | Rückgängig, Wiederholen | |
+| Mod+−, Mod+0, Mod+= | Verkleinern, Seitenbreite, Vergrößern | |
+| Mod+C, Mod+V, Delete | Kopieren, Einfügen, Löschen | the selection, also a selected image |
+| Arrow keys, Shift+arrow keys | move a selection or a placed image by 1 mm or 10 mm | |
+| Enter, Esc | end the placement of an image | Esc also closes any popover and returns focus; with the panel in Vollbild, Esc returns to Beides |
+| **Mod+O** | "+" › PDF… | `pdf-import.md` (Test 2: ⋮ › PDF importieren…) |
+| **Mod+Shift+E** | Exportieren… | `export.md`; not Mod+E, which browsers use for the address bar |
+| Mod+K, Mod+F | Suchen | `search.md` |
+| Mod+, | Einstellungen… | |
+| Alt+← | Zurück | |
+
+Checked for conflicts: no key is used twice in one state (`checkShortcuts` in `budget.ts`). Inside the panel the keys of the check list (1 to 3 pick an alternative, J and K move between blocks, E edits; product spec §6.4) act only while focus is in the panel, so they never switch the pen; the page's 1, 2 and E act only while the page has focus. The scoping is part of `latex-panel.md`.
 
 ## Behaves
 
-Skill: `ui-ux-behaves:ui-ux` with `ui-ux-active` and `ui-ux-passive`.
+Skill: `ui-ux-behaves:ui-ux` with `ui-ux-active`, `ui-ux-passive` and `ui-ux-dialog` (for the "+" popover and the panel's entry).
 
 | Container | Behave key | Trigger | What the user sees |
 | --- | --- | --- | --- |
@@ -41,69 +137,124 @@ Skill: `ui-ux-behaves:ui-ux` with `ui-ux-active` and `ui-ux-passive`.
 | | `status.error` | a save failed with a retryable error | toast (stays): "Die letzte Änderung ist noch nicht gespeichert. Paigares versucht es weiter, die Tinte bleibt sichtbar."; the op is retried with the same ids. Closed or replaced, the toast comes back with the next change made while saving still fails. A change saved only after the lecture was closed and opened again shows once it is saved |
 | | `status.error` | the core refused a change for good | toast (stays): "Die letzte Änderung ließ sich nicht speichern und wurde zurückgenommen. Mach sie noch einmal."; the page shows the ink the core has, so the refused stroke leaves the screen, also on the empty page after the last one |
 | | `status.warning` | ink went to a page in the trash (`in_trash`) | toast "Diese Seite liegt im Papierkorb. Die Tinte darauf ist gespeichert." with Seite wiederherstellen |
-| Undo | `action.undo` | Rückgängig, Ctrl+Z, two-finger tap | the change reverts and scrolls into view; another lecture or the course opens if the step happened there. Pressed while the pen is down, it runs at the lift and takes back the stroke being written. A page that comes back from the trash shows its ink |
+| Undo | `action.undo` | Rückgängig, Ctrl+Z, two-finger tap | the change reverts and scrolls into view; another lecture or the course opens if the step happened there. Pressed while the pen is down, it runs at the lift and takes back the stroke being written. A page that comes back from the trash shows its ink. An image placement is one step |
 | Trash | `action.undo` | Seite/Vorlesung in den Papierkorb | toast with Rückgängig, 10 s, at the bottom centre (above the bottom bar on compact); it never covers the top of the page |
+| "+" popover | `action.pick` | Bild… or PDF… | the system file dialog; cancel changes nothing and returns focus to "+" |
+| Image | `insert.placing` | a file was chosen | the image selected in the visible part of the page (above); a polite announcement |
+| | `insert.done` | tap or pen-down outside, Esc, Enter | the frame goes; no toast (the image on the page is the result) |
+| | `insert.unsupported` | not PNG, JPEG or WebP (also a dropped file) | toast (stays): "Paigares fügt nur PNG-, JPEG- und WebP-Bilder ein." Nothing was added |
+| | `insert.tooLarge` | over the core's limit | toast (stays): "Das Bild hat {size}, erlaubt sind {limit}." and "Verkleinere es und füge es erneut ein." Nothing was added |
+| | `insert.unreadable` | a broken image file | toast (stays): "Paigares kann dieses Bild nicht lesen." Nothing was added |
+| | `insert.saveFailed` | the store could not write | toast (stays): "Das Bild ließ sich nicht speichern. Es wurde nichts hinzugefügt." with Erneut versuchen. The ink is untouched |
+| Reinschrift button | `panel.open`, `panel.close` | tap, V | the panel slides in from the right (200 ms, `transform` only; instant with reduced motion) or out; the button shows the pressed state while open; focus stays where it was (on the button when it was pressed by tap or key) |
 
-P5: toasts wait while the pen is down and 2 s after; the UI writes nothing to the DOM while the pen is down. The toast's region is fixed and exists before the text, so nothing moves when a toast appears.
+P5: toasts wait while the pen is down and 2 s after; the UI writes nothing to the DOM while the pen is down (the panel included). The toast's region is fixed and exists before the text, so nothing moves when a toast appears.
 
 ## Compare
 
-No real product opened (UXKIN unreachable). Conventions of pen note apps: a top toolbar of tools with colour dots, the active tool opens its options, undo and redo next to the tools. Paigares differs: four saved pens instead of a tool plus a colour picker (one tap switches tool, colour and width), Redo only after an Undo, and no page counter at rest.
+Skill: `ui-design-review:ui-compare`. The UXKIN tools were not connected in this session (only their sign-in tool was offered), so no real product was opened; this compares with platform conventions only and describes no screen nobody looked at.
+
+| Product | How it solves this moment | Worth taking over? |
+| --- | --- | --- |
+| Goodnotes | not opened | unknown |
+| Notability | not opened | unknown |
+| OneNote or Samsung Notes | not opened | unknown |
+| Xournal++ or another open-source peer | not opened | unknown |
+
+Conventions of pen note apps: a top toolbar with a pen, a highlighter and an eraser as separate tools, each opening its options when tapped while active; an insert button that opens a short menu (image, PDF, text); an inserted image appears selected with handles; side panels open from the trailing edge. Paigares now follows the pen-plus-highlighter convention instead of four saved pens (owner decision 1), keeps Redo only after an Undo and no page counter at rest, and places the image without a placement mode.
 
 ## Copy
 
+Skills: `design:ux-copy`, then an `unslop:unslop` pass on both languages. Proposed keys only; `packages/i18n` does not change in this pull request. Keys of Test 1 that stay are listed once at the end.
+
 | Key | Deutsch | English | Note |
 | --- | --- | --- | --- |
-| `action_pen` | Stift 1 | Pen 1 | tooltip; the accessible description names tool and colour |
-| `pen_summary` | Füller, Tinte | Fountain pen, ink | accessible description of the pen; sentence case after the comma |
+| `action_pen` | Stift | Pen | tooltip and label; replaces "Stift 1" to "Stift 4"; the accessible description names type and colour |
+| `action_highlighter` | Textmarker | Highlighter | new term; see the glossary note below |
+| `pen_summary` | Füller, Tinte | Fountain pen, ink | accessible description of the Stift; sentence case after the comma |
+| `highlighter_summary` | Gelb | Yellow | accessible description of the Textmarker: its colour |
 | `action_pen_edit` | Stift anpassen | Edit pen | popover title |
-| `pen_type`, `pen_width` | Stiftart, Breite | Pen type, Width | |
-| `eraser_mode`, `eraser_stroke`, `eraser_precise` | Radierart: Ganze Striche, Genau | Eraser type: Whole strokes, Precisely | the heading names the choice, like Stiftart |
-| `editor_page_of` | Seite 3 von 12 | Page 3 of 12 | indicator, tabular figures |
-| `editor_lecture_page_of`, `editor_lecture_blank_page` | Vorlesung 8, Seite 3 von 12; Vorlesung 8, leere Seite | Lecture 8, page 3 of 12; Lecture 8, blank page | the page indicator once the lecture number is known; `editor_page_of` and `editor_blank_page` before |
-| `editor_blank_page` | Leere Seite | Blank page | the empty page after the last one (A4): indicator and its Seitenübersicht tile, which has a dashed edge; it becomes Seite n with its first stroke |
-| `editor_tools_label`, `editor_pages_label` | Werkzeuge; Seiten von Vorlesung 8 | Tools; Lecture 8 pages | accessible names of the bar and the page stack; the screen is the `main` landmark with a hidden h1 "Vorlesung 8" |
-| `editor_title_fallback` | Vorlesung | Lecture | the hidden h1 while neither the lecture nor its course is known, and the page stack's name until the lecture number is; popovers, menus and the page overview sit inside the `main` landmark |
-| `editor_error_title` | Die Vorlesung lässt sich nicht öffnen | The lecture can’t be opened | visible H1 of `page.error` |
-| `editor_load_error` | Deine Notizen sind auf diesem Gerät sicher. | Your notes are safe on this device. | body of `page.error`, with Erneut versuchen (`action_retry`) |
-| `editor_lasso_active` | Lasso ist an | Lasso is on | compact: description of ⋮ while it shows the Lasso |
-| `editor_lasso_end` | Beendet die Auswahl | Ends the selection | compact: description of the pressed Lasso in the selection toolbar |
-| `editor_back_named` | Theoretische Informatik, zurück | Theoretische Informatik, back | accessible name of Zurück on medium and expanded, where it shows the course name (WCAG 2.5.3: the name starts with the visible text) |
-| `action_pages_overview` | Seitenübersicht | Page overview | |
-| `action_move_to_page` | Auf Seite verschieben… | Move to page… | |
-| `trash_page_moved` | Seite 4 liegt im Papierkorb. | Page 4 moved to trash. | toast |
-| `error_save_retry` | see above | | stays until saved |
-| `error_change_refused` | Die letzte Änderung ließ sich nicht speichern und wurde zurückgenommen. Mach sie noch einmal. | The last change could not be saved and was taken back. Make it again. | toast (stays) when the core refused a change for good |
+| `action_highlighter_edit` | Textmarker anpassen | Edit highlighter | popover title |
+| `pen_type`, `pen_colour`, `pen_width` | Stiftart, Farbe, Breite | Pen type, Colour, Width | the Textmarker popover uses Farbe and Breite |
+| `action_insert` | Hinzufügen | Insert | tooltip of "+" (glossary: Hinzufügen, never Einfügen) |
+| `action_insert_menu` | Hinzufügen… | Insert… | compact ⋮ row; "…" because a choice follows |
+| `insert_image` | Bild… | Image… | "+" row |
+| `insert_pdf` | PDF… | PDF… | "+" row; runs `pdf.import` |
+| `insert_image_placed` | Bild eingefügt. Ziehe es an seine Stelle oder verschiebe es mit den Pfeiltasten. | Image inserted. Drag it into place or move it with the arrow keys. | live region only, never visible |
+| `error_image_type` | Paigares fügt nur PNG-, JPEG- und WebP-Bilder ein. | Paigares inserts only PNG, JPEG and WebP images. | |
+| `error_image_too_large` | Das Bild hat {size}, erlaubt sind {limit}. | The image is {size}; the limit is {limit}. | numbers from the core's error |
+| `error_image_too_large_way` | Verkleinere es und füge es erneut ein. | Make it smaller and insert it again. | |
+| `error_image_unreadable` | Paigares kann dieses Bild nicht lesen. | Paigares can’t read this image. | |
+| `error_image_save` | Das Bild ließ sich nicht speichern. Es wurde nichts hinzugefügt. | The image could not be saved. Nothing was added. | with Erneut versuchen (`action_retry`) |
+| `action_typeset` | Reinschrift | Typeset | the button left of ⋮; pressed while the panel is open (`aria-pressed`); name to be confirmed (open question 1) |
+| `typeset_description` | LaTeX aus deiner Handschrift | LaTeX from your handwriting | accessible description and second tooltip line; "LaTeX" is allowed by the glossary |
+| `action_export` | Exportieren… | Export… | ⋮ row; `export.md` |
+| `action_pen` (old values) | Stift 1 … Stift 4 | Pen 1 … Pen 4 | removed |
+
+Kept from Test 1 unchanged: `eraser_mode`, `eraser_stroke`, `eraser_precise`, `editor_page_of`, `editor_lecture_page_of`, `editor_lecture_blank_page`, `editor_blank_page`, `editor_tools_label`, `editor_pages_label`, `editor_title_fallback`, `editor_error_title`, `editor_load_error`, `editor_lasso_active`, `editor_lasso_end`, `editor_back_named`, `action_pages_overview`, `action_move_to_page`, `trash_page_moved`, `error_save_retry`, `error_change_refused` (texts in the history of this file, 13 December 2026).
+
+Glossary: "Textmarker" is new. The plan's Werkzeuge list "Marker" as a Stiftart; with decision 1 the highlighter is its own tool, and "Textmarker" is the owner's word and the everyday German one. Proposal for `glossary.json` in the build pull request: term `highlighter`, de "Textmarker", en "Highlighter", avoid de "Marker", "Leuchtstift"; and "Marker" leaves the Werkzeuge row (plan line of 19 December 2026). Checks: du-form; buttons name the action; no "OK"; no middle dots; "Vorlesung 8", never "Termin".
 
 ## Registry actions
 
 | Action id | Label de / en | Icon | Shortcut | Freq. | Compact | Medium | Expanded | Visible when |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `nav.back` | Zurück / Back | chevron-left | Alt+← | L | bar | bar | bar | |
-| `pen.1`–`pen.4` | Stift n / Pen n | by tool | 1–4 | M | bar (1–2) | bar | bar | |
+| `pen.main` | Stift / Pen | by type (pen, pen-tool, pencil-line) | 1 | M | bar | bar | bar | replaces `pen.1`–`pen.4` |
+| `pen.marker` | Textmarker / Highlighter | highlighter | 2 | M | bar | bar | bar | |
 | `pen.edit` | Stift anpassen / Edit pen | – | tap active | W | context | context | context | |
+| `marker.edit` | Textmarker anpassen / Edit highlighter | – | tap active | W | context | context | context | |
 | `tool.eraser` | Radierer / Eraser | eraser | E | M | bar | bar | bar | |
 | `eraser.edit` | Radierer anpassen / Edit eraser | – | tap active | R | context | context | context | |
-| `tool.lasso` | Lasso / Lasso | lasso | L | L | menu | bar | bar | |
+| `tool.lasso` | Lasso / Lasso | lasso-select | L | L | menu | bar | bar | |
 | `edit.undo` | Rückgängig / Undo | undo-2 | Mod+Z | M | bar | bar | bar | |
 | `edit.redo` | Wiederholen / Redo | redo-2 | Mod+Shift+Z | L | slot | slot | slot | after an Undo |
-| `view.menu` | Ansicht / View | file-search | V (inert until Test 3) | L | – | – | – | from Test 3 (Reinschrift views) |
+| `insert.sheet` | Hinzufügen / Insert | plus | I | W in this version (REST_EXCEPTIONS) | menu | bar | bar | from Test 3; not read-only |
+| `insert.image` | Bild… / Image… | image | – | W | content (popover) | content (popover) | content (popover) | "+" open |
+| `pdf.import` | PDF… / PDF… (`pdf-import.md`: PDF importieren…) | file-input | Mod+O | W | content (popover) | content (popover) | content (popover) | "+" open, from Test 3; until then ⋮ |
+| `view.typeset` | Reinschrift / Typeset | sigma (proposal, open question 1) | V | L | bar | bar | bar | from Test 3; pressed while the panel is open |
+| `view.menu` | Ansicht / View | file-search | – | – | – | – | – | removed: `view.typeset` replaces it (V moves to it) |
+| `more.open` | Mehr / More | ellipsis-vertical | – | L | bar | bar | bar | |
 | `view.pages` | Seitenübersicht / Page overview | layout-grid | G | W | menu | menu | menu | |
 | `zoom.out`, `zoom.fit`, `zoom.in` | Verkleinern, Seitenbreite, Vergrößern | zoom-out, move-horizontal, zoom-in | Mod+-, Mod+0, Mod+= | L | menu | menu | menu | |
-| `more.open` | Mehr / More | ellipsis-vertical | – | L | bar | bar | bar | |
 | `edit.paste` | Einfügen / Paste | clipboard-paste | Mod+V | L | menu | menu | menu | something copied |
+| `export.open` | Exportieren… / Export… | file-down | Mod+Shift+E | W | menu | menu | menu | from Test 3 |
 | `input.finger` | Mit dem Finger schreiben / Write with finger | hand | – | R | menu | menu | menu | |
 | `page.trash` | Seite in den Papierkorb | trash-2 | – | W | menu | menu | menu | the page exists |
 | `app.settings` | Einstellungen… / Settings… | settings | Mod+, | R | menu | menu | menu | |
 | `lecture.trash` | Vorlesung in den Papierkorb | trash-2 | – | W | menu | menu | menu | |
-| `sel.colour`, `sel.copy`, `sel.move`, `sel.delete` | Farbe, Kopieren, Auf Seite verschieben…, Löschen | palette, copy, file-input, trash-2 | –, Mod+C, –, Delete | L | context | context | context | a selection |
+| `sel.colour`, `sel.copy`, `sel.move`, `sel.delete` | Farbe, Kopieren, Auf Seite verschieben…, Löschen | palette, copy, file-input, trash-2 | –, Mod+C, –, Delete | L | context | context | context | a selection (Farbe only with ink in it) |
+
+New icons for the sprite (Lucide, all in `lucide-static`): `image`, `file-down`, `sigma`, and for the panel `maximize-2`, `minimize-2` (`latex-panel.md`). `highlighter` is in the sprite already.
+
+### Frequency of "+" and REST_EXCEPTIONS
+
+The plan rates `insert.sheet` L, because its "+" sheet holds ten entries, the templates among them, used in most lectures. In this version "+" holds only Bild… and PDF…: slides come about once a week, images now and then, so on this screen it is honestly W. A W action at rest needs an entry in `REST_EXCEPTIONS` (`budget.ts`); the owner asked for "+" in the bar (decision 2 of 19 December 2026), so the build pull request adds:
+
+```ts
+{
+  id: 'insert.sheet',
+  when: (ctx) => ctx.screen === 'editor' && ctx.width !== 'compact',
+  reason:
+    '"+" stands in the editor bar by the owner\'s decision of 19.12.2026 (plan, Entscheidungen ' +
+    'beim Bau), although it holds only Bild and PDF until the templates of 0.6 and 0.7 make it L.',
+},
+```
+
+and `budget.test.ts` lists it next to `course.create`. When the "+" popover gains its template entries (0.6 and 0.7), the frequency becomes the plan's L and the entry goes. No other new control at rest needs an exception: Stift and Textmarker are M, Reinschrift is L (the plan's `view.menu` was L).
+
+### Controls at rest
 
 | Width class | Controls at rest | Budget |
 | --- | --- | --- |
-| Compact | 6, 7 with Wiederholen | ≤ 8 |
-| Medium | 9, 10 with Wiederholen | ≤ 12 |
-| Expanded | 9, 10 with Wiederholen | ≤ 12 |
-| Selection toolbar; pen popover; eraser popover; ⋮ | 4 (5 on compact with the Lasso); 1 control + content choices; content choices; ≤ 9 (view block 4, Einfügen, Mit dem Finger schreiben, two trash entries, Einstellungen; 10 on compact with the Lasso) | ≤ 6 (menus exempt) |
+| Compact | until Test 3: 6, 7 with Wiederholen; from Test 3: 7, 8 with Wiederholen | ≤ 8 |
+| Medium | until Test 3: 7, 8 with Wiederholen; from Test 3: 9, 10 with Wiederholen; with the panel open plus its 2 (Vollbild, Schließen) | ≤ 12 |
+| Expanded | as medium | ≤ 12 |
+| Selection toolbar; Stift popover; Textmarker popover; eraser popover; "+" popover; ⋮ | 4 (5 on compact with the Lasso); 1 control + content choices; content choices; content choices; 2 content choices; ≤ 10 (view block 4, Einfügen, Exportieren…, Mit dem Finger schreiben, two trash entries, Einstellungen; on compact plus Lasso and Hinzufügen…) | ≤ 6 (menus exempt) |
+
+The panel's count line "7 Lesarten prüfen" is a list row of the panel (content, `data-place="row"`), so the widest resting state is 12: 10 in the bar with Wiederholen and the panel's Vollbild and Schließen.
+
+Two closing routes: with the panel open, the pressed Reinschrift button and the panel's Schließen both close it. The owner asked for both (decision 4); the button is a toggle with a pressed state, Schließen is the panel's own way out (`dialog.sidePanel`), and their labels and functions differ, so `budget.ts`'s route rule does not flag them.
 
 | Gesture | Action | Visible substitute |
 | --- | --- | --- |
@@ -111,7 +262,8 @@ No real product opened (UXKIN unreachable). Conventions of pen note apps: a top 
 | Two-finger tap | Rückgängig | Rückgängig |
 | Three-finger tap | Wiederholen | Wiederholen |
 | Eraser end, barrel button | erase | Radierer |
-| Drag a selection or its corner | move, scale | Auf Seite verschieben… |
+| Drag a selection, a placed image or a corner | move, scale | Auf Seite verschieben…, arrow keys |
+| Drop an image file onto a page (desktop) | insert there | "+" › Bild… |
 
 ## States
 
@@ -120,33 +272,46 @@ No real product opened (UXKIN unreachable). Conventions of pen note apps: a top 
 | Ready, with ink | demo, Theoretische Informatik › Vorlesung 8 | `editor-ready` |
 | Blank lecture | Mitschreiben | `editor-blank` |
 | Redo visible | after one Undo | `editor-redo` |
-| Pen popover | tap the active pen | `editor-pen` |
+| Stift popover | tap the active Stift | `editor-pen` |
+| Textmarker popover | tap the active Textmarker | `editor-marker` |
 | Eraser popover | tap the active eraser | `editor-eraser` |
 | Lasso selection | lasso around the demo ink | `editor-selection` |
-| ⋮ menu, with the view block | ⋮ | `editor-more` |
+| ⋮ menu | ⋮ | `editor-more` |
 | Seitenübersicht | ⋮ › Seitenübersicht | `editor-pages` |
 | Toast | Seite in den Papierkorb | `editor-toast` |
 | Endless paper | course paper Endlos | `editor-endless` |
 | Error | unknown lecture | `editor-error` |
+| "+" popover (Test 3) | tap "+" | `editor-insert` |
+| Image being placed (Test 3) | "+" › Bild…, `?mock=image` | `editor-image-placing` |
+| Image placed, with ink over it (Test 3) | demo page with an image item | `editor-image` |
+| Image error (Test 3) | `?mock=image-large` | `editor-image-error` |
+| Panel open, Beides (Test 3) | Reinschrift | `editor-panel` (shots of the panel's own states: `latex-panel.md`) |
+| Compact bar of Test 3 | 412 × 915 | `editor-compact` |
 | Dark theme | all of the above | `*-dark` |
 
 ## Acceptance criteria
 
 1. Given the demo lecture, when the student draws a stroke with the pen, `ink.add` is called once at pen-up and nothing in the DOM changes while the pen is down.
 2. Rückgängig removes the stroke, Wiederholen appears in its reserved slot without moving any other control, and Wiederholen brings the stroke back.
-3. Tapping the active pen opens its popover; picking Rot changes the pen's dot at once (2 steps).
-4. With the keyboard alone: 1–4, E, L switch tools; Ctrl+Z and Ctrl+Shift+Z undo and redo; G opens the page overview; Ctrl+−, Ctrl+0 and Ctrl+= zoom; V opens nothing until Test 3; Esc closes any popover and returns focus.
-5. With touch alone: a finger writes before any pen was seen; a two-finger tap undoes; a three-finger tap redoes.
-6. A lasso selection shows at most 4 controls, on the free-hand side (5 on compact, where the pressed Lasso ends the selection).
-7. At every width class no control is smaller than 48 px on touch devices, and the page share meets 80/88/90 %.
-8. Given an unknown lecture, the screen shows the heading "Die Vorlesung lässt sich nicht öffnen" and Erneut versuchen, and no label names "Vorlesung 0".
-9. Until Test 3, at 800x1280 and 1280x800 the bar has no Ansicht (9 controls at rest), and ⋮ starts with Seitenübersicht and the zoom row Verkleinern, Seitenbreite, Vergrößern, in the same order and wording as on compact.
-10. At every width, "Seite in den Papierkorb" shows its toast with Rückgängig at the bottom centre: above the bottom bar on compact, else 16 dp above the window's bottom edge; at 1280x800 it sits in the lower half of the window and the bar and the page do not move.
-11. ⋮ ends with Einstellungen… and then, behind a separator, Vorlesung in den Papierkorb; with a mouse the zoom row shows Strg+0 at the end of Seitenbreite, and on 412x915 the Seitenbreite label starts at the same x as the other rows' text.
+3. Tapping the active Stift opens its popover with Stiftart (Füller, Kugelschreiber, Bleistift), Farbe (7 inks) and Breite; picking Rot changes the Stift's dot at once (2 steps). Tapping the active Textmarker opens Farbe (5 colours) and Breite.
+4. One tap switches between Stift and Textmarker; each keeps its own type, colour and width across a reload.
+5. With the keyboard alone: 1 and 2 switch to Stift and Textmarker, 3 and 4 do nothing, E and L switch tools; Ctrl+Z and Ctrl+Shift+Z undo and redo; G opens the page overview; Ctrl+−, Ctrl+0 and Ctrl+= zoom; from Test 3 I opens "+", V opens and closes the panel, F toggles its Vollbild; Esc closes any popover and returns focus.
+6. With touch alone: a finger writes before any pen was seen; a two-finger tap undoes; a three-finger tap redoes.
+7. A lasso selection shows at most 4 controls, on the free-hand side (5 on compact, where the pressed Lasso ends the selection).
+8. At every width class no control is smaller than 48 px on touch devices, and with the panel closed the page share meets 80/88/90 %.
+9. Given an unknown lecture, the screen shows the heading "Die Vorlesung lässt sich nicht öffnen" and Erneut versuchen, and no label names "Vorlesung 0".
+10. At 800x1280 and 1280x800 the bar reads ‹ Kurs, Stift, Textmarker, Radierer, Lasso, Rückgängig, then at the trailing edge +, Reinschrift, ⋮ (from Test 3; 9 controls); Wiederholen appearing moves none of them. At 412x915 it reads ‹, Stift, Textmarker, Radierer, Rückgängig, Reinschrift, ⋮.
+11. At every width, "Seite in den Papierkorb" shows its toast with Rückgängig at the bottom centre: above the bottom bar on compact, else 16 dp above the window's bottom edge; at 1280x800 it sits in the lower half of the window and the bar and the page do not move.
+12. ⋮ ends with Einstellungen… and then, behind a separator, Vorlesung in den Papierkorb; with a mouse the zoom row shows Strg+0 at the end of Seitenbreite. From Test 3, ⋮ holds Exportieren… and no PDF importieren….
+13. Given "+" › Bild… and a 3 MB JPEG, the image appears selected in the visible part of the page within 100 ms of the file being read; dragging it with the pen moves it; a corner scales it with a fixed aspect ratio; a tap outside ends the placement; one Rückgängig removes the image entirely.
+14. While an image is being placed, a pen-down outside it starts a stroke that is saved; no stroke is lost and the image stays where it was.
+15. A placed image lies under the ink: a stroke across it is visible and erasing the stroke leaves the image; the eraser never removes the image; the Lasso selects it and Löschen removes it (Rückgängig brings it back).
+16. A dropped or chosen file that is not PNG, JPEG or WebP, a file over the limit, a broken file and a write failure each show their own message; nothing is added and no ink changes.
+17. With the panel open, the widest bar (10 with Wiederholen) and the panel's Vollbild and Schließen add up to 12 controls at rest, and `checkBudgets` passes with the one new exception for `insert.sheet`.
 
 ## Performance
 
-Rows 1, 2 (pen path) belong to the ink engine and its bench; the editor adds no DOM write while the pen is down. Row 5: tool switch to visible feedback ≤ 100 ms. Row 7: the first page is loaded before the other pages' ink. Row 12: at rest the editor runs no timer and no animation frame; the page indicator's one hide timer ends 800 ms after the last scroll.
+Rows 1, 2 (pen path) belong to the ink engine and its bench; the editor adds no DOM write while the pen is down, with the panel open too. Row 5: tool switch to visible feedback ≤ 100 ms; opening "+" and the panel ≤ 100 ms; an image appears ≤ 100 ms after its file is read. Row 7: the first page is loaded before the other pages' ink. Row 12: at rest the editor runs no timer and no animation frame; the page indicator's one hide timer ends 800 ms after the last scroll. A new hot path brings its measurement: the image insert (read, hash, store, first paint) is measured on R1 with a 3 MB and a 12 MB photo before Test 3; a budget row follows if it is over 100 ms.
 
 ## Beauty round
 
@@ -156,9 +321,24 @@ Rows 1, 2 (pen path) belong to the ink engine and its bench; the editor adds no 
 | 13 December 2026 (fresh round after the owner's decision) | 3 | 9 | 9 | 9 | 8 | Nein | pass with the owner's written exception ([decision](../reviews/editor/2026-12-13-2/decision.md)), uncalibrated; counts on 412x915; Minimalismus 8 on 800x1280 and 1280x800, R1 8 in all four, Praktikabilität 8 everywhere | [docs/reviews/editor/2026-12-13-2/](../reviews/editor/2026-12-13-2/summary.md) |
 | 13 December 2026 (confirming round after Ansicht left the bar) | 1 | 9 | 9 | 9 | 8 | Nein | blocked (uncalibrated; Praktikabilität 8 everywhere, R1 Gesamtwirkung 8 in both themes; bar 9; Test 1 runs under the owner's written exception, [decision](../reviews/editor/2026-12-13-2/decision.md)) | [docs/reviews/editor/2026-12-13-3/](../reviews/editor/2026-12-13-3/summary.md) |
 | 13 December 2026 (confirming round after the toast and menu fixes) | 1 | 9 | 9 | 9 | 8 | Nein | pass under the owner's written exception (uncalibrated; no new defect, the toast defect of the round before fixed; Praktikabilität 8 everywhere, R1 Gesamtwirkung 8 in both themes; [decision](../reviews/editor/2026-12-13-2/decision.md)) | [docs/reviews/editor/2026-12-13-4/](../reviews/editor/2026-12-13-4/summary.md) |
+| | 1 | | | | | | due: the bar of 19 December 2026, frequent (9), once for Stift and Textmarker and again for "+" and Reinschrift with Test 3 | `docs/reviews/editor/<date>/` |
+
+## Skills run
+
+Before a screen (CLAUDE.md §4), for the changes of 19 December 2026: `vectorlab-ux-skills:page-patterns` (canvas exception E2; the panel is not a page), `vectorlab-ux-skills:surfaces` (the "+" popover is a non-modal popover, a placed image is a selection, not a mode; no stacked modals), `ui-ux-behaves:ui-ux` with `ui-ux-active`, `ui-ux-passive` and `ui-ux-dialog`, `ui-design-review:ui-compare` (UXKIN not connected: conventions only, no products described), `design:ux-copy` and `unslop:unslop` on the German and English texts (cut: a hint line in the placement, "Fertig" for the placement, a sentence of narration per error).
 
 ## Open questions
 
-1. Decided on 13 December 2026 (plan, "Ansicht bis Test 3"): until Test 3 the bar has no Ansicht, and zoom and Seitenübersicht are in ⋮ at every width. Ansicht returns to the bar with the Reinschrift views; a short round checks the editor after the change (`docs/reviews/editor/2026-12-13-3/`).
-2. The pen popover has no pressure curve: `PenPreset` has no field for it and the ink engine has no setting. Needs a model field and an engine option first.
-3. Compact has no reading mode in Test 1 (no Reinschrift), so "Fertig" is replaced by ‹.
+1. **Name and icon of the Reinschrift button.** The owner calls it the LaTeX button and wants a LaTeX symbol; the glossary calls the view Reinschrift and avoids "TeX". Three concepts:
+   - A: label "Reinschrift", description "LaTeX aus deiner Handschrift", icon Lucide `sigma` (Σ, in the icon family, readable at 24 px). One term for the view, as the glossary wants.
+   - B: label "LaTeX" everywhere; the glossary's `view-typeset` changes to LaTeX, and Handschrift, Beides, Reinschrift go from the UI.
+   - C: label "Reinschrift", icon a "TeX" lettermark drawn to Lucide's rules (24 px grid, stroke 1.75); the only icon not from `lucide-static`.
+
+   Recommendation: A, with `sigma` as the provisional icon; C if the owner wants the TeX letters themselves.
+2. **"+" on the phone.** Compact has room for 8; with "+" in the bar it would be 9 with Wiederholen. This spec puts "+" into ⋮ on compact (as the plan's compact ⋮ already does). Options: that; "+" in the bar and Wiederholen into ⋮ on compact; "+" instead of Textmarker. Recommendation: ⋮, because placing images is a desk and tablet job.
+3. **PDF via "+": pages or a picture?** Options: always append the pages (this spec, `pdf-import.md`); a one-page PDF is placed like an image and a longer one appended; ask on every PDF. Recommendation: the second, if the owner places single-page PDFs (a handout, a graph) often; else the first.
+4. **When "+" ships.** This spec ties "+" to Test 3, because image items need the page items and blobs of the PDF slides. Options: Test 3; the next build after Test 2; 0.6 as the plan had. Recommendation: Test 3.
+5. **Where Inhalt goes in 0.6** now that the Ansicht menu is gone: in ⋮, as a second panel on the left, or as a section of the Reinschrift panel. To decide with 0.6.
+6. **The phone's reading mode** (plan, "Kompakt, Lesen") needs its own spec once Test 3 brings the Reinschrift; until then Reinschrift on the phone opens the panel full screen.
+7. The Stift popover has no pressure curve: `PenPreset` has no field for it and the ink engine has no setting. Needs a model field and an engine option first (unchanged since Test 1).
+8. **Migration of the four saved pens.** Proposal for the build: the Stift takes the first saved pen that is not a Marker, the Textmarker the first Marker (else yellow); the other two are dropped from `prefs` on this device. Strokes keep their own tool and colour, so no ink changes.
