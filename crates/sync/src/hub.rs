@@ -314,10 +314,14 @@ impl Hub {
                 }
                 ConnPhase::Open => {
                     c.inbox.expire(now);
+                    // Only a batch that waited too long goes again; every other push happens
+                    // when its cause arrives (a change, `Joined`, `Ack`, `Want`), so a quiet
+                    // tick reads no document.
                     for (doc, link) in &mut c.links {
-                        link.expire(now);
-                        for f in link.flush(*doc, store, &mut c.batches, now) {
-                            out.push(send(id, f));
+                        if link.expire(now) {
+                            for f in link.flush(*doc, store, &mut c.batches, now) {
+                                out.push(send(id, f));
+                            }
                         }
                     }
                 }

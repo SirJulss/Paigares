@@ -227,6 +227,9 @@ pub struct Client {
     flying: BTreeSet<DocId>,
     /// Documents that may have something to send once there is room or the wait is over.
     waiting: BTreeSet<DocId>,
+    /// Documents the server has no room for on this connection (`RateLimited` for a join):
+    /// not asked again until the next connection.
+    no_room: BTreeSet<DocId>,
     /// Documents the server rejected in this process, with the reason: they stay local until
     /// the app is updated (architecture §6.9).
     blocked: BTreeMap<DocId, String>,
@@ -254,6 +257,7 @@ impl Client {
             to_join: BTreeSet::new(),
             flying: BTreeSet::new(),
             waiting: BTreeSet::new(),
+            no_room: BTreeSet::new(),
             blocked: BTreeMap::new(),
         }
     }
@@ -311,6 +315,7 @@ impl Client {
         self.to_join.clear();
         self.flying.clear();
         self.waiting.clear();
+        self.no_room.clear();
     }
 
     fn hello(&self) -> Frame {
@@ -357,6 +362,9 @@ impl Client {
     /// Joins `doc`, or queues it while [`JOIN_WINDOW`] joins are open or the server asked
     /// to wait.
     fn join(&mut self, doc: DocId, store: &mut dyn Replicas, now: u64) -> Option<Frame> {
+        if self.no_room.contains(&doc) {
+            return None;
+        }
         let full = self.joining.len() >= JOIN_WINDOW || now < self.join_after;
         let link = self.links.entry(doc).or_default();
         if link.joined || link.asked_at.is_some() {
@@ -508,8 +516,13 @@ impl Client {
                 out.extend(self.join(doc, store, now));
                 continue;
             }
-            link.expire(now);
-            out.extend(self.flush(doc, store, now));
+            // Only a batch that waited too long goes again here. Everything else is sent when
+            // it happens (a local change, `Joined`, `Ack`, `Want`) or waits in `waiting`, so a
+            // quiet tick reads no document.
+            if link.expire(now) {
+                self.flying.remove(&doc);
+                out.extend(self.flush(doc, store, now));
+            }
         }
         // The windows hold only what is really open: batches that expired above left, and so
         // did joins the server answered some other way.
@@ -739,6 +752,18 @@ impl Client {
                     let why = format!("{}: {}", code.as_str(), reason.unwrap_or_default());
                     self.block(doc, why);
                     self.settle(store);
+                }
+                // The server holds as many documents on this connection as it allows: this
+                // join waits for the next connection and frees its place in the window.
+                (Some(doc), ErrorCode::RateLimited) => {
+                    if let Some(link) = self.links.get_mut(&doc)
+                        && !link.joined
+                    {
+                        link.asked_at = None;
+                        self.joining.remove(&doc);
+                        self.to_join.remove(&doc);
+                        self.no_room.insert(doc);
+                    }
                 }
                 // Storage full, internal errors: the batch stays unacknowledged and goes again.
                 _ => {}
