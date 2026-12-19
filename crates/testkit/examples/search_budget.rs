@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use paigares_core::{Core, DATABASE_FILE};
 use paigares_model::ops::*;
-use paigares_model::search::{SearchFind, SearchSetPdfText};
+use paigares_model::search::{PdfLine, SearchFind, SearchSetPdfText};
 use paigares_model::wire::{InkBatch, InkRecord};
 use paigares_model::{CoreRole, DocId, Hash, IdGenerator, SectionId};
 use paigares_store::{Db, IndexDoc, IndexSource, Op};
@@ -278,12 +278,26 @@ fn main() {
             &SearchSetPdfText {
                 session,
                 pdf,
-                pages,
+                // Lines of ten words, as pdf.js gives a slide's lines.
+                pages: pages
+                    .iter()
+                    .map(|page| {
+                        let words: Vec<&str> = page.split(' ').collect();
+                        (0i32..)
+                            .zip(words.chunks(10))
+                            .map(|(n, line)| PdfLine {
+                                text: line.join(" "),
+                                rect: [40, 60 + 24 * n, 800, 80 + 24 * n],
+                            })
+                            .collect()
+                    })
+                    .collect(),
             },
             None,
         )
         .expect("the slides' text");
     }
+    while core.index_step(1000) > 0 {}
     println!("PDF text indexed in {:.1} s", t.elapsed().as_secs_f64());
     core.check_search_index()
         .map_err(|e| println!("note: {e} (backgrounds written around the core)"))

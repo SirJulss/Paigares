@@ -7,7 +7,7 @@
 //! replicas catch up from the main replica before their next write, and undo leaves keys whose
 //! last writer is now another device (ADR-0038, rule 2).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use paigares_doc::loro::{ExportMode, LoroDoc, LoroValue, VersionVector};
 use paigares_doc::validate::{Invalid, check_update};
@@ -306,6 +306,8 @@ impl Engine {
             fresh.push((meta.id, meta.kind, meta.parent, copy));
         }
 
+        // The same documents again: their entries in the search index are written with them.
+        let mut checked = HashSet::new();
         for (id, kind, parent, doc) in &fresh {
             ensure_peer(doc, account.user, self.device).map_err(internal)?;
             doc.commit();
@@ -324,6 +326,8 @@ impl Engine {
                 peer: doc.peer_id(),
                 at: now,
             });
+            writes.push(Engine::index_write(*id, *kind, *parent, doc));
+            checked.insert(*id);
         }
         for gone in [old.library, old.private] {
             if gone != account.library && gone != account.private {
@@ -340,7 +344,7 @@ impl Engine {
             key: IDENTITY_KEY.to_owned(),
             value: serde_json::to_vec(&identity).map_err(internal)?,
         });
-        self.backing.apply(writes).map_err(storage)?;
+        self.save(writes, &checked).map_err(storage)?;
 
         // Memory follows the disk: the catalogue from the backing, documents and sessions fresh.
         self.catalogue = self

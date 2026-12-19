@@ -99,11 +99,24 @@ impl Lib {
                 &SearchSetPdfText {
                     session: self.session,
                     pdf,
-                    pages: pages.iter().map(|p| p.to_string()).collect(),
+                    pages: pages
+                        .iter()
+                        .map(|p| {
+                            vec![PdfLine {
+                                text: p.to_string(),
+                                rect: [10, 20, 500, 32],
+                            }]
+                        })
+                        .collect(),
                 },
                 None,
             )
             .unwrap();
+    }
+
+    /// Lets the background indexing catch up, as quiet moments would.
+    fn settle(&self) {
+        while self.core.index_step(1000) > 0 {}
     }
 }
 
@@ -253,8 +266,12 @@ fn pdf_text_is_found_on_the_pages_that_show_it() {
         )
         .unwrap();
     assert!(report.ok, "{}", report.text());
-    // The imported pages show this PDF; its text was never handed over.
+    // The imported pages show this PDF; 0.3's text of its first page came with them.
     let pdf = Hash::of(&synth::tiny_pdf(&[(595, 842), (842, 595)]));
+    let pumping = lib.find_in("pumping lemma", None, None);
+    assert_eq!(pumping.total, 1);
+    assert_eq!(pumping.hits[0].rect, Some([40, 60, 555, 84]));
+    assert_eq!(pumping.pending, 0);
     assert_eq!(lib.find_in("Kellerautomat", None, None).total, 0);
 
     lib.pdf_text(
@@ -264,8 +281,16 @@ fn pdf_text_is_found_on_the_pages_that_show_it() {
             "Kellerautomaten erkennen kontextfreie Sprachen",
         ],
     );
+    // Stored at once, indexed at the next quiet moments.
+    let waiting = lib.find_in("kellerautomat", None, None);
+    assert!(waiting.pending > 0);
+    lib.settle();
     let got = lib.find_in("kellerautomat", None, None);
-    assert_eq!(got.total, 1);
+    assert_eq!((got.total, got.pending), (1, 0));
+    assert!(
+        lib.find_in("pumping", None, None).hits.is_empty(),
+        "replaced"
+    );
     let hit = &got.hits[0];
     assert_eq!(hit.kind, HitKind::Pdf);
     assert_eq!(
@@ -367,6 +392,7 @@ fn library(lib: &mut Lib, v03: &Path) {
             "Kontextfreie Sprachen",
         ],
     );
+    lib.settle();
 }
 
 #[test]
@@ -391,36 +417,178 @@ fn a_rebuild_gives_the_same_results() {
         )
         .unwrap();
     assert!(rebuilt.documents >= 9, "{rebuilt:?}");
+    assert_eq!(lib.core.index_pending(), rebuilt.documents as usize);
+    lib.core.check_search_index().unwrap();
+    lib.settle();
     assert_eq!(picture(&lib), before);
     lib.core.check_search_index().unwrap();
+}
 
-    // A database from before the search index (Test 1): the first open builds it.
+#[test]
+fn a_database_from_test_1_opens_at_once_and_is_indexed_in_the_background() {
+    let dir = tempfile::tempdir().unwrap();
+    let v03 = tempfile::tempdir().unwrap();
+    synth::write(v03.path(), true).unwrap();
+    let mut lib = Lib::new(dir.path());
+    library(&mut lib, v03.path());
+    let before = picture(&lib);
     drop(std::mem::replace(
         &mut lib.core,
         Core::new(CoreRole::Device),
     ));
+    // A real schema-2 file (Test 1's migrations), holding the same documents.
+    let old = tempfile::tempdir().unwrap();
+    let file = old.path().join(DATABASE_FILE);
+    paigares_store::create_at_schema(&file, 2).unwrap();
     {
-        let backing = SqliteBacking::open(&dir.path().join(DATABASE_FILE)).unwrap();
-        backing
-            .db()
-            .with_conn(|c| {
-                c.execute_batch(
-                    "DELETE FROM meta WHERE k = 'search.version';
-                     DELETE FROM search_doc; DELETE FROM search_src; DELETE FROM search_vocab;",
-                )
-            })
-            .unwrap();
+        let conn = rusqlite::Connection::open(&file).unwrap();
+        conn.execute(
+            "ATTACH DATABASE ?1 AS new",
+            [dir.path().join(DATABASE_FILE).to_string_lossy()],
+        )
+        .unwrap();
+        conn.execute_batch(
+            "INSERT INTO meta SELECT * FROM new.meta WHERE k <> 'search.version';
+             INSERT INTO device_kv SELECT * FROM new.device_kv;
+             INSERT INTO docs SELECT * FROM new.docs;
+             INSERT INTO updates SELECT * FROM new.updates;",
+        )
+        .unwrap();
     }
-    lib.reopen(dir.path());
-    assert_eq!(picture(&lib), before);
+    lib.reopen(old.path());
+    // Opening read no page: everything waits, nothing is found yet.
+    assert!(lib.core.index_pending() > 9);
+    assert_eq!(lib.find_in("informatik", None, None).total, 0);
     lib.core.check_search_index().unwrap();
+    lib.settle();
+    // The titles are back; PDF text was never in a Test 1 database.
+    assert_eq!(lib.find_in("informatik", None, None).total, 2);
+    assert_eq!(lib.find_in("kontextfrei", None, None).total, 0);
+    lib.core.check_search_index().unwrap();
+    drop(before);
+}
+
+#[test]
+fn pairing_keeps_the_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let v03 = tempfile::tempdir().unwrap();
+    synth::write(v03.path(), true).unwrap();
+    let mut lib = Lib::new(dir.path());
+    library(&mut lib, v03.path());
+    // The library's order may change with the new library document; the hits stay.
+    let sorted = |lib: &Lib| {
+        let mut p = picture(lib);
+        for (_, hits) in &mut p {
+            hits.sort();
+        }
+        p
+    };
+    let before = sorted(&lib);
+    let account = paigares_core::Account {
+        user: paigares_model::UserId(paigares_model::Id::from_u128(77)),
+        library: DocId(paigares_model::Id::from_u128(78)),
+        private: DocId(paigares_model::Id::from_u128(79)),
+    };
+    assert!(lib.core.adopt_account(account).unwrap());
+    lib.session = lib.core.run(&SessionOpen {}, None).unwrap().session;
+    assert_eq!(lib.core.index_pending(), 0);
+    assert_eq!(sorted(&lib), before);
+    lib.core.check_search_index().unwrap();
+    lib.reopen(dir.path());
+    assert_eq!(sorted(&lib), before);
+    lib.core.check_search_index().unwrap();
+}
+
+#[test]
+fn a_purge_deletes_the_slide_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let v03 = tempfile::tempdir().unwrap();
+    synth::write(v03.path(), true).unwrap();
+    let mut lib = Lib::new(dir.path());
+    library(&mut lib, v03.path());
+    let hit = lib.find_in("kontextfreie", None, None).hits[0].clone();
+    lib.core
+        .run(
+            &CourseTrash {
+                session: lib.session,
+                course: hit.course,
+            },
+            None,
+        )
+        .unwrap();
+    lib.core
+        .run(
+            &TrashEmpty {
+                session: lib.session,
+            },
+            None,
+        )
+        .unwrap();
+    lib.settle();
+    lib.core.check_search_index().unwrap();
+    drop(std::mem::replace(
+        &mut lib.core,
+        Core::new(CoreRole::Device),
+    ));
+    let db = paigares_store::Db::open(&dir.path().join(DATABASE_FILE)).unwrap();
+    assert!(db.pdfs_with_text().unwrap().is_empty());
+    let left: i64 = db
+        .with_conn(|c| {
+            c.query_row(
+                "SELECT count(*) FROM search_src WHERE text LIKE '%Sprache%'",
+                [],
+                |r| r.get(0),
+            )
+        })
+        .unwrap();
+    assert_eq!(left, 0);
+}
+
+#[test]
+fn lectures_are_found_by_kind_and_number() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut lib = Lib::new(dir.path());
+    let ti = lib.course("Theoretische Informatik");
+    let second = SectionId(lib.id());
+    let created = lib
+        .core
+        .run(
+            &SectionCreate {
+                session: lib.session,
+                id: second,
+                course: ti.course,
+            },
+            None,
+        )
+        .unwrap();
+    let got = lib.find_in("vorlesung 2", None, None);
+    assert_eq!(got.total, 1);
+    let hit = &got.hits[0];
+    assert_eq!(hit.kind, HitKind::Section);
+    assert_eq!(hit.section.map(|s| (s.id, s.number)), Some((second, 2)));
+    assert_eq!(hit.page, Some(created.page));
+    assert_eq!(lib.find_in("VL 2", None, None).total, 1);
+    assert_eq!(lib.find_in("lecture", None, None).total, 2);
+    // A lecture in the trash is left out.
+    lib.core
+        .run(
+            &SectionTrash {
+                session: lib.session,
+                course: ti.course,
+                section: second,
+            },
+            None,
+        )
+        .unwrap();
+    assert_eq!(lib.find_in("vorlesung 2", None, None).total, 0);
+    assert_eq!(lib.find_in("lecture", None, None).total, 1);
 }
 
 #[test]
 fn the_pdf_hook_checks_its_input() {
     let dir = tempfile::tempdir().unwrap();
     let lib = Lib::new(dir.path());
-    let too_many = vec![String::new(); PDF_PAGES_MAX + 1];
+    let too_many = vec![Vec::new(); PDF_PAGES_MAX + 1];
     let err = lib
         .core
         .run(

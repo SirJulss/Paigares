@@ -67,6 +67,8 @@ pub struct PlannedPage {
     pub removed: bool,
     /// The PDF and its background.
     pub background: Option<(PathBuf, PageBackground)>,
+    /// The text lines of the PDF page, for search (0.3's `bgIndex`).
+    pub bg_text: Vec<(String, [i32; 4])>,
     /// The v1 strokes in drawing order.
     pub strokes: Vec<PlannedStroke>,
 }
@@ -308,6 +310,11 @@ fn plan_page(
         id: ids::page(&nb.key, &page.key),
         order,
         removed: page.removed,
+        bg_text: if background.is_some() {
+            page.bg_text.clone()
+        } else {
+            Vec::new()
+        },
         background,
         strokes,
     }

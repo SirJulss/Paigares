@@ -115,6 +115,9 @@ pub struct Page {
     pub bg: Option<Background>,
     /// A background that is there but broken.
     pub bg_problem: Option<DeviationKind>,
+    /// The text lines of the PDF page behind it (`bgIndex`: `{t, bb}`), as 0.3 searched them:
+    /// the text and its rectangle in points of the page, rounded.
+    pub bg_text: Vec<(String, [i32; 4])>,
     /// The strokes in 0.3's order.
     pub strokes: Vec<Stroke>,
 }
@@ -585,7 +588,10 @@ fn page_from(
     };
     if let Some(bg) = obj.get("bg").filter(|v| !v.is_null()) {
         match background(reader, bg, files) {
-            Ok(b) => page.bg = Some(b),
+            Ok(b) => {
+                page.bg = Some(b);
+                page.bg_text = bg_text(obj.get("bgIndex"));
+            }
             Err(kind) => page.bg_problem = Some(kind),
         }
     }
@@ -595,6 +601,40 @@ fn page_from(
         .map(|a| a.iter().map(stroke_from).collect())
         .unwrap_or_default();
     page
+}
+
+/// Most text lines taken from one page's `bgIndex`.
+pub const BG_LINES_MAX: usize = 2_000;
+
+/// The lines of a `bgIndex`: entries without text are left out, a rectangle that is not four
+/// finite numbers becomes empty (the line stays searchable).
+fn bg_text(v: Option<&Value>) -> Vec<(String, [i32; 4])> {
+    let Some(items) = v.and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(Value::as_object)
+        .filter_map(|it| {
+            let t = it.get("t").and_then(Value::as_str)?.trim();
+            if t.is_empty() {
+                return None;
+            }
+            let bb: Vec<f64> = it
+                .get("bb")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_f64).collect())
+                .unwrap_or_default();
+            let rect = match bb[..] {
+                [a, b, c, d] if bb.iter().all(|v| v.is_finite() && v.abs() < 1e6) => {
+                    [a, b, c, d].map(|v| v.round() as i32)
+                }
+                _ => [0; 4],
+            };
+            Some((t.to_owned(), rect))
+        })
+        .take(BG_LINES_MAX)
+        .collect()
 }
 
 fn background(reader: &Reader, v: &Value, files: &Path) -> Result<Background, DeviationKind> {

@@ -372,7 +372,13 @@ impl Child {
                     )
                 });
                 let pdf = paigares_model::Hash::of(&self.seq.to_le_bytes());
-                let pages = vec![format!("Folie {} Pumpinglemma", self.seq); 3];
+                let pages = vec![
+                    vec![paigares_model::search::PdfLine {
+                        text: format!("Folie {} Pumpinglemma", self.seq),
+                        rect: [0, 0, 100, 10],
+                    }];
+                    3
+                ];
                 self.call(&Effect::default(), |core| {
                     core.run(
                         &paigares_model::search::SearchSetPdfText {
