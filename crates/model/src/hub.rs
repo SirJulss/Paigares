@@ -8,9 +8,12 @@
 //! - **Account:** one owner account per server (v1.0 syncs only the owner's devices).
 //! - **Pairing:** a code of 8 characters (40 bits from the OS randomness, no 0, O, 1 or I),
 //!   valid for 10 minutes and once. A new device exchanges it for a 256-bit device token; the
-//!   server keeps only the token's hash. Failed exchanges are limited per source: 5 in 10
-//!   minutes and 20 in an hour. A wrong code never voids the codes that are waiting (0.3 did,
-//!   which let anyone stop pairing).
+//!   server keeps only the token's hash. Failed exchanges share one budget of
+//!   [`PAIR_FAILURES_MAX`] in 10 minutes, whoever sends them; a code that is not a code at all
+//!   is a bad request and costs nothing. While the budget is spent, short codes wait, and every
+//!   new code has [`PAIR_CODE_LONG_LEN`] characters (80 bits), which no limit needs to guard:
+//!   whoever floods the server cannot lock its owner out of pairing. A wrong code never voids
+//!   the codes that are waiting (0.3 did, which let anyone stop pairing).
 //! - **Devices:** listed and revoked one by one; a revoked token is refused from then on.
 
 use serde::{Deserialize, Serialize};
@@ -27,17 +30,20 @@ pub const PAIR_CODE_ALPHABET: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 /// How long a pairing code is valid, in ms.
 pub const PAIR_CODE_TTL_MS: u64 = 10 * 60 * 1000;
 
-/// Failed exchanges a source may make in [`PAIR_SHORT_WINDOW_MS`].
-pub const PAIR_FAILURES_SHORT: usize = 5;
+/// Characters of a pairing code made while the failure budget is spent: 80 bits.
+pub const PAIR_CODE_LONG_LEN: usize = 16;
 
-/// The short window of failed exchanges: the life of a code.
-pub const PAIR_SHORT_WINDOW_MS: u64 = PAIR_CODE_TTL_MS;
+/// Failed exchanges of all sources together in [`PAIR_FAILURE_WINDOW_MS`] before short codes
+/// wait. With at most [`PAIR_CODES_MAX`] codes of 40 bits waiting, one guess hits with a
+/// chance of 16 in 2^40; 100 guesses per 10 minutes, all year round, add up to less than 1 in
+/// 10,000 per year, while nobody mistypes a code 100 times.
+pub const PAIR_FAILURES_MAX: usize = 100;
 
-/// Failed exchanges a source may make in [`PAIR_LONG_WINDOW_MS`].
-pub const PAIR_FAILURES_LONG: usize = 20;
+/// The window of the failure budget: the life of a code.
+pub const PAIR_FAILURE_WINDOW_MS: u64 = PAIR_CODE_TTL_MS;
 
-/// The long window of failed exchanges.
-pub const PAIR_LONG_WINDOW_MS: u64 = 60 * 60 * 1000;
+/// Below this many tries left, a failed exchange says how many (`tries_left`).
+pub const PAIR_TRIES_SHOWN: usize = 5;
 
 /// Codes waiting at once; the oldest goes when another is made.
 pub const PAIR_CODES_MAX: usize = 16;
@@ -51,7 +57,8 @@ pub const NAME_MAX: usize = 80;
 /// Longest platform name, in characters.
 pub const PLATFORM_MAX: usize = 16;
 
-/// Most devices an account may pair, revoked ones included.
+/// Most devices an account may have paired at once; revoked ones do not count, and their rows
+/// stay for the record.
 pub const DEVICES_MAX: usize = 256;
 
 /// The owner account.
@@ -103,7 +110,8 @@ pub struct PairCodeCreate {}
 /// A pairing code for a person to type.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PairCode {
-    /// Written `XXXX-XXXX`; case, spaces and the dash do not matter when typed.
+    /// Written `XXXX-XXXX`, or `XXXX-XXXX-XXXX-XXXX` while the failure budget is spent; case,
+    /// spaces and the dashes do not matter when typed.
     pub code: String,
     /// When it stops working, in ms since the Unix epoch.
     pub expires: u64,
@@ -191,6 +199,15 @@ pub fn normalize_code(code: &str) -> String {
         .collect()
 }
 
+/// A typed code as the server compares it ([`normalize_code`]), or `None` when it cannot be a
+/// code: neither [`PAIR_CODE_LEN`] nor [`PAIR_CODE_LONG_LEN`] characters, or a character
+/// outside [`PAIR_CODE_ALPHABET`].
+pub fn parse_code(code: &str) -> Option<String> {
+    let code = normalize_code(code);
+    let length = code.len() == PAIR_CODE_LEN || code.len() == PAIR_CODE_LONG_LEN;
+    (length && code.bytes().all(|c| PAIR_CODE_ALPHABET.contains(&c))).then_some(code)
+}
+
 /// Checks a name: trimmed, 1 to [`NAME_MAX`] characters, no control characters. Returns the
 /// trimmed name or the message key of the error.
 pub fn check_name(name: &str) -> Result<&str, &'static str> {
@@ -235,6 +252,14 @@ mod tests {
     #[test]
     fn codes_and_names() {
         assert_eq!(normalize_code(" k7qm-4xpa "), "K7QM4XPA");
+        assert_eq!(parse_code(" k7qm-4xpa ").as_deref(), Some("K7QM4XPA"));
+        assert_eq!(
+            parse_code("k7qm-4xpa-k7qm-4xpa").as_deref(),
+            Some("K7QM4XPAK7QM4XPA")
+        );
+        for junk in ["", "x", "K7QM-4XP0", "K7QM-4XPAB", "K7QM-4XPA-K7QM"] {
+            assert_eq!(parse_code(junk), None, "{junk:?}");
+        }
         assert_eq!(check_name("  Laptop "), Ok("Laptop"));
         assert_eq!(check_name(" "), Err("error.name_empty"));
         assert_eq!(check_name("a\nb"), Err("error.name_invalid"));

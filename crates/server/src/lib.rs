@@ -39,9 +39,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use axum::Json;
 use axum::Router;
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{DefaultBodyLimit, State};
+use axum::extract::{DefaultBodyLimit, Request, State};
 use axum::http::StatusCode;
-use axum::http::header::RETRY_AFTER;
+use axum::http::header::{HOST, ORIGIN, RETRY_AFTER};
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use paigares_core::{Core, HubCore, HubOptions, MemoryBacking, SystemEnv};
@@ -153,7 +154,69 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/v1/sync", get(sync::upgrade))
         .route("/livez", get(livez))
         .fallback(not_found)
+        .layer(middleware::from_fn(same_server))
         .with_state(state)
+}
+
+/// Refuses a request that a web page of another site could have sent (DNS rebinding, or a
+/// page posting across sites): `Host` must name the server on loopback ([`loopback_host`]),
+/// and an `Origin`, when there is one, must be the server itself. Apps send no `Origin`.
+async fn same_server(request: Request, next: Next) -> Response {
+    let headers = request.headers();
+    // HTTP/2 carries the host in the authority of the URI.
+    let host = match headers.get(HOST) {
+        Some(h) => h.to_str().ok(),
+        None => request.uri().authority().map(|a| a.as_str()),
+    };
+    let Some(host) = host.filter(|h| loopback_host(h)) else {
+        return error_response(ApiError::new(ErrorCode::Forbidden).with_key("error.host_refused"));
+    };
+    if let Some(origin) = headers.get(ORIGIN) {
+        let own = origin.to_str().ok().is_some_and(|o| {
+            ["http://", "https://"].iter().any(|scheme| {
+                o.strip_prefix(scheme)
+                    .is_some_and(|rest| rest.eq_ignore_ascii_case(host))
+            })
+        });
+        if !own {
+            return error_response(
+                ApiError::new(ErrorCode::Forbidden).with_key("error.origin_refused"),
+            );
+        }
+    }
+    next.run(request).await
+}
+
+/// Whether a `Host` header names this server on loopback: an address in 127.0.0.0/8 or `[::1]`,
+/// or `localhost`, each with an optional port. A site's own name never passes, so a page that
+/// rebinds its name to 127.0.0.1 is refused. `localhost` passes because no other site can carry
+/// that name. The tailnet name joins with the tailnet listener (SP-TAILNET).
+pub fn loopback_host(host: &str) -> bool {
+    let (name, port) = match host.strip_prefix('[') {
+        Some(rest) => match rest.split_once(']') {
+            Some((ip, tail)) => (ip, tail),
+            None => return false,
+        },
+        None => match host.split_once(':') {
+            Some((name, _)) => (name, &host[name.len()..]),
+            None => (host, ""),
+        },
+    };
+    let port_ok = port.is_empty()
+        || port
+            .strip_prefix(':')
+            .is_some_and(|p| p.parse::<u16>().is_ok());
+    let bracketed = host.starts_with('[');
+    let name_ok = if bracketed {
+        name.parse::<std::net::Ipv6Addr>()
+            .is_ok_and(|ip| loopback_only(IpAddr::V6(ip)))
+    } else {
+        name.eq_ignore_ascii_case("localhost")
+            || name
+                .parse::<std::net::Ipv4Addr>()
+                .is_ok_and(|ip| ip.is_loopback())
+    };
+    port_ok && name_ok
 }
 
 async fn hello(State(state): State<Arc<AppState>>) -> Json<ServerHello> {
@@ -163,11 +226,6 @@ async fn hello(State(state): State<Arc<AppState>>) -> Json<ServerHello> {
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
     Json(hello)
 }
-
-/// Where a pairing request comes from, for the limit of failed exchanges. Test 2 listens
-/// only on 127.0.0.1 or a unix socket, so every request is local and they share one limit;
-/// behind the tailscale sidecar the forwarded address will count (plan, "Server").
-const PAIR_SOURCE: &str = "local";
 
 /// `POST /api/v1/pair`: a new device exchanges a pairing code for its token and the account.
 async fn pair(
@@ -186,7 +244,7 @@ async fn pair(
     };
     let result = state
         .sync
-        .with(move |s| s.store().pair_exchange(&req, PAIR_SOURCE))
+        .with(move |s| s.store().pair_exchange(&req))
         .await
         .and_then(|r| r);
     match result {
@@ -389,6 +447,46 @@ pub async fn serve(
                 .await;
             let _ = std::fs::remove_file(&path);
             result
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::loopback_host;
+
+    #[test]
+    fn hosts_that_name_the_server_on_loopback() {
+        for host in [
+            "127.0.0.1",
+            "127.0.0.1:8795",
+            "127.4.5.6:1",
+            "[::1]",
+            "[::1]:8795",
+            "localhost",
+            "LOCALHOST:8795",
+        ] {
+            assert!(loopback_host(host), "{host}");
+        }
+        for host in [
+            "",
+            "rebind.attacker.example",
+            "rebind.attacker.example:8795",
+            "127.0.0.1.nip.io",
+            "localhost.attacker.example",
+            "192.168.1.5:8795",
+            "0.0.0.0:8795",
+            "[::]:8795",
+            "[::ffff:10.0.0.1]",
+            "::1",
+            "127.1",
+            "127.0.0.1:",
+            "127.0.0.1:99999",
+            "127.0.0.1:8795:1",
+            "[::1]8795",
+            "[::1",
+        ] {
+            assert!(!loopback_host(host), "{host}");
         }
     }
 }

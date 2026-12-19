@@ -5,8 +5,11 @@
 //!   (`device_kv`, keys `hub.account` and `hub.devices`), so a backup holds them and a restore
 //!   brings them back. A device row keeps the BLAKE3 hash of its token, never the token.
 //! - Pairing codes live in memory only, as hashes: a restart voids them, like in 0.3.
-//! - Failed exchanges count per source in two sliding windows; a wrong code never voids the
-//!   codes that wait, which 0.3 did after 20 failures (a denial of service).
+//! - Failed exchanges share one budget, whoever sends them: the server cannot tell a guesser
+//!   from its owner on loopback, and a wrong code names no code it could count against. While
+//!   the budget is spent, short codes wait and new codes are long (80 bits), so a flood never
+//!   locks the owner out. A wrong code never voids the codes that wait, which 0.3 did after 20
+//!   failures (a denial of service).
 //!
 //! Ported from 0.3 (`crates/paigares-server/src/sync_api.rs`, `Devices`): the code alphabet,
 //! the code format `XXXX-XXXX` and its normalisation, single use within 10 minutes, tokens
@@ -20,9 +23,9 @@ use std::collections::{BTreeMap, VecDeque};
 
 use paigares_model::hub::{
     AccountCreate, AccountInfo, Authorized, DEVICES_MAX, DeviceAuth, DeviceInfo, DeviceRevoke,
-    HubCall, PAIR_CODE_ALPHABET, PAIR_CODE_LEN, PAIR_CODE_TTL_MS, PAIR_CODES_MAX,
-    PAIR_FAILURES_LONG, PAIR_FAILURES_SHORT, PAIR_LONG_WINDOW_MS, PAIR_SHORT_WINDOW_MS, PairCode,
-    PairCodeCreate, PairExchange, Paired, TOKEN_PREFIX, check_name, check_platform, normalize_code,
+    HubCall, PAIR_CODE_ALPHABET, PAIR_CODE_LEN, PAIR_CODE_LONG_LEN, PAIR_CODE_TTL_MS,
+    PAIR_CODES_MAX, PAIR_FAILURE_WINDOW_MS, PAIR_FAILURES_MAX, PAIR_TRIES_SHOWN, PairCode,
+    PairCodeCreate, PairExchange, Paired, TOKEN_PREFIX, check_name, check_platform, parse_code,
 };
 use paigares_model::{ApiError, DeviceId, DocId, ErrorCode, Hash, Id, UserId};
 use serde::{Deserialize, Serialize};
@@ -38,14 +41,14 @@ const DEVICES_KEY: &str = "hub.devices";
 /// Key of the peer table: which person each Loro peer is bound to.
 pub(super) const PEERS_KEY: &str = "hub.peers";
 
-/// Sources whose failures are remembered at once; beyond that the oldest is forgotten.
-const SOURCES_MAX: usize = 1024;
-
 /// Longest token accepted for a lookup; a real one has 47 characters.
 const TOKEN_MAX: usize = 128;
 
 /// Codes remembered after they stopped working.
 const SPENT_MAX: usize = 64;
+
+/// How long a spent code is remembered, so a late try hears why it failed.
+const SPENT_MS: u64 = 60 * 60 * 1000;
 
 /// Why a code stopped working.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,8 +74,8 @@ pub(super) struct Accounts {
     codes: Vec<(Hash, u64)>,
     /// Hashes of codes that expired or were used, so a late try hears which; kept for an hour.
     spent: VecDeque<(Hash, Spent, u64)>,
-    /// Times of failed exchanges per source, oldest first.
-    failures: BTreeMap<String, VecDeque<u64>>,
+    /// Times of the failed exchanges in the window, oldest first.
+    failures: VecDeque<u64>,
 }
 
 fn storage(e: BackingError) -> ApiError {
@@ -102,7 +105,7 @@ impl Accounts {
             devices: read(backing, DEVICES_KEY)?.unwrap_or_default(),
             codes: Vec::new(),
             spent: VecDeque::new(),
-            failures: BTreeMap::new(),
+            failures: VecDeque::new(),
         })
     }
 
@@ -209,23 +212,31 @@ impl HubCore {
         Ok(account)
     }
 
-    /// A new pairing code, valid for 10 minutes and one device.
+    /// A new pairing code, valid for 10 minutes and one device: 8 characters, or 16 while the
+    /// failure budget is spent.
     pub fn pair_code(&mut self, _req: &PairCodeCreate) -> Result<PairCode, ApiError> {
         if self.accounts.account.is_none() {
             return Err(ApiError::new(ErrorCode::Conflict).with_key("error.no_account"));
         }
-        let mut bits = [0u8; 5];
-        if !self.env.secret(&mut bits) {
+        let now = self.env.now_ms();
+        let len = if self.pair_wait(now).is_some() {
+            PAIR_CODE_LONG_LEN
+        } else {
+            PAIR_CODE_LEN
+        };
+        // 5 bits per character: 5 bytes for a short code, 10 for a long one.
+        let mut bits = [0u8; PAIR_CODE_LONG_LEN * 5 / 8];
+        let bits = &mut bits[..len * 5 / 8];
+        if !self.env.secret(bits) {
             return Err(ApiError::new(ErrorCode::Unavailable).with_key("error.no_randomness"));
         }
-        let mut n = bits.iter().fold(0u64, |n, b| (n << 8) | u64::from(*b));
-        let mut code = [0u8; PAIR_CODE_LEN];
+        let mut n = bits.iter().fold(0u128, |n, b| (n << 8) | u128::from(*b));
+        let mut code = vec![0u8; len];
         for c in code.iter_mut().rev() {
             *c = PAIR_CODE_ALPHABET[(n & 31) as usize];
             n >>= 5;
         }
         let code = String::from_utf8_lossy(&code).into_owned();
-        let now = self.env.now_ms();
         let expires = now + PAIR_CODE_TTL_MS;
         self.expire_codes(now);
         let codes = &mut self.accounts.codes;
@@ -233,8 +244,9 @@ impl HubCore {
             codes.remove(0);
         }
         codes.push((Hash::of(code.as_bytes()), expires));
+        let groups: Vec<&str> = (0..len).step_by(4).map(|i| &code[i..i + 4]).collect();
         Ok(PairCode {
-            code: format!("{}-{}", &code[..4], &code[4..]),
+            code: groups.join("-"),
             expires,
         })
     }
@@ -244,7 +256,7 @@ impl HubCore {
         while spent.len() >= SPENT_MAX
             || spent
                 .front()
-                .is_some_and(|(_, _, at)| now.saturating_sub(*at) >= PAIR_LONG_WINDOW_MS)
+                .is_some_and(|(_, _, at)| now.saturating_sub(*at) >= SPENT_MS)
         {
             spent.pop_front();
         }
@@ -262,114 +274,95 @@ impl HubCore {
         }
     }
 
-    /// Tries `source` has left before it must wait.
-    fn tries_left(&self, source: &str, now: u64) -> usize {
-        let Some(times) = self.accounts.failures.get(source) else {
-            return PAIR_FAILURES_SHORT;
-        };
-        let short = times
-            .iter()
-            .filter(|t| now.saturating_sub(**t) < PAIR_SHORT_WINDOW_MS)
-            .count();
-        let long = times
-            .iter()
-            .filter(|t| now.saturating_sub(**t) < PAIR_LONG_WINDOW_MS)
-            .count();
-        PAIR_FAILURES_SHORT
-            .saturating_sub(short)
-            .min(PAIR_FAILURES_LONG.saturating_sub(long))
+    /// Forgets failures that left the window; returns how many are in it.
+    fn failures_now(&mut self, now: u64) -> usize {
+        let failures = &mut self.accounts.failures;
+        while failures
+            .front()
+            .is_some_and(|t| now.saturating_sub(*t) >= PAIR_FAILURE_WINDOW_MS)
+        {
+            failures.pop_front();
+        }
+        failures.len()
     }
 
-    /// How long `source` must wait before it may try a code again; `None` when it may now.
-    fn pair_wait(&mut self, source: &str, now: u64) -> Option<u64> {
-        let times = self.accounts.failures.get_mut(source)?;
-        while times
-            .front()
-            .is_some_and(|t| now.saturating_sub(*t) >= PAIR_LONG_WINDOW_MS)
-        {
-            times.pop_front();
-        }
-        if times.is_empty() {
-            self.accounts.failures.remove(source);
+    /// How long short codes must wait because the failure budget is spent; `None` when they
+    /// may be tried now.
+    fn pair_wait(&mut self, now: u64) -> Option<u64> {
+        if self.failures_now(now) < PAIR_FAILURES_MAX {
             return None;
         }
-        let recent: Vec<u64> = times
-            .iter()
-            .copied()
-            .filter(|t| now.saturating_sub(*t) < PAIR_SHORT_WINDOW_MS)
-            .collect();
-        let mut wait = 0;
-        if recent.len() >= PAIR_FAILURES_SHORT {
-            // Until the oldest failure that keeps the short window full leaves it.
-            let oldest = recent[recent.len() - PAIR_FAILURES_SHORT];
-            wait = (oldest + PAIR_SHORT_WINDOW_MS).saturating_sub(now);
-        }
-        if times.len() >= PAIR_FAILURES_LONG {
-            let oldest = times[times.len() - PAIR_FAILURES_LONG];
-            wait = wait.max((oldest + PAIR_LONG_WINDOW_MS).saturating_sub(now));
-        }
-        (wait > 0).then_some(wait)
+        // Until the oldest failure that keeps the budget spent leaves the window.
+        let failures = &self.accounts.failures;
+        let oldest = failures[failures.len() - PAIR_FAILURES_MAX];
+        Some((oldest + PAIR_FAILURE_WINDOW_MS).saturating_sub(now).max(1))
     }
 
-    fn pair_failed(&mut self, source: &str, now: u64) {
+    /// Counts a failed exchange; returns the tries left before short codes wait.
+    fn pair_failed(&mut self, now: u64) -> usize {
+        self.failures_now(now);
         let failures = &mut self.accounts.failures;
-        if !failures.contains_key(source) && failures.len() >= SOURCES_MAX {
-            let stalest = failures
-                .iter()
-                .min_by_key(|(_, t)| t.back().copied().unwrap_or(0))
-                .map(|(s, _)| s.clone());
-            if let Some(s) = stalest {
-                failures.remove(&s);
-            }
+        failures.push_back(now);
+        while failures.len() > PAIR_FAILURES_MAX {
+            failures.pop_front();
         }
-        let times = failures.entry(source.to_owned()).or_default();
-        times.push_back(now);
-        while times.len() > PAIR_FAILURES_LONG {
-            times.pop_front();
-        }
+        PAIR_FAILURES_MAX - failures.len()
     }
 
-    /// A new device exchanges a pairing code for its token. `source` names where the request
-    /// came from, for the limit of failed exchanges (the peer address, later the forwarded
-    /// address at the sidecar). A code works once. A failed exchange answers `unauthorized`
-    /// with `error.pair_code_invalid`, `error.pair_code_expired` or `error.pair_code_used` and
-    /// the parameter `tries_left`; after the last try the source waits (`rate_limited` with
-    /// `retry_after_s`), while the codes stay valid for everyone else.
-    pub fn pair_exchange(&mut self, req: &PairExchange, source: &str) -> Result<Paired, ApiError> {
+    /// A new device exchanges a pairing code for its token. A code works once.
+    ///
+    /// - Text that cannot be a code is a bad request (`error.pair_code_malformed`) and costs
+    ///   nothing.
+    /// - A failed exchange answers `unauthorized` with `error.pair_code_invalid`,
+    ///   `error.pair_code_expired` or `error.pair_code_used`, and `tries_left` once fewer than
+    ///   [`PAIR_TRIES_SHOWN`] are left.
+    /// - Once the budget is spent, short codes wait (`rate_limited`, `error.pair_rate_limited`
+    ///   with `retry_after_s`); long codes are tried at any time. The codes stay valid.
+    pub fn pair_exchange(&mut self, req: &PairExchange) -> Result<Paired, ApiError> {
         let name = check_name(&req.name).map_err(bad_request)?.to_owned();
         if !check_platform(&req.platform) {
             return Err(bad_request("error.platform_invalid"));
         }
+        let typed =
+            parse_code(&req.code).ok_or_else(|| bad_request("error.pair_code_malformed"))?;
         let now = self.env.now_ms();
-        if let Some(wait) = self.pair_wait(source, now) {
+        if typed.len() == PAIR_CODE_LEN
+            && let Some(wait) = self.pair_wait(now)
+        {
             return Err(ApiError::new(ErrorCode::RateLimited)
                 .with_key("error.pair_rate_limited")
                 .with_param("retry_after_s", wait.div_ceil(1000)));
         }
         self.expire_codes(now);
-        let typed = normalize_code(&req.code);
-        let hash = (typed.len() == PAIR_CODE_LEN).then(|| Hash::of(typed.as_bytes()));
-        let found = hash.and_then(|h| self.accounts.codes.iter().position(|(c, _)| *c == h));
+        let hash = Hash::of(typed.as_bytes());
+        let found = self.accounts.codes.iter().position(|(c, _)| *c == hash);
         let (Some(slot), Some(account)) = (found, self.accounts.account.clone()) else {
-            self.pair_failed(source, now);
-            let spent = hash.and_then(|h| {
-                self.accounts
-                    .spent
-                    .iter()
-                    .rev()
-                    .find(|(c, _, _)| *c == h)
-                    .map(|(_, why, _)| *why)
-            });
+            let left = self.pair_failed(now);
+            let spent = self
+                .accounts
+                .spent
+                .iter()
+                .rev()
+                .find(|(c, _, _)| *c == hash)
+                .map(|(_, why, _)| *why);
             let key = match spent {
                 Some(Spent::Expired) => "error.pair_code_expired",
                 Some(Spent::Used) => "error.pair_code_used",
                 None => "error.pair_code_invalid",
             };
-            return Err(ApiError::new(ErrorCode::Unauthorized)
-                .with_key(key)
-                .with_param("tries_left", self.tries_left(source, now)));
+            let mut error = ApiError::new(ErrorCode::Unauthorized).with_key(key);
+            if left < PAIR_TRIES_SHOWN {
+                error = error.with_param("tries_left", left);
+            }
+            return Err(error);
         };
-        if self.accounts.devices.len() >= DEVICES_MAX {
+        let paired = self
+            .accounts
+            .devices
+            .iter()
+            .filter(|d| d.info.revoked.is_none())
+            .count();
+        if paired >= DEVICES_MAX {
             return Err(ApiError::new(ErrorCode::Conflict).with_key("error.devices_full"));
         }
         let mut secret = [0u8; 32];
