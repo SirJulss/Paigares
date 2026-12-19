@@ -205,8 +205,10 @@ struct Conn {
     byte_budget: Bucket,
     join_budget: Bucket,
     batches: Batches,
-    /// Bytes queued for the connection and not yet taken by its socket: what the embedder
-    /// last reported, plus the batches started since.
+    /// Bytes queued for the connection and not yet taken by its socket, as the embedder last
+    /// reported them ([`Hub::backlog`]).
+    reported: usize,
+    /// [`Conn::reported`] plus the batches started during the current call.
     backlog: usize,
 }
 
@@ -305,6 +307,7 @@ impl Hub {
                     now,
                 ),
                 batches: Batches::new(self.cfg.part_bytes),
+                reported: 0,
                 backlog: 0,
             },
         );
@@ -315,7 +318,15 @@ impl Hub {
     /// waits, and sends none again while anything waits.
     pub fn backlog(&mut self, conn: ConnId, bytes: usize) {
         if let Some(c) = self.conns.get_mut(&conn) {
-            c.backlog = bytes;
+            c.reported = bytes;
+        }
+    }
+
+    /// Starts a call: what was queued is what the embedder last reported. An embedder that
+    /// never reports leaves every backlog at zero, and nothing is paced.
+    fn begin(&mut self) {
+        for c in self.conns.values_mut() {
+            c.backlog = c.reported;
         }
     }
 
@@ -327,6 +338,7 @@ impl Hub {
     /// Timers: closes connections that never said `Hello`, sends again what was not
     /// acknowledged.
     pub fn tick(&mut self, store: &mut dyn HubStore, now: u64) -> Vec<Out> {
+        self.begin();
         let mut out = Vec::new();
         let ids: Vec<ConnId> = self.conns.keys().copied().collect();
         for id in ids {
@@ -372,6 +384,7 @@ impl Hub {
         store: &mut dyn HubStore,
         now: u64,
     ) -> Vec<Out> {
+        self.begin();
         let mut out = Vec::new();
         let cfg = self.cfg.clone();
         let Some(c) = self.conns.get_mut(&conn) else {
