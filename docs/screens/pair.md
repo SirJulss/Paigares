@@ -5,7 +5,7 @@
 | Id | `pair` |
 | Milestone | Test 2 (27 December 2026) |
 | Scope tier | v1 (plan, "Umfang": "Dein Konto am Heimserver, Geräte koppeln"); Test 2 builds the code and link flow and the device list |
-| Spec status | draft; four points wait for the owner (see "Open questions": 1, 2, 5 and the device list) |
+| Spec status | draft; one point waits for the owner (the device list with Trennen, open question 5) |
 | Beauty tier | rare (bar 8): every action is R (ADR-0036) |
 | Depends on | `settings` (the section "Heimserver" lives there and gets a pointer from `settings.md`); the home server's pairing endpoints (sync and server branches) |
 
@@ -38,7 +38,7 @@ Skills: `vectorlab-ux-skills:page-patterns`, `vectorlab-ux-skills:surfaces`.
   - connected: a text line "Verbunden mit Name, zuletzt synchronisiert 14:02" and one row "Gerät koppeln…" (opens the slide-over); then the heading "Geräte" and one row per device: name (label), meta line "zuletzt am 19.12.2026", for the own device the word "Dieses Gerät" in the meta line, and the button "Trennen" at the row's end.
   - The device list shows fewer than 50 rows by design (E3: a count line only, no pager).
 - **Narrow line:** below 600 px the page margin is 16 px, the primary button sits at the foot, full width, in thumb reach, and the form scrolls above it; with the on-screen keyboard open the fields stay on screen. The slide-over becomes a bottom sheet, the buttons full width, one under the other. Device rows put "Trennen" on its own line under the meta line (as the Papierkorb rows do).
-- **Left out in Test 2:** the QR code and the camera scan (the Android app waits; a code nobody can scan is a dead feature, and a QR renderer is a dependency without a need yet), Tailscale and WireGuard set-up help, the account and people screens (plan: collaboration comes after v1.0), the admin's first-start setup code (see open question 2).
+- **Left out in Test 2:** the QR code and the camera scan (the Android app waits; a code nobody can scan is a dead feature, and a QR renderer is a dependency without a need yet), Tailscale and WireGuard set-up help, the account and people screens (plan: collaboration comes after v1.0), the admin's first-start setup code and any account screen (the first account is made with the server CLI).
 - **Page share:** not applicable.
 
 ## Behaves
@@ -57,7 +57,7 @@ Skills: `ui-ux-behaves:ui-ux` with `ui-ux-form`, `ui-ux-passive` and `ui-ux-dial
 | | `pair.codeLocked` | 5 wrong tries | under the code field: "Der Code ist nach 5 Fehlversuchen gesperrt. Zeige auf dem anderen Gerät einen neuen Code." |
 | | `pair.rateLimited` | 20 failures per hour from this network | a message block: "Zu viele Fehlversuche aus diesem Netz. Versuche es in einer Stunde wieder." no retry button |
 | | `pair.unreachable` | hello or connect: no answer, timeout, DNS | a message block in place of the card: heading "Der Heimserver ist nicht erreichbar", the sentence "Deine Notizen sind auf diesem Gerät sicher. Prüfe Adresse und Netz.", and Erneut versuchen; the fields keep their content. Stays until dismissed or retried (errors do not time out). |
-| | `pair.insecure` | `http://` | handled as `field.invalid` above; no connection attempt, no loopback exception (open question 1) |
+| | `pair.insecure` | `http://` or `ws://` to an address that does not resolve to loopback | handled as `field.invalid` above with "Paigares verbindet nur über https://, außer mit diesem Gerät."; no connection attempt. A loopback address (the resolved IP is in 127.0.0.0/8 or ::1, or a Unix socket) is accepted over `http://`; the name "localhost" alone does not count |
 | | `pair.certificate` | self-signed certificate and no fingerprint | message block: "Der Heimserver hat ein eigenes Zertifikat. Füge den Koppel-Link vom anderen Gerät ein, damit Paigares es prüfen kann." |
 | | `pair.fingerprint` | certificate differs from the link's fingerprint | message block: "Das Zertifikat passt nicht zum Fingerabdruck im Koppel-Link. Paigares hat nicht verbunden." No way to override; the way out is a new link. |
 | | `pair.version` | `min_client` or `protocol` mismatch | message block: "Paigares und der Heimserver passen nicht zusammen. Aktualisiere das ältere von beiden." |
@@ -104,7 +104,7 @@ Skills: `design:ux-copy`, then an `unslop:unslop` pass on both languages; `verbs
 | `pair_done_upload` | {count} Kurse werden hochgeladen. | {count} courses are being uploaded. | plural |
 | `action_pair_done` | Zu den Kursen | Go to courses | |
 | `error_pair_address_required` | Gib die Adresse deines Heimservers ein. | Enter the address of your home server. | |
-| `error_pair_https` | Paigares verbindet nur über https://. | Paigares connects only over https://. | |
+| `error_pair_https` | Paigares verbindet nur über https://, außer mit diesem Gerät. | Paigares connects only over https://, except to this device. | shown for non-loopback `http://` |
 | `error_pair_code_length` | Der Code hat 8 Zeichen. | The code has 8 characters. | |
 | `error_pair_code_wrong` | Der Code stimmt nicht. Prüfe ihn auf dem anderen Gerät. | The code is wrong. Check it on the other device. | |
 | `pair_tries_left` | Noch {count} Versuche. | {count} tries left. | plural |
@@ -207,7 +207,7 @@ Every state is captured by `tools/beauty-shots` v2 with demo data (`?mock=…` n
 4. With keyboard alone the whole flow works: Tab order is `‹`, address, code, device name, switches, primary; Enter in a field runs the primary; Esc in the slide-over closes it and returns focus to "Gerät koppeln…".
 5. A wrong code shows "Der Code stimmt nicht…" under the code field, keeps the address, selects the code and does not reveal whether the address was right; an expired code, a locked code and rate limiting each show their own message with the way out (a new code on the other device).
 6. If the home server is not reachable, nothing is changed on the device, the fields keep their content and the message says the notes are safe; Erneut versuchen repeats the call.
-7. `http://` addresses are refused in the form before any request; a certificate that is not trusted and has no fingerprint, or does not match it, never connects.
+7. A non-loopback `http://` address (a LAN address, a public name, `localhost` resolving elsewhere) is refused in the form before any request with `error_pair_https`; `http://127.0.0.1` and `http://[::1]` connect; a certificate that is not trusted and has no fingerprint, or does not match it, never connects.
 8. A screen reader announces: the status lines ("Paigares prüft den Heimserver.") and results ("Verbunden mit Name", "„Laptop“ ist verbunden.") through one polite live region; each error is tied to its field with `aria-describedby`; the code is announced character by character in groups of four; the revoke dialog names the device.
 9. Trennen opens a dialog that names the device with Abbrechen focused; after the revoke the row is gone and the next row has focus; a revoked device's next sync call fails with a message that offers Mit Heimserver verbinden… (sync group, not this screen).
 10. The code expiry runs on a single timer set to the expiry time; with the slide-over closed or the page left no timer remains (budget row 12).
@@ -231,8 +231,8 @@ Before a screen (CLAUDE.md §4): page-patterns (Form as wizard, Settings section
 
 ## Open questions
 
-1. **Loopback in Test 2 (open, owner decides).** The plan says `http://` is always refused, and Test 2 runs server and sync on `127.0.0.1` (plan, 15 December 2026). Options: (a) refuse `http://` everywhere and test with the mock and a local TLS certificate pinned by fingerprint; (b) accept `http://127.0.0.1`, `http://localhost` and `http://[::1]` only, for the Test 2 run on R1; (c) a hidden developer setting. Recommendation: (b), loopback only, never another host; it relaxes a line of the threat table. Until the owner answers, the spec and the tests assume (a): `http://` is refused everywhere.
-2. **The first device and the account (open, owner decides).** "Das erste Konto ist Admin", and the server prints a one-time setup code. Options: (a) the owner creates the account with the CLI (`paigares user add`), which prints a normal pairing code; the app only pairs; (b) the app takes the setup code in the same code field and asks for an account name; (c) a separate first-start screen. Recommendation: (a) for Test 2: no account screen, the owner is the only person. Not decided; no account screen is specified here.
+1. **Loopback in Test 2 (decided by the owner, 19 December 2026).** `http://` and `ws://` are allowed for loopback only: the check uses the resolved IP address (127.0.0.0/8, ::1) or a Unix socket, never the name "localhost" alone; every other address needs TLS, also in the home network. The code change comes with a test and a `/security-review` because it touches sync and pairing. See `pair.insecure` and acceptance criterion 7.
+2. **The first device and the account (decided by the owner, 19 December 2026).** The first account is created with the server CLI (`paigares user add`), which prints a normal pairing code. The app has no account screen.
 3. **QR code and scanner.** Options: (a) none in Test 2 (this spec); (b) show the QR on the connected device, scan comes with Android; (c) both. Recommendation: (a); the plan's "QR scannen" returns with the Android app, together with the renderer's ADR.
 4. **"Mit Heimserver verbinden" on the first start of the library.** The UX design puts it as a secondary action in the empty state. Options: keep it in Einstellungen only (4 taps); or add it to the empty state as a second R action at rest (needs an entry in `REST_EXCEPTIONS` and changes a frequent screen, bar 9). Recommendation: Einstellungen only for Test 2, and watch the owner's test.
 5. **Device list and Trennen in Test 2 (open, owner decides).** Everything in this spec about the device list, the dialog and the keys `devices_*`, `device_*` and `action_device_revoke` is conditional on this answer. The plan names revoking per device (threat table) but does not put it into Test 2. Options: include it (this spec; the server needs the endpoint anyway for lost devices); leave the list out and let the CLI revoke. Recommendation: include; the list is also the only place that shows the pairing worked. Not decided.

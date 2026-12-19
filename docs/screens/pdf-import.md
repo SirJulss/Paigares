@@ -28,7 +28,7 @@ So: a new spec for the surfaces, the registry action `pdf.import` in the ⋮ men
 Skills: `vectorlab-ux-skills:page-patterns`, `vectorlab-ux-skills:surfaces`, `vectorlab-ux-skills:loaders`.
 
 - **Pattern:** surfaces, no page. The system file dialog for "Datei wählen"; an inline progress card; a toast; for the library only, a bottom sheet (compact) or anchored panel (medium, expanded) to choose the course.
-- **Where the pages go** (proposal, not decided: see open question 1; no destination field):
+- **Where the pages go** (decided by the owner, 19 December 2026; no destination field):
 
 | Where | Destination | Why |
 | --- | --- | --- |
@@ -58,7 +58,7 @@ The plan says only "PDFs kommen über 'Datei wählen' oder Ziehen ins Fenster". 
 | B, context decides, no question | The drop imports at once into the place the table above names; progress card, result toast with Rückgängig | 0 steps as in the flow table; the toast's undo makes a wrong choice cheap; fits "nothing pops up" | A wrong destination is learned from the toast; the library has no context |
 | C, context decides, ask only in the library | B for editor and Kurs, the chooser for the library | 0 steps where the context is clear; asks only where it must | Two behaviours to learn |
 
-Recommendation: C (the table above follows it, pending the owner). Where the destination is known, B's speed counts and Rückgängig covers a mistake; the library has no destination, so the question is real there. If the owner's test shows wrong destinations, move to A.
+Decided by the owner, 19 December 2026: C (the table above). Where the destination is known, B's speed counts and Rückgängig covers a mistake; the library has no destination, so the question is real there. If the owner's test shows wrong destinations, move to A.
 
 ## Behaves
 
@@ -217,7 +217,7 @@ Before a screen (CLAUDE.md §4): page-patterns and surfaces (no page: progress c
 
 ## Open questions
 
-1. **What a drop does (open, owner decides).** Three concepts above. Recommendation: C (context decides, the library asks). The destination table, the drop hints and the chooser are conditional on this answer; A would replace them with one sheet.
+1. **What a drop does (decided: C, 19 December 2026).** The destination follows the place; the library asks first.
 2. **Where do slides land in an old lecture (open)?** This spec appends after the last page of the open lecture. Options: append (this spec); insert after the current page; ask. Recommendation: append, because inserting shifts pages the student wrote on and the plan's slide pages are meant to be written under.
 3. **Budget row for the import.** Proposal in "Performance" (30 pages, 3 MB, writable ≤ 3 s on R1). The PDF backend should measure first; the owner sets the number.
 4. **Limits.** The screen shows the core's numbers. The server's defaults are 512 MB and 2,000 pages; the desktop's own limit and the phone's (200 MB test in SP-IPC-ANDROID) may be lower. The backend agent reports them.
