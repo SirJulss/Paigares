@@ -11,7 +11,7 @@
 
 ## Job
 
-In the first week of a course the student gets the slide PDF (about 3 MB, 30 pages) from the lecturer, mostly on the laptop. They drop it onto the window, or pick it with "Datei wählen", and want to write under the slides in the next lecture. Once per lecture; mouse, keyboard or finger and pen on the convertible. Wrong results here cost the evening before the lecture, so the screen says clearly what happened and keeps the notes safe.
+In the first week of a course the student gets the slide PDF (about 3 MB, 30 pages) from the lecturer, mostly on the laptop. They drop it onto the window, or pick it with "Datei wählen", and want to write under the slides in the next lecture. Once per lecture; mouse, keyboard or finger and pen on the convertible. The screen says what happened and keeps the notes safe.
 
 ## Decision: its own screen or a change to Bibliothek or Kurs?
 
@@ -28,7 +28,7 @@ So: a new spec for the surfaces, the registry action `pdf.import` in the ⋮ men
 Skills: `vectorlab-ux-skills:page-patterns`, `vectorlab-ux-skills:surfaces`, `vectorlab-ux-skills:loaders`.
 
 - **Pattern:** surfaces, no page. The system file dialog for "Datei wählen"; an inline progress card; a toast; for the library only, a bottom sheet (compact) or anchored panel (medium, expanded) to choose the course.
-- **Where the pages go** (decided by where the student is; no destination field):
+- **Where the pages go** (proposal, not decided: see open question 1; no destination field):
 
 | Where | Destination | Why |
 | --- | --- | --- |
@@ -58,7 +58,7 @@ The plan says only "PDFs kommen über 'Datei wählen' oder Ziehen ins Fenster". 
 | B, context decides, no question | The drop imports at once into the place the table above names; progress card, result toast with Rückgängig | 0 steps as in the flow table; the toast's undo makes a wrong choice cheap; fits "nothing pops up" | A wrong destination is learned from the toast; the library has no context |
 | C, context decides, ask only in the library | B for editor and Kurs, the chooser for the library | 0 steps where the context is clear; asks only where it must | Two behaviours to learn |
 
-Recommendation: C (this spec). Where the destination is known, B's speed counts and Rückgängig covers a mistake; the library has no destination, so the question is real there. If the owner's test shows wrong destinations, move to A.
+Recommendation: C (the table above follows it, pending the owner). Where the destination is known, B's speed counts and Rückgängig covers a mistake; the library has no destination, so the question is real there. If the owner's test shows wrong destinations, move to A.
 
 ## Behaves
 
@@ -85,7 +85,7 @@ Rules to check: while the pen is down nothing here interrupts or repaints (P5); 
 
 ## Compare
 
-Skill: `ui-design-review:ui-compare`. No real product was opened. The comparison uses conventions: note apps either open a sheet that asks where to put a dropped file, or import into the open document and show a toast with undo. Paigares takes the second where the destination is known and the first (the chooser) only in the library, because the plan counts a drop as 0 steps.
+Skill: `ui-design-review:ui-compare`. The UXKIN tools were not connected in this session, so no real product journey was opened (ui-compare: no screens described that nobody saw). Platform conventions: note apps either open a sheet that asks where to put a dropped file, or import into the open document and show a toast with undo. Paigares takes the second where the destination is known and the first (the chooser) only in the library, because the plan counts a drop as 0 steps.
 
 ## Copy
 
@@ -211,10 +211,14 @@ Needed in the build pull request, not made here so that this one touches only ne
 - `course.md` and `editor.md`: one registry row `pdf.import` in the ⋮ menu and a new state "menu open" shot; the drop hint as a state. Resting controls do not change. Both are frequent screens, so their rounds re-run at bar 9 when their screenshots change.
 - `library.md`: a drop hint and the chooser as states. No resting control changes.
 
+## Skills run
+
+Before a screen (CLAUDE.md §4): page-patterns and surfaces (no page: progress card, toast, chooser sheet; no stacked modals), ui-ux with ui-ux-passive, ui-ux-active and ui-ux-dialog, ui-compare (no UXKIN tools, so conventions only), ux-copy and unslop on the DE and EN texts. Changes: two sentences of narration cut; errors keep the pattern what happened, what is safe, one way out.
+
 ## Open questions
 
-1. **What a drop does.** Three concepts above. Recommendation: C (context decides, the library asks). Needs the owner's yes because it fixes where slides go.
-2. **Where do slides land in an old lecture?** This spec appends after the last page of the open lecture. Options: append (this spec); insert after the current page; ask. Recommendation: append, because inserting shifts pages the student wrote on and the plan's slide pages are meant to be written under.
+1. **What a drop does (open, owner decides).** Three concepts above. Recommendation: C (context decides, the library asks). The destination table, the drop hints and the chooser are conditional on this answer; A would replace them with one sheet.
+2. **Where do slides land in an old lecture (open)?** This spec appends after the last page of the open lecture. Options: append (this spec); insert after the current page; ask. Recommendation: append, because inserting shifts pages the student wrote on and the plan's slide pages are meant to be written under.
 3. **Budget row for the import.** Proposal in "Performance" (30 pages, 3 MB, writable ≤ 3 s on R1). The PDF backend should measure first; the owner sets the number.
 4. **Limits.** The screen shows the core's numbers. The server's defaults are 512 MB and 2,000 pages; the desktop's own limit and the phone's (200 MB test in SP-IPC-ANDROID) may be lower. The backend agent reports them.
 5. **Undo for an import.** Rückgängig puts the pages into the trash (30 days). Options: that; delete outright (not allowed by E1's logic: nothing here is destructive, and ink may have been written already). Recommendation: the trash.
