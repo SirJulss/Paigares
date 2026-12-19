@@ -43,7 +43,8 @@ struct BackupArgs {
     /// The data directory (the app's `PAIGARES_DATA_DIR`, or the server's data directory).
     #[arg(value_name = "DATA")]
     data: PathBuf,
-    /// Where the backup goes; must not exist yet.
+    /// Where the backup goes; must not exist yet. Use a local disk: on an NFS or SMB share
+    /// whose file locks are unreliable, removing what killed backups left is not safe.
     #[arg(value_name = "TARGET")]
     target: PathBuf,
 }

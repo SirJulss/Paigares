@@ -14,6 +14,10 @@ export function errorText(error: unknown): string {
       return m.error_title_too_long({ max: String(error.params['max'] ?? 120) });
     case 'error.title_invalid':
       return m.error_title_invalid();
+    case 'error.restore_in_use':
+      return m.error_restore_in_use();
+    case 'error.restore_running':
+      return m.error_restore_running();
     default:
       return m.error_generic();
   }

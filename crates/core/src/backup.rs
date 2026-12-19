@@ -10,8 +10,10 @@
 //!   keep what a running backup may still copy). Everything goes into a hidden directory beside
 //!   the target (`.<name>.partial-…`, marked as ours, locked by a file beside it), the
 //!   manifest last, and only then is the directory renamed to the target: a backup that was
-//!   killed never has the target's name nor a manifest. A failed run removes its own hidden directory; the next
-//!   backup into the same parent removes those a killed run left (marked, lock free).
+//!   killed never has the target's name nor a manifest. A failed run removes its own hidden
+//!   directory; the next backup into the same parent removes what killed runs left ([`sweep`]).
+//!   That relies on file locks: on an NFS or SMB share whose locks are unreliable it is not
+//!   safe, so back up to a local disk.
 //! - **Verify** reads the backup and changes nothing: the manifest, every file's size and BLAKE3
 //!   hash, the database's schema (exactly what this build's migrations create: no extra or
 //!   different table, index, trigger or view, checked before anything else is read, and with
