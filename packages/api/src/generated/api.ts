@@ -6,6 +6,7 @@
 import type {
   Applied,
   Binary,
+  BlobRead,
   Course,
   CourseCreate,
   CourseCreated,
@@ -28,6 +29,8 @@ import type {
   PageList,
   PageTrash,
   Pages,
+  PdfImport,
+  PdfImported,
   PositionLast,
   PositionSet,
   Prefs,
@@ -119,6 +122,10 @@ export interface Api {
    * the result.
    */
   'import.legacy': { req: ImportV03; res: ImportReport };
+  /** Imports a PDF as slides: one page per PDF page at the end of a lecture. */
+  'pdf.import': { req: PdfImport; res: PdfImported };
+  /** Reads bytes of a stored blob (a PDF for pdf.js). */
+  'blob.read': { req: BlobRead; res: Binary };
 }
 
 /** The wire name of an operation. */
@@ -167,6 +174,8 @@ export const OPS: { readonly [K in OpName]: OpInfo } = {
   'trash.purge': { kind: 'command', bytesIn: false, bytesOut: false, undo: false },
   'trash.empty': { kind: 'command', bytesIn: false, bytesOut: false, undo: false },
   'import.legacy': { kind: 'command', bytesIn: false, bytesOut: false, undo: false },
+  'pdf.import': { kind: 'command', bytesIn: false, bytesOut: false, undo: true },
+  'blob.read': { kind: 'query', bytesIn: false, bytesOut: true, undo: false },
 };
 
 /** Limits of the contract (crates/model/src/ops.rs). */

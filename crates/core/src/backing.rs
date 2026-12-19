@@ -153,6 +153,17 @@ pub trait Backing: Send {
         let _ = hash;
         Ok(false)
     }
+    /// Up to `len` bytes of a blob from `offset` (fewer at its end, none past it); `None` when
+    /// the blob is not stored.
+    fn blob_read(
+        &mut self,
+        hash: &Hash,
+        offset: u64,
+        len: usize,
+    ) -> Result<Option<Vec<u8>>, BackingError> {
+        let _ = (hash, offset, len);
+        Ok(None)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -338,6 +349,18 @@ impl Backing for MemoryBacking {
 
     fn blob_has(&mut self, hash: &Hash) -> Result<bool, BackingError> {
         Ok(self.state().blobs.contains_key(hash))
+    }
+
+    fn blob_read(
+        &mut self,
+        hash: &Hash,
+        offset: u64,
+        len: usize,
+    ) -> Result<Option<Vec<u8>>, BackingError> {
+        Ok(self.state().blobs.get(hash).map(|b| {
+            let start = usize::try_from(offset).unwrap_or(usize::MAX).min(b.len());
+            b[start..start.saturating_add(len).min(b.len())].to_vec()
+        }))
     }
 }
 

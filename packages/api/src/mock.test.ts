@@ -65,7 +65,7 @@ describe('MockBackend', () => {
     expect(typeof api.call).toBe('function');
     // The handler map is typed against OPS, so a missing handler fails `tsc`; this checks the
     // names at runtime as well.
-    expect(Object.keys(OPS).length).toBe(30);
+    expect(Object.keys(OPS).length).toBe(32);
   });
 
   it('creates a course with Vorlesung 1 and its first page', async () => {
@@ -764,5 +764,78 @@ describe('MockBackend', () => {
       );
       expect((await api.call('trash.list', {})).items).toHaveLength(1);
     }
+  });
+
+  it('imports PDF slides as pages with backgrounds, once per lecture', async () => {
+    const { api, session, course, section, page } = await setup();
+    const bytes = new TextEncoder().encode('%PDF-1.4 slides');
+    api.addPdf(
+      '/home/p/slides.pdf',
+      [
+        [595, 842],
+        [960, 540],
+      ],
+      bytes,
+    );
+    const done = await api.call('pdf.import', {
+      session,
+      course,
+      section,
+      new_lecture: false,
+      path: '/home/p/slides.pdf',
+    });
+    expect(done.pdf_pages).toBe(2);
+    expect(done.created).toBe(1);
+    expect(done.pages[0]).toBe(page);
+    const list = await api.call('page.list', { course, section });
+    expect(list.pages.map((p) => p.id)).toEqual(done.pages);
+    expect(list.pages[1]?.background).toEqual({
+      blob: done.blob,
+      page: 2,
+      rect: { x: 0, y: 0, w: 1000, h: 562.5 },
+    });
+    expect(await api.call('blob.read', { blob: done.blob, offset: 5, len: 3 })).toEqual(
+      bytes.slice(5, 8),
+    );
+    const again = await api.call('pdf.import', {
+      session,
+      course,
+      section,
+      new_lecture: false,
+      path: '/home/p/slides.pdf',
+    });
+    expect(again.created).toBe(0);
+    expect(again.pages).toEqual(done.pages);
+    await api.call('edit.undo', { session });
+    expect((await api.call('page.list', { course, section })).pages).toHaveLength(1);
+
+    // A drop in Kurs: a new lecture in the same undo step.
+    const lecture = ids.next();
+    const fresh = await api.call('pdf.import', {
+      session,
+      course,
+      section: lecture,
+      new_lecture: true,
+      path: '/home/p/slides.pdf',
+    });
+    expect(fresh.pages[0]).toBe(firstPageId(lecture));
+    expect((await api.call('course.get', { course })).sections.map((x) => x.number)).toEqual([
+      1, 2,
+    ]);
+    await api.call('edit.undo', { session });
+    expect((await api.call('course.get', { course })).sections).toHaveLength(1);
+    expect(
+      (
+        await rejects(
+          api.call('pdf.import', {
+            session,
+            course,
+            section,
+            path: '/nope.pdf',
+            new_lecture: false,
+          }),
+        )
+      ).msgKey,
+    ).toBe('error.pdf_unreadable');
   });
 });

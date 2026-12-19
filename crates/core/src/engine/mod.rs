@@ -16,6 +16,7 @@
 #[cfg(feature = "native")]
 mod import;
 mod ink;
+mod pdf;
 mod read;
 mod sync;
 mod undo;
@@ -1157,6 +1158,8 @@ impl Engine {
             // The browser build reads no folders.
             #[cfg(not(feature = "native"))]
             Call::ImportV03(_) => Err(fail(ErrorCode::NotImplemented, "error.not_implemented")),
+            Call::PdfImport(a) => json(&self.pdf_import(a)?),
+            Call::BlobRead(a) => self.blob_read(a).map(|Binary(b)| Reply::Bytes(b)),
         }
     }
 

@@ -145,7 +145,7 @@ impl Engine {
     }
 
     /// Writes a new lecture and its first page into a course.
-    fn add_section(
+    pub(crate) fn add_section(
         &mut self,
         txn: &mut Txn,
         course: DocId,

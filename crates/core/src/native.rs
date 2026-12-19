@@ -183,4 +183,31 @@ impl Backing for SqliteBacking {
         };
         Ok(store.state(hash) == BlobState::Present)
     }
+
+    fn blob_read(
+        &mut self,
+        hash: &Hash,
+        offset: u64,
+        len: usize,
+    ) -> Result<Option<Vec<u8>>, BackingError> {
+        use std::io::{Read, Seek, SeekFrom};
+        if self.blobs.is_none() {
+            if !self.blob_dir.is_dir() {
+                return Ok(None);
+            }
+            let store = FsBlobStore::open(&self.blob_dir).map_err(|e| error(e.into()))?;
+            self.blobs = Some(store);
+        }
+        let Some(store) = &self.blobs else {
+            return Ok(None);
+        };
+        let Some(mut file) = store.open(hash).map_err(error)? else {
+            return Ok(None);
+        };
+        let io = |e: std::io::Error| error(e.into());
+        file.seek(SeekFrom::Start(offset)).map_err(io)?;
+        let mut out = Vec::new();
+        file.take(len as u64).read_to_end(&mut out).map_err(io)?;
+        Ok(Some(out))
+    }
 }

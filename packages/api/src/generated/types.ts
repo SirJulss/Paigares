@@ -151,6 +151,26 @@ export type BackendInfo = {
 export type Binary = Uint8Array;
 
 /**
+ * Reads bytes of a stored blob (a PDF for pdf.js, which loads ranges). The answer is the raw
+ * bytes, at most `len` and at most [`BLOB_READ_MAX`]; fewer at the end of the blob, none past
+ * it. A blob that is not stored is `not_found`.
+ */
+export type BlobRead = {
+  /**
+   * The blob.
+   */
+  blob: Hash;
+  /**
+   * The first byte.
+   */
+  offset: number;
+  /**
+   * How many bytes.
+   */
+  len: number;
+};
+
+/**
  * The type of a derived block. Blocks are computed by `paigares-geom` and never synced, but a
  * `type` correction names a block type, so newer types arrive as [`BlockType::Unknown`].
  */
@@ -1077,6 +1097,25 @@ export type NewPage = {
 };
 
 /**
+ * A page's PDF background (plan, page `meta.bg?{blob, page, rect}`): page `page` of the PDF
+ * stored as blob `blob`, drawn into `rect` in page units.
+ */
+export type PageBackground = {
+  /**
+   * The PDF's BLAKE3 hash.
+   */
+  blob: Hash;
+  /**
+   * The PDF page, from 1.
+   */
+  page: number;
+  /**
+   * Where it is drawn on the page.
+   */
+  rect: PageRect;
+};
+
+/**
  * Lists the pages of a section in order.
  */
 export type PageList = {
@@ -1152,6 +1191,11 @@ export type PageSummary = {
    * grows to it.
    */
   ink_bottom: number;
+  /**
+   * Its PDF background (a slide), absent without one. The UI draws page `page` of the PDF
+   * `blob` (read with `blob.read`) into `rect`.
+   */
+  background?: PageBackground | null;
 };
 
 /**
@@ -1215,6 +1259,82 @@ export type PaperFormat = 'a4' | 'endless';
  * The paper pattern of a page.
  */
 export type PaperPattern = 'grid' | 'lined' | 'dotted' | 'blank';
+
+/**
+ * Imports a PDF as slides: page after page at the end of a lecture, each with its PDF page as
+ * the background over the full page width, in the PDF page's aspect ratio (rotation included).
+ *
+ * - The core reads `path` itself (ADR-0017: "Rust reads picked files itself"): a regular file
+ *   the user picked with "Datei wählen" or dropped into the window, at most
+ *   [`PDF_BYTES_MAX`] bytes with at most [`PDF_PAGES_MAX`] pages. A file that is not a PDF,
+ *   is encrypted with a password, or has a page no page could show is refused; nothing is
+ *   stored then.
+ * - The PDF is stored as a blob under its BLAKE3 hash before any page names it.
+ * - When the lecture has only its first page and nothing is on it, the first slide goes onto
+ *   that page; every other slide gets a new page.
+ * - Importing a PDF into a lecture that already shows it (any of its pages, in the trash or
+ *   not) changes nothing and answers with those pages: a retry or a second drop does not
+ *   double the slides. Into another lecture it imports again, with the same blob.
+ * - Where a drop lands (owner's decision of 19 December 2026): in the editor append to its
+ *   lecture (`new_lecture: false`); in Kurs a new lecture (`new_lecture: true`); in the library
+ *   the caller first lets the person choose the course, then imports as in Kurs.
+ * - A portrait page sits like a landscape one: the full page width, as tall as its aspect ratio
+ *   needs (A4 portrait about 1414 units); ink goes below it on endless paper as usual.
+ * - Encrypted (`error.pdf_encrypted`), not a PDF or broken (`error.pdf_invalid`) and not
+ *   readable from disk (`error.pdf_unreadable`) are separate errors.
+ * - One undo step (`edit.undo` takes the pages, and a new lecture, back).
+ */
+export type PdfImport = {
+  /**
+   * The session.
+   */
+  session: SessionId;
+  /**
+   * The course.
+   */
+  course: DocId;
+  /**
+   * The lecture (or other section) the slides go into. With `new_lecture`, the id of the
+   * lecture to create (a fresh UUIDv7 from the UI, as for `section.create`).
+   */
+  section: SectionId;
+  /**
+   * Create `section` as the course's next lecture, in the same undo step; its first page
+   * takes the first slide. When the course already has `section` (a retry), the slides go
+   * there as without this flag.
+   */
+  new_lecture: boolean;
+  /**
+   * The PDF file, as the file dialog or the drop event named it.
+   */
+  path: string;
+};
+
+/**
+ * What `pdf.import` did.
+ */
+export type PdfImported = {
+  /**
+   * The PDF's blob.
+   */
+  blob: Hash;
+  /**
+   * Pages of the PDF.
+   */
+  pdf_pages: number;
+  /**
+   * The lecture's pages that show the PDF, in the PDF's page order.
+   */
+  pages: Array<DocId>;
+  /**
+   * Pages this call created; 0 when the lecture already showed the PDF.
+   */
+  created: number;
+  /**
+   * The session's undo state after the command.
+   */
+  undo: UndoState;
+};
 
 /**
  * A pen colour: one of the inks or one of the highlighter colours.
