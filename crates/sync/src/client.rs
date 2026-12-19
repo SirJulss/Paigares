@@ -447,6 +447,21 @@ impl Client {
         }
     }
 
+    /// Lets go of a document this device deleted: it is not joined, sent or waited for any
+    /// more, and the change round no longer waits for it to catch up, which it never would.
+    /// A later change from another device joins it again.
+    fn forget(&mut self, doc: DocId, store: &mut dyn Replicas) {
+        self.links.remove(&doc);
+        self.joining.remove(&doc);
+        self.to_join.remove(&doc);
+        self.flying.remove(&doc);
+        self.waiting.remove(&doc);
+        if let Some(round) = &mut self.round {
+            round.named.remove(&doc);
+        }
+        self.settle(store);
+    }
+
     /// Moves the cursor once the round's documents are all caught up.
     fn settle(&mut self, store: &mut dyn Replicas) {
         let Some(round) = &self.round else {
@@ -462,8 +477,12 @@ impl Client {
         }
     }
 
-    /// A local change of `doc` (a command of this device wrote it).
+    /// A local change of `doc` (a command of this device wrote or deleted it).
     pub fn changed(&mut self, doc: DocId, store: &mut dyn Replicas, now: u64) -> Vec<Frame> {
+        if store.version(doc).is_none() {
+            self.forget(doc, store);
+            return Vec::new();
+        }
         if self.phase != Phase::Open {
             return Vec::new();
         }
