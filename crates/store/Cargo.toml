@@ -19,6 +19,10 @@ unicode-normalization.workspace = true
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
 
+[features]
+# Helpers for tests in other crates: a database file of an earlier schema.
+testing = []
+
 [dev-dependencies]
 tempfile.workspace = true
 

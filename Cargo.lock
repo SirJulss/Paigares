@@ -3492,11 +3492,13 @@ version = "0.4.0-alpha.0"
 dependencies = [
  "paigares-core",
  "paigares-doc",
+ "paigares-import-v03",
  "paigares-ink",
  "paigares-model",
  "paigares-store",
  "paigares-sync",
  "proptest",
+ "serde_json",
  "tempfile",
 ]
 

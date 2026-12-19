@@ -1,12 +1,18 @@
 //! Measures budget row 13 (plan, "Performance-Budgets"): search over 2,000 pages, p95 at most
 //! 100 ms on a desktop, on a synthetic semester written through the core into SQLite.
 //!
-//! The semester: 12 courses with 14 lectures of 12 pages each (2,016 pages), every page backed
-//! by a page of its course's slides with about 120 words of German and English lecture text.
-//! The core writes courses, lectures and pages; the pages' PDF backgrounds are written into the
-//! index directly, because only the 0.3 import sets a background before the PDF slides arrive.
-//! Then `search.find` runs a mix of queries as a person types them: word starts, whole words,
-//! typos, umlauts spelled out, two words, one letter and words found nowhere.
+//! The semester: 12 courses of 168 slides each (2,016 pages), as the 0.3 import brings them: a
+//! PDF per course, one page per PDF page with that page as its background, and the slide's text
+//! line by line (0.3's `bgIndex`). Everything goes through the core: `import.legacy` writes the
+//! courses, pages, backgrounds and text, the background indexing catches up as at quiet moments.
+//! The text is ten lines of about twelve words per slide, from a vocabulary like lecture slides
+//! have: a few hundred common words, every course a few thousand words of its own (made of
+//! syllables, Zipf-distributed), technical stems shared by all, compounds and numbers. Then
+//! `search.find` runs a mix of queries as a person types them: word starts, whole words, typos,
+//! umlauts spelled out, two words, one letter and words found nowhere.
+//!
+//! The row's measure is p95 per query: every query of the mix must meet it, so the result is
+//! the worst query's p95 over its runs.
 //!
 //! ```sh
 //! cargo run --release -p paigares-testkit --example search_budget -- --check
@@ -17,20 +23,19 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use paigares_core::{Core, DATABASE_FILE};
+use paigares_core::Core;
+use paigares_model::import::ImportV03;
 use paigares_model::ops::*;
-use paigares_model::search::{PdfLine, SearchFind, SearchSetPdfText};
-use paigares_model::wire::{InkBatch, InkRecord};
-use paigares_model::{CoreRole, DocId, Hash, IdGenerator, SectionId};
-use paigares_store::{Db, IndexDoc, IndexSource, Op};
-use paigares_testkit::{Rng, synth};
+use paigares_model::search::SearchFind;
+use paigares_model::{CoreRole, Hash};
+use paigares_testkit::Rng;
+use serde_json::{Value, json};
 
 const P95_MS: f64 = 100.0;
 const COURSES: usize = 12;
 const LECTURES: usize = 14;
 const PAGES: usize = 12;
-const WORDS_PER_PAGE: usize = 120;
-const RUNS: usize = 15;
+const RUNS: usize = 40;
 
 const STEMS: &[&str] = &[
     "Automat",
@@ -145,26 +150,63 @@ const TITLES: &[&str] = &[
     "Übungen zur Logik",
 ];
 
-fn word(rng: &mut Rng) -> String {
-    let pick = |rng: &mut Rng, list: &[&str]| {
-        list[(rng.next_u64() % list.len() as u64) as usize].to_owned()
-    };
-    match rng.next_u64() % 10 {
-        0..=3 => pick(rng, GLUE),
+/// Syllables for the words of a course.
+const SYLLABLES: &[&str] = &[
+    "ab", "an", "ar", "be", "bi", "da", "de", "di", "en", "er", "ex", "fa", "ge", "gi", "ha", "in",
+    "ka", "ko", "la", "le", "li", "ma", "me", "mi", "na", "ne", "no", "or", "pa", "pe", "po", "ra",
+    "re", "ri", "ro", "sa", "se", "si", "ta", "te", "ti", "to", "tu", "um", "un", "ver", "zu",
+    "ung", "keit", "heit", "lich", "isch", "tion", "ität", "ös", "äu", "ür", "ß",
+];
+/// Lines per slide and words per line.
+const LINES: usize = 10;
+const LINE_WORDS: usize = 12;
+/// Words of each course's own vocabulary.
+const COURSE_WORDS: usize = 3000;
+
+fn pick<'a, T>(rng: &mut Rng, list: &'a [T]) -> &'a T {
+    &list[(rng.next_u64() % list.len() as u64) as usize]
+}
+
+/// Index `0..n` with Zipf's law (s = 1): a few words often, most rarely.
+fn zipf(rng: &mut Rng, n: usize) -> usize {
+    let u = (rng.next_u64() % 1_000_000) as f64 / 1_000_000.0;
+    let h = (n as f64).ln() + 0.5772;
+    ((u * h).exp() as usize).saturating_sub(1).min(n - 1)
+}
+
+fn course_words(rng: &mut Rng) -> Vec<String> {
+    (0..COURSE_WORDS)
+        .map(|_| {
+            let n = 2 + (rng.next_u64() % 3) as usize;
+            let w: String = (0..n).map(|_| *pick(rng, SYLLABLES)).collect();
+            let mut c = w.chars();
+            match (rng.next_u64() % 3, c.next()) {
+                (0, Some(f)) => f.to_uppercase().chain(c).collect(),
+                _ => w,
+            }
+        })
+        .collect()
+}
+
+fn word(rng: &mut Rng, own: &[String]) -> String {
+    match rng.next_u64() % 20 {
+        0..=6 => (*pick(rng, GLUE)).to_owned(),
+        7..=11 => own[zipf(rng, own.len())].clone(),
         // German compounds: two stems as one word.
-        4 => format!("{}{}", pick(rng, STEMS), pick(rng, STEMS).to_lowercase()),
-        5 => format!("{}{}", pick(rng, STEMS), rng.next_u64() % 40),
-        _ => pick(rng, STEMS),
+        12 => format!("{}{}", pick(rng, STEMS), pick(rng, STEMS).to_lowercase()),
+        13 => format!("{}", rng.next_u64() % 200),
+        _ => (*pick(rng, STEMS)).to_owned(),
     }
 }
 
-fn page_text(rng: &mut Rng) -> String {
-    let mut out = String::new();
-    for i in 0..WORDS_PER_PAGE {
-        out.push_str(&word(rng));
-        out.push(if i % 12 == 11 { '\n' } else { ' ' });
-    }
-    out
+fn slide(rng: &mut Rng, own: &[String]) -> Vec<Value> {
+    (0..LINES)
+        .map(|l| {
+            let text: Vec<String> = (0..LINE_WORDS).map(|_| word(rng, own)).collect();
+            let y = 60 + 40 * l as i64;
+            json!({"t": text.join(" "), "bb": [40, y, 800, y + 28]})
+        })
+        .collect()
 }
 
 fn percentile(sorted: &[f64], p: f64) -> f64 {
@@ -176,132 +218,80 @@ fn ms(d: Duration) -> f64 {
     d.as_secs_f64() * 1000.0
 }
 
-/// Writes the semester: courses, lectures and pages through the core, the backgrounds into the
-/// index. Answers the PDF of each course.
-fn build(dir: &Path, rng: &mut Rng) -> Vec<(Hash, Vec<String>)> {
-    let mut ids = IdGenerator::new();
-    let mut next = |rng: &mut Rng| ids.next(1_797_400_000_000, rng.id_bytes());
-    let core = Core::open(CoreRole::Device, dir).expect("the core opens");
-    let session = core.run(&SessionOpen {}, None).expect("a session").session;
-    let mut index = Vec::new();
-    let mut pdfs = Vec::new();
+fn put(path: &Path, value: &Value) {
+    std::fs::create_dir_all(path.parent().expect("a folder")).expect("the folder");
+    std::fs::write(path, serde_json::to_vec(value).expect("json")).expect("the file");
+}
+
+/// Writes the semester as a 0.3 folder: a notebook per course with its PDF and its slides.
+fn write_v03(root: &Path, rng: &mut Rng) {
+    let slides = LECTURES * PAGES;
+    let pdf = paigares_import_v03::synth::tiny_pdf(&vec![(842, 595); slides]);
     for (c, title) in TITLES.iter().enumerate().take(COURSES) {
-        let created = core
-            .run(
-                &CourseCreate {
-                    session,
-                    id: DocId(next(rng)),
-                    section: SectionId(next(rng)),
-                    title: (*title).to_owned(),
-                },
-                None,
-            )
-            .expect("a course");
-        let pdf = Hash::of(format!("slides of course {c}").as_bytes());
-        let texts: Vec<String> = (0..LECTURES * PAGES).map(|_| page_text(rng)).collect();
-        let mut n = 0u32;
-        for l in 0..LECTURES {
-            let (section, first) = if l == 0 {
-                (created.section, created.page)
-            } else {
-                let s = core
-                    .run(
-                        &SectionCreate {
-                            session,
-                            id: SectionId(next(rng)),
-                            course: created.course,
-                        },
-                        None,
-                    )
-                    .expect("a lecture");
-                (s.section.id, s.page)
-            };
-            for p in 0..PAGES {
-                let page = if p == 0 { first } else { DocId(next(rng)) };
-                let stroke = synth::stroke(rng, 100.0, 100.0, 10.0, 1_797_400_000_000);
-                let batch = InkBatch {
-                    page,
-                    rev: 0,
-                    records: vec![InkRecord::new(
-                        paigares_model::StrokeId(next(rng)),
-                        paigares_ink::encode(&stroke).expect("a stroke"),
-                    )],
-                };
-                core.run(
-                    &InkAdd {
-                        session,
-                        page,
-                        new_page: Some(NewPage {
-                            course: created.course,
-                            section,
-                        }),
-                    },
-                    Some(&batch),
-                )
-                .expect("a page");
-                n += 1;
-                index.push(Op::Index(IndexDoc {
-                    owner: page,
-                    course: created.course,
-                    page: Some(page),
-                    source: IndexSource::Pdf { blob: pdf, page: n },
-                }));
-            }
+        let nb = root.join(format!("kurs{c:02}"));
+        // Every course its own PDF (0.3 names it by 20 hex digits of its hash).
+        let mut bytes = pdf.clone();
+        bytes.extend_from_slice(format!("% course {c}\n").as_bytes());
+        let name = format!("{}.pdf", &Hash::of(&bytes).to_string()[..20]);
+        std::fs::create_dir_all(nb.join("files")).expect("files");
+        std::fs::write(nb.join("files").join(&name), &bytes).expect("the PDF");
+        let order: Vec<String> = (0..slides).map(|p| format!("p{p}")).collect();
+        put(
+            &nb.join("notebook.json"),
+            &json!({"version": 1, "title": title, "created": "2026-10-05T09:00:00+0200",
+                    "modified": "2026-12-12T19:15:38+0100", "rev": 3, "nextId": 500,
+                    "settings": {"paper": "blank", "format": "a4"}, "order": order}),
+        );
+        let own = course_words(rng);
+        for (p, id) in order.iter().enumerate() {
+            put(
+                &nb.join("pages").join(format!("{id}.json")),
+                &json!({"id": id, "format": "a4", "paper": "blank",
+                        "bg": {"file": name, "page": p + 1, "w": 842, "h": 595},
+                        "bgIndex": slide(rng, &own),
+                        "strokes": [{"id": 1, "t": 1_791_000_000_000u64,
+                                     "pts": [[100.0, 100.0, 0.5], [140.0, 120.0, 0.5], [180.0, 110.0, 0.5]]}]}),
+            );
         }
-        pdfs.push((pdf, texts));
     }
-    drop(core);
-    let db = Db::open(&dir.join(DATABASE_FILE)).expect("the database");
-    db.apply(&index).expect("the backgrounds");
-    pdfs
 }
 
 fn main() {
     let check = std::env::args().any(|a| a == "--check");
     let temp = tempfile::tempdir().expect("a temporary directory");
-    let dir = temp.path();
+    let dir = temp.path().join("data");
+    let v03 = temp.path().join("v03");
     let mut rng = Rng::new(13);
+    write_v03(&v03, &mut rng);
     let t = Instant::now();
-    let pdfs = build(dir, &mut rng);
-    println!(
-        "semester: {} courses, {} pages, built in {:.1} s",
-        COURSES,
-        COURSES * LECTURES * PAGES,
-        t.elapsed().as_secs_f64()
-    );
-
-    let core = Core::open(CoreRole::Device, dir).expect("the core opens");
+    let core = Core::open(CoreRole::Device, &dir).expect("the core opens");
     let session = core.run(&SessionOpen {}, None).expect("a session").session;
-    let t = Instant::now();
-    for (pdf, pages) in pdfs {
-        core.run(
-            &SearchSetPdfText {
+    let report = core
+        .run(
+            &ImportV03 {
                 session,
-                pdf,
-                // Lines of ten words, as pdf.js gives a slide's lines.
-                pages: pages
-                    .iter()
-                    .map(|page| {
-                        let words: Vec<&str> = page.split(' ').collect();
-                        (0i32..)
-                            .zip(words.chunks(10))
-                            .map(|(n, line)| PdfLine {
-                                text: line.join(" "),
-                                rect: [40, 60 + 24 * n, 800, 80 + 24 * n],
-                            })
-                            .collect()
-                    })
-                    .collect(),
+                root: v03.to_string_lossy().into_owned(),
             },
             None,
         )
-        .expect("the slides' text");
-    }
+        .expect("the import");
+    assert!(report.ok, "{}", report.text());
+    println!(
+        "semester: {COURSES} courses, {} pages, imported in {:.1} s",
+        report.counts.created_pages,
+        t.elapsed().as_secs_f64()
+    );
+    let t = Instant::now();
     while core.index_step(1000) > 0 {}
-    println!("PDF text indexed in {:.1} s", t.elapsed().as_secs_f64());
+    println!(
+        "background indexing caught up in {:.1} s",
+        t.elapsed().as_secs_f64()
+    );
     core.check_search_index()
-        .map_err(|e| println!("note: {e} (backgrounds written around the core)"))
-        .ok();
+        .expect("the index matches the documents");
+    drop(core);
+    // Measured on a fresh start, as after the app opens.
+    let core = Core::open(CoreRole::Device, &dir).expect("the core opens");
 
     let find = |text: &str| {
         let t = Instant::now();
@@ -346,30 +336,38 @@ fn main() {
         "zzz",
         "Rekursion Induktion Beweis",
     ];
+    let mut worst = (0.0f64, "");
     let mut all = Vec::new();
     for q in queries {
         let mut samples: Vec<f64> = (0..RUNS).map(|_| find(q).0).collect();
         samples.sort_by(f64::total_cmp);
         let total = find(q).1;
+        let p95 = percentile(&samples, 0.95);
         println!(
-            "{q:>28}: {total:>5} hits, p50 {:.1} ms, p95 {:.1} ms",
+            "{q:>28}: {total:>5} hits, p50 {:.1} ms, p95 {p95:.1} ms",
             percentile(&samples, 0.5),
-            percentile(&samples, 0.95)
         );
+        if p95 > worst.0 {
+            worst = (p95, q);
+        }
         all.extend(samples);
     }
     all.sort_by(f64::total_cmp);
-    let p95 = percentile(&all, 0.95);
     println!(
-        "row 13, search over {} pages: n = {}, p50 {:.1} ms, p95 {:.1} ms, max {:.1} ms (budget p95 <= {P95_MS} ms)",
-        COURSES * LECTURES * PAGES,
+        "all {} runs: p50 {:.1} ms, p95 {:.1} ms, max {:.1} ms",
         all.len(),
         percentile(&all, 0.5),
-        p95,
+        percentile(&all, 0.95),
         all.last().copied().unwrap_or(0.0)
     );
-    if check && p95 > P95_MS {
-        println!("row 13 missed");
+    println!(
+        "row 13, search over {} pages: worst p95 per query {:.1} ms (\"{}\"), budget {P95_MS} ms",
+        COURSES * LECTURES * PAGES,
+        worst.0,
+        worst.1
+    );
+    if check && worst.0 > P95_MS {
+        println!("row 13 missed by {:.1} ms", worst.0 - P95_MS);
         std::process::exit(1);
     }
 }

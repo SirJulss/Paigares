@@ -618,60 +618,54 @@ impl Db {
             );
         }
         let filter = fts_filter(&q, &found);
+        // Every document's place once (a few thousand rows), ranked by the caller; the entries
+        // then need no join, which a query without a filter would pay on every line.
+        let course = query.course;
+        let mut places: HashMap<Vec<u8>, Option<(Place, RankKey)>> = HashMap::new();
+        {
+            let mut docs =
+                conn.prepare_cached("SELECT owner, kind, course, page FROM search_doc")?;
+            let mut rows = docs.query([])?;
+            while let Some(r) = rows.next()? {
+                let owner: Vec<u8> = r.get(0)?;
+                let page: Option<Vec<u8>> = r.get(3)?;
+                let place = Place {
+                    owner: DocId(id_of(owner.clone())?),
+                    course: DocId(id_of(r.get(2)?)?),
+                    page: page.map(id_of).transpose()?.map(DocId),
+                    kind: if r.get::<_, i64>(1)? == KIND_TITLE {
+                        PlaceKind::Title
+                    } else {
+                        PlaceKind::Pdf
+                    },
+                };
+                let at = if course.is_none_or(|c| c == place.course) {
+                    rank(&place).map(|key| (place, key))
+                } else {
+                    None
+                };
+                places.insert(owner, at);
+            }
+        }
         let sql = format!(
-            "SELECT s.id, s.owner, s.norm, CASE WHEN ?3 THEN s.text ELSE '' END,
-                    d.kind, d.course, d.page
-             FROM {} JOIN search_doc d ON d.owner = s.owner
-             WHERE (?2 IS NULL OR d.course = ?2) {}",
+            "SELECT s.id, s.owner, s.norm, CASE WHEN ?2 THEN s.text ELSE '' END FROM {}",
             if filter.is_some() {
-                "search_fts f JOIN search_src s ON s.id = f.rowid"
+                "search_fts f JOIN search_src s ON s.id = f.rowid WHERE search_fts MATCH ?1"
             } else {
-                "search_src s"
-            },
-            if filter.is_some() {
-                "AND search_fts MATCH ?1"
-            } else {
-                "AND ?1 IS NULL"
+                "search_src s WHERE ?1 IS NULL"
             },
         );
         let mut stmt = conn.prepare_cached(&sql)?;
-        let course = query.course.map(|c| *c.0.as_bytes());
-        let mut rows = stmt.query(params![
-            filter,
-            course.as_ref().map(|c| c.as_slice()),
-            q.words.len() > 1
-        ])?;
-        // Places of the documents seen, so `rank` runs once per document.
-        let mut ranked: HashMap<Vec<u8>, Option<(Place, RankKey)>> = HashMap::new();
+        let mut rows = stmt.query(params![filter, q.words.len() > 1])?;
         while let Some(r) = rows.next()? {
-            let norm = r.get_ref(2)?.as_str().map_err(rusqlite::Error::from)?;
-            let full = r.get_ref(3)?.as_str().map_err(rusqlite::Error::from)?;
-            let kind: i64 = r.get(4)?;
-            let title = kind == KIND_TITLE;
-            let Some(score) = q.score(norm, full, title, &found) else {
+            let owner = r.get_ref(1)?.as_blob().map_err(rusqlite::Error::from)?;
+            let Some(Some((place, key))) = places.get(owner).copied() else {
                 continue;
             };
-            let owner: Vec<u8> = r.get(1)?;
-            let at = match ranked.get(&owner) {
-                Some(at) => *at,
-                None => {
-                    let page: Option<Vec<u8>> = r.get(6)?;
-                    let place = Place {
-                        owner: DocId(id_of(owner.clone())?),
-                        course: DocId(id_of(r.get(5)?)?),
-                        page: page.map(id_of).transpose()?.map(DocId),
-                        kind: if title {
-                            PlaceKind::Title
-                        } else {
-                            PlaceKind::Pdf
-                        },
-                    };
-                    let at = rank(&place).map(|key| (place, key));
-                    ranked.insert(owner, at);
-                    at
-                }
-            };
-            let Some((place, key)) = at else {
+            let norm = r.get_ref(2)?.as_str().map_err(rusqlite::Error::from)?;
+            let full = r.get_ref(3)?.as_str().map_err(rusqlite::Error::from)?;
+            let title = place.kind == PlaceKind::Title;
+            let Some(score) = q.score(norm, full, title, &found) else {
                 continue;
             };
             offer(

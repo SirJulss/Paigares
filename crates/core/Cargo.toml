@@ -37,6 +37,7 @@ serde = { workspace = true, features = ["std"] }
 serde_json.workspace = true
 
 [dev-dependencies]
+paigares-store = { workspace = true, features = ["testing"] }
 paigares-testkit.workspace = true
 proptest.workspace = true
 rusqlite.workspace = true
