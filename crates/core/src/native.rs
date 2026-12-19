@@ -15,6 +15,9 @@ pub struct SqliteBacking {
     blob_dir: PathBuf,
     /// Opened on the first blob, so a data folder without blobs gets no `blobs/`.
     blobs: Option<FsBlobStore>,
+    /// The data directory lock of a writer, held as long as the backing
+    /// ([`crate::backup::lock_data_dir`]); last, so it goes after the database.
+    dir_lock: Option<std::fs::File>,
 }
 
 impl SqliteBacking {
@@ -26,7 +29,14 @@ impl SqliteBacking {
             db: Db::open(path).map_err(error)?,
             blob_dir: path.with_file_name("blobs"),
             blobs: None,
+            dir_lock: None,
         })
+    }
+
+    /// Keeps the data directory lock `lock` as long as this backing.
+    pub(crate) fn holding(mut self, lock: std::fs::File) -> SqliteBacking {
+        self.dir_lock = Some(lock);
+        self
     }
 
     /// The database, for checks and tools.

@@ -122,7 +122,11 @@ impl HubCore {
         // empty hub (`crate::backup`).
         crate::backup::finish_restore(dir)?;
         crate::private_dir(dir).map_err(internal)?;
-        let backing = crate::SqliteBacking::open(&dir.join(HUB_DATABASE_FILE)).map_err(internal)?;
+        // Before anything is written; fails while a restore replaces the directory.
+        let lock = crate::backup::lock_data_dir(dir)?;
+        let backing = crate::SqliteBacking::open(&dir.join(HUB_DATABASE_FILE))
+            .map_err(internal)?
+            .holding(lock);
         HubCore::open(
             Box::new(backing),
             Arc::new(crate::SystemEnv),

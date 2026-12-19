@@ -213,7 +213,11 @@ impl Core {
         // empty library.
         backup::finish_restore(dir)?;
         private_dir(dir).map_err(engine::internal)?;
-        let backing = SqliteBacking::open(&dir.join(DATABASE_FILE)).map_err(engine::internal)?;
+        // Before anything is written; fails while a restore replaces the directory.
+        let lock = backup::lock_data_dir(dir)?;
+        let backing = SqliteBacking::open(&dir.join(DATABASE_FILE))
+            .map_err(engine::internal)?
+            .holding(lock);
         Core::with(
             role,
             Box::new(backing),
