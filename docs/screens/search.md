@@ -176,7 +176,7 @@ Every state is captured by `tools/beauty-shots` v2; a state without a screenshot
 3. Given a PDF hit, when the student opens it, then the editor shows that page at the slide, outlines the match for 1 second (static with reduced motion), and the pen writes at once; no hit is lost when the page is not loaded yet.
 4. Given 134 hits, the list shows 50 rows and "Treffer 1–50 von 134"; Nächste Treffer moves to 51–100 and puts focus on its first row; below 50 hits no pager is shown, only the count line.
 5. Given no hit, the empty message names the query; the field and its text stay.
-6. With keyboard alone: Strg+K, typing, Down, Enter opens a hit in at most 3 steps plus typing; Esc closes and returns focus to the opener. With finger alone: Suchen, typing, tap on a row. With the pen alone: tap Suchen, type on the on-screen keyboard, tap a row; no gesture is needed.
+6. With keyboard alone: Strg+K, typing, Down, Enter opens a hit in at most 3 steps plus typing; Esc closes and returns focus to the opener. With finger alone: Suchen (compact; ⋮, Suchen on medium and expanded), typing, tap on a row. With the pen alone: tap Suchen (compact; ⋮, Suchen elsewhere), type on the on-screen keyboard, tap a row; no gesture is needed.
 7. A screen reader announces: the dialog's name "Suchen"; "12 Treffer" or "Keine Treffer" once per result set (not per keystroke); the active row's text and place; the group headings as headings.
 8. If the query call fails, the typed text is kept and Erneut versuchen is offered; no notes are touched.
 9. While the pen is down Strg+K does nothing; the overlay opens only after the stroke ends.
