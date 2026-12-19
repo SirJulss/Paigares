@@ -261,6 +261,15 @@ The core never parses a PDF (ADR-0041). The UI loads the dropped file with pdf.j
 `blob.read` and `pdf.read` answer at most `len` and at most 4 MiB from `offset`, fewer at the end and none past it; pdf.js loads the PDF in ranges through it (`PDFDataRangeTransport`). The `pg://` scheme of ADR-0017 is not built yet.
 
 Text of PDF pages comes from pdf.js in the UI (architecture §5.3). The search defines the command that takes it, per page document.
+### 6.12 Search (Test 2)
+
+| Name | Kind | Request → response | Undo | Errors |
+| --- | --- | --- | --- | --- |
+| `search.find` | query | `{text, course?, cursor?}` → `SearchResults {hits, total, next?}` | – | `not_found`: `error.course_not_found`; `conflict`: `error.in_trash` (the course); `not_implemented` on storage without search (memory, the browser build) |
+| `search.set_pdf_text` | command | `{session, pdf, pages}` → `null` | no | `payload_too_large`: `error.payload_too_large` (`max`: more than 5,000 pages or 8 MiB of text) |
+| `search.rebuild` | command | `{session}` → `SearchRebuilt {documents}` | no | – |
+
+Search finds course titles and the text of PDF pages (plan, "PDF und Suche in Test 2"); readings come with Test 3. It follows 0.3's rules (`crates/store/src/search/text.rs`): a word is found as typed, without umlaut dots or with them spelled out (`Übergänge`, `ubergange`, `uebergaenge`), `ß` as `ss`, by its start, inside a longer word from four letters on (`automat` in `Kellerautomat`), and with one typo (two from eight letters on). Every query word must match; only the first 200 characters and twelve words count. Hits come best first (0.3's scores: the query word for word, then as begun, then all words whole, all words begun, then inside words and typos; a title 5 more), then by course as the library lists it, lecture and page. One hit per course title or page. Courses, lectures and pages in the trash are left out. A page of the answer holds at most 50 hits; `next` is the `cursor` of the following page. A `SearchHit` is `{kind: "course" | "pdf", course, course_title, section?, page?, page_number?, snippet, matches}`: `snippet` is about 120 characters around the first match with "…" where cut, `matches` the matching words as `{start, end}` in UTF-16 code units. `search.set_pdf_text` takes the text of each page of a PDF (page 1 first) from whoever extracted it; every page whose background shows that PDF page is found by it, also pages added later, and new text for the same PDF replaces the old. The index is kept in the same transaction as each change; `search.rebuild` derives it from the documents again, and the core does that on its own when a database has no index yet. The mock finds course titles only, without typos.
 
 ## 7. Events
 

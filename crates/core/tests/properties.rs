@@ -1008,14 +1008,17 @@ fn i12_no_half_stroke_after_failed_saves_and_restarts() {
             for op in &sequence {
                 d.run(op);
                 // A failed save must leave no trace: the pictures from answers and events
-                // still match the ink, before and after the next restart.
+                // still match the ink, before and after the next restart. The search index
+                // follows the documents, failed saves and all.
                 d.check_ink()?;
+                prop_assert_eq!(d.w.core.check_search_index(), Ok(()));
             }
             // Drop an armed failure, then "crash": start again and look at what is on disk.
             d.w.backing
                 .fail_apply(u64::MAX / 2, BackingError::Other("unused".into()));
             d.run(&Op::Restart);
             d.check_ink()?;
+            prop_assert_eq!(d.w.core.check_search_index(), Ok(()));
             Ok(())
         })
         .unwrap();

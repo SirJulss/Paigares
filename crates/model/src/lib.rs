@@ -18,6 +18,7 @@
 //! - [`backup`]: backups of a data directory (`paigares backup`, `verify`, `restore`): the
 //!   requests, the manifest and the reports.
 //! - [`pdf`]: PDF slides: the import, blob reads and the text of PDF pages.
+//! - [`search`]: the search query, its hits and the PDF text it indexes.
 //! - [`wire`]: the bytes of that contract: the call frame and the ink batch v1.
 //!
 //! Rust returns error codes and parameters, never UI text; the UI translates `msg_key` with
@@ -37,6 +38,7 @@ pub mod id;
 pub mod import;
 pub mod ops;
 pub mod pdf;
+pub mod search;
 pub mod wire;
 
 pub use api::{ApiError, AuthMethod, ErrorCode, ErrorEnvelope, ErrorParam, ServerHello};

@@ -42,7 +42,10 @@ use paigares_model::ops::{Event, Operation, Topic};
 use paigares_model::wire::{Binary, InkBatch};
 use paigares_model::{ApiError, CoreRole, ErrorCode, RecognitionMode, WebMode};
 
-pub use backing::{Backing, BackingError, DocMeta, MemoryBacking, StoredDoc, Write};
+pub use backing::{
+    Backing, BackingError, DocMeta, FoundHit, FoundPage, HitPlace, IndexDoc, IndexSource,
+    MemoryBacking, Rank, SearchArgs, StoredDoc, Write,
+};
 #[cfg(feature = "native")]
 pub use env::SystemEnv;
 pub use env::{Env, ManualEnv};
@@ -495,6 +498,12 @@ impl Core {
         // Nothing to save; `end` delivers the event.
         let _ = engine.end();
         token
+    }
+
+    /// Checks that the search index, on disk and in memory, is exactly what the documents say
+    /// (for tests and `verify`). The error names counts, never note content.
+    pub fn check_search_index(&self) -> Result<(), String> {
+        self.engine().check_index()
     }
 
     /// Subscribes `sink` to the events of `topics` and answers the subscription's id. More than
