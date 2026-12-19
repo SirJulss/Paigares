@@ -1,0 +1,642 @@
+//! The home server end to end on a random loopback port: the account from the command line's
+//! socket, two devices built on the core pair over HTTP, sync over `/api/v1/sync` and
+//! converge; wrong, reused and revoked credentials are refused, also after a restart.
+
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use futures_util::{SinkExt, StreamExt};
+use paigares_core::{Account, Core, MemoryBacking, Options, SystemEnv};
+use paigares_model::hub::{
+    AccountCreate, AccountInfo, DeviceInfo, DeviceRevoke, HubCall, PairCode, PairCodeCreate, Paired,
+};
+use paigares_model::ops::{CourseCreate, CourseCreated, InkAdd, InkPage, LibraryList, SessionOpen};
+use paigares_model::wire::{InkBatch, InkRecord};
+use paigares_model::{
+    CoreRole, DocId, ErrorEnvelope, IdGenerator, ReadingRoute, SectionId, SessionId, StrokeId,
+};
+use paigares_server::{AppState, Config, Listen, admin, bind, run};
+use paigares_sync::{Client, ClientConfig, Cursor, Frame};
+use paigares_testkit::{Rng, synth};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::oneshot;
+use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+const APP: &str = "0.4.0-alpha.0";
+const PATIENCE: Duration = Duration::from_secs(30);
+
+fn now_ms() -> u64 {
+    u64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap()
+}
+
+/// A server on its data directory, serving on a random port of 127.0.0.1.
+struct Server {
+    addr: SocketAddr,
+    data: PathBuf,
+    stop: Option<oneshot::Sender<()>>,
+    task: tokio::task::JoinHandle<std::io::Result<()>>,
+}
+
+impl Server {
+    async fn start(data: &Path) -> Server {
+        let mut config = Config::default();
+        config.server.data_dir = data.to_owned();
+        // A restart may find the last run still letting go of the database; give it a moment.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let state = loop {
+            match AppState::open(&config) {
+                Ok(state) => break state,
+                Err(e) if Instant::now() < deadline => {
+                    let _ = e;
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                Err(e) => panic!("the server does not open: {e}"),
+            }
+        };
+        let bound = bind(&Listen::Tcp("127.0.0.1:0".parse().unwrap()))
+            .await
+            .unwrap();
+        let addr: SocketAddr = bound.describe().parse().unwrap();
+        let (stop, stopped) = oneshot::channel::<()>();
+        let task = tokio::spawn(run(state, bound, async move {
+            let _ = stopped.await;
+        }));
+        let server = Server {
+            addr,
+            data: data.to_owned(),
+            stop: Some(stop),
+            task,
+        };
+        // The administration socket is bound inside `run`.
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !admin::socket_path(data).exists() {
+            assert!(Instant::now() < deadline, "no administration socket");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        server
+    }
+
+    async fn stop(mut self) {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        tokio::time::timeout(PATIENCE, &mut self.task)
+            .await
+            .expect("the server stops with open connections")
+            .unwrap()
+            .unwrap();
+    }
+
+    /// Runs an operation through the command line's socket.
+    async fn admin<T: serde::de::DeserializeOwned + Send + 'static>(
+        &self,
+        call: HubCall,
+    ) -> Result<T, admin::AdminError> {
+        let data = self.data.clone();
+        tokio::task::spawn_blocking(move || {
+            admin::call(&data, &call).map(|v| serde_json::from_value(v).unwrap())
+        })
+        .await
+        .unwrap()
+    }
+
+    async fn code(&self) -> String {
+        let code: PairCode = self
+            .admin(HubCall::PairCodeCreate(PairCodeCreate {}))
+            .await
+            .unwrap();
+        code.code
+    }
+
+    /// `POST /api/v1/pair`: the status, the JSON body and the head of the answer.
+    async fn pair_raw(&self, body: &serde_json::Value) -> (u16, serde_json::Value, String) {
+        self.post("/api/v1/pair", None, body).await
+    }
+
+    /// A paired device asks for a code to show: `POST /api/v1/pair/code`.
+    async fn code_for(&self, token: Option<&str>) -> (u16, serde_json::Value) {
+        let (status, body, _) = self
+            .post("/api/v1/pair/code", token, &serde_json::json!({}))
+            .await;
+        (status, body)
+    }
+
+    async fn post(
+        &self,
+        path: &str,
+        token: Option<&str>,
+        body: &serde_json::Value,
+    ) -> (u16, serde_json::Value, String) {
+        let body = serde_json::to_vec(body).unwrap();
+        let mut stream = tokio::net::TcpStream::connect(self.addr).await.unwrap();
+        let auth = token.map_or(String::new(), |t| format!("Authorization: Bearer {t}\r\n"));
+        let head = format!(
+            "POST {path} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\n{auth}\
+             Content-Length: {}\r\nConnection: close\r\n\r\n",
+            self.addr,
+            body.len()
+        );
+        stream.write_all(head.as_bytes()).await.unwrap();
+        stream.write_all(&body).await.unwrap();
+        let mut answer = Vec::new();
+        stream.read_to_end(&mut answer).await.unwrap();
+        let text = String::from_utf8(answer).unwrap();
+        let (head, body) = text.split_once("\r\n\r\n").unwrap();
+        let status = head.split(' ').nth(1).unwrap().parse().unwrap();
+        (
+            status,
+            serde_json::from_str(body).unwrap(),
+            head.to_ascii_lowercase(),
+        )
+    }
+
+    async fn pair(&self, code: &str, name: &str) -> Result<Paired, (u16, ErrorEnvelope)> {
+        let (status, body, _) = self
+            .pair_raw(&serde_json::json!({"code": code, "name": name, "platform": "linux"}))
+            .await;
+        if status == 200 {
+            Ok(serde_json::from_value(body).unwrap())
+        } else {
+            Err((status, serde_json::from_value(body).unwrap()))
+        }
+    }
+
+    /// Opens `/api/v1/sync` with a token; the HTTP status when it is refused.
+    async fn connect(&self, token: Option<&str>) -> Result<Socket, (u16, ErrorEnvelope)> {
+        let mut request = format!("ws://{}/api/v1/sync", self.addr)
+            .into_client_request()
+            .unwrap();
+        if let Some(token) = token {
+            request
+                .headers_mut()
+                .insert("Authorization", format!("Bearer {token}").parse().unwrap());
+        }
+        match tokio_tungstenite::connect_async(request).await {
+            Ok((socket, _)) => Ok(socket),
+            Err(tokio_tungstenite::tungstenite::Error::Http(response)) => {
+                let status = response.status().as_u16();
+                let body = response.into_body().unwrap_or_default();
+                Err((status, serde_json::from_slice(&body).unwrap()))
+            }
+            Err(e) => panic!("the upgrade failed: {e}"),
+        }
+    }
+}
+
+type Socket =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+/// A device: a core in memory and the sync client the app would run.
+struct Device {
+    core: Arc<Core>,
+    session: Mutex<SessionId>,
+    ids: Mutex<(IdGenerator, Rng)>,
+}
+
+impl Device {
+    fn new(seed: u64) -> Device {
+        let core = Core::with(
+            CoreRole::Device,
+            Box::new(MemoryBacking::new()),
+            Arc::new(SystemEnv),
+            Options::default(),
+        )
+        .unwrap();
+        let session = core.run(&SessionOpen {}, None).unwrap().session;
+        Device {
+            core: Arc::new(core),
+            session: Mutex::new(session),
+            ids: Mutex::new((IdGenerator::new(), Rng::new(seed))),
+        }
+    }
+
+    fn id(&self) -> paigares_model::Id {
+        let mut g = self.ids.lock().unwrap();
+        let random = g.1.id_bytes();
+        g.0.next(now_ms(), random)
+    }
+
+    fn session(&self) -> SessionId {
+        *self.session.lock().unwrap()
+    }
+
+    /// Pairing: the device adopts the account with what it wrote before.
+    fn adopt(&self, account: &AccountInfo) {
+        self.core
+            .adopt_account(Account {
+                user: account.user,
+                library: account.library,
+                private: account.private,
+            })
+            .unwrap();
+        *self.session.lock().unwrap() = self.core.run(&SessionOpen {}, None).unwrap().session;
+    }
+
+    fn course(&self, title: &str) -> CourseCreated {
+        self.core
+            .run(
+                &CourseCreate {
+                    session: self.session(),
+                    id: DocId(self.id()),
+                    section: SectionId(self.id()),
+                    title: title.to_owned(),
+                },
+                None,
+            )
+            .unwrap()
+    }
+
+    fn write(&self, page: DocId, n: usize) -> Vec<StrokeId> {
+        let records: Vec<InkRecord> = (0..n)
+            .map(|i| {
+                let id = StrokeId(self.id());
+                let mut g = self.ids.lock().unwrap();
+                let s = synth::stroke(&mut g.1, 100.0 + 40.0 * i as f64, 200.0, 12.0, now_ms());
+                InkRecord::new(id, paigares_ink::encode(&s).unwrap())
+            })
+            .collect();
+        let ids = records.iter().map(|r| r.id).collect();
+        let batch = InkBatch {
+            page,
+            rev: 0,
+            records,
+        };
+        self.core
+            .run(
+                &InkAdd {
+                    session: self.session(),
+                    page,
+                    new_page: None,
+                },
+                Some(&batch),
+            )
+            .unwrap();
+        ids
+    }
+
+    fn strokes(&self, page: DocId) -> Vec<StrokeId> {
+        let mut ids: Vec<StrokeId> = self
+            .core
+            .ink(&InkPage { page })
+            .map(|b| b.records.into_iter().map(|r| r.id).collect())
+            .unwrap_or_default();
+        ids.sort_unstable();
+        ids
+    }
+
+    fn courses(&self) -> Vec<(DocId, String)> {
+        let mut list: Vec<(DocId, String)> = self
+            .core
+            .run(&LibraryList {}, None)
+            .unwrap()
+            .courses
+            .into_iter()
+            .map(|c| (c.id, c.title))
+            .collect();
+        list.sort_unstable();
+        list
+    }
+}
+
+/// How a device's sync loop ended.
+#[derive(Debug, PartialEq, Eq)]
+enum End {
+    Stopped,
+    Closed,
+    Revoked,
+}
+
+/// The device's side of the connection, as the app would run it: frames in, frames out, local
+/// changes forwarded and the client's timers every 50 ms.
+async fn drive(
+    core: Arc<Core>,
+    mut socket: Socket,
+    peer: u64,
+    mut stop: oneshot::Receiver<()>,
+) -> End {
+    let mut client = Client::new(
+        ClientConfig::new(APP, "linux", peer, ReadingRoute::Auto),
+        Cursor::default(),
+    );
+    let mut every = tokio::time::interval(Duration::from_millis(50));
+    let mut out = client.connect(now_ms());
+    loop {
+        for frame in out.drain(..) {
+            if socket
+                .send(Message::Binary(frame.encode().into()))
+                .await
+                .is_err()
+            {
+                return End::Closed;
+            }
+        }
+        tokio::select! {
+            message = socket.next() => match message {
+                Some(Ok(Message::Binary(bytes))) => {
+                    let frame = Frame::decode(&bytes).expect("the server's frames decode");
+                    if frame == Frame::Revoked {
+                        return End::Revoked;
+                    }
+                    out = client.receive(frame, &mut core.replicas(), now_ms());
+                }
+                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => return End::Closed,
+                Some(Ok(_)) => {}
+            },
+            _ = every.tick() => {
+                let now = now_ms();
+                for doc in core.sync_changed() {
+                    out.extend(client.changed(doc, &mut core.replicas(), now));
+                }
+                out.extend(client.tick(&mut core.replicas(), now));
+            }
+            _ = &mut stop => return End::Stopped,
+        }
+    }
+}
+
+/// Starts a device's sync loop; the sender stops it.
+fn online(
+    device: &Device,
+    socket: Socket,
+    peer: u64,
+) -> (oneshot::Sender<()>, tokio::task::JoinHandle<End>) {
+    let (stop, stopped) = oneshot::channel();
+    let task = tokio::spawn(drive(device.core.clone(), socket, peer, stopped));
+    (stop, task)
+}
+
+/// Waits until `check` holds.
+async fn eventually(what: &str, mut check: impl FnMut() -> bool) {
+    let deadline = Instant::now() + PATIENCE;
+    while !check() {
+        assert!(Instant::now() < deadline, "timed out waiting until {what}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+async fn setup() -> (tempfile::TempDir, Server, AccountInfo) {
+    let dir = tempfile::tempdir().unwrap();
+    let server = Server::start(&dir.path().join("data")).await;
+    let account: AccountInfo = server
+        .admin(HubCall::AccountCreate(AccountCreate {
+            name: "Owner".into(),
+        }))
+        .await
+        .unwrap();
+    (dir, server, account)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_paired_devices_converge() {
+    let (_dir, server, account) = setup().await;
+
+    // The laptop wrote before it paired; the tablet starts empty.
+    let laptop = Device::new(1);
+    let tablet = Device::new(2);
+    let analysis = laptop.course("Analysis");
+    laptop.write(analysis.page, 3);
+
+    let code = server.code().await;
+    let laptop_paired = server.pair(&code, "Laptop").await.unwrap();
+    assert_eq!(laptop_paired.account, account);
+    // The laptop shows the tablet its code (Einstellungen › Heimserver › Gerät koppeln).
+    let (status, code) = server.code_for(Some(&laptop_paired.token)).await;
+    assert_eq!(status, 200);
+    let code: PairCode = serde_json::from_value(code).unwrap();
+    let tablet_paired = server.pair(&code.code, "Tablet").await.unwrap();
+    laptop.adopt(&laptop_paired.account);
+    tablet.adopt(&tablet_paired.account);
+    let algebra = tablet.course("Algebra");
+
+    let socket = server.connect(Some(&laptop_paired.token)).await.unwrap();
+    let (laptop_stop, laptop_task) = online(&laptop, socket, 0x1a);
+    let socket = server.connect(Some(&tablet_paired.token)).await.unwrap();
+    let (tablet_stop, tablet_task) = online(&tablet, socket, 0x7b);
+
+    // Each sees the other's course, then both write on the laptop's page.
+    eventually("both libraries list both courses", || {
+        laptop.courses().len() == 2 && laptop.courses() == tablet.courses()
+    })
+    .await;
+    eventually("the tablet has the laptop's strokes", || {
+        tablet.strokes(analysis.page).len() == 3
+    })
+    .await;
+    tablet.write(analysis.page, 2);
+    laptop.write(analysis.page, 2);
+    laptop.write(algebra.page, 1);
+    eventually("both pages agree", || {
+        let a = laptop.strokes(analysis.page);
+        a.len() == 7
+            && a == tablet.strokes(analysis.page)
+            && laptop.strokes(algebra.page).len() == 1
+            && laptop.strokes(algebra.page) == tablet.strokes(algebra.page)
+    })
+    .await;
+    let titles: Vec<String> = laptop.courses().into_iter().map(|(_, t)| t).collect();
+    assert!(titles.contains(&"Analysis".to_owned()) && titles.contains(&"Algebra".to_owned()));
+
+    // Offline for a while: the laptop writes alone, then comes back and catches the tablet up.
+    let _ = laptop_stop.send(());
+    assert_eq!(laptop_task.await.unwrap(), End::Stopped);
+    laptop.write(analysis.page, 4);
+    let socket = server.connect(Some(&laptop_paired.token)).await.unwrap();
+    let (laptop_stop, laptop_task) = online(&laptop, socket, 0x1b);
+    eventually("the tablet has the offline strokes", || {
+        tablet.strokes(analysis.page).len() == 11
+            && tablet.strokes(analysis.page) == laptop.strokes(analysis.page)
+    })
+    .await;
+
+    let _ = laptop_stop.send(());
+    let _ = tablet_stop.send(());
+    assert_eq!(laptop_task.await.unwrap(), End::Stopped);
+    assert_eq!(tablet_task.await.unwrap(), End::Stopped);
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn wrong_and_reused_codes_are_refused() {
+    let (_dir, server, _account) = setup().await;
+    let code = server.code().await;
+    let mut wrong = code.clone();
+    wrong.replace_range(8..9, if code.ends_with('A') { "B" } else { "A" });
+
+    let (status, envelope) = server.pair(&wrong, "Laptop").await.unwrap_err();
+    assert_eq!(status, 401);
+    assert_eq!(envelope.error.msg_key, "error.pair_code_invalid");
+
+    let paired = server.pair(&code, "Laptop").await.unwrap();
+    assert!(paired.token.starts_with("pgd_"));
+
+    let (status, envelope) = server.pair(&code, "Phone").await.unwrap_err();
+    assert_eq!(status, 401, "a code works once");
+    assert_eq!(envelope.error.msg_key, "error.pair_code_used");
+
+    // A body that is not a pairing request.
+    let (status, envelope, _) = server.pair_raw(&serde_json::json!({"code": 5})).await;
+    assert_eq!(status, 400);
+    assert_eq!(envelope["error"]["code"], "bad_request");
+
+    // Guessing is limited: after five failures (two so far) even the right code waits, with
+    // Retry-After.
+    let fresh = server.code().await;
+    for _ in 0..3 {
+        assert_eq!(server.pair(&wrong, "Laptop").await.unwrap_err().0, 401);
+    }
+    let (status, envelope, head) = server
+        .pair_raw(&serde_json::json!({"code": fresh, "name": "Laptop", "platform": "linux"}))
+        .await;
+    assert_eq!(status, 429);
+    assert_eq!(envelope["error"]["msg_key"], "error.pair_rate_limited");
+    assert!(head.contains("\r\nretry-after: "), "{head}");
+
+    // Only a paired device gets a code over HTTP.
+    let (status, body) = server.code_for(None).await;
+    assert_eq!(
+        (status, &body["error"]["msg_key"]),
+        (401, &serde_json::json!("error.token_missing"))
+    );
+    let (status, _) = server
+        .code_for(Some(&format!("pgd_{}", "B".repeat(43))))
+        .await;
+    assert_eq!(status, 401);
+
+    // Without a token, or with a made-up one, the sync socket does not open.
+    let (status, envelope) = server.connect(None).await.err().unwrap();
+    assert_eq!(status, 401);
+    assert_eq!(envelope.error.msg_key, "error.token_missing");
+    let made_up = format!("pgd_{}", "A".repeat(43));
+    let (status, envelope) = server.connect(Some(&made_up)).await.err().unwrap();
+    assert_eq!(status, 401);
+    assert_eq!(envelope.error.msg_key, "error.token_invalid");
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_revoked_token_is_refused_and_its_connection_ends() {
+    let (dir, server, account) = setup().await;
+    let code = server.code().await;
+    let phone = server.pair(&code, "Phone").await.unwrap();
+    let code = server.code().await;
+    let laptop = server.pair(&code, "Laptop").await.unwrap();
+
+    let device = Device::new(3);
+    device.adopt(&phone.account);
+    let socket = server.connect(Some(&phone.token)).await.unwrap();
+    let (_stop, task) = online(&device, socket, 0x33);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let revoked: DeviceInfo = server
+        .admin(HubCall::DeviceRevoke(DeviceRevoke {
+            device: phone.device,
+        }))
+        .await
+        .unwrap();
+    assert!(revoked.revoked.is_some());
+    let end = tokio::time::timeout(PATIENCE, task).await.unwrap().unwrap();
+    assert_eq!(
+        end,
+        End::Revoked,
+        "the open connection hears it was revoked"
+    );
+
+    let (status, envelope) = server.connect(Some(&phone.token)).await.err().unwrap();
+    assert_eq!(status, 401);
+    assert_eq!(envelope.error.msg_key, "error.device_revoked");
+
+    // One device holds a few connections at most.
+    let mut open = Vec::new();
+    for _ in 0..paigares_server::sync::CONNS_PER_DEVICE {
+        open.push(server.connect(Some(&laptop.token)).await.unwrap());
+    }
+    let (status, envelope) = server.connect(Some(&laptop.token)).await.err().unwrap();
+    assert_eq!(status, 429);
+    assert_eq!(envelope.error.msg_key, "error.too_many_connections");
+    drop(open);
+
+    // A restart keeps the account, the devices and the revocation.
+    server.stop().await;
+    let server = Server::start(&dir.path().join("data")).await;
+    let after: Option<AccountInfo> = server
+        .admin(HubCall::AccountGet(Default::default()))
+        .await
+        .unwrap();
+    assert_eq!(after, Some(account));
+    let (status, _) = server.connect(Some(&phone.token)).await.err().unwrap();
+    assert_eq!(status, 401);
+    assert!(server.connect(Some(&laptop.token)).await.is_ok());
+    let devices: Vec<DeviceInfo> = server
+        .admin(HubCall::DeviceList(Default::default()))
+        .await
+        .unwrap();
+    assert_eq!(devices.len(), 2);
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_command_line_needs_the_running_server() {
+    let dir = tempfile::tempdir().unwrap();
+    let err = admin::call(dir.path(), &HubCall::PairCodeCreate(PairCodeCreate {})).unwrap_err();
+    assert!(matches!(err, admin::AdminError::NotRunning { .. }), "{err}");
+
+    // Pairing needs the account.
+    let server = Server::start(&dir.path().join("data")).await;
+    let err = server
+        .admin::<PairCode>(HubCall::PairCodeCreate(PairCodeCreate {}))
+        .await
+        .unwrap_err();
+    match err {
+        admin::AdminError::Refused(e) => assert_eq!(e.msg_key, "error.no_account"),
+        other => panic!("expected a refusal, got {other}"),
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let socket = admin::socket_path(&dir.path().join("data"));
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&socket), 0o600);
+        assert_eq!(mode(socket.parent().unwrap()), 0o700);
+    }
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn only_loopback_or_a_unix_socket() {
+    for addr in [
+        "0.0.0.0:0",
+        "[::]:0",
+        "192.168.1.5:0",
+        "[::ffff:10.0.0.1]:0",
+    ] {
+        let err = bind(&Listen::Tcp(addr.parse().unwrap()))
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput, "{addr}");
+    }
+    // 127.0.0.0/8 binds; ::1 too where the machine has IPv6.
+    assert!(
+        bind(&Listen::Tcp("127.0.0.2:0".parse().unwrap()))
+            .await
+            .is_ok()
+    );
+    for ip in ["127.0.0.1", "127.255.255.254", "::1", "::ffff:127.0.0.1"] {
+        assert!(paigares_server::loopback_only(ip.parse().unwrap()), "{ip}");
+    }
+    for ip in ["10.0.0.1", "::", "::ffff:10.0.0.1", "fe80::1", "100.64.0.1"] {
+        assert!(!paigares_server::loopback_only(ip.parse().unwrap()), "{ip}");
+    }
+    // A host name is never an address to listen on.
+    assert!(Listen::parse("localhost:8795").is_err());
+}

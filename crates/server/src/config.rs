@@ -264,10 +264,13 @@ impl Config {
             );
         }
         if let Listen::Tcp(addr) = self.server.listen {
-            if !addr.ip().is_loopback() {
+            // Loopback only, without TLS (owner's decision of 19 December 2026); `bind`
+            // checks it again on the address it binds.
+            if !crate::loopback_only(addr.ip()) {
                 return invalid(format!(
-                    "server.listen = {addr}: use a unix socket or a loopback address; \
-                     reach the server through tailscale serve or WireGuard (tls_listen)"
+                    "server.listen = {addr}: use a unix socket or a loopback address \
+                     (127.0.0.0/8, ::1); reach the server through tailscale serve or \
+                     WireGuard (tls_listen)"
                 ));
             }
             if addr.port() == V03_PORT {
@@ -477,6 +480,23 @@ mod tests {
             other => panic!("expected a rule violation, got {other:?}"),
         };
         assert!(err("[server]\nlisten = \"0.0.0.0:8795\"\n").contains("loopback"));
+        assert!(err("[server]\nlisten = \"[::]:8795\"\n").contains("loopback"));
+        assert!(err("[server]\nlisten = \"192.168.1.5:8795\"\n").contains("loopback"));
+        assert!(err("[server]\nlisten = \"[::ffff:10.0.0.1]:8795\"\n").contains("loopback"));
+        // Names are never resolved here: `localhost` is not an address.
+        assert!(matches!(
+            Config::from_toml("[server]\nlisten = \"localhost:8795\"\n", &env(&[])),
+            Err(ConfigError::Parse(_))
+        ));
+        for ok in [
+            "127.0.0.1:8795",
+            "127.0.0.2:8795",
+            "[::1]:8795",
+            "[::ffff:127.0.0.1]:8795",
+        ] {
+            let text = format!("[server]\nlisten = \"{ok}\"\n");
+            assert!(Config::from_toml(&text, &env(&[])).is_ok(), "{ok}");
+        }
         assert!(err("[server]\nlisten = \"127.0.0.1:8765\"\n").contains("0.3"));
         assert!(
             err("[server]\nlisten = \"127.0.0.1:8795\"\ntrust_tailscale_headers = true\n")
