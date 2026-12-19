@@ -1614,11 +1614,11 @@ fn a_page_leaving_memory_folds_its_tail() {
     assert_eq!(w.ids_on(c.page), ids);
 }
 
-/// Review finding: switching a database of an earlier version to incremental vacuum (a
-/// `VACUUM`, plus a probe of free space) ran in the turn of `position.set`, so the next stroke
-/// save waited for it. It runs only when the last window closes its session.
+/// Review findings: switching a database of an earlier version to incremental vacuum ran in
+/// the turn of `position.set`, so the next stroke save waited for it; then it waited for the
+/// last session to close, which Android rarely reports. It runs once while the core opens.
 #[test]
-fn an_old_database_is_rewritten_only_when_no_window_is_open() {
+fn an_old_database_is_rewritten_once_while_the_core_opens() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join(paigares_core::DATABASE_FILE);
     {
@@ -1635,6 +1635,7 @@ fn an_old_database_is_rewritten_only_when_no_window_is_open() {
     };
     let ask = |core: &Core, name: &str, args: serde_json::Value| core.call(name, &args).unwrap();
     let core = Core::open(CoreRole::Device, dir.path()).unwrap();
+    assert_eq!(mode(), 2, "rewritten before the first session");
     let session = ask(&core, "session.open", serde_json::json!({}))["session"].clone();
     let created = ask(
         &core,
@@ -1648,13 +1649,7 @@ fn an_old_database_is_rewritten_only_when_no_window_is_open() {
         serde_json::json!({"session": session, "course": created["course"],
             "page": created["page"], "y": 0.0}),
     );
-    assert_eq!(mode(), 0, "never while a window is open");
-    ask(
-        &core,
-        "session.close",
-        serde_json::json!({"session": session}),
-    );
-    assert_eq!(mode(), 2, "rewritten once the last window closed");
+    assert_eq!(mode(), 2);
     let lib = ask(&core, "library.list", serde_json::json!({}));
     assert_eq!(lib["courses"][0]["title"], "Analysis");
 }

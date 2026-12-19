@@ -122,7 +122,7 @@ impl Db {
         // Free pages go back to the file system at quiet moments ([`Db::tidy`]). A new file
         // gets the mode before its first table. A file of an earlier version is not touched
         // here: opening never fails or waits on housekeeping, and [`Db::convert`] rewrites it
-        // at a quiet moment when there is room.
+        // once the schema is migrated, when there is room.
         let pages: i64 = conn.query_row("PRAGMA page_count", [], |r| r.get(0))?;
         if pages == 0 {
             conn.execute_batch("PRAGMA auto_vacuum=INCREMENTAL")?;
@@ -132,7 +132,12 @@ impl Db {
         if !mode.eq_ignore_ascii_case("wal") {
             return Err(StoreError::NoWal(mode));
         }
-        Db::init(conn, Some(path.to_owned()), Some(lock))
+        let db = Db::init(conn, Some(path.to_owned()), Some(lock))?;
+        // A file of an earlier version is switched once, here, before anyone writes: a phone
+        // rarely closes cleanly, so no later moment is sure to come. Its result never fails
+        // the open ([`Db::convert`]).
+        db.convert();
+        Ok(db)
     }
 
     /// Opens an existing database for reading only: no lock, no migration, no side files beyond
@@ -224,8 +229,9 @@ impl Db {
     }
 
     /// Switches a database of an earlier version to `auto_vacuum=INCREMENTAL` (a `VACUUM`
-    /// that rewrites the file). It takes as long as writing the database twice, so the caller
-    /// runs it only when nobody writes (the core: when the last window closed).
+    /// that rewrites the file). It takes as long as writing the database twice; [`Db::open`]
+    /// runs it once, before anyone writes (0.14 to 0.25 s for a course of 100 pages, 6.6 MiB,
+    /// on R1).
     pub fn convert(&self) -> Switch {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -405,34 +411,82 @@ impl DeviceKv for Db {
 mod tidy_tests {
     use super::*;
 
-    /// Review finding: opening ran `VACUUM` to switch a database of an earlier version, and
-    /// returned its error, so on a nearly full disk the app never started after the update.
+    /// A database as an earlier version left it: no auto_vacuum, WAL, a migrated schema, and
+    /// optionally a switch that failed at `failed_at`.
+    fn old_database(path: &Path, failed_at: Option<u64>) {
+        let c = Connection::open(path).unwrap();
+        c.execute_batch("PRAGMA journal_mode=WAL;").unwrap();
+        migrate(&c).unwrap();
+        if let Some(at) = failed_at {
+            c.execute(
+                "INSERT INTO device_kv(k, v) VALUES (?1, ?2)",
+                params![SWITCH_TRIED, at.to_le_bytes().to_vec()],
+            )
+            .unwrap();
+        }
+    }
+
+    fn now_s() -> u64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+    }
+
+    /// Review of #39: the switch after the last session closed almost never ran on Android,
+    /// where the process ends without a clean close. It runs once at open, and needs no close.
+    #[test]
+    fn an_old_database_is_switched_at_open_without_a_clean_close() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("old.sqlite");
+        old_database(&path, None);
+        Connection::open(&path)
+            .unwrap()
+            .execute("INSERT INTO device_kv(k, v) VALUES ('a', x'01')", [])
+            .unwrap();
+        let db = Db::open(&path).unwrap();
+        let mode: i64 = db
+            .with_conn(|c| c.query_row("PRAGMA auto_vacuum", [], |r| r.get(0)))
+            .unwrap();
+        assert_eq!(mode, 2, "switched while opening");
+        assert_eq!(db.get("a").unwrap(), Some(vec![1]));
+    }
+
+    /// Review finding: opening ran `VACUUM` and returned its error, so on a nearly full disk
+    /// the app never started after the update. A failed or refused switch leaves the database
+    /// working and waits a day.
     #[test]
     fn an_old_database_opens_untouched_and_a_failed_switch_leaves_it_working() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("old.sqlite");
+        let t0 = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
         {
-            // A database as an earlier version left it: no auto_vacuum, WAL, a migrated schema.
+            // A database as an earlier version left it: no auto_vacuum, WAL, a migrated schema,
+            // and a switch that failed a minute ago.
             let c = Connection::open(&path).unwrap();
             c.execute_batch("PRAGMA journal_mode=WAL;").unwrap();
             migrate(&c).unwrap();
             c.execute("INSERT INTO device_kv(k, v) VALUES ('a', x'01')", [])
                 .unwrap();
+            c.execute(
+                "INSERT INTO device_kv(k, v) VALUES (?1, ?2)",
+                params![SWITCH_TRIED, (t0 - 60).to_le_bytes().to_vec()],
+            )
+            .unwrap();
         }
         let db = Db::open(&path).unwrap();
         let mode = |db: &Db| -> i64 {
             db.with_conn(|c| c.query_row("PRAGMA auto_vacuum", [], |r| r.get(0)))
                 .unwrap()
         };
-        assert_eq!(mode(&db), 0, "opening never rewrites the database");
+        assert_eq!(mode(&db), 0, "a recent failure: opening leaves it as it is");
         assert_eq!(db.get("a").unwrap(), Some(vec![1]));
         // The switch fails (a full disk in the middle of the rewrite).
         let day = SWITCH_RETRY_S;
-        let t0 = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
-        let failed = db.switch(t0, Some(u64::MAX), |_| {
+        let failed = db.switch(t0 + day, Some(u64::MAX), |_| {
             Err(rusqlite::Error::SqliteFailure(
                 rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL),
                 None,
@@ -444,19 +498,19 @@ mod tidy_tests {
         assert_eq!(db.get("b").unwrap(), Some(vec![2]));
         // Not again at once, nor at the next open.
         assert_eq!(
-            db.switch(t0 + 60, Some(u64::MAX), |_| unreachable!()),
+            db.switch(t0 + day + 60, Some(u64::MAX), |_| unreachable!()),
             Switch::NotYet
         );
         drop(db);
         let db = Db::open(&path).unwrap();
         assert_eq!(
-            db.switch(t0 + 120, Some(u64::MAX), |_| unreachable!()),
+            db.switch(t0 + day + 120, Some(u64::MAX), |_| unreachable!()),
             Switch::NotYet
         );
         assert_eq!(db.tidy(1).unwrap(), 0, "tidy does not try again either");
         assert_eq!(mode(&db), 0);
         // A day later it is tried again, and works.
-        let done = db.switch(t0 + day, Some(u64::MAX), |c| {
+        let done = db.switch(t0 + 2 * day, Some(u64::MAX), |c| {
             c.execute_batch("PRAGMA auto_vacuum=INCREMENTAL; VACUUM;")
         });
         assert_eq!(done, Switch::Done);
@@ -469,18 +523,16 @@ mod tidy_tests {
     fn no_room_means_no_rewrite() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("old.sqlite");
-        {
-            let c = Connection::open(&path).unwrap();
-            c.execute_batch("PRAGMA journal_mode=WAL;").unwrap();
-            migrate(&c).unwrap();
-        }
+        let t0 = now_s();
+        // A switch failed a minute ago, so opening leaves the file as it is.
+        old_database(&path, Some(t0 - 60));
         let db = Db::open(&path).unwrap();
         assert_eq!(
-            db.switch(0, Some(1 << 20), |_| unreachable!()),
+            db.switch(t0 + SWITCH_RETRY_S, Some(1 << 20), |_| unreachable!()),
             Switch::NoRoom
         );
         assert_eq!(
-            db.switch(SWITCH_RETRY_S, None, |_| unreachable!()),
+            db.switch(t0 + 2 * SWITCH_RETRY_S, None, |_| unreachable!()),
             Switch::NoRoom
         );
         // On this machine there is room, and the real query finds it.
@@ -504,18 +556,20 @@ mod tidy_tests {
     fn tidy_never_rewrites_an_old_database() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("old.sqlite");
-        {
-            let c = Connection::open(&path).unwrap();
-            c.execute_batch("PRAGMA journal_mode=WAL;").unwrap();
-            migrate(&c).unwrap();
-        }
+        // A switch failed a minute ago, so opening leaves the file as it is.
+        let failed = (now_s() - 60).to_le_bytes().to_vec();
+        old_database(&path, Some(now_s() - 60));
         let db = Db::open(&path).unwrap();
         assert_eq!(db.tidy(1).unwrap(), 0);
         let mode: i64 = db
             .with_conn(|c| c.query_row("PRAGMA auto_vacuum", [], |r| r.get(0)))
             .unwrap();
         assert_eq!(mode, 0);
-        assert_eq!(db.get(SWITCH_TRIED).unwrap(), None, "not even tried");
+        assert_eq!(
+            db.get(SWITCH_TRIED).unwrap(),
+            Some(failed),
+            "not even tried"
+        );
     }
 
     #[test]
