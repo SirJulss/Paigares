@@ -197,6 +197,7 @@ impl Db {
             // No housekeeping on a database opened for reading.
             path: None,
             _lock: None,
+            vocab: Mutex::new(None),
         })
     }
 

@@ -687,7 +687,7 @@ describe('MockBackend', () => {
     expect((await find('planung')).total).toBe(1);
     expect((await find('lan')).total).toBe(0);
     expect((await find('')).total).toBe(0);
-    expect((await find('ü')).total).toBe(0);
+    for (const q of ['ü', 'ü.', 'ü s', '. .']) expect((await find(q)).total).toBe(0);
     expect((await find('üb')).total).toBe(1);
     await api.call('course.trash', { session, course });
     expect((await find('informatik')).total).toBe(0);

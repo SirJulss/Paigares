@@ -215,6 +215,6 @@ export const LIMITS = {
   searchPage: 50,
   /** Characters of a search query that count. */
   queryMax: 200,
-  /** Fewest characters (spaces not counted) of a search query that finds anything. */
+  /** Letters or digits the longest word of a search query needs to find anything. */
   queryMin: 2,
 } as const;

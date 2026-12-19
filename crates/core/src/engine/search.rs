@@ -262,8 +262,11 @@ impl Engine {
     }
 
     /// The index writes for the documents a group changed: a document whose contribution
-    /// differs from the index, or that waits, gets it written. Answers the documents worked
-    /// out; one that cannot be read now is left to wait, and the group is saved anyway.
+    /// differs from the index gets it written. Answers the documents worked out; one that
+    /// cannot be read now is left to wait, and the group is saved anyway. A document that
+    /// already waits, or a page whose PDF text has more than [`SLICE_LINES`] lines, is left to
+    /// the background slices: a stroke's save never takes on indexing work it did not cause,
+    /// nor a large page (row 9).
     pub(super) fn index_changes(
         &mut self,
         touched: &[DocId],
@@ -271,10 +274,23 @@ impl Engine {
     ) -> HashSet<DocId> {
         let mut checked = HashSet::new();
         for &id in touched {
+            if self.unindexed.contains_key(&id) {
+                continue;
+            }
             let Ok(want) = self.index_doc(id, true) else {
                 continue;
             };
-            if self.unindexed.contains_key(&id) || want.as_ref() != self.index.get(&id) {
+            if want.as_ref() != self.index.get(&id) {
+                let large = match want.as_ref().map(|d| &d.source) {
+                    Some(IndexSource::Pdf { blob, page }) => self
+                        .backing
+                        .pdf_line_count(blob, *page)
+                        .is_ok_and(|n| n > SLICE_LINES),
+                    _ => false,
+                };
+                if large {
+                    continue;
+                }
                 writes.push(match want {
                     Some(doc) => Write::Index(doc),
                     None => Write::Unindex { doc: id },
@@ -492,8 +508,14 @@ impl Engine {
         if let Some(course) = a.course {
             self.live_course(course)?;
         }
-        // One character is not a search (the UI's rule, docs/screens/search.md).
-        if text.chars().filter(|c| !c.is_whitespace()).count() < QUERY_MIN {
+        // One character is not a search (the UI's rule, docs/screens/search.md), and neither
+        // are words of one letter each: they would score every line.
+        let longest = text
+            .split(|c: char| !c.is_alphanumeric())
+            .map(|w| w.chars().count())
+            .max()
+            .unwrap_or(0);
+        if longest < QUERY_MIN {
             return Ok(SearchResults {
                 hits: Vec::new(),
                 total: 0,

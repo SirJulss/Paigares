@@ -253,7 +253,7 @@ fn one_character_finds_nothing() {
     let mut lib = Lib::new(dir.path());
     lib.course("Analysis");
     lib.course("A");
-    for q in ["a", "A", " a ", "\u{e4}", "  "] {
+    for q in ["a", "A", " a ", "\u{e4}", "  ", "a.", "a b", ". .", "-a-"] {
         let got = lib.find_in(q, None, None);
         assert_eq!((got.total, got.hits.len()), (0, 0), "{q:?}");
     }
@@ -597,6 +597,80 @@ fn a_slice_saves_a_bounded_number_of_lines() {
             .any(|h| h.snippet == "Seite1 Zeile127 Folientext"),
         "{:?}",
         got.hits
+    );
+    lib.core.check_search_index().unwrap();
+}
+
+#[test]
+fn a_stroke_on_a_waiting_page_leaves_its_indexing_to_the_slices() {
+    let dir = tempfile::tempdir().unwrap();
+    let v03 = tempfile::tempdir().unwrap();
+    synth::write(v03.path(), true).unwrap();
+    let lib = Lib::new(dir.path());
+    lib.import(v03.path());
+    lib.settle();
+    lib.many_lines(
+        Hash::of(&synth::tiny_pdf(&[(595, 842), (842, 595)])),
+        2,
+        1000,
+    );
+    let waiting = lib.core.index_pending();
+    assert!(waiting >= 2, "{waiting}");
+    // A stroke on every page: none of the waiting pages is indexed inside a stroke's save.
+    let mut ids = IdGenerator::new();
+    let mut rng = paigares_testkit::Rng::new(5);
+    for course in lib.core.run(&LibraryList {}, None).unwrap().courses {
+        let got = lib
+            .core
+            .run(&CourseGet { course: course.id }, None)
+            .unwrap();
+        for section in got.sections {
+            let list = lib
+                .core
+                .run(
+                    &PageList {
+                        course: course.id,
+                        section: section.id,
+                    },
+                    None,
+                )
+                .unwrap();
+            for p in list.pages {
+                let stroke =
+                    paigares_testkit::synth::stroke(&mut rng, 100.0, 100.0, 12.0, START_MS);
+                let batch = paigares_model::wire::InkBatch {
+                    page: p.id,
+                    rev: 0,
+                    records: vec![paigares_model::wire::InkRecord::new(
+                        paigares_model::StrokeId(ids.next(START_MS, [3; 10])),
+                        paigares_ink::encode(&stroke).unwrap(),
+                    )],
+                };
+                lib.core
+                    .run(
+                        &InkAdd {
+                            session: lib.session,
+                            page: p.id,
+                            new_page: None,
+                        },
+                        Some(&batch),
+                    )
+                    .unwrap();
+            }
+        }
+    }
+    assert!(
+        lib.core.index_pending() >= waiting,
+        "the strokes indexed waiting pages"
+    );
+    assert_eq!(lib.find_in("Seite0 Zeile999", None, None).total, 0);
+    lib.core.check_search_index().unwrap();
+    lib.settle();
+    assert!(
+        lib.find_in("Seite0 Zeile999", None, None)
+            .hits
+            .iter()
+            .any(|h| h.snippet == "Seite0 Zeile999 Folientext")
     );
     lib.core.check_search_index().unwrap();
 }
