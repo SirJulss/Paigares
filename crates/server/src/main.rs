@@ -184,13 +184,26 @@ fn main() -> ExitCode {
                 if v.is_empty() {
                     println!("No devices yet: pair one with `paigares pair`.");
                 }
+                if !v.is_empty() {
+                    println!(
+                        "{:<36}  {:<8}  {:<7}  {:<36}  name",
+                        "id", "platform", "state", "paired by"
+                    );
+                }
                 for d in v {
                     let state = if d.revoked.is_some() {
                         "revoked"
                     } else {
                         "active"
                     };
-                    println!("{}  {:<8}  {:<7}  {}", d.id, d.platform, state, d.name);
+                    let by = d.paired_by.to_string();
+                    println!(
+                        "{:<36}  {:<8}  {:<7}  {by:<36}  {}",
+                        d.id.to_string(),
+                        d.platform,
+                        state,
+                        d.name
+                    );
                 }
             })
         }
@@ -200,8 +213,14 @@ fn main() -> ExitCode {
                 return ExitCode::from(2);
             };
             let call = HubCall::DeviceRevoke(DeviceRevoke { device });
-            admin_run(&config, &call, |v: DeviceInfo| {
-                println!("Revoked {} ({}).", v.id, v.name);
+            admin_run(&config, &call, |v: Vec<DeviceInfo>| {
+                for (i, d) in v.iter().enumerate() {
+                    if i == 0 {
+                        println!("Revoked {} ({}).", d.id, d.name);
+                    } else {
+                        println!("Revoked {} ({}), paired through it.", d.id, d.name);
+                    }
+                }
             })
         }
     }
