@@ -4,8 +4,9 @@
 //!
 //! Input: the first byte is the page count (0 to 63) and whether the drop makes a new lecture;
 //! then 8 bytes per page (width and height as little-endian f32); the rest is the file. The seed
-//! corpus in `corpus/pdf_import/` holds PDFs with xref and object streams, flate data and
-//! nested dictionaries, prefixed with the sizes their pages have.
+//! corpus in `seeds/pdf_import/` (checked in; `corpus/pdf_import/` grows from it) holds PDFs
+//! with xref and object streams, flate data and nested dictionaries, prefixed with the sizes
+//! their pages have.
 #![no_main]
 
 use std::sync::Arc;
@@ -79,7 +80,7 @@ fuzz_target!(|data: &[u8]| {
     if serde_json::to_value(&args).is_err() {
         return;
     }
-    match core.run(&args, None) {
+    match core.run_as("main", &args, None) {
         Ok(done) => {
             assert_eq!(done.pdf_pages as usize, pages.len());
             let list = core.run(&PageList { course, section: lecture }, None).unwrap();

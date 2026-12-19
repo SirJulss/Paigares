@@ -52,6 +52,7 @@ pub use handle::{CoreHandle, Pending};
 pub use native::SqliteBacking;
 
 use engine::Engine;
+pub use engine::{DroppedFile, open_dropped};
 pub use engine::{FOLDS_PER_SWITCH, SESSIONS_MAX, SUBSCRIPTIONS_MAX, TOPICS_MAX};
 pub use hub::{HubCore, HubOptions};
 pub use sync::{Account, CoreReplicas};
@@ -176,6 +177,8 @@ fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
 pub struct Core {
     role: CoreRole,
     engine: Mutex<Engine>,
+    /// A `pdf.import` runs (at most one at a time).
+    importing: std::sync::atomic::AtomicBool,
 }
 
 impl std::fmt::Debug for Core {
@@ -236,6 +239,7 @@ impl Core {
         Ok(Core {
             role,
             engine: Mutex::new(Engine::open(backing, env, options)?),
+            importing: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -298,8 +302,35 @@ impl Core {
         O: Operation,
         O::Response: serde::de::DeserializeOwned,
     {
+        self.run_owned(None, request, batch)
+    }
+
+    /// [`Core::run`] as the window `owner` (its sessions and its dropped files).
+    pub fn run_as<O>(
+        &self,
+        owner: &str,
+        request: &O,
+        batch: Option<&InkBatch>,
+    ) -> Result<O::Response, ApiError>
+    where
+        O: Operation,
+        O::Response: serde::de::DeserializeOwned,
+    {
+        self.run_owned(Some(owner.to_owned()), request, batch)
+    }
+
+    fn run_owned<O>(
+        &self,
+        owner: Option<String>,
+        request: &O,
+        batch: Option<&InkBatch>,
+    ) -> Result<O::Response, ApiError>
+    where
+        O: Operation,
+        O::Response: serde::de::DeserializeOwned,
+    {
         let reply = self.request(&Request {
-            owner: None,
+            owner,
             name: O::NAME.to_owned(),
             args: serde_json::to_value(request).map_err(engine::internal)?,
             payload: batch.map(InkBatch::encode).unwrap_or_default(),
@@ -321,34 +352,57 @@ impl Core {
     /// Runs several calls as one group: they share one durable write (the plan's group commit).
     /// Either the whole group is saved, or every call of it answers the error of the save.
     pub fn group(&self, requests: &[Request]) -> Vec<Result<Reply, ApiError>> {
-        // `pdf.import` copies a file and must not hold the engine meanwhile: it runs on its
-        // own, after the group.
-        let mut replies: Vec<Option<Result<Reply, ApiError>>> = vec![None; requests.len()];
-        {
-            let mut engine = self.engine();
-            engine.begin();
-            for (reply, r) in replies.iter_mut().zip(requests) {
-                if !Self::runs_alone(r) {
-                    *reply = Some(engine.exec(r));
-                }
+        // A call that reads a file (`pdf.read`, `pdf.import`) must not hold the engine meanwhile:
+        // it runs on its own, in its place in the order, between the groups before and after it.
+        let mut replies = Vec::with_capacity(requests.len());
+        let mut rest = requests;
+        while !rest.is_empty() {
+            let n = rest.iter().position(Self::runs_alone).unwrap_or(rest.len());
+            let (batch, after) = rest.split_at(n);
+            if !batch.is_empty() {
+                replies.extend(self.batch(batch));
             }
-            if let Err(e) = engine.end() {
-                for reply in replies.iter_mut().flatten() {
-                    *reply = Err(e.clone());
-                }
+            if let Some((alone, after)) = after.split_first() {
+                replies.push(self.run_alone(alone));
+                rest = after;
+            } else {
+                rest = after;
             }
         }
         replies
-            .into_iter()
-            .zip(requests)
-            .map(|(reply, r)| reply.unwrap_or_else(|| self.pdf_import(r)))
-            .collect()
     }
 
-    /// Whether a call runs outside any group, because it holds the engine only for moments
-    /// (`pdf.import`). [`CoreHandle`] runs these on a worker, off the core's queue.
+    fn batch(&self, requests: &[Request]) -> Vec<Result<Reply, ApiError>> {
+        let mut engine = self.engine();
+        engine.begin();
+        let mut replies: Vec<Result<Reply, ApiError>> =
+            requests.iter().map(|r| engine.exec(r)).collect();
+        if let Err(e) = engine.end() {
+            for reply in &mut replies {
+                *reply = Err(e.clone());
+            }
+        }
+        replies
+    }
+
+    /// Whether a call runs outside any group, because it reads a file and holds the engine only
+    /// for moments (`pdf.read`, `pdf.import`). [`CoreHandle`] runs these off the core's queue.
     pub fn runs_alone(request: &Request) -> bool {
-        request.name == <paigares_model::pdf::PdfImport as Operation>::NAME
+        use paigares_model::pdf::{PdfImport, PdfRead};
+        request.name == PdfImport::NAME || request.name == PdfRead::NAME
+    }
+
+    /// Whether a `pdf.import` runs now; another one is refused at once.
+    pub fn import_running(&self) -> bool {
+        self.importing.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn run_alone(&self, request: &Request) -> Result<Reply, ApiError> {
+        if request.name == <paigares_model::pdf::PdfRead as Operation>::NAME {
+            self.pdf_read(request)
+        } else {
+            self.pdf_import(request)
+        }
     }
 
     /// Runs `body` as a group of its own.
@@ -364,31 +418,80 @@ impl Core {
         result
     }
 
-    /// `pdf.import` in three parts: check (engine), copy the file into the blob store (no
-    /// engine, a fixed buffer), write the pages (engine, one step). See `engine/pdf.rs`.
+    fn args<O: Operation + serde::de::DeserializeOwned>(request: &Request) -> Result<O, ApiError> {
+        serde_json::from_value(request.args.clone()).map_err(|e| {
+            paigares_model::ops::CallError::Args(e.to_string()).into_api_error(O::NAME)
+        })
+    }
+
+    /// `pdf.read`: finds the file under the engine, reads it without.
+    fn pdf_read(&self, request: &Request) -> Result<Reply, ApiError> {
+        use paigares_model::pdf::PdfRead;
+        let args: PdfRead = Self::args(request)?;
+        let owner = request.owner.as_deref();
+        let opened = self.alone(PdfRead::NAME, |e| e.pdf_read_file(&args, owner))?;
+        let Binary(bytes) = engine::read_range(&opened, args.offset, args.len)?;
+        Ok(Reply::Bytes(bytes))
+    }
+
+    /// `pdf.import` in three parts: check and mark the grant busy (engine), copy the file into
+    /// the blob store (no engine, a fixed buffer), write the pages (engine, one step). One
+    /// import at a time: another one meanwhile is refused at once. See `engine/pdf.rs`.
     fn pdf_import(&self, request: &Request) -> Result<Reply, ApiError> {
         use paigares_model::pdf::PdfImport;
+        use std::sync::atomic::Ordering;
         let name = PdfImport::NAME;
-        let args: PdfImport = serde_json::from_value(request.args.clone()).map_err(|e| {
-            paigares_model::ops::CallError::Args(e.to_string()).into_api_error(name)
-        })?;
-        let (checked, sink) = self.alone(name, |e| Ok((e.pdf_check(&args)?, e.blob_sink())))?;
-        let sink = sink.ok_or_else(|| {
-            ApiError::new(ErrorCode::NotImplemented).with_key("error.not_implemented")
-        })?;
-        let blob = engine::copy_pdf(&checked.path, sink.as_ref())?;
-        let done = self.alone(name, |e| e.pdf_commit(&args, blob))?;
+        let args: PdfImport = Self::args(request)?;
+        let owner = request.owner.as_deref();
+        if self
+            .importing
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return Err(ApiError::new(ErrorCode::Conflict).with_key("error.pdf_import_running"));
+        }
+        struct Running<'a>(&'a std::sync::atomic::AtomicBool);
+        impl Drop for Running<'_> {
+            fn drop(&mut self) {
+                self.0.store(false, Ordering::SeqCst);
+            }
+        }
+        let _running = Running(&self.importing);
+        let (opened, sink) =
+            self.alone(name, |e| Ok((e.pdf_check(&args, owner)?, e.blob_sink())))?;
+        let done = sink
+            .ok_or_else(|| {
+                ApiError::new(ErrorCode::NotImplemented).with_key("error.not_implemented")
+            })
+            .and_then(|sink| engine::copy_pdf(&opened, sink.as_ref()))
+            .and_then(|blob| self.alone(name, |e| e.pdf_commit(&args, owner, blob)));
+        let done = match done {
+            Ok(done) => done,
+            Err(e) => {
+                let _ = self.alone(name, |en| {
+                    en.pdf_unbusy(&args.token);
+                    Ok(())
+                });
+                return Err(e);
+            }
+        };
         serde_json::to_value(done)
             .map(Reply::Json)
             .map_err(engine::internal)
     }
 
-    /// Grants a file the app's native side received, dropped on the window `window`; the UI
-    /// learns of it through `file_dropped` (topic `files`) and imports it with the token.
+    /// Grants a file the app's native side received, dropped on the window `window`; that
+    /// window learns of it through `file_dropped` (topic `files`) and imports it with the token.
+    /// Opens the file on the calling thread ([`open_dropped`]).
     pub fn grant_file(&self, path: std::path::PathBuf, window: &str) -> String {
+        self.grant_dropped(engine::open_dropped(&path), window)
+    }
+
+    /// Grants a file opened with [`open_dropped`] to the window `window`.
+    pub fn grant_dropped(&self, file: DroppedFile, window: &str) -> String {
         let mut engine = self.engine();
         engine.begin();
-        let token = engine.grant_file(path, window);
+        let token = engine.grant_file(file, window);
         // Nothing to save; `end` delivers the event.
         let _ = engine.end();
         token

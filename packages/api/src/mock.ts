@@ -678,7 +678,8 @@ export class MockBackend implements Backend {
     },
     'pdf.import': ({ session, course, section, new_lecture, token, pages: sizes }) => {
       const s = this.#session(session);
-      if (sizes.length === 0 || sizes.length > PDF_PAGES_MAX) {
+      if (sizes.length === 0) throw fail('bad_request', 'error.pdf_empty');
+      if (sizes.length > PDF_PAGES_MAX) {
         throw fail('payload_too_large', 'error.pdf_pages', { max: PDF_PAGES_MAX });
       }
       const side = (v: number) => Number.isFinite(v) && v >= PDF_SIDE_MIN && v <= PDF_SIDE_MAX;

@@ -17,7 +17,8 @@
 mod import;
 mod ink;
 mod pdf;
-pub(crate) use pdf::copy_pdf;
+pub use pdf::{DroppedFile, open_dropped};
+pub(crate) use pdf::{copy_pdf, read_range};
 mod read;
 mod sync;
 mod undo;
@@ -1080,7 +1081,14 @@ impl Engine {
     fn deliver(&self, events: &[Event]) {
         for event in events {
             let topic = event.topic();
-            for sub in self.subs.iter().filter(|s| s.topics.contains(&topic)) {
+            // A drop is told only to the window it landed on, which alone may use its token.
+            let only = match event {
+                Event::FileDropped { window, .. } => Some(window.as_str()),
+                _ => None,
+            };
+            for sub in self.subs.iter().filter(|s| {
+                s.topics.contains(&topic) && only.is_none_or(|w| s.owner.as_deref() == Some(w))
+            }) {
                 (sub.sink)(event);
             }
         }
@@ -1125,8 +1133,9 @@ impl Engine {
         self.subs.retain(|s| s.id != id);
     }
 
-    /// Closes every session and subscription a window opened (it closed or reloaded).
+    /// Closes every session, subscription and file grant of a window (it closed or reloaded).
     pub fn release(&mut self, owner: &str) {
+        self.release_grants(owner);
         self.subs.retain(|s| s.owner.as_deref() != Some(owner));
         self.sessions
             .retain(|_, s| s.owner.as_deref() != Some(owner));
@@ -1187,8 +1196,9 @@ impl Engine {
             // The browser build reads no folders.
             #[cfg(not(feature = "native"))]
             Call::ImportV03(_) => Err(fail(ErrorCode::NotImplemented, "error.not_implemented")),
-            Call::PdfFile(a) => json(&self.pdf_file(&a.token)?),
-            Call::PdfRead(a) => self.pdf_read(&a).map(|Binary(b)| Reply::Bytes(b)),
+            Call::PdfFile(a) => json(&self.pdf_file(&a.token, owner)?),
+            // Reads a file: `Core::group` runs it without the engine.
+            Call::PdfRead(_) => Err(internal("pdf.read runs through Core::pdf_read")),
             // The copy runs without the engine: `Core::group` sends `pdf.import` there.
             Call::PdfImport(_) => Err(internal("pdf.import runs through Core::pdf_import")),
             Call::BlobRead(a) => self.blob_read(a).map(|Binary(b)| Reply::Bytes(b)),

@@ -1307,7 +1307,9 @@ export type PdfFileInfo = {
  * - `pages` are the sizes pdf.js reported for the file, in page order: 1 to
  *   [`PDF_PAGES_MAX`] of them, each side [`PDF_SIDE_MIN`] to [`PDF_SIDE_MAX`] points, height
  *   per width within 1/[`PDF_ASPECT_MAX`] to [`PDF_ASPECT_MAX`]; otherwise
- *   `error.pdf_page_size` or `error.pdf_pages`, and nothing is stored.
+ *   `error.pdf_empty`, `error.pdf_pages` or `error.pdf_page_size`, and nothing is stored.
+ * - One import runs at a time: another one meanwhile gets `error.pdf_import_running`, and one
+ *   of a file whose import runs `error.file_busy` (both `conflict`), at once.
  * - The core copies the file into the blob store (BLAKE3) on a worker, not on its queue, and
  *   only after the arguments passed; the write of the pages is one step. The grant is used up
  *   when the pages are written.
@@ -1321,9 +1323,11 @@ export type PdfFileInfo = {
  *   the caller first lets the person choose the course, then imports as in Kurs.
  * - A portrait page sits like a landscape one: the full page width, as tall as its aspect ratio
  *   needs (A4 portrait about 1414 units).
- * - Errors: `error.file_token` (unknown or used grant; says nothing about any path),
+ * - Errors: `error.file_token` (unknown or used grant, or one of another window; says nothing
+ *   about any path),
  *   `error.pdf_unreadable` (the granted file cannot be read now), `error.pdf_invalid` (not a
- *   regular file or no `%PDF-` header), `error.pdf_too_large`, `error.pdf_pages`,
+ *   regular file, a link, or no `%PDF-` header), `error.pdf_too_large`, `error.pdf_empty`,
+ *   `error.pdf_pages`,
  *   `error.pdf_page_size`. An encrypted or broken PDF is pdf.js's to report
  *   (`PasswordException`, `InvalidPDFException`); the UI never sends its pages.
  * - One undo step (`edit.undo` takes the pages, and a new lecture, back).

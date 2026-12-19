@@ -1005,8 +1005,11 @@ dependencies = [
 name = "paigares-sync"
 version = "0.4.0-alpha.0"
 dependencies = [
+ "paigares-doc",
  "paigares-model",
  "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

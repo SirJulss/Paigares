@@ -58,12 +58,22 @@ fn import(
     token: &str,
     pages: &[PdfPageSize],
 ) -> Result<PdfImported, ApiError> {
-    core.run(&import_args(session, course, section, token, pages), None)
+    as_window(core, &import_args(session, course, section, token, pages))
+}
+
+/// Runs `op` as the window "main", which the files in these tests were dropped on.
+fn as_window<O>(core: &Core, op: &O) -> Result<O::Response, ApiError>
+where
+    O: paigares_model::ops::Operation,
+    O::Response: serde::de::DeserializeOwned,
+{
+    core.run_as("main", op, None)
 }
 
 fn bytes(core: &Core, name: &str, args: serde_json::Value) -> Result<Vec<u8>, ApiError> {
-    core.request(&Request::json(name, args))
-        .map(paigares_core::Reply::into_bytes)
+    let mut request = Request::json(name, args);
+    request.owner = Some("main".into());
+    core.request(&request).map(paigares_core::Reply::into_bytes)
 }
 
 fn read(core: &Core, blob: Hash, offset: u64, len: u32) -> Result<Vec<u8>, ApiError> {
@@ -91,7 +101,8 @@ fn slides_become_pages_with_their_aspect_ratio() {
     // pdf.js loads the granted file through the core before the import.
     let info = w
         .core
-        .run(
+        .run_as(
+            "main",
             &PdfFile {
                 token: token.clone(),
             },
@@ -305,7 +316,7 @@ fn a_new_lecture_comes_with_the_slides_in_one_undo_step() {
     let token = grant(&w.core, &path);
     let mut args = import_args(s, c.course, lecture, &token, &[SLIDE, A4]);
     args.new_lecture = true;
-    let done = w.core.run(&args, None).unwrap();
+    let done = as_window(&w.core, &args).unwrap();
     assert_eq!(done.created, 1);
     assert_eq!(done.pages[0], first_page_id(lecture));
     let course = w.core.run(&CourseGet { course: c.course }, None).unwrap();
@@ -320,7 +331,7 @@ fn a_new_lecture_comes_with_the_slides_in_one_undo_step() {
 
     // The same call again (a retry with a new drop) adds nothing.
     args.token = grant(&w.core, &path);
-    let again = w.core.run(&args, None).unwrap();
+    let again = as_window(&w.core, &args).unwrap();
     assert_eq!((again.created, again.pages), (0, done.pages.clone()));
 
     w.undo(s);
@@ -479,7 +490,7 @@ fn broken_and_hostile_files_are_refused_and_store_nothing() {
     let err = refused(&w, &path, &[]);
     assert_eq!(
         (err.code, key(&err)),
-        (ErrorCode::PayloadTooLarge, "error.pdf_pages")
+        (ErrorCode::BadRequest, "error.pdf_empty")
     );
 }
 
@@ -496,15 +507,13 @@ fn only_granted_files_can_be_read() {
             (ErrorCode::NotFound, "error.file_token")
         );
         assert!(err.params.is_empty());
-        let err = w
-            .core
-            .run(
-                &PdfFile {
-                    token: token.into(),
-                },
-                None,
-            )
-            .unwrap_err();
+        let err = as_window(
+            &w.core,
+            &PdfFile {
+                token: token.into(),
+            },
+        )
+        .unwrap_err();
         assert_eq!(key(&err), "error.file_token");
     }
     // The oldest of too many grants goes.
@@ -514,8 +523,72 @@ fn only_granted_files_can_be_read() {
     for _ in 0..paigares_model::pdf::FILE_GRANTS_MAX {
         grant(&w.core, &path);
     }
-    let err = w.core.run(&PdfFile { token: first }, None).unwrap_err();
+    let err = as_window(&w.core, &PdfFile { token: first }).unwrap_err();
     assert_eq!(key(&err), "error.file_token");
+}
+
+/// Security recheck of PR 34: a grant belongs to the window the file was dropped on, ends with
+/// it, and is the file as it was at the drop: opened once, never by its path again.
+#[test]
+fn a_grant_is_the_dropped_file_of_one_window() {
+    let w = World::new();
+    let s = w.session();
+    let c = w.course(s, "Fenster");
+    let dir = tempfile::tempdir().unwrap();
+    let first = tiny_pdf(&[(595, 842)]);
+    let path = write(dir.path(), "a.pdf", &first);
+
+    // Another window cannot use the token.
+    let token = grant(&w.core, &path);
+    let other = w.core.run_as(
+        "editor-2",
+        &PdfFile {
+            token: token.clone(),
+        },
+        None,
+    );
+    assert_eq!(key(&other.unwrap_err()), "error.file_token");
+    let args = import_args(s, c.course, c.section, &token, &[A4]);
+    assert_eq!(
+        key(&w.core.run_as("editor-2", &args, None).unwrap_err()),
+        "error.file_token"
+    );
+    assert_eq!(
+        key(&w.core.run(&args, None).unwrap_err()),
+        "error.file_token"
+    );
+
+    // The file is replaced at its path after the drop: the import stores what was dropped.
+    let swapped = write(dir.path(), "b.pdf", &tiny_pdf(&[(960, 540), (960, 540)]));
+    std::fs::rename(&swapped, &path).unwrap();
+    let info = as_window(
+        &w.core,
+        &PdfFile {
+            token: token.clone(),
+        },
+    )
+    .unwrap();
+    assert_eq!(info.size, first.len() as u64);
+    let done = as_window(&w.core, &args).unwrap();
+    assert_eq!(done.blob, Hash::of(&first));
+
+    // Closing the window ends its grants.
+    let token = grant(&w.core, &path);
+    w.core.release("main");
+    let err = as_window(&w.core, &PdfFile { token }).unwrap_err();
+    assert_eq!(key(&err), "error.file_token");
+}
+
+/// A link is not followed: the drop names the link, and a link can point anywhere.
+#[cfg(unix)]
+#[test]
+fn a_dropped_link_is_refused() {
+    let w = World::new();
+    let dir = tempfile::tempdir().unwrap();
+    let target = write(dir.path(), "real.pdf", &tiny_pdf(&[(595, 842)]));
+    let link = dir.path().join("link.pdf");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    assert_eq!(key(&refused(&w, &link, &[A4])), "error.pdf_invalid");
 }
 
 /// A drop reaches the windows as a token and a name, never as a path.
@@ -527,7 +600,18 @@ fn a_drop_is_announced_with_a_token() {
         let seen = seen.clone();
         Box::new(move |e| seen.lock().unwrap().push(e.clone()))
     };
-    w.core.subscribe(vec![Topic::Files], None, sink).unwrap();
+    w.core
+        .subscribe(vec![Topic::Files], Some("editor-2".into()), sink)
+        .unwrap();
+    // Another window hears nothing of the drop.
+    let elsewhere: Arc<std::sync::Mutex<Vec<Event>>> = Arc::default();
+    let other: paigares_core::EventSink = {
+        let elsewhere = elsewhere.clone();
+        Box::new(move |e| elsewhere.lock().unwrap().push(e.clone()))
+    };
+    w.core
+        .subscribe(vec![Topic::Files], Some("main".into()), other)
+        .unwrap();
     let dir = tempfile::tempdir().unwrap();
     let path = write(dir.path(), "Folien.pdf", &tiny_pdf(&[(595, 842)]));
     let token = w.core.grant_file(path.clone(), "editor-2");
@@ -544,6 +628,7 @@ fn a_drop_is_announced_with_a_token() {
     let json = serde_json::to_string(&events).unwrap();
     assert!(!json.contains(dir.path().to_str().unwrap()));
     assert_ne!(token, w.core.grant_file(path, "editor-2"));
+    assert!(elsewhere.lock().unwrap().is_empty());
 }
 
 #[test]
@@ -645,8 +730,12 @@ fn an_import_never_holds_the_queue() {
         .unwrap(),
     );
     let handle = CoreHandle::spawn(core.clone());
-    let call =
-        |name: &str, args: serde_json::Value| handle.call_blocking(Request::json(name, args));
+    let as_main = |name: &str, args: serde_json::Value| {
+        let mut request = Request::json(name, args);
+        request.owner = Some("main".into());
+        request
+    };
+    let call = |name: &str, args: serde_json::Value| handle.call_blocking(as_main(name, args));
     let s: SessionOpened = serde_json::from_value(
         call("session.open", serde_json::json!({}))
             .unwrap()
@@ -662,7 +751,7 @@ fn an_import_never_holds_the_queue() {
     )
     .unwrap();
     let token = core.grant_file(path.clone(), "main");
-    let import = handle.call(Request::json(
+    let import = handle.call(as_main(
         "pdf.import",
         serde_json::to_value(import_args(s.session, course, section, &token, &[SLIDE])).unwrap(),
     ));
@@ -680,6 +769,46 @@ fn an_import_never_holds_the_queue() {
         slowest < Duration::from_millis(500),
         "a call waited {slowest:?}"
     );
+}
+
+/// Security recheck of PR 34: one token, many imports at once. Only one may copy the file; the
+/// others are refused at once instead of copying 32 MiB each and failing afterwards.
+#[test]
+fn one_token_is_copied_once_however_many_imports_race() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut big = tiny_pdf(&[(960, 540)]);
+    big.resize(32 * 1024 * 1024, b' ');
+    let path = write(dir.path(), "big.pdf", &big);
+    let w = World::new();
+    let s = w.session();
+    let c = w.course(s, "Race");
+    let token = grant(&w.core, &path);
+    let args = import_args(s, c.course, c.section, &token, &[SLIDE]);
+    let barrier = std::sync::Barrier::new(8);
+    let results: Vec<Result<PdfImported, ApiError>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..8)
+            .map(|_| {
+                scope.spawn(|| {
+                    barrier.wait();
+                    as_window(&w.core, &args)
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    assert_eq!(
+        results.iter().filter(|r| r.is_ok()).count(),
+        1,
+        "{results:?}"
+    );
+    assert_eq!(
+        w.backing.blob_copies(),
+        1,
+        "the file was copied more than once"
+    );
+    for err in results.iter().filter_map(|r| r.as_ref().err()) {
+        assert_eq!(err.code, ErrorCode::Conflict, "{err:?}");
+    }
 }
 
 proptest! {

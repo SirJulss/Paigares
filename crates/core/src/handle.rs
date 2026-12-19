@@ -122,7 +122,7 @@ enum Message {
     ),
     Unsubscribe(u32),
     Release(String),
-    Grant(std::path::PathBuf, String),
+    Grant(crate::DroppedFile, String),
 }
 
 /// A handle to a core that runs on its own thread. Cheap to clone; the thread ends when the
@@ -197,28 +197,82 @@ impl CoreHandle {
         let _ = self.tx.send(Message::Release(owner.to_owned()));
     }
 
-    /// Grants a file dropped on the window `window` ([`Core::grant_file`]); the UI hears of it
-    /// through `file_dropped`. Never blocks the caller (the window's event loop).
+    /// Grants a file dropped on the window `window` ([`Core::grant_file`]); that window hears
+    /// of it through `file_dropped`. Never blocks the caller (the window's event loop) nor the
+    /// core: the file is opened on a thread of its own, which a hung mount holds alone.
     pub fn grant_file(&self, path: std::path::PathBuf, window: &str) {
-        let _ = self.tx.send(Message::Grant(path, window.to_owned()));
+        let tx = self.tx.clone();
+        let window = window.to_owned();
+        let spawned = std::thread::Builder::new()
+            .name("paigares-drop".into())
+            .spawn(move || {
+                let file = crate::open_dropped(&path);
+                let _ = tx.send(Message::Grant(file, window));
+            });
+        if let Err(e) = spawned {
+            eprintln!("paigares-core: no thread for a drop: {e}");
+        }
     }
 }
 
-/// Runs a call that holds the engine only for moments ([`Core::runs_alone`]: `pdf.import`
-/// copies a file of up to 256 MiB) on a worker of its own, so the queue goes on meanwhile.
-fn alone(core: &Arc<Core>, request: Request, resolver: Resolver<Result<Reply, ApiError>>) {
-    let core = core.clone();
-    let spawned = std::thread::Builder::new()
-        .name("paigares-import".into())
-        .spawn(move || resolver.resolve(core.request(&request)));
-    // Without a thread the resolver is dropped with the closure: the call answers `None`, which
-    // the caller turns into `unavailable`.
-    if let Err(e) = spawned {
-        eprintln!("paigares-core: no import thread: {e}");
+/// Runs the calls that read a file ([`Core::runs_alone`]) off the core's queue, so it goes on
+/// meanwhile: `pdf.read` on one reader thread, in order; `pdf.import` on a thread of its own,
+/// one at a time (another one meanwhile is refused at once, without a thread).
+struct Files {
+    core: Arc<Core>,
+    reads: Option<std::sync::mpsc::Sender<FileCall>>,
+}
+
+/// A file call and where its answer goes.
+type FileCall = (Request, Resolver<Result<Reply, ApiError>>);
+
+impl Files {
+    fn run(&mut self, request: Request, resolver: Resolver<Result<Reply, ApiError>>) {
+        if request.name == <paigares_model::pdf::PdfImport as paigares_model::ops::Operation>::NAME
+        {
+            if self.core.import_running() {
+                resolver.resolve(Err(ApiError::new(paigares_model::ErrorCode::Conflict)
+                    .with_key("error.pdf_import_running")));
+                return;
+            }
+            let core = self.core.clone();
+            // Without a thread the resolver is dropped with the closure: the call answers
+            // `None`, which the caller turns into `unavailable`.
+            if let Err(e) = std::thread::Builder::new()
+                .name("paigares-import".into())
+                .spawn(move || resolver.resolve(core.request(&request)))
+            {
+                eprintln!("paigares-core: no import thread: {e}");
+            }
+            return;
+        }
+        let tx = self.reads.get_or_insert_with(|| {
+            let (tx, rx) = std::sync::mpsc::channel::<FileCall>();
+            let core = self.core.clone();
+            let spawned = std::thread::Builder::new()
+                .name("paigares-files".into())
+                .spawn(move || {
+                    while let Ok((request, resolver)) = rx.recv() {
+                        resolver.resolve(core.request(&request));
+                    }
+                });
+            if let Err(e) = spawned {
+                eprintln!("paigares-core: no file thread: {e}");
+            }
+            tx
+        });
+        if let Err(std::sync::mpsc::SendError((_, resolver))) = tx.send((request, resolver)) {
+            drop(resolver);
+            self.reads = None;
+        }
     }
 }
 
 fn run(core: &Arc<Core>, rx: &Receiver<Message>) {
+    let mut files = Files {
+        core: core.clone(),
+        reads: None,
+    };
     let mut held: Option<Message> = None;
     loop {
         let first = match held.take() {
@@ -230,12 +284,12 @@ fn run(core: &Arc<Core>, rx: &Receiver<Message>) {
         };
         let (request, resolver) = match first {
             Message::Call(request, resolver) if Core::runs_alone(&request) => {
-                alone(core, request, resolver);
+                files.run(request, resolver);
                 continue;
             }
             Message::Call(request, resolver) => (request, resolver),
-            Message::Grant(path, window) => {
-                core.grant_file(path, &window);
+            Message::Grant(file, window) => {
+                core.grant_dropped(file, &window);
                 continue;
             }
             Message::Subscribe(topics, owner, sink, resolver) => {
@@ -256,14 +310,14 @@ fn run(core: &Arc<Core>, rx: &Receiver<Message>) {
         let (mut requests, mut resolvers) = (vec![request], vec![resolver]);
         while requests.len() < GROUP_MAX && started.elapsed() < GROUP_WINDOW {
             match rx.try_recv() {
-                Ok(Message::Call(request, resolver)) if Core::runs_alone(&request) => {
-                    alone(core, request, resolver);
-                }
-                Ok(Message::Call(request, resolver)) => {
+                Ok(Message::Call(request, resolver)) if !Core::runs_alone(&request) => {
                     requests.push(request);
                     resolvers.push(resolver);
                 }
-                // Subscriptions keep their place in the order of things: after this group.
+                // A call that reads a file and subscriptions keep their place in the order of
+                // things: after this group. A file call starts after the calls before it; the
+                // calls after it may finish before its copy does (its commit checks everything
+                // again).
                 Ok(other) => {
                     held = Some(other);
                     break;

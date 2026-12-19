@@ -36,7 +36,7 @@ getrandom = { workspace = true, optional = true }
 serde = { workspace = true, features = ["std"] }
 serde_json.workspace = true
 
-# O_NONBLOCK, so opening a dropped file that is a pipe cannot block the core (ADR-0040).
+# O_NONBLOCK and O_NOFOLLOW for opening a dropped file (ADR-0041; the flags of ADR-0040).
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
 
