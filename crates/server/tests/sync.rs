@@ -310,6 +310,53 @@ impl Device {
         ids
     }
 
+    /// Writes `n` strokes of random points, each about 300 KiB encoded: ink that does not
+    /// compress, to make a page of many MiB.
+    fn write_large(&self, page: DocId, n: usize) {
+        for chunk in 0..n.div_ceil(5) {
+            let records: Vec<InkRecord> = (0..5.min(n - 5 * chunk))
+                .map(|_| {
+                    let id = StrokeId(self.id());
+                    let mut g = self.ids.lock().unwrap();
+                    let mut s = synth::stroke(&mut g.1, 100.0, 200.0, 12.0, now_ms());
+                    let mut next = 0;
+                    s.points = (0..40_000)
+                        .map(|_| {
+                            // The first point is at 0; times never decrease.
+                            let t = next;
+                            next += 1 + g.1.range(0.0, 1000.0) as u32;
+                            paigares_ink::Point {
+                                x: g.1.range(0.0, 20_000.0) as i32,
+                                y: g.1.range(0.0, 28_000.0) as i32,
+                                pressure: g.1.range(0.0, 1023.0) as u16,
+                                t,
+                                ..paigares_ink::Point::default()
+                            }
+                        })
+                        .collect();
+                    s.dur = s.points.last().map_or(0, |p| p.t).div_ceil(2);
+                    let bytes = paigares_ink::encode(&s).unwrap();
+                    InkRecord::new(id, bytes)
+                })
+                .collect();
+            let batch = InkBatch {
+                page,
+                rev: 0,
+                records,
+            };
+            self.core
+                .run(
+                    &InkAdd {
+                        session: self.session(),
+                        page,
+                        new_page: None,
+                    },
+                    Some(&batch),
+                )
+                .unwrap();
+        }
+    }
+
     fn strokes(&self, page: DocId) -> Vec<StrokeId> {
         let mut ids: Vec<StrokeId> = self
             .core
@@ -694,11 +741,22 @@ async fn the_connection_cap_holds_under_concurrent_upgrades() {
     let code = server.code().await;
     let paired = server.pair(&code, "Laptop").await.unwrap();
     let attempts = (0..32).map(|_| server.connect(Some(&paired.token)));
-    let sockets: Vec<_> = futures_util::future::join_all(attempts)
-        .await
-        .into_iter()
-        .filter_map(Result::ok)
-        .collect();
+    let mut sockets = Vec::new();
+    for attempt in futures_util::future::join_all(attempts).await {
+        match attempt {
+            Ok(socket) => sockets.push(socket),
+            // Refused before the upgrade, so the app can tell it from a network error.
+            Err((status, envelope)) => {
+                assert_eq!(status, 429);
+                assert_eq!(envelope.error.msg_key, "error.too_many_connections");
+            }
+        }
+    }
+    assert!(
+        sockets.len() <= paigares_server::sync::CONNS_PER_DEVICE,
+        "{} upgrades for one device",
+        sockets.len()
+    );
     tokio::time::sleep(Duration::from_millis(500)).await;
     let open = server.connections().await;
     assert!(
@@ -821,5 +879,56 @@ async fn a_silent_connection_is_closed() {
     .await;
     assert!(closed.is_ok(), "the silent connection stays open");
     server.connections_reach(0).await;
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_fresh_device_catches_up_on_four_large_pages() {
+    let (_dir, server, account) = setup().await;
+    let writer = Device::new(31);
+    writer.adopt(&account);
+    let pages: Vec<DocId> = (0..4)
+        .map(|i| {
+            let page = writer.course(&format!("Kurs {i}")).page;
+            // About 14 MiB each, just under one batch.
+            writer.write_large(page, 46);
+            page
+        })
+        .collect();
+    let expected: Vec<Vec<StrokeId>> = pages.iter().map(|p| writer.strokes(*p)).collect();
+
+    let code = server.code().await;
+    let paired = server.pair(&code, "Writer").await.unwrap();
+    let socket = server.connect(Some(&paired.token)).await.unwrap();
+    let (_writer_stop, writer_task) = online(&writer, socket, 0x51);
+
+    let code = server.code().await;
+    let paired = server.pair(&code, "Reader").await.unwrap();
+    let reader = Device::new(32);
+    reader.adopt(&paired.account);
+    let socket = server.connect(Some(&paired.token)).await.unwrap();
+    let (_reader_stop, reader_task) = online(&reader, socket, 0x52);
+
+    // Reading 15 MiB pages back is slow in a debug build: look only at pages still missing,
+    // and only every two seconds, so the test does not slow the device it watches.
+    let deadline = Instant::now() + Duration::from_secs(240);
+    let mut missing: Vec<usize> = (0..pages.len()).collect();
+    loop {
+        missing.retain(|&i| reader.strokes(pages[i]) != expected[i]);
+        if missing.is_empty() {
+            break;
+        }
+        assert!(!writer_task.is_finished(), "the writer's connection ended");
+        assert!(
+            !reader_task.is_finished(),
+            "the reader's connection ended: {:?}",
+            reader_task.await
+        );
+        assert!(
+            Instant::now() < deadline,
+            "pages {missing:?} of four did not arrive"
+        );
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
     server.stop().await;
 }

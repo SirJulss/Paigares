@@ -19,6 +19,10 @@
 //!   batches being joined at most twice the largest batch ([`Inbox::max_bytes`]).
 //! - **Push:** after a change, every other connection joined to the document gets what it
 //!   lacks; connections that may read it but have not joined get `DocChanged`.
+//! - **Pacing:** the embedder reports the bytes still queued for each connection
+//!   ([`Hub::backlog`]). No new batch starts while more than one largest batch waits, and a
+//!   batch is not sent again while anything waits, so a slow but live device gets its
+//!   documents one after another instead of a backlog the hub made itself.
 
 use std::collections::BTreeMap;
 
@@ -201,6 +205,20 @@ struct Conn {
     byte_budget: Bucket,
     join_budget: Bucket,
     batches: Batches,
+    /// Bytes queued for the connection and not yet taken by its socket: what the embedder
+    /// last reported, plus the batches started since.
+    backlog: usize,
+}
+
+/// Bytes of the batches among `frames`, for the backlog.
+fn batch_bytes(frames: &[Frame]) -> usize {
+    frames
+        .iter()
+        .map(|f| match f {
+            Frame::Update { bytes, .. } => bytes.len(),
+            _ => 0,
+        })
+        .sum()
 }
 
 /// The server side of all sync connections.
@@ -287,8 +305,18 @@ impl Hub {
                     now,
                 ),
                 batches: Batches::new(self.cfg.part_bytes),
+                backlog: 0,
             },
         );
+    }
+
+    /// The bytes queued for `conn` that its socket has not taken yet. The embedder reports
+    /// this before each call; the hub starts no new batch while more than one largest batch
+    /// waits, and sends none again while anything waits.
+    pub fn backlog(&mut self, conn: ConnId, bytes: usize) {
+        if let Some(c) = self.conns.get_mut(&conn) {
+            c.backlog = bytes;
+        }
     }
 
     /// A connection ended.
@@ -315,9 +343,19 @@ impl Hub {
                 ConnPhase::Open => {
                     c.inbox.expire(now);
                     for (doc, link) in &mut c.links {
-                        link.expire(now);
-                        for f in link.flush(*doc, store, &mut c.batches, now) {
-                            out.push(send(id, f));
+                        if c.backlog > 0 {
+                            // A batch still on its way out was not lost: its clock starts once
+                            // the queue is empty.
+                            if let Some(flight) = &mut link.flight {
+                                flight.at = now;
+                            }
+                        } else {
+                            link.expire(now);
+                        }
+                        if c.backlog <= MAX_BATCH_BYTES {
+                            let frames = link.flush(*doc, store, &mut c.batches, now);
+                            c.backlog += batch_bytes(&frames);
+                            out.extend(frames.into_iter().map(|f| send(id, f)));
                         }
                     }
                 }
@@ -457,8 +495,10 @@ impl Hub {
                         vv: encode_vv(&ours),
                     },
                 ));
-                for f in link.flush(doc, store, &mut c.batches, now) {
-                    out.push(send(conn, f));
+                if c.backlog <= MAX_BATCH_BYTES {
+                    let frames = link.flush(doc, store, &mut c.batches, now);
+                    c.backlog += batch_bytes(&frames);
+                    out.extend(frames.into_iter().map(|f| send(conn, f)));
                 }
             }
             Frame::Update {
@@ -536,8 +576,10 @@ impl Hub {
                                 link.learn(&end);
                             }
                             out.push(send(conn, Frame::Ack { doc, batch }));
-                            for f in link.flush(doc, store, &mut c.batches, now) {
-                                out.push(send(conn, f));
+                            if c.backlog <= MAX_BATCH_BYTES {
+                                let frames = link.flush(doc, store, &mut c.batches, now);
+                                c.backlog += batch_bytes(&frames);
+                                out.extend(frames.into_iter().map(|f| send(conn, f)));
                             }
                         }
                         if changed {
@@ -565,10 +607,11 @@ impl Hub {
             Frame::Ack { doc, batch } => {
                 if let Some(link) = c.links.get_mut(&doc)
                     && link.acked(batch)
+                    && c.backlog <= MAX_BATCH_BYTES
                 {
-                    for f in link.flush(doc, store, &mut c.batches, now) {
-                        out.push(send(conn, f));
-                    }
+                    let frames = link.flush(doc, store, &mut c.batches, now);
+                    c.backlog += batch_bytes(&frames);
+                    out.extend(frames.into_iter().map(|f| send(conn, f)));
                 }
             }
             Frame::Want { doc, vv } => {
@@ -578,8 +621,10 @@ impl Hub {
                 if let Some(link) = c.links.get_mut(&doc) {
                     link.peer = Some(vv);
                     link.flight = None;
-                    for f in link.flush(doc, store, &mut c.batches, now) {
-                        out.push(send(conn, f));
+                    if c.backlog <= MAX_BATCH_BYTES {
+                        let frames = link.flush(doc, store, &mut c.batches, now);
+                        c.backlog += batch_bytes(&frames);
+                        out.extend(frames.into_iter().map(|f| send(conn, f)));
                     }
                 }
             }
@@ -626,8 +671,10 @@ impl Hub {
             }
             match c.links.get_mut(&doc) {
                 Some(link) if link.joined => {
-                    for f in link.flush(doc, store, &mut c.batches, now) {
-                        out.push(send(id, f));
+                    if c.backlog <= MAX_BATCH_BYTES {
+                        let frames = link.flush(doc, store, &mut c.batches, now);
+                        c.backlog += batch_bytes(&frames);
+                        out.extend(frames.into_iter().map(|f| send(id, f)));
                     }
                 }
                 _ => {
