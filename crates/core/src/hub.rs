@@ -118,6 +118,9 @@ impl HubCore {
     /// Opens the hub on `<dir>/paigares.sqlite`, creating the directory and the database.
     #[cfg(feature = "native")]
     pub fn open_dir(dir: &std::path::Path) -> Result<HubCore, ApiError> {
+        // A restore that stopped between its two renames is finished, never replaced by an
+        // empty hub (`crate::backup`).
+        crate::backup::finish_restore(dir)?;
         crate::private_dir(dir).map_err(internal)?;
         let backing = crate::SqliteBacking::open(&dir.join(HUB_DATABASE_FILE)).map_err(internal)?;
         HubCore::open(
