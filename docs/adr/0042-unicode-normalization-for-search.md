@@ -1,4 +1,4 @@
-# ADR-0041: `unicode-normalization` for search
+# ADR-0042: `unicode-normalization` for search
 
 **Status:** Accepted
 
