@@ -1,6 +1,6 @@
 # Architecture decision records
 
-ADR-0001 to ADR-0033 follow the ADR list in [architecture §14](../design/architecture.md); ADR-0034, ADR-0035 and ADR-0036 come from the plan (section "Architektur": "ADR-Index"; ADR-0036 from the decisions of 13 December 2026). ADR-0037 to ADR-0039 record decisions of the Test 1 build that differ from Accepted or Proposed ADRs; ADR-0040 and ADR-0043 record dependencies of the Test 2 build. Each record uses the ADR format of the `engineering:architecture` skill, kept short: status, date, deciders, context, decision, spike, options, consequences, action items and links.
+ADR-0001 to ADR-0033 follow the ADR list in [architecture §14](../design/architecture.md); ADR-0034, ADR-0035 and ADR-0036 come from the plan (section "Architektur": "ADR-Index"; ADR-0036 from the decisions of 13 December 2026). ADR-0037 to ADR-0039 record decisions of the Test 1 build that differ from Accepted or Proposed ADRs; ADR-0040 and ADR-0044 record dependencies of the Test 2 build. Each record uses the ADR format of the `engineering:architecture` skill, kept short: status, date, deciders, context, decision, spike, options, consequences, action items and links.
 
 ## Status
 
@@ -51,7 +51,7 @@ ADR-0001 to ADR-0033 follow the ADR list in [architecture §14](../design/archit
 | [0038](0038-undo-journal-and-session-replicas.md) | Undo as a key journal over session replicas | Accepted | |
 | [0039](0039-ipc-surface-test1.md) | The IPC surface of Test 1 | Accepted for desktop | |
 | [0040](0040-libc-for-safe-opens.md) | `libc` for opening untrusted files without following links | Accepted | |
-| [0043](0043-libc-in-store-for-backup-files.md) | `libc` in `paigares-store` for opening backup files | Accepted | |
+| [0044](0044-libc-in-store-for-backup-files.md) | `libc` in `paigares-store` for opening backup files | Accepted; extends ADR-0040 | |
 
 Every spike of the plan settles at least one ADR; [`docs/spikes.md`](../spikes.md) has the exit criteria, fallbacks and what each spike needs from the owner.
 
@@ -64,7 +64,7 @@ Every spike of the plan settles at least one ADR; [`docs/spikes.md`](../spikes.m
 
 ## Writing a new ADR
 
-- Take the next free number (ADR-0044), name the file `NNNN-short-title.md`, use the format of the existing records and add it to the index above.
+- Take the next free number (ADR-0045), name the file `NNNN-short-title.md`, use the format of the existing records and add it to the index above.
 - Label the pull request `adr`.
 - A spike result is recorded in the existing ADR, not in a new one.
 - Raising a performance ceiling in [`docs/budgets.md`](../budgets.md) needs an ADR (process §2).
