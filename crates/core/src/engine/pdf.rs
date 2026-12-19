@@ -117,14 +117,16 @@ fn open(path: &Path) -> Result<Opened, ApiError> {
         // FILE_FLAG_OPEN_REPARSE_POINT: a link is opened itself, and is not a file.
         options.custom_flags(0x0020_0000);
     }
-    let mut file = options.open(path).map_err(|e| {
-        // ELOOP: the last part of the path is a link.
-        #[cfg(unix)]
-        if e.raw_os_error() == Some(libc::ELOOP) {
-            return not_a_pdf();
-        }
-        unreadable()
-    })?;
+    // An open that fails on something that is not a regular file (a directory, which Windows
+    // does not open at all; a link, which `O_NOFOLLOW` refuses) is "not a PDF" on every
+    // platform; only a missing or unreadable file is "unreadable". The look at the path only
+    // names the error: the file is refused either way.
+    let mut file = options
+        .open(path)
+        .map_err(|_| match std::fs::symlink_metadata(path) {
+            Ok(meta) if !meta.is_file() => not_a_pdf(),
+            _ => unreadable(),
+        })?;
     let meta = file.metadata().map_err(|_| unreadable())?;
     if !meta.is_file() {
         return Err(not_a_pdf());
