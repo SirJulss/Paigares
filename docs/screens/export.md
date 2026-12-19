@@ -146,7 +146,7 @@ Checks: du-form; buttons name the result ("PDF exportieren"); no "OK"; no middle
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `export.open` | Exportieren… / Export… | file-down | Mod+Shift+E | W | menu | menu | menu | editor, from Test 3 |
 | `export.format` | (the four formats) | – | arrow keys | W | content | content | content | open |
-| `export.all` | Alles exportieren / All pages | – | Mod+A in the grid | W | content | content | content | open |
+| `export.all` | Alles exportieren / Export everything | – | Mod+A in the grid | W | content | content | content | open |
 | `export.page` | Seite {n} / Page {n} | – | Space | W | row | row | row | open |
 | `export.run` | PDF exportieren / … | file-down | Mod+Enter | W | content | content | content | open |
 | `export.checkFirst` | Zuerst prüfen / Check first | – | – | W | content | content | content | the note shows |

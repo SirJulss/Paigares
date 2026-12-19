@@ -53,7 +53,7 @@ Test 1 has no reading mode (it needs the Reinschrift), so the editor is in write
 
 - **The phone keeps two writing tools**, as the plan's "Handy 2" did: Stift and Textmarker are exactly those two.
 - **Reinschrift is in ⋮ on compact** until the phone's reading mode has its spec (open question 2): with it in the bar, 8 controls of 48 dp plus the gaps overflow a 360 px phone.
-- **"+" is in ⋮ on compact** (the plan's compact ⋮ already holds "Hinzufügen"): with "+" in the bar, compact would have 9 controls with Wiederholen, one over the budget of 8. Default, owner may change: placing images is a desk and tablet job.
+- **"+" is in ⋮ on compact** (the plan's compact ⋮ already holds "Hinzufügen"): with "+" in the bar, compact would have 8 controls with Wiederholen, and 8 targets of 48 dp plus the gaps overflow a 360 px phone. Default, owner may change: placing images is a desk and tablet job.
 - Lasso, Seitenübersicht and zoom are in ⋮. While the Lasso is the tool and nothing is selected, ⋮ shows the pressed look (accent background; its description "Lasso ist an"), so the bar says which tool is active. Once a selection exists, the selection toolbar starts with the Lasso, pressed (pressing it ends the selection and returns to the tool used before), and ⋮ is plain again: one pressed Lasso on screen, not two.
 - **Reinschrift on compact** (⋮ › Reinschrift) opens the panel full screen (E2: on compact a panel becomes a sheet). Its header has only Schließen; Vollbild does not exist there. The phone's reading mode of the plan (Reinschrift first, bottom bar Schreiben, Inhalt, Suchen, Foto, Mehr) is a screen of its own, specified once Test 3 brings the Reinschrift (open question 2).
 - The toast sits 8 dp above the bottom bar.
@@ -258,7 +258,7 @@ and `budget.test.ts` lists it next to `course.create`. When the "+" popover gain
 | Width class | Controls at rest | Budget |
 | --- | --- | --- |
 | Compact | 6, 7 with Wiederholen (also from Test 3: "+" and Reinschrift are in ⋮) | ≤ 8 |
-| Medium | until Test 3: 7, 8 with Wiederholen; from Test 3: 9, 10 with Wiederholen; with the panel open plus its 2 (Vollbild, Schließen) | ≤ 12 |
+| Medium | until Test 3: 7, 8 with Wiederholen; from Test 3: 9, 10 with Wiederholen; with the panel open plus its 2 (Vollbild, Schließen); below 720 dp the open panel is a full-screen sheet with only Schließen, covering the bar (1 control) | ≤ 12 |
 | Expanded | as medium | ≤ 12 |
 | Selection toolbar; Stift popover; Textmarker popover; eraser popover; "+" popover; ⋮ | 4 (5 on compact with the Lasso); 1 control + content choices; content choices; content choices; 2 content choices; 11 from Test 3 (view block 4, Suchen, Einfügen, Exportieren…, Mit dem Finger schreiben, two trash entries, Einstellungen); 14 on compact (plus Lasso, Hinzufügen… and Reinschrift) | ≤ 6 (menus exempt) |
 
