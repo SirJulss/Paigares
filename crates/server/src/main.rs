@@ -5,7 +5,13 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Args, Parser, Subcommand};
-use paigares_server::{AppState, Config, Listen, bind, router, serve};
+use paigares_model::DeviceId;
+use paigares_model::hub::{
+    AccountCreate, AccountInfo, DeviceInfo, DeviceList, DeviceRevoke, HubCall, PairCode,
+    PairCodeCreate,
+};
+use paigares_server::admin::{self, AdminError};
+use paigares_server::{AppState, Config, Listen, bind, run};
 use tracing_subscriber::EnvFilter;
 
 /// The Paigares home server: syncs your devices, serves the web UI and can read handwriting.
@@ -36,6 +42,14 @@ enum Command {
     /// Check a backup, then make it the data directory. Close the app or stop the server on
     /// that directory first.
     Restore(RestoreArgs),
+    /// The owner account of the running server.
+    #[command(subcommand)]
+    User(UserCommand),
+    /// Show a pairing code for a new device: valid for 10 minutes and one device.
+    Pair(ConfigArgs),
+    /// The paired devices of the running server.
+    #[command(subcommand)]
+    Device(DeviceCommand),
 }
 
 #[derive(Debug, Args)]
@@ -68,6 +82,42 @@ struct RestoreArgs {
     /// `<DATA>.before-restore-<time>`, never deleted.
     #[arg(long)]
     replace: bool,
+}
+
+#[derive(Debug, Subcommand)]
+enum UserCommand {
+    /// Create the owner account; a server has one.
+    Add {
+        /// The owner's name.
+        #[arg(long)]
+        name: String,
+        #[command(flatten)]
+        config: ConfigArgs,
+    },
+    /// Show the owner account.
+    Show(ConfigArgs),
+}
+
+#[derive(Debug, Subcommand)]
+enum DeviceCommand {
+    /// List the paired devices.
+    List(ConfigArgs),
+    /// Revoke a device: its token stops working and its connections end. Its notes stay on it.
+    Revoke {
+        /// The device id, as `device list` shows it.
+        #[arg(value_name = "DEVICE")]
+        device: String,
+        #[command(flatten)]
+        config: ConfigArgs,
+    },
+}
+
+/// Which server: the one whose data directory the configuration names.
+#[derive(Debug, Args)]
+struct ConfigArgs {
+    /// Configuration file [default: /data/paigares.toml, if it exists].
+    #[arg(long, value_name = "FILE")]
+    config: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]
@@ -107,6 +157,53 @@ fn main() -> ExitCode {
         Command::Backup(args) => run_backup(args),
         Command::Verify(args) => run_verify(args),
         Command::Restore(args) => run_restore(args),
+        Command::User(UserCommand::Add { name, config }) => {
+            let call = HubCall::AccountCreate(AccountCreate { name });
+            admin_run(&config, &call, |v: AccountInfo| {
+                println!("Account created for {} (user {}).", v.name, v.user);
+                println!("Pair a device with `paigares pair`.");
+            })
+        }
+        Command::User(UserCommand::Show(config)) => {
+            let call = HubCall::AccountGet(paigares_model::hub::AccountGet {});
+            admin_run(&config, &call, |v: Option<AccountInfo>| match v {
+                Some(a) => println!("{} (user {}, library {})", a.name, a.user, a.library),
+                None => println!("No account yet: create it with `paigares user add`."),
+            })
+        }
+        Command::Pair(config) => {
+            let call = HubCall::PairCodeCreate(PairCodeCreate {});
+            admin_run(&config, &call, |v: PairCode| {
+                println!("{}", v.code);
+                println!("Type this code on the new device within 10 minutes. It works once.");
+            })
+        }
+        Command::Device(DeviceCommand::List(config)) => {
+            let call = HubCall::DeviceList(DeviceList {});
+            admin_run(&config, &call, |v: Vec<DeviceInfo>| {
+                if v.is_empty() {
+                    println!("No devices yet: pair one with `paigares pair`.");
+                }
+                for d in v {
+                    let state = if d.revoked.is_some() {
+                        "revoked"
+                    } else {
+                        "active"
+                    };
+                    println!("{}  {:<8}  {:<7}  {}", d.id, d.platform, state, d.name);
+                }
+            })
+        }
+        Command::Device(DeviceCommand::Revoke { device, config }) => {
+            let Ok(device) = device.trim().parse::<DeviceId>() else {
+                eprintln!("paigares: {device:?} is not a device id; see `paigares device list`");
+                return ExitCode::from(2);
+            };
+            let call = HubCall::DeviceRevoke(DeviceRevoke { device });
+            admin_run(&config, &call, |v: DeviceInfo| {
+                println!("Revoked {} ({}).", v.id, v.name);
+            })
+        }
     }
 }
 
@@ -223,6 +320,51 @@ fn run_restore(args: RestoreArgs) -> ExitCode {
     }
 }
 
+/// Loads the configuration like `serve` does: the file, then the environment.
+fn load_config(path: Option<&std::path::Path>) -> Result<Config, String> {
+    // Variables that are not valid UTF-8 cannot be overrides; skip them instead of panicking.
+    let env: BTreeMap<String, String> = std::env::vars_os()
+        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+        .collect();
+    Config::load(path, &env).map_err(|e| e.to_string())
+}
+
+/// Runs an operation on the running server and prints its answer. Exit codes: 0 done, 1
+/// refused, 2 no server or a broken answer.
+fn admin_run<T: serde::de::DeserializeOwned>(
+    args: &ConfigArgs,
+    call: &HubCall,
+    print: impl FnOnce(T),
+) -> ExitCode {
+    let config = match load_config(args.config.as_deref()) {
+        Ok(config) => config,
+        Err(e) => {
+            eprintln!("paigares: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    match admin::call(&config.server.data_dir, call) {
+        Ok(value) => match serde_json::from_value(value) {
+            Ok(v) => {
+                print(v);
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("paigares: the server's answer is broken: {e}");
+                ExitCode::from(2)
+            }
+        },
+        Err(AdminError::Refused(e)) => {
+            eprintln!("paigares: {} {:?}", e.msg_key, e.params);
+            ExitCode::FAILURE
+        }
+        Err(e) => {
+            eprintln!("paigares: {e}");
+            ExitCode::from(2)
+        }
+    }
+}
+
 /// Exit codes: 0 when the result matches the 0.3 data, 1 when the report has an error
 /// deviation, 2 when the import could not run.
 fn run_import(args: ImportArgs) -> ExitCode {
@@ -266,11 +408,7 @@ fn run_import(args: ImportArgs) -> ExitCode {
 }
 
 fn run_serve(args: ServeArgs) -> ExitCode {
-    // Variables that are not valid UTF-8 cannot be overrides; skip them instead of panicking.
-    let env: BTreeMap<String, String> = std::env::vars_os()
-        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
-        .collect();
-    let mut config = match Config::load(args.config.as_deref(), &env) {
+    let mut config = match load_config(args.config.as_deref()) {
         Ok(config) => config,
         Err(e) => {
             eprintln!("paigares: {e}");
@@ -317,8 +455,7 @@ fn run_serve(args: ServeArgs) -> ExitCode {
             "paigares {} serving",
             env!("CARGO_PKG_VERSION"),
         );
-        let app = router(state);
-        serve(bound, app, shutdown_signal())
+        run(state, bound, shutdown_signal())
             .await
             .map_err(|e| format!("server stopped: {e}"))
     });

@@ -1,0 +1,400 @@
+//! The home server's account, pairing and devices (`paigares_model::hub`), and what of the
+//! hub survives a restart: account, devices, revocations and the peer table.
+
+mod support;
+
+use std::sync::Arc;
+
+use paigares_core::{Env, HubCore, HubOptions, ManualEnv, MemoryBacking};
+use paigares_doc::loro::{LoroDoc, VersionVector};
+use paigares_model::hub::*;
+use paigares_model::{DeviceId, ErrorCode, Id, Role};
+use paigares_sync::{Author, HubStore, Imported, Source};
+use support::{START_MS, World, key};
+
+struct Server {
+    hub: HubCore,
+    backing: MemoryBacking,
+    env: Arc<ManualEnv>,
+}
+
+impl Server {
+    fn new() -> Server {
+        let env = Arc::new(ManualEnv::new(3, START_MS));
+        let backing = MemoryBacking::new();
+        let hub = HubCore::open(
+            Box::new(backing.clone()),
+            env.clone(),
+            HubOptions::default(),
+        )
+        .unwrap();
+        Server { hub, backing, env }
+    }
+
+    /// The process ends and starts again on the same storage.
+    fn restart(&mut self) {
+        self.hub = HubCore::open(
+            Box::new(self.backing.clone()),
+            self.env.clone(),
+            HubOptions::default(),
+        )
+        .unwrap();
+    }
+
+    fn with_account() -> Server {
+        let mut s = Server::new();
+        s.hub
+            .account_create(&AccountCreate {
+                name: "Owner".into(),
+            })
+            .unwrap();
+        s
+    }
+
+    fn code(&mut self) -> String {
+        self.hub.pair_code(&PairCodeCreate {}).unwrap().code
+    }
+
+    fn exchange(&mut self, code: &str, source: &str) -> Result<Paired, paigares_model::ApiError> {
+        self.hub.pair_exchange(
+            &PairExchange {
+                code: code.into(),
+                name: "Laptop".into(),
+                platform: "linux".into(),
+            },
+            source,
+        )
+    }
+}
+
+/// A code that is well formed but was never made: the last character changed.
+fn other(code: &str) -> String {
+    let mut c: Vec<char> = code.chars().collect();
+    let last = c.len() - 1;
+    c[last] = if c[last] == 'A' { 'B' } else { 'A' };
+    c.into_iter().collect()
+}
+
+#[test]
+fn one_account_survives_a_restart() {
+    let mut s = Server::new();
+    assert_eq!(s.hub.account(), None);
+    let err = s.hub.pair_code(&PairCodeCreate {}).unwrap_err();
+    assert_eq!(key(&err), "error.no_account");
+    let err = s
+        .hub
+        .account_create(&AccountCreate { name: " ".into() })
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::BadRequest);
+    let account = s
+        .hub
+        .account_create(&AccountCreate {
+            name: " Owner ".into(),
+        })
+        .unwrap();
+    assert_eq!(account.name, "Owner");
+    assert_ne!(account.library, account.private);
+    let again = s
+        .hub
+        .account_create(&AccountCreate {
+            name: "Second".into(),
+        })
+        .unwrap_err();
+    assert_eq!(key(&again), "error.account_exists");
+    s.restart();
+    assert_eq!(s.hub.account(), Some(account.clone()));
+    // Only the owner gets a role.
+    assert_eq!(s.hub.role(account.user, account.library), Some(Role::Owner));
+    let stranger = paigares_model::UserId(Id::from_u128(9));
+    assert_eq!(s.hub.role(stranger, account.library), None);
+}
+
+#[test]
+fn a_code_pairs_one_device_once() {
+    let mut s = Server::with_account();
+    let code = s.code();
+    assert_eq!(code.len(), 9);
+    assert_eq!(&code[4..5], "-");
+    assert!(
+        normalize_code(&code)
+            .bytes()
+            .all(|b| PAIR_CODE_ALPHABET.contains(&b))
+    );
+
+    let wrong = s.exchange(&other(&code), "local").unwrap_err();
+    assert_eq!(wrong.code, ErrorCode::Unauthorized);
+    assert_eq!(key(&wrong), "error.pair_code_invalid");
+    assert_eq!(
+        wrong.params.get("tries_left"),
+        Some(&paigares_model::ErrorParam::from(PAIR_FAILURES_SHORT - 1))
+    );
+
+    // Case, spaces and the dash do not matter.
+    let typed = format!(" {} ", code.to_lowercase().replace('-', " "));
+    let paired = s.exchange(&typed, "local").unwrap();
+    assert!(paired.token.starts_with(TOKEN_PREFIX));
+    assert_eq!(paired.token.len(), TOKEN_PREFIX.len() + 43);
+    assert_eq!(Some(paired.account.clone()), s.hub.account());
+
+    let reused = s.exchange(&code, "local").unwrap_err();
+    assert_eq!(key(&reused), "error.pair_code_used");
+
+    let who = s
+        .hub
+        .device_auth(&DeviceAuth {
+            token: paired.token.clone(),
+        })
+        .unwrap();
+    assert_eq!(who.device, paired.device);
+    assert_eq!(who.user, paired.account.user);
+    let devices = s.hub.devices();
+    assert_eq!(devices.len(), 1);
+    assert_eq!(devices[0].name, "Laptop");
+    assert_eq!(devices[0].platform, "linux");
+}
+
+#[test]
+fn bad_names_do_not_use_up_the_code() {
+    let mut s = Server::with_account();
+    let code = s.code();
+    let err = s
+        .hub
+        .pair_exchange(
+            &PairExchange {
+                code: code.clone(),
+                name: "\n".into(),
+                platform: "linux".into(),
+            },
+            "local",
+        )
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::BadRequest);
+    let err = s
+        .hub
+        .pair_exchange(
+            &PairExchange {
+                code: code.clone(),
+                name: "Phone".into(),
+                platform: "Android OS".into(),
+            },
+            "local",
+        )
+        .unwrap_err();
+    assert_eq!(key(&err), "error.platform_invalid");
+    assert!(s.exchange(&code, "local").is_ok());
+}
+
+#[test]
+fn a_code_expires_after_ten_minutes() {
+    let mut s = Server::with_account();
+    let code = s.code();
+    s.env.advance(PAIR_CODE_TTL_MS);
+    let err = s.exchange(&code, "local").unwrap_err();
+    assert_eq!(key(&err), "error.pair_code_expired");
+}
+
+#[test]
+fn a_restart_voids_waiting_codes() {
+    let mut s = Server::with_account();
+    let code = s.code();
+    s.restart();
+    assert_eq!(
+        key(&s.exchange(&code, "local").unwrap_err()),
+        "error.pair_code_invalid"
+    );
+}
+
+#[test]
+fn wrong_codes_never_void_waiting_codes() {
+    // 0.3 voided every code after 20 failures, so anyone could stop pairing.
+    let mut s = Server::with_account();
+    let code = s.code();
+    for i in 0..30 {
+        let _ = s.exchange(&other(&code), &format!("attacker {i}"));
+    }
+    assert!(s.exchange(&code, "local").is_ok());
+}
+
+#[test]
+fn failed_exchanges_are_limited_per_source() {
+    let mut s = Server::with_account();
+    let code = s.code();
+    for _ in 0..PAIR_FAILURES_SHORT {
+        let err = s.exchange(&other(&code), "local").unwrap_err();
+        assert_eq!(err.code, ErrorCode::Unauthorized);
+    }
+    // Even the right code waits now, or the limit would not limit guessing.
+    let limited = s.exchange(&code, "local").unwrap_err();
+    assert_eq!(limited.code, ErrorCode::RateLimited);
+    assert_eq!(key(&limited), "error.pair_rate_limited");
+    assert_eq!(
+        limited
+            .params
+            .get("retry_after_s")
+            .map(|p| format!("{p:?}")),
+        Some(format!(
+            "{:?}",
+            paigares_model::ErrorParam::from(PAIR_SHORT_WINDOW_MS / 1000)
+        ))
+    );
+    // Another source is not affected.
+    assert!(s.exchange(&code, "elsewhere").is_ok());
+
+    // After the short window, five more tries, up to 20 in an hour.
+    let code = s.code();
+    let mut failures = PAIR_FAILURES_SHORT;
+    while failures < PAIR_FAILURES_LONG {
+        s.env.advance(PAIR_SHORT_WINDOW_MS);
+        let fresh = s.code();
+        for _ in 0..PAIR_FAILURES_SHORT {
+            assert_eq!(
+                s.exchange(&other(&fresh), "local").unwrap_err().code,
+                ErrorCode::Unauthorized
+            );
+            failures += 1;
+        }
+    }
+    s.env.advance(PAIR_SHORT_WINDOW_MS);
+    let fresh = s.code();
+    let err = s.exchange(&fresh, "local").unwrap_err();
+    assert_eq!(err.code, ErrorCode::RateLimited, "20 failures in an hour");
+    s.env.advance(PAIR_LONG_WINDOW_MS);
+    let fresh = s.code();
+    assert!(s.exchange(&fresh, "local").is_ok());
+    drop(code);
+}
+
+#[test]
+fn a_revoked_token_is_refused_also_after_a_restart() {
+    let mut s = Server::with_account();
+    let code = s.code();
+    let laptop = s.exchange(&code, "local").unwrap();
+    let code = s.code();
+    let phone = s.exchange(&code, "local").unwrap();
+    assert_ne!(laptop.token, phone.token);
+    assert_ne!(laptop.device, phone.device);
+
+    let unknown = s
+        .hub
+        .device_auth(&DeviceAuth {
+            token: format!("{TOKEN_PREFIX}{}", "A".repeat(43)),
+        })
+        .unwrap_err();
+    assert_eq!(key(&unknown), "error.token_invalid");
+
+    let revoked = s
+        .hub
+        .device_revoke(&DeviceRevoke {
+            device: laptop.device,
+        })
+        .unwrap();
+    assert!(revoked.revoked.is_some());
+    let err = s
+        .hub
+        .device_auth(&DeviceAuth {
+            token: laptop.token.clone(),
+        })
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::Unauthorized);
+    assert_eq!(key(&err), "error.device_revoked");
+
+    s.restart();
+    assert_eq!(
+        key(&s
+            .hub
+            .device_auth(&DeviceAuth {
+                token: laptop.token.clone()
+            })
+            .unwrap_err()),
+        "error.device_revoked"
+    );
+    assert_eq!(
+        s.hub
+            .device_auth(&DeviceAuth {
+                token: phone.token.clone()
+            })
+            .unwrap()
+            .device,
+        phone.device
+    );
+    let missing = s
+        .hub
+        .device_revoke(&DeviceRevoke {
+            device: DeviceId(Id::from_u128(1)),
+        })
+        .unwrap_err();
+    assert_eq!(missing.code, ErrorCode::NotFound);
+}
+
+#[test]
+fn the_command_line_reaches_every_operation() {
+    let mut s = Server::new();
+    let none = s.hub.call(&HubCall::AccountGet(AccountGet {})).unwrap();
+    assert!(none.is_null());
+    let made = s
+        .hub
+        .call(&HubCall::AccountCreate(AccountCreate {
+            name: "Owner".into(),
+        }))
+        .unwrap();
+    let account: AccountInfo = serde_json::from_value(made).unwrap();
+    let code: PairCode = serde_json::from_value(
+        s.hub
+            .call(&HubCall::PairCodeCreate(PairCodeCreate {}))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(code.expires, s.env.now_ms() + PAIR_CODE_TTL_MS);
+    let paired = s.exchange(&code.code, "local").unwrap();
+    assert_eq!(paired.account, account);
+    let list: Vec<DeviceInfo> =
+        serde_json::from_value(s.hub.call(&HubCall::DeviceList(DeviceList {})).unwrap()).unwrap();
+    assert_eq!(list.len(), 1);
+    let gone: DeviceInfo = serde_json::from_value(
+        s.hub
+            .call(&HubCall::DeviceRevoke(DeviceRevoke {
+                device: paired.device,
+            }))
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(gone.revoked.is_some());
+}
+
+#[test]
+fn the_peer_table_survives_a_restart() {
+    let world = World::new();
+    let session = world.session();
+    world.course(session, "Analysis");
+    let account = world.core.account();
+    let bytes = world
+        .core
+        .replicas()
+        .export(account.library, &VersionVector::default())
+        .unwrap();
+    let doc = LoroDoc::new();
+    doc.import(&bytes).unwrap();
+    let peers: Vec<u64> = doc.oplog_vv().keys().copied().collect();
+    assert!(!peers.is_empty());
+
+    let mut s = Server::new();
+    let author = Author {
+        user: account.user,
+        device: DeviceId(Id::from_u128(1)),
+    };
+    assert_eq!(
+        s.hub.import(account.library, &bytes, &author),
+        Imported::Applied { changed: true }
+    );
+    for p in &peers {
+        assert_eq!(s.hub.bound(*p), Some(account.user));
+    }
+    s.restart();
+    for p in &peers {
+        assert_eq!(
+            s.hub.bound(*p),
+            Some(account.user),
+            "peer {p} after a restart"
+        );
+    }
+}

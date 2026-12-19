@@ -19,6 +19,7 @@
 //!   requests, the manifest and the reports.
 //! - [`pdf`]: PDF slides: the import, blob reads and the text of PDF pages.
 //! - [`search`]: the search query, its hits and the PDF text it indexes.
+//! - [`hub`]: the home server's account, pairing and device commands (hub role only).
 //! - [`wire`]: the bytes of that contract: the call frame and the ink batch v1.
 //!
 //! Rust returns error codes and parameters, never UI text; the UI translates `msg_key` with
@@ -34,6 +35,7 @@ pub mod capabilities;
 pub mod codegen;
 pub mod enums;
 mod hash;
+pub mod hub;
 pub mod id;
 pub mod import;
 pub mod ops;
