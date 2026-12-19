@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 use futures_util::{SinkExt, StreamExt};
 use paigares_core::{Account, Core, MemoryBacking, Options, SystemEnv};
 use paigares_model::hub::{
-    AccountCreate, AccountInfo, DeviceInfo, DeviceRevoke, HubCall, PairCode, PairCodeCreate, Paired,
+    AccountCreate, AccountInfo, DeviceInfo, DeviceList, DeviceRevoke, HubCall, PairCode,
+    PairCodeCreate, Paired, PairedBy,
 };
 use paigares_model::ops::{CourseCreate, CourseCreated, InkAdd, InkPage, LibraryList, SessionOpen};
 use paigares_model::wire::{InkBatch, InkRecord};
@@ -591,25 +592,56 @@ async fn a_revoked_token_is_refused_and_its_connection_ends() {
     let code = server.code().await;
     let laptop = server.pair(&code, "Laptop").await.unwrap();
 
+    // Whoever holds the phone's token pairs a watch with it.
+    let (status, code) = server.code_for(Some(&phone.token)).await;
+    assert_eq!(status, 200);
+    let watch = server
+        .pair(code["code"].as_str().unwrap(), "Watch")
+        .await
+        .unwrap();
+
     let device = Device::new(3);
     device.adopt(&phone.account);
     let socket = server.connect(Some(&phone.token)).await.unwrap();
     let (_stop, task) = online(&device, socket, 0x33);
+    let watch_device = Device::new(4);
+    watch_device.adopt(&watch.account);
+    let socket = server.connect(Some(&watch.token)).await.unwrap();
+    let (_watch_stop, watch_task) = online(&watch_device, socket, 0x34);
     tokio::time::sleep(Duration::from_millis(200)).await;
 
-    let revoked: DeviceInfo = server
+    let listed: Vec<DeviceInfo> = server
+        .admin(HubCall::DeviceList(DeviceList {}))
+        .await
+        .unwrap();
+    let by = listed
+        .iter()
+        .find(|d| d.id == watch.device)
+        .unwrap()
+        .paired_by;
+    assert_eq!(by, PairedBy::Device(phone.device));
+
+    // Revoking the phone revokes the watch it paired, and both connections end.
+    let revoked: Vec<DeviceInfo> = server
         .admin(HubCall::DeviceRevoke(DeviceRevoke {
             device: phone.device,
         }))
         .await
         .unwrap();
-    assert!(revoked.revoked.is_some());
-    let end = tokio::time::timeout(PATIENCE, task).await.unwrap().unwrap();
-    assert_eq!(
-        end,
-        End::Revoked,
-        "the open connection hears it was revoked"
-    );
+    let ids: Vec<_> = revoked.iter().map(|d| d.id).collect();
+    assert_eq!(ids, vec![phone.device, watch.device]);
+    assert!(revoked.iter().all(|d| d.revoked.is_some()));
+    for task in [task, watch_task] {
+        let end = tokio::time::timeout(PATIENCE, task).await.unwrap().unwrap();
+        assert_eq!(
+            end,
+            End::Revoked,
+            "the open connection hears it was revoked"
+        );
+    }
+    let (status, envelope) = server.connect(Some(&watch.token)).await.err().unwrap();
+    assert_eq!(status, 401);
+    assert_eq!(envelope.error.msg_key, "error.device_revoked");
 
     let (status, envelope) = server.connect(Some(&phone.token)).await.err().unwrap();
     assert_eq!(status, 401);
@@ -640,7 +672,7 @@ async fn a_revoked_token_is_refused_and_its_connection_ends() {
         .admin(HubCall::DeviceList(Default::default()))
         .await
         .unwrap();
-    assert_eq!(devices.len(), 2);
+    assert_eq!(devices.len(), 3);
     server.stop().await;
 }
 
@@ -717,7 +749,7 @@ async fn a_revoke_during_the_upgrade_leaves_no_live_connection() {
         let paired = server.pair(&code, "Phone").await.unwrap();
         let (socket, _) = tokio::join!(
             server.connect(Some(&paired.token)),
-            server.admin::<DeviceInfo>(HubCall::DeviceRevoke(DeviceRevoke {
+            server.admin::<Vec<DeviceInfo>>(HubCall::DeviceRevoke(DeviceRevoke {
                 device: paired.device,
             })),
         );

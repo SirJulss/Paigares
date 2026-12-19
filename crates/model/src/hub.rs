@@ -90,6 +90,33 @@ pub struct DeviceInfo {
     /// When it was revoked; its token is refused from then on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revoked: Option<u64>,
+    /// Who made the code it paired with. Revoking a device revokes every device paired
+    /// through it, so a stolen token cannot outlive its revocation by pairing another device.
+    #[serde(default)]
+    pub paired_by: PairedBy,
+}
+
+/// Who made the pairing code a device paired with.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PairedBy {
+    /// The server's command line (`paigares pair`).
+    Cli,
+    /// A paired device (`POST /api/v1/pair/code`).
+    Device(DeviceId),
+    /// A device stored before the server recorded this.
+    #[default]
+    Unknown,
+}
+
+impl std::fmt::Display for PairedBy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PairedBy::Cli => f.write_str("cli"),
+            PairedBy::Device(id) => write!(f, "{id}"),
+            PairedBy::Unknown => f.write_str("unknown"),
+        }
+    }
 }
 
 /// Command: creates the owner account. Refused when the server has one.
@@ -160,8 +187,9 @@ pub struct Authorized {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceList {}
 
-/// Command: revokes a device. Its token is refused from then on and its open connections end;
-/// its notes stay on the device.
+/// Command: revokes a device and every device paired through it, recursively. Their tokens
+/// are refused from then on, their open connections end and the codes they made stop
+/// working; their notes stay on the devices.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceRevoke {
     /// The device.
@@ -185,7 +213,7 @@ pub enum HubCall {
     /// [`DeviceList`], answers a list of [`DeviceInfo`].
     #[serde(rename = "device.list")]
     DeviceList(DeviceList),
-    /// [`DeviceRevoke`], answers the [`DeviceInfo`].
+    /// [`DeviceRevoke`], answers the [`DeviceInfo`] of every device it revoked.
     #[serde(rename = "device.revoke")]
     DeviceRevoke(DeviceRevoke),
 }

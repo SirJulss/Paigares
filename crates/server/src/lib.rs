@@ -257,7 +257,8 @@ async fn pair(
 }
 
 /// `POST /api/v1/pair/code`: a paired device asks for a code to show (Einstellungen ›
-/// Heimserver › Gerät koppeln). Needs its device token.
+/// Heimserver › Gerät koppeln). Needs its device token; a device paired with the code is
+/// recorded as paired by this one, and revoking this one revokes it too.
 async fn pair_code(State(state): State<Arc<AppState>>, headers: axum::http::HeaderMap) -> Response {
     let Some(token) = sync::bearer(&headers) else {
         return error_response(
@@ -267,9 +268,13 @@ async fn pair_code(State(state): State<Arc<AppState>>, headers: axum::http::Head
     let result = state
         .sync
         .with(move |s| {
-            s.store()
+            let who = s
+                .store()
                 .device_auth(&paigares_model::hub::DeviceAuth { token })?;
-            s.store().pair_code(&paigares_model::hub::PairCodeCreate {})
+            s.store().pair_code(
+                &paigares_model::hub::PairCodeCreate {},
+                paigares_model::hub::PairedBy::Device(who.device),
+            )
         })
         .await
         .and_then(|r| r);
