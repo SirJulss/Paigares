@@ -773,12 +773,8 @@ describe('MockBackend', () => {
   it('keeps preferences and announces changes', async () => {
     const api = new MockBackend();
     const prefs = await api.call('prefs.get', {});
-    expect(prefs.pens.map((p) => p.tool)).toEqual([
-      'fountain',
-      'highlighter',
-      'fountain',
-      'ballpoint',
-    ]);
+    expect(prefs.pen).toEqual({ kind: 'fountain', ink: 'ink', width: 240 });
+    expect(prefs.highlighter).toEqual({ colour: 'yellow', width: 2400 });
     const got: ApiEvent[] = [];
     api.events([{ topic: 'prefs' }], (e) => got.push(e));
     const next = await api.call('prefs.set', { handedness: 'left', pen_helper: 'off' });

@@ -41,11 +41,11 @@
     type DocId,
     type InkDelta,
     type InkRecord,
+    type Highlighter,
     type PageSummary,
     type Pages,
+    type Pen,
     type PenColour,
-    type PenPreset,
-    type Prefs,
     type UndoResult,
   } from '@paigares/api';
   import {
@@ -80,7 +80,17 @@
   import type { ThemeIndex } from '../lib/theme';
   import type { Locale } from '../lib/locale';
   import { penHelper } from '../lib/pen-source';
-  import { colourName, dotColour, HIGHLIGHTERS, INKS, penSummary, toolIcon } from '../lib/pens';
+  import {
+    colourName,
+    dotColour,
+    HIGHLIGHTERS,
+    highlighterStyle,
+    highlighterSummary,
+    INKS,
+    penStyle,
+    penSummary,
+    toolIcon,
+  } from '../lib/pens';
   import { dockAboveBar, placeNear, selectionSide } from '../lib/position';
   import { router } from '../lib/router.svelte';
   import { screen } from '../lib/screen.svelte';
@@ -114,7 +124,9 @@
   /** The reading position is sent this long after the last scroll. */
   const POSITION_MS = 500;
 
-  type ToolState = { kind: 'pen'; index: number } | { kind: 'eraser' } | { kind: 'lasso' };
+  /** The writing tools: the Stift and the Textmarker (owner decision of 19 December 2026). */
+  type Writing = 'pen' | 'marker';
+  type ToolState = { kind: Writing } | { kind: 'eraser' } | { kind: 'lasso' };
 
   let host: HTMLDivElement | undefined = $state();
   let engine: InkEngine | undefined = $state.raw();
@@ -128,14 +140,14 @@
   let ready = $state(false);
   /** Erneut versuchen after a failed open: runs the open again (set on mount). */
   let reload: (() => void) | undefined;
-  /** The pen the lasso took over from; ending the lasso on a phone goes back to it. */
-  let lastPen = 0;
-  let tool: ToolState = $state({ kind: 'pen', index: 0 });
+  /** The writing tool the lasso took over from; ending the lasso on a phone goes back to it. */
+  let lastPen: Writing = 'pen';
+  let tool: ToolState = $state({ kind: 'pen' });
   let selection: Selection | undefined = $state.raw();
   let current: DocId | undefined = $state();
   let indicator = $state(false);
   let open:
-    | { kind: 'pen'; index: number }
+    | { kind: Writing }
     | { kind: 'eraser' }
     | { kind: 'more' }
     | { kind: 'colour' }
@@ -187,17 +199,17 @@
 
   const BAR = [
     'nav.back',
-    'pen.1',
-    'pen.2',
-    'pen.3',
-    'pen.4',
+    'pen.main',
+    'pen.marker',
     'tool.eraser',
     'tool.lasso',
     'edit.undo',
     'edit.redo',
     'more.open',
   ];
-  const GROUP_START = new Set(['pen.1', 'tool.eraser', 'more.open']);
+  const GROUP_START = new Set(['pen.main', 'tool.eraser', 'more.open']);
+  /** The writing tool of a bar button. */
+  const WRITING: Readonly<Record<string, Writing>> = { 'pen.main': 'pen', 'pen.marker': 'marker' };
   const bar = $derived(
     // A lecture that did not open keeps only the way back: no tool acts on a page that is not
     // there, and the back button keeps its place (and the course name on medium and expanded).
@@ -225,9 +237,8 @@
   const moreShowsLasso = $derived(lassoInMenu && selection === undefined);
 
   function pressed(action: Action): boolean | undefined {
-    if (action.id.startsWith('pen.')) {
-      return tool.kind === 'pen' && tool.index === Number(action.id.slice(4)) - 1;
-    }
+    const writing = WRITING[action.id];
+    if (writing) return tool.kind === writing;
     if (action.id === 'tool.eraser') return tool.kind === 'eraser';
     if (action.id === 'tool.lasso') return tool.kind === 'lasso';
     return undefined;
@@ -546,23 +557,13 @@
 
   // ----- tools -----
 
-  function pen(index: number): PenPreset | undefined {
-    return prefs?.pens[index];
-  }
-
   function choose(next: ToolState) {
-    const same =
-      next.kind === tool.kind &&
-      (next.kind !== 'pen' || (tool.kind === 'pen' && tool.index === next.index));
-    if (same && next.kind === 'pen') {
-      open = open?.kind === 'pen' ? undefined : { kind: 'pen', index: next.index };
+    // Tapping the active tool opens its popover (the Stift, the Textmarker, the eraser).
+    if (next.kind === tool.kind && next.kind !== 'lasso') {
+      open = open?.kind === next.kind ? undefined : { kind: next.kind };
       return;
     }
-    if (same && next.kind === 'eraser') {
-      open = open?.kind === 'eraser' ? undefined : { kind: 'eraser' };
-      return;
-    }
-    if (next.kind === 'pen') lastPen = next.index;
+    if (next.kind === 'pen' || next.kind === 'marker') lastPen = next.kind;
     tool = next;
     open = undefined;
     applyTool();
@@ -571,25 +572,28 @@
   /** Phones: the selection bar's Lasso ends the selection and goes back to the pen before it. */
   function endLasso() {
     engine?.clearSelection();
-    choose({ kind: 'pen', index: lastPen });
+    choose({ kind: lastPen });
   }
 
   function applyTool() {
     if (!engine) return;
-    if (tool.kind === 'pen') {
-      const preset = pen(tool.index);
-      if (preset) engine.setTool({ kind: 'pen', pen: preset });
+    if (tool.kind === 'pen' || tool.kind === 'marker') {
+      if (!prefs) return;
+      engine.setTool({
+        kind: 'pen',
+        pen: tool.kind === 'pen' ? penStyle(prefs.pen) : highlighterStyle(prefs.highlighter),
+      });
     } else engine.setTool({ kind: tool.kind });
   }
 
-  async function setPen(index: number, preset: PenPreset) {
-    if (!prefs) return;
-    // Plain data for the core: the preferences are Svelte state, and a state proxy inside the
-    // request cannot be cloned on its way there (the pen pick failed with a DataCloneError).
-    const pens = $state.snapshot(prefs.pens) as Prefs['pens'];
-    pens[index] = $state.snapshot(preset) as PenPreset;
+  /**
+   * Stores a changed Stift or Textmarker. Plain data for the core: the preferences are Svelte
+   * state, and a state proxy inside the request cannot be cloned on its way there (the pen pick
+   * failed with a DataCloneError).
+   */
+  async function setWriting(patch: { pen: Pen } | { highlighter: Highlighter }) {
     try {
-      await app.setPrefs({ pens });
+      await app.setPrefs($state.snapshot(patch));
       applyTool();
     } catch (error) {
       toasts.show({ message: errorText(error), error: true });
@@ -801,7 +805,7 @@
                 handedness: p.handedness,
                 gestures: p.gestures,
                 eraser: p.eraser,
-                tool: { kind: 'pen', pen: p.pens[0] },
+                tool: { kind: 'pen', pen: penStyle(p.pen) },
               }
             : {}),
         });
@@ -928,10 +932,8 @@
     const handlers = [
       app.handleUndo(onUndo),
       provide('nav.back', () => router.back()),
-      provide('pen.1', () => choose({ kind: 'pen', index: 0 })),
-      provide('pen.2', () => choose({ kind: 'pen', index: 1 })),
-      provide('pen.3', () => choose({ kind: 'pen', index: 2 })),
-      provide('pen.4', () => choose({ kind: 'pen', index: 3 })),
+      provide('pen.main', () => choose({ kind: 'pen' })),
+      provide('pen.marker', () => choose({ kind: 'marker' })),
       provide('tool.eraser', () => choose({ kind: 'eraser' })),
       provide('tool.lasso', () => choose({ kind: 'lasso' })),
       provide('more.open', () => {
@@ -1191,28 +1193,33 @@
             />
           {/if}
         </span>
-      {:else if action.id.startsWith('pen.')}
-        {@const index = Number(action.id.slice(4)) - 1}
-        {@const preset = pen(index)}
+      {:else if WRITING[action.id] && prefs}
+        <!-- The Stift shows its kind and ink, the Textmarker its colour: the one filled mark in
+             the bar, and the description names them. -->
+        {@const writing = WRITING[action.id]}
+        {@const style =
+          writing === 'pen' ? penStyle(prefs.pen) : highlighterStyle(prefs.highlighter)}
         <IconButton
           bind:ref={anchors[action.id]}
           label={labelOf(action, locale)}
-          description={preset ? penSummary(preset) : undefined}
+          description={writing === 'pen'
+            ? penSummary(prefs.pen)
+            : highlighterSummary(prefs.highlighter)}
           shortcut={action.shortcut}
           action={action.id}
           place="bar"
           pressed={pressed(action)}
           haspopup={pressed(action) ? 'dialog' : undefined}
-          expanded={open?.kind === 'pen' && open.index === index}
+          expanded={open?.kind === writing}
           tooltip={compact ? 'above' : 'below'}
           onclick={() => void action.run(ctx)}
         >
           <span class="preset">
-            <Icon name={preset ? toolIcon(preset.tool) : 'pen-tool'} />
-            {#if preset}<span
-                class={['dot', 'highlighter' in preset.colour && 'band']}
-                style:background={dotColour(preset.colour)}
-              ></span>{/if}
+            <Icon name={toolIcon(style.tool)} />
+            <span
+              class={['dot', writing === 'marker' && 'band']}
+              style:background={dotColour(style.colour)}
+            ></span>
           </span>
         </IconButton>
       {:else if action.id === 'nav.back' && !compact && course}
@@ -1344,17 +1351,25 @@
 
   <!-- Popovers, menus and the page overview stay inside the main landmark (axe region). -->
   {#if open?.kind === 'pen' && prefs}
-    {@const index = open.index}
     <Popover
-      anchor={anchors[`pen.${index + 1}`]}
+      anchor={anchors['pen.main']}
       label={m.action_pen_edit()}
       placement={{ side: compact ? 'above' : 'below', align: 'start' }}
       onclose={() => (open = undefined)}
     >
+      <PenEditor pen={prefs.pen} {locale} onpen={(pen) => void setWriting({ pen })} />
+    </Popover>
+  {:else if open?.kind === 'marker' && prefs}
+    <Popover
+      anchor={anchors['pen.marker']}
+      label={m.action_highlighter_edit()}
+      placement={{ side: compact ? 'above' : 'below', align: 'start' }}
+      onclose={() => (open = undefined)}
+    >
       <PenEditor
-        pen={prefs.pens[index] ?? prefs.pens[0]}
+        highlighter={prefs.highlighter}
         {locale}
-        onchange={(next) => void setPen(index, next)}
+        onhighlighter={(highlighter) => void setWriting({ highlighter })}
       />
     </Popover>
   {:else if open?.kind === 'eraser' && prefs}

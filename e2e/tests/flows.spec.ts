@@ -186,7 +186,10 @@ test.describe('with the keyboard alone', () => {
 
     // Single keys switch tools; Alt+← goes up to the course.
     await page.keyboard.press('2');
-    await expect(page.locator('[data-action="pen.2"]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('[data-action="pen.marker"]')).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
     await page.keyboard.press('e');
     await expect(page.locator('[data-action="tool.eraser"]')).toHaveAttribute(
       'aria-pressed',

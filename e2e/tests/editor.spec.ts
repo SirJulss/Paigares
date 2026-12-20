@@ -100,26 +100,26 @@ test('picking Rot in the pen popover turns the pen red, in the demo too', async 
       probe.remove();
       return colour;
     }, token);
-  const dot = page.locator('[data-action="pen.1"] .dot');
+  const dot = page.locator('[data-action="pen.main"] .dot');
   const dotColour = () => dot.evaluate((el) => getComputedStyle(el).backgroundColor);
   const red = await colourOf('--ink-red');
   expect(await dotColour()).not.toBe(red);
 
-  // Stift 1 is the active pen: pressing it opens its popover (2 steps to a new colour).
-  await page.locator('[data-action="pen.1"]').click();
+  // The Stift is the active tool: pressing it opens its popover (2 steps to a new colour).
+  await page.locator('[data-action="pen.main"]').click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('radio', { name: 'Rot' }).check({ force: true });
 
   await expect.poll(dotColour).toBe(red);
   await expect(dialog.getByRole('radio', { name: 'Rot' })).toBeChecked();
   await expect(page.locator('.toast')).toHaveCount(0);
-  const prefs = await core<{ pens: { colour: object }[] }>(page, 'prefs.get');
-  expect(prefs.pens[0]?.colour).toEqual({ ink: 'red' });
+  const prefs = await core<{ pen: { ink: string } }>(page, 'prefs.get');
+  expect(prefs.pen.ink).toBe('red');
 
   // The pen type as well: Bleistift keeps the colour.
   await dialog.getByRole('radio', { name: 'Bleistift' }).check({ force: true });
   await expect
-    .poll(async () => (await core<{ pens: { tool: string }[] }>(page, 'prefs.get')).pens[0]?.tool)
+    .poll(async () => (await core<{ pen: { kind: string } }>(page, 'prefs.get')).pen.kind)
     .toBe('pencil');
   await expect(page.locator('.toast')).toHaveCount(0);
   expect(errors).toEqual([]);

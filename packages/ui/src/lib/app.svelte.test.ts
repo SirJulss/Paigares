@@ -178,14 +178,12 @@ describe('AppState', () => {
     await app.start(new MockBackend(), 'en', THEMES);
     const prefs = app.prefs;
     if (!prefs) throw new Error('no prefs');
-    // What Einstellungen does: copy the reactive list and replace one pen. Vitest runs Svelte's
-    // server build, where $state makes no proxies, so a plain Proxy stands in for the reactive
-    // pens: structuredClone refuses both alike.
-    const reactive = prefs.pens.map((pen) => new Proxy(pen, {}));
-    const pens = [...reactive] as typeof prefs.pens;
-    pens[1] = { tool: 'fountain', colour: { ink: 'red' }, width: 240 };
-    await app.setPrefs({ pens });
-    expect(app.prefs?.pens[1]?.colour).toEqual({ ink: 'red' });
+    // What the Stift's editor does: spread the reactive Stift and change its ink. Vitest runs
+    // Svelte's server build, where $state makes no proxies, so a plain Proxy stands in for the
+    // reactive Stift: structuredClone refuses both alike.
+    const reactive = new Proxy(prefs.pen, {});
+    await app.setPrefs({ pen: new Proxy({ ...reactive, ink: 'red' as const }, {}) });
+    expect(app.prefs?.pen.ink).toBe('red');
   });
 });
 

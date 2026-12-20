@@ -2,17 +2,26 @@
 //!
 //! ```text
 //! meta       kind, schema, created, user
-//! prefs      appearance, theme_light, theme_dark, handedness, presets [{tool, colour, width}],
-//!            eraser {mode, size}, gestures {two_finger_undo, barrel_erase}
+//! prefs      appearance, theme_light, theme_dark, handedness, pen {kind, ink, width},
+//!            highlighter {colour, width}, eraser {mode, size},
+//!            gestures {two_finger_undo, barrel_erase}
 //! positions  NotebookId → {page, y, at}
 //! ```
 //!
 //! Each preference is its own key, so two devices that change different settings offline both
 //! keep theirs. Language, finger mode, pen helper and "pen seen" belong to the device and live
 //! in the store's `device_kv`, not here.
+//!
+//! Test 1 stored four saved pens under `presets` [{tool, colour, width}]. Since the Stift and
+//! the Textmarker replaced them (19 December 2026), a document without `pen` or `highlighter`
+//! takes them from `presets` ([`pens_from_presets`]), and the next write of the preferences
+//! removes `presets`.
 
 use loro::LoroDoc;
-use paigares_model::ops::{Appearance, EraserPrefs, Gestures, Handedness, PenPreset, Prefs};
+use paigares_model::ops::{
+    Appearance, EraserPrefs, Gestures, Handedness, Highlighter, Pen, PenPreset, Prefs,
+    pens_from_presets,
+};
 use paigares_model::{DocId, UserId};
 use serde::{Deserialize, Serialize};
 
@@ -25,6 +34,8 @@ pub const PREFS: &str = "prefs";
 pub const POSITIONS: &str = "positions";
 /// `meta.user`: the person.
 pub const USER: &str = "user";
+/// `prefs.presets`: Test 1's four saved pens, read only to migrate them.
+const PRESETS: &str = "presets";
 
 /// Where a person was reading in a course.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -65,8 +76,20 @@ pub fn read_prefs(doc: &LoroDoc, prefs: &mut Prefs) {
     if let Some(v) = get::<Handedness>(doc, "handedness") {
         prefs.handedness = v;
     }
-    if let Some(v) = get::<[PenPreset; 4]>(doc, "presets") {
-        prefs.pens = v;
+    let pen = get::<Pen>(doc, "pen");
+    let highlighter = get::<Highlighter>(doc, "highlighter");
+    let (old_pen, old_highlighter) = if pen.is_none() || highlighter.is_none() {
+        get::<Vec<PenPreset>>(doc, PRESETS)
+            .map(|presets| pens_from_presets(&presets))
+            .unwrap_or_default()
+    } else {
+        (None, None)
+    };
+    if let Some(v) = pen.or(old_pen) {
+        prefs.pen = v;
+    }
+    if let Some(v) = highlighter.or(old_highlighter) {
+        prefs.highlighter = v;
     }
     if let Some(v) = get::<EraserPrefs>(doc, "eraser") {
         prefs.eraser = v;
@@ -84,7 +107,9 @@ pub fn write_prefs(doc: &LoroDoc, prefs: &Prefs) -> Result<(), DocError> {
     set("theme_light", to_value(&prefs.theme_light)?)?;
     set("theme_dark", to_value(&prefs.theme_dark)?)?;
     set("handedness", to_value(&prefs.handedness)?)?;
-    set("presets", to_value(&prefs.pens)?)?;
+    set("pen", to_value(&prefs.pen)?)?;
+    set("highlighter", to_value(&prefs.highlighter)?)?;
+    map_set(doc, PREFS, PRESETS, None)?;
     set("eraser", to_value(&prefs.eraser)?)?;
     set("gestures", to_value(&prefs.gestures)?)?;
     Ok(())
@@ -135,13 +160,104 @@ mod tests {
             },
             ..Prefs::default()
         };
-        prefs.pens[3].width = 90;
+        prefs.pen.width = 90;
+        prefs.highlighter.colour = paigares_model::enums::HighlighterId::Pink;
         prefs.gestures.two_finger_undo = false;
         write_prefs(&doc, &prefs).unwrap();
         doc.commit();
         let mut read = Prefs::default();
         read_prefs(&doc, &mut read);
         assert_eq!(read, prefs);
+    }
+
+    /// The private document as Test 1 left it: the four saved pens under `presets`.
+    fn test1_doc(presets: &[PenPreset; 4]) -> LoroDoc {
+        let doc = new_private(UserId(Id::from_u128(1)), 1).unwrap();
+        map_set(&doc, PREFS, PRESETS, Some(&to_value(presets).unwrap())).unwrap();
+        doc.commit();
+        doc
+    }
+
+    #[test]
+    fn test1_pens_become_the_stift_and_the_textmarker() {
+        use paigares_model::enums::{HighlighterId, InkId, Tool};
+        use paigares_model::ops::{PenColour, PenKind};
+        let presets = [
+            PenPreset {
+                tool: Tool::Ballpoint,
+                colour: PenColour::Ink(InkId::Red),
+                width: 180,
+            },
+            PenPreset {
+                tool: Tool::Fountain,
+                colour: PenColour::Ink(InkId::Blue),
+                width: 240,
+            },
+            PenPreset {
+                tool: Tool::Highlighter,
+                colour: PenColour::Highlighter(HighlighterId::Green),
+                width: 3000,
+            },
+            PenPreset {
+                tool: Tool::Highlighter,
+                colour: PenColour::Highlighter(HighlighterId::Pink),
+                width: 1200,
+            },
+        ];
+        let doc = test1_doc(&presets);
+        let mut read = Prefs::default();
+        read_prefs(&doc, &mut read);
+        let stift = Pen {
+            kind: PenKind::Ballpoint,
+            ink: InkId::Red,
+            width: 180,
+        };
+        let marker = Highlighter {
+            colour: HighlighterId::Green,
+            width: 3000,
+        };
+        assert_eq!((read.pen, read.highlighter), (stift, marker));
+
+        // The next write keeps the two and drops the four.
+        write_prefs(&doc, &read).unwrap();
+        doc.commit();
+        assert!(map_get(&doc, PREFS, PRESETS).is_none());
+        let mut again = Prefs::default();
+        read_prefs(&doc, &mut again);
+        assert_eq!(again, read);
+
+        // A Textmarker changed meanwhile stays; nothing comes back from the old presets.
+        let mut changed = again.clone();
+        changed.highlighter.colour = HighlighterId::Orange;
+        write_prefs(&doc, &changed).unwrap();
+        doc.commit();
+        let mut last = Prefs::default();
+        read_prefs(&doc, &mut last);
+        assert_eq!(last.highlighter.colour, HighlighterId::Orange);
+    }
+
+    #[test]
+    fn a_stift_another_device_set_wins_over_the_old_presets() {
+        use paigares_model::enums::{InkId, Tool};
+        use paigares_model::ops::{PenColour, PenKind};
+        // Only fountain pens among the presets: the Textmarker keeps its default.
+        let fountain = PenPreset {
+            tool: Tool::Fountain,
+            colour: PenColour::Ink(InkId::Green),
+            width: 300,
+        };
+        let doc = test1_doc(&[fountain; 4]);
+        let pencil = Pen {
+            kind: PenKind::Pencil,
+            ink: InkId::Grey,
+            width: 200,
+        };
+        map_set(&doc, PREFS, "pen", Some(&to_value(&pencil).unwrap())).unwrap();
+        doc.commit();
+        let mut read = Prefs::default();
+        read_prefs(&doc, &mut read);
+        assert_eq!(read.pen, pencil);
+        assert_eq!(read.highlighter, Highlighter::default());
     }
 
     #[test]

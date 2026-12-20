@@ -5,7 +5,7 @@
   (a component of its own).
 -->
 <script lang="ts">
-  import type { PenPreset, Prefs, PrefsSet } from '@paigares/api';
+  import type { Highlighter, Pen, PrefsSet } from '@paigares/api';
   import { m } from '@paigares/i18n/messages';
   import { onMount, tick } from 'svelte';
   import themeIndex from 'virtual:paigares/themes';
@@ -22,7 +22,14 @@
   import { app } from '../lib/app.svelte';
   import { inTauri } from '../lib/connect';
   import type { Locale } from '../lib/locale';
-  import { dotColour, penSummary, toolIcon } from '../lib/pens';
+  import {
+    dotColour,
+    highlighterStyle,
+    highlighterSummary,
+    penStyle,
+    penSummary,
+    toolIcon,
+  } from '../lib/pens';
   import { router } from '../lib/router.svelte';
   import type { ThemeIndex, ThemeVariant } from '../lib/theme';
   import Icon from '../components/Icon.svelte';
@@ -67,11 +74,26 @@
     }
   }
 
-  function setPen(index: number, pen: PenPreset) {
-    if (!prefs) return;
-    const pens = [...prefs.pens] as Prefs['pens'];
-    pens[index] = pen;
-    void set('pens', { pens });
+  /** The two rows of Stift und Textmarker (owner decision of 19 December 2026). */
+  const writingRows = $derived(
+    prefs
+      ? [
+          {
+            name: m.action_pen(),
+            summary: penSummary(prefs.pen),
+            style: penStyle(prefs.pen),
+          },
+          {
+            name: m.action_highlighter(),
+            summary: highlighterSummary(prefs.highlighter),
+            style: highlighterStyle(prefs.highlighter),
+          },
+        ]
+      : [],
+  );
+
+  function setWriting(patch: { pen: Pen } | { highlighter: Highlighter }) {
+    void set('pens', patch);
   }
 
   // One row open at a time. An opened editor scrolls just far enough to show all of it (on a
@@ -213,7 +235,7 @@
 
       <h3>{m.settings_pens()}</h3>
       <ul class="pens">
-        {#each prefs.pens as pen, i (i)}
+        {#each writingRows as row, i (i)}
           <li>
             <button
               bind:this={penButtons[i]}
@@ -225,27 +247,31 @@
               onclick={() => void toggle(i)}
             >
               <span class="pen-icon">
-                <Icon name={toolIcon(pen.tool)} />
-                <span class="dot" style:background={dotColour(pen.colour)}></span>
+                <Icon name={toolIcon(row.style.tool)} />
+                <span class="dot" style:background={dotColour(row.style.colour)}></span>
               </span>
               <span class="pen-text">
-                <span class="pen-name">{m.action_pen({ number: i + 1 })}</span>
-                <span class="pen-meta">{penSummary(pen)}</span>
+                <span class="pen-name">{row.name}</span>
+                <span class="pen-meta">{row.summary}</span>
               </span>
               <span class={['chevron', { open: editing === i }]}>
                 <Icon name="chevron-right" />
               </span>
             </button>
             {#if editing === i}
-              <!-- The pen editor opens in place under its row (disclosure), so it never covers
+              <!-- The editor opens in place under its row (disclosure), so it never covers
                    another section; Escape folds it and returns focus to the row. -->
-              <div
-                class="pen-editor"
-                id="{uid}-pen-{i}"
-                role="group"
-                aria-label={m.action_pen({ number: i + 1 })}
-              >
-                <PenEditor {pen} {locale} wide onchange={(next) => setPen(i, next)} />
+              <div class="pen-editor" id="{uid}-pen-{i}" role="group" aria-label={row.name}>
+                {#if i === 0}
+                  <PenEditor pen={prefs.pen} {locale} wide onpen={(pen) => setWriting({ pen })} />
+                {:else}
+                  <PenEditor
+                    highlighter={prefs.highlighter}
+                    {locale}
+                    wide
+                    onhighlighter={(highlighter) => setWriting({ highlighter })}
+                  />
+                {/if}
               </div>
             {/if}
           </li>
@@ -325,7 +351,7 @@
     <!-- page.loading: the header stays usable; skeleton sections appear after 100 ms (CSS delay,
          no timer), shaped like the sections they stand for: Darstellung (a segmented control
          over the theme fields), Sprache (a segmented control and its hint), Schreiben (the
-         group label over the four pen rows). A named section is a region, so its name is
+         group label over the Stift and Textmarker rows). A named section is a region, so its name is
          allowed (axe aria-prohibited-attr). -->
     <section class="loading" aria-busy="true" aria-label={m.settings_title()}>
       <div class="skeleton-section">
@@ -364,7 +390,7 @@
     font: var(--type-h3);
   }
 
-  /* Group headings (Stifte, Gesten) share the field labels' type (Schreibhand, Mit dem Finger
+  /* Group headings (Stift und Textmarker, Gesten) share the field labels' type (Schreibhand, Mit dem Finger
    * schreiben); the extra space above them marks the group. Four type sizes on the screen. */
   h3 {
     padding-top: var(--space-8);
@@ -557,14 +583,14 @@
     font: var(--type-secondary);
   }
 
-  /* The switches end on the same right edge as the Stifte card and the theme fields; only the
+  /* The switches end on the same right edge as the Stift und Textmarker card and the theme fields; only the
    * label text keeps the measure. */
   .rows {
     display: grid;
     gap: var(--space-4);
   }
 
-  /* A group heading sits close to what it names: the Stifte card 8 px below it, and the first
+  /* A group heading sits close to what it names: the Stift und Textmarker card 8 px below it, and the first
    * Gesten label as far, since a switch row is a full target with its label centred in it. */
   .section > .pens {
     margin-top: var(--space-8);

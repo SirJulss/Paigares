@@ -111,7 +111,7 @@ test.describe('with a pen', () => {
     await newCourse(page);
     const stage = await stageOf(page);
     const html = page.locator('html');
-    const dot = page.locator('[data-action="pen.1"] .dot');
+    const dot = page.locator('[data-action="pen.main"] .dot');
     const dotColour = () => dot.evaluate((el) => getComputedStyle(el).backgroundColor);
     const theme = await html.getAttribute('data-theme');
     expect(theme).toBe('paigares-light');
@@ -119,14 +119,14 @@ test.describe('with a pen', () => {
 
     await probe(page);
     // While the pen is down, Einstellungen in another window picks the dark appearance and
-    // turns the first pen red: the core tells this window with `prefs_changed`.
-    const prefs = await core<{ pens: { tool: string; colour: object; width: number }[] }>(
+    // turns the Stift red: the core tells this window with `prefs_changed`.
+    const prefs = await core<{ pen: { kind: string; ink: string; width: number } }>(
       page,
       'prefs.get',
     );
-    const pens = prefs.pens.map((pen, i) => (i === 0 ? { ...pen, colour: { ink: 'red' } } : pen));
+    const pen = { ...prefs.pen, ink: 'red' };
     await hold(page, cdp, stage.left, stage.y + 420, 1200, async () => {
-      await core(page, 'prefs.set', { appearance: 'dark', pens });
+      await core(page, 'prefs.set', { appearance: 'dark', pen });
       // The event has arrived; the pen is still down.
       await page.waitForTimeout(100);
       expect(await html.getAttribute('data-theme')).toBe(theme);
@@ -246,7 +246,7 @@ test.describe('with a pen', () => {
 
     // The person picks a pen colour, and the core refuses that: the error takes the notice's
     // place. Errors stay until they are closed.
-    await page.locator('[data-action="pen.1"]').click();
+    await page.locator('[data-action="pen.main"]').click();
     await page.getByRole('dialog').getByRole('radio', { name: 'Rot' }).check({ force: true });
     await expect(toast).toContainText('Das hat nicht geklappt.');
     await page.keyboard.press('Escape');

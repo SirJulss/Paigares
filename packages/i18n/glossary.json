@@ -58,6 +58,13 @@
       "avoid": { "de": ["Werkzeug", "Preset", "Voreinstellung"], "en": ["Preset", "Presets"] }
     },
     {
+      "id": "highlighter",
+      "de": "Textmarker",
+      "en": "Highlighter",
+      "avoid": { "de": ["Marker", "Leuchtstift"] },
+      "note": "Since 19 December 2026 the highlighter is a tool of its own next to the Stift, no longer a Stiftart; Textmarker is the owner's and the everyday word."
+    },
+    {
       "id": "ballpoint",
       "de": "Kugelschreiber",
       "en": "Ballpoint",
