@@ -336,8 +336,8 @@ fn swappable(chosen: &[u8], other: &[u8]) -> bool {
         && count(&a, b'$') == count(&b, b'$')
 }
 
-/// Raw reply to reading: cleanup, confidence from the token probabilities, and up to three
-/// alternatives. `formula_model` is the cleanup of a formula specialist (its whole reply is one
+/// Raw reply to reading, without the size check of [`interpret_crop`]: cleanup, confidence from
+/// the token probabilities, and up to three alternatives. `formula_model` is the cleanup of a formula specialist (its whole reply is one
 /// formula). `ms` is the wall time, used when the server sent no timings.
 ///
 /// - `conf` is the mean token probability in percent, `token_conf` the probability of each
@@ -430,8 +430,8 @@ pub fn interpret(
 }
 
 /// [`interpret`] for the reply to `job`, followed by the check of the reading against the
-/// crop's size ([`crate::guard`]): every reader goes through here, so no backend can hand out
-/// a reading that was not checked.
+/// crop's size ([`crate::guard`]). This is what a backend calls: [`interpret`] alone gives an
+/// unchecked reading, in which an answer instead of a transcription can pass as sure.
 pub fn interpret_crop(
     reply: &RawReply,
     job: &CropJob,

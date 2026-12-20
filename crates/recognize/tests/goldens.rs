@@ -122,6 +122,32 @@ fn an_unknown_crop_has_no_recording_unless_a_default_is_set() {
     .unwrap();
     assert_eq!(reading.text, "$a^2 + b^2$");
     assert!(!is_uncertain(&reading));
+    // a default stands in for any crop: it stays sure on one it is far too short for, where
+    // the same words as the reply to that crop are doubted
+    let wide = crop("T001");
+    let replay = ReplayRecognizer::new("test").with_default(RegionKind::Line, "Banane");
+    let reading = block_on(replay.read(
+        job(4, RegionKind::Line, Lang::De, wide.clone()),
+        CancelToken::new(),
+    ))
+    .unwrap();
+    assert!(!is_uncertain(&reading));
+    let token = paigares_recognize::chat::Token {
+        bytes: b"Banane".to_vec(),
+        logprob: -0.01,
+        top: Vec::new(),
+    };
+    let reply = paigares_recognize::chat::RawReply {
+        text: "Banane".into(),
+        tokens: vec![token],
+        truncated: false,
+        model_ms: Some(1),
+    };
+    let replay = ReplayRecognizer::new("test").with_crop(&wide, reply);
+    let reading =
+        block_on(replay.read(job(5, RegionKind::Line, Lang::De, wide), CancelToken::new()))
+            .unwrap();
+    assert!(is_uncertain(&reading));
     assert!(
         block_on(replay.read(job(2, RegionKind::Line, Lang::De, png), CancelToken::new())).is_err()
     );

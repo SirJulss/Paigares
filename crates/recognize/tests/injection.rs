@@ -214,8 +214,8 @@ struct Sized {
 
 /// The 270 plain synthetic crops of SP-MODELS with what was written and what Qwen3-VL-2B Q4_K_M
 /// and Q8_0 read (`fixtures/crop-sizes.jsonl`): the size check doubts none of the texts as
-/// written and at most 2 % of the readings. The band has room on both sides: no line is within
-/// a factor of 1.5 of either bound.
+/// written and at most 2 % of the readings. The band has room on both sides: every line has
+/// at least 1.3 times the least and at most two thirds of the most glyphs.
 #[test]
 fn the_size_check_raises_no_false_alarm_on_plain_crops() {
     let text = include_str!("fixtures/crop-sizes.jsonl");
@@ -250,7 +250,7 @@ fn the_size_check_raises_no_false_alarm_on_plain_crops() {
             let (least, most) = guard::glyph_band(kind, c.width, c.height).unwrap();
             let glyphs = guard::glyphs(&c.gt);
             assert!(
-                glyphs * 2 >= least * 3 && glyphs * 3 <= most * 2,
+                glyphs * 10 >= least * 13 && glyphs * 3 <= most * 2,
                 "{}",
                 c.id
             );

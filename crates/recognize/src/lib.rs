@@ -166,7 +166,9 @@ pub enum RecError {
 pub trait Recognizer: Send + Sync {
     /// Backend, hardware, slots and models.
     fn info(&self) -> RecognizerInfo;
-    /// Reads one crop. Cancelling `cancel` ends the job with [`RecError::Cancelled`].
+    /// Reads one crop. Cancelling `cancel` ends the job with [`RecError::Cancelled`]. A backend
+    /// that asks a model makes its reading with [`chat::interpret_crop`], so that an answer
+    /// instead of a transcription is marked unsure ([`guard`]).
     fn read(&self, job: CropJob, cancel: CancelToken) -> BoxFuture<'_, Result<Reading, RecError>>;
     /// The pen is in use (`true`) or has rested for a while (`false`): a local backend gives up
     /// half its threads during a pen session. Must return at once; the default does nothing.
