@@ -43,6 +43,7 @@ fn now_ms() -> u64 {
 /// The home server on its data directory; `paigares serve` without the command line around it.
 struct Server {
     addr: SocketAddr,
+    state: Arc<AppState>,
     data: PathBuf,
     stop: Option<oneshot::Sender<()>>,
     task: tokio::task::JoinHandle<std::io::Result<()>>,
@@ -74,11 +75,12 @@ impl Server {
         };
         let addr: SocketAddr = bound.describe().parse().unwrap();
         let (stop, stopped) = oneshot::channel::<()>();
-        let task = tokio::spawn(run(state, bound, async move {
+        let task = tokio::spawn(run(state.clone(), bound, async move {
             let _ = stopped.await;
         }));
         let server = Server {
             addr,
+            state,
             data: data.to_owned(),
             stop: Some(stop),
             task,
@@ -560,6 +562,26 @@ async fn two_apps_pair_write_through_an_outage_and_converge() {
     })
     .await;
 
+    // Security review of pull request #53: a token is only ever presented to the server
+    // installation it was written for. A pairing with another server that was cut short
+    // after the token file was replaced leaves a file that names the other server; the next
+    // start does not use it for this one.
+    drop(tablet);
+    let token = std::fs::read_to_string(tablet_dir.join(TOKEN_FILE)).unwrap();
+    let (secret, instance) = token.trim().split_once('\n').unwrap();
+    assert!(secret.starts_with("pgd_"));
+    let other = paigares_model::Id::from_u128(0x0bad);
+    assert_ne!(instance, other.to_string());
+    std::fs::write(tablet_dir.join(TOKEN_FILE), format!("{secret}\n{other}\n")).unwrap();
+    let tablet = App::open(&tablet_dir, 4);
+    assert_eq!(tablet.state(), ServerState::Revoked, "it has to pair again");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(
+        connections(&server).await,
+        1,
+        "only the laptop is connected"
+    );
+
     drop((laptop, tablet));
     server.stop().await;
 }
@@ -644,6 +666,11 @@ async fn a_removed_device_keeps_its_notes_and_pairs_again() {
     server.stop().await;
 }
 
+/// Open sync connections, as the hub counts them.
+async fn connections(server: &Server) -> usize {
+    server.state.sync().with(|s| s.connections()).await.unwrap()
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn what_does_not_pair_changes_nothing() {
     let (dir, server, _account) = setup().await;
@@ -715,10 +742,9 @@ async fn what_does_not_pair_changes_nothing() {
     // By name: `localhost` is `::1` before `127.0.0.1` on most systems, and the server
     // listens on one of them.
     let by_name = blocking(|| app.check(&format!("localhost:{}", server.addr.port()))).unwrap();
-    assert_eq!(
-        by_name.address,
-        format!("http://localhost:{}", server.addr.port())
-    );
+    // What comes back, and is saved at pairing, is the address that answered: later
+    // connections go there, not to whatever the name leads to then.
+    assert_eq!(by_name.address, server.url());
     assert_eq!(by_name.name, "Heimserver Test");
     // TLS without a fingerprint to pin.
     assert_eq!(

@@ -233,7 +233,11 @@ fn percent_decode(text: &str) -> Option<String> {
     let mut i = 0;
     while i < bytes.len() {
         if bytes[i] == b'%' {
+            // Two hex digits and nothing else (`from_str_radix` alone would take a sign).
             let hex = text.get(i + 1..i + 3)?;
+            if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return None;
+            }
             out.push(u8::from_str_radix(hex, 16).ok()?);
             i += 3;
         } else {
@@ -259,8 +263,9 @@ impl PairLink {
         link
     }
 
-    /// Reads a link. `None` for anything else, for a link without address or code, and for
-    /// one that names a part twice. Unknown parts are ignored, so later versions may add some.
+    /// Reads a link. `None` for anything else, for a link without address or code, for a
+    /// code that cannot be one ([`crate::hub::parse_code`]) and for a link that names a part
+    /// twice. Unknown parts are ignored, so later versions may add some.
     pub fn parse(text: &str) -> Option<PairLink> {
         let text = text.trim();
         if text.len() > SERVER_ADDRESS_MAX {
@@ -285,13 +290,21 @@ impl PairLink {
             *slot = Some(percent_decode(value)?);
         }
         let (address, code) = (address?, code?);
-        if address.is_empty() || code.is_empty() || address.chars().any(char::is_control) {
+        if address.is_empty() || address.chars().any(char::is_control) {
+            return None;
+        }
+        crate::hub::parse_code(&code)?;
+        let fingerprint = fingerprint.filter(|f| !f.is_empty());
+        if fingerprint
+            .as_ref()
+            .is_some_and(|f| !f.bytes().all(|b| b.is_ascii_hexdigit() || b == b':'))
+        {
             return None;
         }
         Some(PairLink {
             address,
             code,
-            fingerprint: fingerprint.filter(|f| !f.is_empty()),
+            fingerprint,
         })
     }
 }
@@ -336,10 +349,15 @@ mod tests {
             "paigares://pair?s=&c=K7QM4XPA",
             "paigares://pair?s=a&c=",
             "paigares://pair?s=a&s=b&c=K7QM4XPA",
+            "paigares://pair?s=a&c=K7QM4XPA&fp=AB&fp=CD",
             "paigares://pair?s=a&c=K7QM4XPA&c=K7QM4XPB",
             "paigares://pair?s=%zz&c=K7QM4XPA",
             "paigares://pair?s=%0Aa&c=K7QM4XPA",
             "paigares://pair?s=a&c",
+            "paigares://pair?s=a&c=%+AK7QM4XPA",
+            "paigares://pair?s=a&c=K7QM-4XP0",
+            "paigares://pair?s=a&c=K7QM",
+            "paigares://pair?s=a&c=K7QM4XPA&fp=<script>",
             "paigares://open?s=a&c=K7QM4XPA",
         ] {
             assert_eq!(PairLink::parse(junk), None, "{junk:?}");

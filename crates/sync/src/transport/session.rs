@@ -307,9 +307,14 @@ impl<D: Device> Session<D> {
             self.device.status(LinkStatus::Offline);
             self.failures = self.failures.saturating_add(1);
             let random = self.device.now_ms().wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 20;
+            // The server's wish counts between the shortest and the longest wait of our own:
+            // `Retry-After: 0` must not become a loop of connections.
             let wait = wait
                 .unwrap_or_else(|| backoff(&self.timing, self.failures, random))
-                .min(self.timing.backoff_max.max(Duration::from_secs(60)));
+                .clamp(
+                    self.timing.backoff_min,
+                    self.timing.backoff_max.max(self.timing.backoff_min),
+                );
             let until = Instant::now() + wait;
             loop {
                 tokio::select! {

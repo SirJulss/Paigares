@@ -161,8 +161,10 @@ fn platform() -> String {
     if os.is_empty() { "unknown".into() } else { os }
 }
 
-/// Writes the token for its owner alone: a new file with mode 0600, moved into place.
-fn write_token(dir: &Path, token: &str) -> std::io::Result<()> {
+/// Writes the token for its owner alone: a new file with mode 0600, moved into place. The
+/// second line names the server installation the token belongs to, so a token is never
+/// presented to another server (a start after a pairing that was cut short).
+fn write_token(dir: &Path, token: &str, instance: Id) -> std::io::Result<()> {
     use std::io::Write;
     let path = dir.join(TOKEN_FILE);
     let part = dir.join(format!("{TOKEN_FILE}.part"));
@@ -175,7 +177,7 @@ fn write_token(dir: &Path, token: &str) -> std::io::Result<()> {
         options.mode(0o600);
     }
     let mut file = options.open(&part)?;
-    file.write_all(token.as_bytes())?;
+    file.write_all(format!("{token}\n{instance}\n").as_bytes())?;
     file.sync_all()?;
     drop(file);
     std::fs::rename(&part, &path)?;
@@ -185,25 +187,45 @@ fn write_token(dir: &Path, token: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Reads the token; `None` when there is none or the file is not a token of ours (a link, a
-/// directory, something long).
-fn read_token(dir: &Path) -> Option<String> {
+fn remove_token(dir: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(dir.join(TOKEN_FILE)) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+/// Reads the token and the installation it belongs to; `None` when there is none or the file
+/// is not a token of ours: a link, a directory, something long, or (on Unix) a file that
+/// others may read. The checks are made on the opened file, which is never a followed link.
+fn read_token(dir: &Path) -> Option<(String, Id)> {
     use std::io::Read;
-    let path = dir.join(TOKEN_FILE);
-    let meta = std::fs::symlink_metadata(&path).ok()?;
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = options.open(dir.join(TOKEN_FILE)).ok()?;
+    let meta = file.metadata().ok()?;
     if !meta.is_file() || meta.len() > TOKEN_MAX {
         return None;
     }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if meta.permissions().mode() & 0o077 != 0 {
+            return None;
+        }
+    }
     let mut text = String::new();
-    std::fs::File::open(&path)
-        .ok()?
-        .take(TOKEN_MAX)
-        .read_to_string(&mut text)
-        .ok()?;
-    let token = text.trim();
+    file.take(TOKEN_MAX).read_to_string(&mut text).ok()?;
+    let mut lines = text.lines();
+    let token = lines.next()?.trim();
+    let instance: Id = lines.next()?.trim().parse().ok()?;
     token
         .starts_with(paigares_model::hub::TOKEN_PREFIX)
-        .then(|| token.to_owned())
+        .then(|| (token.to_owned(), instance))
 }
 
 impl ServerLink {
@@ -239,19 +261,17 @@ impl ServerLink {
         }
     }
 
-    fn keep_token(&self, token: Option<&str>) -> Result<(), ApiError> {
-        if let Some(dir) = &self.dir {
-            match token {
-                Some(token) => write_token(dir, token).map_err(internal)?,
-                None => match std::fs::remove_file(dir.join(TOKEN_FILE)) {
-                    Ok(()) => {}
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(e) => return Err(internal(e)),
-                },
-            }
+    /// Writes or removes the token file. What the running core uses changes separately, in
+    /// one step with the server it belongs to.
+    fn store_token(&self, token: Option<(&str, Id)>) -> Result<(), ApiError> {
+        let Some(dir) = &self.dir else {
+            return Ok(());
+        };
+        match token {
+            Some((token, instance)) => write_token(dir, token, instance),
+            None => remove_token(dir),
         }
-        self.inner().token = token.map(str::to_owned);
-        Ok(())
+        .map_err(internal)
     }
 
     /// The saved server with its token, for a request; `error.server_none` when not paired.
@@ -288,8 +308,28 @@ fn resolve(
     Target::resolve(address, pin, resolver)
 }
 
+/// `GET /api/v1/hello` at each checked address in turn, until a Paigares home server
+/// answers. Answers it with the target narrowed to that one address: everything after
+/// (pairing, what is saved, every reconnect) goes there and nowhere else, so a name like
+/// `localhost` cannot later lead to another program on the device's other loopback address.
+fn hello(target: &Target) -> Result<(ServerHello, Target), ApiError> {
+    let mut last = key(ErrorCode::Unavailable, "error.pair_unreachable");
+    for addr in target.addrs() {
+        let Some(one) = target.only(*addr) else {
+            continue;
+        };
+        match hello_at(&one) {
+            Ok(hello) => return Ok((hello, one)),
+            // A wrong certificate or version is an answer; another address will not differ.
+            Err(e) if e.msg_key != "error.pair_unreachable" => return Err(e),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
+}
+
 /// `GET /api/v1/hello`, checked: a Paigares home server this app can talk to.
-fn hello(target: &Target) -> Result<ServerHello, ApiError> {
+fn hello_at(target: &Target) -> Result<ServerHello, ApiError> {
     let unreachable = || key(ErrorCode::Unavailable, "error.pair_unreachable");
     let answer =
         transport::request(target, "GET", "/api/v1/hello", None, None).map_err(transport_error)?;
@@ -428,7 +468,8 @@ impl Device for CoreDevice {
         }
         if let Some(saved) = &revoked {
             // The token is dead: it goes, the server's name stays for the message.
-            let _ = server.keep_token(None);
+            let _ = server.store_token(None);
+            server.inner().token = None;
             let _ = self.with(|e| save(e, Some(saved), None));
         }
         if changed {
@@ -489,8 +530,12 @@ impl Core {
             .flatten()
             .filter(|bytes| !bytes.is_empty())
             .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+        // The token counts only for the server installation it was written for: after a
+        // pairing that was cut short, the file may hold another server's.
         let token = match (&saved, &self.server.dir) {
-            (Some(_), Some(dir)) => read_token(dir),
+            (Some(saved), Some(dir)) => read_token(dir)
+                .filter(|(_, instance)| *instance == saved.instance)
+                .map(|(token, _)| token),
             // A core in memory has nothing saved at its start.
             _ => None,
         };
@@ -653,7 +698,7 @@ impl Core {
             None => (args.address.clone(), None, args.fingerprint.clone()),
         };
         let target = self.server.target(&address, fingerprint.as_deref())?;
-        let hello = hello(&target)?;
+        let (hello, target) = hello(&target)?;
         // Through a group like any query: listing the library may clear what an earlier run
         // left behind, and that has to be saved, not just done in memory.
         let courses = self
@@ -679,7 +724,7 @@ impl Core {
         let target = self
             .server
             .target(&args.address, args.fingerprint.as_deref())?;
-        let hello = hello(&target)?;
+        let (hello, target) = hello(&target)?;
         let os = std::env::consts::OS;
         let body = serde_json::to_vec(&PairExchange {
             code,
@@ -711,7 +756,13 @@ impl Core {
         // again later is harmless), then the token, then what is remembered.
         let _lifecycle = self.server.lifecycle();
         self.link_stop();
-        let before = self.server.inner().token.clone();
+        let before = {
+            let inner = self.server.inner();
+            match (&inner.saved, &inner.token) {
+                (Some(saved), Some(token)) => Some((token.clone(), saved.instance)),
+                _ => None,
+            }
+        };
         let saved = Saved {
             address: target.shown().to_owned(),
             name: hello.name,
@@ -728,17 +779,30 @@ impl Core {
                 library: paired.account.library,
                 private: paired.account.private,
             })
-            .and_then(|_| self.server.keep_token(Some(&paired.token)))
+            .and_then(|_| {
+                self.server
+                    .store_token(Some((&paired.token, hello.instance)))
+            })
             .and_then(|()| save(&mut self.engine(), Some(&saved), None));
         if let Err(e) = kept {
-            // Back to the pairing from before, if there was one.
-            let _ = self.server.keep_token(before.as_deref());
-            self.link_start();
+            // Back to the pairing from before, if there was one. The running core never saw
+            // the new token; if the old token's file cannot be written back, the file names
+            // the new server and the next start will not present it to the old one.
+            let restored = match &before {
+                Some((token, instance)) => self.server.store_token(Some((token, *instance))),
+                None => self.server.store_token(None),
+            };
+            if restored.is_ok() {
+                self.link_start();
+            }
             return Err(e);
         }
         {
+            // The server and its token change in one step: no call in between sends one
+            // server's token to the other.
             let mut inner = self.server.inner();
             inner.saved = Some(saved);
+            inner.token = Some(paired.token);
             inner.state = Some(ServerState::Connecting);
             inner.last_synced = None;
         }
@@ -859,7 +923,7 @@ impl Core {
         if revoked.iter().any(|d| d.id == saved.device) {
             // This device removed itself (or the device it was paired through): it forgets
             // the server; its notes stay.
-            self.server_forget()?;
+            self.server_forget(&saved)?;
             return Ok(PairedDevices {
                 devices: Vec::new(),
             });
@@ -868,12 +932,20 @@ impl Core {
     }
 
     /// Ends the pairing on this side: connection, token and what was remembered.
-    fn server_forget(&self) -> Result<(), ApiError> {
+    /// Only the pairing `removed`: one made meanwhile with another server stays.
+    fn server_forget(&self, removed: &Saved) -> Result<(), ApiError> {
         let _lifecycle = self.server.lifecycle();
+        let current = self.server.inner().saved.as_ref().is_some_and(|saved| {
+            saved.device == removed.device && saved.instance == removed.instance
+        });
+        if !current {
+            return Ok(());
+        }
         self.link_stop();
-        self.server.keep_token(None)?;
+        self.server.store_token(None)?;
         {
             let mut inner = self.server.inner();
+            inner.token = None;
             inner.saved = None;
             inner.state = None;
             inner.last_synced = None;
@@ -903,32 +975,45 @@ mod tests {
     #[test]
     fn the_token_file_is_for_its_owner_alone_and_only_a_token_is_read() {
         let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (Id::from_u128(1), Id::from_u128(2));
         assert_eq!(read_token(dir.path()), None);
-        write_token(dir.path(), "pgd_first").unwrap();
-        write_token(dir.path(), "pgd_second").unwrap();
-        assert_eq!(read_token(dir.path()).as_deref(), Some("pgd_second"));
+        write_token(dir.path(), "pgd_first", a).unwrap();
+        write_token(dir.path(), "pgd_second", b).unwrap();
+        // The token comes with the server installation it belongs to.
+        assert_eq!(read_token(dir.path()), Some(("pgd_second".to_owned(), b)));
+        let file = dir.path().join(TOKEN_FILE);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(dir.path().join(TOKEN_FILE))
-                .unwrap()
-                .permissions()
-                .mode();
+            let mode = std::fs::metadata(&file).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
+            // A token others may read is not used.
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+            assert_eq!(read_token(dir.path()), None);
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+            assert!(read_token(dir.path()).is_some());
         }
         assert!(!dir.path().join(format!("{TOKEN_FILE}.part")).exists());
 
-        // Something else under the name is never taken for a token.
-        std::fs::write(dir.path().join(TOKEN_FILE), "not a token").unwrap();
-        assert_eq!(read_token(dir.path()), None);
-        std::fs::write(dir.path().join(TOKEN_FILE), "pgd_".repeat(200)).unwrap();
-        assert_eq!(read_token(dir.path()), None);
-        std::fs::remove_file(dir.path().join(TOKEN_FILE)).unwrap();
+        // Something else under the name is never taken for a token: other text, a token
+        // without its server, something long, a link.
+        for junk in [
+            "not a token".to_owned(),
+            "pgd_alone".to_owned(),
+            "pgd_token\nnot an id\n".to_owned(),
+            "pgd_".repeat(200),
+        ] {
+            std::fs::write(&file, junk).unwrap();
+            assert_eq!(read_token(dir.path()), None);
+        }
+        remove_token(dir.path()).unwrap();
+        remove_token(dir.path()).unwrap();
         #[cfg(unix)]
         {
-            let secret = dir.path().join("elsewhere");
-            std::fs::write(&secret, "pgd_elsewhere").unwrap();
-            std::os::unix::fs::symlink(&secret, dir.path().join(TOKEN_FILE)).unwrap();
+            let elsewhere = dir.path().join("elsewhere");
+            write_token(dir.path(), "pgd_elsewhere", a).unwrap();
+            std::fs::rename(&file, &elsewhere).unwrap();
+            std::os::unix::fs::symlink(&elsewhere, &file).unwrap();
             assert_eq!(read_token(dir.path()), None);
         }
     }
