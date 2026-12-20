@@ -18,6 +18,10 @@ export function errorText(error: unknown): string {
       return m.error_restore_in_use();
     case 'error.restore_running':
       return m.error_restore_running();
+    case 'error.export_running':
+      return m.error_export_running();
+    case 'error.reading_changed':
+      return m.error_reading_changed();
     default:
       return m.error_generic();
   }

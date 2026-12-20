@@ -1,8 +1,11 @@
 {
   "$schema": "https://inlang.com/schema/inlang-message-format",
   "action_accept_reading": "Accept",
+  "action_block_next": "Next block",
+  "action_block_previous": "Previous block",
   "action_board_photo": "Photograph board",
   "action_cancel": "Cancel",
+  "action_check_first": "Check first",
   "action_check_reading": "Check",
   "action_close": "Close",
   "action_colour": "Colour",
@@ -17,12 +20,26 @@
   "action_delete": "Delete",
   "action_device_pair": "Pair another device",
   "action_device_revoke": "Unpair",
+  "action_edit_latex": "Edit LaTeX",
   "action_edit_paste": "Paste",
   "action_edit_redo": "Redo",
   "action_edit_undo": "Undo",
   "action_eraser_edit": "Edit eraser",
   "action_example_open": "Open example",
+  "action_export": "Export…",
+  "action_export_ink_instead": "Export as handwriting PDF",
+  "action_export_latex": "Export LaTeX project",
   "action_export_pdf": "Export PDF",
+  "action_export_png": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Export image",
+        "countPlural=other": "Export {count} images"
+      }
+    }
+  ],
   "action_finger_mode": "Write with finger",
   "action_hand_in": "Hand in",
   "action_highlighter": "Highlighter",
@@ -40,6 +57,7 @@
   "action_more": "More",
   "action_move_to_page": "Move to page…",
   "action_nav_back": "Back",
+  "action_open_settings": "Open settings",
   "action_own_copy": "Make your own copy",
   "action_page_trash": "Move page to trash",
   "action_pages_overview": "Page overview",
@@ -56,7 +74,8 @@
   "action_photo_save": "Save photo",
   "action_rate_again": "Again",
   "action_rate_good": "Got it",
-  "action_read_as": "Read as",
+  "action_read_again": "Read again",
+  "action_read_as": "Read as…",
   "action_retry": "Try again",
   "action_search": "Search",
   "action_server_connect": "Connect to home server",
@@ -72,6 +91,10 @@
   "action_trash_purge": "Delete permanently",
   "action_trash_restore": "Restore",
   "action_trash_restore_page": "Restore page",
+  "action_typeset": "Typeset",
+  "action_typeset_check": "Check readings",
+  "action_typeset_fullscreen": "Full screen",
+  "action_typeset_fullscreen_exit": "Exit full screen",
   "action_view": "View",
   "action_write": "Write",
   "action_write_done": "Done",
@@ -82,7 +105,23 @@
   "appearance_light": "Light",
   "appearance_mode": "Light or dark",
   "appearance_system": "System",
+  "block_alternatives": "Other readings",
+  "block_ink": "Handwriting of this block",
+  "block_parse_error": "This reading can’t be typeset.",
+  "block_reading": "being read",
+  "block_type_code": "Code",
+  "block_type_definition": "Definition",
+  "block_type_example": "Example",
+  "block_type_heading": "Heading",
+  "block_type_math": "Formula",
+  "block_type_paragraph": "Text",
+  "block_type_proof": "Proof",
+  "block_type_remark": "Remark",
+  "block_type_theorem": "Theorem",
+  "block_uncertain": "uncertain",
+  "block_unreadable": "This handwriting could not be read.",
   "board_photo_label": "Board photo {time}",
+  "correction_ink_changed": "Handwriting changed since your correction",
   "course_count_lectures": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],
@@ -143,6 +182,25 @@
   "eraser_size": "Size",
   "eraser_stroke": "Whole strokes",
   "error_change_refused": "The last change could not be saved and was taken back. Make it again.",
+  "error_correction_save": "The correction could not be saved. Try again.",
+  "error_export_other": "The export could not be finished.",
+  "error_export_other_way": "Your notes are unchanged. Try again.",
+  "error_export_page": [
+    {
+      "declarations": ["input count", "input pages", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Page {pages} could not be drawn. The other pages were exported.",
+        "countPlural=other": "Pages {pages} could not be drawn. The other pages were exported."
+      }
+    }
+  ],
+  "error_export_running": "An export is already running. Wait until it is done.",
+  "error_export_typeset": "The study PDF could not be made.",
+  "error_export_typeset_latex": "The LaTeX project could not be made.",
+  "error_export_typeset_way": "Export the pages as a handwriting PDF.",
+  "error_export_write": "The file could not be saved.",
+  "error_export_write_way": "Your notes are unchanged. Choose another folder or free up space.",
   "error_generic": "That didn’t work. Your notes are safe on this device.",
   "error_model_hash": "The downloaded file was damaged. Paigares deleted it. Download the model again.",
   "error_model_network": "The model could not be downloaded completely. Check your internet connection and continue. The part that is there stays.",
@@ -178,6 +236,7 @@
   "error_pdf_too_large_way": "Split the PDF into smaller files.",
   "error_pdf_unreadable": "Paigares can’t read this PDF.",
   "error_pdf_unreadable_way": "Open it in a PDF program and save it again.",
+  "error_reading_changed": "The reading has changed meanwhile. Check it again.",
   "error_reading_empty": "The text is empty. Write what your handwriting says.",
   "error_reading_no_text": "A drawing or a line has no text. Choose “Read as…” first.",
   "error_restore_in_use": "The library is open. Close Paigares and stop the home server before you restore a backup.",
@@ -186,6 +245,49 @@
   "error_title_empty": "Give the course a name.",
   "error_title_invalid": "The name contains characters that are not allowed. Remove tabs and line breaks.",
   "error_title_too_long": "The name is too long. Use at most {max} characters.",
+  "export_all": "Export everything",
+  "export_count": [
+    {
+      "declarations": ["input total", "input selected", "local totalPlural = total: plural"],
+      "selectors": ["totalPlural"],
+      "match": {
+        "totalPlural=one": "{selected} of 1 page",
+        "totalPlural=other": "{selected} of {total} pages"
+      }
+    }
+  ],
+  "export_empty": "{section} is still empty. Write something first, then you can export it.",
+  "export_file_ink": "{stem}, handwriting",
+  "export_file_latex": "{stem}, LaTeX",
+  "export_file_lecture": "{course}, {section}",
+  "export_file_page": "{stem}, page {number}",
+  "export_file_pages": "{stem}, pages",
+  "export_format": "Format",
+  "export_ink_pdf": "Handwriting PDF",
+  "export_ink_pdf_hint": "Your ink on the paper, with slides underneath.",
+  "export_latex": "LaTeX project",
+  "export_latex_hint": "ZIP with the LaTeX files, compiles on Overleaf.",
+  "export_none_selected": "Choose at least one page.",
+  "export_page_selected": "Page {number}, selected",
+  "export_pages": "Pages",
+  "export_png": "Image (PNG)",
+  "export_png_hint": "One image file per page.",
+  "export_progress": "Page {done} of {total}",
+  "export_progress_title": "Exporting {section}",
+  "export_starting": "Starting export",
+  "export_study_pdf": "Study PDF",
+  "export_study_pdf_hint": "Typeset with an outline. Unchecked parts appear as handwriting.",
+  "export_title": "Export {section}",
+  "export_unchecked": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "1 reading is unchecked and appears as handwriting.",
+        "countPlural=other": "{count} readings are unchecked and appear as handwriting."
+      }
+    }
+  ],
   "finger_auto": "Automatic",
   "finger_hint": "A finger writes until Paigares detects a pen. After that, fingers only scroll.",
   "finger_on": "Always",
@@ -222,6 +324,19 @@
   "language_en": "English",
   "language_hint": "Paigares reloads when you switch the language.",
   "language_system": "System",
+  "latex_error_extra_brace": "Line {line} has one closing brace too many.",
+  "latex_error_extra_right": "Line {line} has \\right without \\left.",
+  "latex_error_missing_end": "In line {line}, \\begin and \\end do not match.",
+  "latex_error_missing_group": "Line {line} needs an expression after ^ or _.",
+  "latex_error_missing_right": "The matching \\right is missing in line {line}.",
+  "latex_error_other": "Line {line} can’t be typeset.",
+  "latex_error_stray_ampersand": "Line {line} has & outside a table or alignment.",
+  "latex_error_unclosed": "A closing bracket is missing in line {line}.",
+  "latex_error_unclosed_dollar": "The closing $ is missing in line {line}.",
+  "latex_error_unknown_command": "Line {line} has an unknown command: {name}",
+  "latex_error_unknown_environment": "Line {line} has an unknown environment: {name}",
+  "latex_field_label": "LaTeX of this block",
+  "latex_preview_label": "Preview",
   "lecture_meta": [
     {
       "declarations": ["input pages", "input date", "local pagesPlural = pages: plural"],
@@ -385,6 +500,16 @@
     }
   ],
   "review_title": "To check",
+  "same_fix_offer": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Also fix the identical reading in this course",
+        "countPlural=other": "Also fix the {count} identical readings in this course"
+      }
+    }
+  ],
   "section_exam": "Exam",
   "section_lecture": "Lecture {number}",
   "section_sheet": "Sheet {number}",
@@ -432,6 +557,18 @@
   "theme_dark": "Dark theme",
   "theme_light": "Light theme",
   "toast_course_trashed": "“{name}” moved to trash.",
+  "toast_export_latex": "LaTeX project saved: {name}",
+  "toast_export_pdf": "PDF saved: {name}",
+  "toast_export_png": [
+    {
+      "declarations": ["input count", "input name", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Image saved: {name}",
+        "countPlural=other": "{count} images saved: {name}"
+      }
+    }
+  ],
   "toast_lecture_trashed": "Lecture {number} moved to trash.",
   "toast_pdf_imported": [
     {
@@ -485,6 +622,39 @@
   "trash_restore_named": "Restore “{name}”",
   "trash_restored_toast": "“{name}” is restored.",
   "trash_title": "Trash",
+  "typeset_accepted": "Reading accepted.",
+  "typeset_all_blocks": "All blocks",
+  "typeset_blocks_label": "Blocks",
+  "typeset_corrected": "Reading corrected.",
+  "typeset_description": "LaTeX from your handwriting",
+  "typeset_empty": "Nothing to read yet. Write on the page and the typeset text follows.",
+  "typeset_error": "The typeset view can’t be shown right now. Your handwriting is safe.",
+  "typeset_fixed_same": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "1 identical reading fixed.",
+        "countPlural=other": "{count} identical readings fixed."
+      }
+    }
+  ],
+  "typeset_model_loading": "Downloading the model: {done} of {size}.",
+  "typeset_model_needed": "To read, this device needs a model ({size}).",
+  "typeset_no_reader": "No device is reading your handwriting right now. The blocks are waiting.",
+  "typeset_nothing_to_check": "Nothing left to check.",
+  "typeset_server_offline": "The home server can’t be reached. The blocks will be read once it answers.",
+  "typeset_title": "Typeset",
+  "typeset_to_check": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Check 1 reading",
+        "countPlural=other": "Check {count} readings"
+      }
+    }
+  ],
   "view_ink": "Ink",
   "view_show_ink": "Show ink",
   "view_show_typeset": "Show typeset",

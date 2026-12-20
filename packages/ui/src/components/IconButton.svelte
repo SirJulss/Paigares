@@ -42,6 +42,8 @@
     caret?: 'up' | 'down' | undefined;
     /** Room for a caret (48 px wide also with a mouse), kept while the caret is away. */
     roomy?: boolean;
+    /** A second, quieter line of the tooltip; screen readers hear it as the description. */
+    hint?: string | undefined;
     onclick?: (event: MouseEvent) => void;
     ref?: HTMLButtonElement | undefined;
     children?: Snippet;
@@ -61,6 +63,7 @@
     description,
     caret,
     roomy = false,
+    hint,
     onclick,
     ref = $bindable(),
     children,
@@ -84,7 +87,7 @@
     aria-pressed={pressed}
     aria-haspopup={haspopup}
     aria-expanded={haspopup ? (expanded ?? false) : undefined}
-    aria-describedby={description ? `${uid}-desc` : undefined}
+    aria-describedby={description || hint ? `${uid}-desc` : undefined}
     aria-keyshortcuts={shortcut ? shortcut.replace('Mod', 'Control') : undefined}
     data-action={action}
     data-place={place}
@@ -112,10 +115,19 @@
       </span>
     {/if}
   </button>
-  {#if description}<span id="{uid}-desc" class="visually-hidden">{description}</span>{/if}
+  {#if description || hint}<span id="{uid}-desc" class="visually-hidden">
+      {description ?? hint}
+    </span>{/if}
   {#if tooltip !== 'none'}
-    <span class={['tooltip', tooltip]} aria-hidden="true">
-      {label}{#if shortcut}<Kbd {shortcut} />{/if}
+    <span class={['tooltip', tooltip, { two: hint }]} aria-hidden="true">
+      {#if hint}
+        <span class="first">
+          {label}{#if shortcut}<Kbd {shortcut} />{/if}
+        </span>
+        <span>{hint}</span>
+      {:else}
+        {label}{#if shortcut}<Kbd {shortcut} />{/if}
+      {/if}
     </span>
   {/if}
 </span>
@@ -216,6 +228,20 @@
 
   .below {
     top: calc(100% + var(--space-4));
+  }
+
+  /* A second line under the name: what the button is for (the Reinschrift's "LaTeX aus deiner
+     Handschrift"). */
+  .two {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
+  }
+
+  .first {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-8);
   }
 
   .above {
