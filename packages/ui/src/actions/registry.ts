@@ -203,23 +203,20 @@ export const REGISTRY: readonly Action[] = [
     visibleWhen: canWrite,
   }),
   action({
-    id: 'view.menu',
-    label: both(m.action_view, {}),
-    // Ansicht holds zoom, Seitenübersicht and later the views: a page under a magnifier. In the
-    // fresh round of 13 December 2026 the corner brackets of `scan` read as Vollbild, the eye as
-    // show and hide, and the layout panels said nothing about zoom or pages to either rater; a
-    // bare magnifier would read as Suchen, the page under it says what it looks at.
-    icon: 'file-search',
-    // V stays reserved for Ansicht, but it fires nothing while the action has no place: the
-    // dispatcher skips actions placed `none`, so V never opens an empty menu.
+    // The Reinschrift button (owner decision 4 of 19 December 2026, plan "Entscheidungen beim
+    // Bau"): it replaces the Ansicht menu. Panel closed is Handschrift, open is Beides, its
+    // Vollbild is Reinschrift. Directly left of ⋮ on medium and expanded; in ⋮ on phones, where
+    // 8 targets of 48 dp would not fit 360 px (editor.md). V opens and closes it from the page
+    // and from inside the panel.
+    id: 'view.typeset',
+    label: both(m.action_typeset, {}),
+    icon: 'sigma',
     shortcut: 'V',
+    keys: ['page', 'panel'],
     scope: 'device',
     frequency: 'L',
     priority: 3,
-    // Kept for Test 3, when Handschrift, Beides and Reinschrift give it something to hold. Until
-    // then it has no place at any width (plan, "Ansicht bis Test 3"): zoom and Seitenübersicht
-    // are in ⋮.
-    placement: everywhere('none'),
+    placement: { c: 'menu', m: 'bar', e: 'bar' },
     visibleWhen: inEditor,
   }),
   action({
@@ -365,6 +362,202 @@ export const REGISTRY: readonly Action[] = [
       priority: 6,
       placement: everywhere('context'),
       visibleWhen: on('editor', 'course', 'library'),
+    }),
+  ),
+
+  // The Reinschrift panel (docs/screens/latex-panel.md): its header, its count row and the
+  // actions of an expanded block. The block's keys act only while focus is in the panel.
+  action({
+    id: 'typeset.fullscreen',
+    label: both(m.action_typeset_fullscreen, {}),
+    icon: 'maximize-2',
+    shortcut: 'F',
+    keys: ['page', 'panel'],
+    scope: 'device',
+    frequency: 'L',
+    priority: 3,
+    // No Vollbild where the panel already is a full-screen sheet.
+    placement: { c: 'none', m: 'header', e: 'header' },
+    visibleWhen: (ctx) => inEditor(ctx) && (ctx.panel === 'open' || ctx.panel === 'full'),
+  }),
+  action({
+    id: 'typeset.close',
+    label: both(m.action_close, {}),
+    icon: 'x',
+    scope: 'device',
+    frequency: 'L',
+    priority: 3,
+    placement: everywhere('header'),
+    visibleWhen: (ctx) => inEditor(ctx) && ctx.panel !== undefined,
+  }),
+  action({
+    // "7 Lesarten prüfen": a list row of the panel, absent when nothing is uncertain (P7).
+    id: 'typeset.check',
+    label: both(m.action_typeset_check, {}),
+    scope: 'lecture',
+    frequency: 'L',
+    priority: 4,
+    placement: everywhere('row'),
+    visibleWhen: (ctx) => inEditor(ctx) && ctx.panel !== undefined,
+  }),
+  // The status row of the reader and the panel's error: passive states with one way out each,
+  // like a toast's action, so they are context and never part of the resting panel.
+  action({
+    id: 'typeset.settings',
+    label: both(m.action_open_settings, {}),
+    scope: 'device',
+    frequency: 'R',
+    priority: 6,
+    placement: everywhere('context'),
+    visibleWhen: inEditor,
+  }),
+  action({
+    id: 'typeset.download',
+    label: both(m.action_model_download, {}),
+    scope: 'device',
+    frequency: 'R',
+    priority: 6,
+    placement: everywhere('context'),
+    visibleWhen: inEditor,
+  }),
+  action({
+    id: 'typeset.reload',
+    label: both(m.action_retry, {}),
+    scope: 'lecture',
+    frequency: 'R',
+    priority: 6,
+    placement: everywhere('context'),
+    visibleWhen: inEditor,
+  }),
+  action({
+    id: 'block.next',
+    label: both(m.action_block_next, {}),
+    shortcut: 'J',
+    keys: ['panel'],
+    scope: 'block',
+    frequency: 'L',
+    priority: 5,
+    placement: everywhere('palette'),
+    visibleWhen: (ctx) => inEditor(ctx) && ctx.panel !== undefined,
+  }),
+  action({
+    id: 'block.previous',
+    label: both(m.action_block_previous, {}),
+    shortcut: 'K',
+    keys: ['panel'],
+    scope: 'block',
+    frequency: 'L',
+    priority: 5,
+    placement: everywhere('palette'),
+    visibleWhen: (ctx) => inEditor(ctx) && ctx.panel !== undefined,
+  }),
+  action({
+    // Up to 3 rendered alternatives as 48 dp chips; 1 to 3 pick them while focus is in the
+    // panel (the panel's own keys: they never reach the Stift and the Textmarker).
+    id: 'block.alt',
+    label: both(m.block_alternatives, {}),
+    scope: 'block',
+    frequency: 'L',
+    priority: 4,
+    placement: everywhere('context'),
+    visibleWhen: canWrite,
+  }),
+  action({
+    id: 'block.accept',
+    label: both(m.action_accept_reading, {}),
+    icon: 'check',
+    scope: 'block',
+    frequency: 'L',
+    priority: 4,
+    placement: everywhere('context'),
+    visibleWhen: canWrite,
+  }),
+  action({
+    id: 'block.edit',
+    label: both(m.action_edit_latex, {}),
+    shortcut: 'E',
+    keys: ['panel'],
+    scope: 'block',
+    frequency: 'L',
+    priority: 4,
+    placement: everywhere('context'),
+    visibleWhen: canWrite,
+  }),
+  action({
+    id: 'block.readAs',
+    label: both(m.action_read_as, {}),
+    scope: 'block',
+    frequency: 'W',
+    priority: 5,
+    placement: everywhere('context'),
+    visibleWhen: canWrite,
+  }),
+  action({
+    id: 'block.cancel',
+    label: both(m.action_cancel, {}),
+    scope: 'block',
+    frequency: 'L',
+    priority: 4,
+    placement: everywhere('context'),
+    visibleWhen: canWrite,
+  }),
+  action({
+    id: 'block.sameFix',
+    label: both(m.same_fix_offer, { count: 2 }),
+    scope: 'course',
+    frequency: 'W',
+    priority: 5,
+    // Offered once under a saved correction, like a toast's action.
+    placement: everywhere('context'),
+    visibleWhen: canWrite,
+  }),
+  action({
+    id: 'block.retry',
+    label: both(m.action_read_again, {}),
+    icon: 'rotate-cw',
+    scope: 'block',
+    frequency: 'R',
+    priority: 6,
+    placement: everywhere('context'),
+    visibleWhen: canWrite,
+  }),
+
+  // Export (docs/screens/export.md): a modal slide-over opened from ⋮, so everything on it is
+  // context; the format options and the page thumbnails are its content choices.
+  action({
+    id: 'export.open',
+    label: both(m.action_export, {}),
+    icon: 'file-down',
+    shortcut: 'Mod+Shift+E',
+    scope: 'lecture',
+    frequency: 'W',
+    priority: 6,
+    placement: everywhere('menu'),
+    visibleWhen: inEditor,
+  }),
+  ...(
+    [
+      ['export.format', both(m.export_format, {}), undefined, 'W'],
+      ['export.all', both(m.export_all, {}), undefined, 'W'],
+      ['export.page', both(m.export_pages, {}), undefined, 'W'],
+      ['export.run', both(m.action_export_pdf, {}), 'Mod+Enter', 'W'],
+      ['export.checkFirst', both(m.action_check_first, {}), undefined, 'W'],
+      ['export.close', both(m.action_close, {}), undefined, 'W'],
+      ['export.cancel', both(m.action_cancel, {}), undefined, 'W'],
+      ['export.retry', both(m.action_retry, {}), undefined, 'R'],
+      ['export.inkInstead', both(m.action_export_ink_instead, {}), undefined, 'R'],
+    ] as const
+  ).map(([id, label, shortcut, frequency]) =>
+    action({
+      id,
+      label,
+      ...(shortcut ? { shortcut } : {}),
+      scope: 'lecture',
+      frequency,
+      priority: 6,
+      placement: everywhere('context'),
+      // The surface and the progress card live outside the editor's resting state.
+      visibleWhen: on('export'),
     }),
   ),
 

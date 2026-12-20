@@ -28,11 +28,13 @@ const placed = (ctx: ActionContext, place: string) =>
 describe('the registry', () => {
   // Beauty round of 13 December 2026 (fresh, loop 0): `scan` read as Vollbild, `move` as
   // dragging; Auf Seite verschieben takes a page with an arrow. Loop 1: the eye read as show and
-  // hide or preview, so Ansicht takes the page-layout icon. Bar round of 20 December 2026: the
+  // hide or preview, so Ansicht took the page-layout icon. Bar round of 20 December 2026: the
   // page with an arrow (`file-input`) read as opening a file, and round 2 found the stacked boxes
   // (`between-horizontal-start`) said nothing, so the move takes a page with an arrow into it.
-  it('gives Ansicht the page layout and Auf Seite verschieben a page with an arrow into it', () => {
-    expect(actionById('view.menu').icon).toBe('file-search');
+  it('gives Reinschrift the sigma and Auf Seite verschieben a page with an arrow into it', () => {
+    // The owner's choice of 19 December 2026: Σ, Lucide `sigma`; Ansicht is gone.
+    expect(actionById('view.typeset').icon).toBe('sigma');
+    expect(() => actionById('view.menu')).toThrow();
     expect(actionById('sel.move').icon).toBe('file-symlink');
   });
 
@@ -55,8 +57,9 @@ describe('the registry', () => {
     expect(countControls(REGISTRY, { ...ctx, canRedo: true })).toBe(7);
   });
 
-  // Owner decision 1 of 19 December 2026: one Stift and one Textmarker replace the four pens.
-  it('has the medium and expanded bar: 8 at rest with "+", 9 with Redo', () => {
+  // Owner decisions 1 and 4 of 19 December 2026: one Stift and one Textmarker replace the four
+  // pens, and Reinschrift sits directly left of ⋮.
+  it('has the medium and expanded bar: 9 at rest with "+" and Reinschrift, 10 with Redo', () => {
     for (const width of ['medium', 'expanded'] as const) {
       const ctx = { screen: 'editor', width } as const;
       expect(resting(ctx)).toEqual([
@@ -67,10 +70,16 @@ describe('the registry', () => {
         'tool.lasso',
         'edit.undo',
         'insert.sheet',
+        'view.typeset',
         'more.open',
       ]);
-      expect(countControls(REGISTRY, ctx)).toBe(8);
-      expect(countControls(REGISTRY, { ...ctx, canRedo: true })).toBe(9);
+      expect(countControls(REGISTRY, ctx)).toBe(9);
+      expect(countControls(REGISTRY, { ...ctx, canRedo: true })).toBe(10);
+      // Beides adds Vollbild and Schließen in the panel's header; the count row is a list row.
+      const open = { ...ctx, panel: 'open' } as const;
+      expect(placed(open, 'header')).toEqual(['typeset.fullscreen', 'typeset.close']);
+      expect(placed(open, 'row')).toEqual(['typeset.check']);
+      expect(countControls(REGISTRY, { ...open, canRedo: true })).toBe(12);
     }
   });
 
@@ -110,21 +119,35 @@ describe('the registry', () => {
     }
   });
 
+  it('keeps Reinschrift in ⋮ on phones, where the panel is a sheet with Schließen only', () => {
+    const ctx = { screen: 'editor', width: 'compact' } as const;
+    expect(placeOf(actionById('view.typeset'), ctx)).toBe('menu');
+    const sheet = { ...ctx, panel: 'sheet' } as const;
+    expect(placed(sheet, 'header')).toEqual(['typeset.close']);
+    expect(countControls(REGISTRY, { ...sheet, canRedo: true })).toBe(8);
+    // A narrow medium window shows the sheet as well: no Vollbild there either.
+    expect(placed({ screen: 'editor', width: 'medium', panel: 'sheet' }, 'header')).toEqual([
+      'typeset.close',
+    ]);
+  });
+
   it('puts Ansicht’s entries into ⋮ on phones', () => {
     const compact = placed({ screen: 'editor', width: 'compact' }, 'menu');
     expect(compact).toEqual(expect.arrayContaining(['tool.lasso', 'view.pages', 'zoom.in']));
   });
 
-  // Plan, "Ansicht bis Test 3": until the Reinschrift views arrive, no width has Ansicht; zoom
-  // and Seitenübersicht are in ⋮ everywhere, and V opens nothing.
-  it('has no Ansicht until Test 3: zoom and Seitenübersicht in ⋮ at every width', () => {
+  // Reinschrift replaced Ansicht (19 December 2026): zoom and Seitenübersicht stay in ⋮ at
+  // every width, Exportieren… joins them, and V opens the panel.
+  it('keeps zoom and Seitenübersicht in ⋮ and gives V to the Reinschrift', () => {
     for (const width of ['compact', 'medium', 'expanded'] as const) {
       const ctx = { screen: 'editor', width, canRedo: true, hasClipboard: true } as const;
-      expect(placeOf(actionById('view.menu'), ctx), width).toBe('none');
       expect(placed(ctx, 'menu'), width).toEqual(
-        expect.arrayContaining(['view.pages', 'zoom.out', 'zoom.fit', 'zoom.in']),
+        expect.arrayContaining(['view.pages', 'zoom.out', 'zoom.fit', 'zoom.in', 'export.open']),
       );
-      expect(shortcutAction(key('v'), ctx), width).toBeUndefined();
+      expect(shortcutAction(key('v'), ctx)?.id, width).toBe('view.typeset');
+      expect(shortcutAction(key('e', { ctrlKey: true, shiftKey: true }), ctx)?.id, width).toBe(
+        'export.open',
+      );
       expect(shortcutAction(key('g'), ctx)?.id, width).toBe('view.pages');
       expect(shortcutAction(key('0', { ctrlKey: true }), ctx)?.id, width).toBe('zoom.fit');
       expect(shortcutAction(key('=', { ctrlKey: true }), ctx)?.id, width).toBe('zoom.in');
@@ -147,7 +170,9 @@ describe('the registry', () => {
 
   it('hides every writing tool from a viewer', () => {
     const ctx = { screen: 'editor', width: 'expanded', readOnly: true } as const;
-    expect(resting(ctx)).toEqual(['nav.back', 'more.open']);
+    // The Reinschrift only shows; a viewer reads it but corrects nothing.
+    expect(resting(ctx)).toEqual(['nav.back', 'view.typeset', 'more.open']);
+    expect(placeOf(actionById('block.edit'), { ...ctx, panel: 'open' })).toBe('none');
   });
 
   it('counts the library: Kurs anlegen in the empty frame, ⋮ in the header', () => {
@@ -229,10 +254,11 @@ describe('the registry', () => {
         'tool.lasso',
         'edit.undo',
         'edit.redo',
-        'view.menu',
+        'insert.sheet',
+        'view.typeset',
         'more.open',
       ],
-      ['view.pages', 'zoom.out', 'zoom.fit', 'zoom.in', 'view.menu'],
+      ['typeset.fullscreen', 'typeset.close', 'view.typeset'],
       [
         'view.pages',
         'zoom.out',
@@ -244,6 +270,8 @@ describe('the registry', () => {
         'page.trash',
         'lecture.trash',
         'app.settings',
+        'export.open',
+        'view.typeset',
       ],
       ['sel.colour', 'sel.copy', 'sel.move', 'sel.delete', 'edit.redo'],
     ];
@@ -251,6 +279,38 @@ describe('the registry', () => {
       const icons = ids.map((id) => actionById(id).icon);
       expect(new Set(icons).size, ids.join(' ')).toBe(ids.length);
     }
+  });
+
+  // editor.md, "Keyboard map", and latex-panel.md: 1 and E are the page's Stift and Radierer,
+  // and the panel's first alternative and LaTeX bearbeiten; each acts only where focus is.
+  it('acts on keys without a modifier only in their key scope', () => {
+    const inPanel = {
+      closest: () => ({ dataset: { keyScope: 'panel' } }),
+    } as unknown as EventTarget;
+    const ctx = { screen: 'editor', width: 'expanded', panel: 'open' } as const;
+    expect(shortcutAction(key('e'), ctx)?.id).toBe('tool.eraser');
+    expect(shortcutAction(key('e', { target: inPanel }), ctx)?.id).toBe('block.edit');
+    expect(shortcutAction(key('1'), ctx)?.id).toBe('pen.1');
+    expect(shortcutAction(key('1', { target: inPanel }), ctx)).toBeUndefined();
+    expect(shortcutAction(key('j'), ctx)).toBeUndefined();
+    expect(shortcutAction(key('j', { target: inPanel }), ctx)?.id).toBe('block.next');
+    // V and F work from both: V closes the panel from inside it.
+    expect(shortcutAction(key('v', { target: inPanel }), ctx)?.id).toBe('view.typeset');
+    expect(shortcutAction(key('f'), ctx)?.id).toBe('typeset.fullscreen');
+    expect(shortcutAction(key('f', { target: inPanel }), ctx)?.id).toBe('typeset.fullscreen');
+    // F does nothing while the panel is closed or a sheet.
+    expect(shortcutAction(key('f'), { screen: 'editor', width: 'expanded' })).toBeUndefined();
+    expect(shortcutAction(key('f'), { ...ctx, panel: 'sheet' })).toBeUndefined();
+  });
+
+  it('reports one key in two scopes only where both could fire', () => {
+    const state = [
+      { name: 'Beides', ctx: { screen: 'editor', width: 'expanded', panel: 'open' } },
+    ] as const;
+    expect(checkRegistry(REGISTRY, state, [])).toEqual([]);
+    const twin = { ...actionById('block.edit'), id: 'x.twin', keys: ['page', 'panel'] as const };
+    const found = checkRegistry([...REGISTRY, twin], state, []);
+    expect(found.map((v) => v.ids.join(' '))).toEqual(['tool.eraser block.edit x.twin']);
   });
 
   it('throws for an unknown id', () => {

@@ -3,9 +3,12 @@
   bar from the action registry (top on medium and expanded, bottom on phones) and the page stack
   of the ink engine (@paigares/ink, README is its API). Transient: the page indicator while
   scrolling, the selection toolbar next to a lasso selection (at most 6 controls, on the side of
-  the free hand), popovers for the active pen and the eraser, ⋮, the page overview and the
-  toast. Until Test 3 brings the Reinschrift views the bar has no Ansicht: zoom and the page
-  overview are the first groups of ⋮ at every width (plan, "Ansicht bis Test 3").
+  the free hand), popovers for the active pen and the eraser, ⋮, the page overview, the export
+  slide-over and the toast. The Reinschrift button left of ⋮ (in ⋮ on phones) slides in the
+  Reinschrift panel (docs/screens/latex-panel.md): beside the page on expanded widths, over its
+  right edge on medium, a full-screen sheet on phones and narrow windows. Panel closed is
+  Handschrift, open is Beides, its Vollbild is Reinschrift. Zoom and the page overview are the
+  first groups of ⋮ at every width.
 
   Pen down means no DOM write and no core call: the engine holds its events until the pen is up,
   and this screen passes the pen gate (lib/ink-saver.ts) before every call to the core and before
@@ -37,6 +40,7 @@
     BackendError,
     decodeInkBatch,
     encodeInkBatch,
+    type Block,
     type Course,
     type DocId,
     type InkDelta,
@@ -46,6 +50,8 @@
     type Pages,
     type Pen,
     type PenColour,
+    type Prefs,
+    type TypesetView,
     type UndoResult,
   } from '@paigares/api';
   import {
@@ -61,7 +67,7 @@
     type Viewport,
   } from '@paigares/ink';
   import { m } from '@paigares/i18n/messages';
-  import { onMount, untrack } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import themeIndex from 'virtual:paigares/themes';
   import { provide } from '../actions/handlers';
   import { actionById } from '../actions/registry';
@@ -69,6 +75,9 @@
   import { placeOf, type Action, type ActionContext } from '../actions/types';
   import Button from '../components/Button.svelte';
   import EraserEditor from '../components/EraserEditor.svelte';
+  import ExportSheet from '../components/ExportSheet.svelte';
+  // The panel and KaTeX load only when the panel opens; this is the type alone.
+  import type TypesetPanel from '../components/TypesetPanel.svelte';
   import Icon from '../components/Icon.svelte';
   import IconButton from '../components/IconButton.svelte';
   import Menu, { type MenuItem } from '../components/Menu.svelte';
@@ -98,6 +107,7 @@
   import { router } from '../lib/router.svelte';
   import { screen } from '../lib/screen.svelte';
   import { toasts } from '../lib/toast.svelte';
+  import type { Crop } from '../lib/typeset';
   import { pageTarget, type PageTarget } from '../lib/undo-target';
 
   interface Props {
@@ -159,6 +169,7 @@
     | { kind: 'move' }
     | { kind: 'pages' }
     | { kind: 'insert' }
+    | { kind: 'export' }
     | undefined = $state();
   /** False once the screen is gone: what an answer brings after that is dropped. */
   let alive = true;
@@ -195,7 +206,11 @@
   // The bar follows the undo state and the clipboard, but never under the pen: the core's
   // `undo_changed` for one stroke may arrive in the middle of the next.
   $effect(() => {
-    const extras = { canRedo: app.undo.can_redo, hasClipboard: app.clipboard !== undefined };
+    const extras = {
+      canRedo: app.undo.can_redo,
+      hasClipboard: app.clipboard !== undefined,
+      ...(panelMode ? { panel: panelMode } : {}),
+    };
     void gate.up().then(() => {
       if (alive) screen.extras = extras;
     });
@@ -212,6 +227,7 @@
     'edit.undo',
     'edit.redo',
     'insert.sheet',
+    'view.typeset',
     'more.open',
   ];
   /** The writing tool of a bar button. */
@@ -230,9 +246,14 @@
       ),
   );
   const redoShown = $derived(placeOf(actionById('edit.redo'), ctx) === 'slot');
-  /** The right-end group sits at the trailing edge: "+" and ⋮ never move when Redo appears. */
+  /** The right-end group sits at the trailing edge: "+", Reinschrift and ⋮ never move. */
   const rightEnd = $derived(
-    bar.find(({ action }) => action.id === 'insert.sheet' || action.id === 'more.open')?.action.id,
+    bar.find(
+      ({ action }) =>
+        action.id === 'insert.sheet' ||
+        action.id === 'view.typeset' ||
+        action.id === 'more.open',
+    )?.action.id,
   );
   /** Phones keep the Lasso in ⋮: while it is the tool or a selection exists, ⋮ shows it. */
   const lassoInMenu = $derived.by(
@@ -251,7 +272,110 @@
     if (writing) return tool.kind === writing;
     if (action.id === 'tool.eraser') return tool.kind === 'eraser';
     if (action.id === 'tool.lasso') return tool.kind === 'lasso';
+    if (action.id === 'view.typeset') return panelState !== 'closed';
     return undefined;
+  }
+
+  // ----- the Reinschrift panel -----
+
+  /** Below this window width a medium window shows the panel as a full-screen sheet. */
+  const OVERLAY_MIN = 720;
+  /** The panel follows the page this long after the pen lifted. */
+  const FOLLOW_MS = 2000;
+
+  let innerWidth = $state(window.innerWidth);
+  /**
+   * The panel: closed (Handschrift), open (Beides) or full (its Vollbild, Reinschrift). A device
+   * setting (`prefs.typeset_view`); "auto" starts closed, so the page keeps its whole width until
+   * the student opens the panel (plan, "Entscheidungen beim Bau", 20.12.2026).
+   */
+  let panelState: 'closed' | 'open' | 'full' = $state(
+    untrack(() => {
+      const view = app.prefs?.typeset_view;
+      return view === 'open' || view === 'full' ? view : 'closed';
+    }),
+  );
+  /** The panel as the width class shows it; undefined while it is closed. */
+  const panelMode = $derived.by((): 'open' | 'full' | 'sheet' | undefined => {
+    if (panelState === 'closed' || failed) return undefined;
+    if (compact || (ctx.width === 'medium' && innerWidth < OVERLAY_MIN)) return 'sheet';
+    return panelState;
+  });
+  /** Show only the readings to check: the count row, or "Zuerst prüfen" of the export. */
+  let checking = $state(false);
+  /** The block tapped in the panel: its strokes are marked on the page. */
+  let marked: Block | undefined = $state.raw();
+  let markRect: { x: number; y: number; width: number; height: number } | undefined = $state();
+  /** The page part in view, sent to the panel 2 s after the pen lifted. */
+  let follow: { page: DocId | undefined; y: number; at: number } | undefined = $state.raw();
+  let followTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Set while the editor itself changes the view (the panel's fit): the indicator stays away. */
+  let quietView = false;
+  let panelModule: Promise<{ default: typeof TypesetPanel }> | undefined;
+
+  /** The ink crop of a block, painted by the engine. */
+  const cropOf =
+    (live: InkEngine): Crop =>
+    (page, rect, width) =>
+      live.crop(page, rect, width);
+
+  function loadPanel() {
+    panelModule ??= import('../components/TypesetPanel.svelte');
+    return panelModule;
+  }
+
+  function setPanel(next: 'closed' | 'open' | 'full') {
+    if (next === panelState) return;
+    const wide = ctx.width === 'expanded';
+    panelState = next;
+    if (next === 'closed') {
+      marked = undefined;
+      checking = false;
+    }
+    void app.setPrefs({ typeset_view: next satisfies TypesetView }).catch(() => {});
+    // Beside the page the page column changes its width: it zooms to fit it again.
+    // Two frames: the engine measures its new size in the first, after the layout. The new zoom
+    // is the panel's doing, not the student's: no page indicator for it.
+    if (wide) {
+      void tick().then(() =>
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => {
+            quietView = true;
+            engine?.fitWidth();
+            quietView = false;
+          }),
+        ),
+      );
+    }
+  }
+
+  /** Where the tapped block is on screen, for its mark; nothing while it is off the page. */
+  function placeMark() {
+    const b = marked;
+    const box = host?.getBoundingClientRect();
+    const r = b && box ? engine?.screenRect(b.page, b.bbox) : undefined;
+    markRect =
+      r && box ? { x: box.x + r.x, y: box.y + r.y, width: r.width, height: r.height } : undefined;
+  }
+
+  /** A block was tapped in the panel: its strokes are marked and brought into view (P2). */
+  function selectBlock(b: Block | undefined) {
+    marked = b;
+    if (b && engine && b.strokes.length > 0) engine.reveal(b.page, b.bbox);
+    placeMark();
+  }
+
+  /** After the pen lifted and 2 s passed, the panel scrolls to the page part in view. */
+  function followLater() {
+    if (panelState === 'closed') return;
+    clearTimeout(followTimer);
+    followTimer = setTimeout(() => {
+      followTimer = undefined;
+      void gate.up().then(() => {
+        const view = engine?.viewport();
+        if (alive && view) follow = { page: view.page, y: view.y, at: performance.now() };
+      });
+    }, FOLLOW_MS);
   }
 
   // ----- pages and layout -----
@@ -583,6 +707,9 @@
   // ----- tools -----
 
   function choose(next: ToolState) {
+    // A writing tool in the bar leaves Vollbild for Beides, so the bar never holds a control
+    // that does nothing (latex-panel.md).
+    if (panelState === 'full' && panelMode === 'full') setPanel('open');
     // Tapping the active tool opens its popover (the Stift, the Textmarker, the eraser).
     if (next.kind === tool.kind && next.kind !== 'lasso') {
       open = open?.kind === next.kind ? undefined : { kind: next.kind };
@@ -676,17 +803,21 @@
   /** Follows the page's corner. No DOM changes unless the indicator shows. */
   function followDesk(view: Viewport) {
     const top = Math.round(view.desk.top);
-    const right = Math.round(view.desk.right);
+    // The page column may end before the window does: the Reinschrift panel sits beside it.
+    const beside = host ? Math.max(0, innerWidth - host.getBoundingClientRect().right) : 0;
+    const right = Math.round(view.desk.right + beside);
     if (top !== desk.top || right !== desk.right) desk = { top, right };
   }
 
   function onViewport(view: Viewport) {
     current = view.page;
     followDesk(view);
+    if (marked) placeMark();
     // A new layout reports the view too. The indicator is for scrolling and zooming only.
     const key = viewKey(view);
     if (key === lastView) return;
     lastView = key;
+    if (quietView) return;
     indicator = true;
     clearTimeout(indicatorTimer);
     indicatorTimer = setTimeout(() => {
@@ -916,9 +1047,13 @@
             toasts.pen(down);
             if (down) {
               if (open) closeOnPenUp = true;
-            } else if (closeOnPenUp) {
-              closeOnPenUp = false;
-              open = undefined;
+              clearTimeout(followTimer);
+            } else {
+              if (closeOnPenUp) {
+                closeOnPenUp = false;
+                open = undefined;
+              }
+              followLater();
             }
           }),
           live.on('op', (op) => saver.enqueue(op)),
@@ -1045,6 +1180,12 @@
       }),
       provide('insert.pdf', () => choosePdf()),
       provide('pdf.import', () => choosePdf()),
+      provide('view.typeset', () => setPanel(panelState === 'closed' ? 'open' : 'closed')),
+      provide('typeset.fullscreen', () => setPanel(panelState === 'full' ? 'open' : 'full')),
+      provide('typeset.close', () => setPanel('closed')),
+      provide('export.open', () => {
+        if (!failed) open = { kind: 'export' };
+      }),
       provide('zoom.in', () => zoomBy(1.25)),
       provide('zoom.out', () => zoomBy(0.8)),
       provide('zoom.fit', () => engine?.fitWidth()),
@@ -1162,6 +1303,7 @@
       observer.disconnect();
       clearTimeout(indicatorTimer);
       clearTimeout(positionTimer);
+      clearTimeout(followTimer);
       // A contact that is still open (its lift never came, or the person leaves mid-stroke)
       // ends here: its stroke goes to the save queue while the queue still listens.
       engine?.finishStroke();
@@ -1201,6 +1343,12 @@
     if (selection) {
       event.preventDefault();
       engine?.clearSelection();
+      return;
+    }
+    // With the panel in Vollbild, Esc returns to Beides; it never closes the panel.
+    if (panelMode === 'full' && !open) {
+      event.preventDefault();
+      setPanel('open');
     }
   }
 
@@ -1232,10 +1380,12 @@
       ...inMenu(['view.pages']),
       ...zoomRow(placed(['zoom.out', 'zoom.fit', 'zoom.in'], ctx, 'menu')),
     ];
-    const tools = inMenu(['tool.lasso', 'insert.menu', 'edit.paste']);
+    // Phones: the Lasso, Reinschrift, Hinzufügen… and Einfügen first; wider: the view block,
+    // then Einfügen; Exportieren… after them (editor.md, "⋮ menu").
+    const tools = inMenu(['tool.lasso', 'view.typeset', 'insert.menu', 'edit.paste']);
     const near = [
       ...(compact ? [...tools, ...view] : [...view, ...tools]),
-      ...inMenu(['input.finger', 'app.settings']),
+      ...inMenu(['export.open', 'input.finger', 'app.settings']),
     ];
     // Seite and Vorlesung in den Papierkorb together, the lecture last: away from the frequent
     // entries, so one mis-tap there does not take the whole lecture (round of 13 December 2026).
@@ -1279,9 +1429,12 @@
   }
 </script>
 
-<svelte:window onkeydown={keydown} />
+<svelte:window onkeydown={keydown} bind:innerWidth />
 
-<main class={['editor', ctx.width]} aria-labelledby="editor-title">
+<main
+  class={['editor', ctx.width, panelMode && `panel-${panelMode}`]}
+  aria-labelledby="editor-title"
+>
   <!-- The page is the content; the heading names it for screen readers and landmarks. A lecture
        that did not open has a visible heading in its message instead. -->
   {#if !failed}
@@ -1346,6 +1499,21 @@
             ></span>
           </span>
         </IconButton>
+      {:else if action.id === 'view.typeset'}
+        <!-- Reinschrift, Σ: pressed while the panel is open; its second tooltip line says what
+             it is for (owner, 19 December 2026). -->
+        <IconButton
+          bind:ref={anchors[action.id]}
+          label={labelOf(action, locale)}
+          icon={action.icon}
+          shortcut={action.shortcut}
+          action={action.id}
+          place="bar"
+          pressed={pressed(action)}
+          hint={m.typeset_description()}
+          tooltip={compact ? 'above' : 'below-end'}
+          onclick={() => void action.run(ctx)}
+        />
       {:else if action.id === 'nav.back' && !compact && course}
         <button
           type="button"
@@ -1404,6 +1572,37 @@
     aria-busy={!ready}
   ></div>
 
+  {#if marked && markRect && panelMode !== 'full' && panelMode !== 'sheet'}
+    <!-- The strokes of the block tapped in the panel (latex-panel.md, "Linking the two panes"). -->
+    <span
+      class="mark"
+      aria-hidden="true"
+      style:left="{markRect.x}px"
+      style:top="{markRect.y}px"
+      style:width="{markRect.width}px"
+      style:height="{markRect.height}px"
+    ></span>
+  {/if}
+
+  {#if panelMode}
+    {#await loadPanel() then Panel}
+      <Panel.default
+        {ctx}
+        {locale}
+        course={courseId}
+        {section}
+        mode={panelMode}
+        crop={engine ? cropOf(engine) : undefined}
+        lasso={selection ? { page: selection.page, ids: selection.ids } : undefined}
+        {follow}
+        bind:checking
+        onselect={selectBlock}
+        onfullscreen={() => setPanel(panelState === 'full' ? 'open' : 'full')}
+        onclose={() => setPanel('closed')}
+      />
+    {/await}
+  {/if}
+
   {#if failed}
     <!-- page.error: what failed, what is safe, one way to try again; Zurück stays in the bar. -->
     <div class="failed" role="alert" data-place="content">
@@ -1413,7 +1612,7 @@
     </div>
   {/if}
 
-  {#if indicator && ready}
+  {#if indicator && ready && panelMode !== 'full' && panelMode !== 'sheet'}
     <p
       class="indicator"
       aria-hidden="true"
@@ -1598,6 +1797,22 @@
         </div>
       {/if}
     </Popover>
+  {:else if open?.kind === 'export' && engine}
+    {@const live = engine}
+    <ExportSheet
+      {locale}
+      course={courseId}
+      {section}
+      thumbnail={(page, width) => live.thumbnail(page, width)}
+      ratio={(page) =>
+        (layoutPages(realPages).find((p) => p.id === page)?.height ?? A4_HEIGHT) / 1000}
+      oncheckfirst={() => {
+        open = undefined;
+        checking = true;
+        setPanel(panelState === 'closed' ? 'open' : panelState);
+      }}
+      onclose={() => (open = undefined)}
+    />
   {:else if open?.kind === 'pages' && engine}
     {@const live = engine}
     <PageOverview
@@ -1650,6 +1865,76 @@
   .stage {
     position: relative;
     min-height: 0;
+  }
+
+  /* The Reinschrift panel (latex-panel.md). Beides on expanded widths: beside the page, 40 % of
+     the window and at least 360 dp, the bar over both. */
+  .editor > :global(.panel) {
+    z-index: var(--z-sticky);
+    animation: slide-in var(--motion-200) var(--ease-out);
+  }
+
+  .panel-open.expanded {
+    grid-template-columns: 1fr max(var(--pane-tex-min), 40%);
+  }
+
+  .panel-open.expanded .bar {
+    grid-column: 1 / -1;
+  }
+
+  .panel-open.expanded > :global(.panel) {
+    grid-row: 2;
+    grid-column: 2;
+  }
+
+  /* Medium from 720 dp: over the right 360 dp of the page, no scrim; the page keeps its zoom. */
+  .panel-open.medium > :global(.panel) {
+    position: fixed;
+    top: var(--bar-top);
+    right: 0;
+    bottom: 0;
+    width: var(--pane-tex-min);
+  }
+
+  /* Vollbild: the whole area under the bar; the bar stays as it is. */
+  .panel-full > :global(.panel) {
+    position: fixed;
+    inset: var(--bar-top) 0 0;
+    border-inline-start: 0;
+  }
+
+  /* Phones and narrow windows: a full-screen sheet over the editor, its bar included. */
+  .panel-sheet > :global(.panel) {
+    position: fixed;
+    inset: 0;
+    z-index: var(--z-sheet);
+    border-inline-start: 0;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  @keyframes slide-in {
+    from {
+      transform: translateX(var(--space-48));
+      opacity: 0;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .editor > :global(.panel) {
+      animation: none;
+    }
+  }
+
+  /* The strokes of the tapped block: an accent frame around them, under nothing the pen needs. */
+  .mark {
+    position: fixed;
+    z-index: var(--z-flow);
+    border: var(--focus-width) solid var(--accent);
+    border-radius: var(--radius-control);
+    pointer-events: none;
+    transform: translate(calc(var(--space-4) * -1), calc(var(--space-4) * -1));
+    padding: var(--space-4);
+    box-sizing: content-box;
   }
 
   /* Phones: the bar at the bottom, in thumb reach; seven even slots. */

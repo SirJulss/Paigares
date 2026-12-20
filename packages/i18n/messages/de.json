@@ -1,8 +1,11 @@
 {
   "$schema": "https://inlang.com/schema/inlang-message-format",
   "action_accept_reading": "Übernehmen",
+  "action_block_next": "Nächster Block",
+  "action_block_previous": "Vorheriger Block",
   "action_board_photo": "Tafel fotografieren",
   "action_cancel": "Abbrechen",
+  "action_check_first": "Zuerst prüfen",
   "action_check_reading": "Prüfen",
   "action_close": "Schließen",
   "action_colour": "Farbe",
@@ -17,12 +20,26 @@
   "action_delete": "Löschen",
   "action_device_pair": "Weiteres Gerät koppeln",
   "action_device_revoke": "Trennen",
+  "action_edit_latex": "LaTeX bearbeiten",
   "action_edit_paste": "Einfügen",
   "action_edit_redo": "Wiederholen",
   "action_edit_undo": "Rückgängig",
   "action_eraser_edit": "Radierer anpassen",
   "action_example_open": "Beispiel öffnen",
+  "action_export": "Exportieren…",
+  "action_export_ink_instead": "Als Handschrift-PDF exportieren",
+  "action_export_latex": "LaTeX-Projekt exportieren",
   "action_export_pdf": "PDF exportieren",
+  "action_export_png": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Bild exportieren",
+        "countPlural=other": "{count} Bilder exportieren"
+      }
+    }
+  ],
   "action_finger_mode": "Mit dem Finger schreiben",
   "action_hand_in": "Abgeben",
   "action_highlighter": "Textmarker",
@@ -40,6 +57,7 @@
   "action_more": "Mehr",
   "action_move_to_page": "Auf Seite verschieben…",
   "action_nav_back": "Zurück",
+  "action_open_settings": "Einstellungen öffnen",
   "action_own_copy": "Eigene Kopie anlegen",
   "action_page_trash": "Seite in den Papierkorb",
   "action_pages_overview": "Seitenübersicht",
@@ -56,7 +74,8 @@
   "action_photo_save": "Foto speichern",
   "action_rate_again": "Nochmal",
   "action_rate_good": "Gewusst",
-  "action_read_as": "Lesen als",
+  "action_read_again": "Erneut lesen",
+  "action_read_as": "Lesen als…",
   "action_retry": "Erneut versuchen",
   "action_search": "Suchen",
   "action_server_connect": "Mit Heimserver verbinden",
@@ -72,6 +91,10 @@
   "action_trash_purge": "Endgültig löschen",
   "action_trash_restore": "Wiederherstellen",
   "action_trash_restore_page": "Seite wiederherstellen",
+  "action_typeset": "Reinschrift",
+  "action_typeset_check": "Lesarten prüfen",
+  "action_typeset_fullscreen": "Vollbild",
+  "action_typeset_fullscreen_exit": "Vollbild beenden",
   "action_view": "Ansicht",
   "action_write": "Schreiben",
   "action_write_done": "Fertig",
@@ -82,7 +105,23 @@
   "appearance_light": "Hell",
   "appearance_mode": "Hell oder dunkel",
   "appearance_system": "System",
+  "block_alternatives": "Andere Lesarten",
+  "block_ink": "Handschrift dieses Blocks",
+  "block_parse_error": "Diese Lesart lässt sich nicht setzen.",
+  "block_reading": "wird gelesen",
+  "block_type_code": "Code",
+  "block_type_definition": "Definition",
+  "block_type_example": "Beispiel",
+  "block_type_heading": "Überschrift",
+  "block_type_math": "Formel",
+  "block_type_paragraph": "Text",
+  "block_type_proof": "Beweis",
+  "block_type_remark": "Bemerkung",
+  "block_type_theorem": "Satz",
+  "block_uncertain": "unsicher",
+  "block_unreadable": "Diese Handschrift ließ sich nicht lesen.",
   "board_photo_label": "Tafelfoto {time}",
+  "correction_ink_changed": "Handschrift seit deiner Korrektur geändert",
   "course_count_lectures": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],
@@ -143,6 +182,25 @@
   "eraser_size": "Größe",
   "eraser_stroke": "Ganze Striche",
   "error_change_refused": "Die letzte Änderung ließ sich nicht speichern und wurde zurückgenommen. Mach sie noch einmal.",
+  "error_correction_save": "Die Korrektur ließ sich nicht speichern. Versuche es erneut.",
+  "error_export_other": "Der Export ließ sich nicht abschließen.",
+  "error_export_other_way": "Deine Notizen sind unverändert. Versuche es erneut.",
+  "error_export_page": [
+    {
+      "declarations": ["input count", "input pages", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Seite {pages} ließ sich nicht zeichnen. Die übrigen Seiten sind exportiert.",
+        "countPlural=other": "Seiten {pages} ließen sich nicht zeichnen. Die übrigen Seiten sind exportiert."
+      }
+    }
+  ],
+  "error_export_running": "Es läuft schon ein Export. Warte, bis er fertig ist.",
+  "error_export_typeset": "Das Lern-PDF ließ sich nicht erstellen.",
+  "error_export_typeset_latex": "Das LaTeX-Projekt ließ sich nicht erstellen.",
+  "error_export_typeset_way": "Exportiere die Seiten als Handschrift-PDF.",
+  "error_export_write": "Die Datei ließ sich nicht speichern.",
+  "error_export_write_way": "Deine Notizen sind unverändert. Wähle einen anderen Ordner oder gib Speicher frei.",
   "error_generic": "Das hat nicht geklappt. Deine Notizen sind auf diesem Gerät sicher.",
   "error_model_hash": "Die geladene Datei war beschädigt. Paigares hat sie gelöscht. Lade das Modell noch einmal.",
   "error_model_network": "Das Modell ließ sich nicht fertig laden. Prüfe deine Internetverbindung und lade es weiter. Der geladene Teil bleibt.",
@@ -178,6 +236,7 @@
   "error_pdf_too_large_way": "Teile die PDF in kleinere Dateien.",
   "error_pdf_unreadable": "Paigares kann diese PDF nicht lesen.",
   "error_pdf_unreadable_way": "Öffne sie in einem PDF-Programm und speichere sie neu.",
+  "error_reading_changed": "Die Lesart hat sich inzwischen geändert. Prüfe sie noch einmal.",
   "error_reading_empty": "Der Text ist leer. Schreib, was in deiner Handschrift steht.",
   "error_reading_no_text": "Eine Zeichnung oder eine Linie hat keinen Text. Wähle zuerst „Lesen als…“.",
   "error_restore_in_use": "Die Bibliothek ist geöffnet. Schließ Paigares und halte den Heimserver an, bevor du ein Backup wiederherstellst.",
@@ -186,6 +245,49 @@
   "error_title_empty": "Gib dem Kurs einen Namen.",
   "error_title_invalid": "Der Name enthält Zeichen, die nicht erlaubt sind. Entferne Tabulatoren und Zeilenumbrüche.",
   "error_title_too_long": "Der Name ist zu lang. Erlaubt sind höchstens {max} Zeichen.",
+  "export_all": "Alles exportieren",
+  "export_count": [
+    {
+      "declarations": ["input total", "input selected", "local totalPlural = total: plural"],
+      "selectors": ["totalPlural"],
+      "match": {
+        "totalPlural=one": "{selected} von 1 Seite",
+        "totalPlural=other": "{selected} von {total} Seiten"
+      }
+    }
+  ],
+  "export_empty": "In {section} steht noch nichts. Schreib zuerst etwas, dann kannst du sie exportieren.",
+  "export_file_ink": "{stem}, Handschrift",
+  "export_file_latex": "{stem}, LaTeX",
+  "export_file_lecture": "{course}, {section}",
+  "export_file_page": "{stem}, Seite {number}",
+  "export_file_pages": "{stem}, Seiten",
+  "export_format": "Format",
+  "export_ink_pdf": "Handschrift-PDF",
+  "export_ink_pdf_hint": "Deine Tinte auf dem Papier, Folien darunter.",
+  "export_latex": "LaTeX-Projekt",
+  "export_latex_hint": "ZIP mit den LaTeX-Dateien, kompiliert auf Overleaf.",
+  "export_none_selected": "Wähle mindestens eine Seite.",
+  "export_page_selected": "Seite {number}, ausgewählt",
+  "export_pages": "Seiten",
+  "export_png": "Bild (PNG)",
+  "export_png_hint": "Eine Bilddatei pro Seite.",
+  "export_progress": "Seite {done} von {total}",
+  "export_progress_title": "{section} exportieren",
+  "export_starting": "Export startet",
+  "export_study_pdf": "Lern-PDF",
+  "export_study_pdf_hint": "Reinschrift mit Gliederung. Ungeprüftes erscheint als Handschrift.",
+  "export_title": "{section} exportieren",
+  "export_unchecked": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "1 Lesart ist ungeprüft und erscheint als Handschrift.",
+        "countPlural=other": "{count} Lesarten sind ungeprüft und erscheinen als Handschrift."
+      }
+    }
+  ],
   "finger_auto": "Automatisch",
   "finger_hint": "Ein Finger schreibt, bis Paigares einen Stift erkennt. Danach scrollen Finger nur.",
   "finger_on": "Immer",
@@ -222,6 +324,19 @@
   "language_en": "English",
   "language_hint": "Paigares lädt neu, sobald du die Sprache wechselst.",
   "language_system": "System",
+  "latex_error_extra_brace": "In Zeile {line} steht eine schließende Klammer zu viel.",
+  "latex_error_extra_right": "In Zeile {line} steht \\right ohne \\left.",
+  "latex_error_missing_end": "In Zeile {line} passen \\begin und \\end nicht zusammen.",
+  "latex_error_missing_group": "In Zeile {line} fehlt nach ^ oder _ ein Ausdruck.",
+  "latex_error_missing_right": "In Zeile {line} fehlt das passende \\right.",
+  "latex_error_other": "Zeile {line} lässt sich nicht setzen.",
+  "latex_error_stray_ampersand": "In Zeile {line} steht & außerhalb einer Tabelle oder Ausrichtung.",
+  "latex_error_unclosed": "In Zeile {line} fehlt eine schließende Klammer.",
+  "latex_error_unclosed_dollar": "In Zeile {line} fehlt das schließende $.",
+  "latex_error_unknown_command": "In Zeile {line} steht ein unbekannter Befehl: {name}",
+  "latex_error_unknown_environment": "In Zeile {line} steht eine unbekannte Umgebung: {name}",
+  "latex_field_label": "LaTeX dieses Blocks",
+  "latex_preview_label": "Vorschau",
   "lecture_meta": [
     {
       "declarations": ["input pages", "input date", "local pagesPlural = pages: plural"],
@@ -385,6 +500,16 @@
     }
   ],
   "review_title": "Zu prüfen",
+  "same_fix_offer": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Auch die gleiche Lesart im Kurs korrigieren",
+        "countPlural=other": "Auch die {count} gleichen Lesarten im Kurs korrigieren"
+      }
+    }
+  ],
   "section_exam": "Klausur",
   "section_lecture": "Vorlesung {number}",
   "section_sheet": "Blatt {number}",
@@ -432,6 +557,18 @@
   "theme_dark": "Dunkles Thema",
   "theme_light": "Helles Thema",
   "toast_course_trashed": "„{name}“ liegt im Papierkorb.",
+  "toast_export_latex": "LaTeX-Projekt gespeichert: {name}",
+  "toast_export_pdf": "PDF gespeichert: {name}",
+  "toast_export_png": [
+    {
+      "declarations": ["input count", "input name", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Bild gespeichert: {name}",
+        "countPlural=other": "{count} Bilder gespeichert: {name}"
+      }
+    }
+  ],
   "toast_lecture_trashed": "Vorlesung {number} liegt im Papierkorb.",
   "toast_pdf_imported": [
     {
@@ -485,6 +622,39 @@
   "trash_restore_named": "„{name}“ wiederherstellen",
   "trash_restored_toast": "„{name}“ ist wiederhergestellt.",
   "trash_title": "Papierkorb",
+  "typeset_accepted": "Lesart übernommen.",
+  "typeset_all_blocks": "Alle Blöcke",
+  "typeset_blocks_label": "Blöcke",
+  "typeset_corrected": "Lesart korrigiert.",
+  "typeset_description": "LaTeX aus deiner Handschrift",
+  "typeset_empty": "Noch nichts zu lesen. Schreib auf die Seite, die Reinschrift folgt.",
+  "typeset_error": "Die Reinschrift lässt sich gerade nicht zeigen. Deine Handschrift ist sicher.",
+  "typeset_fixed_same": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "1 gleiche Lesart korrigiert.",
+        "countPlural=other": "{count} gleiche Lesarten korrigiert."
+      }
+    }
+  ],
+  "typeset_model_loading": "Das Modell wird geladen: {done} von {size}.",
+  "typeset_model_needed": "Zum Lesen braucht dieses Gerät ein Modell ({size}).",
+  "typeset_no_reader": "Kein Gerät liest deine Handschrift gerade. Die Blöcke warten.",
+  "typeset_nothing_to_check": "Nichts mehr zu prüfen.",
+  "typeset_server_offline": "Der Heimserver ist nicht erreichbar. Die Blöcke werden gelesen, sobald er antwortet.",
+  "typeset_title": "Reinschrift",
+  "typeset_to_check": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "1 Lesart prüfen",
+        "countPlural=other": "{count} Lesarten prüfen"
+      }
+    }
+  ],
   "view_ink": "Handschrift",
   "view_show_ink": "Handschrift anzeigen",
   "view_show_typeset": "Reinschrift anzeigen",
