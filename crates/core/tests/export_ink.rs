@@ -487,3 +487,121 @@ fn without_a_window_that_listens_the_job_does_not_wait_for_slides() {
     };
     assert!(pdf.starts_with(b"%PDF-") && !has_image(&pdf));
 }
+
+#[test]
+fn images_of_two_pages_are_a_zip_of_pngs_with_the_slide() {
+    let dir = tempfile::tempdir().unwrap();
+    let w = World::new();
+    w.core.set_export_slide_wait(Duration::from_secs(60));
+    let l = lecture(&w, dir.path());
+    let seen = listen(&w);
+    let job = run(
+        &w,
+        &l,
+        ExportFormat::Png,
+        memory("Algorithmen, Vorlesung 1, Seiten.zip"),
+    );
+    let wanted = slides_of(&seen, job);
+    answer(
+        &w,
+        WINDOW,
+        job,
+        l.blob,
+        1,
+        &png(wanted[0].width, wanted[0].height),
+    )
+    .unwrap();
+    let Event::ExportDone {
+        format,
+        pages,
+        size,
+        ..
+    } = ended(&seen, job)
+    else {
+        panic!("the export failed")
+    };
+    assert_eq!((format, pages), (ExportFormat::Png, 2));
+    let zip = read_all(&w, job, size);
+    assert!(zip.starts_with(b"PK\x03\x04"));
+    for name in ["Seite 01.png", "Seite 02.png"] {
+        let at = zip
+            .windows(name.len())
+            .position(|x| x == name.as_bytes())
+            .unwrap_or_else(|| panic!("{name}"));
+        let rest = &zip[at + name.len()..];
+        let end = rest
+            .windows(8)
+            .position(|x| x == b"IEND\xaeB`\x82")
+            .unwrap()
+            + 8;
+        let img = paigares_export::picture::decode_png(&rest[..end]).unwrap();
+        assert_eq!((img.width, img.height), (1654, 2339), "{name}");
+        if name == "Seite 01.png" {
+            // The slide's blue in the middle of its top half.
+            let (x, y) = (827usize, 300usize);
+            let i = (y * 1654 + x) * 4;
+            assert_eq!(&img.rgba[i..i + 3], &[20, 40, 200], "the slide on page 1");
+        }
+    }
+}
+
+/// Review of the images export: a file chosen for one PNG got a zip of two pages.
+#[test]
+fn a_file_chosen_for_one_png_takes_no_zip_and_one_for_a_pdf_no_image() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let w = World::new();
+    let l = lecture(&w, dir.path());
+    w.core
+        .set_save_dialog(Arc::new(Dialog(out.path().join("Seite 1.png"))));
+    let choose = |format, pages| -> ExportTarget {
+        let chosen: ExportChosen = w
+            .core
+            .run_as(
+                WINDOW,
+                &ExportChoose {
+                    format,
+                    pages,
+                    name: "Algorithmen, Vorlesung 1, Seite 1".into(),
+                },
+                None,
+            )
+            .unwrap();
+        let ExportChosen::Target { target, .. } = chosen else {
+            panic!("a target")
+        };
+        target
+    };
+    let run_on = |pages: Vec<DocId>, format, target| {
+        w.core.run_as(
+            WINDOW,
+            &ExportRun {
+                course: l.c.course,
+                section: l.c.section,
+                pages,
+                format,
+                target,
+            },
+            None,
+        )
+    };
+    let one = choose(ExportFormat::Png, 1);
+    let e = run_on(l.pages.clone(), ExportFormat::Png, one.clone()).unwrap_err();
+    assert_eq!(
+        (e.code, key(&e)),
+        (ErrorCode::BadRequest, "error.export_name")
+    );
+    let e = run_on(vec![l.pages[1]], ExportFormat::InkPdf, one.clone()).unwrap_err();
+    assert_eq!(
+        (e.code, key(&e)),
+        (ErrorCode::BadRequest, "error.export_name")
+    );
+    // A name in memory carries its extension the same way.
+    let e = run_on(l.pages.clone(), ExportFormat::Png, memory("x.png")).unwrap_err();
+    assert_eq!(
+        (e.code, key(&e)),
+        (ErrorCode::BadRequest, "error.export_name")
+    );
+    // The grant stays for the export it was chosen for.
+    run_on(vec![l.pages[1]], ExportFormat::Png, one).unwrap();
+}

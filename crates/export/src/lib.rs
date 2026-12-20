@@ -20,6 +20,8 @@
 pub mod assemble;
 pub mod bundle;
 pub mod conv;
+#[cfg(feature = "pdf")]
+pub mod images;
 pub mod ink;
 #[cfg(feature = "pdf")]
 pub mod inkpdf;
@@ -110,6 +112,9 @@ pub enum ExportError {
     /// The PDF writer failed.
     #[error("the PDF could not be written: {0}")]
     Pdf(String),
+    /// An image could not be drawn or encoded.
+    #[error("the image could not be written: {0}")]
+    Image(String),
 }
 
 /// Input of a PDF engine: generated source, never user preambles.
