@@ -117,3 +117,33 @@ fn converting_is_deterministic() {
         );
     }
 }
+
+/// Review of the first build: arguments that are commands recursed past the nesting limit, and
+/// a deep enough formula overflowed the stack.
+#[test]
+fn deep_formulas_are_refused_not_a_crash() {
+    let deep = r"\sqrt".repeat(3000) + " x";
+    assert!(convert(&deep, true).is_err());
+    let hats = r"\hat".repeat(3000) + " x";
+    assert!(convert(&hats, false).is_err());
+    assert!(convert(r"\def\a{\sqrt\a}\a", true).is_err());
+    // Within the limit it still converts.
+    assert!(convert(&(r"\sqrt".repeat(20) + " x"), true).is_ok());
+}
+
+/// Review of the first build: a line break at the end of a group became a `\` right before the
+/// `,` or `)` that closes the argument, which Typst reads as an escape.
+#[test]
+fn a_line_break_at_the_end_of_a_group_is_dropped() {
+    for (src, display) in [
+        (r"\frac{a\\}{b}", true),
+        (r"\sqrt{a\\}", true),
+        (r"\textcolor{red}{a\\}", false),
+        (r"\text{a\\}", false),
+    ] {
+        let out = convert(src, display).unwrap();
+        for bad in ["\\,", "\\)", "\\$"] {
+            assert!(!out.contains(bad), "{src}: {out}");
+        }
+    }
+}

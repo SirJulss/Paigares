@@ -470,3 +470,182 @@ fn the_same_misreading_is_corrected_across_the_course_in_one_step() {
         BlockStatus::Confirmed
     );
 }
+
+/// Review of the first build: a reading that cannot be typeset could be confirmed as it is,
+/// and then exported as a broken formula.
+#[test]
+fn a_reading_that_cannot_be_typeset_is_not_confirmed() {
+    let w = World::new();
+    let s = w.session();
+    let c = w.course(s, "Analysis");
+    let a = w.write(s, c.page);
+    w.core
+        .run(
+            &ReadingSetType {
+                session: s,
+                page: c.page,
+                anchor: a,
+                block_type: BlockType::Math,
+            },
+            None,
+        )
+        .unwrap();
+    let region = only(&typeset(&w, c.course, c.section)).region.unwrap();
+    read_by_sync(&w, c.page, region, &reading(r"\frac{1}{", vec![99], 5));
+    assert_eq!(
+        only(&typeset(&w, c.course, c.section)).status,
+        BlockStatus::ParseError
+    );
+    let e = w
+        .core
+        .run(
+            &ReadingAccept {
+                session: s,
+                page: c.page,
+                anchor: a,
+                text: r"\frac{1}{".into(),
+            },
+            None,
+        )
+        .unwrap_err();
+    assert_eq!(
+        (e.code, key(&e)),
+        (ErrorCode::Conflict, "error.reading_missing")
+    );
+}
+
+/// Review of the first build: the same correction was written into blocks of another kind,
+/// where it cannot be typeset.
+#[test]
+fn the_same_correction_stays_within_its_kind() {
+    let w = World::new();
+    let s = w.session();
+    let c = w.course(s, "Analysis");
+    let text = w.write(s, c.page);
+    let second: SectionCreated = w
+        .core
+        .run(
+            &SectionCreate {
+                session: s,
+                id: SectionId(w.id()),
+                course: c.course,
+            },
+            None,
+        )
+        .unwrap();
+    let formula = w.write(s, second.page);
+    w.core
+        .run(
+            &ReadingSetType {
+                session: s,
+                page: second.page,
+                anchor: formula,
+                block_type: BlockType::Math,
+            },
+            None,
+        )
+        .unwrap();
+    for (page_id, section) in [(c.page, c.section), (second.page, second.section.id)] {
+        let region = only(&typeset(&w, c.course, section)).region.unwrap();
+        read_by_sync(&w, page_id, region, &reading("x", vec![99], 3));
+    }
+    let fixed: ReadingCorrected = w
+        .core
+        .run(
+            &ReadingCorrect {
+                session: s,
+                page: c.page,
+                anchor: text,
+                text: "$x^2$".into(),
+            },
+            None,
+        )
+        .unwrap();
+    assert_eq!(fixed.same_count, 0);
+    let same: ReadingCorrectedSame = w
+        .core
+        .run(
+            &ReadingCorrectSame {
+                session: s,
+                page: c.page,
+                anchor: text,
+            },
+            None,
+        )
+        .unwrap();
+    assert_eq!(same.count, 0);
+    assert_eq!(
+        only(&typeset(&w, c.course, second.section.id)).status,
+        BlockStatus::Read
+    );
+}
+
+/// Review of the first build: a correction from a device whose clock runs ahead kept winning
+/// after its anchor stroke was erased, so accepting a stale block never settled it.
+#[test]
+fn accepting_settles_a_stale_block_whatever_the_other_clock_said() {
+    use paigares_model::ops::PageRect;
+    use paigares_model::reading::{Anchor, Correction, CorrectionOp};
+    use paigares_model::{CorrectionId, UserId};
+
+    let w = World::new();
+    let s = w.session();
+    let c = w.course(s, "Analysis");
+    let a = w.write(s, c.page);
+    let b = w.write(s, c.page);
+    let block = only(&typeset(&w, c.course, c.section)).clone();
+    // The other device corrects the block with a clock an hour ahead.
+    let bytes = w
+        .core
+        .replicas()
+        .export(c.page, &VersionVector::default())
+        .unwrap();
+    let other = LoroDoc::new();
+    other.import(&bytes).unwrap();
+    let base = other.oplog_vv();
+    other.set_peer_id(778).unwrap();
+    ensure_peer(&other, w.core.account().user, w.id()).unwrap();
+    let ahead = Correction {
+        op: CorrectionOp::Reading { text: "y".into() },
+        anchor: Anchor::new(
+            block.strokes.clone(),
+            PageRect {
+                x: block.bbox.x,
+                y: block.bbox.y,
+                w: block.bbox.w,
+                h: block.bbox.h,
+            },
+            block.region.unwrap(),
+        ),
+        by: UserId(w.id()),
+        at: support::START_MS + 3_600_000,
+    };
+    page::put_correction(&other, CorrectionId(w.id()), &ahead).unwrap();
+    other.commit();
+    let update = other.export(ExportMode::updates(&base)).unwrap();
+    assert_eq!(
+        w.core.sync_import(c.page, &update),
+        Imported::Applied { changed: true }
+    );
+    w.erase(s, c.page, vec![a], vec![]).unwrap();
+    let stale = only(&typeset(&w, c.course, c.section)).clone();
+    assert_eq!(
+        (stale.status, stale.strokes.as_slice()),
+        (BlockStatus::Stale, &[b][..])
+    );
+    w.core
+        .run(
+            &ReadingAccept {
+                session: s,
+                page: c.page,
+                anchor: b,
+                text: "y".into(),
+            },
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        only(&typeset(&w, c.course, c.section)).status,
+        BlockStatus::Confirmed
+    );
+}

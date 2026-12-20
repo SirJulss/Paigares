@@ -20,10 +20,10 @@ use paigares_doc::page;
 use paigares_doc::value::{as_bytes, map_entries, map_get, parse_id_key};
 use paigares_export::assemble::{
     AnchorSegmenter, Assembled, DEFAULT_LANG, InkStroke, PageInput, ReaderView, Segmenter,
-    Settings, assemble, assemble_page,
+    Settings, assemble, assemble_page, region_kind,
 };
 use paigares_ink::Tool;
-use paigares_model::ast::{Content, Doc, DocCourse, DocSection, TypesetGet};
+use paigares_model::ast::{BlockStatus, Content, Doc, DocCourse, DocSection, TypesetGet};
 use paigares_model::ops::{Applied, PageBackground};
 use paigares_model::reading::{
     Anchor, Correction, CorrectionOp, READING_TEXT_MAX, ReadingAccept, ReadingCorrect,
@@ -225,7 +225,25 @@ impl Engine {
         let anchor = Anchor::new(b.strokes.clone(), b.bbox, region);
         let key_stroke = anchor.key_stroke().ok_or_else(block_not_found)?;
         let doc = self.view(txn, page_id)?;
-        let at = page::correction_time(&doc, key_stroke, &op, self.env.now_ms());
+        // Later than every correction of the op on this anchor stroke, and than every one that
+        // shares a stroke with the block: after an erase the block's anchor stroke is another
+        // one, and the correction it settles must still lose to this one.
+        let shared = page::corrections(&doc)
+            .into_iter()
+            .filter(|c| {
+                c.correction.op.name() == op.name()
+                    && c.correction
+                        .anchor
+                        .strokes
+                        .iter()
+                        .any(|s| b.strokes.binary_search(s).is_ok())
+            })
+            .map(|c| c.correction.at.saturating_add(1))
+            .max()
+            .unwrap_or(0);
+        let at = page::correction_time(&doc, key_stroke, &op, self.env.now_ms())
+            .max(shared)
+            .min(paigares_model::reading::TIME_MAX);
         let correction = Correction {
             op,
             anchor,
@@ -278,18 +296,20 @@ impl Engine {
     pub(crate) fn reading_accept(&mut self, a: ReadingAccept) -> Result<Applied, ApiError> {
         self.session(a.session)?;
         let block = self.block_at(a.page, a.anchor)?;
-        let shown = match &block.block.content {
-            Content::Text { .. } | Content::Math { .. } => block.block.content.source(),
-            Content::Ink | Content::Slide { .. } => {
-                return Err(fail(ErrorCode::Conflict, "error.reading_missing"));
-            }
-        };
+        // A reading that cannot be typeset is edited, never confirmed as it is.
+        let typeset = matches!(
+            block.block.content,
+            Content::Text { .. } | Content::Math { .. }
+        );
+        if !typeset || block.block.status == BlockStatus::ParseError {
+            return Err(fail(ErrorCode::Conflict, "error.reading_missing"));
+        }
+        let shown = block.block.content.source();
         if shown != a.text {
             return Err(fail(ErrorCode::Conflict, "error.reading_changed"));
         }
         // Confirmed already: the person's own text for the ink as it is.
-        let settled = block.correction.is_some()
-            && block.block.status == paigares_model::ast::BlockStatus::Confirmed;
+        let settled = block.correction.is_some() && block.block.status == BlockStatus::Confirmed;
         if !settled {
             self.step(a.session, |e, txn| {
                 e.put_correction(txn, a.page, &block, CorrectionOp::Reading { text: shown })
@@ -311,12 +331,12 @@ impl Engine {
         let same_count = match &block.machine {
             Some(replaced) if *replaced != a.text => {
                 let nb = self.live_page(a.page)?.nb;
-                self.same_readings(&nb, replaced, &block.block.key)?.len() as u32
+                self.same_readings(&nb, replaced, &block)?.len() as u32
             }
             _ => 0,
         };
         let unchanged = block.correction.is_some()
-            && block.block.status == paigares_model::ast::BlockStatus::Confirmed
+            && block.block.status == BlockStatus::Confirmed
             && block.block.content.source() == a.text;
         if !unchanged {
             let text = a.text.clone();
@@ -331,19 +351,22 @@ impl Engine {
     }
 
     /// The other blocks of a course that show `replaced`, a model's reading nobody corrected.
+    /// Only blocks read as the same kind count, so a text never lands in a formula.
     fn same_readings(
         &mut self,
         nb: &LoroDoc,
         replaced: &str,
-        except: &str,
+        like: &Assembled,
     ) -> Result<Vec<(DocId, Assembled)>, ApiError> {
+        let kind = region_kind(like.block.block_type);
         let mut out = Vec::new();
         for page in self.course_blocks(nb)? {
             for a in page.blocks {
                 let shows = matches!(a.block.content, Content::Text { .. } | Content::Math { .. });
                 if a.correction.is_none()
                     && shows
-                    && a.block.key != except
+                    && a.block.key != like.block.key
+                    && region_kind(a.block.block_type) == kind
                     && a.machine.as_deref() == Some(replaced)
                 {
                     out.push((page.page, a));
@@ -363,7 +386,7 @@ impl Engine {
         let targets = match (&block.correction, &block.machine) {
             (Some(_), Some(replaced)) if *replaced != text => {
                 let nb = self.live_page(a.page)?.nb;
-                self.same_readings(&nb, replaced, &block.block.key)?
+                self.same_readings(&nb, replaced, &block)?
             }
             _ => Vec::new(),
         };

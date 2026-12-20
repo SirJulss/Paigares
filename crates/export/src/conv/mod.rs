@@ -46,6 +46,10 @@ const MAX_INPUT_CHARS: usize = 20_000;
 const MAX_EXPANSIONS: usize = 1_000;
 const MAX_TOKENS: usize = 50_000;
 const MAX_OUTPUT_BYTES: usize = 200_000;
+/// Deepest nesting of groups and arguments. Handwritten formulas stay far below it; one level
+/// costs up to about 45 KiB of stack in an unoptimised build, so 32 levels fit the 2 MiB of a
+/// test thread and the 1 MiB of a WASM worker in a release build.
+const MAX_DEPTH: usize = 32;
 
 /// Converts one formula to Typst maths markup, without the surrounding `$`. `display` selects
 /// display style (block equations).
@@ -283,7 +287,12 @@ fn join(ps: &[P]) -> String {
 }
 
 fn seq(ps: Vec<P>) -> P {
-    let ps: Vec<P> = ps.into_iter().filter(|p| !p.code.is_empty()).collect();
+    let mut ps: Vec<P> = ps.into_iter().filter(|p| !p.code.is_empty()).collect();
+    // A line break at the end of a group shows nothing in KaTeX; in Typst a final `\` would
+    // escape what follows the argument (`,`, `)` or `$`).
+    while ps.last().is_some_and(|p| p.code == "\\") {
+        ps.pop();
+    }
     if ps.len() == 1 {
         return ps.into_iter().next().unwrap();
     }
@@ -563,7 +572,7 @@ impl Parser {
 
     fn parse_list(&mut self, stop: Stop) -> R<Vec<P>> {
         self.depth += 1;
-        if self.depth > 200 {
+        if self.depth > MAX_DEPTH {
             return err("nesting too deep");
         }
         let mut out: Vec<P> = Vec::new();
@@ -792,7 +801,19 @@ impl Parser {
         self.parse_script_arg()
     }
 
+    /// One atom. Arguments that are commands recurse through here without a group, so the
+    /// nesting limit is kept here as well as in [`Parser::parse_list`].
     fn parse_atom(&mut self) -> R<Option<P>> {
+        self.depth += 1;
+        if self.depth > MAX_DEPTH {
+            return err("nesting too deep");
+        }
+        let atom = self.parse_atom_inner();
+        self.depth -= 1;
+        atom
+    }
+
+    fn parse_atom_inner(&mut self) -> R<Option<P>> {
         let Some(t) = self.next()? else {
             return err("unexpected end of input");
         };
@@ -2256,7 +2277,11 @@ fn emit_text(pieces: Vec<TP>, style: TextStyle) -> String {
 }
 
 /// Text pieces as Typst math code; the flag says whether the result is a single atom.
-fn emit_text_p(pieces: Vec<TP>, style: TextStyle) -> (String, bool) {
+fn emit_text_p(mut pieces: Vec<TP>, style: TextStyle) -> (String, bool) {
+    // As in `seq`: a trailing line break would escape the closing delimiter.
+    while matches!(pieces.last(), Some(TP::Code(c)) if c == "\\") {
+        pieces.pop();
+    }
     let mut parts: Vec<String> = Vec::new();
     for p in pieces {
         match p {
