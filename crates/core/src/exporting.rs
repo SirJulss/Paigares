@@ -1,0 +1,198 @@
+//! The export job off the core's lock (`docs/api/test3.md` §3 and §4): `export.choose` with the
+//! app's save dialog, and `export.run`, whose writer runs on a thread of its own while the
+//! person keeps writing. See `engine/export.rs` for the checks and what the writer gets.
+
+use std::io::Write as _;
+use std::sync::{Arc, Mutex};
+
+use paigares_export::bundle::Bundle;
+use paigares_export::typst_engine::TypstEngine;
+use paigares_export::{TypesetError, latex, study, zip};
+use paigares_model::export::{
+    ExportChoose, ExportChosen, ExportFailure, ExportRun, ExportStarted, ExportTarget,
+};
+use paigares_model::ops::{Event, Operation};
+use paigares_model::{ApiError, CancelToken, ErrorCode, ExportFormat, JobId};
+
+use crate::engine::{Destination, Engine, Prepared, internal};
+use crate::{Core, Reply, Request};
+
+/// Why a job ended without its file.
+struct Failed(ExportFailure, ApiError);
+
+fn failed(reason: ExportFailure, key: &str) -> Failed {
+    Failed(reason, ApiError::new(ErrorCode::Internal).with_key(key))
+}
+
+/// Writes the file of an export.
+fn write(format: ExportFormat, bundle: &Bundle, cancel: &CancelToken) -> Result<Vec<u8>, Failed> {
+    match format {
+        ExportFormat::StudyPdf => match study::study_pdf(bundle, &TypstEngine::default(), cancel) {
+            Ok(out) => Ok(out.pdf),
+            Err(TypesetError::Cancelled) => {
+                Err(failed(ExportFailure::Cancelled, "error.cancelled"))
+            }
+            Err(e) => Err(Failed(
+                ExportFailure::Typeset,
+                ApiError::new(ErrorCode::Internal)
+                    .with_key("error.export_typeset")
+                    .with_param("reason", e.to_string()),
+            )),
+        },
+        ExportFormat::TexZip => zip::stored(&latex::project(bundle).files)
+            .map_err(|e| Failed(ExportFailure::Other, internal(e))),
+        _ => Err(failed(ExportFailure::Other, "error.export_format")),
+    }
+}
+
+/// Puts the bytes where they go: a file is written beside its place and moved there, so a
+/// failure or a cancel leaves nothing behind.
+fn deliver(destination: &Destination, bytes: &[u8], cancel: &CancelToken) -> Result<(), Failed> {
+    let Destination::File(path) = destination else {
+        return Ok(());
+    };
+    let write_error = |e: std::io::Error| {
+        Failed(
+            ExportFailure::Write,
+            ApiError::new(ErrorCode::Internal)
+                .with_key("error.export_write")
+                .with_param("reason", e.kind().to_string()),
+        )
+    };
+    let mut part = path.clone().into_os_string();
+    part.push(".paigares-part");
+    let part = std::path::PathBuf::from(part);
+    let result = (|| {
+        let mut file = std::fs::File::create(&part)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    if let Err(e) = result {
+        let _ = std::fs::remove_file(&part);
+        return Err(write_error(e));
+    }
+    if cancel.is_cancelled() {
+        let _ = std::fs::remove_file(&part);
+        return Err(failed(ExportFailure::Cancelled, "error.cancelled"));
+    }
+    std::fs::rename(&part, path).map_err(|e| {
+        let _ = std::fs::remove_file(&part);
+        write_error(e)
+    })
+}
+
+/// The job: write, deliver, report. Runs on its own thread; takes the lock only to report.
+fn run_job(engine: Arc<Mutex<Engine>>, job: Prepared) {
+    let lock = || engine.lock().unwrap_or_else(|e| e.into_inner());
+    lock().notify(Event::ExportProgress {
+        job: job.job,
+        done: 0,
+        total: job.pages,
+    });
+    let outcome = write(job.format, &job.bundle, &job.cancel).and_then(|bytes| {
+        if job.cancel.is_cancelled() {
+            return Err(failed(ExportFailure::Cancelled, "error.cancelled"));
+        }
+        deliver(&job.destination, &bytes, &job.cancel)?;
+        Ok(bytes)
+    });
+    let mut engine = lock();
+    match outcome {
+        Ok(bytes) => {
+            let size = bytes.len() as u64;
+            let kept = matches!(job.destination, Destination::Memory).then(|| Arc::new(bytes));
+            engine.export_finished(job.job, kept);
+            engine.notify(Event::ExportProgress {
+                job: job.job,
+                done: job.pages,
+                total: job.pages,
+            });
+            engine.notify(Event::ExportDone {
+                job: job.job,
+                format: job.format,
+                name: job.name.clone(),
+                pages: job.pages,
+                skipped: Vec::new(),
+                size,
+            });
+        }
+        Err(Failed(reason, error)) => {
+            engine.export_finished(job.job, None);
+            engine.notify(Event::ExportFailed {
+                job: job.job,
+                format: job.format,
+                reason,
+                error,
+            });
+        }
+    }
+}
+
+impl Core {
+    /// `export.run`: checks and gathers under the lock, then writes on a thread of its own and
+    /// answers at once.
+    pub(crate) fn export_run(&self, request: &Request) -> Result<Reply, ApiError> {
+        let args: ExportRun = serde_json::from_value(request.args.clone()).map_err(|e| {
+            paigares_model::ops::CallError::Args(e.to_string()).into_api_error(ExportRun::NAME)
+        })?;
+        let prepared = {
+            let mut engine = self.engine.lock().unwrap_or_else(|e| e.into_inner());
+            engine.begin();
+            let prepared = engine.exec_with(ExportRun::NAME, |e| e.export_prepare(args));
+            engine.end()?;
+            prepared?
+        };
+        let job: JobId = prepared.job;
+        let engine = self.engine.clone();
+        let spawned = std::thread::Builder::new()
+            .name("paigares-export".into())
+            .spawn(move || run_job(engine, prepared));
+        if spawned.is_err() {
+            let mut engine = self.engine.lock().unwrap_or_else(|e| e.into_inner());
+            engine.export_finished(job, None);
+            return Err(ApiError::new(ErrorCode::Unavailable).with_key("error.unavailable"));
+        }
+        serde_json::to_value(ExportStarted { job })
+            .map(Reply::Json)
+            .map_err(internal)
+    }
+
+    /// `export.choose`: the app's save dialog where there is one, else a file in memory.
+    pub(crate) fn export_choose(&self, request: &Request) -> Result<Reply, ApiError> {
+        let args: ExportChoose = serde_json::from_value(request.args.clone()).map_err(|e| {
+            paigares_model::ops::CallError::Args(e.to_string()).into_api_error(ExportChoose::NAME)
+        })?;
+        let name = Engine::export_name(&args)?;
+        let dialog = self
+            .save_dialog
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let chosen = match dialog {
+            None => ExportChosen::Target {
+                target: ExportTarget::Memory { name: name.clone() },
+                name,
+            },
+            // The dialog may stay open a long while: the lock is not held meanwhile.
+            Some(dialog) => match dialog.choose(&name) {
+                None => ExportChosen::Cancelled,
+                Some(path) => {
+                    let shown = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or(name);
+                    let mut engine = self.engine.lock().unwrap_or_else(|e| e.into_inner());
+                    let token = engine.grant_save(path, shown.clone());
+                    ExportChosen::Target {
+                        target: ExportTarget::File { token },
+                        name: shown,
+                    }
+                }
+            },
+        };
+        serde_json::to_value(chosen)
+            .map(Reply::Json)
+            .map_err(internal)
+    }
+}

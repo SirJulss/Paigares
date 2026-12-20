@@ -18,8 +18,14 @@
 //! The seams are [`Exporter`] and [`Typesetter`]. The LaTeX escaper in [`latex`] is fuzzed later.
 
 pub mod assemble;
+pub mod bundle;
 pub mod conv;
+pub mod ink;
 pub mod latex;
+pub mod study;
+#[cfg(feature = "pdf")]
+pub mod typst_engine;
+pub mod zip;
 
 pub use paigares_model::enums::ExportFormat;
 use paigares_model::{CancelToken, DocId, SectionId};
@@ -97,10 +103,12 @@ pub enum ExportError {
 }
 
 /// Input of a PDF engine: generated source, never user preambles.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct TypesetDoc {
     /// The generated source (Typst or LaTeX, by engine).
     pub source: String,
+    /// The files it includes (ink as SVG, slides as PNG), by path relative to it.
+    pub files: Vec<(String, Vec<u8>)>,
 }
 
 /// PDF settings.
@@ -113,9 +121,10 @@ pub struct PdfOptions {
 /// Errors of a PDF engine.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum TypesetError {
-    /// The engine rejected the source.
+    /// The engine rejected the source: the first message, and the byte ranges of the source the
+    /// errors point at (so the writer can set the blocks there as ink and try again).
     #[error("the engine rejected the document: {0}")]
-    Rejected(String),
+    Rejected(String, Vec<std::ops::Range<usize>>),
     /// The engine ran past its deadline (30 s in-process, 60 s in `latexd`).
     #[error("the engine ran out of time")]
     Timeout,

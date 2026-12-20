@@ -1,0 +1,350 @@
+//! The export of a lecture through the core (`docs/api/test3.md` §3 and §4): the overview, the
+//! target, the job with its events, reading the file kept in memory, and a file the save dialog
+//! chose.
+
+mod support;
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use paigares_core::SaveDialog;
+use paigares_model::export::{
+    ExportChoose, ExportChosen, ExportFailure, ExportInfo, ExportOverview, ExportRead, ExportRun,
+    ExportStarted, ExportTarget,
+};
+use paigares_model::ops::*;
+use paigares_model::reading::ReadingCorrect;
+use paigares_model::{DocId, ErrorCode, ExportFormat};
+use support::{World, key};
+
+type Seen = Arc<Mutex<Vec<Event>>>;
+
+fn listen(w: &World) -> Seen {
+    let seen: Seen = Arc::default();
+    let sink = seen.clone();
+    w.core
+        .subscribe(
+            vec![Topic::Exports],
+            None,
+            Box::new(move |e| sink.lock().unwrap().push(e.clone())),
+        )
+        .unwrap();
+    seen
+}
+
+/// Waits for the end of a job: its `export_done` or `export_failed`.
+fn ended(seen: &Seen, job: paigares_model::JobId) -> Event {
+    let start = Instant::now();
+    loop {
+        if let Some(e) = seen.lock().unwrap().iter().find(|e| {
+            matches!(e, Event::ExportDone { job: j, .. } | Event::ExportFailed { job: j, .. } if *j == job)
+        }) {
+            return e.clone();
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(120),
+            "the job never ended"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn choose(w: &World, format: ExportFormat, pages: u32, name: &str) -> ExportChosen {
+    w.core
+        .run(
+            &ExportChoose {
+                format,
+                pages,
+                name: name.into(),
+            },
+            None,
+        )
+        .unwrap()
+}
+
+fn read_all(w: &World, job: paigares_model::JobId, size: u64) -> Vec<u8> {
+    let mut out = Vec::new();
+    while (out.len() as u64) < size {
+        let part = w
+            .core
+            .request(&paigares_core::Request::json(
+                "export.read",
+                serde_json::to_value(ExportRead {
+                    job,
+                    offset: out.len() as u64,
+                    len: 1 << 20,
+                })
+                .unwrap(),
+            ))
+            .unwrap()
+            .into_bytes();
+        assert!(!part.is_empty());
+        out.extend(part);
+    }
+    out
+}
+
+/// A lecture with a corrected formula and an unread line.
+fn lecture(w: &World) -> CourseCreated {
+    let s = w.session();
+    let c = w.course(s, "Analysis");
+    let a = w.write(s, c.page);
+    w.core
+        .run(
+            &paigares_model::reading::ReadingSetType {
+                session: s,
+                page: c.page,
+                anchor: a,
+                block_type: paigares_model::BlockType::Math,
+            },
+            None,
+        )
+        .unwrap();
+    w.core
+        .run(
+            &ReadingCorrect {
+                session: s,
+                page: c.page,
+                anchor: a,
+                text: r"\int_0^1 x^2 \, dx = \frac{1}{3}".into(),
+            },
+            None,
+        )
+        .unwrap();
+    w.write(s, c.page);
+    c
+}
+
+#[test]
+fn the_overview_names_the_pages_and_the_unchecked_readings() {
+    let w = World::new();
+    let c = lecture(&w);
+    let info: ExportOverview = w
+        .core
+        .run(
+            &ExportInfo {
+                course: c.course,
+                section: c.section,
+            },
+            None,
+        )
+        .unwrap();
+    assert_eq!(info.course_title, "Analysis");
+    assert_eq!(info.pages.len(), 1);
+    assert_eq!(info.section.number, 1);
+    assert_eq!(info.unchecked, 0);
+}
+
+#[test]
+fn choosing_without_a_dialog_keeps_the_file_in_memory() {
+    let w = World::new();
+    let chosen = choose(&w, ExportFormat::StudyPdf, 3, "Analysis: Vorlesung 1");
+    assert_eq!(
+        chosen,
+        ExportChosen::Target {
+            target: ExportTarget::Memory {
+                name: "Analysis- Vorlesung 1.pdf".into()
+            },
+            name: "Analysis- Vorlesung 1.pdf".into()
+        }
+    );
+    let ExportChosen::Target { name, .. } = choose(&w, ExportFormat::Png, 3, "Seiten") else {
+        panic!()
+    };
+    assert_eq!(name, "Seiten.zip");
+    let e = w
+        .core
+        .run(
+            &ExportChoose {
+                format: ExportFormat::TexZip,
+                pages: 1,
+                name: "   ".into(),
+            },
+            None,
+        )
+        .unwrap_err();
+    assert_eq!(
+        (e.code, key(&e)),
+        (ErrorCode::BadRequest, "error.export_name")
+    );
+}
+
+fn run(w: &World, c: &CourseCreated, format: ExportFormat, target: ExportTarget) -> ExportStarted {
+    w.core
+        .run(
+            &ExportRun {
+                course: c.course,
+                section: c.section,
+                pages: vec![c.page],
+                format,
+                target,
+            },
+            None,
+        )
+        .unwrap()
+}
+
+#[test]
+fn a_study_pdf_and_a_latex_project_are_written_in_memory() {
+    let w = World::new();
+    let c = lecture(&w);
+    let seen = listen(&w);
+    for (format, magic, name) in [
+        (
+            ExportFormat::StudyPdf,
+            &b"%PDF"[..],
+            "Analysis, Vorlesung 1.pdf",
+        ),
+        (
+            ExportFormat::TexZip,
+            &b"PK"[..],
+            "Analysis, Vorlesung 1, LaTeX.zip",
+        ),
+    ] {
+        let started = run(&w, &c, format, ExportTarget::Memory { name: name.into() });
+        let Event::ExportDone {
+            size,
+            name: done_name,
+            pages,
+            format: f,
+            ..
+        } = ended(&seen, started.job)
+        else {
+            panic!("{format:?} failed: {:?}", seen.lock().unwrap())
+        };
+        assert_eq!((done_name.as_str(), pages, f), (name, 1, format));
+        let bytes = read_all(&w, started.job, size);
+        assert!(bytes.starts_with(magic), "{format:?}");
+        assert!(seen.lock().unwrap().iter().any(|e| matches!(
+            e,
+            Event::ExportProgress { job, total: 1, .. } if *job == started.job
+        )));
+    }
+}
+
+#[test]
+fn a_run_checks_its_request() {
+    let w = World::new();
+    let c = lecture(&w);
+    let call = |pages: Vec<DocId>, format, target| {
+        w.core
+            .run(
+                &ExportRun {
+                    course: c.course,
+                    section: c.section,
+                    pages,
+                    format,
+                    target,
+                },
+                None,
+            )
+            .unwrap_err()
+    };
+    let memory = || ExportTarget::Memory {
+        name: "x.pdf".into(),
+    };
+    let e = call(vec![], ExportFormat::StudyPdf, memory());
+    assert_eq!(
+        (e.code, key(&e)),
+        (ErrorCode::BadRequest, "error.export_no_pages")
+    );
+    let e = call(vec![DocId(w.id())], ExportFormat::StudyPdf, memory());
+    assert_eq!(
+        (e.code, key(&e)),
+        (ErrorCode::NotFound, "error.page_not_found")
+    );
+    let e = call(vec![c.page], ExportFormat::Markdown, memory());
+    assert_eq!(
+        (e.code, key(&e)),
+        (ErrorCode::NotImplemented, "error.export_format")
+    );
+    let e = call(
+        vec![c.page],
+        ExportFormat::StudyPdf,
+        ExportTarget::File {
+            token: "ab".repeat(16),
+        },
+    );
+    assert_eq!((e.code, key(&e)), (ErrorCode::NotFound, "error.file_token"));
+    let e = w
+        .core
+        .request(&paigares_core::Request::json(
+            "export.read",
+            serde_json::to_value(ExportRead {
+                job: paigares_model::JobId(w.id()),
+                offset: 0,
+                len: 10,
+            })
+            .unwrap(),
+        ))
+        .unwrap_err();
+    assert_eq!(key(&e), "error.export_not_found");
+}
+
+struct Dialog(Option<PathBuf>);
+
+impl SaveDialog for Dialog {
+    fn choose(&self, _name: &str) -> Option<PathBuf> {
+        self.0.clone()
+    }
+}
+
+#[test]
+fn the_save_dialog_grants_a_file_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let w = World::new();
+    let c = lecture(&w);
+    w.core.set_save_dialog(Arc::new(Dialog(None)));
+    assert_eq!(
+        choose(&w, ExportFormat::TexZip, 1, "Analysis"),
+        ExportChosen::Cancelled
+    );
+    let path = dir.path().join("Analysis-LaTeX.zip");
+    w.core.set_save_dialog(Arc::new(Dialog(Some(path.clone()))));
+    let ExportChosen::Target {
+        target: target @ ExportTarget::File { .. },
+        name,
+    } = choose(&w, ExportFormat::TexZip, 1, "Analysis")
+    else {
+        panic!("a file")
+    };
+    assert_eq!(name, "Analysis-LaTeX.zip");
+    let seen = listen(&w);
+    let started = run(&w, &c, ExportFormat::TexZip, target.clone());
+    let Event::ExportDone { size, .. } = ended(&seen, started.job) else {
+        panic!("{:?}", seen.lock().unwrap())
+    };
+    let written = std::fs::read(&path).unwrap();
+    assert_eq!(written.len() as u64, size);
+    assert!(written.starts_with(b"PK"));
+    let left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
+    assert_eq!(left.len(), 1, "nothing but the file");
+    // The grant was used.
+    let e = w
+        .core
+        .run(
+            &ExportRun {
+                course: c.course,
+                section: c.section,
+                pages: vec![c.page],
+                format: ExportFormat::TexZip,
+                target,
+            },
+            None,
+        )
+        .unwrap_err();
+    assert_eq!(key(&e), "error.file_token");
+    // A file in a folder that is not there fails with `write`, and leaves nothing.
+    w.core.set_save_dialog(Arc::new(Dialog(Some(
+        dir.path().join("missing").join("x.zip"),
+    ))));
+    let ExportChosen::Target { target, .. } = choose(&w, ExportFormat::TexZip, 1, "x") else {
+        panic!()
+    };
+    let started = run(&w, &c, ExportFormat::TexZip, target);
+    let Event::ExportFailed { reason, .. } = ended(&seen, started.job) else {
+        panic!()
+    };
+    assert_eq!(reason, ExportFailure::Write);
+}

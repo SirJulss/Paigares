@@ -1,6 +1,23 @@
-//! LaTeX helpers. Everything Paigares writes into a `.tex` file passes through an escaper first:
-//! text from readings, typed boxes, titles and names must never become a command (`\write18`,
-//! `\input`, catcode tricks), and braces must stay balanced.
+//! The LaTeX project (plan, "Export": `main.tex`, one file per lecture, only the packages in use;
+//! compiles on Overleaf with pdfLaTeX and LuaLaTeX, without `fontspec`, `minted` or shell
+//! escape; architecture §9).
+//!
+//! Everything Paigares writes into a `.tex` file passes a gate first: text from readings,
+//! titles and names through [`escape_text`], which never lets a character become a command;
+//! formulas only when [`math_safe`] holds (the converter parses them, and nothing in them reads
+//! or writes files, defines macros or changes catcodes), otherwise the block goes in as a figure
+//! of its ink, like every unchecked reading.
+
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+
+use paigares_model::BlockType;
+use paigares_model::ast::{Block, Content, Inline};
+
+use crate::assemble::exported;
+use crate::bundle::{Bundle, Words};
+use crate::study::plain;
+use crate::{conv, ink};
 
 /// Escapes text for LaTeX text mode. Every special character becomes a command or an escaped
 /// character; control characters (including newlines) become spaces, so the result is always a
@@ -27,6 +44,609 @@ pub fn escape_text(text: &str) -> String {
         }
     }
     out
+}
+
+/// Unicode characters pdfLaTeX does not set in text, as the maths that does (0.3 `latex.js`).
+fn math_char(c: char) -> Option<&'static str> {
+    Some(match c {
+        '→' => r"\rightarrow",
+        '⇒' => r"\Rightarrow",
+        '⇔' => r"\Leftrightarrow",
+        '←' => r"\leftarrow",
+        '↔' => r"\leftrightarrow",
+        '⟹' => r"\Longrightarrow",
+        '⟺' => r"\Longleftrightarrow",
+        '↦' => r"\mapsto",
+        '≤' => r"\leq",
+        '≥' => r"\geq",
+        '≠' => r"\neq",
+        '≈' => r"\approx",
+        '≡' => r"\equiv",
+        '∈' => r"\in",
+        '∉' => r"\notin",
+        '⊂' => r"\subset",
+        '⊆' => r"\subseteq",
+        '⊃' => r"\supset",
+        '⊇' => r"\supseteq",
+        '∪' => r"\cup",
+        '∩' => r"\cap",
+        '∅' => r"\emptyset",
+        '∀' => r"\forall",
+        '∃' => r"\exists",
+        '∞' => r"\infty",
+        '∑' => r"\sum",
+        '∏' => r"\prod",
+        '∫' => r"\int",
+        '√' => r"\surd",
+        '∂' => r"\partial",
+        '∇' => r"\nabla",
+        '¬' => r"\neg",
+        '∧' => r"\land",
+        '∨' => r"\lor",
+        '⊕' => r"\oplus",
+        '⊗' => r"\otimes",
+        '∘' => r"\circ",
+        '±' => r"\pm",
+        '∓' => r"\mp",
+        '·' => r"\cdot",
+        'α' => r"\alpha",
+        'β' => r"\beta",
+        'γ' => r"\gamma",
+        'δ' => r"\delta",
+        'ε' => r"\varepsilon",
+        'ζ' => r"\zeta",
+        'η' => r"\eta",
+        'θ' => r"\theta",
+        'λ' => r"\lambda",
+        'μ' => r"\mu",
+        'ν' => r"\nu",
+        'ξ' => r"\xi",
+        'π' => r"\pi",
+        'ρ' => r"\rho",
+        'σ' => r"\sigma",
+        'τ' => r"\tau",
+        'φ' => r"\varphi",
+        'χ' => r"\chi",
+        'ψ' => r"\psi",
+        'ω' => r"\omega",
+        'Γ' => r"\Gamma",
+        'Δ' => r"\Delta",
+        'Θ' => r"\Theta",
+        'Λ' => r"\Lambda",
+        'Σ' => r"\Sigma",
+        'Π' => r"\Pi",
+        'Φ' => r"\Phi",
+        'Ψ' => r"\Psi",
+        'Ω' => r"\Omega",
+        'ℕ' => r"\mathbb{N}",
+        'ℤ' => r"\mathbb{Z}",
+        'ℚ' => r"\mathbb{Q}",
+        'ℝ' => r"\mathbb{R}",
+        'ℂ' => r"\mathbb{C}",
+        '⊥' => r"\bot",
+        '⊤' => r"\top",
+        '⟨' => r"\langle",
+        '⟩' => r"\rangle",
+        _ => return None,
+    })
+}
+
+/// Text for pdfLaTeX and LuaLaTeX with T1 and UTF-8: [`escape_text`], maths symbols as inline
+/// maths, and anything neither sets as a question mark (never a command).
+pub fn text(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if let Some(cmd) = math_char(c) {
+            let _ = write!(out, r"\({cmd}\)");
+        } else if c.is_ascii() || ('\u{a0}'..='\u{ff}').contains(&c) || "–—„“”‚‘’…€".contains(c)
+        {
+            out.push_str(&escape_text(&c.to_string()));
+        } else {
+            out.push('?');
+        }
+    }
+    out
+}
+
+/// Control words a formula never holds in the project: they read or write files, define or
+/// change macros, catcodes or the job. KaTeX accepts some of them; LaTeX would run them.
+const FORBIDDEN: &[&str] = &[
+    "input",
+    "include",
+    "InputIfFileExists",
+    "write",
+    "immediate",
+    "openout",
+    "openin",
+    "read",
+    "readline",
+    "closein",
+    "closeout",
+    "def",
+    "edef",
+    "gdef",
+    "xdef",
+    "let",
+    "futurelet",
+    "newcommand",
+    "renewcommand",
+    "providecommand",
+    "DeclareRobustCommand",
+    "newenvironment",
+    "renewenvironment",
+    "csname",
+    "endcsname",
+    "expandafter",
+    "catcode",
+    "lccode",
+    "uccode",
+    "mathcode",
+    "sfcode",
+    "delcode",
+    "special",
+    "directlua",
+    "luaexec",
+    "latelua",
+    "usepackage",
+    "RequirePackage",
+    "documentclass",
+    "makeatletter",
+    "makeatother",
+    "scantokens",
+    "everyeof",
+    "everypar",
+    "everymath",
+    "everydisplay",
+    "jobname",
+    "endinput",
+    "afterassignment",
+    "aftergroup",
+    "uppercase",
+    "lowercase",
+    "verb",
+    "url",
+    "href",
+    "includegraphics",
+    "pdfprimitive",
+    "pdfliteral",
+    "message",
+    "errmessage",
+    "show",
+    "showthe",
+    "end",
+    "begingroup",
+    "endgroup",
+    "loop",
+    "repeat",
+    "relax",
+    "noexpand",
+    "detokenize",
+    "unexpanded",
+    "string",
+    "the",
+    "number",
+    "romannumeral",
+    "char",
+    "chardef",
+    "mathchardef",
+    "countdef",
+    "dimendef",
+    "toksdef",
+    "newcount",
+    "newtoks",
+    "global",
+    "outer",
+    "long",
+    "protected",
+    "tracingall",
+    "batchmode",
+    "nonstopmode",
+    "scrollmode",
+    "errorstopmode",
+    "shipout",
+    "output",
+];
+
+/// Environments a formula may open: the ones amsmath has.
+const ENVIRONMENTS: &[&str] = &[
+    "matrix",
+    "pmatrix",
+    "bmatrix",
+    "Bmatrix",
+    "vmatrix",
+    "Vmatrix",
+    "smallmatrix",
+    "cases",
+    "aligned",
+    "alignedat",
+    "gathered",
+    "split",
+    "array",
+    "subarray",
+    "align",
+    "align*",
+    "gather",
+    "gather*",
+    "equation",
+    "equation*",
+    "alignat",
+    "alignat*",
+    "multline",
+    "multline*",
+];
+
+/// Environments that stand on their own in display maths: written without `\[ \]`.
+const TOP_LEVEL: &[&str] = &[
+    "align",
+    "align*",
+    "gather",
+    "gather*",
+    "equation",
+    "equation*",
+    "alignat",
+    "alignat*",
+    "multline",
+    "multline*",
+];
+
+/// The control words of a formula and the names its `\begin` and `\end` take.
+fn control_words(tex: &str) -> (Vec<&str>, Vec<&str>) {
+    let bytes = tex.as_bytes();
+    let (mut words, mut envs) = (Vec::new(), Vec::new());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'\\' {
+            i += 1;
+            continue;
+        }
+        let start = i + 1;
+        let mut end = start;
+        while end < bytes.len() && bytes[end].is_ascii_alphabetic() {
+            end += 1;
+        }
+        if end == start {
+            i = start + 1;
+            continue;
+        }
+        let word = &tex[start..end];
+        if word == "begin" || word == "end" {
+            let rest = tex[end..].trim_start();
+            if let Some(body) = rest.strip_prefix('{') {
+                envs.push(body.split('}').next().unwrap_or(""));
+            }
+        } else {
+            words.push(word);
+        }
+        i = end;
+    }
+    (words, envs)
+}
+
+/// Whether a formula goes into the project as LaTeX: the converter parses it (so it is in the
+/// subset KaTeX accepts), and it holds no forbidden control word, no `^^` character code, no
+/// comment, no `\begin` or `\end` of an environment amsmath lacks, and no line break that could
+/// end a paragraph.
+pub fn math_safe(tex: &str) -> bool {
+    if tex.contains("^^") || tex.contains("\n\n") || tex.contains('\r') {
+        return false;
+    }
+    // An unescaped `%` would comment out what follows it, the closing delimiter included.
+    let mut escaped = false;
+    for c in tex.chars() {
+        if c == '%' && !escaped {
+            return false;
+        }
+        escaped = c == '\\' && !escaped;
+    }
+    let (words, envs) = control_words(tex);
+    if words.iter().any(|w| FORBIDDEN.contains(w)) {
+        return false;
+    }
+    if envs.iter().any(|e| !ENVIRONMENTS.contains(e)) {
+        return false;
+    }
+    conv::convert(tex, true).is_ok()
+}
+
+/// Packages a formula needs beyond amsmath and amssymb.
+fn math_packages(tex: &str, packages: &mut BTreeSet<&'static str>) {
+    let (words, _) = control_words(tex);
+    for w in words {
+        match w {
+            "cancel" | "bcancel" | "xcancel" | "cancelto" => {
+                packages.insert("cancel");
+            }
+            "color" | "textcolor" | "colorbox" | "fcolorbox" => {
+                packages.insert("xcolor");
+            }
+            "mathscr" => {
+                packages.insert("mathrsfs");
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A display formula: on its own lines, in `\[ \]` unless it is an environment of its own.
+fn display(tex: &str) -> String {
+    let t = tex.trim();
+    let own = t
+        .strip_prefix(r"\begin{")
+        .and_then(|r| r.split('}').next())
+        .is_some_and(|env| TOP_LEVEL.contains(&env) && t.ends_with(&format!(r"\end{{{env}}}")));
+    if own {
+        format!("{t}\n")
+    } else {
+        format!("\\[\n{t}\n\\]\n")
+    }
+}
+
+/// The LaTeX of an environment's name, or `None` for a block that is not one.
+fn environment(t: BlockType) -> Option<&'static str> {
+    Some(match t {
+        BlockType::Definition => "definition",
+        BlockType::Theorem => "theorem",
+        BlockType::Lemma => "lemma",
+        BlockType::Proof => "proof",
+        BlockType::Example => "example",
+        BlockType::Remark => "remark",
+        _ => return None,
+    })
+}
+
+/// The project written from a bundle.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Project {
+    /// The files, `main.tex` first.
+    pub files: Vec<(String, Vec<u8>)>,
+    /// Blocks that would be typeset but went in as figures of their ink.
+    pub as_ink: Vec<usize>,
+}
+
+/// What one section needs of the preamble.
+#[derive(Default)]
+struct Needs {
+    math: bool,
+    graphics: bool,
+    code: bool,
+    envs: BTreeSet<&'static str>,
+    packages: BTreeSet<&'static str>,
+}
+
+/// The body of a block, `None` when it goes in as ink.
+fn typeset(block: &Block, content: &Content, needs: &mut Needs) -> Option<String> {
+    let env = environment(block.block_type);
+    let body = match content {
+        Content::Math { tex, .. } => {
+            if !math_safe(tex) {
+                return None;
+            }
+            needs.math = true;
+            math_packages(tex, &mut needs.packages);
+            display(tex)
+        }
+        Content::Text { inlines } => {
+            if matches!(block.block_type, BlockType::Code | BlockType::Pseudocode) {
+                let mut code: String = inlines
+                    .iter()
+                    .map(|p| match p {
+                        Inline::Text { text } => text.clone(),
+                        Inline::Math { tex } => format!("${tex}$"),
+                    })
+                    .collect();
+                // Nothing but the exact end line ends a listing.
+                code = code.replace(r"\end{lstlisting}", r"\end {lstlisting}");
+                let code: String = code
+                    .chars()
+                    .map(|c| {
+                        if c == '\n'
+                            || c == '\t'
+                            || (' '..='~').contains(&c)
+                            || "äöüÄÖÜß".contains(c)
+                        {
+                            c
+                        } else {
+                            '?'
+                        }
+                    })
+                    .collect();
+                needs.code = true;
+                return Some(format!(
+                    "\\begin{{lstlisting}}\n{code}\n\\end{{lstlisting}}\n"
+                ));
+            }
+            let mut out = String::new();
+            for piece in inlines {
+                match piece {
+                    Inline::Text { text: t } => out.push_str(&text(&plain(t))),
+                    Inline::Math { tex } => {
+                        if !math_safe(tex) || tex.contains('\n') {
+                            return None;
+                        }
+                        needs.math = true;
+                        math_packages(tex, &mut needs.packages);
+                        let _ = write!(out, r"\({}\)", tex.trim());
+                    }
+                }
+            }
+            if block.block_type == BlockType::Heading {
+                return Some(format!("\\subsection*{{{out}}}\n"));
+            }
+            format!("{out}\n")
+        }
+        Content::Ink | Content::Slide { .. } => return None,
+    };
+    Some(match env {
+        Some(name) => {
+            needs.envs.insert(name);
+            format!("\\begin{{{name}}}\n{body}\\end{{{name}}}\n")
+        }
+        None => body,
+    })
+}
+
+/// The width of a figure in centimetres: a page of 1000 units is 16 cm, the text width.
+fn cm(units: f32) -> f32 {
+    (units * 0.016).clamp(0.1, 16.0)
+}
+
+/// The preamble and `main.tex`.
+fn main_tex(bundle: &Bundle, needs: &Needs, section_file: &str, title: &str) -> String {
+    let words = bundle.words;
+    let mut out = String::new();
+    out.push_str("% Made with Paigares from handwritten notes.\n");
+    out.push_str("% Compiles with pdfLaTeX and LuaLaTeX.\n");
+    out.push_str("\\documentclass[11pt,a4paper]{article}\n");
+    out.push_str("\\usepackage[T1]{fontenc}\n");
+    out.push_str("\\usepackage[utf8]{inputenc}\n");
+    let babel = match words {
+        Words::De => "ngerman",
+        Words::En => "english",
+    };
+    let _ = writeln!(out, "\\usepackage[{babel}]{{babel}}");
+    out.push_str("\\usepackage{lmodern}\n");
+    out.push_str("\\usepackage[margin=2.5cm]{geometry}\n");
+    if needs.math {
+        out.push_str("\\usepackage{amsmath,amssymb}\n");
+    }
+    if !needs.envs.is_empty() {
+        out.push_str("\\usepackage{amsthm}\n");
+    }
+    for p in &needs.packages {
+        let _ = writeln!(out, "\\usepackage{{{p}}}");
+    }
+    if needs.graphics {
+        out.push_str("\\usepackage{graphicx}\n");
+    }
+    if needs.code {
+        out.push_str("\\usepackage{listings}\n");
+        out.push_str(
+            "\\lstset{basicstyle=\\ttfamily\\small, columns=fullflexible, keepspaces=true, \
+             breaklines=true, literate={ä}{{\\\"a}}1 {ö}{{\\\"o}}1 {ü}{{\\\"u}}1 {Ä}{{\\\"A}}1 \
+             {Ö}{{\\\"O}}1 {Ü}{{\\\"U}}1 {ß}{{\\ss}}1}\n",
+        );
+    }
+    if needs.math {
+        // Number sets as KaTeX writes them.
+        for (cmd, set) in [("N", "N"), ("Z", "Z"), ("Q", "Q"), ("R", "R"), ("C", "C")] {
+            let _ = writeln!(out, "\\providecommand{{\\{cmd}}}{{\\mathbb{{{set}}}}}");
+        }
+    }
+    out.push_str("\\setlength{\\parindent}{0pt}\n\\setlength{\\parskip}{0.6em}\n");
+    let theorem_names = |env: &str| -> &'static str {
+        match (words, env) {
+            (Words::De, "theorem") => "Satz",
+            (Words::En, "theorem") => "Theorem",
+            (_, "lemma") => "Lemma",
+            (Words::De, "example") => "Beispiel",
+            (Words::En, "example") => "Example",
+            (Words::De, "remark") => "Bemerkung",
+            (Words::En, "remark") => "Remark",
+            _ => "Definition",
+        }
+    };
+    for (style, list) in [
+        ("plain", ["theorem", "lemma"].as_slice()),
+        ("definition", ["definition", "example"].as_slice()),
+        ("remark", ["remark"].as_slice()),
+    ] {
+        let used: Vec<&&str> = list.iter().filter(|e| needs.envs.contains(*e)).collect();
+        if used.is_empty() {
+            continue;
+        }
+        let _ = writeln!(out, "\\theoremstyle{{{style}}}");
+        for e in used {
+            let _ = writeln!(out, "\\newtheorem{{{e}}}{{{}}}", theorem_names(e));
+        }
+    }
+    let _ = write!(
+        out,
+        "\n\\title{{{}}}\n\\date{{}}\n\n\\begin{{document}}\n\\maketitle\n\n\\input{{{section_file}}}\n\n\\end{{document}}\n",
+        text(title)
+    );
+    out
+}
+
+/// The LaTeX project of a bundle: `main.tex`, one file for the section, and its figures.
+pub fn project(bundle: &Bundle) -> Project {
+    let mut project = Project::default();
+    let Some(doc) = &bundle.doc else {
+        return project;
+    };
+    let words = bundle.words;
+    let section_file = format!(
+        "{}-{:02}",
+        words.section_file(doc.section.kind),
+        doc.section.number
+    );
+    let mut needs = Needs::default();
+    let mut figures: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut body = String::new();
+    let _ = write!(
+        body,
+        "\\section*{{{} {}}}\n\\textit{{{}}}\n\n",
+        text(words.section(doc.section.kind)),
+        doc.section.number,
+        text(&words.date(doc.section.date))
+    );
+    for (i, block) in doc.blocks.iter().enumerate() {
+        let content = exported(block);
+        let typeset_text = typeset(block, &content, &mut needs);
+        if typeset_text.is_none() && matches!(content, Content::Math { .. } | Content::Text { .. })
+        {
+            project.as_ink.push(i);
+        }
+        match (typeset_text, &content) {
+            (Some(t), _) => body.push_str(&t),
+            (None, Content::Slide { background }) => {
+                match bundle.slides.get(&(background.blob, background.page)) {
+                    Some(png) => {
+                        let file = format!("figures/{}-{}.png", words.slide().to_lowercase(), i);
+                        needs.graphics = true;
+                        let _ = writeln!(
+                            body,
+                            "\\par\\noindent\\includegraphics[width={:.2}cm]{{{file}}}",
+                            cm(background.rect.w)
+                        );
+                        figures.push((file, png.clone()));
+                    }
+                    None => {
+                        let _ = writeln!(
+                            body,
+                            "\\par\\noindent\\fbox{{{} {}}}",
+                            text(words.slide()),
+                            background.page
+                        );
+                    }
+                }
+            }
+            (None, _) => {
+                let lines: Vec<ink::InkLine> = bundle.lines(block).into_iter().cloned().collect();
+                if !lines.is_empty() {
+                    let frame = ink::frame(block.bbox);
+                    let file = format!("figures/ink-{i}.pdf");
+                    needs.graphics = true;
+                    let _ = writeln!(
+                        body,
+                        "\\par\\noindent\\includegraphics[width={:.2}cm]{{{file}}}",
+                        cm(frame.w)
+                    );
+                    figures.push((file, ink::pdf(&lines, frame)));
+                }
+            }
+        }
+        body.push('\n');
+    }
+    let title = doc.course.title.clone();
+    project.files.push((
+        "main.tex".to_owned(),
+        main_tex(bundle, &needs, &section_file, &title).into_bytes(),
+    ));
+    project
+        .files
+        .push((format!("{section_file}.tex"), body.into_bytes()));
+    project.files.extend(figures);
+    project
 }
 
 #[cfg(test)]
@@ -68,6 +688,32 @@ mod tests {
             rest = &rest[c.len_utf8()..];
         }
         plain
+    }
+
+    #[test]
+    fn formulas_that_could_run_tex_are_refused() {
+        assert!(math_safe(r"\frac{a}{b} + \sqrt{2}"));
+        assert!(math_safe(r"\begin{pmatrix} 1 & 0 \\ 0 & 1 \end{pmatrix}"));
+        for bad in [
+            r"\input{/etc/passwd}",
+            r"\def\x{\write18{rm}} x",
+            r"x ^^5cinput",
+            r"x % \]",
+            r"\begin{document}",
+            r"x \end{document}",
+            r"\csname input\endcsname",
+            "a\n\nb",
+        ] {
+            assert!(!math_safe(bad), "{bad}");
+        }
+        assert!(math_safe(r"50\% x"), "an escaped percent sign is text");
+    }
+
+    #[test]
+    fn text_never_becomes_a_command() {
+        assert_eq!(text("x → y"), r"x \(\rightarrow\) y");
+        assert_eq!(text("Ä ő"), "Ä ?");
+        assert_eq!(text(r"\input"), r"\textbackslash{}input");
     }
 
     #[test]

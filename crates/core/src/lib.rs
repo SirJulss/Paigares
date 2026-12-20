@@ -31,6 +31,8 @@ mod bounds;
 mod engine;
 mod env;
 #[cfg(feature = "native")]
+mod exporting;
+#[cfg(feature = "native")]
 mod handle;
 pub mod hub;
 mod journal;
@@ -67,6 +69,14 @@ pub use hub::{HubCore, HubOptions};
 pub use paigares_sync::transport::Timing as SyncTiming;
 #[cfg(feature = "native")]
 pub use server::TOKEN_FILE;
+
+/// The system save dialog of the app (`export.choose`, ADR-0017): it shows `name` in the folder
+/// used last for exports and answers the chosen file, or `None` when the person cancelled. It may
+/// block until the dialog closes; the core calls it off its queue.
+pub trait SaveDialog: Send + Sync {
+    /// Asks where the file goes.
+    fn choose(&self, name: &str) -> Option<std::path::PathBuf>;
+}
 pub use sync::{Account, CoreReplicas};
 
 /// The file name of a device's database inside its data directory (architecture §5.1).
@@ -188,10 +198,13 @@ fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
 /// The core of one process.
 pub struct Core {
     role: CoreRole,
+    /// Shared with the export job, which delivers its events and ends under the lock.
     engine: Arc<Mutex<Engine>>,
     /// The device's home server (`server.rs`).
     #[cfg(feature = "native")]
     server: Arc<server::ServerLink>,
+    /// The app's save dialog for `export.choose`; none in a browser or a test.
+    save_dialog: Mutex<Option<Arc<dyn SaveDialog>>>,
     /// A `pdf.import` runs (at most one at a time).
     importing: std::sync::atomic::AtomicBool,
 }
@@ -259,6 +272,7 @@ impl Core {
             engine: Arc::new(Mutex::new(Engine::open(backing, env, options)?)),
             #[cfg(feature = "native")]
             server: Arc::new(server::ServerLink::new(None)),
+            save_dialog: Mutex::new(None),
             importing: std::sync::atomic::AtomicBool::new(false),
         })
     }
@@ -412,6 +426,13 @@ impl Core {
         request.name == PdfImport::NAME
             || request.name == PdfRead::NAME
             || Self::waits_for_network(request)
+            || (cfg!(feature = "native")
+                && (request.name == "export.run" || request.name == "export.choose"))
+    }
+
+    /// Sets the app's save dialog: from now on `export.choose` asks it where a file goes.
+    pub fn set_save_dialog(&self, dialog: Arc<dyn SaveDialog>) {
+        *self.save_dialog.lock().unwrap_or_else(|e| e.into_inner()) = Some(dialog);
     }
 
     /// Whether a call talks to the home server (`server.*`): it waits for the network, so
@@ -438,10 +459,15 @@ impl Core {
         if Self::is_server_call(&request.name) {
             return self.server_call(request);
         }
-        if request.name == <paigares_model::pdf::PdfRead as Operation>::NAME {
-            self.pdf_read(request)
-        } else {
-            self.pdf_import(request)
+        match request.name.as_str() {
+            #[cfg(feature = "native")]
+            "export.run" => self.export_run(request),
+            #[cfg(feature = "native")]
+            "export.choose" => self.export_choose(request),
+            name if name == <paigares_model::pdf::PdfRead as Operation>::NAME => {
+                self.pdf_read(request)
+            }
+            _ => self.pdf_import(request),
         }
     }
 

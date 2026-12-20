@@ -90,6 +90,11 @@ tiny-skia = { version = "0.12.0", default-features = false, features = ["std", "
 # Unicode-3.0 for its tables, which needs a named exception in deny.toml (an owner decision);
 # 0.1.25 is MIT OR Apache-2.0.
 unicode-normalization = "=0.1.25"
+# The study PDF (ADR-0015): Typst in-process, pinned to the version SP-PDF measured. Typst's
+# symbol names and APIs change between minor versions; the converter writes Unicode, not names.
+typst = "=0.15.1"
+typst-layout = "=0.15.1"
+typst-pdf = "=0.15.1"
 # ts-rs ignores `serde(transparent)` and `serde(other)` with a warning per type; the generated
 # TypeScript is right for both (ids carry an explicit `ts(type = "string")`).
 ts-rs = { version = "12.0.1", features = ["no-serde-warnings"] }

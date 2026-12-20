@@ -1,6 +1,7 @@
 # cargo-fuzz targets. They need a nightly toolchain and run in the lab, not on PRs:
 #   cargo +nightly fuzz run stroke_decode
 #   cargo +nightly fuzz run pdf_import corpus/pdf_import seeds/pdf_import
+#   cargo +nightly fuzz run tex_typst_escape
 # `seeds/` holds the hand-made seed corpora (checked in); `corpus/` grows from them.
 # This crate is its own workspace, so the main workspace (stable, pinned) never builds it.
 [package]
@@ -17,6 +18,7 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4.10"
 paigares-ink = { path = "../crates/ink" }
 paigares-core = { path = "../crates/core" }
+paigares-export = { path = "../crates/export" }
 paigares-model = { path = "../crates/model" }
 serde_json = "1"
 
@@ -30,6 +32,13 @@ bench = false
 [[bin]]
 name = "pdf_import"
 path = "fuzz_targets/pdf_import.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tex_typst_escape"
+path = "fuzz_targets/tex_typst_escape.rs"
 test = false
 doc = false
 bench = false

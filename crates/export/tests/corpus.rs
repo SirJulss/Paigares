@@ -4,25 +4,10 @@
 //!
 //! Sources and licences of the corpus are in `tests/corpus/LICENSES.txt`.
 
-use paigares_export::conv::convert;
-use serde_json::Value;
+mod common;
 
-/// The formulas KaTeX accepts: id, LaTeX, display.
-pub fn corpus() -> Vec<(String, String, bool)> {
-    let text = include_str!("corpus/formulas.jsonl");
-    text.lines()
-        .filter(|l| !l.trim().is_empty())
-        .map(|l| serde_json::from_str::<Value>(l).expect("a JSON line"))
-        .filter(|v| v["katex_ok"] == Value::Bool(true))
-        .map(|v| {
-            (
-                v["id"].as_str().unwrap().to_owned(),
-                v["latex"].as_str().unwrap().to_owned(),
-                v["display"].as_bool().unwrap_or(false),
-            )
-        })
-        .collect()
-}
+use common::corpus;
+use paigares_export::conv::convert;
 
 /// The code forms the converter writes after a `#`; besides these it writes lengths (`#0.9em`).
 /// Anything else after a `#` would be input that reached Typst's code mode.

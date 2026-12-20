@@ -1,44 +1,294 @@
 //! Exporting a lecture (plan "Export"; architecture §9; `docs/screens/export.md`).
 //!
-//! The contract is in `paigares_model::export`. The handlers are not built yet and answer
-//! `not_implemented`.
+//! The contract is in `paigares_model::export`; the writers are in `paigares_export`.
 //!
-//! What comes here:
 //! - `export.info`: the pages of the section as `page.list` answers them, and how many of its
 //!   blocks carry an unchecked reading.
-//! - `export.choose`: the system save dialog through the app's native side, which grants the
-//!   chosen file as a single-use token (ADR-0017: the UI never names a path).
-//! - `export.run`, `export.cancel`, `export.read`: the job off the core's queue (as
-//!   `pdf.import` copies off it), with `export_progress`, `export_done` and `export_failed`
-//!   events; the writers are in `paigares_export`.
+//! - `export.choose`: where the app has a save dialog (`Core::set_save_dialog`), it opens it and
+//!   grants the chosen file as a single-use token (ADR-0017: the UI never names a path);
+//!   otherwise the file stays in memory.
+//! - `export.run`: checks the request and gathers what the writer needs under the core's lock
+//!   ([`Engine::export_prepare`]); the job then runs on a thread of its own (`Core::export_run`),
+//!   so the person keeps writing, and reports with `export_progress`, `export_done` and
+//!   `export_failed`. One export runs at a time.
+//! - `export.cancel`, `export.read`: stop a job; read the newest export kept in memory.
+//!
+//! The formats this build writes are the study PDF and the LaTeX project; the others answer
+//! `not_implemented` `error.export_format` ([`writes`]), the place where more join.
+//!
+//! The browser core runs no job thread: it has the checks and answers `export.run` with
+//! `not_implemented`, so most of this module is unused there.
+#![cfg_attr(not(feature = "native"), allow(dead_code))]
 
-use paigares_model::ApiError;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use paigares_doc::page;
+use paigares_export::bundle::{Bundle, Words};
+use paigares_export::ink::InkLine;
+use paigares_model::ast::TypesetGet;
 use paigares_model::export::{
-    ExportCancel, ExportChoose, ExportChosen, ExportInfo, ExportOverview, ExportRead, ExportRun,
-    ExportStarted,
+    EXPORT_NAME_MAX, EXPORT_PAGES_MAX, ExportCancel, ExportChoose, ExportChosen, ExportInfo,
+    ExportOverview, ExportRead, ExportRun, ExportStarted, ExportTarget,
 };
+use paigares_model::ops::{Event, Language};
+use paigares_model::pdf::{BLOB_READ_MAX, FileToken};
 use paigares_model::wire::Binary;
+use paigares_model::{ApiError, CancelToken, DocId, ErrorCode, ExportFormat, JobId};
 
-use super::{Engine, not_built};
+use super::read::section_ref;
+use super::{Engine, fail};
+
+/// Whether this build writes a format. The handwriting PDF and the images join here.
+pub(crate) const fn writes(format: ExportFormat) -> bool {
+    matches!(format, ExportFormat::StudyPdf | ExportFormat::TexZip)
+}
+
+/// Most save grants kept; the oldest goes first.
+const SAVE_GRANTS_MAX: usize = 16;
+
+/// Where a running export writes.
+#[derive(Clone, Debug)]
+pub(crate) enum Destination {
+    /// The core keeps it for `export.read`.
+    Memory,
+    /// A file the person chose.
+    File(PathBuf),
+}
+
+/// An export ready to run off the lock.
+pub(crate) struct Prepared {
+    pub job: JobId,
+    pub format: ExportFormat,
+    pub pages: u32,
+    pub name: String,
+    pub bundle: Bundle,
+    pub destination: Destination,
+    pub cancel: CancelToken,
+}
+
+/// The exports of this core: the one running, the newest kept in memory, the save grants.
+#[derive(Default)]
+pub(crate) struct Exports {
+    running: Option<(JobId, CancelToken)>,
+    done: Option<(JobId, Arc<Vec<u8>>)>,
+    grants: Vec<(FileToken, PathBuf, String)>,
+}
+
+/// A file name for the system: characters a file system forbids become hyphens.
+fn file_name(name: &str) -> String {
+    name.trim()
+        .chars()
+        .map(|c| {
+            if c.is_control() || "<>:\"/\\|?*".contains(c) {
+                '-'
+            } else {
+                c
+            }
+        })
+        .collect()
+}
 
 impl Engine {
-    pub(crate) fn export_info(&mut self, _: ExportInfo) -> Result<ExportOverview, ApiError> {
-        Err(not_built("export.info"))
+    pub(crate) fn export_info(&mut self, a: ExportInfo) -> Result<ExportOverview, ApiError> {
+        let (nb, entry) = self.live_section(a.course, a.section)?;
+        let pages = self.page_list(a.course, a.section)?;
+        let doc = self.typeset_get(TypesetGet {
+            course: a.course,
+            section: a.section,
+        })?;
+        Ok(ExportOverview {
+            course_title: paigares_doc::notebook::title(&nb),
+            section: section_ref(a.section, &entry),
+            paper: pages.paper,
+            pages: pages.pages,
+            unchecked: doc.to_check(),
+        })
     }
 
-    pub(crate) fn export_choose(&mut self, _: ExportChoose) -> Result<ExportChosen, ApiError> {
-        Err(not_built("export.choose"))
+    /// The name with its extension, or `bad_request` `error.export_name`.
+    pub(crate) fn export_name(a: &ExportChoose) -> Result<String, ApiError> {
+        let name = file_name(&a.name);
+        let n = name.chars().count();
+        if n == 0 || n > EXPORT_NAME_MAX {
+            return Err(
+                fail(ErrorCode::BadRequest, "error.export_name").with_param("max", EXPORT_NAME_MAX)
+            );
+        }
+        Ok(format!("{name}.{}", a.format.file_extension(a.pages)))
     }
 
+    /// `export.choose` without a save dialog: the export stays in memory.
+    pub(crate) fn export_choose(&mut self, a: ExportChoose) -> Result<ExportChosen, ApiError> {
+        let name = Self::export_name(&a)?;
+        Ok(ExportChosen::Target {
+            target: ExportTarget::Memory { name: name.clone() },
+            name,
+        })
+    }
+
+    /// Grants a file the save dialog chose, once.
+    pub(crate) fn grant_save(&mut self, path: PathBuf, name: String) -> FileToken {
+        let mut bytes = [0u8; 16];
+        self.env.random(&mut bytes);
+        let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        self.exports.grants.push((token.clone(), path, name));
+        if self.exports.grants.len() > SAVE_GRANTS_MAX {
+            self.exports.grants.remove(0);
+        }
+        token
+    }
+
+    /// Checks an `export.run`, gathers what the writer needs and marks the job running.
+    pub(crate) fn export_prepare(&mut self, a: ExportRun) -> Result<Prepared, ApiError> {
+        if !writes(a.format) {
+            return Err(fail(ErrorCode::NotImplemented, "error.export_format")
+                .with_param("format", format!("{:?}", a.format)));
+        }
+        if a.pages.is_empty() {
+            return Err(fail(ErrorCode::BadRequest, "error.export_no_pages"));
+        }
+        if a.pages.len() > EXPORT_PAGES_MAX {
+            return Err(fail(ErrorCode::BadRequest, "error.bad_arguments")
+                .with_param("command", "export.run")
+                .with_param("reason", "too many pages"));
+        }
+        let (nb, _) = self.live_section(a.course, a.section)?;
+        let live: BTreeSet<DocId> = Self::live_pages(&nb, a.section)
+            .into_iter()
+            .map(|(p, _)| p)
+            .collect();
+        let chosen: BTreeSet<DocId> = a.pages.iter().copied().collect();
+        if !chosen.is_subset(&live) {
+            return Err(fail(ErrorCode::NotFound, "error.page_not_found"));
+        }
+        if self.exports.running.is_some() {
+            return Err(fail(ErrorCode::Conflict, "error.export_running"));
+        }
+        let (destination, name) = match &a.target {
+            ExportTarget::Memory { name } => (Destination::Memory, file_name(name)),
+            ExportTarget::File { token } => {
+                let i = self
+                    .exports
+                    .grants
+                    .iter()
+                    .position(|(t, _, _)| t == token)
+                    .ok_or_else(|| fail(ErrorCode::NotFound, "error.file_token"))?;
+                let (_, path, name) = self.exports.grants.remove(i);
+                (Destination::File(path), name)
+            }
+        };
+        let bundle = self.export_bundle(&a, &chosen)?;
+        let job = JobId(self.new_id());
+        let cancel = CancelToken::new();
+        self.exports.running = Some((job, cancel.clone()));
+        // The next export replaces the one kept in memory.
+        self.exports.done = None;
+        Ok(Prepared {
+            job,
+            format: a.format,
+            pages: chosen.len() as u32,
+            name,
+            bundle,
+            destination,
+            cancel,
+        })
+    }
+
+    /// The typeset document of the chosen pages, their strokes and the words of the labels.
+    fn export_bundle(
+        &mut self,
+        a: &ExportRun,
+        chosen: &BTreeSet<DocId>,
+    ) -> Result<Bundle, ApiError> {
+        let mut doc = self.typeset_get(TypesetGet {
+            course: a.course,
+            section: a.section,
+        })?;
+        doc.blocks.retain(|b| chosen.contains(&b.page));
+        let mut wanted: HashMap<DocId, BTreeSet<paigares_model::StrokeId>> = HashMap::new();
+        for b in &doc.blocks {
+            wanted.entry(b.page).or_default().extend(b.strokes.iter());
+        }
+        let mut ink = BTreeMap::new();
+        for (page_id, strokes) in wanted {
+            let pdoc = self.doc(page_id)?;
+            for id in strokes {
+                let Some(stored) = page::stroke(&pdoc, id) else {
+                    continue;
+                };
+                let Ok(stroke) = paigares_ink::decode(&stored.stroke) else {
+                    continue;
+                };
+                let style = stored.style.unwrap_or_default();
+                ink.insert(
+                    (page_id, id),
+                    InkLine {
+                        colour: style.colour.unwrap_or(stroke.colour),
+                        width: style.width,
+                        xf: stored.xf,
+                        stroke,
+                    },
+                );
+            }
+        }
+        let words = match self.device_prefs.language {
+            Language::En => Words::En,
+            Language::De | Language::System => Words::De,
+        };
+        Ok(Bundle {
+            doc: Some(doc),
+            ink,
+            slides: BTreeMap::new(),
+            words,
+        })
+    }
+
+    /// Ends the running job: keeps its bytes for `export.read` when they stay in memory.
+    pub(crate) fn export_finished(&mut self, job: JobId, bytes: Option<Arc<Vec<u8>>>) {
+        if self
+            .exports
+            .running
+            .as_ref()
+            .is_some_and(|(j, _)| *j == job)
+        {
+            self.exports.running = None;
+        }
+        if let Some(bytes) = bytes {
+            self.exports.done = Some((job, bytes));
+        }
+    }
+
+    /// Hands an event to the subscribers now, outside any group (a job off the lock).
+    pub(crate) fn notify(&self, event: Event) {
+        self.deliver(std::slice::from_ref(&event));
+    }
+
+    pub(crate) fn export_cancel(&mut self, a: ExportCancel) -> Result<(), ApiError> {
+        if let Some((job, cancel)) = &self.exports.running
+            && *job == a.job
+        {
+            cancel.cancel();
+        }
+        Ok(())
+    }
+
+    pub(crate) fn export_read(&mut self, a: ExportRead) -> Result<Binary, ApiError> {
+        let Some((job, bytes)) = &self.exports.done else {
+            return Err(fail(ErrorCode::NotFound, "error.export_not_found"));
+        };
+        if *job != a.job {
+            return Err(fail(ErrorCode::NotFound, "error.export_not_found"));
+        }
+        let len = u64::from(a.len).min(u64::from(BLOB_READ_MAX));
+        let start = a.offset.min(bytes.len() as u64) as usize;
+        let end = (a.offset.saturating_add(len)).min(bytes.len() as u64) as usize;
+        Ok(Binary(bytes[start..end].to_vec()))
+    }
+
+    /// `export.run` where no thread can run it (the browser core).
     pub(crate) fn export_run(&mut self, _: ExportRun) -> Result<ExportStarted, ApiError> {
-        Err(not_built("export.run"))
-    }
-
-    pub(crate) fn export_cancel(&mut self, _: ExportCancel) -> Result<(), ApiError> {
-        Err(not_built("export.cancel"))
-    }
-
-    pub(crate) fn export_read(&mut self, _: ExportRead) -> Result<Binary, ApiError> {
-        Err(not_built("export.read"))
+        Err(fail(ErrorCode::NotImplemented, "error.export_format"))
     }
 }
