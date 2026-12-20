@@ -8,7 +8,9 @@ use std::path::Path;
 use std::process::Command;
 
 use paigares_export::latex::project;
+use paigares_export::study::study_source;
 use paigares_export::zip;
+use paigares_model::ast::BlockStatus;
 
 fn file<'a>(files: &'a [(String, Vec<u8>)], name: &str) -> &'a str {
     let (_, bytes) = files.iter().find(|(n, _)| n == name).unwrap_or_else(|| {
@@ -118,4 +120,49 @@ fn the_project_compiles_with_pdflatex_and_lualatex() {
         );
         assert!(dir.path().join("main.pdf").exists());
     }
+}
+
+/// Issue 74: handwritten lines of one paragraph are set as one paragraph in both writers, and a
+/// line that is not typeset keeps its place.
+#[test]
+fn lines_of_one_paragraph_flow_together() {
+    let mut bundle = common::bundle();
+    common::add_line(
+        &mut bundle,
+        "Erste Zeile des Absatzes",
+        BlockStatus::Read,
+        false,
+    );
+    common::add_line(&mut bundle, "und seine zweite.", BlockStatus::Read, true);
+    common::add_line(&mut bundle, "Ein neuer Absatz", BlockStatus::Read, false);
+    common::add_line(&mut bundle, "noch zu pruefen", BlockStatus::Uncertain, true);
+    common::add_line(&mut bundle, "nach der Tinte.", BlockStatus::Read, true);
+
+    let p = project(&bundle);
+    let lecture = file(&p.files, "vorlesung-08.tex");
+    assert!(
+        lecture.contains("Erste Zeile des Absatzes\nund seine zweite.\n\nEin neuer Absatz\n\n"),
+        "{lecture}"
+    );
+    // The unchecked line is a figure of its ink between two paragraphs.
+    assert!(!lecture.contains("noch zu pruefen"));
+    assert!(lecture.contains("\n\nnach der Tinte.\n"));
+
+    let source = study_source(&bundle, &Default::default());
+    assert!(
+        source.main.contains(
+            "#\"Erste Zeile des Absatzes\"\n#\"und seine zweite.\"\n\n#\"Ein neuer Absatz\"\n\n"
+        ),
+        "{}",
+        source.main
+    );
+    assert!(source.main.contains("\n\n#\"nach der Tinte.\""));
+    // Every block still has its own place in the source, for Typst's errors.
+    let n = bundle.doc.as_ref().unwrap().blocks.len();
+    assert_eq!(source.blocks.len(), n);
+    for pair in source.blocks.windows(2) {
+        assert!(pair[0].0.end <= pair[1].0.start);
+    }
+    let (range, _) = &source.blocks[n - 4];
+    assert_eq!(&source.main[range.clone()], "#\"und seine zweite.\"");
 }

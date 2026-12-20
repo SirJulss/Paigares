@@ -14,7 +14,7 @@ use std::ops::Range;
 use paigares_model::BlockType;
 use paigares_model::ast::{Block, Content, Inline};
 
-use crate::assemble::exported;
+use crate::assemble::{exported, flows_on};
 use crate::bundle::{Bundle, Words};
 use paigares_model::CancelToken;
 
@@ -201,14 +201,22 @@ pub fn study_source(bundle: &Bundle, force_ink: &BTreeSet<usize>) -> StudySource
         typst_str(&words.date(doc.section.date))
     );
     let mut counter = 0u32;
+    // The block before this one, when it was set as text: a line may go on with it.
+    let mut above: Option<&Block> = None;
     for (i, block) in doc.blocks.iter().enumerate() {
-        let start = src.main.len();
         let content = exported(block);
         let typeset_text = if force_ink.contains(&i) {
             None
         } else {
             typeset(block, &content, words, &mut counter)
         };
+        // A handwritten line that goes on with the paragraph above it: one line break, which
+        // Typst sets as a space, instead of the blank line that starts a paragraph.
+        if typeset_text.is_some() && above.is_some_and(|above| flows_on(above, block)) {
+            src.main.pop();
+        }
+        above = typeset_text.is_some().then_some(block);
+        let start = src.main.len();
         if typeset_text.is_none() && matches!(content, Content::Math { .. } | Content::Text { .. })
         {
             src.as_ink.push(i);
