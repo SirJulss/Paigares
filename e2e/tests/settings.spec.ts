@@ -36,7 +36,8 @@ test.describe('Einstellungen, Stift und Textmarker', () => {
 
   test('two rows, the Stift and the Textmarker', async ({ page }) => {
     await page.goto('/?mock=demo#/settings');
-    await expect(page.getByRole('heading', { name: 'Stift und Textmarker' })).toBeVisible();
+    // Bar round 2 of 20 December 2026: the sub-heading said what the two rows say.
+    await expect(page.getByRole('heading', { name: 'Stift und Textmarker' })).toHaveCount(0);
     await expect(page.locator('.pen-name')).toHaveText(['Stift', 'Textmarker']);
     await expect(page.locator('.pen-meta')).toHaveText(['Füller, Tinte', 'Gelb']);
   });
@@ -50,6 +51,8 @@ test.describe('Einstellungen, Stift und Textmarker', () => {
     await expect(editor.getByText('Stiftart')).toHaveCount(0);
     await expect(editor.locator('.swatch')).toHaveCount(5);
     await editor.getByRole('radio', { name: 'Pink' }).check();
+    await expect(editor.locator('.colour legend .value')).toHaveText('Pink');
+    await row.click();
     await expect(row.locator('.pen-meta')).toHaveText('Pink');
     await expect(page.getByRole('alert')).toHaveCount(0);
     expect(errors).toEqual([]);
@@ -62,6 +65,7 @@ test.describe('Einstellungen, Stift und Textmarker', () => {
     await expect(row.locator('.pen-meta')).toHaveText('Füller, Tinte');
     await row.click();
     await page.locator('.pen-editor').getByRole('radio', { name: 'Rot' }).check();
+    await row.click();
     await expect(row.locator('.pen-meta')).toHaveText('Füller, Rot');
     await expect(page.getByRole('alert')).toHaveCount(0);
     expect(errors).toEqual([]);
@@ -210,5 +214,65 @@ test.describe('Einstellungen, bar round polish 1', () => {
     ).toBeVisible();
     await expect(alert).toContainText('Deine Notizen sind auf diesem Gerät sicher.');
     await expect(alert.getByRole('button', { name: 'Erneut versuchen' })).toHaveClass(/primary/);
+  });
+});
+
+// Bar round 2 of 20 December 2026: opening Stift scrolled the title and Zurück off a phone's
+// screen, an open row named its colour twice, Stiftart spanned the card while the other
+// segmented controls hugged their names, and the five highlighter colours stood further apart
+// than the seven inks.
+test.describe('Einstellungen, bar round polish 2', () => {
+  test.use({ locale: 'de-DE', viewport: { width: 412, height: 915 }, hasTouch: true });
+
+  test('Zurück and the title stay on screen when a row opens further down', async ({ page }) => {
+    await page.goto('/?mock=demo#/settings');
+    // A short window: the opened Stift has to scroll into view.
+    await page.setViewportSize({ width: 412, height: 700 });
+    await page.locator('.pen-row').nth(0).click();
+    await expect(page.locator('.pen-editor')).toBeVisible();
+    const back = await page.locator('[data-action="nav.back"]').boundingBox();
+    const title = await page.getByRole('heading', { level: 1 }).boundingBox();
+    expect(back?.y ?? -1).toBeGreaterThanOrEqual(0);
+    expect(title?.y ?? -1).toBeGreaterThanOrEqual(0);
+    // The row itself is not under the header.
+    const row = await page.locator('.pen-row').nth(0).boundingBox();
+    const header = await page.locator('.screen-header').boundingBox();
+    expect(row?.y ?? 0).toBeGreaterThanOrEqual((header?.y ?? 0) + (header?.height ?? 0) - 0.5);
+  });
+
+  test('an open row names its colour once', async ({ page }) => {
+    await page.goto('/?mock=demo#/settings');
+    const row = page.locator('.pen-row').nth(1);
+    await row.click();
+    await expect(page.locator('.settings').getByText('Gelb', { exact: true })).toHaveCount(1);
+  });
+
+  test('Stiftart is as wide as its names, like Sprache', async ({ page }) => {
+    await page.goto('/?mock=demo#/settings');
+    await page.locator('.pen-row').nth(0).click();
+    const kinds = page.locator('.pen-editor .kinds');
+    const editor = await page.locator('.pen-editor .body').boundingBox();
+    const box = await kinds.boundingBox();
+    expect(box?.width ?? 0).toBeLessThan((editor?.width ?? 0) - 16);
+    const fits = await kinds.evaluate((el) => el.scrollWidth <= el.clientWidth + 0.5);
+    expect(fits).toBe(true);
+  });
+
+  test('the highlighter colours keep the inks’ pitch', async ({ page }) => {
+    await page.goto('/?mock=demo#/settings');
+    const lefts = async () =>
+      page
+        .locator('.pen-editor .swatch')
+        .evaluateAll((els) => els.map((el) => el.getBoundingClientRect().left));
+    await page.locator('.pen-row').nth(0).click();
+    const inks = await lefts();
+    await page.locator('.pen-row').nth(1).click();
+    const marker = await lefts();
+    const step = (inks[1] ?? 0) - (inks[0] ?? 0);
+    expect(marker).toHaveLength(5);
+    for (let i = 1; i < marker.length; i++) {
+      expect(Math.abs((marker[i] ?? 0) - (marker[i - 1] ?? 0) - step)).toBeLessThanOrEqual(0.5);
+    }
+    expect(Math.abs((marker[0] ?? 0) - (inks[0] ?? 0))).toBeLessThanOrEqual(0.5);
   });
 });

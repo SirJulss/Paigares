@@ -50,6 +50,8 @@
   // the header stands and the skeleton follows.
   const loadFailed = $derived(!prefs && app.prefsFailed);
   let editing: number | undefined = $state();
+  /** The sticky header shows its edge only while the page scrolls under it, as on Kurs. */
+  let scrolled = $state(false);
   const penButtons: (HTMLButtonElement | undefined)[] = $state([]);
 
   // Only the theme the chosen appearance uses; System uses both.
@@ -74,7 +76,7 @@
     }
   }
 
-  /** The two rows of Stift und Textmarker (owner decision of 19 December 2026). */
+  /** The two rows Stift and Textmarker (owner decision of 19 December 2026). */
   const writingRows = $derived(
     prefs
       ? [
@@ -96,15 +98,18 @@
     void set('pens', patch);
   }
 
-  // One row open at a time. An opened editor scrolls just far enough to show all of it (on a
-  // phone it unfolds below the fold); 'nearest' does nothing when it is already in view, and the
-  // jump is instant, so reduced motion needs no branch.
+  // One row open at a time. An opened row scrolls just far enough to show its editor (on a
+  // phone it unfolds below the fold), and never past its own top: the header stays at the top
+  // with Zurück and the title, and the page's scroll padding keeps the row clear of it (bar
+  // round 2 of 20 December 2026: the title went off screen). 'nearest' does nothing when the row
+  // is already in view, and the jump is instant, so reduced motion needs no branch.
   async function toggle(index: number) {
     editing = editing === index ? undefined : index;
     if (editing === undefined) return;
     await tick();
     document
       .getElementById(`${uid}-pen-${index}`)
+      ?.closest('li')
       ?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
   }
 
@@ -131,14 +136,14 @@
   });
 </script>
 
-<svelte:window onkeydown={foldOnEscape} />
+<svelte:window onkeydown={foldOnEscape} onscroll={() => (scrolled = scrollY > 0)} />
 
 {#snippet error(key: string)}
   {#if failedAt === key}<p class="error" role="alert">{m.settings_save_error()}</p>{/if}
 {/snippet}
 
 <main class="screen-page settings" aria-labelledby="{uid}-title">
-  <header class="screen-header">
+  <header class={['screen-header', { scrolled }]}>
     <span class="back">
       <IconButton
         label={labelOf(back, locale)}
@@ -239,7 +244,6 @@
     <section class="section" aria-labelledby="{uid}-writing">
       <h2 id="{uid}-writing">{m.settings_writing()}</h2>
 
-      <h3>{m.settings_pens()}</h3>
       <ul class="pens">
         {#each writingRows as row, i (i)}
           <li>
@@ -256,9 +260,11 @@
                 <Icon name={toolIcon(row.style.tool)} />
                 <span class="dot" style:background={dotColour(row.style.colour)}></span>
               </span>
+              <!-- Open, the editor below shows the kind, the colour and the width: the summary
+                   would say them a second time (bar round 2 of 20 December 2026). -->
               <span class="pen-text">
                 <span class="pen-name">{row.name}</span>
-                <span class="pen-meta">{row.summary}</span>
+                {#if editing !== i}<span class="pen-meta">{row.summary}</span>{/if}
               </span>
               <span class={['chevron', { open: editing === i }]}>
                 <Icon name="chevron-right" />
@@ -358,7 +364,7 @@
          timer) and takes the ready layout, so nothing moves when the preferences arrive (bar
          round of 20 December 2026): Darstellung with its segmented control at its real width
          (the real names, unseen) over one theme field, Sprache with its control and hint,
-         Schreiben with the group label over the two rows Stift and Textmarker. A named section
+         Schreiben with the two rows Stift and Textmarker. A named section
          is a region, so its name is allowed (axe aria-prohibited-attr). -->
     <section class="loading" aria-busy="true" aria-label={m.settings_title()}>
       <div class="section" aria-hidden="true">
@@ -384,7 +390,6 @@
       </div>
       <div class="section" aria-hidden="true">
         <span class="sk-line sk-h2"><span></span></span>
-        <span class="sk-line sk-group"><span></span></span>
         <span class="pens sk-rows">
           <span class="sk-row"><span></span><span></span></span>
           <span class="sk-row"><span></span><span></span></span>
@@ -395,6 +400,26 @@
 </main>
 
 <style>
+  /* The header stays at the top while the page scrolls under it, so Zurück is always in reach,
+     also when an opened row brings its editor into view (bar round 2 of 20 December 2026). Only
+     the hairline's colour changes once the page scrolls: nothing moves. */
+  .screen-header {
+    position: sticky;
+    z-index: var(--z-sticky);
+    top: 0;
+    border-bottom: 1px solid transparent;
+    background: var(--bg);
+  }
+
+  .screen-header.scrolled {
+    border-bottom-color: var(--border);
+  }
+
+  /* What scrolls into view, an opened row or a focused control, stays clear of the header. */
+  :global(html:has(main.settings)) {
+    scroll-padding-top: calc(var(--bar-top) + var(--space-8));
+  }
+
   .section {
     margin-top: var(--space-32);
   }
@@ -408,8 +433,8 @@
     font: var(--type-h3);
   }
 
-  /* Group headings (Stift und Textmarker, Gesten) share the field labels' type (Schreibhand, Mit dem Finger
-   * schreiben); the extra space above them marks the group. Four type sizes on the screen. */
+  /* The group heading (Gesten) shares the field labels' type (Schreibhand, Mit dem Finger
+   * schreiben); the extra space above it marks the group. Four type sizes on the screen. */
   h3 {
     padding-top: var(--space-8);
     font: var(--type-label);
@@ -601,19 +626,15 @@
     font: var(--type-secondary);
   }
 
-  /* The switches end on the same right edge as the Stift und Textmarker card and the theme fields; only the
-   * label text keeps the measure. */
+  /* The switches end on the same right edge as the Stift and Textmarker card and the theme
+   * fields; only the label text keeps the measure. */
   .rows {
     display: grid;
     gap: var(--space-4);
   }
 
-  /* A group heading sits close to what it names: the Stift und Textmarker card 8 px below it, and the first
-   * Gesten label as far, since a switch row is a full target with its label centred in it. */
-  .section > .pens {
-    margin-top: var(--space-8);
-  }
-
+  /* A group heading sits close to what it names: the first Gesten label 8 px below it, since a
+   * switch row is a full target with its label centred in it. */
   .section > .rows {
     margin-top: 0;
   }
@@ -673,16 +694,6 @@
 
   .sk-label > span {
     width: calc(var(--space-64) * 1.5);
-  }
-
-  /* The group label (Stift und Textmarker) has the heading's extra space above it. */
-  .sk-group {
-    height: calc(var(--type-body-line) + var(--space-8));
-    padding-top: var(--space-8);
-  }
-
-  .sk-group > span {
-    width: calc(var(--space-64) * 2.5);
   }
 
   .sk-hint {
