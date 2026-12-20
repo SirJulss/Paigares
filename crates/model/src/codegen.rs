@@ -193,14 +193,17 @@ fn api_file(cfg: &Config, decls: &BTreeMap<String, String>) -> String {
     s.push_str("};\n\n");
     let _ = writeln!(
         s,
-        "/** Limits of the contract (crates/model/src/ops.rs). */\nexport const LIMITS = {{\n  /** Longest course title in characters after trimming. */\n  titleMax: {},\n  /** Most stroke ids in one request or ink batch. */\n  idsMax: {},\n  /** Steps an undo journal keeps. */\n  undoLimit: {},\n  /** Days an item stays in the trash. */\n  trashDays: {},\n  /** Search hits per page. */\n  searchPage: {},\n  /** Characters of a search query that count. */\n  queryMax: {},\n  /** Letters or digits the longest word of a search query needs to find anything. */\n  queryMin: {},\n}} as const;",
+        "/** Limits of the contract (crates/model/src/ops.rs). */\nexport const LIMITS = {{\n  /** Longest course title in characters after trimming. */\n  titleMax: {},\n  /** Most stroke ids in one request or ink batch. */\n  idsMax: {},\n  /** Steps an undo journal keeps. */\n  undoLimit: {},\n  /** Days an item stays in the trash. */\n  trashDays: {},\n  /** Search hits per page. */\n  searchPage: {},\n  /** Characters of a search query that count. */\n  queryMax: {},\n  /** Letters or digits the longest word of a search query needs to find anything. */\n  queryMin: {},\n  /** Most pages of an imported PDF. */\n  pdfPagesMax: {},\n  /** Most bytes one `blob.read` or `pdf.read` answers. */\n  blobReadMax: {},\n  /** Most bytes of the text `search.set_pdf_text` takes for one PDF. */\n  pdfTextMax: {},\n}} as const;",
         ops::TITLE_MAX,
         ops::IDS_MAX,
         ops::UNDO_LIMIT,
         ops::TRASH_DAYS,
         crate::search::SEARCH_PAGE,
         crate::search::QUERY_MAX,
-        crate::search::QUERY_MIN
+        crate::search::QUERY_MIN,
+        crate::pdf::PDF_PAGES_MAX,
+        crate::pdf::BLOB_READ_MAX,
+        crate::search::PDF_TEXT_MAX
     );
     s
 }

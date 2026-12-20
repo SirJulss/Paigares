@@ -141,6 +141,7 @@ enum Message {
     Unsubscribe(u32),
     Release(String),
     Grant(crate::DroppedFile, String),
+    Hover(String, bool, u32),
 }
 
 /// A handle to a core that runs on its own thread. Cheap to clone; the thread ends when the
@@ -255,6 +256,25 @@ impl CoreHandle {
             eprintln!("paigares-core: no thread for a drop: {e}");
         }
     }
+
+    /// Files are dragged over the window `window` (`over`), or left it ([`Core::file_hover`]).
+    /// Never blocks the caller.
+    pub fn file_hover(&self, window: &str, over: bool) {
+        let _ = self.tx.send(Message::Hover(window.to_owned(), over, 0));
+    }
+
+    /// Files were dropped on the window `window`: the drag ends there, and a single file is
+    /// granted ([`CoreHandle::grant_file`]). Several at once grant none, one file at a time
+    /// (`docs/screens/pdf-import.md`); the window learns how many it got from `file_hover`.
+    pub fn drop_files(&self, paths: &[std::path::PathBuf], window: &str) {
+        let count = u32::try_from(paths.len()).unwrap_or(u32::MAX);
+        let _ = self
+            .tx
+            .send(Message::Hover(window.to_owned(), false, count));
+        if let [path] = paths {
+            self.grant_file(path.clone(), window);
+        }
+    }
 }
 
 /// Runs the calls that read a file ([`Core::runs_alone`]) off the core's queue, so it goes on
@@ -297,6 +317,18 @@ impl Files {
                 .spawn(move || resolver.resolve(core.request(&request)))
             {
                 eprintln!("paigares-core: no import thread: {e}");
+            }
+            return;
+        }
+        if Core::waits_for_person(&request) {
+            // The file dialog stays open as long as the person needs: on a thread of its own,
+            // never in front of the reads of slide PDFs.
+            let core = self.core.clone();
+            if let Err(e) = std::thread::Builder::new()
+                .name("paigares-dialog".into())
+                .spawn(move || resolver.resolve(core.request(&request)))
+            {
+                eprintln!("paigares-core: no thread for a dialog: {e}");
             }
             return;
         }
@@ -374,6 +406,10 @@ fn run(core: &Arc<Core>, rx: &Receiver<Message>) {
             Message::Call(request, resolver) => (request, resolver),
             Message::Grant(file, window) => {
                 core.grant_dropped(file, &window);
+                continue;
+            }
+            Message::Hover(window, over, dropped) => {
+                core.file_hover(&window, over, dropped);
                 continue;
             }
             Message::Subscribe(topics, owner, sink, resolver) => {

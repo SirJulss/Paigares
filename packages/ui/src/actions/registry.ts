@@ -166,6 +166,42 @@ export const REGISTRY: readonly Action[] = [
     placement: (ctx) => everywhere(ctx.screen === 'editor' ? 'slot' : 'palette'),
     visibleWhen: (ctx) => ctx.screen !== 'editor' || (canWrite(ctx) && ctx.canRedo === true),
   }),
+  // "+" (owner decision 2 of 19 December 2026, editor.md): in the bar on medium and expanded,
+  // where the owner wants it although it holds only the PDF until the templates of 0.6 make it
+  // L (REST_EXCEPTIONS); in ⋮ on phones, where 8 targets of 48 dp would not fit 360 px. I opens
+  // it at every width.
+  action({
+    id: 'insert.sheet',
+    label: both(m.action_insert, {}),
+    icon: 'plus',
+    shortcut: 'I',
+    scope: 'lecture',
+    frequency: 'W',
+    priority: 3,
+    placement: { c: 'palette', m: 'bar', e: 'bar' },
+    visibleWhen: canWrite,
+  }),
+  action({
+    id: 'insert.menu',
+    label: both(m.action_insert_menu, {}),
+    icon: 'plus',
+    scope: 'lecture',
+    frequency: 'W',
+    priority: 5,
+    placement: { c: 'menu', m: 'none', e: 'none' },
+    visibleWhen: canWrite,
+  }),
+  action({
+    // The "+" popover's PDF entry: the import of pdf-import.md, appended to this lecture.
+    id: 'insert.pdf',
+    label: both(m.insert_pdf, {}),
+    icon: 'file-input',
+    scope: 'lecture',
+    frequency: 'W',
+    priority: 5,
+    placement: everywhere('menu'),
+    visibleWhen: canWrite,
+  }),
   action({
     id: 'view.menu',
     label: both(m.action_view, {}),
@@ -299,6 +335,38 @@ export const REGISTRY: readonly Action[] = [
     placement: everywhere('menu'),
     visibleWhen: on('editor', 'library'),
   }),
+
+  // PDF import (docs/screens/pdf-import.md): "PDF importieren…" in Kurs's ⋮ ("Datei wählen");
+  // in the editor the "+" popover's PDF… (insert.pdf) and Mod+O. The card's controls live on a
+  // short-lived surface (context).
+  action({
+    id: 'pdf.import',
+    label: both(m.action_pdf_import, {}),
+    icon: 'file-input',
+    shortcut: 'Mod+O',
+    scope: 'course',
+    frequency: 'W',
+    priority: 5,
+    placement: (ctx) => everywhere(ctx.screen === 'course' ? 'menu' : 'palette'),
+    visibleWhen: (ctx) => (ctx.screen === 'course' && !ctx.readOnly) || canWrite(ctx),
+  }),
+  ...(
+    [
+      ['pdf.cancel', both(m.action_cancel, {}), 'W'],
+      ['pdf.retry', both(m.action_retry, {}), 'R'],
+      ['pdf.dismiss', both(m.action_close, {}), 'R'],
+    ] as const
+  ).map(([id, label, frequency]) =>
+    action({
+      id,
+      label,
+      scope: 'app',
+      frequency,
+      priority: 6,
+      placement: everywhere('context'),
+      visibleWhen: on('editor', 'course', 'library'),
+    }),
+  ),
 
   // Selection toolbar (at most 6), next to a lasso selection
   action({

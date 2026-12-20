@@ -30,7 +30,9 @@ use crate::export::{
 };
 use crate::id::{DocId, Id, JobId, SectionId, SessionId, StrokeId, UserId};
 use crate::import::{ImportReport, ImportV03};
-use crate::pdf::{BlobRead, PdfFile, PdfFileInfo, PdfImport, PdfImported, PdfRead};
+use crate::pdf::{
+    BlobRead, PdfChoose, PdfChosen, PdfFile, PdfFileInfo, PdfImport, PdfImported, PdfRead,
+};
 use crate::reading::{
     ReaderDownload, ReaderStatus, ReaderStatusGet, ReadingAccept, ReadingCorrect,
     ReadingCorrectSame, ReadingCorrected, ReadingCorrectedSame, ReadingRetry, ReadingSetType,
@@ -1337,6 +1339,18 @@ pub enum Event {
         /// The window it was dropped on (its label).
         window: String,
     },
+    /// Files are dragged over a window (`over`), or the drag ended there: the window shows or
+    /// hides its drop hint. `dropped` counts the files of a drop that ended it (0 while they are
+    /// over the window, or when they left it). A drop of more than one file grants none, one
+    /// file at a time (`docs/screens/pdf-import.md`). Told only to that window. Topic `files`.
+    FileHover {
+        /// The window (its label).
+        window: String,
+        /// Over the window now.
+        over: bool,
+        /// Files dropped, when a drop ended the drag.
+        dropped: u32,
+    },
     /// Readings or corrections of a page changed, or the reader started or ended work on one
     /// of its blocks: reload `typeset.get` (never while the pen is down). Topic `course`, so
     /// one subscription covers every page of the lecture in the editor.
@@ -1423,7 +1437,7 @@ impl Event {
             Event::PrefsChanged { .. } => Topic::Prefs,
             Event::TrashChanged => Topic::Trash,
             Event::SaveFailed { .. } | Event::Saved => Topic::Status,
-            Event::FileDropped { .. } => Topic::Files,
+            Event::FileDropped { .. } | Event::FileHover { .. } => Topic::Files,
             Event::ReadingsChanged { course, .. } => Topic::Course { course: *course },
             Event::ReaderChanged { .. } => Topic::Reader,
             Event::ExportProgress { .. }
@@ -1737,6 +1751,8 @@ api! {
     /// the result.
     command "import.legacy" ImportV03 => ImportReport, no_undo;
 
+    /// Opens the system file dialog for a PDF and grants the chosen file to the caller's window.
+    command "pdf.choose" PdfChoose => PdfChosen, no_undo;
     /// Checks a dropped file (by its grant) and answers its name and size.
     query "pdf.file" PdfFile => PdfFileInfo, no_undo;
     /// Reads bytes of a dropped file (by its grant), for pdf.js before the import.

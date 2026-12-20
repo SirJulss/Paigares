@@ -53,6 +53,13 @@ export const REST_EXCEPTIONS: readonly RestException[] = [
       'The first start of the library offers its only action in the empty list frame, although ' +
       'it is used rarely (decision of 13.12.2026, docs/status/m0-scaffold.md).',
   },
+  {
+    id: 'insert.sheet',
+    when: (ctx: ActionContext) => ctx.screen === 'editor' && ctx.width !== 'compact',
+    reason:
+      '"+" stands in the editor bar by the owner\'s decision of 19.12.2026 (plan, Entscheidungen ' +
+      'beim Bau), although it holds only Bild and PDF until the templates of 0.6 and 0.7 make it L.',
+  },
 ];
 
 function excepted(action: Action, ctx: ActionContext): boolean {

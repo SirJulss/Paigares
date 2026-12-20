@@ -1,5 +1,5 @@
-// Every screen and state of the Test 1 specs (docs/screens/{library,course,editor,settings,
-// trash}.md, section "States"), each with the way to reach it from the demo data. A state's name
+// Every screen and state of the specs (docs/screens/{library,course,editor,settings,trash,
+// pdf-import}.md, section "States"), each with the way to reach it from the demo data. A state's name
 // is the screenshot name of its spec. A few states the rounds asked for beyond the tables
 // (course-rename-invalid from the spec's interaction table, the two Papierkorb menus) follow
 // the same naming. Loading states use the specs' latency of 1500 ms and shoot before it ends.
@@ -110,6 +110,28 @@ async function section(page, action) {
   await control.waitFor();
   await control.evaluate((el) =>
     el.closest('section')?.scrollIntoView({ block: 'start', behavior: 'instant' }),
+  );
+}
+
+/** "+" › PDF… in the editor, or ⋮ › Hinzufügen… › PDF… on a phone. */
+async function choosePdf(page) {
+  const plus = page.locator('.bar [data-action="insert.sheet"]');
+  if (await plus.count()) await plus.click();
+  else await menuEntry(page, 'insert.menu');
+  await page.locator('[role="menu"] [data-action="insert.pdf"]').click();
+}
+
+/** Files dragged over the window, as the app's native side reports it (the mock stands in). */
+async function hoverFile(page) {
+  await page.evaluate(() => globalThis.paigaresMock.hoverFiles(true));
+  await page.locator('.drop-hint').waitFor();
+}
+
+/** A deck of `pages` slides dropped on the window. */
+async function dropDeck(page, pages = 30) {
+  await page.evaluate(
+    (n) => globalThis.paigaresMock.dropPdf('Folien_VL3.pdf', globalThis.paigaresMock.demoPdf(n)),
+    pages,
   );
 }
 
@@ -306,6 +328,35 @@ export const STATES = [
     },
   },
   {
+    // "+" (owner decision 2 of 19 December 2026): its menu under it.
+    screen: 'editor',
+    name: 'editor-insert',
+    only: (size) => size.width >= 600,
+    setup: async (page) => {
+      await openLecture(page);
+      await page.locator('[data-action="insert.sheet"]').click();
+      await page.locator('[role="menu"]').waitFor();
+    },
+  },
+  {
+    // A slide under the ink: light paper also in the dark theme, a stroke over it.
+    screen: 'editor',
+    name: 'editor-slide',
+    setup: async (page) => {
+      await openLecture(page, ONE_LECTURE);
+      await choosePdf(page);
+      await page.locator('.toast').waitFor({ timeout: 15_000 });
+      await page.locator('.toast .close').click();
+      await stroke(page, [
+        [0.1, 0.3],
+        [0.2, 0.33],
+        [0.3, 0.31],
+        [0.4, 0.34],
+      ]);
+      await page.waitForTimeout(1200);
+    },
+  },
+  {
     // The Textmarker's popover: tap it once to take it, once more to open its popover.
     screen: 'editor',
     name: 'editor-marker',
@@ -385,6 +436,108 @@ export const STATES = [
   },
 
   // Einstellungen
+  // PDF importieren (docs/screens/pdf-import.md, "States")
+  {
+    screen: 'pdf-import',
+    name: 'pdf-import-menu-course',
+    setup: async (page) => {
+      await openCourse(page);
+      await page.locator('[data-action="more.open"]').first().click();
+      await page.locator('[role="menu"]').waitFor();
+    },
+  },
+  {
+    screen: 'pdf-import',
+    name: 'pdf-import-drop-editor',
+    setup: async (page) => {
+      await openLecture(page);
+      await hoverFile(page);
+    },
+  },
+  {
+    screen: 'pdf-import',
+    name: 'pdf-import-drop-course',
+    setup: async (page) => {
+      await openCourse(page);
+      await hoverFile(page);
+    },
+  },
+  {
+    screen: 'pdf-import',
+    name: 'pdf-import-drop-library',
+    setup: async (page) => {
+      await page.locator('.screen-row').first().waitFor();
+      await hoverFile(page);
+    },
+  },
+  {
+    screen: 'pdf-import',
+    name: 'pdf-import-choose',
+    setup: async (page) => {
+      await page.locator('.screen-row').first().waitFor();
+      await dropDeck(page, 30);
+      await page.locator('.card [role="listbox"]').waitFor({ timeout: 15_000 });
+    },
+  },
+  {
+    screen: 'pdf-import',
+    name: 'pdf-import-progress',
+    query: '?mock=pdf',
+    settle: 0,
+    setup: async (page) => {
+      await openLecture(page);
+      await choosePdf(page);
+      // pdf.js reads the pages of the mock's deck in parallel, so the count moves fast; the card
+      // stays at "Seite 30 von 30" while the core writes (1.5 s in this scenario).
+      await page
+        .locator('.card', { hasText: /(Seite|Page) \d+ (von|of) 30/ })
+        .waitFor({ timeout: 20_000 });
+    },
+  },
+  {
+    screen: 'pdf-import',
+    name: 'pdf-import-done',
+    setup: async (page) => {
+      await openLecture(page);
+      await choosePdf(page);
+      await page.locator('.toast').waitFor({ timeout: 15_000 });
+    },
+  },
+  {
+    screen: 'pdf-import',
+    name: 'pdf-import-no-text',
+    query: '?mock=pdf-notext',
+    setup: async (page) => {
+      await openLecture(page);
+      await choosePdf(page);
+      await page.locator('.toast .detail').waitFor({ timeout: 15_000 });
+    },
+  },
+  ...[
+    ['pdf-import-too-large', 'pdf-large'],
+    ['pdf-import-unreadable', 'pdf-corrupt'],
+    ['pdf-import-encrypted', 'pdf-encrypted'],
+    ['pdf-import-save-failed', 'pdf-savefail'],
+    ['pdf-import-not-pdf', 'pdf-notpdf'],
+  ].map(([name, scenario]) => ({
+    screen: 'pdf-import',
+    name,
+    query: `?mock=${scenario}`,
+    setup: async (page) => {
+      await openLecture(page);
+      await choosePdf(page);
+      await page.locator('.card[role="alert"]').waitFor({ timeout: 15_000 });
+    },
+  })),
+  {
+    screen: 'pdf-import',
+    name: 'pdf-import-several',
+    setup: async (page) => {
+      await openLecture(page);
+      await page.evaluate(() => globalThis.paigaresMock.hoverFiles(false, 2));
+      await page.locator('.card[role="alert"]').waitFor();
+    },
+  },
   { screen: 'settings', name: 'settings-ready', query: '?mock=demo#/settings', setup: async () => {} },
   {
     screen: 'settings',

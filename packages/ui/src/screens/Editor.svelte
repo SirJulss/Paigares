@@ -56,6 +56,7 @@
     themeFromCss,
     type InkOp,
     type LinuxHelperSource,
+    type PageLayout,
     type Selection,
     type Viewport,
   } from '@paigares/ink';
@@ -80,6 +81,8 @@
   import type { ThemeIndex } from '../lib/theme';
   import type { Locale } from '../lib/locale';
   import { penHelper } from '../lib/pen-source';
+  import { pdfImports, type PdfTarget } from '../lib/pdf-import.svelte';
+  import { backdropKey, slidePictures } from '../lib/slides';
   import {
     colourName,
     dotColour,
@@ -134,6 +137,8 @@
   let helper: LinuxHelperSource | undefined;
   let course: Course | undefined = $state.raw();
   let pages: Pages | undefined = $state.raw();
+  /** The pictures of this editor's slides; their PDFs close with the editor. */
+  const slides = slidePictures();
   /** The empty page after the last one on A4 paper; it becomes real with its first stroke. */
   let extraPage: DocId = app.ids.next();
   let failed = $state(false);
@@ -153,6 +158,7 @@
     | { kind: 'colour' }
     | { kind: 'move' }
     | { kind: 'pages' }
+    | { kind: 'insert' }
     | undefined = $state();
   /** False once the screen is gone: what an answer brings after that is dropped. */
   let alive = true;
@@ -205,6 +211,7 @@
     'tool.lasso',
     'edit.undo',
     'edit.redo',
+    'insert.sheet',
     'more.open',
   ];
   /** The writing tool of a bar button. */
@@ -223,6 +230,10 @@
       ),
   );
   const redoShown = $derived(placeOf(actionById('edit.redo'), ctx) === 'slot');
+  /** The right-end group sits at the trailing edge: "+" and ⋮ never move when Redo appears. */
+  const rightEnd = $derived(
+    bar.find(({ action }) => action.id === 'insert.sheet' || action.id === 'more.open')?.action.id,
+  );
   /** Phones keep the Lasso in ⋮: while it is the tool or a selection exists, ⋮ shows it. */
   const lassoInMenu = $derived.by(
     () =>
@@ -246,24 +257,39 @@
   // ----- pages and layout -----
 
   /** The pages the engine shows: the real ones, plus the extra one on A4 paper. */
-  function layoutPages(list: readonly PageSummary[]): { id: DocId; top: number; height: number }[] {
-    const out: { id: DocId; top: number; height: number }[] = [];
+  /**
+   * The pages the engine shows: the real ones, plus the extra one on A4 paper. A page with a
+   * slide shows it under its ink (pdf-import.md), and is at least as tall as the slide.
+   */
+  function layoutPages(list: readonly PageSummary[]): PageLayout[] {
+    const out: PageLayout[] = [];
+    const backdrop = (p: PageSummary | undefined) =>
+      p?.background ? { key: backdropKey(p.background), rect: p.background.rect } : undefined;
+    const slideBottom = (p: PageSummary | undefined) =>
+      p?.background ? p.background.rect.y + p.background.rect.h : 0;
     let top = 0;
     if (endless) {
       const ids = list.length > 0 ? list.map((p) => p.id) : [extraPage];
       ids.forEach((id, i) => {
         const bottom = engine?.inkBounds(id);
-        const inkBottom = Math.max(list[i]?.ink_bottom ?? 0, bottom ? bottom.y + bottom.h : 0);
+        const inkBottom = Math.max(
+          list[i]?.ink_bottom ?? 0,
+          bottom ? bottom.y + bottom.h : 0,
+          slideBottom(list[i]),
+        );
         const last = i === ids.length - 1;
         const height = Math.max(A4_HEIGHT, inkBottom + (last ? ENDLESS_ROOM : PAGE_GAP));
-        out.push({ id, top, height });
+        const bg = backdrop(list[i]);
+        out.push({ id, top, height, ...(bg ? { backdrop: bg } : {}) });
         top += height;
       });
       return out;
     }
-    for (const p of [...list.map((p) => p.id), extraPage]) {
-      out.push({ id: p, top, height: A4_HEIGHT });
-      top += A4_HEIGHT + PAGE_GAP;
+    for (const p of [...list, undefined]) {
+      const height = Math.max(A4_HEIGHT, slideBottom(p));
+      const bg = backdrop(p);
+      out.push({ id: p?.id ?? extraPage, top, height, ...(bg ? { backdrop: bg } : {}) });
+      top += height + PAGE_GAP;
     }
     return out;
   }
@@ -599,6 +625,40 @@
     }
   }
 
+  // ----- "+" and the PDF import -----
+
+  /** The lecture as the PDF import's target (pdf-import.md): slides go after its last page. */
+  const importTarget = $derived.by((): PdfTarget | undefined =>
+    failed || !pages
+      ? undefined
+      : {
+          kind: 'lecture',
+          course: courseId,
+          section,
+          number: lectureNumber,
+          // This window's own import: its event is skipped, so the page list is read here.
+          imported: () => {
+            if (alive) void loadPages().catch(() => {});
+          },
+          open: (page) => engine?.scrollTo(page),
+        },
+  );
+
+  $effect(() => {
+    const target = importTarget;
+    pdfImports.target = target;
+    return () => {
+      if (pdfImports.target === target) pdfImports.target = undefined;
+    };
+  });
+
+  /** "+" › PDF… and Mod+O: the file dialog, then the slides after the last page. */
+  function choosePdf() {
+    open = undefined;
+    const target = importTarget;
+    if (target) void pdfImports.choose(target, anchors['insert.sheet'] ?? anchors['more.open']);
+  }
+
   // ----- view -----
 
   function zoomBy(factor: number) {
@@ -823,6 +883,8 @@
           theme: themeFromCss(host, variant?.highlighterAlpha ?? {}),
           paper: loadedPages.paper,
           ids: app.ids,
+          // The slides under the ink, drawn by pdf.js in the window's idle time.
+          backdrops: slides.source,
           ...(source ? { source } : {}),
           ...(p
             ? {
@@ -970,6 +1032,14 @@
       provide('view.pages', () => {
         open = { kind: 'pages' };
       }),
+      provide('insert.sheet', () => {
+        open = open?.kind === 'insert' ? undefined : { kind: 'insert' };
+      }),
+      provide('insert.menu', () => {
+        open = { kind: 'insert' };
+      }),
+      provide('insert.pdf', () => choosePdf()),
+      provide('pdf.import', () => choosePdf()),
       provide('zoom.in', () => zoomBy(1.25)),
       provide('zoom.out', () => zoomBy(0.8)),
       provide('zoom.fit', () => engine?.fitWidth()),
@@ -1095,6 +1165,7 @@
       engine?.destroy();
       engine = undefined;
       helper = undefined;
+      slides.close();
       // No pen lifts on an engine that is gone: what waited for the lift goes on now, so a
       // stroke that is still on its way to the core is sent.
       gate.set(false);
@@ -1156,7 +1227,7 @@
       ...inMenu(['view.pages']),
       ...zoomRow(placed(['zoom.out', 'zoom.fit', 'zoom.in'], ctx, 'menu')),
     ];
-    const tools = inMenu(['tool.lasso', 'edit.paste']);
+    const tools = inMenu(['tool.lasso', 'insert.menu', 'edit.paste']);
     const near = [
       ...(compact ? [...tools, ...view] : [...view, ...tools]),
       ...inMenu(['input.finger', 'app.settings']),
@@ -1180,6 +1251,11 @@
     }
     return runs.reverse().flat();
   }
+
+  /** The "+" menu: the PDF (and the picture once it comes). */
+  const insertGroups = $derived([
+    placed(['insert.pdf'], ctx, 'menu').map((a) => menuItem(a, ctx, locale)),
+  ]);
 
   const moveTargets = $derived(
     realPages.filter((p) => p.id !== selection?.page).map((p) => ({ id: p.id, number: p.number })),
@@ -1219,7 +1295,7 @@
     bind:this={toolBar}
   >
     {#each bar as { action } (action.id)}
-      {#if action.id === 'more.open'}<span class="spacer" aria-hidden="true"></span>{/if}
+      {#if action.id === rightEnd}<span class="spacer" aria-hidden="true"></span>{/if}
       {#if action.id === 'edit.redo'}
         <span class="slot">
           {#if redoShown}
@@ -1291,12 +1367,13 @@
           description={action.id === 'more.open' && moreShowsLasso
             ? m.editor_lasso_active()
             : undefined}
-          haspopup={action.id === 'more.open'
+          haspopup={action.id === 'more.open' || action.id === 'insert.sheet'
             ? 'menu'
             : action.id === 'tool.eraser' && pressed(action)
               ? 'dialog'
               : undefined}
           expanded={(action.id === 'more.open' && open?.kind === 'more') ||
+            (action.id === 'insert.sheet' && open?.kind === 'insert') ||
             (action.id === 'tool.eraser' && open?.kind === 'eraser')}
           roomy={action.id === 'tool.eraser'}
           caret={action.id === 'tool.eraser' && pressed(action)
@@ -1448,6 +1525,16 @@
         onchange={(eraser) => void app.setPrefs({ eraser }).catch(() => {})}
       />
     </Popover>
+  {:else if open?.kind === 'insert'}
+    <!-- "+" (editor.md, "Popovers and surfaces"): a short menu of content choices under "+";
+         on phones "+" is in ⋮, and the menu opens from there. -->
+    <Menu
+      anchor={anchors['insert.sheet'] ?? anchors['more.open']}
+      label={labelOf(actionById('insert.sheet'), locale)}
+      groups={insertGroups}
+      placement={{ side: compact ? 'above' : 'below', align: 'end' }}
+      onclose={() => (open = undefined)}
+    />
   {:else if open?.kind === 'more'}
     <Menu
       anchor={anchors['more.open']}

@@ -132,7 +132,8 @@ fn open(path: &Path) -> Result<Opened, ApiError> {
         return Err(not_a_pdf());
     }
     if meta.len() > PDF_BYTES_MAX {
-        return Err(too_large());
+        // The file's size too, so the screen can say both numbers (pdf-import.md).
+        return Err(too_large().with_param("size", meta.len()));
     }
     let mut head = Vec::with_capacity(HEADER_WINDOW + 5);
     file.by_ref()
@@ -229,10 +230,28 @@ impl Engine {
     /// token. The oldest grant beyond [`FILE_GRANTS_MAX`] is dropped, unless an import of it
     /// runs.
     pub(crate) fn grant_file(&mut self, file: DroppedFile, window: &str) -> FileToken {
+        let name = file.name.clone();
+        let token = self.grant_quietly(file, window);
+        self.emit(Event::FileDropped {
+            token: token.clone(),
+            name,
+            window: window.to_owned(),
+        });
+        token
+    }
+
+    /// Grants a file chosen in the system file dialog (`pdf.choose`) to the window `window`, as
+    /// a drop, without `file_dropped`: the answer of the call carries the token.
+    #[cfg_attr(not(feature = "native"), allow(dead_code))]
+    pub(crate) fn grant_chosen(&mut self, file: DroppedFile, window: &str) -> (FileToken, String) {
+        let name = file.name.clone();
+        (self.grant_quietly(file, window), name)
+    }
+
+    fn grant_quietly(&mut self, file: DroppedFile, window: &str) -> FileToken {
         let mut bytes = [0u8; 16];
         self.env.random(&mut bytes);
         let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-        let name = file.name.clone();
         self.grants.push_back(Grant {
             token: token.clone(),
             window: window.to_owned(),
@@ -247,12 +266,17 @@ impl Engine {
                 None => break,
             }
         }
-        self.emit(Event::FileDropped {
-            token: token.clone(),
-            name,
-            window: window.to_owned(),
-        });
         token
+    }
+
+    /// Files are dragged over the window `window`, or the drag ended there with `dropped` files:
+    /// tells that window (only).
+    pub(crate) fn file_hover(&mut self, window: &str, over: bool, dropped: u32) {
+        self.emit(Event::FileHover {
+            window: window.to_owned(),
+            over,
+            dropped,
+        });
     }
 
     /// Drops the grants of a window that closed or reloaded.

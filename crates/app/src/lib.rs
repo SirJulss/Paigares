@@ -238,6 +238,7 @@ fn start_core<R: Runtime>(
     };
     let core = Core::open(CoreRole::Device, &dir)?;
     core.set_save_dialog(std::sync::Arc::new(SaveFile(app.clone())));
+    core.set_open_dialog(std::sync::Arc::new(OpenPdf(app.clone())));
     app.manage(core.spawn());
     Ok(())
 }
@@ -254,6 +255,27 @@ impl<R: Runtime> paigares_core::SaveDialog for SaveFile<R> {
             dialog = dialog.set_directory(dir);
         }
         dialog.blocking_save_file()?.into_path().ok()
+    }
+}
+
+/// The system file dialog of "Datei wählen" (`pdf.choose`, ADR-0049): one PDF, over the window
+/// that asked. The core opens the chosen file and gives the page a token, never the path
+/// (ADR-0017). It calls this off its queue and off the main thread, so it may block.
+struct OpenPdf<R: Runtime>(tauri::AppHandle<R>);
+
+impl<R: Runtime> paigares_core::OpenDialog for OpenPdf<R> {
+    fn choose_pdf(&self, window: &str) -> Option<PathBuf> {
+        use tauri_plugin_dialog::DialogExt;
+        let dialog = self.0.dialog().file().add_filter("PDF", &["pdf", "PDF"]);
+        // Over the window that asked; a phone's picker has no parent window.
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let dialog = match self.0.get_webview_window(window) {
+            Some(parent) => dialog.set_parent(&parent),
+            None => dialog,
+        };
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        let _ = window;
+        dialog.blocking_pick_file()?.into_path().ok()
     }
 }
 
@@ -305,11 +327,16 @@ fn with_commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
             match event {
                 WindowEvent::Destroyed => core.release(window.label()),
                 // Files reach the core only from here, never as a path from the page
-                // (ADR-0017): the core grants each one and gives the page a token.
+                // (ADR-0017): the core grants a dropped file and gives the page a token. While
+                // files are dragged over the window, the page shows its drop hint.
+                WindowEvent::DragDrop(tauri::DragDropEvent::Enter { .. }) => {
+                    core.file_hover(window.label(), true);
+                }
+                WindowEvent::DragDrop(tauri::DragDropEvent::Leave) => {
+                    core.file_hover(window.label(), false);
+                }
                 WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
-                    for path in paths {
-                        core.grant_file(path.clone(), window.label());
-                    }
+                    core.drop_files(paths, window.label());
                 }
                 _ => {}
             }

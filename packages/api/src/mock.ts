@@ -62,6 +62,7 @@ import type {
   UndoState,
   UserId,
 } from './model';
+import { brokenPdf, encryptedPdf, slidePdf, type SlideOptions } from './demo-pdf';
 import { MockHomeServer, type MockServerKind } from './mock-server';
 import { strokeBounds, unionRect } from './stroke';
 import {
@@ -105,6 +106,16 @@ const DAY_MS = 86_400_000;
  * - `export`: exports take long enough to show the progress card;
  * - `export-writefail`: every export fails while writing its file;
  * - `export-typesetfail`: exports of typeset formats fail in typesetting.
+ *
+ * And the PDF import (`docs/screens/pdf-import.md`, "States"); "Datei wählen" (`pdf.choose`)
+ * picks a deck of 12 slides unless the scenario says otherwise:
+ * - `pdf`: a deck of 30 slides that reads slowly, so the progress card shows;
+ * - `pdf-large`: the chosen file is over the core's size limit;
+ * - `pdf-corrupt`: the chosen file starts like a PDF and is none;
+ * - `pdf-encrypted`: the chosen PDF asks for a password;
+ * - `pdf-savefail`: the import cannot write (disk full);
+ * - `pdf-notpdf`: the chosen file is not a PDF at all;
+ * - `pdf-notext`: the deck has no text (a scan).
  */
 export type MockScenario = (typeof MOCK_SCENARIOS)[number];
 
@@ -119,6 +130,13 @@ export const MOCK_SCENARIOS = [
   'export',
   'export-writefail',
   'export-typesetfail',
+  'pdf',
+  'pdf-large',
+  'pdf-corrupt',
+  'pdf-encrypted',
+  'pdf-savefail',
+  'pdf-notpdf',
+  'pdf-notext',
 ] as const;
 
 /** Options of {@link MockBackend}. */
@@ -169,10 +187,14 @@ interface PageRow {
 interface MockFile {
   name: string;
   bytes: Uint8Array;
+  /** The size the file claims, where it stands for one too large to hold in the mock. */
+  size?: number;
 }
 
 /** Limits of `pdf.import`, as in crates/model/src/pdf.rs. */
 const PDF_PAGES_MAX = 2000;
+/** Most bytes of an imported PDF (`PDF_BYTES_MAX`, 256 MiB). */
+const PDF_BYTES_MAX = 256 * 1024 * 1024;
 const PDF_SIDE_MIN = 1;
 const PDF_SIDE_MAX = 14_400;
 const PDF_ASPECT_MAX = 8;
@@ -317,6 +339,7 @@ function eventTopic(event: ApiEvent): string {
     case 'trash_changed':
       return 'trash';
     case 'file_dropped':
+    case 'file_hover':
       return 'files';
     case 'readings_changed':
       return `course/${event.course}`;
@@ -372,6 +395,8 @@ export class MockBackend implements Backend {
   /** PDFs `pdf.import` can read, by path, and the stored blobs. */
   /** Granted files by token, oldest first (insertion order). */
   readonly #grants = new Map<string, MockFile>();
+  /** What the next `pdf.choose` answers (`chooseNext`); else the scenario's file. */
+  #nextChoice: MockFile | 'cancel' | undefined;
   readonly #blobs = new Map<string, Uint8Array>();
   readonly #language: 'de' | 'en';
   readonly #scenario: MockScenario | undefined;
@@ -423,9 +448,63 @@ export class MockBackend implements Backend {
     return token;
   }
 
+  /**
+   * Stands in for files dragged over the window (`over`), or a drag that ended there with
+   * `dropped` files: `file_hover`, as the app's native side sends it. Several dropped files are
+   * granted none.
+   */
+  hoverFiles(over: boolean, dropped = 0, window = 'main'): void {
+    this.#emit([{ type: 'file_hover', window, over, dropped }]);
+  }
+
+  /** A slide deck of `pages` pages as PDF bytes (demo data, e2e drops). */
+  demoPdf(pages: number, options: SlideOptions = {}): Uint8Array {
+    return slidePdf(pages, options);
+  }
+
+  /** PDFs the import's error states need: a broken one and one with a password. */
+  badPdf(kind: 'broken' | 'encrypted'): Uint8Array {
+    return kind === 'broken' ? brokenPdf() : encryptedPdf();
+  }
+
+  /**
+   * What the next "Datei wählen" (`pdf.choose`) answers: a file, or `cancel` for a closed
+   * dialog. Afterwards the scenario's file again.
+   */
+  chooseNext(choice: { name: string; bytes: Uint8Array } | 'cancel'): void {
+    this.#nextChoice =
+      choice === 'cancel' ? choice : { name: choice.name, bytes: choice.bytes.slice() };
+  }
+
+  /** The file "Datei wählen" picks in this scenario. */
+  #scenarioFile(): MockFile {
+    switch (this.#scenario) {
+      case 'pdf':
+        return { name: 'Folien_VL3.pdf', bytes: slidePdf(30, { pad: 256 * 1024 }) };
+      case 'pdf-large':
+        return { name: 'Vorlesungsaufzeichnung.pdf', bytes: slidePdf(1), size: 629_145_600 };
+      case 'pdf-corrupt':
+        return { name: 'Folien_kaputt.pdf', bytes: brokenPdf() };
+      case 'pdf-encrypted':
+        return { name: 'Klausur_2025.pdf', bytes: encryptedPdf() };
+      case 'pdf-notpdf':
+        return { name: 'Notizen.txt', bytes: new TextEncoder().encode('Notizen, keine PDF') };
+      case 'pdf-notext':
+        return { name: 'Scan_VL4.pdf', bytes: slidePdf(8, { text: false }) };
+      default:
+        return { name: 'Folien_VL3.pdf', bytes: slidePdf(12) };
+    }
+  }
+
   #granted(token: string): MockFile {
     const file = this.#grants.get(token);
     if (!file) throw fail('not_found', 'error.file_token');
+    if (file.size !== undefined && file.size > PDF_BYTES_MAX) {
+      throw fail('payload_too_large', 'error.pdf_too_large', {
+        max: PDF_BYTES_MAX,
+        size: file.size,
+      });
+    }
     const head = new TextDecoder('latin1').decode(file.bytes.slice(0, 1029));
     if (!head.includes('%PDF-')) throw fail('bad_request', 'error.pdf_invalid');
     return file;
@@ -438,6 +517,11 @@ export class MockBackend implements Backend {
 
   async call<K extends OpName>(name: K, args: Req<K>): Promise<Res<K>> {
     if (this.#latency > 0) await new Promise((r) => setTimeout(r, this.#latency));
+    // The slow deck of the `pdf` scenario: every read and the import itself take their time, so
+    // the progress card shows (pdf-import.md, "States").
+    const slow = this.#scenario === 'pdf' ? { 'pdf.read': 400, 'pdf.import': 1500 } : {};
+    const wait = (slow as Partial<Record<string, number>>)[name] ?? 0;
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
     if (!(name in OPS)) {
       throw fail('not_implemented', 'error.unknown_command', { command: String(name) });
     }
@@ -784,6 +868,22 @@ export class MockBackend implements Backend {
       throw fail('not_implemented', 'error.not_implemented');
     },
 
+    'pdf.choose': () => {
+      const choice = this.#nextChoice ?? this.#scenarioFile();
+      this.#nextChoice = undefined;
+      if (choice === 'cancel') return { chosen: 'cancelled' };
+      const token = [...this.newId()]
+        .map((c) => c.charCodeAt(0).toString(16))
+        .join('')
+        .slice(0, 32);
+      this.#grants.set(token, choice);
+      while (this.#grants.size > FILE_GRANTS_MAX) {
+        const oldest = this.#grants.keys().next().value;
+        if (oldest === undefined) break;
+        this.#grants.delete(oldest);
+      }
+      return { chosen: 'file', token, name: choice.name };
+    },
     'pdf.file': ({ token }) => {
       const file = this.#granted(token);
       return { name: file.name, size: file.bytes.length };
@@ -795,6 +895,7 @@ export class MockBackend implements Backend {
     },
     'pdf.import': ({ session, course, section, new_lecture, token, pages: sizes }) => {
       const s = this.#session(session);
+      if (this.#scenario === 'pdf-savefail') throw fail('storage_full', 'error.storage_full');
       if (sizes.length === 0) throw fail('bad_request', 'error.pdf_empty');
       if (sizes.length > PDF_PAGES_MAX) {
         throw fail('payload_too_large', 'error.pdf_pages', { max: PDF_PAGES_MAX });

@@ -11,7 +11,11 @@
   import { actionById } from './actions/registry';
   import { shortcutAction } from './actions/run';
   import type { ActionContext } from './actions/types';
+  import DropHint from './components/DropHint.svelte';
+  import PdfImportCard from './components/PdfImportCard.svelte';
   import ToastHost from './components/ToastHost.svelte';
+  import { browserDrop, inTauri } from './lib/connect';
+  import { pdfImports } from './lib/pdf-import.svelte';
   import type { Locale } from './lib/locale';
   import { app } from './lib/app.svelte';
   import { router } from './lib/router.svelte';
@@ -56,12 +60,47 @@
         toasts.show({ message: m.toast_server_outdated(), error: true });
       }
     });
+    // Files dropped on the window and dragged over it (docs/screens/pdf-import.md).
+    const files = pdfImports.attach();
     return () => {
       undo();
       redo();
       server();
+      files();
     };
   });
+
+  // In a browser the page sees a drag itself; the webview never opens a dropped file, on any
+  // screen (pdf-import.md, criterion 12). Inside the app the native side takes drops.
+  const browser = !inTauri();
+  const carriesFiles = (event: DragEvent) => event.dataTransfer?.types.includes('Files') === true;
+
+  function dragover(event: DragEvent) {
+    if (!browser || !carriesFiles(event)) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = pdfImports.target ? 'copy' : 'none';
+    if (!pdfImports.hover) pdfImports.setHover(true);
+  }
+
+  function dragleave(event: DragEvent) {
+    // Leaving an element inside the window is no leaving of the window.
+    if (!browser || event.relatedTarget !== null) return;
+    pdfImports.setHover(false);
+  }
+
+  async function drop(event: DragEvent) {
+    if (!browser || !carriesFiles(event)) return;
+    event.preventDefault();
+    pdfImports.setHover(false);
+    const files = [...(event.dataTransfer?.files ?? [])];
+    if (!pdfImports.target || files.length === 0) return;
+    if (files.length > 1) {
+      pdfImports.droppedSeveral();
+      return;
+    }
+    const [file] = files;
+    if (file) browserDrop(file.name, new Uint8Array(await file.arrayBuffer()));
+  }
 
   function keydown(event: KeyboardEvent) {
     if (event.defaultPrevented || event.repeat) return;
@@ -76,7 +115,15 @@
   }
 </script>
 
-<svelte:window bind:innerWidth bind:innerHeight onkeydown={keydown} />
+<svelte:window
+  bind:innerWidth
+  bind:innerHeight
+  onkeydown={keydown}
+  ondragenter={dragover}
+  ondragover={dragover}
+  ondragleave={dragleave}
+  ondrop={drop}
+/>
 
 <!-- A screen of one course or lecture mounts again for another one: an undo can lead from one
      course's screen to another's (review finding ui-screens-1). -->
@@ -96,4 +143,6 @@
   {/if}
 {/key}
 
+<PdfImportCard {locale} />
+<DropHint />
 <ToastHost />

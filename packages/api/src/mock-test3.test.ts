@@ -639,6 +639,13 @@ describe('scenarios of the panel', () => {
       'model-fail',
       'no-model',
       'no-reader',
+      'pdf',
+      'pdf-corrupt',
+      'pdf-encrypted',
+      'pdf-large',
+      'pdf-notext',
+      'pdf-notpdf',
+      'pdf-savefail',
       'reader-offline',
       'typeset-fail',
     ]);

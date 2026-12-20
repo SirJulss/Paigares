@@ -19,7 +19,8 @@
   },
   "dependencies": {
     "@paigares/api": "workspace:*",
-    "@paigares/design": "workspace:*"
+    "@paigares/design": "workspace:*",
+    "pdfjs-dist": "6.5.438"
   },
   "devDependencies": {
     "@playwright/test": "1.66.0",
