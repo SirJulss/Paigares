@@ -250,10 +250,15 @@ struct OpenPdf<R: Runtime>(tauri::AppHandle<R>);
 impl<R: Runtime> paigares_core::OpenDialog for OpenPdf<R> {
     fn choose_pdf(&self, window: &str) -> Option<PathBuf> {
         use tauri_plugin_dialog::DialogExt;
-        let mut dialog = self.0.dialog().file().add_filter("PDF", &["pdf", "PDF"]);
-        if let Some(parent) = self.0.get_webview_window(window) {
-            dialog = dialog.set_parent(&parent);
-        }
+        let dialog = self.0.dialog().file().add_filter("PDF", &["pdf", "PDF"]);
+        // Over the window that asked; a phone's picker has no parent window.
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let dialog = match self.0.get_webview_window(window) {
+            Some(parent) => dialog.set_parent(&parent),
+            None => dialog,
+        };
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        let _ = window;
         dialog.blocking_pick_file()?.into_path().ok()
     }
 }
