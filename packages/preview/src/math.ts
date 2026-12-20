@@ -102,10 +102,30 @@ export function markSpans(tex: string, spans: readonly SourceSpan[]): string | u
   let at = 0;
   for (const { start, end } of sorted) {
     if (start < at || end <= start || end > tex.length) return undefined;
+    if (!boundary(tex, start) || !boundary(tex, end)) return undefined;
     out += `${tex.slice(at, start)}\\htmlClass{${UNSURE_CLASS}}{${tex.slice(start, end)}}`;
     at = end;
   }
   return out + tex.slice(at);
+}
+
+/**
+ * Whether a mark may begin or end at `at` without changing what the source means: not right
+ * after a backslash that escapes the next character (`\\` followed by `\htmlClass` would be a
+ * line break and text), and not inside the name of a command (`\al|pha`).
+ */
+export function boundary(tex: string, at: number): boolean {
+  let slashes = 0;
+  for (let i = at - 1; i >= 0 && tex[i] === '\\'; i--) slashes++;
+  if (slashes % 2 === 1) return false;
+  const letter = (c: string | undefined) => c !== undefined && /[a-zA-Z]/.test(c);
+  if (!letter(tex[at - 1]) || !letter(tex[at])) return true;
+  // Inside a run of letters: a command name if the run starts right after an escaping backslash.
+  let i = at - 1;
+  while (i >= 0 && letter(tex[i])) i--;
+  let before = 0;
+  for (let j = i; j >= 0 && tex[j] === '\\'; j--) before++;
+  return before % 2 === 0;
 }
 
 /**
@@ -167,8 +187,9 @@ function classify(tex: string, e: { rawMessage: string; position: number | undef
  * Checks a block's source text as the panel edits it: a formula for a math block, else text
  * with inline formulas in `$…$`. Answers the first error, with its line in the whole source.
  */
-export function checkSource(source: string, math: boolean): MathError | undefined {
-  if (math) return checkTex(source, 0, source);
+export function checkSource(source: string, math: boolean, display = math): MathError | undefined {
+  // A formula block is checked in the mode it is drawn in: `\tag` works only in display mode.
+  if (math) return checkTex(source, 0, source, display);
   const pieces = splitInline(source);
   if (pieces === undefined) {
     const last = source.lastIndexOf('$');
@@ -176,16 +197,21 @@ export function checkSource(source: string, math: boolean): MathError | undefine
   }
   for (const piece of pieces) {
     if (piece.math) {
-      const error = checkTex(piece.text, piece.at, source);
+      const error = checkTex(piece.text, piece.at, source, false);
       if (error) return error;
     }
   }
   return undefined;
 }
 
-function checkTex(tex: string, offset: number, whole: string): MathError | undefined {
+function checkTex(
+  tex: string,
+  offset: number,
+  whole: string,
+  display: boolean,
+): MathError | undefined {
   try {
-    katex.renderToString(tex, { ...BASE, displayMode: false, trust: false });
+    katex.renderToString(tex, { ...BASE, displayMode: display, trust: false });
     return undefined;
   } catch (e) {
     if (!(e instanceof katex.ParseError)) throw e;

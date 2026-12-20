@@ -143,3 +143,45 @@ export function changedKeys(before: readonly Block[], after: readonly Block[]): 
   const old = new Map(before.map((b) => [b.key, JSON.stringify(b)]));
   return after.filter((b) => old.get(b.key) !== JSON.stringify(b)).map((b) => b.key);
 }
+
+/** A piece of a block's content for drawing: text or a formula, with its uncertain spans. */
+export interface ContentPiece {
+  math: boolean;
+  /** The text, or the LaTeX of the formula. */
+  text: string;
+  /** The uncertain spans inside this piece, from its start. */
+  spans: { start: number; end: number }[];
+}
+
+/**
+ * The pieces of a block's content in reading order, with the uncertain spans of its source
+ * (`Block.uncertain`, UTF-16 offsets into {@link sourceOf}) moved into each piece. Built from the
+ * content itself, never by parsing the source again: a `$` or a backslash in plain text stays
+ * text (review of #63).
+ */
+export function contentPieces(
+  content: Content,
+  spans: readonly { start: number; end: number }[],
+): ContentPiece[] {
+  const within = (at: number, length: number) =>
+    spans
+      .map((s) => ({ start: Math.max(s.start, at) - at, end: Math.min(s.end, at + length) - at }))
+      .filter((s) => s.end > s.start);
+  if (content.kind === 'math') {
+    return [{ math: true, text: content.tex, spans: within(0, content.tex.length) }];
+  }
+  if (content.kind !== 'text') return [];
+  const out: ContentPiece[] = [];
+  let at = 0;
+  for (const inline of content.inlines) {
+    if (inline.kind === 'text') {
+      out.push({ math: false, text: inline.text, spans: within(at, inline.text.length) });
+      at += inline.text.length;
+    } else {
+      // `$…$` in the source: the formula starts one code unit in.
+      out.push({ math: true, text: inline.tex, spans: within(at + 1, inline.tex.length) });
+      at += inline.tex.length + 2;
+    }
+  }
+  return out;
+}

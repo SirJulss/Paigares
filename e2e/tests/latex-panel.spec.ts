@@ -313,6 +313,55 @@ test.describe('correcting (criteria 4, 5, 6, 8)', () => {
   });
 });
 
+test.describe('findings of the review of #63', () => {
+  test('a reading with a dollar sign or a backslash in its text shows that text', async ({
+    page,
+  }) => {
+    const lecture = await openLectureToCheck(page);
+    await openPanel(page);
+    const block = (await blocksOf(page, lecture)).find((b) => b.content.kind === 'text');
+    if (!block) throw new Error('no text block');
+    // Written by another device: the UI's own field never saves an open dollar.
+    const { session } = await core<{ session: string }>(page, 'session.open', {});
+    await core(page, 'reading.correct', {
+      session,
+      page: (block as unknown as { page: string }).page,
+      anchor: block.strokes[0],
+      text: 'kostet 5$ pro Monat, \\o/',
+    });
+    await expect(panelOf(page).getByText('kostet 5$ pro Monat, \\o/')).toBeVisible();
+  });
+
+  test('an alternative that could not be saved says so under the block', async ({ page }) => {
+    await openLectureToCheck(page);
+    await openPanel(page);
+    const open = await firstToCheck(page);
+    await probe(page, { refuse: ['reading.correct'] });
+    await open.locator('[data-action="block.alt"]').first().click();
+    await expect(
+      open.getByText('Die Korrektur ließ sich nicht speichern. Versuche es erneut.'),
+    ).toBeVisible();
+  });
+
+  test('the ink crops paint when the panel is open from the start', async ({ page }) => {
+    const lecture = await openLectureToCheck(page, 'mock=no-reader');
+    // The device keeps the panel open; the lecture opens again with it, before its ink is there.
+    await page.keyboard.press('v');
+    await expect
+      .poll(async () => (await core<{ typeset_view: string }>(page, 'prefs.get')).typeset_view)
+      .toBe('open');
+    await page.evaluate((c) => (location.hash = `#/course/${c}`), lecture.course);
+    await expect(panelOf(page)).toHaveCount(0);
+    await page.evaluate(
+      (l) => (location.hash = `#/course/${l.course}/lecture/${l.section}`),
+      lecture,
+    );
+    const crops = panelOf(page).locator('canvas.crop');
+    await expect(crops.first()).toBeVisible();
+    await expect(crops.first()).toHaveAttribute('data-painted', '');
+  });
+});
+
 test.describe('keyboard (criteria 9, 13)', () => {
   test('V, Tab, Enter, E, Enter, Esc; 1 picks an alternative only in the panel', async ({
     page,
