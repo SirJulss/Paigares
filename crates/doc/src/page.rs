@@ -310,6 +310,23 @@ pub fn readings(doc: &LoroDoc) -> Vec<(RegionHash, ReadingV1)> {
     out
 }
 
+/// The newest segmentation kernel any reading of the page was cut with, whatever its format
+/// version; 0 without a reading. A client with an older kernel writes no readings into such a
+/// page (plan, "Erkennung, Satz und Export").
+pub fn newest_kernel(doc: &LoroDoc) -> u16 {
+    map_entries(doc, READINGS)
+        .iter()
+        .filter_map(|(_, value)| match value {
+            LoroValue::Map(m) => match m.get("kernel") {
+                Some(LoroValue::I64(k)) => Some(u16::try_from(*k).unwrap_or(u16::MAX)),
+                _ => None,
+            },
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0)
+}
+
 /// The readings of one region, one per model, sorted by model.
 pub fn readings_of(doc: &LoroDoc, region: RegionHash) -> Vec<ReadingV1> {
     readings(doc)
@@ -665,6 +682,7 @@ mod tests {
             reading_key(region, &large.model),
             format!("{}/qwen3.5-2b-q8_0", "a1".repeat(16))
         );
+        assert_eq!(newest_kernel(&doc), 1);
         // The same reading again records nothing.
         let before = doc.oplog_vv();
         put_reading(&doc, region, &large).unwrap();
@@ -719,6 +737,16 @@ mod tests {
         });
         assert_eq!(check_reading(&key, &newer), Ok(()));
         assert_eq!(decode_reading(&key, &newer), None);
+        // Its kernel still counts: a client with an older one writes nothing into the page.
+        let doc = crate::new_page(paigares_model::DocId::default()).unwrap();
+        assert_eq!(newest_kernel(&doc), 0);
+        let next = with(&|v| {
+            v["v"] = 2.into();
+            v["kernel"] = 7.into();
+        });
+        crate::value::map_set(&doc, READINGS, &key, Some(&next)).unwrap();
+        doc.commit();
+        assert_eq!(newest_kernel(&doc), 7);
         let huge = with(&|v| {
             v["v"] = 2.into();
             v["text"] = "x".repeat(FOREIGN_VALUE_MAX).into();

@@ -266,6 +266,12 @@ pub struct Block {
     /// Where the shown text comes from; absent for ink and slides without a reading.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<Origin>,
+    /// `true` when this handwritten line goes on with the paragraph of the block before it:
+    /// the panel and the writers set both as one paragraph, joined by a space, as long as both
+    /// are typeset. Absent for a block that starts a paragraph and for everything that is not
+    /// a line of a paragraph.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continues: Option<bool>,
 }
 
 #[cfg(test)]
@@ -302,6 +308,7 @@ mod tests {
                 at: 1_797_400_000_000,
                 corrected: false,
             }),
+            continues: None,
         }
     }
 
@@ -321,7 +328,18 @@ mod tests {
         );
         assert_eq!(v["uncertain"], json!([{"start": 4, "end": 7}]));
         assert_eq!(v["region"], "01".repeat(16));
+        assert!(
+            v.get("continues").is_none(),
+            "absent unless the line goes on"
+        );
         assert_eq!(serde_json::from_value::<Block>(v).unwrap(), b);
+        let line = Block {
+            continues: Some(true),
+            ..b.clone()
+        };
+        let v = serde_json::to_value(&line).unwrap();
+        assert_eq!(v["continues"], true);
+        assert_eq!(serde_json::from_value::<Block>(v).unwrap(), line);
 
         let slide = Block {
             strokes: Vec::new(),

@@ -87,6 +87,7 @@ fn block(n: u64, block_type: BlockType, status: BlockStatus, content: Content, y
             at: T0,
             corrected: true,
         }),
+        continues: None,
     }
 }
 

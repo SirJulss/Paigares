@@ -2,8 +2,8 @@
 //! §2). The rules are at the top of `src/assemble.rs`.
 
 use paigares_export::assemble::{
-    AnchorSegmenter, CROP_POLICY, DEFAULT_LANG, InkStroke, PageInput, ReaderView, Settings,
-    assemble, assemble_page, exported, parse_text, region_kind,
+    AnchorSegmenter, CROP_POLICY, DEFAULT_LANG, InkStroke, PageInput, ReaderView, Segment,
+    Segmenter, Settings, assemble, assemble_page, exported, flows_on, parse_text, region_kind,
 };
 use paigares_geom::{RegionMember, region_hash};
 use paigares_ink::Tool;
@@ -563,4 +563,90 @@ fn a_block_larger_than_its_anchor_stays_whole() {
     assert_eq!(b.len(), 1);
     assert_eq!(b[0].strokes.len(), 4100);
     assert_eq!(b[0].status, BlockStatus::Confirmed);
+}
+
+/// One paragraph line per stroke; the lines listed in `on` go on with the paragraph above.
+struct Lines {
+    on: Vec<StrokeId>,
+}
+
+impl Segmenter for Lines {
+    fn segment(
+        &self,
+        strokes: &[InkStroke],
+        _corrections: &[(CorrectionId, Correction)],
+    ) -> Vec<Segment> {
+        strokes
+            .iter()
+            .map(|s| Segment {
+                strokes: vec![s.id],
+                block_type: BlockType::Paragraph,
+                starts_paragraph: !self.on.contains(&s.id),
+            })
+            .collect()
+    }
+}
+
+/// Issue 74: handwritten lines of one paragraph are marked, so the panel and the writers set
+/// them as one paragraph instead of breaking after every line.
+#[test]
+fn lines_of_one_paragraph_flow_together() {
+    let strokes: Vec<InkStroke> = (1..=4).map(|n| stroke(n, 100.0 * n as f32)).collect();
+    let lines = Lines {
+        on: vec![sid(2), sid(4)],
+    };
+    let reader = ReaderView::default();
+    let cut = |readings: &[(RegionHash, ReadingV1)], corrections: &[(CorrectionId, Correction)]| {
+        let input = PageInput {
+            page: page(),
+            number: 1,
+            background: None,
+            strokes: &strokes,
+            readings,
+            corrections,
+        };
+        assemble_page(&input, &lines, &settings(&reader, &[]))
+            .into_iter()
+            .map(|a| a.block)
+            .collect::<Vec<_>>()
+    };
+    let b = cut(&[], &[]);
+    assert_eq!(
+        b.iter().map(|b| b.continues).collect::<Vec<_>>(),
+        [None, Some(true), None, Some(true)]
+    );
+    // Ink does not flow: a line that is not typeset keeps its place.
+    assert!(!flows_on(&b[0], &b[1]));
+
+    // Both lines read: one paragraph. An unchecked one stays apart, as it exports as ink.
+    let hash = |n: u64| region(&strokes, &[sid(n)], BlockType::Paragraph);
+    let sure = |n: u64| (hash(n), reading("Zeile", "m", T0, vec![99]));
+    let unsure = |n: u64| (hash(n), reading("Zeile", "m", T0, vec![40]));
+    let b = cut(&[sure(1), sure(2), sure(3), unsure(4)], &[]);
+    assert!(flows_on(&b[0], &b[1]));
+    assert!(!flows_on(&b[1], &b[2]), "the third line starts a paragraph");
+    assert!(!flows_on(&b[2], &b[3]), "an unchecked line exports as ink");
+
+    // The line above became a heading: nothing goes on with a heading.
+    let heading = correction(
+        1,
+        CorrectionOp::Type {
+            block_type: BlockType::Heading,
+        },
+        &strokes,
+        &[sid(1)],
+        hash(1),
+        T0,
+    );
+    let b = cut(&[], &[heading]);
+    assert_eq!(b[0].block_type, BlockType::Heading);
+    assert_eq!(b[1].continues, None);
+    assert_eq!(b[3].continues, Some(true));
+
+    // A block the anchors cut, or a slide, never goes on with anything.
+    assert!(
+        blocks(&strokes, &[], &[])
+            .iter()
+            .all(|b| b.continues.is_none())
+    );
 }

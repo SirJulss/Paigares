@@ -383,6 +383,13 @@ export type Block = {
    * Where the shown text comes from; absent for ink and slides without a reading.
    */
   origin?: Origin | null;
+  /**
+   * `true` when this handwritten line goes on with the paragraph of the block before it:
+   * the panel and the writers set both as one paragraph, joined by a space, as long as both
+   * are typeset. Absent for a block that starts a paragraph and for everything that is not
+   * a line of a paragraph.
+   */
+  continues?: boolean | null;
 };
 
 /**
