@@ -268,9 +268,11 @@ impl Target {
         // A name with a loopback address and another one is not loopback: which of them a
         // connection would reach is not ours to guess.
         let loopback = ips.iter().all(|ip| is_loopback(*ip));
+        // Without a scheme: plain for loopback, TLS for anything else, and TLS whenever a
+        // fingerprint came along. A fingerprint is never dropped for a plain connection.
         let tls = match typed.tls {
             Some(tls) => tls,
-            None => !loopback,
+            None => !loopback || pin.is_some(),
         };
         let port = typed
             .port
@@ -363,6 +365,34 @@ impl Target {
             #[cfg(unix)]
             Kind::Unix(_) => &[],
         }
+    }
+
+    /// The same server at one of its addresses only: the one that answered. A plain target
+    /// is then shown and addressed by that address, so what a device saves at pairing names
+    /// no host that could later resolve to another loopback address. `None` when `addr` is
+    /// not one of the checked addresses.
+    pub fn only(&self, addr: SocketAddr) -> Option<Target> {
+        if !self.addrs().contains(&addr) {
+            return None;
+        }
+        Some(match &self.kind {
+            Kind::Plain(_) => Target {
+                kind: Kind::Plain(vec![addr]),
+                authority: addr.to_string(),
+                shown: format!("http://{addr}"),
+            },
+            Kind::Tls { name, pin, .. } => Target {
+                kind: Kind::Tls {
+                    addrs: vec![addr],
+                    name: name.clone(),
+                    pin: *pin,
+                },
+                authority: self.authority.clone(),
+                shown: self.shown.clone(),
+            },
+            #[cfg(unix)]
+            Kind::Unix(_) => return None,
+        })
     }
 
     /// The first address connections go to; `None` for a Unix socket.
@@ -491,6 +521,13 @@ mod tests {
         let t = Target::resolve("Mein-Laptop.local:8795", None, &home).unwrap();
         assert_eq!(t.authority(), "localhost:8795");
         assert_eq!(t.shown(), "http://mein-laptop.local:8795");
+        // Narrowed to the address that answered, it is named by that address from then on.
+        let one = t.only("127.0.0.1:8795".parse().unwrap()).unwrap();
+        assert_eq!(
+            (one.shown(), one.authority()),
+            ("http://127.0.0.1:8795", "127.0.0.1:8795")
+        );
+        assert_eq!(t.only("127.0.0.2:8795".parse().unwrap()), None);
         // Both loopback addresses of a name are kept, in the resolver's order.
         let both = Fixed::one(&["::1", "127.0.0.1"]);
         let t = Target::resolve("http://localhost:8795", None, &both).unwrap();
@@ -554,6 +591,13 @@ mod tests {
             Target::resolve("10.8.0.1:8443", None, &lan),
             Err(TransportError::Certificate)
         );
+        // A fingerprint without a scheme means TLS, also for loopback: it is never dropped.
+        let home = Fixed::one(&["127.0.0.1"]);
+        for typed in ["heim.example:8443", "127.0.0.1:8443"] {
+            let t = Target::resolve(typed, Some(pin()), &home).unwrap();
+            assert_eq!(t.pin(), Some(pin()), "{typed}");
+            assert!(t.shown().starts_with("https://"), "{typed}");
+        }
         // TLS to loopback is allowed when asked for.
         let t = Target::resolve("https://127.0.0.1:8443", Some(pin()), &lan).unwrap();
         assert!(t.pin().is_some());
