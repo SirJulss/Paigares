@@ -39,12 +39,12 @@ describe('the registry', () => {
     expect(found).toEqual(OPEN_VIOLATIONS.map((v) => `${v.rule}@${v.state}`));
   });
 
-  it('has the Test 1 compact editor bar: 6 at rest, 7 with Redo', () => {
+  it('has the compact editor bar: 6 at rest, 7 with Redo', () => {
     const ctx = { screen: 'editor', width: 'compact' } as const;
     expect(resting(ctx)).toEqual([
       'nav.back',
-      'pen.1',
-      'pen.2',
+      'pen.main',
+      'pen.marker',
       'tool.eraser',
       'edit.undo',
       'more.open',
@@ -53,22 +53,31 @@ describe('the registry', () => {
     expect(countControls(REGISTRY, { ...ctx, canRedo: true })).toBe(7);
   });
 
-  it('has the Test 1 medium and expanded bar: 9 at rest, 10 with Redo', () => {
+  // Owner decision 1 of 19 December 2026: one Stift and one Textmarker replace the four pens.
+  it('has the medium and expanded bar: 7 at rest, 8 with Redo', () => {
     for (const width of ['medium', 'expanded'] as const) {
       const ctx = { screen: 'editor', width } as const;
       expect(resting(ctx)).toEqual([
         'nav.back',
-        'pen.1',
-        'pen.2',
-        'pen.3',
-        'pen.4',
+        'pen.main',
+        'pen.marker',
         'tool.eraser',
         'tool.lasso',
         'edit.undo',
         'more.open',
       ]);
-      expect(countControls(REGISTRY, ctx)).toBe(9);
-      expect(countControls(REGISTRY, { ...ctx, canRedo: true })).toBe(10);
+      expect(countControls(REGISTRY, ctx)).toBe(7);
+      expect(countControls(REGISTRY, { ...ctx, canRedo: true })).toBe(8);
+    }
+  });
+
+  it('switches with 1 and 2 to the Stift and the Textmarker; 3 and 4 do nothing', () => {
+    for (const width of ['compact', 'medium', 'expanded'] as const) {
+      const ctx = { screen: 'editor', width } as const;
+      expect(shortcutAction(key('1'), ctx)?.id, width).toBe('pen.main');
+      expect(shortcutAction(key('2'), ctx)?.id, width).toBe('pen.marker');
+      expect(shortcutAction(key('3'), ctx), width).toBeUndefined();
+      expect(shortcutAction(key('4'), ctx), width).toBeUndefined();
     }
   });
 
@@ -163,7 +172,11 @@ describe('the registry', () => {
     }
     expect(actionById('edit.redo').label).toEqual({ de: 'Wiederholen', en: 'Redo' });
     expect(actionById('lecture.start').label).toEqual({ de: 'Mitschreiben', en: 'Take notes' });
-    expect(actionById('pen.3').label).toEqual({ de: 'Stift 3', en: 'Pen 3' });
+    expect(actionById('pen.main').label).toEqual({ de: 'Stift', en: 'Pen' });
+    expect(actionById('pen.marker').label).toEqual({ de: 'Textmarker', en: 'Highlighter' });
+    for (const gone of ['pen.1', 'pen.2', 'pen.3', 'pen.4']) {
+      expect(() => actionById(gone)).toThrow();
+    }
     expect(actionById('course.create').label).toEqual({ de: 'Kurs anlegen', en: 'Create course' });
   });
 
@@ -180,7 +193,16 @@ describe('the registry', () => {
 
   it('gives each action of one bar or menu its own icon', () => {
     const groups = [
-      ['pen.1', 'tool.eraser', 'tool.lasso', 'edit.undo', 'edit.redo', 'view.menu', 'more.open'],
+      [
+        'pen.main',
+        'pen.marker',
+        'tool.eraser',
+        'tool.lasso',
+        'edit.undo',
+        'edit.redo',
+        'view.menu',
+        'more.open',
+      ],
       ['view.pages', 'zoom.out', 'zoom.fit', 'zoom.in', 'view.menu'],
       [
         'view.pages',

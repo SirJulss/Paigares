@@ -5,7 +5,7 @@ mod support;
 use std::sync::{Arc, Mutex};
 
 use paigares_core::{BackingError, Core, Options, Request};
-use paigares_ink::{Colour, InkId};
+use paigares_ink::{Colour, HighlighterId, InkId};
 use paigares_model::ops::*;
 use paigares_model::wire::InkBatch;
 use paigares_model::{CoreRole, DocId, ErrorCode, SectionId, StrokeId};
@@ -1087,10 +1087,22 @@ fn preferences_keep_person_and_device_parts() {
             mode: EraserMode::Precise,
             size: EraserSize::Small,
         }),
+        // The Stift and the Textmarker belong to the person (private document).
+        pen: Some(Pen {
+            kind: PenKind::Pencil,
+            ink: InkId::Violet,
+            width: 300,
+        }),
+        highlighter: Some(Highlighter {
+            colour: HighlighterId::Pink,
+            width: 3600,
+        }),
         ..PrefsSet::default()
     };
     let after: Prefs = w.core.run(&patch, None).unwrap();
     assert_eq!(after.appearance, Appearance::Dark);
+    assert_eq!(after.pen.kind, PenKind::Pencil);
+    assert_eq!(after.highlighter.colour, HighlighterId::Pink);
     assert_eq!(after.theme_light, "paigares-light");
     assert!(after.pen_seen);
     w.restart();

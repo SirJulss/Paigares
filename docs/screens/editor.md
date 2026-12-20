@@ -5,7 +5,7 @@
 | Id | `editor` |
 | Milestone | Test 1 (20 December 2026); bar changes of 19 December 2026: Stift and Textmarker with the next build, "+" and the Reinschrift button with Test 3 (31 December 2026) |
 | Scope tier | v1; Test 1: Handschrift only (no Beides, Reinschrift, Inhalt, +, search, photos) |
-| Spec status | built for Test 1; the bar of 19 December 2026 is a draft (owner decisions 1, 2 and 4 of that day, plan "Entscheidungen beim Bau") |
+| Spec status | built for Test 1; of the bar of 19 December 2026 (owner decisions 1, 2 and 4 of that day, plan "Entscheidungen beim Bau") the Stift and the Textmarker are built (20 December 2026), "+" and the Reinschrift button are drafts |
 | Beauty tier | frequent (bar 9): Stift, Textmarker, Radierer and Rückgängig are M at rest (ADR-0036) |
 | Depends on | `course`; the ink engine `@paigares/ink` (README is the API); from Test 3 `latex-panel` (the Reinschrift beside the page), `export` (from ⋮) and `pdf-import` (its editor entry moves into "+") |
 
@@ -346,5 +346,5 @@ Decided by the owner on 19 December 2026: the button is "Reinschrift" with Lucid
 1. **Where Inhalt goes in 0.6** now that the Ansicht menu is gone: a row in ⋮ until 0.6 decides with its own spec.
 2. **The phone's reading mode** (plan, "Kompakt, Lesen") gets its own spec with Test 3; until then Reinschrift on the phone opens the panel full screen.
 3. The Stift popover has no pressure curve: `PenPreset` has no field for it and the ink engine has no setting. Needs a model field and an engine option first (unchanged since Test 1).
-4. **Migration of the four saved pens.** Default, owner may change: the Stift takes the first saved pen that is not a Marker, the Textmarker the first Marker (else yellow); the other two are dropped from `prefs` on this device. Strokes keep their own tool and colour, so no ink changes.
+4. **Migration of the four saved pens.** Default, owner may change: the Stift takes the first saved pen that is not a Marker, the Textmarker the first Marker (else yellow); the other two are dropped from `prefs` on this device. Strokes keep their own tool and colour, so no ink changes. Built so (plan line of 20 December 2026): the private document keeps `pen` and `highlighter`, reading takes a missing one from the old `presets`, and the next save of the preferences removes `presets`.
 5. **Item place and image size limit** (before the build): the plan's `photo` item has no rectangle or z-order on the page and no size limit for one image. Needs an architecture line (or an ADR if the format changes) that adds both, for example `rect` and `z` on every item and a limit per image file; the screen shows the core's numbers in `insert.tooLarge`.

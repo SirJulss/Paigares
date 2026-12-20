@@ -7,11 +7,12 @@
 // Lesen als, Markieren, the study bar, the exercise sheet, the home server and the 0.3 import)
 // join this list with their features, so no dead control can appear.
 //
-// Bars per width class in Test 1:
+// Bars per width class since the Stift and the Textmarker replaced the four pens (19 December
+// 2026):
 //   compact (always writing; no Reinschrift to read yet):
-//     ‹, Stift 1, Stift 2, Radierer, Rückgängig, (Wiederholen), ⋮               6, 7 with Redo
+//     ‹, Stift, Textmarker, Radierer, Rückgängig, (Wiederholen), ⋮               6, 7 with Redo
 //   medium, expanded:
-//     ‹ Kurs | Stift 1–4 | Radierer, Lasso, Rückgängig, (Wiederholen) | ⋮          9, 10 with Redo
+//     ‹ Kurs | Stift, Textmarker | Radierer, Lasso, Rückgängig, (Wiederholen) | ⋮   7, 8 with Redo
 // Until Test 3 brings the Reinschrift views, the bar has no Ansicht at any width: zoom and the
 // page overview sit in ⋮ (plan, "Ansicht bis Test 3").
 
@@ -42,21 +43,35 @@ const canWrite = (ctx: ActionContext) => inEditor(ctx) && !ctx.readOnly;
 /** Headers of the list and detail screens carry ‹ and ⋮ where the editor has its bar. */
 const headerOrBar = (ctx: ActionContext) => everywhere(ctx.screen === 'editor' ? 'bar' : 'header');
 
-const pens: Action[] = ([1, 2, 3, 4] as const).map((n) =>
+/**
+ * The Stift and the Textmarker (owner decision of 19 December 2026; editor.md): one button each,
+ * keys 1 and 2, in the bar at every width (phones kept two writing tools before, plan "Handy 2").
+ * The bar draws the Stift's own kind icon and ink dot; `pen-tool` is the fallback.
+ */
+const writing: Action[] = [
   action({
-    id: `pen.${n}`,
-    label: both(m.action_pen, { number: n }),
-    // The bar draws the pen's own tool icon and ink dot; this is the fallback.
+    id: 'pen.main',
+    label: both(m.action_pen, {}),
     icon: 'pen-tool',
-    shortcut: String(n),
+    shortcut: '1',
     scope: 'device',
     frequency: 'M',
-    priority: n <= 2 ? 2 : 3,
-    // Phones keep two pens (plan: "kompakt 2 Stifte").
-    placement: n <= 2 ? everywhere('bar') : { c: 'none', m: 'bar', e: 'bar' },
+    priority: 2,
+    placement: everywhere('bar'),
     visibleWhen: canWrite,
   }),
-);
+  action({
+    id: 'pen.marker',
+    label: both(m.action_highlighter, {}),
+    icon: 'highlighter',
+    shortcut: '2',
+    scope: 'device',
+    frequency: 'M',
+    priority: 2,
+    placement: everywhere('bar'),
+    visibleWhen: canWrite,
+  }),
+];
 
 export const REGISTRY: readonly Action[] = [
   // Back: the editor's bar, the header of the other screens. Not on the library, the top level.
@@ -73,14 +88,24 @@ export const REGISTRY: readonly Action[] = [
   }),
 
   // Editor bar
-  ...pens,
+  ...writing,
   action({
     id: 'pen.edit',
     label: both(m.action_pen_edit, {}),
     scope: 'device',
     frequency: 'W',
     priority: 5,
-    // Tapping the active pen opens its popover: colour, width and pen type.
+    // Tapping the active Stift opens its popover: Stiftart, colour and width.
+    placement: everywhere('context'),
+    visibleWhen: canWrite,
+  }),
+  action({
+    id: 'marker.edit',
+    label: both(m.action_highlighter_edit, {}),
+    scope: 'device',
+    frequency: 'W',
+    priority: 5,
+    // Tapping the active Textmarker opens its popover: colour and width.
     placement: everywhere('context'),
     visibleWhen: canWrite,
   }),

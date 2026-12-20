@@ -203,7 +203,7 @@ test.describe('Editor', () => {
       .first()
       .click();
     await expect(page.locator('.stage')).toHaveAttribute('aria-busy', 'false');
-    await page.locator('[data-action="pen.1"]').click();
+    await page.locator('[data-action="pen.main"]').click();
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
     await expect(dialog.getByText('Der Füller reagiert auf Druck.')).toHaveCount(0);
@@ -225,7 +225,7 @@ test.describe('Editor on a phone, 360 × 800 with touch', () => {
       .first()
       .click();
     await expect(page.locator('.stage')).toHaveAttribute('aria-busy', 'false');
-    await page.locator('[data-action="pen.1"]').click();
+    await page.locator('[data-action="pen.main"]').click();
     const boxes = await page
       .getByRole('dialog')
       .locator('.swatch')
@@ -274,14 +274,16 @@ test.describe('Editor on a phone, 360 × 800 with touch', () => {
     await end.click();
     await expect(bar).toHaveCount(0);
     await expect(more).not.toHaveClass(/active/);
-    await expect(page.locator('[data-action="pen.1"]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('[data-action="pen.main"]')).toHaveAttribute('aria-pressed', 'true');
   });
 });
 
 test.describe('Einstellungen at 800 × 1280', () => {
   test.use({ viewport: { width: 800, height: 1280 }, locale: 'de-DE' });
 
-  test('the Gesten switches end on the Stifte card’s right edge', async ({ page }) => {
+  test('the Gesten switches end on the Stift und Textmarker card’s right edge', async ({
+    page,
+  }) => {
     await page.goto('/?mock=demo#/settings');
     const card = await page.locator('ul.pens').boundingBox();
     const tracks = await page
@@ -293,7 +295,9 @@ test.describe('Einstellungen at 800 × 1280', () => {
     }
   });
 
-  test('Gesten sits as close to its first switch as Stifte to its card', async ({ page }) => {
+  test('Gesten sits as close to its first switch as Stift und Textmarker to its card', async ({
+    page,
+  }) => {
     // Round 1 of 13 December 2026: about 46 px under Gesten against 13 px under Stifte.
     await page.goto('/?mock=demo#/settings');
     const gap = await page.evaluate(() => {
@@ -319,7 +323,7 @@ test.describe('Einstellungen at 800 × 1280', () => {
     test.skip(browserName === 'webkit', 'WebKit: the scrollbar puts the column below 660 px');
     // Round 1 of 13 December 2026: the Stiftart column ended 30 px above Farbe and Breite.
     await page.goto('/?mock=demo#/settings');
-    await page.locator('.pen-row').nth(1).click();
+    await page.locator('.pen-row').nth(0).click();
     const type = await page.locator('.pen-editor fieldset.type').boundingBox();
     const colour = await page.locator('.pen-editor fieldset.colour').boundingBox();
     const width = await page.locator('.pen-editor .width').boundingBox();

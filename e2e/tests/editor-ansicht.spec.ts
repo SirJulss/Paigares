@@ -29,7 +29,8 @@ for (const viewport of [
     }) => {
       await openLecture(page);
       await expect(page.locator('.bar [data-action="view.menu"]')).toHaveCount(0);
-      await expect(page.locator('.bar [data-place="bar"]')).toHaveCount(9);
+      // ‹ Kurs, Stift, Textmarker, Radierer, Lasso, Rückgängig, ⋮ (owner decision of 19 December 2026).
+      await expect(page.locator('.bar [data-place="bar"]')).toHaveCount(7);
 
       await page.locator('[data-action="more.open"]').click();
       const menu = page.getByRole('menu');

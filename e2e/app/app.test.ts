@@ -330,6 +330,98 @@ test('quit and start again: the stroke is there', async (t) => {
   });
 });
 
+/** Tool and colour byte of every stroke on a page, as the core stored them (stroke format v1). */
+async function styles(app: App, page: string): Promise<{ tool: number; colour: number }[]> {
+  return app.session.executeAsync(
+    `const name = new TextEncoder().encode('ink.page');
+     const args = new TextEncoder().encode(JSON.stringify({ page: arguments[0] }));
+     const frame = new Uint8Array(10 + name.length + args.length);
+     const view = new DataView(frame.buffer);
+     frame.set([0x50, 0x47, 0x43, 0x31], 0);
+     view.setUint16(4, name.length, true);
+     frame.set(name, 6);
+     view.setUint32(6 + name.length, args.length, true);
+     frame.set(args, 10 + name.length);
+     const bytes = new Uint8Array(await window.__TAURI_INTERNALS__.invoke('call_bin', frame));
+     const batch = new DataView(bytes.buffer);
+     const out = [];
+     let at = 36;
+     for (let i = 0; i < batch.getUint32(32, true); i++) {
+       const flags = bytes[at + 16];
+       const len = batch.getUint32(at + 20, true);
+       out.push({ tool: bytes[at + 24 + 2], colour: bytes[at + 24 + 4] });
+       at += 24 + len + (flags & 1 ? 24 : 0) + (flags & 2 ? 8 : 0) + (flags & 4 ? 16 : 0);
+     }
+     return out;`,
+    page,
+  );
+}
+
+/** Opens the popover of the active Stift or Textmarker, picks `colour` and closes it again. */
+async function pickColour(app: App, action: string, colour: string): Promise<void> {
+  await app.act(action);
+  const swatch = await waitFor(`the swatch ${colour}`, () =>
+    app.session.find(`[role="dialog"] input[aria-label="${colour}"]`),
+  );
+  assert.ok(swatch);
+  await app.session.click(swatch);
+  await app.session.keys(ESCAPE);
+}
+
+interface WritingPrefs {
+  pen: { kind: string; ink: string; width: number };
+  highlighter: { colour: string; width: number };
+}
+
+// Owner decision of 19 December 2026: one Stift and one Textmarker (docs/screens/editor.md,
+// acceptance criteria 3 and 4). Both write with their own tool and colour, and both keep their
+// settings over a restart.
+test('the Stift and the Textmarker write and keep their settings over a restart', async (t) => {
+  await withDataDir(async (dir) => {
+    let at: Place | undefined;
+    const first = await App.start(dir);
+    try {
+      at = await createCourse(first, COURSE);
+      // The Stift is the active tool: one tap opens its popover. Red, then a stroke.
+      await pickColour(first, 'pen.main', 'Red');
+      await writeStroke(t, first, at, 0.3);
+      // One tap takes the Textmarker, the next opens its popover. Pink, then a stroke.
+      await first.act('pen.marker');
+      await pickColour(first, 'pen.marker', 'Pink');
+      await writeStroke(t, first, at, 0.4);
+      await shot(first, '8-stift-and-textmarker');
+      // Fountain pen in red (tool 0, ink 2), the highlighter in pink (tool 3, colour 19).
+      assert.deepEqual(await styles(first, at.page), [
+        { tool: 0, colour: 2 },
+        { tool: 3, colour: 19 },
+      ]);
+      await first.quit();
+    } finally {
+      await first.stop();
+    }
+    const where = at;
+    await withApp(dir, async (app) => {
+      const prefs = await app.core<WritingPrefs>('prefs.get');
+      assert.deepEqual(prefs.pen, { kind: 'fountain', ink: 'red', width: 240 });
+      assert.deepEqual(prefs.highlighter, { colour: 'pink', width: 2400 });
+      assert.deepEqual(await place(app), where);
+      await app.editorReady();
+      // The editor starts with the Stift; key 2 takes the Textmarker, which writes in pink.
+      await app.session.keys('2');
+      await waitFor(
+        'the Textmarker pressed',
+        () =>
+          app.session.execute<string | null>(
+            `return document.querySelector('[data-action="pen.marker"]')?.getAttribute('aria-pressed') ?? null;`,
+          ),
+        (pressed) => pressed === 'true',
+      );
+      await writeStroke(t, app, where, 0.5);
+      assert.deepEqual((await styles(app, where.page)).at(-1), { tool: 3, colour: 19 });
+    });
+  });
+});
+
 test('written without scrolling, quit and start again: the lecture reopens', async (t) => {
   await withDataDir(async (dir) => {
     let at: Place | undefined;

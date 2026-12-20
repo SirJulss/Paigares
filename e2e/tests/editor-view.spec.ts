@@ -143,7 +143,7 @@ for (const size of [SIZES[1], SIZES[3], SIZES[5]] as typeof SIZES) {
 }
 
 for (const scheme of ['light', 'dark'] as const) {
-  test(`the Marker's dot in the bar shows the bright base colour on ${scheme}`, async ({
+  test(`the Textmarker's dot in the bar shows the bright base colour on ${scheme}`, async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
@@ -151,8 +151,8 @@ for (const scheme of ['light', 'dark'] as const) {
     await newCourse(page);
     await editorReady(page);
 
-    // Stift 2 is the yellow Marker of a fresh installation.
-    const dot = page.locator('[data-action="pen.2"] .dot');
+    // The Textmarker of a fresh installation is yellow.
+    const dot = page.locator('[data-action="pen.marker"] .dot');
     await expect(dot).toHaveClass(/band/);
     const seen = await dot.evaluate((el) => {
       const resolve = (value: string) => {
@@ -180,8 +180,8 @@ for (const scheme of ['light', 'dark'] as const) {
     expect(seen.inline).toContain('var(--hl-yellow-swatch, var(--hl-yellow))');
     if (scheme === 'dark') expect(seen.band).not.toBe(seen.swatch);
 
-    // An ink pen's dot is the ink.
-    const ink = await page.locator('[data-action="pen.1"] .dot').evaluate((el) => ({
+    // The Stift's dot is its ink.
+    const ink = await page.locator('[data-action="pen.main"] .dot').evaluate((el) => ({
       inline: (el as HTMLElement).style.background,
       band: el.classList.contains('band'),
     }));
