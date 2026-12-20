@@ -21,6 +21,8 @@ describe('the error card of an import', () => {
       limit: 2000,
     });
     expect(failureOf(error('storage_full', 'error.storage_full'))).toEqual({ kind: 'save' });
+    // Another window's import: not a broken file (review of 20 December 2026).
+    expect(failureOf(error('conflict', 'error.pdf_import_running'))).toEqual({ kind: 'busy' });
     expect(failureOf(error('not_found', 'error.file_token'))).toEqual({ kind: 'unreadable' });
     expect(failureOf(new Error('anything else'))).toEqual({ kind: 'unreadable' });
   });
