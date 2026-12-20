@@ -79,6 +79,8 @@ class Exports {
   /** Progress that arrived while the pen was down, shown at the lift. */
   #pending: { done: number; total: number } | undefined;
   #stop: (() => void) | undefined;
+  /** Abbrechen came before `export.run` named the job: it stops once the job is known. */
+  #cancelWanted = false;
 
   /**
    * Asks where the file goes and starts the export. Answers `cancelled` when the person closed
@@ -102,6 +104,7 @@ class Exports {
 
   async #run(request: ExportRequest, target: ExportTarget, name: string): Promise<ExportStart> {
     this.#listen(request, name, target.kind === 'memory');
+    this.#cancelWanted = false;
     this.phase = {
       kind: 'running',
       request,
@@ -121,6 +124,10 @@ class Exports {
       if (phase?.kind === 'running' && phase.request === request && phase.job === undefined) {
         this.phase = { ...phase, job };
       }
+      if (this.#cancelWanted) {
+        this.#cancelWanted = false;
+        await app.core.call('export.cancel', { job }).catch(() => {});
+      }
       return 'started';
     } catch (error) {
       this.#end();
@@ -132,7 +139,12 @@ class Exports {
   /** Abbrechen: stops the job; the core removes the half-written file. No toast. */
   async cancel(): Promise<void> {
     const phase = this.phase;
-    if (phase?.kind !== 'running' || phase.job === undefined) return;
+    if (phase?.kind !== 'running') return;
+    if (phase.job === undefined) {
+      // The core has not named the job yet: it is stopped as soon as it has.
+      this.#cancelWanted = true;
+      return;
+    }
     await app.core.call('export.cancel', { job: phase.job }).catch(() => {});
   }
 

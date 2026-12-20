@@ -1627,6 +1627,7 @@
     {@const live = engine}
     <ExportSheet
       {locale}
+      returnFocus={anchors['more.open']}
       course={courseId}
       {section}
       thumbnail={(page, width) => live.thumbnail(page, width)}

@@ -1,5 +1,6 @@
 // Every screen and state of the Test 1 specs (docs/screens/{library,course,editor,settings,
-// trash}.md, section "States"), each with the way to reach it from the demo data. A state's name
+// trash}.md, section "States") and of Test 3 (latex-panel.md, export.md), each with the way to
+// reach it from the demo data. A state's name
 // is the screenshot name of its spec. A few states the rounds asked for beyond the tables
 // (course-rename-invalid from the spec's interaction table, the two Papierkorb menus) follow
 // the same naming. Loading states use the specs' latency of 1500 ms and shoot before it ends.
@@ -87,6 +88,59 @@ async function reloadSlow(page, hash) {
 async function menuEntry(page, action) {
   await page.locator('[data-action="more.open"]').click();
   await page.locator(`[role="menu"] [data-action="${action}"]`).click();
+}
+
+
+/** The demo course whose newest lecture has the readings to check is the first one. */
+const READINGS_DONE = 2;
+
+/** Opens the Reinschrift panel of the open lecture: V on medium and expanded, ⋮ on phones. */
+async function openPanel(page, size) {
+  if (size.width < 600) await menuEntry(page, 'view.typeset');
+  else await page.keyboard.press('v');
+  await page.locator('[data-key-scope="panel"]').waitFor();
+  await page.waitForTimeout(400);
+}
+
+/** The panel's check list, its first block expanded. */
+async function firstToCheck(page) {
+  await page.locator('[data-action="typeset.check"]').click();
+  await page.locator('[data-key-scope="panel"] button[data-block]').first().click();
+  await page.waitForTimeout(200);
+}
+
+/** ⋮ › Exportieren… and its thumbnails. */
+async function openExport(page) {
+  await menuEntry(page, 'export.open');
+  await page.locator('dialog[open] [data-thumb]').first().waitFor();
+  await page.waitForTimeout(400);
+}
+
+/** A lecture without ink: Mitschreiben in the first course. */
+async function blankLecture(page) {
+  await openCourse(page);
+  await page.locator('[data-action="lecture.start"]').first().click();
+  await page.locator('.stage canvas').first().waitFor();
+}
+
+/**
+ * Opens the lecture to check and makes the mock answer `ops` after the specs' latency, so the
+ * panel or the surface shows its loading state (a slow backend from the start would keep the
+ * editor itself loading for longer than a shot waits).
+ */
+async function slowLecture(page, ops) {
+  await openLecture(page);
+  await page.evaluate(
+    ([names, ms]) => {
+      const mock = globalThis.paigaresMock;
+      const call = mock.call.bind(mock);
+      mock.call = async (op, args) => {
+        if (names.includes(op)) await new Promise((resolve) => setTimeout(resolve, ms));
+        return call(op, args);
+      };
+    },
+    [ops, LATENCY],
+  );
 }
 
 /** @type {{ screen: string, name: string, query?: string, allThemes?: boolean, settle?: number, only?: (size: { width: number, height: number }) => boolean, setup: (page: import('@playwright/test').Page, size: { width: number, height: number }) => Promise<void> }[]} */
@@ -376,6 +430,225 @@ export const STATES = [
   },
 
   // Papierkorb
+  // Editor with the Reinschrift panel (editor.md, state `editor-panel`)
+  {
+    screen: 'editor',
+    name: 'editor-panel',
+    setup: async (page, size) => {
+      await openLecture(page);
+      await openPanel(page, size);
+    },
+  },
+
+  // Reinschrift panel (latex-panel.md)
+  {
+    screen: 'latex-panel',
+    name: 'latex-panel-ready',
+    setup: async (page, size) => {
+      await openLecture(page, READINGS_DONE);
+      await openPanel(page, size);
+    },
+  },
+  {
+    screen: 'latex-panel',
+    name: 'latex-panel-uncertain',
+    setup: async (page, size) => {
+      await openLecture(page);
+      await openPanel(page, size);
+    },
+  },
+  {
+    screen: 'latex-panel',
+    name: 'latex-panel-check',
+    setup: async (page, size) => {
+      await openLecture(page);
+      await openPanel(page, size);
+      await page.locator('[data-action="typeset.check"]').click();
+    },
+  },
+  {
+    screen: 'latex-panel',
+    name: 'latex-panel-block',
+    setup: async (page, size) => {
+      await openLecture(page);
+      await openPanel(page, size);
+      await firstToCheck(page);
+    },
+  },
+  {
+    screen: 'latex-panel',
+    name: 'latex-panel-edit',
+    setup: async (page, size) => {
+      await openLecture(page);
+      await openPanel(page, size);
+      await firstToCheck(page);
+      await page.locator('[data-key-scope="panel"] [data-action="block.edit"]').click();
+      await page.locator('[data-key-scope="panel"] textarea').fill('\\delta(q_0, \\varepsilon) = q_0');
+    },
+  },
+  {
+    screen: 'latex-panel',
+    name: 'latex-panel-edit-error',
+    query: '?mock=latex-invalid',
+    setup: async (page, size) => {
+      await openLecture(page);
+      await openPanel(page, size);
+      await firstToCheck(page);
+      await page.locator('[data-key-scope="panel"] [data-action="block.edit"]').click();
+      await page.locator('[data-key-scope="panel"] textarea').press('Enter');
+    },
+  },
+  {
+    screen: 'latex-panel',
+    name: 'latex-panel-same-fix',
+    setup: async (page, size) => {
+      await openLecture(page);
+      await openPanel(page, size);
+      await firstToCheck(page);
+      await page.locator('[data-key-scope="panel"] [data-action="block.alt"]').first().click();
+      await page.locator('[data-action="block.sameFix"]').waitFor();
+    },
+  },
+  {
+    screen: 'latex-panel',
+    name: 'latex-panel-fullscreen',
+    only: (size) => size.width >= 720,
+    setup: async (page, size) => {
+      await openLecture(page);
+      await openPanel(page, size);
+      await page.keyboard.press('f');
+    },
+  },
+  {
+    screen: 'latex-panel',
+    name: 'latex-panel-empty',
+    setup: async (page, size) => {
+      await blankLecture(page);
+      await openPanel(page, size);
+    },
+  },
+  {
+    screen: 'latex-panel',
+    name: 'latex-panel-loading',
+    settle: LOADING_SETTLE,
+    setup: async (page, size) => {
+      await slowLecture(page, ['typeset.get']);
+      if (size.width < 600) {
+        await page.locator('[data-action="more.open"]').click();
+        await page.locator('[role="menu"] [data-action="view.typeset"]').click();
+      } else await page.keyboard.press('v');
+    },
+  },
+  ...[
+    ['latex-panel-no-reader', 'no-reader'],
+    ['latex-panel-model', 'no-model'],
+    ['latex-panel-offline', 'reader-offline'],
+    ['latex-panel-error', 'typeset-fail'],
+  ].map(([name, scenario]) => ({
+    screen: 'latex-panel',
+    name,
+    query: `?mock=${scenario}`,
+    setup: async (page, size) => {
+      await openLecture(page);
+      if (size.width < 600) await menuEntry(page, 'view.typeset');
+      else await page.keyboard.press('v');
+      await page.locator('[data-key-scope="panel"]').waitFor();
+      await page.waitForTimeout(400);
+    },
+  })),
+
+  // Export (export.md)
+  {
+    screen: 'export',
+    name: 'export-ready',
+    setup: async (page) => {
+      await openLecture(page, READINGS_DONE);
+      await openExport(page);
+    },
+  },
+  {
+    screen: 'export',
+    name: 'export-png-mixed',
+    setup: async (page) => {
+      await openLecture(page);
+      await openExport(page);
+      await page.locator('dialog[open] input[value="png"]').check();
+      await page.locator('dialog[open] [data-thumb]').nth(1).click();
+    },
+  },
+  {
+    screen: 'export',
+    name: 'export-unchecked',
+    setup: async (page) => {
+      await openLecture(page);
+      await openExport(page);
+    },
+  },
+  {
+    screen: 'export',
+    name: 'export-none',
+    setup: async (page) => {
+      await openLecture(page);
+      await openExport(page);
+      await page.locator('dialog[open] [data-action="export.all"]').uncheck();
+      await page.locator('dialog[open] [data-action="export.run"]').click();
+    },
+  },
+  {
+    screen: 'export',
+    name: 'export-loading',
+    settle: LOADING_SETTLE,
+    setup: async (page) => {
+      await slowLecture(page, ['export.info']);
+      await page.locator('[data-action="more.open"]').click();
+      await page.locator('[role="menu"] [data-action="export.open"]').click();
+    },
+  },
+  {
+    screen: 'export',
+    name: 'export-empty',
+    setup: async (page) => {
+      await blankLecture(page);
+      await menuEntry(page, 'export.open');
+      await page.locator('dialog[open] .message').waitFor();
+    },
+  },
+  {
+    screen: 'export',
+    name: 'export-progress',
+    query: '?mock=export',
+    settle: 0,
+    setup: async (page) => {
+      await openLecture(page, 0);
+      await openExport(page);
+      await page.locator('dialog[open] [data-action="export.run"]').click();
+      await page.locator('.card').waitFor();
+    },
+  },
+  {
+    screen: 'export',
+    name: 'export-done',
+    setup: async (page) => {
+      await openLecture(page, READINGS_DONE);
+      await openExport(page);
+      await page.locator('dialog[open] [data-action="export.run"]').click();
+      await page.locator('.toast').waitFor();
+    },
+  },
+  ...[
+    ['export-error-write', 'export-writefail'],
+    ['export-error-typeset', 'export-typesetfail'],
+  ].map(([name, scenario]) => ({
+    screen: 'export',
+    name,
+    query: `?mock=${scenario}`,
+    setup: async (page) => {
+      await openLecture(page);
+      await openExport(page);
+      await page.locator('dialog[open] [data-action="export.run"]').click();
+      await page.locator('.card').waitFor();
+    },
+  })),
   { screen: 'trash', name: 'trash-ready', query: '?mock=demo#/trash', setup: async () => {} },
   { screen: 'trash', name: 'trash-empty', query: '?mock=empty#/trash', setup: async () => {} },
   {
