@@ -41,12 +41,14 @@ const TEST3: [&str; 13] = [
 ];
 
 /// The operations whose handlers are built.
-const BUILT: [&str; 10] = [
+const BUILT: [&str; 12] = [
     "typeset.get",
     "reading.accept",
     "reading.correct",
     "reading.correct_same",
     "reading.set_type",
+    "reading.retry",
+    "reader.status",
     "export.info",
     "export.choose",
     "export.run",

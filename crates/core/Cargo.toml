@@ -49,6 +49,8 @@ paigares-testkit.workspace = true
 rusqlite.workspace = true
 proptest.workspace = true
 tempfile.workspace = true
+# The synthetic handwriting of the segmentation tests (`crates/geom/tests/synth`) uses it.
+libm.workspace = true
 
 [lints]
 workspace = true

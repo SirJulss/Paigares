@@ -147,6 +147,8 @@ enum Message {
 #[derive(Clone)]
 pub struct CoreHandle {
     tx: Sender<Message>,
+    /// The read loop, for the pen ([`CoreHandle::pen`]): reached without the core's queue.
+    reader: Arc<crate::reader::ReadLoop>,
 }
 
 impl std::fmt::Debug for CoreHandle {
@@ -163,6 +165,10 @@ impl CoreHandle {
     /// Starts the core's thread.
     pub fn spawn(core: Arc<Core>) -> CoreHandle {
         let (tx, rx) = mpsc::channel();
+        // A device reads its handwriting; the loop has its own thread and starts nothing
+        // before there is ink to read.
+        core.reader_start();
+        let reader = core.reader_loop();
         // A paired device starts to sync. On a thread of its own: the server's name may take
         // a while to resolve, and no call waits for that.
         let starting = core.clone();
@@ -176,7 +182,7 @@ impl CoreHandle {
             // Without the thread every call answers `unavailable`: the receiver is dropped.
             eprintln!("paigares-core: no thread: {e}");
         }
-        CoreHandle { tx }
+        CoreHandle { tx, reader }
     }
 
     /// Queues a call. The answer comes after its change is durable.
@@ -193,6 +199,12 @@ impl CoreHandle {
     /// Queues a call and blocks until it is answered.
     pub fn call_blocking(&self, request: Request) -> Result<Reply, ApiError> {
         self.call(request).wait().unwrap_or_else(|| Err(gone()))
+    }
+
+    /// The pen touched the page (`true`) or lifted (`false`), from the app's native pen
+    /// helper. Never blocks and never waits for the core's thread ([`Core::pen`]).
+    pub fn pen(&self, down: bool) {
+        self.reader.pen(down);
     }
 
     /// Subscribes `sink` to the events of `topics`; answers the subscription's id. Events of

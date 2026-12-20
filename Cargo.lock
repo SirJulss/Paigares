@@ -4199,6 +4199,7 @@ version = "0.4.0-alpha.0"
 dependencies = [
  "getrandom 0.4.4",
  "libc",
+ "libm",
  "paigares-doc",
  "paigares-export",
  "paigares-geom",

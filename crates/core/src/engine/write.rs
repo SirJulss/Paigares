@@ -640,8 +640,12 @@ impl Engine {
         a.apply(&mut prefs);
         let device = DevicePrefs::of(&prefs);
         if device != self.device_prefs {
+            let route = self.device_prefs.reader;
             self.batch.device_prefs.get_or_insert(self.device_prefs);
             self.device_prefs = device;
+            if device.reader != route {
+                self.reader_route_changed(route);
+            }
             self.batch.mutations += 1;
             self.batch.writes.push(Write::KvPut {
                 key: DEVICE_PREFS_KEY.to_owned(),
@@ -675,6 +679,9 @@ impl Engine {
             private::set_position(d, a.course, Some(entry))
         })?;
         self.left_pages(a.session, a.page);
+        // The page in view is read first.
+        self.reader
+            .note(super::reader::Note::Visible { page: a.page });
         Ok(())
     }
 
