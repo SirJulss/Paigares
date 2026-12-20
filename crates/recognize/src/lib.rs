@@ -15,7 +15,7 @@
 //! is down and 300 ms after, two retries and then "Nicht lesbar". Models come from the compiled-in
 //! manifest, pinned by Hugging Face revision and SHA-256; downloads resume.
 //!
-//! What is here (Test 3, ADR-0012, ADR-0013, ADR-0046):
+//! What is here (Test 3, ADR-0012, ADR-0013, ADR-0047):
 //! - [`Recognizer`]: the one interface readings come through. [`LlamaRecognizer`] asks a
 //!   llama-server it runs as a child process; [`ReplayRecognizer`] answers from recordings.
 //! - [`Scheduler`]: the queue in front of a recognizer, with [`JobEvent`]s for the read loop.

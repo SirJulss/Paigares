@@ -15,7 +15,7 @@ serde = { workspace = true, features = ["std"] }
 serde_json.workspace = true
 # The compiled-in model manifest (models/manifest.toml).
 toml.workspace = true
-# The cleanup of model output is a port of 0.3's regex-based cleanup (ADR-0046).
+# The cleanup of model output is a port of 0.3's regex-based cleanup (ADR-0047).
 regex.workspace = true
 # The API key of a llama-server on loopback TCP (no unix sockets on Windows).
 getrandom.workspace = true
