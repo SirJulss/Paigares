@@ -1,6 +1,6 @@
 # Data model as built for Test 1
 
-The plan's "Datenmodell und Speicher" names the documents and their containers. This file lists what the build writes today. Everything else in the plan's model (inbox, tray, cards, items, readings, corrections, identity, groups, marks, reviews) comes with its feature and needs no migration: additive fields do not change the schema version.
+The plan's "Datenmodell und Speicher" names the documents and their containers. This file lists what the build writes today. Everything else in the plan's model (inbox, tray, cards, items, identity, groups, marks, reviews) comes with its feature and needs no migration: additive fields do not change the schema version.
 
 ## Rules
 
@@ -39,6 +39,8 @@ A section's number is the highest lecture number of the course plus one, lecture
 | `ink_author` | stroke id | user id (text) |
 | `ink_xf` | stroke id | `[1]` and six f32 LE; absent means identity |
 | `ink_style` | stroke id | `[1]` and the 8 bytes of the ink batch's style override |
+| `readings` | `<region hash, 32 hex>/<model id>` | `ReadingV1` as a map (`docs/api/test3.md` §1); validated, not written by this build yet |
+| `corrections` | `<op>:<smallest anchor stroke id>:<correction id>` | `{anchor, payload, by, at}`; validated, not written by this build yet |
 
 A stroke is on the page while `ink` holds its id. `ink_xf` and `ink_style` entries without a stroke can remain when an undo removed a stroke that another window had moved or recoloured; readers ignore them, and they apply again when a redo brings the stroke back.
 
@@ -65,6 +67,7 @@ Each preference is its own key, so two devices that change different settings bo
 - a nested container where a plain value belongs;
 - `ink`: a key that is no id, a value that is not bytes or does not decode as a stroke v1, a stroke over 512 KiB, a stroke without an author;
 - `ink_xf`, `ink_style`, `ink_author`: wrong length, version, flags, a matrix that is not finite or not invertible;
+- `readings` and `corrections`: a key of another form, a value that is not a map of the right shape, a reading whose model differs from its key or that breaks its limits, a correction whose key does not name its anchor's smallest stroke or whose payload does not fit its op; a reading of a newer format version and a correction with an unknown op pass while they stay below 256 KiB;
 - entries of `sections`, `page_index`, `trash`, `courses`, `positions` that do not parse; a title that is not a valid title;
 - private containers (`prefs`, `marks`, `identity` and so on) in a notebook or page (invariant I15).
 

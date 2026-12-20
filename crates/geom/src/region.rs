@@ -11,36 +11,10 @@
 //! this key, so the layout is fixed from the first stored reading on; a change needs a new
 //! domain string and a migration.
 
-use core::fmt;
-
 use paigares_ink::Tool;
 use paigares_model::StrokeId;
-
-/// What kind of crop a region is read as.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u8)]
-pub enum RegionKind {
-    /// A line of text.
-    Line = 0,
-    /// A formula.
-    Math = 1,
-    /// A label inside a diagram.
-    Label = 2,
-    /// A line or block of code.
-    Code = 3,
-}
-
-/// The language a region is read in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[repr(u8)]
-pub enum Lang {
-    /// German.
-    De = 0,
-    /// English.
-    En = 1,
-    /// German and English mixed.
-    DeEn = 2,
-}
+pub use paigares_model::enums::{Lang, RegionKind};
+pub use paigares_model::reading::RegionHash;
 
 /// One stroke of a region.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,25 +25,6 @@ pub struct RegionMember<'a> {
     pub xf: Option<&'a [u8; 25]>,
     /// The stroke's current tool (after `ink_style`).
     pub tool: Tool,
-}
-
-/// A region input hash: BLAKE3 truncated to 128 bits.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct RegionHash(pub [u8; 16]);
-
-impl fmt::Display for RegionHash {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for b in self.0 {
-            write!(f, "{b:02x}")?;
-        }
-        Ok(())
-    }
-}
-
-impl fmt::Debug for RegionHash {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "RegionHash({self})")
-    }
 }
 
 /// The domain string at the start of every region hash input.
@@ -100,7 +55,7 @@ pub fn region_hash_input(
     let count = u32::try_from(sorted.len()).unwrap_or(u32::MAX);
     let mut input = Vec::with_capacity(DOMAIN.len() + 8 + sorted.len() * 43);
     input.extend_from_slice(DOMAIN);
-    input.extend_from_slice(&[kind as u8, lang as u8]);
+    input.extend_from_slice(&[kind.code(), lang.code()]);
     input.extend_from_slice(&crop_policy.to_le_bytes());
     input.extend_from_slice(&count.to_le_bytes());
     for m in sorted {

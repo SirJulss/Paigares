@@ -8,7 +8,7 @@
 //! NOTEBOOK  one per course, shared: meta (title, paper), sections,
 //!           page_index, trash                                       [`notebook`]
 //! PAGE      belongs to one course for life: meta (notebook), ink,
-//!           ink_author, ink_xf, ink_style                           [`page`]
+//!           ink_author, ink_xf, ink_style, readings, corrections    [`page`]
 //! PRIVATE   one per person, never shared: prefs, positions          [`private`]
 //! all       meta {kind, schema, created}, peers (peer -> {user, device})
 //! ```

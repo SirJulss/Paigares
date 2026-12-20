@@ -6,16 +6,28 @@
 //! ink_xf      StrokeId → [1] + six f32 LE (a b c d e f); absent = identity
 //! ink_style   StrokeId → [1] + 8 bytes (docs/api/test1.md, "Style override"); absent = the stroke's own
 //! meta.bg     {blob, page, rect}: a PDF page as the background (plan: `meta.bg?{blob, page, rect}`)
+//! readings    "<region hash, 32 hex>/<model id>" → ReadingV1 as a map
+//! corrections "<op>:<smallest anchor stroke id>:<correction id>" → {anchor, payload, by, at}
 //! ```
 //!
 //! A stroke is on the page while `ink` holds its id. `ink_xf` and `ink_style` entries without a
 //! stroke are leftovers of an undo that another window's change kept from applying in full;
 //! readers ignore them, and they apply again if the stroke comes back.
+//!
+//! Readings and corrections (plan "Datenmodell und Speicher"; architecture §4.5; ADR-0011) are
+//! plain map values written as a whole, like every other field. A reading of a format version
+//! this build does not know, and a correction with an op it does not know, stay in the document
+//! untouched and are left out by [`readings`] and [`corrections`]: additive changes of newer
+//! versions never make a page invalid.
 
 use loro::{LoroDoc, LoroValue};
 use paigares_model::ops::{Matrix, PageBackground};
+use paigares_model::reading::{
+    Anchor, Correction, CorrectionOp, READING_VERSION, ReadingV1, RegionHash, model_id_valid,
+};
 use paigares_model::wire::{STYLE_LEN, StyleOverride, XF_LEN};
-use paigares_model::{StrokeId, UserId};
+use paigares_model::{CorrectionId, StrokeId, UserId};
+use serde::{Deserialize, Serialize};
 
 use crate::key;
 use crate::value::{
@@ -30,6 +42,11 @@ pub const INK_AUTHOR: &str = "ink_author";
 pub const INK_XF: &str = "ink_xf";
 /// Root map: the style override of a stroke.
 pub const INK_STYLE: &str = "ink_style";
+
+/// Root map: what the models read, by region and model.
+pub const READINGS: &str = "readings";
+/// Root map: what the person corrected.
+pub const CORRECTIONS: &str = "corrections";
 
 /// `meta.bg`: the page's PDF background.
 pub const BG: &str = "bg";
@@ -193,6 +210,323 @@ pub fn strokes(doc: &LoroDoc) -> Vec<(StrokeId, StoredStroke)> {
     out
 }
 
+// ---------------------------------------------------------------------------------------------
+// Readings
+// ---------------------------------------------------------------------------------------------
+
+/// Largest stored reading or correction of a version or op this build does not know, in
+/// [`weight`] units (about bytes). Known ones have their own, tighter limits.
+pub const FOREIGN_VALUE_MAX: usize = 256 * 1024;
+
+/// The key of a reading: `"<region hash>/<model id>"`.
+pub fn reading_key(region: RegionHash, model: &str) -> String {
+    format!("{region}/{model}")
+}
+
+/// The region and the model of a reading key; `None` unless it has exactly that form.
+pub fn parse_reading_key(key: &str) -> Option<(RegionHash, &str)> {
+    let (region, model) = key.split_once('/')?;
+    let region = RegionHash::parse(region)?;
+    model_id_valid(model).then_some((region, model))
+}
+
+/// The stored form of a reading, or what is wrong with it ([`ReadingV1::check`]).
+pub fn encode_reading(reading: &ReadingV1) -> Result<LoroValue, crate::DocError> {
+    reading
+        .check()
+        .map_err(|reason| crate::DocError::Encode(reason.to_owned()))?;
+    to_value(reading)
+}
+
+/// The format version of a stored reading: its `v`, if the value is a map with one.
+fn reading_version(value: &LoroValue) -> Option<i64> {
+    match value {
+        LoroValue::Map(m) => match m.get("v") {
+            Some(LoroValue::I64(v)) => Some(*v),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// What is wrong with an entry of `readings`, if anything. A reading of a newer format version
+/// passes as long as its key has the form and it stays below [`FOREIGN_VALUE_MAX`].
+pub fn check_reading(key: &str, value: &LoroValue) -> Result<(), &'static str> {
+    let (_, model) = parse_reading_key(key).ok_or("the key is not <region hash>/<model id>")?;
+    let version = reading_version(value).ok_or("the reading is not a map with a version")?;
+    if version < i64::from(READING_VERSION) {
+        return Err("the reading has no known version");
+    }
+    if version > i64::from(READING_VERSION) {
+        return if weight(value, FOREIGN_VALUE_MAX) > FOREIGN_VALUE_MAX {
+            Err("the reading is too large")
+        } else {
+            Ok(())
+        };
+    }
+    let reading: ReadingV1 = from_value(value).ok_or("the reading has the wrong shape")?;
+    reading.check()?;
+    if reading.model != model {
+        return Err("the reading names another model than its key");
+    }
+    Ok(())
+}
+
+/// Reads a stored reading; `None` unless it is a valid reading of version 1 under its own key.
+pub fn decode_reading(key: &str, value: &LoroValue) -> Option<(RegionHash, ReadingV1)> {
+    if reading_version(value) != Some(i64::from(READING_VERSION)) {
+        return None;
+    }
+    check_reading(key, value).ok()?;
+    let (region, _) = parse_reading_key(key)?;
+    Some((region, from_value(value)?))
+}
+
+/// Stores a reading under its region and model. Storing the value the key already holds
+/// records no operation.
+pub fn put_reading(
+    doc: &LoroDoc,
+    region: RegionHash,
+    reading: &ReadingV1,
+) -> Result<(), crate::DocError> {
+    let value = encode_reading(reading)?;
+    crate::value::map_set(
+        doc,
+        READINGS,
+        &reading_key(region, &reading.model),
+        Some(&value),
+    )
+}
+
+/// Every reading of the page this build understands, sorted by region, then model.
+pub fn readings(doc: &LoroDoc) -> Vec<(RegionHash, ReadingV1)> {
+    let mut out: Vec<(RegionHash, ReadingV1)> = map_entries(doc, READINGS)
+        .into_iter()
+        .filter_map(|(key, value)| decode_reading(&key, &value))
+        .collect();
+    out.sort_by(|a, b| (a.0, &a.1.model).cmp(&(b.0, &b.1.model)));
+    out
+}
+
+/// The readings of one region, one per model, sorted by model.
+pub fn readings_of(doc: &LoroDoc, region: RegionHash) -> Vec<ReadingV1> {
+    readings(doc)
+        .into_iter()
+        .filter(|(r, _)| *r == region)
+        .map(|(_, reading)| reading)
+        .collect()
+}
+
+// ---------------------------------------------------------------------------------------------
+// Corrections
+// ---------------------------------------------------------------------------------------------
+
+/// A correction as the page holds it: its id and what it says.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StoredCorrection {
+    /// The correction's id: the last part of its key.
+    pub id: CorrectionId,
+    /// The correction.
+    pub correction: Correction,
+}
+
+/// The stored value of a correction; the op's name is in the key.
+#[derive(Serialize, Deserialize)]
+struct CorrectionEntry {
+    anchor: Anchor,
+    #[serde(default)]
+    payload: serde_json::Map<String, serde_json::Value>,
+    by: UserId,
+    at: u64,
+}
+
+/// The parts of a correction key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CorrectionKey<'a> {
+    /// The op's name (`reading`, `type`, `ink_only`, or one of a newer version).
+    pub op: &'a str,
+    /// The smallest stroke of the anchor.
+    pub stroke: StrokeId,
+    /// The correction's id.
+    pub id: CorrectionId,
+}
+
+/// The key of a correction: `"<op>:<smallest anchor stroke id>:<correction id>"`; `None` for
+/// an anchor without strokes.
+pub fn correction_key(correction: &Correction, id: CorrectionId) -> Option<String> {
+    let stroke = correction.anchor.key_stroke()?;
+    Some(format!("{}:{stroke}:{id}", correction.op.name()))
+}
+
+/// The parts of a correction key; `None` unless it has exactly that form (an op name of 1 to
+/// 24 lower-case letters and underscores, two canonical ids).
+pub fn parse_correction_key(key: &str) -> Option<CorrectionKey<'_>> {
+    let mut parts = key.split(':');
+    let (op, stroke, id) = (parts.next()?, parts.next()?, parts.next()?);
+    if parts.next().is_some()
+        || op.is_empty()
+        || op.len() > 24
+        || !op.bytes().all(|c| c.is_ascii_lowercase() || c == b'_')
+    {
+        return None;
+    }
+    Some(CorrectionKey {
+        op,
+        stroke: StrokeId(parse_id_key(stroke)?),
+        id: CorrectionId(parse_id_key(id)?),
+    })
+}
+
+/// The stored form of a correction, or what is wrong with it ([`Correction::check`]).
+pub fn encode_correction(correction: &Correction) -> Result<LoroValue, crate::DocError> {
+    correction
+        .check()
+        .map_err(|reason| crate::DocError::Encode(reason.to_owned()))?;
+    let encode = |e: serde_json::Error| crate::DocError::Encode(e.to_string());
+    let mut payload = match serde_json::to_value(&correction.op).map_err(encode)? {
+        serde_json::Value::Object(map) => map,
+        _ => serde_json::Map::new(),
+    };
+    payload.remove("op");
+    to_value(&CorrectionEntry {
+        anchor: correction.anchor.clone(),
+        payload,
+        by: correction.by,
+        at: correction.at,
+    })
+}
+
+fn known_op(name: &str) -> bool {
+    matches!(name, "reading" | "type" | "ink_only")
+}
+
+/// The op of a stored correction with a known name.
+fn decode_op(
+    name: &str,
+    mut payload: serde_json::Map<String, serde_json::Value>,
+) -> Option<CorrectionOp> {
+    payload.insert("op".to_owned(), serde_json::Value::from(name));
+    serde_json::from_value(serde_json::Value::Object(payload)).ok()
+}
+
+/// What is wrong with an entry of `corrections`, if anything. A correction with an op this
+/// build does not know passes as long as its key has the form, its anchor, author and time are
+/// there, and it stays below [`FOREIGN_VALUE_MAX`].
+pub fn check_correction(key: &str, value: &LoroValue) -> Result<(), &'static str> {
+    let parts =
+        parse_correction_key(key).ok_or("the key is not <op>:<stroke id>:<correction id>")?;
+    if weight(value, FOREIGN_VALUE_MAX) > FOREIGN_VALUE_MAX {
+        return Err("the correction is too large");
+    }
+    let entry: CorrectionEntry = from_value(value).ok_or("the correction has the wrong shape")?;
+    entry.anchor.check()?;
+    if entry.anchor.key_stroke() != Some(parts.stroke) {
+        return Err("the key does not name the anchor's smallest stroke");
+    }
+    if known_op(parts.op) {
+        let correction = Correction {
+            op: decode_op(parts.op, entry.payload).ok_or("the payload does not fit the op")?,
+            anchor: entry.anchor,
+            by: entry.by,
+            at: entry.at,
+        };
+        correction.check()?;
+    }
+    Ok(())
+}
+
+/// Reads a stored correction; `None` unless it is valid and its op is one this build knows.
+pub fn decode_correction(key: &str, value: &LoroValue) -> Option<StoredCorrection> {
+    let parts = parse_correction_key(key)?;
+    if !known_op(parts.op) {
+        return None;
+    }
+    check_correction(key, value).ok()?;
+    let entry: CorrectionEntry = from_value(value)?;
+    Some(StoredCorrection {
+        id: parts.id,
+        correction: Correction {
+            op: decode_op(parts.op, entry.payload)?,
+            anchor: entry.anchor,
+            by: entry.by,
+            at: entry.at,
+        },
+    })
+}
+
+/// Stores a correction under its key and answers the key.
+pub fn put_correction(
+    doc: &LoroDoc,
+    id: CorrectionId,
+    correction: &Correction,
+) -> Result<String, crate::DocError> {
+    let value = encode_correction(correction)?;
+    let key = correction_key(correction, id)
+        .ok_or_else(|| crate::DocError::Encode("the anchor has no strokes".to_owned()))?;
+    crate::value::map_set(doc, CORRECTIONS, &key, Some(&value))?;
+    Ok(key)
+}
+
+/// Removes a correction (the undo of making it); a key that is not there records no operation.
+pub fn remove_correction(doc: &LoroDoc, key: &str) -> Result<(), crate::DocError> {
+    crate::value::map_set(doc, CORRECTIONS, key, None)
+}
+
+/// Every correction of the page this build understands, oldest first (by time, then id).
+pub fn corrections(doc: &LoroDoc) -> Vec<StoredCorrection> {
+    let mut out: Vec<StoredCorrection> = map_entries(doc, CORRECTIONS)
+        .into_iter()
+        .filter_map(|(key, value)| decode_correction(&key, &value))
+        .collect();
+    out.sort_by_key(|c| (c.correction.at, c.id));
+    out
+}
+
+/// The corrections that count: of several with the same op on the same anchor stroke only the
+/// newest (by time, then the greater id). Sorted by anchor stroke, then op.
+pub fn winning_corrections(doc: &LoroDoc) -> Vec<StoredCorrection> {
+    let mut newest: std::collections::BTreeMap<(StrokeId, &'static str), StoredCorrection> =
+        std::collections::BTreeMap::new();
+    // Oldest first, so a later one replaces an earlier one.
+    for c in corrections(doc) {
+        if let Some(stroke) = c.correction.anchor.key_stroke() {
+            newest.insert((stroke, c.correction.op.name()), c);
+        }
+    }
+    newest.into_values().collect()
+}
+
+/// The rough size of a plain value: bytes of its texts, binaries and keys, 8 per number and
+/// container. Stops counting once it is above `stop`, so a huge value costs no more than a
+/// large one.
+pub fn weight(value: &LoroValue, stop: usize) -> usize {
+    fn walk(value: &LoroValue, total: &mut usize, stop: usize) {
+        if *total > stop {
+            return;
+        }
+        *total += 8;
+        match value {
+            LoroValue::String(s) => *total += s.len(),
+            LoroValue::Binary(b) => *total += b.len(),
+            LoroValue::List(items) => {
+                for item in items.iter() {
+                    walk(item, total, stop);
+                }
+            }
+            LoroValue::Map(map) => {
+                for (key, item) in map.iter() {
+                    *total += key.len();
+                    walk(item, total, stop);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut total = 0;
+    walk(value, &mut total, stop);
+    total
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -235,6 +569,288 @@ mod tests {
         assert!(!background_valid(&PageBackground { page: 0, ..bg }));
         let flat = PageRect { h: 0.0, ..bg.rect };
         assert!(!background_valid(&PageBackground { rect: flat, ..bg }));
+    }
+
+    fn sid(n: u128) -> StrokeId {
+        StrokeId(paigares_model::Id::from_u128(n))
+    }
+
+    fn reading(model: &str, text: &str) -> ReadingV1 {
+        use paigares_model::reading::{Alt, ReadBy};
+        use paigares_model::{Lang, RegionKind};
+        ReadingV1 {
+            v: READING_VERSION,
+            text: text.to_owned(),
+            conf: 88,
+            tok: vec![97, 70, 96],
+            alts: vec![Alt {
+                text: "x^3".to_owned(),
+                conf: 12,
+            }],
+            model: model.to_owned(),
+            prompt: 2,
+            kernel: 1,
+            kind: RegionKind::Math,
+            lang: Lang::DeEn,
+            by: ReadBy::Server,
+            at: 1_797_400_000_000,
+            ms: 1500,
+        }
+    }
+
+    fn correction(op: CorrectionOp, first: u128, at: u64) -> Correction {
+        use paigares_model::ops::PageRect;
+        Correction {
+            op,
+            anchor: Anchor {
+                strokes: vec![sid(first), sid(first + 1)],
+                bbox: PageRect {
+                    x: 80.0,
+                    y: 100.0,
+                    w: 300.0,
+                    h: 42.5,
+                },
+                hash: RegionHash([3; 16]),
+            },
+            by: UserId(paigares_model::Id::from_u128(1)),
+            at,
+        }
+    }
+
+    fn cid(n: u128) -> CorrectionId {
+        CorrectionId(paigares_model::Id::from_u128(n))
+    }
+
+    #[test]
+    fn readings_round_trip_through_a_page() {
+        let doc = crate::new_page(paigares_model::DocId::default()).unwrap();
+        let region = RegionHash([0xa1; 16]);
+        let other = RegionHash([0x02; 16]);
+        let small = reading("qwen3.5-0.8b-q4_k_m", "x^2");
+        let large = reading("qwen3.5-2b-q8_0", r"x^{2}");
+        put_reading(&doc, region, &large).unwrap();
+        put_reading(&doc, region, &small).unwrap();
+        put_reading(&doc, other, &small).unwrap();
+        doc.commit();
+        assert_eq!(map_len(&doc, READINGS), 3);
+        assert_eq!(
+            readings(&doc),
+            [
+                (other, small.clone()),
+                (region, small.clone()),
+                (region, large.clone())
+            ]
+        );
+        assert_eq!(readings_of(&doc, region), [small.clone(), large.clone()]);
+        assert_eq!(
+            reading_key(region, &large.model),
+            format!("{}/qwen3.5-2b-q8_0", "a1".repeat(16))
+        );
+        // The same reading again records nothing.
+        let before = doc.oplog_vv();
+        put_reading(&doc, region, &large).unwrap();
+        doc.commit();
+        assert_eq!(doc.oplog_vv(), before);
+        assert!(crate::validate::check_doc(&doc, Some(crate::DocKind::Page)).is_ok());
+        // A reading that breaks its limits is never stored.
+        let mut bad = large;
+        bad.conf = 101;
+        assert!(put_reading(&doc, region, &bad).is_err());
+    }
+
+    #[test]
+    fn reading_entries_are_checked() {
+        let good = encode_reading(&reading("m-1", "x")).unwrap();
+        let key = reading_key(RegionHash([1; 16]), "m-1");
+        assert_eq!(check_reading(&key, &good), Ok(()));
+        for bad_key in [
+            "m-1",
+            "0101/m-1",
+            &format!("{}/M-1", "01".repeat(16)),
+            &format!("{}/", "01".repeat(16)),
+            &format!("{}/a/b", "01".repeat(16)),
+            &format!("{}/m-1", "0G".repeat(16)),
+        ] {
+            assert!(check_reading(bad_key, &good).is_err(), "{bad_key}");
+            assert_eq!(decode_reading(bad_key, &good), None);
+        }
+        // The key and the value name the same model.
+        let other = reading_key(RegionHash([1; 16]), "m-2");
+        assert!(check_reading(&other, &good).is_err());
+        assert!(check_reading(&key, &LoroValue::from("text")).is_err());
+        assert!(check_reading(&key, &LoroValue::from(vec![1u8, 2, 3])).is_err());
+
+        let with = |edit: &dyn Fn(&mut serde_json::Value)| {
+            let mut v = serde_json::to_value(reading("m-1", "x")).unwrap();
+            edit(&mut v);
+            LoroValue::from(v)
+        };
+        assert!(check_reading(&key, &with(&|v| v["conf"] = 300.into())).is_err());
+        assert!(check_reading(&key, &with(&|v| v["kind"] = "chart".into())).is_err());
+        assert!(check_reading(&key, &with(&|v| v["v"] = 0.into())).is_err());
+        assert!(check_reading(&key, &with(&|v| v["v"] = "1".into())).is_err());
+        // A field of a newer build is fine.
+        let extra = with(&|v| v["spans"] = serde_json::json!([[0, 2]]));
+        assert_eq!(check_reading(&key, &extra), Ok(()));
+        assert!(decode_reading(&key, &extra).is_some());
+        // A newer format version stays, unread, while it is not huge.
+        let newer = with(&|v| {
+            v["v"] = 2.into();
+            v["kind"] = "chart".into();
+        });
+        assert_eq!(check_reading(&key, &newer), Ok(()));
+        assert_eq!(decode_reading(&key, &newer), None);
+        let huge = with(&|v| {
+            v["v"] = 2.into();
+            v["text"] = "x".repeat(FOREIGN_VALUE_MAX).into();
+        });
+        assert!(check_reading(&key, &huge).is_err());
+    }
+
+    #[test]
+    fn corrections_round_trip_through_a_page() {
+        use paigares_model::BlockType;
+        let doc = crate::new_page(paigares_model::DocId::default()).unwrap();
+        let fix = correction(
+            CorrectionOp::Reading {
+                text: r"\alpha + \beta".to_owned(),
+            },
+            10,
+            2000,
+        );
+        let ty = correction(
+            CorrectionOp::Type {
+                block_type: BlockType::Code,
+            },
+            10,
+            1000,
+        );
+        let ink = correction(CorrectionOp::InkOnly, 20, 3000);
+        let key = put_correction(&doc, cid(1), &fix).unwrap();
+        assert_eq!(key, format!("reading:{}:{}", sid(10), cid(1)));
+        assert_eq!(
+            put_correction(&doc, cid(2), &ty).unwrap(),
+            format!("type:{}:{}", sid(10), cid(2))
+        );
+        assert_eq!(
+            put_correction(&doc, cid(3), &ink).unwrap(),
+            format!("ink_only:{}:{}", sid(20), cid(3))
+        );
+        doc.commit();
+        let stored = |id: u128, c: &Correction| StoredCorrection {
+            id: cid(id),
+            correction: c.clone(),
+        };
+        assert_eq!(
+            corrections(&doc),
+            [stored(2, &ty), stored(1, &fix), stored(3, &ink)],
+            "oldest first"
+        );
+        // The stored value keeps the op in the key and its fields in `payload`.
+        let raw = map_get(&doc, CORRECTIONS, &key).unwrap();
+        let raw = serde_json::Value::from(raw);
+        assert_eq!(
+            raw["payload"],
+            serde_json::json!({"text": r"\alpha + \beta"})
+        );
+        assert!(raw.get("op").is_none());
+        assert_eq!(raw["anchor"]["hash"], "03".repeat(16));
+        assert!(crate::validate::check_doc(&doc, Some(crate::DocKind::Page)).is_ok());
+
+        // A second correction of the same block: both stay, the newer one counts.
+        let again = correction(
+            CorrectionOp::Reading {
+                text: r"\alpha".to_owned(),
+            },
+            10,
+            2500,
+        );
+        put_correction(&doc, cid(4), &again).unwrap();
+        doc.commit();
+        assert_eq!(corrections(&doc).len(), 4);
+        assert_eq!(
+            winning_corrections(&doc),
+            [stored(4, &again), stored(2, &ty), stored(3, &ink)]
+        );
+        // Undo of the newer one brings the earlier one back.
+        remove_correction(&doc, &correction_key(&again, cid(4)).unwrap()).unwrap();
+        doc.commit();
+        assert_eq!(winning_corrections(&doc)[0], stored(1, &fix));
+    }
+
+    #[test]
+    fn correction_entries_are_checked() {
+        let fix = correction(
+            CorrectionOp::Reading {
+                text: "x".to_owned(),
+            },
+            10,
+            1,
+        );
+        let good = encode_correction(&fix).unwrap();
+        let key = correction_key(&fix, cid(1)).unwrap();
+        assert_eq!(check_correction(&key, &good), Ok(()));
+        for bad_key in [
+            format!("reading:{}", sid(10)),
+            format!("reading:{}:{}:x", sid(10), cid(1)),
+            format!("Reading:{}:{}", sid(10), cid(1)),
+            format!(":{}:{}", sid(10), cid(1)),
+            format!("reading:{}:{}", sid(10).to_string().to_lowercase(), cid(1)),
+            // Not the anchor's smallest stroke.
+            format!("reading:{}:{}", sid(11), cid(1)),
+            // The payload of another op.
+            format!("type:{}:{}", sid(10), cid(1)),
+        ] {
+            assert!(check_correction(&bad_key, &good).is_err(), "{bad_key}");
+            assert_eq!(decode_correction(&bad_key, &good), None);
+        }
+        let with = |edit: &dyn Fn(&mut serde_json::Value)| {
+            let mut v = serde_json::Value::from(good.clone());
+            edit(&mut v);
+            LoroValue::from(v)
+        };
+        assert!(check_correction(&key, &with(&|v| v["by"] = "nobody".into())).is_err());
+        assert!(check_correction(&key, &with(&|v| v["at"] = (-1).into())).is_err());
+        let no_strokes = with(&|v| v["anchor"]["strokes"] = serde_json::json!([]));
+        assert!(check_correction(&key, &no_strokes).is_err());
+        let no_text = with(&|v| v["payload"] = serde_json::json!({}));
+        assert!(check_correction(&key, &no_text).is_err());
+        let long = with(&|v| {
+            v["payload"]["text"] = "x"
+                .repeat(paigares_model::reading::READING_TEXT_MAX + 1)
+                .into();
+        });
+        assert!(check_correction(&key, &long).is_err());
+        // A correction that breaks its limits is never stored.
+        let mut unsorted = fix.clone();
+        unsorted.anchor.strokes.reverse();
+        assert!(encode_correction(&unsorted).is_err());
+
+        // An op of a newer build stays, unread.
+        let later = format!("split:{}:{}", sid(10), cid(1));
+        let split = with(&|v| v["payload"] = serde_json::json!({"at": 4}));
+        assert_eq!(check_correction(&later, &split), Ok(()));
+        assert_eq!(decode_correction(&later, &split), None);
+        let huge =
+            with(&|v| v["payload"] = serde_json::json!({"x": "y".repeat(FOREIGN_VALUE_MAX)}));
+        assert!(check_correction(&later, &huge).is_err());
+        // An ink-only correction needs no payload at all.
+        let ink = correction(CorrectionOp::InkOnly, 10, 1);
+        let ink_key = correction_key(&ink, cid(2)).unwrap();
+        let bare = with(&|v| {
+            v.as_object_mut().unwrap().remove("payload");
+        });
+        assert_eq!(check_correction(&ink_key, &bare), Ok(()));
+        assert_eq!(decode_correction(&ink_key, &bare).unwrap().correction, ink);
+    }
+
+    #[test]
+    fn weight_stops_counting() {
+        let big = LoroValue::from(vec![LoroValue::from("x".repeat(1000)); 100]);
+        assert!(weight(&big, usize::MAX) > 100_000);
+        let stopped = weight(&big, 5000);
+        assert!(stopped > 5000 && stopped < 8000, "{stopped}");
+        assert_eq!(weight(&LoroValue::from(7), 100), 8);
     }
 
     #[test]

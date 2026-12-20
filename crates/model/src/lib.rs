@@ -20,6 +20,11 @@
 //! - [`pdf`]: PDF slides: the import, blob reads and the text of PDF pages.
 //! - [`search`]: the search query, its hits and the PDF text it indexes.
 //! - [`hub`]: the home server's account, pairing and device commands (hub role only).
+//! - [`reading`]: readings and corrections as they are stored in a page, the region hash, and the
+//!   operations of the Reinschrift panel and the reader.
+//! - [`ast`]: the typeset document of a section (`typeset.get`): one structure for the preview
+//!   and every export.
+//! - [`export`]: the export surface: what a section offers, where the file goes, the job.
 //! - [`wire`]: the bytes of that contract: the call frame and the ink batch v1.
 //!
 //! Rust returns error codes and parameters, never UI text; the UI translates `msg_key` with
@@ -28,18 +33,21 @@
 //! to these types. The crate builds for wasm32.
 
 pub mod api;
+pub mod ast;
 pub mod backup;
 pub mod cancel;
 pub mod capabilities;
 #[cfg(feature = "ts")]
 pub mod codegen;
 pub mod enums;
+pub mod export;
 mod hash;
 pub mod hub;
 pub mod id;
 pub mod import;
 pub mod ops;
 pub mod pdf;
+pub mod reading;
 pub mod search;
 pub mod wire;
 
@@ -47,15 +55,16 @@ pub use api::{ApiError, AuthMethod, ErrorCode, ErrorEnvelope, ErrorParam, Server
 pub use cancel::CancelToken;
 pub use capabilities::Capabilities;
 pub use enums::{
-    Accel, BlockType, CoreRole, Feature, Frequency, HighlighterId, InkId, InputKind, MarkKind,
-    PaperFormat, PaperPattern, ReadingRoute, RecognitionMode, Role, SectionKind, Subject, Tool,
-    WebMode,
+    Accel, BlockType, CoreRole, ExportFormat, Feature, Frequency, HighlighterId, InkId, InputKind,
+    Lang, MarkKind, PaperFormat, PaperPattern, ReadingRoute, RecognitionMode, RegionKind, Role,
+    SectionKind, Subject, Tool, TypesetView, WebMode,
 };
 pub use hash::{Hash, HashParseError};
 pub use id::{
-    CardId, CorrectionId, DeviceId, DocId, Id, IdGenerator, IdParseError, ItemId, MarkId, ReviewId,
-    SectionId, SessionId, StrokeId, UserId,
+    CardId, CorrectionId, DeviceId, DocId, Id, IdGenerator, IdParseError, ItemId, JobId, MarkId,
+    ReviewId, SectionId, SessionId, StrokeId, UserId,
 };
+pub use reading::RegionHash;
 
 /// The sync and RPC protocol version this build speaks.
 pub const PROTOCOL: u16 = 1;

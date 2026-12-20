@@ -1,0 +1,600 @@
+// The Test 3 part of the MockBackend: the Reinschrift panel, the reader and the export, on the
+// demo data and in every scenario the screen specs name.
+
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { BackendError } from './backend';
+import { demoBackend } from './demo';
+import { IdGenerator } from './id';
+import { MOCK_SCENARIOS, MockBackend, type MockScenario } from './mock';
+import type { ApiEvent, Block, DocId, SectionId } from './model';
+import { encodeSyntheticStroke } from './stroke';
+import { segment, sourceOf } from './typeset-demo';
+import { encodeInkBatch } from './wire';
+
+const NOW = 1_765_584_000_000;
+const ids = new IdGenerator();
+
+/** The demo with the newest lecture of its first course: the one with readings to check. */
+async function demo(scenario?: MockScenario, language: 'de' | 'en' = 'de') {
+  const api = demoBackend(language, { now: () => NOW, ...(scenario ? { scenario } : {}) });
+  const { session } = await api.call('session.open', {});
+  const { courses } = await api.call('library.list', {});
+  const course = courses[0];
+  if (!course?.last_lecture) throw new Error('the demo has courses');
+  const section = course.last_lecture.id;
+  const doc = () => api.call('typeset.get', { course: course.id, section });
+  return { api, session, course: course.id, section, doc };
+}
+
+async function rejects(p: Promise<unknown>): Promise<BackendError> {
+  try {
+    await p;
+  } catch (e) {
+    expect(e).toBeInstanceOf(BackendError);
+    return e as BackendError;
+  }
+  throw new Error('expected a rejection');
+}
+
+const flush = () => new Promise((r) => setTimeout(r, 0));
+const toCheck = (blocks: Block[]) =>
+  blocks.filter((b) => b.status === 'uncertain' || b.status === 'parse_error');
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe('typeset.get', () => {
+  it('answers the lecture with its blocks in page order, linked to their strokes', async () => {
+    const { api, course, section, doc } = await demo();
+    const d = await doc();
+    expect(d.course.title).toBe('Theoretische Informatik');
+    expect(d.section).toMatchObject({ id: section, kind: 'lecture', number: 8 });
+    expect(d.blocks.length).toBeGreaterThan(11);
+
+    const { pages } = await api.call('page.list', { course, section });
+    const numbers = d.blocks.map((b) => b.page_number);
+    expect(numbers).toEqual([...numbers].sort((a, b) => a - b));
+    expect(new Set(d.blocks.map((b) => b.key)).size).toBe(d.blocks.length);
+    const seen = new Set<string>();
+    for (const b of d.blocks) {
+      expect(pages[b.page_number - 1]?.id).toBe(b.page);
+      expect(b.strokes.length).toBeGreaterThan(0);
+      expect(b.strokes).toEqual([...b.strokes].sort());
+      expect(b.region).toMatch(/^[0-9a-f]{32}$/);
+      expect(b.bbox.w).toBeGreaterThanOrEqual(0);
+      for (const id of b.strokes) {
+        expect(seen.has(id)).toBe(false);
+        seen.add(id);
+      }
+    }
+    // Every status of a lecture someone reads is "read" or "uncertain" here.
+    expect(new Set(d.blocks.map((b) => b.status))).toEqual(new Set(['read', 'uncertain']));
+    for (const b of d.blocks) {
+      expect(b.content.kind === 'math' || b.content.kind === 'text').toBe(true);
+      expect(b.origin).toMatchObject({ model: 'qwen3.5-2b-q8_0', corrected: false });
+    }
+  });
+
+  it('has seven readings to check in the demo lecture, three of them the same', async () => {
+    const { doc } = await demo();
+    const uncertain = toCheck((await doc()).blocks);
+    expect(uncertain).toHaveLength(7);
+    for (const b of uncertain) {
+      expect(b.status).toBe('uncertain');
+      expect(b.tok_conf.some((c) => c < 75)).toBe(true);
+      expect(b.alts.length).toBeGreaterThan(0);
+      expect(b.alts.length).toBeLessThanOrEqual(3);
+      expect(b.uncertain.length).toBe(1);
+      const source = sourceOf(b.content);
+      for (const span of b.uncertain) {
+        expect(span.start).toBeLessThan(span.end);
+        expect(span.end).toBeLessThanOrEqual(source.length);
+      }
+    }
+    const same = uncertain.filter((b) => sourceOf(b.content) === '\\delta(q_0, 3) = q_0');
+    expect(same).toHaveLength(3);
+    expect(sourceOf(must(same[0]).content).slice(12, 13)).toBe('3');
+    expect(must(same[0]).uncertain).toEqual([{ start: 12, end: 13 }]);
+  });
+
+  it('reads in the language of the demo and marks nothing in other lectures', async () => {
+    const { api, course, doc } = await demo(undefined, 'en');
+    expect((await doc()).blocks[0]?.content).toEqual({
+      kind: 'text',
+      inlines: [{ kind: 'text', text: 'Finite automata' }],
+    });
+    const { sections } = await api.call('course.get', { course });
+    const other = must(sections.find((s) => s.number === 7));
+    const d = await api.call('typeset.get', { course, section: other.id });
+    expect(d.blocks.length).toBeGreaterThan(0);
+    expect(toCheck(d.blocks)).toHaveLength(0);
+    // A lecture without ink has no blocks: "Noch nichts zu lesen."
+    const blank = must(sections.find((s) => s.number === 3));
+    expect((await api.call('typeset.get', { course, section: blank.id })).blocks).toEqual([]);
+  });
+
+  it('shows a slide as a figure before the ink of its page', async () => {
+    const api = new MockBackend({ now: () => NOW });
+    const { session } = await api.call('session.open', {});
+    const created = await api.call('course.create', {
+      session,
+      id: ids.next(),
+      section: ids.next(),
+      title: 'Analysis',
+    });
+    const token = api.dropPdf('folien.pdf', new TextEncoder().encode('%PDF-1.7 mock'));
+    await api.call('pdf.import', {
+      session,
+      token,
+      course: created.course,
+      section: created.section,
+      new_lecture: false,
+      pages: [{ w: 960, h: 540 }],
+    });
+    const d = await api.call('typeset.get', { course: created.course, section: created.section });
+    expect(d.blocks).toHaveLength(1);
+    expect(d.blocks[0]).toMatchObject({
+      key: `slide:${created.page}`,
+      block_type: 'figure',
+      status: 'confirmed',
+      strokes: [],
+      content: { kind: 'slide', background: { page: 1 } },
+    });
+  });
+});
+
+describe('corrections', () => {
+  it('accepts an uncertain reading, with undo', async () => {
+    const { api, session, course, section, doc } = await demo();
+    const events: ApiEvent[] = [];
+    api.events([{ topic: 'course', course }], (e) => events.push(e));
+    const block = must(toCheck((await doc()).blocks)[0]);
+    const shown = sourceOf(block.content);
+    const applied = await api.call('reading.accept', {
+      session,
+      page: block.page,
+      anchor: block.strokes,
+    });
+    expect(applied).toEqual({
+      undo: { can_undo: true, can_redo: false },
+      pages: [],
+      in_trash: false,
+    });
+    await flush();
+    expect(events).toContainEqual({
+      type: 'readings_changed',
+      course,
+      section,
+      page: block.page,
+      session,
+    });
+
+    const after = must((await doc()).blocks.find((b) => b.key === block.key));
+    expect(after.status).toBe('confirmed');
+    expect(sourceOf(after.content)).toBe(shown);
+    expect(after.uncertain).toEqual([]);
+    expect(after.origin?.corrected).toBe(true);
+    expect(toCheck((await doc()).blocks)).toHaveLength(6);
+
+    const undone = await api.call('edit.undo', { session });
+    expect(undone.applied).toBe(true);
+    expect(undone.location).toMatchObject({ at: 'page', page: block.page });
+    expect(toCheck((await doc()).blocks)).toHaveLength(7);
+    await api.call('edit.redo', { session });
+    expect(toCheck((await doc()).blocks)).toHaveLength(6);
+  });
+
+  it('corrects a reading and offers the same fix for the same wrong readings', async () => {
+    const { api, session, doc } = await demo();
+    const wrong = '\\delta(q_0, 3) = q_0';
+    const right = '\\delta(q_0, \\varepsilon) = q_0';
+    const same = (await doc()).blocks.filter((b) => sourceOf(b.content) === wrong);
+    const block = must(same[0]);
+    expect(block.alts[0]?.text).toBe(right);
+
+    const corrected = await api.call('reading.correct', {
+      session,
+      page: block.page,
+      anchor: block.strokes,
+      text: right,
+    });
+    expect(corrected).toEqual({ same_count: 2, undo: { can_undo: true, can_redo: false } });
+    let after = must((await doc()).blocks.find((b) => b.key === block.key));
+    expect(after).toMatchObject({
+      status: 'confirmed',
+      content: { kind: 'math', tex: right, display: true },
+      alts: [{ text: wrong, conf: 0 }],
+      tok_conf: [],
+    });
+
+    // One tap, one undo step for all of them.
+    const all = await api.call('reading.correct_same', {
+      session,
+      page: block.page,
+      anchor: block.strokes,
+    });
+    expect(all.count).toBe(2);
+    let blocks = (await doc()).blocks;
+    expect(blocks.filter((b) => sourceOf(b.content) === right)).toHaveLength(3);
+    expect(toCheck(blocks)).toHaveLength(4);
+    expect(
+      (await api.call('reading.correct_same', { session, page: block.page, anchor: block.strokes }))
+        .count,
+    ).toBe(0);
+
+    await api.call('edit.undo', { session });
+    blocks = (await doc()).blocks;
+    expect(blocks.filter((b) => sourceOf(b.content) === right)).toHaveLength(1);
+    expect(toCheck(blocks)).toHaveLength(6);
+    await api.call('edit.undo', { session });
+    after = must((await doc()).blocks.find((b) => b.key === block.key));
+    expect(after.status).toBe('uncertain');
+    expect(sourceOf(after.content)).toBe(wrong);
+
+    // A correction that changes nothing unusual offers nothing.
+    const plain = must((await doc()).blocks.find((b) => b.status === 'read'));
+    const again = await api.call('reading.correct', {
+      session,
+      page: plain.page,
+      anchor: plain.strokes,
+      text: 'x',
+    });
+    expect(again.same_count).toBe(0);
+  });
+
+  it('reads a block as another type', async () => {
+    const { api, session, doc } = await demo();
+    const block = must((await doc()).blocks.find((b) => b.block_type === 'math'));
+    const tex = sourceOf(block.content);
+    await api.call('reading.set_type', {
+      session,
+      page: block.page,
+      anchor: block.strokes,
+      block_type: 'code',
+    });
+    const after = must((await doc()).blocks.find((b) => b.strokes[0] === block.strokes[0]));
+    expect(after.block_type).toBe('code');
+    expect(after.key).not.toBe(block.key);
+    expect(after.content).toEqual({ kind: 'text', inlines: [{ kind: 'text', text: tex }] });
+    await api.call('edit.undo', { session });
+    expect(must((await doc()).blocks.find((b) => b.key === block.key)).block_type).toBe('math');
+  });
+
+  it('rejects what the contract rejects', async () => {
+    const { api, session, doc } = await demo();
+    const block = must((await doc()).blocks[0]);
+    const base = { session, page: block.page, anchor: block.strokes };
+    let e = await rejects(api.call('reading.accept', { ...base, anchor: [] }));
+    expect([e.code, e.msgKey]).toEqual(['bad_request', 'error.bad_arguments']);
+    e = await rejects(api.call('reading.accept', { ...base, anchor: [ids.next()] }));
+    expect([e.code, e.msgKey]).toEqual(['not_found', 'error.block_not_found']);
+    e = await rejects(api.call('reading.accept', { ...base, page: ids.next() }));
+    expect([e.code, e.msgKey]).toEqual(['not_found', 'error.page_not_found']);
+    e = await rejects(api.call('reading.correct', { ...base, text: 'x'.repeat(16 * 1024 + 1) }));
+    expect([e.code, e.msgKey]).toEqual(['bad_request', 'error.reading_too_long']);
+    e = await rejects(api.call('reading.accept', { ...base, session: ids.next() }));
+    expect(e.msgKey).toBe('error.session_unknown');
+    expect(await api.call('reading.retry', { page: block.page, anchor: [] })).toBeNull();
+  });
+});
+
+describe('the reader', () => {
+  it('is ready by default and off when the setting says so', async () => {
+    const { api, doc } = await demo();
+    expect(await api.call('reader.status', {})).toEqual({
+      state: 'ready',
+      model: 'qwen3.5-2b-q8_0',
+      server: false,
+    });
+    const prefs = await api.call('prefs.set', { reader: 'off' });
+    expect(prefs.reader).toBe('off');
+    expect(await api.call('reader.status', {})).toEqual({ state: 'off' });
+    expect(new Set((await doc()).blocks.map((b) => b.status))).toEqual(new Set(['unread']));
+  });
+
+  it.each([
+    ['no-reader', { state: 'off' }],
+    ['no-model', { state: 'no_model', model: 'qwen3.5-2b-q8_0', size: 2_680_000_000 }],
+    ['reader-offline', { state: 'offline' }],
+  ] as const)('%s: the blocks wait as ink', async (scenario, status) => {
+    const { api, session, doc } = await demo(scenario);
+    expect(await api.call('reader.status', {})).toEqual(status);
+    const blocks = (await doc()).blocks;
+    expect(blocks.length).toBeGreaterThan(0);
+    for (const b of blocks) {
+      expect(b.status).toBe('unread');
+      expect(b.content).toEqual({ kind: 'ink' });
+      expect(b.origin).toBeUndefined();
+    }
+    // Nothing to confirm on a block nobody read.
+    const block = must(blocks[0]);
+    const e = await rejects(
+      api.call('reading.accept', { session, page: block.page, anchor: block.strokes }),
+    );
+    expect([e.code, e.msgKey]).toEqual(['conflict', 'error.reading_missing']);
+    // The person can still type the LaTeX themselves.
+    await api.call('reading.correct', {
+      session,
+      page: block.page,
+      anchor: block.strokes,
+      text: 'a^2 + b^2',
+    });
+    expect((await doc()).blocks[0]).toMatchObject({ status: 'confirmed' });
+  });
+
+  it('no-model: the download brings the reader, and the lecture hears of it', async () => {
+    vi.useFakeTimers();
+    const { api, course, doc } = await demo('no-model');
+    const events: ApiEvent[] = [];
+    api.events([{ topic: 'reader' }, { topic: 'course', course }], (e) => events.push(e));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await api.call('reader.download', {})).toBeNull();
+    expect(await api.call('reader.status', {})).toMatchObject({ state: 'downloading', done: 0 });
+    await vi.advanceTimersByTimeAsync(5000);
+    const states = events.flatMap((e) => (e.type === 'reader_changed' ? [e.status.state] : []));
+    expect(states).toEqual(['downloading', 'downloading', 'downloading', 'downloading', 'ready']);
+    expect(events.some((e) => e.type === 'readings_changed')).toBe(true);
+    expect(await api.call('reader.status', {})).toMatchObject({ state: 'ready' });
+    expect((await doc()).blocks.every((b) => b.status !== 'unread')).toBe(true);
+    // With a reader there is nothing to download.
+    expect(await api.call('reader.download', {})).toBeNull();
+    expect(await api.call('reader.status', {})).toMatchObject({ state: 'ready' });
+  });
+
+  it('reads new ink after a moment, while somebody watches the lecture', async () => {
+    vi.useFakeTimers();
+    let now = NOW;
+    const api = new MockBackend({ now: () => now });
+    const { session } = await api.call('session.open', {});
+    const c = await api.call('course.create', {
+      session,
+      id: ids.next(),
+      section: ids.next(),
+      title: 'Logik',
+    });
+    const events: ApiEvent[] = [];
+    api.events([{ topic: 'course', course: c.course }], (e) => events.push(e));
+    const stroke = encodeSyntheticStroke({
+      tool: 'fountain',
+      colour: 0,
+      width: 240,
+      t0: NOW,
+      dur: 100,
+      points: [
+        [100, 100],
+        [180, 110],
+      ],
+    });
+    await api.call('ink.add', {
+      session,
+      page: c.page,
+      payload: encodeInkBatch({ page: c.page, rev: 0, records: [{ id: ids.next(), stroke }] }),
+    });
+    const get = () => api.call('typeset.get', { course: c.course, section: c.section });
+    expect((await get()).blocks.map((b) => [b.status, b.content.kind])).toEqual([
+      ['reading', 'ink'],
+    ]);
+    now += 1600;
+    await vi.advanceTimersByTimeAsync(1600);
+    expect(events).toContainEqual({
+      type: 'readings_changed',
+      course: c.course,
+      section: c.section,
+      page: c.page,
+    });
+    expect((await get()).blocks.map((b) => b.status)).toEqual(['read']);
+  });
+});
+
+describe('scenarios of the panel', () => {
+  it('latex-invalid: the first block to check cannot be typeset', async () => {
+    const { doc } = await demo('latex-invalid');
+    const check = toCheck((await doc()).blocks);
+    expect(check).toHaveLength(7);
+    expect(check.map((b) => b.status)).toEqual([
+      'parse_error',
+      ...Array.from({ length: 6 }, () => 'uncertain'),
+    ]);
+    expect(must(check[0]).content).toEqual({
+      kind: 'math',
+      tex: '\\frac{n(n+1)}{2',
+      display: true,
+    });
+  });
+
+  it('typeset-fail: the document cannot be shown, everything else works', async () => {
+    const { api, course, section, doc } = await demo('typeset-fail');
+    const e = await rejects(doc());
+    expect([e.code, e.retryable]).toEqual(['internal', true]);
+    expect((await api.call('page.list', { course, section })).pages.length).toBe(3);
+  });
+
+  it('knows every scenario the specs name', () => {
+    expect([...MOCK_SCENARIOS].sort()).toEqual([
+      'export',
+      'export-typesetfail',
+      'export-writefail',
+      'latex-invalid',
+      'no-model',
+      'no-reader',
+      'reader-offline',
+      'typeset-fail',
+    ]);
+  });
+});
+
+describe('export', () => {
+  async function chosen(
+    api: MockBackend,
+    format: 'study_pdf' | 'ink_pdf' | 'png' | 'tex_zip',
+    pages: number,
+    name = 'Theoretische Informatik, Vorlesung 8',
+  ) {
+    const choice = await api.call('export.choose', { format, pages, name });
+    if (choice.choice !== 'target') throw new Error('the mock never cancels');
+    return choice;
+  }
+
+  /** Runs an export of all pages to its end and answers its events. */
+  async function run(scenario: MockScenario | undefined, format: 'study_pdf' | 'ink_pdf' | 'png') {
+    vi.useFakeTimers();
+    const { api, course, section } = await demo(scenario);
+    const info = await api.call('export.info', { course, section });
+    const pages = info.pages.map((p) => p.id);
+    const events: ApiEvent[] = [];
+    api.events([{ topic: 'exports' }], (e) => events.push(e));
+    await vi.advanceTimersByTimeAsync(0);
+    const { target, name } = await chosen(api, format, pages.length);
+    const { job } = await api.call('export.run', { course, section, pages, format, target });
+    await vi.advanceTimersByTimeAsync(10_000);
+    return { api, course, section, pages, events, job, name };
+  }
+
+  it('says what a lecture offers', async () => {
+    const { api, course, section } = await demo();
+    const info = await api.call('export.info', { course, section });
+    expect(info.course_title).toBe('Theoretische Informatik');
+    expect(info.section).toMatchObject({ kind: 'lecture', number: 8 });
+    expect(info.paper).toEqual({ pattern: 'grid', format: 'a4' });
+    expect(info.pages).toEqual((await api.call('page.list', { course, section })).pages);
+    expect(info.unchecked).toBe(7);
+  });
+
+  it('names the file by format and page count', async () => {
+    const { api } = await demo();
+    expect(await chosen(api, 'study_pdf', 3)).toEqual({
+      choice: 'target',
+      target: { kind: 'memory', name: 'Theoretische Informatik, Vorlesung 8.pdf' },
+      name: 'Theoretische Informatik, Vorlesung 8.pdf',
+    });
+    expect((await chosen(api, 'png', 1)).name).toMatch(/\.png$/);
+    expect((await chosen(api, 'png', 3)).name).toMatch(/\.zip$/);
+    expect((await chosen(api, 'tex_zip', 3)).name).toMatch(/\.zip$/);
+    expect((await chosen(api, 'ink_pdf', 1, ' a/b:c ')).name).toBe('a-b-c.pdf');
+    const e = await rejects(api.call('export.choose', { format: 'png', pages: 1, name: '  ' }));
+    expect([e.code, e.msgKey]).toEqual(['bad_request', 'error.export_name']);
+  });
+
+  it('reports each page, then the file, which can be read', async () => {
+    const { api, events, job, name, pages } = await run(undefined, 'ink_pdf');
+    expect(events.slice(0, -1)).toEqual(
+      pages.map((_, i) => ({ type: 'export_progress', job, done: i + 1, total: pages.length })),
+    );
+    const done = must(events.at(-1));
+    expect(done).toMatchObject({
+      type: 'export_done',
+      job,
+      format: 'ink_pdf',
+      name,
+      pages: pages.length,
+      skipped: [],
+    });
+    const bytes = await api.call('export.read', { job, offset: 0, len: 1 << 20 });
+    expect(done.type === 'export_done' && done.size).toBe(bytes.length);
+    expect(new TextDecoder().decode(bytes)).toContain(name);
+    expect((await api.call('export.read', { job, offset: bytes.length, len: 10 })).length).toBe(0);
+    const e = await rejects(api.call('export.read', { job: ids.next(), offset: 0, len: 10 }));
+    expect([e.code, e.msgKey]).toEqual(['not_found', 'error.export_not_found']);
+  });
+
+  it('export: takes long enough for the progress card, and can be cancelled', async () => {
+    vi.useFakeTimers();
+    const { api, course, section } = await demo('export');
+    const pages = (await api.call('export.info', { course, section })).pages.map((p) => p.id);
+    const events: ApiEvent[] = [];
+    api.events([{ topic: 'exports' }], (e) => events.push(e));
+    await vi.advanceTimersByTimeAsync(0);
+    const { target } = await chosen(api, 'png', pages.length);
+    const args = { course, section, pages, format: 'png', target } as const;
+    const { job } = await api.call('export.run', args);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(events).toEqual([{ type: 'export_progress', job, done: 1, total: 3 }]);
+    // One export at a time.
+    const busy = await rejects(api.call('export.run', args));
+    expect([busy.code, busy.msgKey]).toEqual(['conflict', 'error.export_running']);
+
+    expect(await api.call('export.cancel', { job })).toBeNull();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(events.at(-1)).toMatchObject({ type: 'export_failed', job, reason: 'cancelled' });
+    expect(events.some((e) => e.type === 'export_done')).toBe(false);
+    await rejects(api.call('export.read', { job, offset: 0, len: 10 }));
+    // Cancelling again, or something unknown, changes nothing.
+    expect(await api.call('export.cancel', { job })).toBeNull();
+    // And the next export runs.
+    const next = await api.call('export.run', args);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(events.at(-1)).toMatchObject({ type: 'export_done', job: next.job });
+  });
+
+  it('export-writefail: the file cannot be saved', async () => {
+    const { events, job } = await run('export-writefail', 'ink_pdf');
+    expect(events.at(-1)).toMatchObject({ type: 'export_failed', job, reason: 'write' });
+  });
+
+  it('export-typesetfail: the study PDF fails, the handwriting PDF works', async () => {
+    const study = await run('export-typesetfail', 'study_pdf');
+    expect(study.events).toHaveLength(1);
+    expect(study.events[0]).toMatchObject({
+      type: 'export_failed',
+      job: study.job,
+      format: 'study_pdf',
+      reason: 'typeset',
+    });
+    vi.useRealTimers();
+    const ink = await run('export-typesetfail', 'ink_pdf');
+    expect(ink.events.at(-1)).toMatchObject({ type: 'export_done', format: 'ink_pdf' });
+  });
+
+  it('checks the pages of an export', async () => {
+    const { api, course, section } = await demo();
+    const pages = (await api.call('export.info', { course, section })).pages.map((p) => p.id);
+    const { target } = await chosen(api, 'png', 1);
+    const base = { course, section, format: 'png', target } as const;
+    let e = await rejects(api.call('export.run', { ...base, pages: [] }));
+    expect([e.code, e.msgKey]).toEqual(['bad_request', 'error.export_no_pages']);
+    e = await rejects(api.call('export.run', { ...base, pages: [ids.next()] }));
+    expect([e.code, e.msgKey]).toEqual(['not_found', 'error.page_not_found']);
+    e = await rejects(api.call('export.run', { ...base, pages: [must(pages[0]), must(pages[0])] }));
+    expect(e.code).toBe('not_found');
+    e = await rejects(
+      api.call('export.run', { ...base, pages, target: { kind: 'file', token: 'ab'.repeat(16) } }),
+    );
+    expect([e.code, e.msgKey]).toEqual(['not_found', 'error.file_token']);
+  });
+
+  it('remembers the format, the panel and the reader as preferences', async () => {
+    const api = new MockBackend();
+    expect(await api.call('prefs.get', {})).toMatchObject({
+      reader: 'auto',
+      typeset_view: 'auto',
+      export_format: 'study_pdf',
+    });
+    const prefs = await api.call('prefs.set', { export_format: 'png', typeset_view: 'full' });
+    expect(prefs).toMatchObject({ reader: 'auto', typeset_view: 'full', export_format: 'png' });
+  });
+});
+
+describe('the stand-in segmentation', () => {
+  const box = (y: number, h = 10) => ({ x: 10, y, w: 100, h });
+  it('cuts at blank bands and skips highlighter strokes', () => {
+    const blocks = segment([
+      { id: 'c', box: box(200), highlighter: false },
+      { id: 'b', box: box(105), highlighter: false },
+      { id: 'a', box: box(100), highlighter: false },
+      { id: 'h', box: box(100, 300), highlighter: true },
+    ]);
+    expect(blocks.map((b) => b.strokes)).toEqual([['a', 'b'], ['c']]);
+    expect(blocks[0]?.bbox).toEqual({ x: 10, y: 100, w: 100, h: 15 });
+    expect(segment([])).toEqual([]);
+  });
+});
+
+function must<T>(value: T | null | undefined): T {
+  if (value === null || value === undefined) throw new Error('missing value');
+  return value;
+}
+
+// Type-level: the ids of the contract are plain strings on the wire.
+const _ids: [DocId, SectionId] = ['', ''];
+void _ids;

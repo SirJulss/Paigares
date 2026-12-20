@@ -9,6 +9,43 @@
 export type Accel = 'cpu' | 'vulkan' | 'cuda' | 'metal' | 'opencl';
 
 /**
+ * One alternative of a reading or a block.
+ */
+export type Alt = {
+  /**
+   * The text (LaTeX for formulas).
+   */
+  text: string;
+  /**
+   * Confidence 0 to 100.
+   */
+  conf: number;
+};
+
+/**
+ * What a correction or a mark hangs on: the strokes of a block when it was made.
+ *
+ * After the ink is segmented again, a correction belongs to the block that holds at least half
+ * of the anchor's strokes that still exist, or else to the block whose bounding box covers at
+ * least half of `bbox`. While that block's region hash differs from `hash`, the ink changed
+ * since the correction: it stays and the block carries the hint.
+ */
+export type Anchor = {
+  /**
+   * The member strokes, sorted, without repeats: 1 to [`ANCHOR_STROKES_MAX`].
+   */
+  strokes: Array<StrokeId>;
+  /**
+   * Their bounding box in page units, after transforms.
+   */
+  bbox: PageRect;
+  /**
+   * The region input hash of the block at the time.
+   */
+  hash: RegionHash;
+};
+
+/**
  * An API error.
  */
 export type ApiError = {
@@ -105,6 +142,94 @@ export type ApiEvent =
        * The window it was dropped on (its label).
        */
       window: string;
+    }
+  | {
+      type: 'readings_changed';
+      /**
+       * The course.
+       */
+      course: DocId;
+      /**
+       * The section of the page.
+       */
+      section: SectionId;
+      /**
+       * The page.
+       */
+      page: DocId;
+      /**
+       * The session whose command changed it; absent for the reader and for sync.
+       */
+      session?: SessionId | null;
+    }
+  | {
+      type: 'reader_changed';
+      /**
+       * The new state, as `reader.status` answers it.
+       */
+      status: ReaderStatus;
+    }
+  | {
+      type: 'export_progress';
+      /**
+       * The job.
+       */
+      job: JobId;
+      /**
+       * Pages done.
+       */
+      done: number;
+      /**
+       * Pages in total.
+       */
+      total: number;
+    }
+  | {
+      type: 'export_done';
+      /**
+       * The job.
+       */
+      job: JobId;
+      /**
+       * The format.
+       */
+      format: ExportFormat;
+      /**
+       * The file's name with extension, without the folder.
+       */
+      name: string;
+      /**
+       * Pages exported.
+       */
+      pages: number;
+      /**
+       * Page numbers (from 1, as in the section) that could not be drawn and are missing
+       * from the file ("Seite 7 ließ sich nicht zeichnen."); usually empty.
+       */
+      skipped: Array<number>;
+      /**
+       * The file's size in bytes; a target in memory is read with `export.read`.
+       */
+      size: number;
+    }
+  | {
+      type: 'export_failed';
+      /**
+       * The job.
+       */
+      job: JobId;
+      /**
+       * The format.
+       */
+      format: ExportFormat;
+      /**
+       * Why; the UI picks its message by this.
+       */
+      reason: ExportFailure;
+      /**
+       * The details, for the log.
+       */
+      error: ApiError;
     };
 
 /**
@@ -184,6 +309,77 @@ export type BlobRead = {
    */
   len: number;
 };
+
+/**
+ * One block of the document.
+ */
+export type Block = {
+  /**
+   * The block's key for the UI: stable while its smallest stroke and its type stay
+   * (architecture §4.5), unique within the document. Opaque: the UI only compares it.
+   */
+  key: string;
+  /**
+   * The page the block is on.
+   */
+  page: DocId;
+  /**
+   * The page's number in the section, from 1 ("Seite 4").
+   */
+  page_number: number;
+  /**
+   * The block's type, after `type` corrections.
+   */
+  block_type: BlockType;
+  /**
+   * Its bounding box on the page in page units, after transforms.
+   */
+  bbox: PageRect;
+  /**
+   * Its member strokes, sorted; empty for a slide. They are the `anchor` of the `reading.*`
+   * commands, and the strokes the UI highlights and crops.
+   */
+  strokes: Array<StrokeId>;
+  /**
+   * The region input hash of its strokes; absent for a slide.
+   */
+  region?: RegionHash | null;
+  /**
+   * Where it stands.
+   */
+  status: BlockStatus;
+  /**
+   * What it shows. A block that is `uncertain` or `parse_error` carries its reading here, so
+   * the panel can show and edit it; the export goes by the status and writes ink.
+   */
+  content: Content;
+  /**
+   * Confidence per token of the reading it shows, 0 to 100; empty without a reading or
+   * after a correction.
+   */
+  tok_conf: Array<number>;
+  /**
+   * The uncertain parts of the source text, for the dotted underline, in order and without
+   * overlap. Empty when the reading carries no positions: the UI then underlines the whole
+   * block while its status is `uncertain`.
+   */
+  uncertain: Array<Span>;
+  /**
+   * Up to 3 alternatives, best first: other readings of the model, and the reading a
+   * correction of another person replaced.
+   */
+  alts: Array<Alt>;
+  /**
+   * Where the shown text comes from; absent for ink and slides without a reading.
+   */
+  origin?: Origin | null;
+};
+
+/**
+ * Where a block stands between ink and typeset text.
+ */
+export type BlockStatus =
+  'unread' | 'reading' | 'read' | 'uncertain' | 'confirmed' | 'parse_error' | 'unreadable';
 
 /**
  * The type of a derived block. Blocks are computed by `paigares-geom` and never synced, but a
@@ -276,9 +472,74 @@ export type Capabilities = {
 export type CardId = string;
 
 /**
+ * What a block shows.
+ */
+export type Content =
+  | {
+      kind: 'text';
+      /**
+       * The pieces in reading order.
+       */
+      inlines: Array<Inline>;
+    }
+  | {
+      kind: 'math';
+      /**
+       * The LaTeX source.
+       */
+      tex: string;
+      /**
+       * A displayed formula (its own line), not an inline one.
+       */
+      display: boolean;
+    }
+  | { kind: 'ink' }
+  | {
+      kind: 'slide';
+      /**
+       * The PDF page.
+       */
+      background: PageBackground;
+    };
+
+/**
  * The role a core runs in.
  */
 export type CoreRole = 'device' | 'hub';
+
+/**
+ * A correction: an op on an anchor, by a person, at a time.
+ */
+export type Correction = {
+  /**
+   * The block it was made on.
+   */
+  anchor: Anchor;
+  /**
+   * Who made it.
+   */
+  by: UserId;
+  /**
+   * When, in ms since the Unix epoch.
+   */
+  at: number;
+} & (
+  | {
+      op: 'reading';
+      /**
+       * The text, at most [`READING_TEXT_MAX`] bytes.
+       */
+      text: string;
+    }
+  | {
+      op: 'type';
+      /**
+       * The type.
+       */
+      block_type: BlockType;
+    }
+  | { op: 'ink_only' }
+);
 
 /**
  * A correction of a reading or a block.
@@ -524,9 +785,65 @@ export type DeviationKind =
 export type DeviceId = string;
 
 /**
+ * The typeset document of one section: its heading and its blocks in page order, top to
+ * bottom on each page.
+ */
+export type Doc = {
+  /**
+   * The course.
+   */
+  course: DocCourse;
+  /**
+   * The section.
+   */
+  section: DocSection;
+  /**
+   * The blocks. Empty for a section without ink, slides or images ("Noch nichts zu
+   * lesen.").
+   */
+  blocks: Array<Block>;
+};
+
+/**
+ * The course a [`Doc`] belongs to.
+ */
+export type DocCourse = {
+  /**
+   * The course.
+   */
+  id: DocId;
+  /**
+   * Its name: the first heading of the document.
+   */
+  title: string;
+};
+
+/**
  * A Loro document: a library, notebook (course), page or private document.
  */
 export type DocId = string;
+
+/**
+ * The section a [`Doc`] shows: "Vorlesung 8" with its date.
+ */
+export type DocSection = {
+  /**
+   * The section.
+   */
+  id: SectionId;
+  /**
+   * Its kind.
+   */
+  kind: SectionKind;
+  /**
+   * Its number within the course and kind, from 1.
+   */
+  number: number;
+  /**
+   * Its date, in ms since the Unix epoch (when it was created).
+   */
+  date: number;
+};
 
 /**
  * What the eraser takes.
@@ -585,6 +902,213 @@ export type ErrorEnvelope = {
  * A value for an error message.
  */
 export type ErrorParam = number | string;
+
+/**
+ * Stops a running export (Abbrechen) and removes the half-written file. The job ends with
+ * `export_failed` and the reason `cancelled`. A job that is unknown or already over changes
+ * nothing.
+ */
+export type ExportCancel = {
+  /**
+   * The job.
+   */
+  job: JobId;
+};
+
+/**
+ * Asks where the file of an export goes, before the export runs. The desktop app opens the
+ * system save dialog with the suggested name and the folder used last for exports (else the
+ * downloads folder); this call answers when the person closed it. Where there is no dialog
+ * (web UI), it answers a target in memory at once.
+ *
+ * The core appends the extension ([`ExportFormat::file_extension`]) and turns characters a
+ * file system forbids into hyphens. Errors: `bad_request` `error.export_name` for an empty
+ * name or one above [`EXPORT_NAME_MAX`] characters.
+ */
+export type ExportChoose = {
+  /**
+   * The format.
+   */
+  format: ExportFormat;
+  /**
+   * How many pages are selected: several PNG pages are one zip.
+   */
+  pages: number;
+  /**
+   * The suggested file name without extension, in the UI language ("Theoretische
+   * Informatik, Vorlesung 8, Handschrift").
+   */
+  name: string;
+};
+
+/**
+ * What the person chose.
+ */
+export type ExportChosen =
+  | { choice: 'cancelled' }
+  | {
+      choice: 'target';
+      /**
+       * The target for `export.run`.
+       */
+      target: ExportTarget;
+      /**
+       * The file's name with extension, without the folder: the toast names it.
+       */
+      name: string;
+    };
+
+/**
+ * Why an export ended without its file.
+ */
+export type ExportFailure = 'cancelled' | 'write' | 'typeset' | 'other';
+
+/**
+ * An export format. Test 3 offers the study PDF, the handwriting PDF, PNG images and the LaTeX
+ * project (`docs/screens/export.md`); the others follow with their features.
+ */
+export type ExportFormat =
+  | 'tex'
+  | 'tex_zip'
+  | 'typst'
+  | 'markdown'
+  | 'anki'
+  | 'study_pdf'
+  | 'ink_pdf'
+  | 'png'
+  | 'submission_pdf'
+  | 'archive';
+
+/**
+ * Asks what a section offers for export.
+ *
+ * Errors: `not_found` `error.course_not_found` or `error.section_not_found`.
+ */
+export type ExportInfo = {
+  /**
+   * The course.
+   */
+  course: DocId;
+  /**
+   * The section.
+   */
+  section: SectionId;
+};
+
+/**
+ * What a section offers for export.
+ */
+export type ExportOverview = {
+  /**
+   * The course's name, for the file name ("Theoretische Informatik, Vorlesung 8").
+   */
+  course_title: string;
+  /**
+   * The section with kind and number.
+   */
+  section: SectionRef;
+  /**
+   * The course's paper; the thumbnails draw it.
+   */
+  paper: Paper;
+  /**
+   * The pages not in the trash, in order, as `page.list` answers them. The section is empty
+   * for the surface when no page has strokes or a background.
+   */
+  pages: Array<PageSummary>;
+  /**
+   * Blocks of the section whose reading is unchecked and would appear as handwriting in a
+   * typeset format ("3 Lesarten sind ungeprüft und erscheinen als Handschrift.").
+   */
+  unchecked: number;
+};
+
+/**
+ * Reads bytes of a finished export whose target is memory, like `blob.read`: at most `len`
+ * and at most [`crate::pdf::BLOB_READ_MAX`], fewer at the end, none past it. The core keeps
+ * the newest finished export in memory, until the next one starts.
+ *
+ * Errors: `not_found` `error.export_not_found` for an unknown job, one that is not done, or
+ * one that went to a file.
+ */
+export type ExportRead = {
+  /**
+   * The job.
+   */
+  job: JobId;
+  /**
+   * The first byte.
+   */
+  offset: number;
+  /**
+   * How many bytes.
+   */
+  len: number;
+};
+
+/**
+ * Starts an export of pages of one section. Answers at once; the job runs off the core's
+ * queue and reports through events. Not part of the undo journal: it changes no notes.
+ *
+ * - `pages` are pages of the section, not in the trash: 1 to [`EXPORT_PAGES_MAX`], no
+ *   repeats. They are exported in the section's order, whatever order they come in.
+ * - One export runs at a time; another one meanwhile is `conflict` `error.export_running`.
+ * - Errors: `bad_request` `error.export_no_pages` for none; `not_found`
+ *   `error.page_not_found` for a page that is not in the section; `not_found`
+ *   `error.file_token` for an unknown or used grant; `not_implemented`
+ *   `error.export_format` for a format this build does not write yet.
+ */
+export type ExportRun = {
+  /**
+   * The course.
+   */
+  course: DocId;
+  /**
+   * The section.
+   */
+  section: SectionId;
+  /**
+   * The pages to export.
+   */
+  pages: Array<DocId>;
+  /**
+   * The format.
+   */
+  format: ExportFormat;
+  /**
+   * Where the file goes.
+   */
+  target: ExportTarget;
+};
+
+/**
+ * A started export.
+ */
+export type ExportStarted = {
+  /**
+   * The job: events and `export.cancel` name it.
+   */
+  job: JobId;
+};
+
+/**
+ * Where an export goes.
+ */
+export type ExportTarget =
+  | {
+      kind: 'file';
+      /**
+       * The grant from `export.choose`.
+       */
+      token: string;
+    }
+  | {
+      kind: 'memory';
+      /**
+       * The file's name with extension, as `export.choose` answered it.
+       */
+      name: string;
+    };
 
 /**
  * Optional server features reported in the capabilities.
@@ -917,6 +1441,25 @@ export type InkTransform = {
 };
 
 /**
+ * A piece of a text block.
+ */
+export type Inline =
+  | {
+      kind: 'text';
+      /**
+       * The text.
+       */
+      text: string;
+    }
+  | {
+      kind: 'math';
+      /**
+       * The LaTeX source.
+       */
+      tex: string;
+    };
+
+/**
  * Pen and touch hardware of a device, as far as the input layer can tell.
  */
 export type InputCaps = {
@@ -955,6 +1498,17 @@ export type InputKind = 'pen' | 'touch' | 'mouse' | 'synthetic';
  * An item on a page (photo, text box, code box, shape, template, link) or in a tray.
  */
 export type ItemId = string;
+
+/**
+ * A running export (`export.run`), valid in this process until it ends.
+ */
+export type JobId = string;
+
+/**
+ * The language a region is read in: the course's `lang` (architecture §4.2). Its code
+ * ([`Lang::code`]) is part of the region input hash.
+ */
+export type Lang = 'de' | 'en' | 'de+en';
 
 /**
  * The UI language.
@@ -1114,6 +1668,30 @@ export type NewPage = {
    * The section.
    */
   section: SectionId;
+};
+
+/**
+ * Where the text of a block comes from: the block sheet shows it (page, model, time, confirmed
+ * or unchecked).
+ */
+export type Origin = {
+  /**
+   * The model that read the block; absent when no reading exists for its ink.
+   */
+  model?: string | null;
+  /**
+   * When the shown text came into being: the time of the correction, else of the reading,
+   * in ms since the Unix epoch.
+   */
+  at: number;
+  /**
+   * The shown text is the person's: a correction or a confirmed reading.
+   */
+  corrected: boolean;
+  /**
+   * The ink changed since the correction ("Handschrift seit deiner Korrektur geändert").
+   */
+  ink_changed: boolean;
 };
 
 /**
@@ -1529,7 +2107,8 @@ export type PositionSet = {
 /**
  * The preferences. The person's own ones (appearance, themes, pens, eraser, gestures, handedness)
  * live in the private document and sync later; the device's ones (language, finger mode, pen
- * helper, pen seen) stay on this device.
+ * helper, pen seen, who reads the handwriting, the Reinschrift panel, the export format) stay
+ * on this device.
  */
 export type Prefs = {
   /**
@@ -1578,6 +2157,19 @@ export type Prefs = {
    * pen is down.
    */
   pen_seen: boolean;
+  /**
+   * "Handschrift lesen" (device): who reads this device's handwriting. `reader.status` says
+   * what comes of it.
+   */
+  reader: ReadingRoute;
+  /**
+   * The Reinschrift panel of the editor (device): closed, open or Vollbild.
+   */
+  typeset_view: TypesetView;
+  /**
+   * The export format used last (device); the export surface preselects it.
+   */
+  export_format: ExportFormat;
 };
 
 /**
@@ -1633,6 +2225,18 @@ export type PrefsSet = {
    * This device has reported a pen.
    */
   pen_seen?: boolean | null;
+  /**
+   * Who reads this device's handwriting.
+   */
+  reader?: ReadingRoute | null;
+  /**
+   * The Reinschrift panel: closed, open or Vollbild.
+   */
+  typeset_view?: TypesetView | null;
+  /**
+   * The export format used last.
+   */
+  export_format?: ExportFormat | null;
 };
 
 /**
@@ -1664,9 +2268,272 @@ export type QueueInfo = {
 };
 
 /**
+ * Downloads the model this device reads with (Modell laden). Answers once the download has
+ * started; progress and the end arrive as `reader_changed` events. Calling it again while it
+ * runs changes nothing.
+ */
+export type ReaderDownload = Record<symbol, never>;
+
+/**
+ * Who reads the handwriting of this device, after the setting "Handschrift lesen"
+ * (`Prefs::reader`). The Reinschrift panel shows one row for every state but `ready` and
+ * `starting`.
+ */
+export type ReaderStatus =
+  | { state: 'off' }
+  | {
+      state: 'no_model';
+      /**
+       * The model id from `models/manifest.toml`.
+       */
+      model: string;
+      /**
+       * The size of the download in bytes.
+       */
+      size: number;
+    }
+  | {
+      state: 'downloading';
+      /**
+       * The model id.
+       */
+      model: string;
+      /**
+       * Bytes loaded so far.
+       */
+      done: number;
+      /**
+       * Bytes in total.
+       */
+      size: number;
+    }
+  | { state: 'starting' }
+  | {
+      state: 'ready';
+      /**
+       * The model that reads.
+       */
+      model: string;
+      /**
+       * The home server reads, not this device.
+       */
+      server: boolean;
+    }
+  | { state: 'offline' };
+
+/**
+ * Asks who reads the handwriting of this device right now.
+ */
+export type ReaderStatusGet = Record<symbol, never>;
+
+/**
+ * Confirms the reading a block shows (Übernehmen): stores it as a `reading` correction with the
+ * shown text, so the block counts as confirmed and exports as typeset text. One undo step.
+ *
+ * Errors: `not_found` `error.block_not_found` when the strokes are not on the page or belong
+ * to no block; `conflict` `error.reading_missing` when the block shows no reading to confirm.
+ */
+export type ReadingAccept = {
+  /**
+   * The session.
+   */
+  session: SessionId;
+  /**
+   * The page.
+   */
+  page: DocId;
+  /**
+   * The block: its member strokes as `typeset.get` answered them ([`crate::ast::Block`]),
+   * 1 to [`ANCHOR_STROKES_MAX`]. The core builds the anchor (box and region hash) itself.
+   */
+  anchor: Array<StrokeId>;
+};
+
+/**
+ * Corrects the reading of a block: by picking an alternative or after "LaTeX bearbeiten". The
+ * UI saves only a source KaTeX parses. One undo step; the block counts as confirmed.
+ *
+ * Errors: as [`ReadingAccept`]; `bad_request` `error.reading_too_long` above
+ * [`READING_TEXT_MAX`] bytes.
+ */
+export type ReadingCorrect = {
+  /**
+   * The session.
+   */
+  session: SessionId;
+  /**
+   * The page.
+   */
+  page: DocId;
+  /**
+   * The block: its member strokes, as in [`ReadingAccept`].
+   */
+  anchor: Array<StrokeId>;
+  /**
+   * The corrected text.
+   */
+  text: string;
+};
+
+/**
+ * Applies the correction of a block to every other block of the course that shows the reading
+ * it replaced ("Gleiche Fehllesungen im Kurs korrigiert ein Tipp auf einmal"). One undo step
+ * over all pages it touches. Without a correction on the block, or with no such blocks, it
+ * changes nothing and answers 0.
+ */
+export type ReadingCorrectSame = {
+  /**
+   * The session.
+   */
+  session: SessionId;
+  /**
+   * The page of the corrected block.
+   */
+  page: DocId;
+  /**
+   * The corrected block: its member strokes.
+   */
+  anchor: Array<StrokeId>;
+};
+
+/**
+ * What `reading.correct` did.
+ */
+export type ReadingCorrected = {
+  /**
+   * Other blocks of the course that show the reading this correction replaced: the UI offers
+   * "Auch die {count} gleichen Lesarten im Kurs korrigieren" when it is above 0.
+   */
+  same_count: number;
+  /**
+   * The session's undo state.
+   */
+  undo: UndoState;
+};
+
+/**
+ * What `reading.correct_same` did.
+ */
+export type ReadingCorrectedSame = {
+  /**
+   * Blocks corrected.
+   */
+  count: number;
+  /**
+   * The session's undo state.
+   */
+  undo: UndoState;
+};
+
+/**
+ * Reads a block again that the reader gave up on ("Nicht lesbar" after two retries), or the
+ * whole page when `anchor` is empty. Changes no data, so it is not part of the undo journal.
+ */
+export type ReadingRetry = {
+  /**
+   * The page.
+   */
+  page: DocId;
+  /**
+   * The block: its member strokes; empty for every unreadable block of the page.
+   */
+  anchor: Array<StrokeId>;
+};
+
+/**
  * The device setting "Handschrift lesen".
  */
 export type ReadingRoute = 'auto' | 'device' | 'server' | 'off';
+
+/**
+ * Sets the type of a block ("Lesen als…": Text, Formel, Code and so on): a `type` correction.
+ * The block is read again as that type. One undo step.
+ */
+export type ReadingSetType = {
+  /**
+   * The session.
+   */
+  session: SessionId;
+  /**
+   * The page.
+   */
+  page: DocId;
+  /**
+   * The block: its member strokes.
+   */
+  anchor: Array<StrokeId>;
+  /**
+   * The type to read it as.
+   */
+  block_type: BlockType;
+};
+
+/**
+ * What a model read from one region, as it is stored in the page's `readings` map under
+ * `"<region hash>/<model>"` (architecture §4.5).
+ *
+ * It is stored as a plain map value through `paigares_doc::value::to_value`, like every other
+ * field of a document, not as CBOR bytes (plan, "Entscheidungen beim Bau", 20.12.2026).
+ * Unknown fields are ignored when reading, so later versions may add fields. A new
+ * [`RegionKind`] or [`Lang`], or any change an older build would misread, raises `v`; a build
+ * keeps a reading with a greater `v` untouched and does not show it.
+ */
+export type ReadingV1 = {
+  /**
+   * The format version: [`READING_VERSION`].
+   */
+  v: number;
+  /**
+   * The text after cleanup: LaTeX in KaTeX's dialect for formulas, plain text for lines and
+   * labels, source code for code. At most [`READING_TEXT_MAX`] bytes.
+   */
+  text: string;
+  /**
+   * Mean token probability times 100.
+   */
+  conf: number;
+  /**
+   * Confidence per token of the model's output, 0 to 100, in reading order; at most
+   * [`TOKENS_MAX`]. The source of the dotted underline.
+   */
+  tok: Array<number>;
+  /**
+   * Up to [`ALTS_MAX`] alternatives, best first.
+   */
+  alts: Array<Alt>;
+  /**
+   * The model id from `models/manifest.toml`; the same as in the key.
+   */
+  model: string;
+  /**
+   * The version of the prompt set.
+   */
+  prompt: number;
+  /**
+   * The segmentation kernel that cut the region (`paigares_geom::KERNEL`).
+   */
+  kernel: number;
+  /**
+   * What the region was read as.
+   */
+  kind: RegionKind;
+  /**
+   * The language it was read in.
+   */
+  lang: Lang;
+  /**
+   * Who read it.
+   */
+  by: string;
+  /**
+   * When, in ms since the Unix epoch.
+   */
+  at: number;
+  /**
+   * How long the model took, in ms.
+   */
+  ms: number;
+};
 
 /**
  * Who reads handwriting and how.
@@ -1712,6 +2579,20 @@ export type Redo = {
    */
   session: SessionId;
 };
+
+/**
+ * A region input hash: BLAKE3 truncated to 128 bits (`paigares_geom::region_hash` computes
+ * it). The text form is 32 lower-case hex digits.
+ */
+export type RegionHash = string;
+
+/**
+ * What kind of crop a region is read as. The code ([`RegionKind::code`]) is part of the region
+ * input hash, so a value never changes its number. The enum is closed on purpose: a reading
+ * with a kind this build does not know is a reading of a newer format version
+ * ([`crate::reading::ReadingV1`]).
+ */
+export type RegionKind = 'line' | 'math' | 'label' | 'code';
 
 /**
  * Where the restored item is now.
@@ -2080,6 +2961,21 @@ export type SessionOpened = {
 export type Severity = 'info' | 'source' | 'error';
 
 /**
+ * A range of a block's source text ([`Content::source`]), in UTF-16 code units as JavaScript
+ * counts them: `start` inclusive, `end` exclusive.
+ */
+export type Span = {
+  /**
+   * The first code unit.
+   */
+  start: number;
+  /**
+   * The code unit after the last.
+   */
+  end: number;
+};
+
+/**
  * Quota and usage of the signed-in person.
  */
 export type StorageCaps = {
@@ -2166,7 +3062,9 @@ export type Topic =
   | { topic: 'prefs' }
   | { topic: 'trash' }
   | { topic: 'status' }
-  | { topic: 'files' };
+  | { topic: 'files' }
+  | { topic: 'reader' }
+  | { topic: 'exports' };
 
 /**
  * The trash, most recently trashed first.
@@ -2305,6 +3203,28 @@ export type TypesetCaps = {
  * An in-process PDF engine.
  */
 export type TypesetEngine = 'typst';
+
+/**
+ * Reads the typeset document of one section (a lecture): the content of the Reinschrift panel.
+ *
+ * Errors: `not_found` `error.course_not_found` or `error.section_not_found`.
+ */
+export type TypesetGet = {
+  /**
+   * The course.
+   */
+  course: DocId;
+  /**
+   * The section.
+   */
+  section: SectionId;
+};
+
+/**
+ * The Reinschrift panel of the editor (`docs/screens/latex-panel.md`): the plan's views
+ * Handschrift, Beides and Reinschrift. A device setting.
+ */
+export type TypesetView = 'auto' | 'closed' | 'open' | 'full';
 
 /**
  * Undoes the session's last step.

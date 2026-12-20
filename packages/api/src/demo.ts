@@ -535,7 +535,7 @@ export function demoBackend(language: DemoLanguage, options: MockOptions = {}): 
   const base = options.now ?? Date.now;
   /** Set while seeding: the time the seeded rows are created at. */
   let at: number | undefined;
-  const mock = new DemoBackend({ ...options, now: () => at ?? base() });
+  const mock = new DemoBackend({ language, ...options, now: () => at ?? base() });
   const now = base();
   const shift = Math.floor((now - ANCHOR()) / WEEK_MS) * WEEK_MS;
   const time = ([y, mo, d, h, mi]: LecturePlan['at']) =>
@@ -566,6 +566,9 @@ export function demoBackend(language: DemoLanguage, options: MockOptions = {}): 
         return;
       }
       const { section, page: first } = mock.seedLecture(course, n, start);
+      // The newest lecture of Theoretische Informatik is the one with readings to check
+      // (docs/screens/latex-panel.md, "States").
+      if (c === 0 && n === plan.lectures.length) mock.seedToCheck(section);
       lecture.pages.forEach((p, k) => {
         const t0 = start + k * 25 * 60_000;
         const ink = drawPage(c * 1_000_003 + n * 101 + (k + 1) * 7919, k + 1, p, t0);

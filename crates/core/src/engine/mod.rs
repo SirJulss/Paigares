@@ -13,6 +13,7 @@
 //!   dropped from memory and read again from the backing, the journals are put back, and every
 //!   command of the group fails: memory never runs ahead of the disk.
 
+mod export;
 #[cfg(feature = "native")]
 mod import;
 mod ink;
@@ -22,7 +23,9 @@ pub(crate) use pdf::{copy_pdf, read_range};
 mod read;
 mod search;
 pub use search::SLICE_LINES;
+mod reader;
 mod sync;
+mod typeset;
 mod undo;
 mod write;
 
@@ -38,6 +41,7 @@ use paigares_model::ops::{
 };
 use paigares_model::wire::{Binary, CallFrame};
 use paigares_model::{ApiError, DocId, ErrorCode, Id, IdGenerator, SessionId, StrokeId, UserId};
+use paigares_model::{ExportFormat, ReadingRoute, TypesetView};
 use serde::{Deserialize, Serialize};
 
 use crate::backing::{Backing, BackingError, DocMeta, IndexDoc, Write};
@@ -66,6 +70,35 @@ struct DevicePrefs {
     finger_mode: FingerMode,
     pen_helper: PenHelper,
     pen_seen: bool,
+    reader: ReadingRoute,
+    typeset_view: TypesetView,
+    export_format: ExportFormat,
+}
+
+impl DevicePrefs {
+    /// The device's part of `prefs`.
+    fn of(prefs: &Prefs) -> DevicePrefs {
+        DevicePrefs {
+            language: prefs.language,
+            finger_mode: prefs.finger_mode,
+            pen_helper: prefs.pen_helper,
+            pen_seen: prefs.pen_seen,
+            reader: prefs.reader,
+            typeset_view: prefs.typeset_view,
+            export_format: prefs.export_format,
+        }
+    }
+
+    /// Overlays the device's part on `prefs`.
+    fn overlay(self, prefs: &mut Prefs) {
+        prefs.language = self.language;
+        prefs.finger_mode = self.finger_mode;
+        prefs.pen_helper = self.pen_helper;
+        prefs.pen_seen = self.pen_seen;
+        prefs.reader = self.reader;
+        prefs.typeset_view = self.typeset_view;
+        prefs.export_format = self.export_format;
+    }
 }
 
 /// A main replica in memory.
@@ -200,6 +233,13 @@ pub(crate) fn fail(code: ErrorCode, key: &str) -> ApiError {
 /// An unexpected failure inside the core. The text names keys and ids, never note content.
 pub(crate) fn internal(e: impl std::fmt::Display) -> ApiError {
     ApiError::new(ErrorCode::Internal).with_param("reason", e.to_string())
+}
+
+/// The answer of an operation whose handler is not built yet: `not_implemented` with the
+/// operation's name. The contract (`paigares_model::ops`) already holds it, so the UI can be
+/// built against it.
+pub(crate) fn not_built(command: &str) -> ApiError {
+    fail(ErrorCode::NotImplemented, "error.not_implemented").with_param("command", command)
 }
 
 fn storage(e: BackingError) -> ApiError {
@@ -1235,6 +1275,19 @@ impl Engine {
                 json(&())
             }
             Call::SearchRebuild(a) => json(&self.search_rebuild(a)?),
+            Call::TypesetGet(a) => json(&self.typeset_get(a)?),
+            Call::ReadingAccept(a) => json(&self.reading_accept(a)?),
+            Call::ReadingCorrect(a) => json(&self.reading_correct(a)?),
+            Call::ReadingCorrectSame(a) => json(&self.reading_correct_same(a)?),
+            Call::ReadingSetType(a) => json(&self.reading_set_type(a)?),
+            Call::ReadingRetry(a) => json(&self.reading_retry(a)?),
+            Call::ReaderStatusGet(_) => json(&self.reader_status()?),
+            Call::ReaderDownload(_) => json(&self.reader_download()?),
+            Call::ExportInfo(a) => json(&self.export_info(a)?),
+            Call::ExportChoose(a) => json(&self.export_choose(a)?),
+            Call::ExportRun(a) => json(&self.export_run(a)?),
+            Call::ExportCancel(a) => json(&self.export_cancel(a)?),
+            Call::ExportRead(a) => self.export_read(a).map(|Binary(b)| Reply::Bytes(b)),
         }
     }
 
@@ -1285,11 +1338,7 @@ impl Engine {
     fn prefs(&mut self) -> Result<Prefs, ApiError> {
         let mut prefs = Prefs::default();
         private::read_prefs(&self.doc(self.private)?, &mut prefs);
-        let d = self.device_prefs;
-        prefs.language = d.language;
-        prefs.finger_mode = d.finger_mode;
-        prefs.pen_helper = d.pen_helper;
-        prefs.pen_seen = d.pen_seen;
+        self.device_prefs.overlay(&mut prefs);
         Ok(prefs)
     }
 }

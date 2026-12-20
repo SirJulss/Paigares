@@ -15,6 +15,11 @@
 // - it reads no files: `dropPdf` stands in for a drop on the window and grants bytes in memory;
 //   their blob hash is a stand-in, not BLAKE3, and new slide pages get fresh ids instead of
 //   derived ones.
+// - Test 3 (the Reinschrift panel, the reader, the export): it has no segmentation kernel, no
+//   model and no writers. Blocks come from a stand-in segmentation and readings from a fixed
+//   list (typeset-demo.ts); corrections are kept per block, with undo; an export only counts
+//   its pages and keeps a small placeholder file. `MockOptions.scenario` puts it into the
+//   states the screen specs name (`?mock=no-reader` and so on).
 
 import { BackendError, type Backend, type Req, type Res } from './backend';
 import { LIMITS, OPS, type OpName } from './generated/api';
@@ -23,18 +28,25 @@ import type {
   ApiError,
   ApiEvent,
   Applied,
+  Block,
+  BlockType,
   CourseSummary,
+  Doc,
   DocId,
   ErrorCode,
   ErrorParam,
+  ExportFormat,
   InkDelta,
+  JobId,
   Location,
   Matrix,
   PageBackground,
   PageRect,
+  PageSummary,
   Paper,
   Position,
   Prefs,
+  ReaderStatus,
   SectionId,
   SectionKind,
   SectionRef,
@@ -50,6 +62,19 @@ import type {
 } from './model';
 import { strokeBounds, unionRect } from './stroke';
 import {
+  BROKEN_READING,
+  SAME_AT,
+  SAME_MISREADING,
+  UNCERTAIN_AT,
+  cannedReading,
+  contentOf,
+  segment,
+  sourceOf,
+  uncertain,
+  type CannedReading,
+  type Segment,
+} from './typeset-demo';
+import {
   decodeInkRequest,
   encodeInkBatch,
   isValidMatrix,
@@ -61,6 +86,33 @@ import {
 
 const DAY_MS = 86_400_000;
 
+/**
+ * A state of the Test 3 screens the mock can be put into (`?mock=<scenario>` on the demo data;
+ * `docs/screens/latex-panel.md` and `docs/screens/export.md`, "States"):
+ * - `latex-invalid`: the first uncertain block of the lecture to check carries a reading KaTeX
+ *   rejects (status `parse_error`);
+ * - `no-reader`: nobody reads (`reader.status` is `off`), every block waits as ink;
+ * - `no-model`: this device would read but has no model; `reader.download` loads it;
+ * - `reader-offline`: the home server reads and cannot be reached;
+ * - `typeset-fail`: `typeset.get` fails;
+ * - `export`: exports take long enough to show the progress card;
+ * - `export-writefail`: every export fails while writing its file;
+ * - `export-typesetfail`: exports of typeset formats fail in typesetting.
+ */
+export type MockScenario = (typeof MOCK_SCENARIOS)[number];
+
+/** Every {@link MockScenario}. */
+export const MOCK_SCENARIOS = [
+  'latex-invalid',
+  'no-reader',
+  'no-model',
+  'reader-offline',
+  'typeset-fail',
+  'export',
+  'export-writefail',
+  'export-typesetfail',
+] as const;
+
 /** Options of {@link MockBackend}. */
 export interface MockOptions {
   /** The clock; defaults to `Date.now`. */
@@ -69,6 +121,10 @@ export interface MockOptions {
   latencyMs?: number;
   /** The person writing; a fixed id by default. */
   user?: UserId;
+  /** The language of the stand-in readings; German by default. */
+  language?: 'de' | 'en';
+  /** A state of the Test 3 screens; none by default. */
+  scenario?: MockScenario;
 }
 
 interface CourseRow {
@@ -132,11 +188,27 @@ interface InkRow {
   author: UserId;
 }
 
+/**
+ * What the person said about a block, by `<page>/<smallest stroke of the block>`: the core
+ * keeps `reading` and `type` corrections in the page (crates/model/src/reading.rs).
+ */
+interface CorrectionRow {
+  page: DocId;
+  /** The corrected or confirmed source text. */
+  text?: string;
+  /** "Lesen als…". */
+  block_type?: BlockType;
+  /** The source the block showed before `text`, for "the same wrong readings". */
+  replaced?: string;
+  at: number;
+}
+
 interface Rows {
   course: CourseRow;
   section: SectionRow;
   page: PageRow;
   ink: InkRow;
+  correction: CorrectionRow;
 }
 
 type Table = keyof Rows;
@@ -185,6 +257,9 @@ export function defaultPrefs(): Prefs {
     finger_mode: 'auto',
     pen_helper: 'auto',
     pen_seen: false,
+    reader: 'auto',
+    typeset_view: 'auto',
+    export_format: 'study_pdf',
   };
 }
 
@@ -228,6 +303,14 @@ function eventTopic(event: ApiEvent): string {
       return 'trash';
     case 'file_dropped':
       return 'files';
+    case 'readings_changed':
+      return `course/${event.course}`;
+    case 'reader_changed':
+      return 'reader';
+    case 'export_progress':
+    case 'export_done':
+    case 'export_failed':
+      return 'exports';
   }
 }
 
@@ -273,11 +356,27 @@ export class MockBackend implements Backend {
   /** Granted files by token, oldest first (insertion order). */
   readonly #grants = new Map<string, MockFile>();
   readonly #blobs = new Map<string, Uint8Array>();
+  readonly #language: 'de' | 'en';
+  readonly #scenario: MockScenario | undefined;
+  readonly #corrections = new Map<string, CorrectionRow>();
+  /** Lectures whose readings include the uncertain ones (`seedToCheck`). */
+  readonly #toCheck = new Set<SectionId>();
+  /** The stand-in segmentation of a page, for its current rev. */
+  readonly #segments = new Map<DocId, { rev: number; segments: Segment[] }>();
+  /** Strokes written a moment ago, by page: their blocks are still "being read". */
+  readonly #fresh = new Map<DocId, { at: number; strokes: Set<StrokeId> }>();
+  /** The model download of `reader.download`, while it runs or after it finished. */
+  #download: { done: number; over: boolean } | undefined;
+  #export: MockExport | undefined;
+  /** The newest finished export, for `export.read`. */
+  #exported: { job: JobId; bytes: Uint8Array } | undefined;
 
   constructor(options: MockOptions = {}) {
     this.#now = options.now ?? Date.now;
     this.#latency = options.latencyMs ?? 0;
     this.#user = options.user ?? '01KCB0JR0000000000000000SR';
+    this.#language = options.language ?? 'de';
+    this.#scenario = options.scenario;
   }
 
   /**
@@ -443,26 +542,7 @@ export class MockBackend implements Backend {
         course,
         section: sectionRef(sec),
         paper: { ...c.paper },
-        pages: this.#livePages(section).map((p, i) => {
-          const ink = this.#ink.get(p.id);
-          const bottom = Math.max(
-            0,
-            ...[...(ink?.values() ?? [])].map((r) => {
-              const b = strokeBounds(r.stroke, r.xf);
-              return b ? b.y + b.h : 0;
-            }),
-          );
-          return {
-            id: p.id,
-            number: i + 1,
-            rev: this.#revs.get(p.id) ?? 0,
-            strokes: ink?.size ?? 0,
-            ink_bottom: bottom,
-            ...(p.background
-              ? { background: { ...p.background, rect: { ...p.background.rect } } }
-              : {}),
-          };
-        }),
+        pages: this.#pageSummaries(section),
       };
     },
     'page.trash': ({ session, page }) => {
@@ -801,7 +881,389 @@ export class MockBackend implements Backend {
       this.#session(session);
       return { documents: this.#courses.size };
     },
+
+    'typeset.get': ({ course, section }) => {
+      const c = this.#liveCourse(course);
+      const sec = this.#liveSection(course, section);
+      if (this.#scenario === 'typeset-fail') {
+        throw new BackendError({ code: 'internal', msg_key: 'error.internal', retryable: true });
+      }
+      const doc: Doc = {
+        course: { id: c.id, title: c.title },
+        section: { id: sec.id, kind: sec.kind, number: sec.number, date: sec.created_at },
+        blocks: this.#blocks(sec),
+      };
+      return doc;
+    },
+    'reading.accept': ({ session, page, anchor }) => {
+      const block = this.#blockAt(page, anchor, 'reading.accept');
+      const text = sourceOf(block.content);
+      if (text === '') throw fail('conflict', 'error.reading_missing');
+      return this.#applied(session, (put) =>
+        put('correction', correctionKey(block), { page, text, replaced: text, at: this.#now() }),
+      );
+    },
+    'reading.correct': ({ session, page, anchor, text }) => {
+      const s = this.#session(session);
+      if (new TextEncoder().encode(text).length > READING_TEXT_MAX) {
+        throw fail('bad_request', 'error.reading_too_long');
+      }
+      const block = this.#blockAt(page, anchor, 'reading.correct');
+      const replaced = this.#replacedBy(block);
+      const key = correctionKey(block);
+      const before = this.#corrections.get(key);
+      this.#tx(session, true, (put) =>
+        put('correction', key, { ...before, page, text, replaced, at: this.#now() }),
+      );
+      const same = replaced === text ? [] : this.#sameReadings(block, replaced);
+      return { same_count: same.length, undo: undoState(s) };
+    },
+    'reading.correct_same': ({ session, page, anchor }) => {
+      const s = this.#session(session);
+      const block = this.#blockAt(page, anchor, 'reading.correct_same');
+      const row = this.#corrections.get(correctionKey(block));
+      const { text, replaced } = row ?? {};
+      if (text === undefined || replaced === undefined || replaced === text) {
+        return { count: 0, undo: undoState(s) };
+      }
+      const same = this.#sameReadings(block, replaced);
+      this.#tx(session, true, (put) => {
+        for (const b of same) {
+          put('correction', correctionKey(b), { page: b.page, text, replaced, at: this.#now() });
+        }
+      });
+      return { count: same.length, undo: undoState(s) };
+    },
+    'reading.set_type': ({ session, page, anchor, block_type }) => {
+      const block = this.#blockAt(page, anchor, 'reading.set_type');
+      const key = correctionKey(block);
+      const before = this.#corrections.get(key);
+      return this.#applied(session, (put) =>
+        put('correction', key, { ...before, page, block_type, at: before?.at ?? this.#now() }),
+      );
+    },
+    'reading.retry': ({ page }) => {
+      this.#page(page);
+      return null;
+    },
+
+    'reader.status': () => this.#readerStatus(),
+    'reader.download': () => {
+      if (this.#readerStatus().state !== 'no_model') return null;
+      const total = MODEL_SIZE;
+      this.#download = { done: 0, over: false };
+      const step = () => {
+        const d = this.#download;
+        if (!d || d.over) return;
+        d.done = Math.min(total, d.done + total / 4);
+        d.over = d.done >= total;
+        this.#emit([{ type: 'reader_changed', status: this.#readerStatus() }]);
+        if (d.over) this.#announceReadings();
+        else setTimeout(step, DOWNLOAD_STEP_MS);
+      };
+      this.#emit([{ type: 'reader_changed', status: this.#readerStatus() }]);
+      setTimeout(step, DOWNLOAD_STEP_MS);
+      return null;
+    },
+
+    'export.info': ({ course, section }) => {
+      const c = this.#liveCourse(course);
+      const sec = this.#liveSection(course, section);
+      return {
+        course_title: c.title,
+        section: sectionRef(sec),
+        paper: { ...c.paper },
+        pages: this.#pageSummaries(section),
+        unchecked: this.#blocks(sec).filter(needsCheck).length,
+      };
+    },
+    'export.choose': ({ format, pages, name }) => {
+      // Characters a file system forbids become a hyphen (control characters too).
+      const clean = [...name.trim()]
+        .map((c) => ('\\/:*?"<>|'.includes(c) || c < ' ' ? '-' : c))
+        .join('');
+      if (clean === '' || [...clean].length > EXPORT_NAME_MAX) {
+        throw fail('bad_request', 'error.export_name');
+      }
+      // A browser has no save dialog: the file stays in memory and the UI downloads it.
+      const file = `${clean}.${fileExtension(format, pages)}`;
+      return { choice: 'target', target: { kind: 'memory', name: file }, name: file };
+    },
+    'export.run': ({ course, section, pages, format, target }) => {
+      this.#liveSection(course, section);
+      if (pages.length === 0) throw fail('bad_request', 'error.export_no_pages');
+      const live = this.#livePages(section).map((p) => p.id);
+      if (new Set(pages).size !== pages.length || pages.some((p) => !live.includes(p))) {
+        throw fail('not_found', 'error.page_not_found');
+      }
+      if (target.kind !== 'memory') throw fail('not_found', 'error.file_token');
+      if (this.#export) throw fail('conflict', 'error.export_running');
+      const job = this.newId();
+      const total = pages.length;
+      const run: MockExport = { job, format, timer: undefined };
+      this.#export = run;
+      const tick = Math.max(this.#scenario === 'export' ? 250 : 20, this.#latency / 3);
+      const failed = (reason: 'write' | 'typeset'): void => {
+        this.#export = undefined;
+        const error: ApiError = { code: 'internal', msg_key: 'error.internal', retryable: true };
+        this.#emit([{ type: 'export_failed', job, format, reason, error }]);
+      };
+      let done = 0;
+      const step = (): void => {
+        if (this.#export !== run) return;
+        if (this.#scenario === 'export-typesetfail' && TYPESET_FORMATS.includes(format)) {
+          return failed('typeset');
+        }
+        if (done === total) {
+          if (this.#scenario === 'export-writefail') return failed('write');
+          const bytes = new TextEncoder().encode(
+            `Paigares mock export\n${format}\n${target.name}\n${total} pages\n`,
+          );
+          this.#export = undefined;
+          this.#exported = { job, bytes };
+          this.#emit([
+            {
+              type: 'export_done',
+              job,
+              format,
+              name: target.name,
+              pages: total,
+              skipped: [],
+              size: bytes.length,
+            },
+          ]);
+          return;
+        }
+        done += 1;
+        this.#emit([{ type: 'export_progress', job, done, total }]);
+        run.timer = setTimeout(step, tick);
+      };
+      run.timer = setTimeout(step, tick);
+      return { job };
+    },
+    'export.cancel': ({ job }) => {
+      const run = this.#export;
+      if (!run || run.job !== job) return null;
+      clearTimeout(run.timer);
+      this.#export = undefined;
+      const error: ApiError = { code: 'conflict', msg_key: 'error.cancelled', retryable: false };
+      this.#emit([{ type: 'export_failed', job, format: run.format, reason: 'cancelled', error }]);
+      return null;
+    },
+    'export.read': ({ job, offset, len }) => {
+      const file = this.#exported;
+      if (!file || file.job !== job) throw fail('not_found', 'error.export_not_found');
+      const start = Math.min(offset, file.bytes.length);
+      const end = Math.min(file.bytes.length, start + Math.min(len, BLOB_READ_MAX));
+      return file.bytes.slice(start, end);
+    },
   };
+
+  // -------------------------------------------------------------------------------------------
+  // Test 3: blocks, readings, the reader
+  // -------------------------------------------------------------------------------------------
+
+  #pageSummaries(section: SectionId): PageSummary[] {
+    return this.#livePages(section).map((p, i) => {
+      const ink = this.#ink.get(p.id);
+      const bottom = Math.max(
+        0,
+        ...[...(ink?.values() ?? [])].map((r) => {
+          const b = strokeBounds(r.stroke, r.xf);
+          return b ? b.y + b.h : 0;
+        }),
+      );
+      return {
+        id: p.id,
+        number: i + 1,
+        rev: this.#revs.get(p.id) ?? 0,
+        strokes: ink?.size ?? 0,
+        ink_bottom: bottom,
+        ...(p.background
+          ? { background: { ...p.background, rect: { ...p.background.rect } } }
+          : {}),
+      };
+    });
+  }
+
+  /** Who reads, by scenario, the setting "Handschrift lesen" and the pretended download. */
+  #readerStatus(): ReaderStatus {
+    if (this.#prefs.reader === 'off' || this.#scenario === 'no-reader') return { state: 'off' };
+    if (this.#scenario === 'reader-offline') return { state: 'offline' };
+    if (this.#scenario === 'no-model' && !this.#download?.over) {
+      return this.#download
+        ? { state: 'downloading', model: MODEL, done: this.#download.done, size: MODEL_SIZE }
+        : { state: 'no_model', model: MODEL, size: MODEL_SIZE };
+    }
+    return { state: 'ready', model: MODEL, server: false };
+  }
+
+  /** Tells every open lecture that its readings changed (the reader came or went). */
+  #announceReadings(): void {
+    const events: ApiEvent[] = [];
+    for (const p of this.#pages.values()) {
+      if (p.trashed_at === null && (this.#ink.get(p.id)?.size ?? 0) > 0) {
+        events.push({ type: 'readings_changed', course: p.course, section: p.section, page: p.id });
+      }
+    }
+    this.#emit(events);
+  }
+
+  /** The stand-in segmentation of a page's ink. */
+  #segmentsOf(page: DocId): Segment[] {
+    const rev = this.#revs.get(page) ?? 0;
+    const cached = this.#segments.get(page);
+    if (cached?.rev === rev) return cached.segments;
+    const strokes = [...(this.#ink.get(page)?.entries() ?? [])].flatMap(([id, r]) => {
+      const box = strokeBounds(r.stroke, r.xf);
+      // Byte 2 of a stroke is its tool; 3 is the highlighter.
+      return box ? [{ id, box, highlighter: r.stroke[2] === 3 }] : [];
+    });
+    const segments = segment(strokes);
+    this.#segments.set(page, { rev, segments });
+    return segments;
+  }
+
+  /** The blocks of a lecture: per page its slide, then its ink from top to bottom. */
+  #blocks(sec: SectionRow): Block[] {
+    const reads = this.#readerStatus().state === 'ready';
+    const toCheck = this.#toCheck.has(sec.id);
+    const out: Block[] = [];
+    let index = 0;
+    this.#livePages(sec.id).forEach((p, i) => {
+      if (p.background) {
+        const background = { ...p.background, rect: { ...p.background.rect } };
+        out.push({
+          key: `slide:${p.id}`,
+          page: p.id,
+          page_number: i + 1,
+          block_type: 'figure',
+          bbox: { ...background.rect },
+          strokes: [],
+          status: 'confirmed',
+          content: { kind: 'slide', background },
+          tok_conf: [],
+          uncertain: [],
+          alts: [],
+        });
+      }
+      const fresh = this.#fresh.get(p.id);
+      const beingRead = fresh !== undefined && this.#now() - fresh.at < READ_MS;
+      for (const seg of this.#segmentsOf(p.id)) {
+        const at = index++;
+        let reading = cannedReading(this.#language, at);
+        let status: Block['status'] = 'read';
+        if (toCheck && UNCERTAIN_AT.includes(at)) {
+          status = 'uncertain';
+          reading = SAME_AT.includes(at) ? structuredClone(SAME_MISREADING) : uncertain(reading);
+          if (this.#scenario === 'latex-invalid' && at === UNCERTAIN_AT[0]) {
+            status = 'parse_error';
+            reading = structuredClone(BROKEN_READING);
+          }
+        }
+        const read = reads && !(beingRead && seg.strokes.some((id) => fresh.strokes.has(id)));
+        if (!read) status = reads ? 'reading' : 'unread';
+        out.push(this.#block(p, i + 1, seg, reading, status));
+      }
+    });
+    return out;
+  }
+
+  /** One block: its stand-in reading, unless the person corrected it. */
+  #block(
+    p: PageRow,
+    pageNumber: number,
+    seg: Segment,
+    reading: CannedReading,
+    status: Block['status'],
+  ): Block {
+    const first = seg.strokes[0] ?? '';
+    const row = this.#corrections.get(`${p.id}/${first}`);
+    const blockType = row?.block_type ?? reading.block_type;
+    const block: Block = {
+      key: `${first}:${blockType}`,
+      page: p.id,
+      page_number: pageNumber,
+      block_type: blockType,
+      bbox: { ...seg.bbox },
+      strokes: [...seg.strokes],
+      region: standInHash(new TextEncoder().encode(seg.strokes.join())).slice(0, 32),
+      status,
+      content: { kind: 'ink' },
+      tok_conf: [],
+      uncertain: [],
+      alts: [],
+    };
+    if (row?.text !== undefined) {
+      // A correction shows whoever reads or not: it is the person's own text.
+      block.status = 'confirmed';
+      block.content = contentOf(blockType, row.text);
+      block.origin = { model: MODEL, at: row.at, corrected: true, ink_changed: false };
+      if (row.replaced !== undefined && row.replaced !== row.text) {
+        block.alts = [{ text: row.replaced, conf: 0 }];
+      }
+      return block;
+    }
+    if (status === 'unread' || status === 'reading') return block;
+    const source = sourceOf(reading.content);
+    block.content = row?.block_type === undefined ? reading.content : contentOf(blockType, source);
+    block.tok_conf = reading.tok_conf;
+    block.alts = reading.alts;
+    block.origin = { model: MODEL, at: p.created_at, corrected: false, ink_changed: false };
+    if (status === 'uncertain') {
+      const span = differingSpan(source, reading.alts[0]?.text ?? source);
+      if (span) block.uncertain = [span];
+    }
+    return block;
+  }
+
+  /** The block of `page` that holds the first stroke of `anchor`. */
+  #blockAt(page: DocId, anchor: readonly StrokeId[], command: string): Block {
+    const p = this.#page(page);
+    if (anchor.length === 0 || anchor.length > ANCHOR_STROKES_MAX) {
+      throw fail('bad_request', 'error.bad_arguments', { command, reason: 'anchor' });
+    }
+    const sec = this.#sections.get(p.section);
+    const first = [...anchor].sort()[0] ?? '';
+    const block = sec
+      ? this.#blocks(sec).find((b) => b.page === page && b.strokes.includes(first))
+      : undefined;
+    if (!block) throw fail('not_found', 'error.block_not_found');
+    return block;
+  }
+
+  /** The source a correction of `block` replaces: what the model read there. */
+  #replacedBy(block: Block): string {
+    const row = this.#corrections.get(correctionKey(block));
+    return row?.replaced ?? sourceOf(block.content);
+  }
+
+  /**
+   * Other blocks of the course that still show the machine reading `source`. The stand-in
+   * readings repeat every dozen blocks, so the mock counts only uncertain ones; the core counts
+   * every block that shows the replaced reading.
+   */
+  #sameReadings(block: Block, source: string): Block[] {
+    if (source === '') return [];
+    const course = this.#page(block.page).course;
+    return [...this.#sections.values()]
+      .filter((s) => s.course === course && s.trashed_at === null)
+      .flatMap((s) => this.#blocks(s))
+      .filter(
+        (b) =>
+          !(b.page === block.page && b.key === block.key) &&
+          b.status === 'uncertain' &&
+          sourceOf(b.content) === source,
+      );
+  }
+
+  /**
+   * Marks a lecture as the one with readings to check (demo data): seven of its blocks carry
+   * an uncertain reading, three of them the same wrong one.
+   */
+  seedToCheck(section: SectionId): void {
+    this.#toCheck.add(section);
+  }
 
   // -------------------------------------------------------------------------------------------
   // Rows and lookups
@@ -1055,6 +1517,8 @@ export class MockBackend implements Backend {
         const [page = '', stroke = ''] = key.split('/');
         return this.#ink.get(page)?.get(stroke);
       }
+      case 'correction':
+        return this.#corrections.get(key);
     }
   }
 
@@ -1064,6 +1528,11 @@ export class MockBackend implements Backend {
       section: this.#sections,
       page: this.#pages,
     } as const;
+    if (table === 'correction') {
+      if (row) this.#corrections.set(key, row as CorrectionRow);
+      else this.#corrections.delete(key);
+      return;
+    }
     if (table !== 'ink') {
       const map = maps[table] as Map<string, Rows[Table]>;
       if (row) map.set(key, row);
@@ -1095,6 +1564,19 @@ export class MockBackend implements Backend {
     };
     for (const c of step.values()) {
       const row = (c.after ?? c.before) as Rows[Table];
+      if (c.table === 'correction') {
+        const p = this.#pages.get((row as CorrectionRow).page);
+        if (p) {
+          events.set(`readings/${p.id}`, {
+            type: 'readings_changed',
+            course: p.course,
+            section: p.section,
+            page: p.id,
+            ...(session ? { session } : {}),
+          });
+        }
+        continue;
+      }
       const trashMoved =
         c.table !== 'ink' &&
         ((c.before as { trashed_at?: number | null } | undefined)?.trashed_at ?? null) !==
@@ -1118,6 +1600,7 @@ export class MockBackend implements Backend {
       const ev: ApiEvent = { type: 'ink_changed', delta: d };
       if (session) ev.session = session;
       events.set(`page/${d.page}`, ev);
+      this.#reads(d.page, d.upserted, now);
     }
     if (journal && session) {
       const s = this.#sessions.get(session);
@@ -1125,6 +1608,24 @@ export class MockBackend implements Backend {
         events.set(`session/${session}`, { type: 'undo_changed', session, undo: undoState(s) });
     }
     this.#emit([...events.values()]);
+  }
+
+  /**
+   * The pretended reader: new strokes are "being read" for {@link READ_MS}, then their
+   * readings are there and the lecture hears of it. Only while somebody listens to the course
+   * and a reader is ready, so seeding and tests without subscribers start no timer.
+   */
+  #reads(page: DocId, strokes: readonly StrokeId[], now: number): void {
+    const p = this.#pages.get(page);
+    if (!p || strokes.length === 0) return;
+    const listening = [...this.#subs].some((sub) => sub.topics.has(`course/${p.course}`));
+    if (!listening || this.#readerStatus().state !== 'ready') return;
+    this.#fresh.set(page, { at: now, strokes: new Set(strokes) });
+    setTimeout(() => {
+      if (this.#fresh.get(page)?.at !== now) return;
+      this.#fresh.delete(page);
+      this.#emit([{ type: 'readings_changed', course: p.course, section: p.section, page }]);
+    }, READ_MS);
   }
 
   #emit(events: ApiEvent[]): void {
@@ -1163,7 +1664,7 @@ export class MockBackend implements Backend {
       // What comes back, comes back from the outside in (course, section, page, then ink), so
       // ink never lands on a page that is not there yet. What goes, goes from the inside out,
       // so a created page is checked after its own ink is gone.
-      const depth = { course: 0, section: 1, page: 2, ink: 4 } as const;
+      const depth = { course: 0, section: 1, page: 2, ink: 4, correction: 4 } as const;
       const rank = (c: Change) =>
         c.before && c.after ? 3 : c.before ? depth[c.table] : 9 - depth[c.table];
       const order = [...step.entries()].sort(([, x], [, y]) => rank(x) - rank(y));
@@ -1203,7 +1704,7 @@ export class MockBackend implements Backend {
    * or when the window that made them undid that; ink is never put where nobody can reach it.
    */
   #placeExists(c: Change): boolean {
-    if (c.table === 'ink') {
+    if (c.table === 'ink' || c.table === 'correction') {
       const page = this.#pages.get(c.key.split('/')[0] ?? '');
       return page !== undefined && this.#courses.has(page.course);
     }
@@ -1299,6 +1800,11 @@ export class MockBackend implements Backend {
       const loc: Location = { at: 'page', course: p.course, section: p.section, page };
       if (rect) (loc as { rect?: PageRect }).rect = rect;
       return loc;
+    }
+    const correction = changes.find((c) => c.table === 'correction');
+    if (correction) {
+      const p = this.#pages.get(((correction.after ?? correction.before) as CorrectionRow).page);
+      if (p) return { at: 'page', course: p.course, section: p.section, page: p.id };
     }
     const page = changes.find((c) => c.table === 'page');
     if (page) {
@@ -1449,7 +1955,11 @@ export class MockBackend implements Backend {
       this.#pages.delete(id);
       this.#ink.delete(id);
       this.#revs.delete(id);
+      this.#segments.delete(id);
+      this.#fresh.delete(id);
     }
+    for (const [key, row] of this.#corrections)
+      if (pages.has(row.page)) this.#corrections.delete(key);
     for (const id of sections) this.#sections.delete(id);
     for (const id of courses) this.#courses.delete(id);
     // Journal steps never bring back what was deleted for good.
@@ -1523,6 +2033,77 @@ export class MockBackend implements Backend {
 }
 
 const IDENTITY: Matrix = [1, 0, 0, 1, 0, 0];
+
+/** A running export of the mock. */
+interface MockExport {
+  job: JobId;
+  format: ExportFormat;
+  timer: ReturnType<typeof setTimeout> | undefined;
+}
+
+/** The model the mock pretends to read with, and the size of its download. */
+const MODEL = 'qwen3.5-2b-q8_0';
+const MODEL_SIZE = 2_680_000_000;
+/** How long the mock "reads" new strokes, and one step of its model download, in ms. */
+const READ_MS = 1500;
+const DOWNLOAD_STEP_MS = 400;
+/** Limits as in crates/model/src/reading.rs and export.rs. */
+const READING_TEXT_MAX = 16 * 1024;
+const ANCHOR_STROKES_MAX = 4096;
+const EXPORT_NAME_MAX = 200;
+/** The formats that show readings (`ExportFormat::is_typeset`), as far as the surface offers them. */
+const TYPESET_FORMATS: readonly ExportFormat[] = [
+  'study_pdf',
+  'tex_zip',
+  'tex',
+  'typst',
+  'markdown',
+];
+
+/** The key of a block's correction: its page and its smallest stroke. */
+function correctionKey(block: Block): string {
+  return `${block.page}/${block.strokes[0] ?? ''}`;
+}
+
+/** `BlockStatus::needs_check` in crates/model. */
+function needsCheck(block: Block): boolean {
+  return block.status === 'uncertain' || block.status === 'parse_error';
+}
+
+/** `ExportFormat::file_extension` in crates/model. */
+function fileExtension(format: ExportFormat, pages: number): string {
+  switch (format) {
+    case 'png':
+      return pages > 1 ? 'zip' : 'png';
+    case 'tex':
+      return 'tex';
+    case 'tex_zip':
+    case 'archive':
+      return 'zip';
+    case 'typst':
+      return 'typ';
+    case 'markdown':
+      return 'md';
+    case 'anki':
+      return 'apkg';
+    default:
+      return 'pdf';
+  }
+}
+
+/** Where `source` differs from `other`: the span between their common start and common end. */
+function differingSpan(source: string, other: string): { start: number; end: number } | undefined {
+  if (source === other) return undefined;
+  let start = 0;
+  while (start < source.length && source[start] === other[start]) start++;
+  let end = source.length;
+  let o = other.length;
+  while (end > start && o > start && source[end - 1] === other[o - 1]) {
+    end--;
+    o--;
+  }
+  return end > start ? { start, end } : { start: Math.max(0, start - 1), end: Math.max(1, start) };
+}
 
 function inkKey(page: DocId, stroke: StrokeId): string {
   return `${page}/${stroke}`;
