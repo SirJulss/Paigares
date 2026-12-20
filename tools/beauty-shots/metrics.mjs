@@ -7,10 +7,15 @@
 //   items of a list frame), menus, popovers, dialogs and the selection toolbar.
 // - contextControls: the most controls in one open context surface (popover, selection toolbar,
 //   dialog) without its content choices (`data-place="row"`); menus are exempt (Zählregel).
-// - pageShare: the editor's page area over the window; null elsewhere.
+// - pageShare: the editor's page area over the window; null elsewhere, and null while the
+//   Reinschrift panel is open (editor.md: with the panel open the page share is the panel
+//   spec's; the student chose to see both).
 // - smallestTarget, smallestFont: the smallest hit box side and font size on screen, in CSS px.
 // - overflow: how far the page scrolls sideways.
 // - typeSizes, fontWeights, radii: distinct values on screen (≤ 5 sizes, 3 weights).
+//   Typeset maths (KaTeX, `.katex`) is not UI text: it follows TeX's sizes for scripts and limits,
+//   as the PDF will (.ux-profile.md E4), so it counts toward neither the sizes nor the smallest
+//   font.
 
 /** Runs in the browser. */
 function measure() {
@@ -72,7 +77,7 @@ function measure() {
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     if (!node.textContent?.trim()) continue;
     const el = node.parentElement;
-    if (!el || !visible(el)) continue;
+    if (!el || !visible(el) || el.closest('.katex')) continue;
     const s = getComputedStyle(el);
     const size = Number.parseFloat(s.fontSize);
     sizes.add(size);
@@ -81,7 +86,8 @@ function measure() {
   }
 
   const stage = document.querySelector('.stage');
-  const pageShare = stage
+  const panel = document.querySelector('[data-key-scope="panel"]');
+  const pageShare = stage && !panel
     ? Math.round(
         ((stage.getBoundingClientRect().width * stage.getBoundingClientRect().height) /
           (innerWidth * innerHeight)) *

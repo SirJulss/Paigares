@@ -1,0 +1,498 @@
+// The Reinschrift panel against the MockBackend (docs/screens/latex-panel.md, acceptance
+// criteria 1 to 13, and the states of its table). The demo's lecture to check has seven
+// uncertain readings, three of them the same wrong one (docs/api/test3.md §6).
+
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test, type Page } from '@playwright/test';
+import { calls, core, dash, hold, mutations, path, probe } from './editor-probe';
+import { blocksOf, openLectureToCheck, openPanel, panelOf, toCheckOf } from './typeset-probe';
+
+test.use({ locale: 'de-DE', viewport: { width: 1280, height: 800 } });
+
+const typesetButton = (page: Page) => page.locator('[data-action="view.typeset"]');
+const countRow = (page: Page) => panelOf(page).locator('[data-action="typeset.check"]');
+const firstBlock = (page: Page) => panelOf(page).locator('button[data-block]').first();
+
+/** The panel's box once it has slid in. */
+async function settledBox(page: Page) {
+  await panelOf(page).evaluate((el) =>
+    Promise.all(el.getAnimations().map((a) => a.finished.catch(() => undefined))),
+  );
+  return panelOf(page).boundingBox();
+}
+
+/** Opens the check list and expands its first block: the lowest confidence. */
+async function firstToCheck(page: Page) {
+  await countRow(page).click();
+  await firstBlock(page).click();
+  return panelOf(page).locator('li.expanded');
+}
+
+test.describe('opening and closing (criteria 1, 2)', () => {
+  test('V slides the panel in beside the page, 40 % wide; Vollbild, Esc, F, Stift and V', async ({
+    page,
+  }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await openLectureToCheck(page);
+    // Closed until the student opens it: the page keeps its whole width.
+    await expect(panelOf(page)).toHaveCount(0);
+    await expect(typesetButton(page)).toHaveAttribute('aria-pressed', 'false');
+    const before = await page.locator('.stage').boundingBox();
+
+    await openPanel(page);
+    await expect(typesetButton(page)).toHaveAttribute('aria-pressed', 'true');
+    const panel = await settledBox(page);
+    const stage = await page.locator('.stage').boundingBox();
+    expect(panel?.width).toBeGreaterThanOrEqual(360);
+    expect(Math.abs((panel?.width ?? 0) - 1280 * 0.4)).toBeLessThan(4);
+    // Beside the page, not over it: the page column ends where the panel starts.
+    expect((stage?.x ?? 0) + (stage?.width ?? 0)).toBeLessThanOrEqual((panel?.x ?? 0) + 1);
+    expect(stage?.width).toBeLessThan(before?.width ?? 0);
+    // Focus stays where it was; the panel is no dialog.
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+
+    // Vollbild covers the page column; the bar stays.
+    await page.keyboard.press('f');
+    const full = await panelOf(page).boundingBox();
+    expect(full?.x).toBe(0);
+    expect(full?.width).toBe(1280);
+    await expect(page.locator('[data-action="pen.1"]')).toBeVisible();
+    // A writing tool in the bar leaves Vollbild for Beides with that tool.
+    await page.locator('[data-action="pen.2"]').click();
+    await expect(page.locator('[data-action="pen.2"]')).toHaveAttribute('aria-pressed', 'true');
+    expect((await panelOf(page).boundingBox())?.x).toBeGreaterThan(600);
+    // Esc and F leave Vollbild; Esc never closes the panel.
+    await page.locator('[data-action="typeset.fullscreen"]').click();
+    expect((await panelOf(page).boundingBox())?.x).toBe(0);
+    await page.keyboard.press('Escape');
+    expect((await panelOf(page).boundingBox())?.x).toBeGreaterThan(600);
+    await page.keyboard.press('Escape');
+    await expect(panelOf(page)).toBeVisible();
+    await page.keyboard.press('f');
+    await page.keyboard.press('f');
+    expect((await panelOf(page).boundingBox())?.x).toBeGreaterThan(600);
+    // Schließen and V close it.
+    await panelOf(page).locator('[data-action="typeset.close"]').click();
+    await expect(panelOf(page)).toHaveCount(0);
+    await typesetButton(page).click();
+    await expect(panelOf(page)).toBeVisible();
+    await page.keyboard.press('v');
+    await expect(panelOf(page)).toHaveCount(0);
+    // The device remembers the state.
+    const prefs = await core<{ typeset_view: string }>(page, 'prefs.get');
+    expect(prefs.typeset_view).toBe('closed');
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe('with a pen', () => {
+  test.skip(({ browserName }) => browserName !== 'chromium', 'pen input through CDP');
+
+  test('the page stays writable beside the panel (criterion 1)', async ({ page }) => {
+    const lecture = await openLectureToCheck(page);
+    await openPanel(page);
+    const cdp = await page.context().newCDPSession(page);
+    const stage = await page.locator('.stage').boundingBox();
+    if (!stage) throw new Error('no stage');
+    const strokes = async () =>
+      (await blocksOf(page, lecture)).reduce((n, b) => n + b.strokes.length, 0);
+    const before = await strokes();
+    await path(cdp, dash(stage.x + 60, stage.y + stage.height - 60));
+    // The stroke is saved and joins the typeset document.
+    await expect.poll(strokes).toBe(before + 1);
+  });
+
+  test('nothing in the panel changes while the pen is down, also when a reading arrives (criterion 7)', async ({
+    page,
+  }) => {
+    await openLectureToCheck(page);
+    await openPanel(page);
+    const cdp = await page.context().newCDPSession(page);
+    const stage = await page.locator('.stage').boundingBox();
+    if (!stage) throw new Error('no stage');
+    const x = stage.x + 60;
+    const y = stage.y + stage.height - 120;
+    // The first stroke is read 1.5 s after its lift; the second contact is down at that time.
+    await path(cdp, dash(x, y));
+    await page.waitForTimeout(800);
+    await probe(page);
+    const dots = panelOf(page).locator('li[data-status="reading"]');
+    await expect(dots).toHaveCount(1);
+    await hold(page, cdp, x, y + 60, 1600);
+    // While the pen was down: no call to the core and no change of the DOM.
+    expect((await calls(page)).filter((c) => c.down)).toEqual([]);
+    expect(await mutations(page)).toEqual([]);
+    // At the lift the reading shows.
+    await expect(dots).toHaveCount(1);
+    await expect.poll(async () => dots.count(), { timeout: 4000 }).toBe(0);
+  });
+
+  test('a lasso selection on the page highlights its blocks (criterion 3)', async ({ page }) => {
+    await openLectureToCheck(page);
+    await openPanel(page);
+    const cdp = await page.context().newCDPSession(page);
+    await page.locator('[data-action="tool.lasso"]').click();
+    const stage = await page.locator('.stage').boundingBox();
+    if (!stage) throw new Error('no stage');
+    // A loop around the top of the first page: the heading and the automaton.
+    const [x0, y0, x1, y1] = [
+      stage.x + 20,
+      stage.y + 20,
+      stage.x + stage.width - 20,
+      stage.y + 300,
+    ];
+    await path(cdp, [
+      [x0, y0],
+      [x1, y0],
+      [x1, y1],
+      [x0, y1],
+      [x0, y0 + 2],
+    ]);
+    await expect(panelOf(page).locator('li.selected').first()).toBeVisible();
+  });
+});
+
+test.describe('linking the panes (criterion 3)', () => {
+  test('tapping a block marks its strokes on the page within 100 ms', async ({ page }) => {
+    await openLectureToCheck(page);
+    await openPanel(page);
+    const block = panelOf(page).locator('button[data-block]').nth(2);
+    const took = await block.evaluate(async (el) => {
+      const start = performance.now();
+      (el as HTMLButtonElement).click();
+      for (;;) {
+        if (document.querySelector('.mark')) return performance.now() - start;
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+        if (performance.now() - start > 1000) return Infinity;
+      }
+    });
+    expect(took).toBeLessThan(100);
+    const mark = await page.locator('.mark').boundingBox();
+    const stage = await page.locator('.stage').boundingBox();
+    // On the page, in view.
+    expect(mark?.x).toBeGreaterThanOrEqual(stage?.x ?? 0);
+    expect((mark?.y ?? 0) + (mark?.height ?? 0)).toBeLessThanOrEqual(
+      (stage?.y ?? 0) + (stage?.height ?? 0) + 8,
+    );
+    await block.click();
+    await expect(page.locator('.mark')).toHaveCount(0);
+  });
+});
+
+test.describe('correcting (criteria 4, 5, 6, 8)', () => {
+  test('an alternative takes two taps; undo takes it back', async ({ page }) => {
+    const lecture = await openLectureToCheck(page);
+    await openPanel(page);
+    const before = await toCheckOf(page, lecture);
+    await expect(countRow(page)).toHaveText(`${before} Lesarten prüfen`);
+    await countRow(page).click();
+    // Tap 1: the block; tap 2: its first alternative.
+    await firstBlock(page).click();
+    const open = panelOf(page).locator('li.expanded');
+    await open.locator('[data-action="block.alt"]').first().click();
+    await expect.poll(() => toCheckOf(page, lecture)).toBe(before - 1);
+    // Saved: no underline, confirmed, the person's own text.
+    await expect(open.locator('.pg-unsure')).toHaveCount(0);
+    const corrected = (await blocksOf(page, lecture)).filter((b) => b.origin?.corrected);
+    expect(corrected).toHaveLength(1);
+    expect(corrected[0]?.status).toBe('confirmed');
+    // A saved correction is announced once.
+    await expect(panelOf(page).locator('[aria-live="polite"]')).toHaveText('Lesart korrigiert.');
+    // Rückgängig takes the correction back.
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => toCheckOf(page, lecture)).toBe(before);
+  });
+
+  test('LaTeX bearbeiten: Enter saves a source that parses, never one that does not', async ({
+    page,
+  }) => {
+    const lecture = await openLectureToCheck(page);
+    await openPanel(page);
+    const open = await firstToCheck(page);
+    await open.locator('[data-action="block.edit"]').click();
+    const field = open.getByRole('textbox', { name: 'LaTeX dieses Blocks' });
+    await expect(field).toBeFocused();
+    // The reading becomes the field in the same box.
+    await expect(open.locator('button[data-block]')).toBeHidden();
+    await field.fill('\\delta(q_0, \\varepsilon) = \\frac{1}{');
+    await field.press('Enter');
+    await expect(open.getByText('In Zeile 1 fehlt eine schließende Klammer.')).toBeVisible();
+    await expect(field).toHaveValue('\\delta(q_0, \\varepsilon) = \\frac{1}{');
+    expect((await blocksOf(page, lecture)).filter((b) => b.origin?.corrected)).toHaveLength(0);
+    // Shift+Enter adds a line; the message goes once the source parses.
+    await field.fill('\\delta(q_0, \\varepsilon)');
+    await expect(open.getByText('In Zeile 1 fehlt eine schließende Klammer.')).toHaveCount(0);
+    await field.press('Shift+Enter');
+    await field.pressSequentially(' = q_0');
+    await expect(field).toHaveValue('\\delta(q_0, \\varepsilon)\n = q_0');
+    // The live preview shows the formula.
+    await expect(open.getByRole('group', { name: 'Vorschau' }).locator('.katex')).toBeVisible();
+    await field.press('Enter');
+    await expect(field).toHaveCount(0);
+    const saved = (await blocksOf(page, lecture)).find((b) => b.origin?.corrected);
+    expect(saved?.content.tex).toBe('\\delta(q_0, \\varepsilon)\n = q_0');
+    // Esc leaves without saving.
+    await open.locator('[data-action="block.edit"]').click();
+    await open.getByRole('textbox').fill('x');
+    await open.getByRole('textbox').press('Escape');
+    await expect(open.getByRole('textbox')).toHaveCount(0);
+    expect((await blocksOf(page, lecture)).find((b) => b.origin?.corrected)?.content.tex).toBe(
+      '\\delta(q_0, \\varepsilon)\n = q_0',
+    );
+  });
+
+  test('the same fix in the course is one tap and one undo step', async ({ page }) => {
+    const lecture = await openLectureToCheck(page);
+    await openPanel(page);
+    await countRow(page).click();
+    // The shared misreading reads an epsilon as a three.
+    const same = panelOf(page).locator('li', { hasText: '3' }).first();
+    await same.locator('button[data-block]').click();
+    const before = await toCheckOf(page, lecture);
+    await same.locator('[data-action="block.alt"]').first().click();
+    const offer = panelOf(page).locator('[data-action="block.sameFix"]');
+    await expect(offer).toHaveText('Auch die 2 gleichen Lesarten im Kurs korrigieren');
+    await offer.click();
+    await expect.poll(() => toCheckOf(page, lecture)).toBe(before - 3);
+    await expect(panelOf(page).locator('[aria-live="polite"]')).toHaveText(
+      '2 gleiche Lesarten korrigiert.',
+    );
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => toCheckOf(page, lecture)).toBe(before - 1);
+  });
+
+  test('Übernehmen confirms an uncertain reading, so the export counts it no more', async ({
+    page,
+  }) => {
+    const lecture = await openLectureToCheck(page);
+    const unchecked = async () =>
+      (await core<{ unchecked: number }>(page, 'export.info', lecture)).unchecked;
+    const before = await unchecked();
+    await openPanel(page);
+    const open = await firstToCheck(page);
+    // The lowest confidence first: the shared misreading.
+    await open.locator('[data-action="block.accept"]').click();
+    await expect.poll(unchecked).toBe(before - 1);
+  });
+
+  test('a reading KaTeX rejects shows its ink with the solid line and the message', async ({
+    page,
+  }) => {
+    await openLectureToCheck(page, 'mock=latex-invalid');
+    await openPanel(page);
+    const open = await firstToCheck(page);
+    await expect(open).toHaveAttribute('data-status', 'parse_error');
+    await expect(open.locator('canvas.crop.bad')).toBeVisible();
+    await expect(open.getByText('Diese Lesart lässt sich nicht setzen.')).toBeVisible();
+    await expect(open.locator('[data-action="block.accept"]')).toHaveCount(0);
+    await open.locator('[data-action="block.edit"]').click();
+    await expect(open.getByRole('textbox')).toHaveValue('\\frac{n(n+1)}{2');
+  });
+
+  test('the filter ends in "Nichts mehr zu prüfen." and goes back to all blocks', async ({
+    page,
+  }) => {
+    const lecture = await openLectureToCheck(page);
+    await openPanel(page);
+    await countRow(page).click();
+    await expect(countRow(page)).toHaveText('Alle Blöcke');
+    const pending = panelOf(page).locator(
+      'li[data-status="uncertain"], li[data-status="parse_error"], li[data-status="stale"]',
+    );
+    // Each one corrected with its first alternative; corrected blocks stay in the list.
+    while ((await toCheckOf(page, lecture)) > 0) {
+      const left = await toCheckOf(page, lecture);
+      const next = pending.first();
+      await next.locator('button[data-block]').click();
+      await next.locator('[data-action="block.alt"]').first().click();
+      await expect.poll(() => toCheckOf(page, lecture)).toBeLessThan(left);
+    }
+    await expect(panelOf(page).getByText('Nichts mehr zu prüfen.')).toBeVisible();
+    await countRow(page).click();
+    await expect(countRow(page)).toHaveCount(0);
+    await expect(panelOf(page).getByText('Nichts mehr zu prüfen.')).toHaveCount(0);
+  });
+});
+
+test.describe('keyboard (criteria 9, 13)', () => {
+  test('V, Tab, Enter, E, Enter, Esc; 1 picks an alternative only in the panel', async ({
+    page,
+  }) => {
+    const lecture = await openLectureToCheck(page);
+    await page.keyboard.press('v');
+    await expect(panelOf(page)).toBeVisible();
+    await countRow(page).focus();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Tab');
+    await expect(firstBlock(page)).toBeFocused();
+    await page.keyboard.press('Enter');
+    const open = panelOf(page).locator('li.expanded');
+    await expect(open).toHaveCount(1);
+    await page.keyboard.press('e');
+    const field = open.getByRole('textbox');
+    await expect(field).toBeFocused();
+    // In the field every key is text: 1, E, J and V switch nothing and close nothing.
+    await field.fill('');
+    await field.pressSequentially('1EJV');
+    await expect(field).toHaveValue('1EJV');
+    await expect(panelOf(page)).toBeVisible();
+    await expect(page.locator('[data-action="pen.1"]')).toHaveAttribute('aria-pressed', 'true');
+    await field.press('Escape');
+    await expect(field).toHaveCount(0);
+    await expect(firstBlock(page)).toBeFocused();
+    // 1 in the panel picks the first alternative.
+    const before = await toCheckOf(page, lecture);
+    await page.keyboard.press('1');
+    await expect.poll(() => toCheckOf(page, lecture)).toBe(before - 1);
+    // 2 on the page is the second pen, 1 the first: the page's keys stay the page's.
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.keyboard.press('2');
+    await expect(page.locator('[data-action="pen.2"]')).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press('1');
+    await expect(page.locator('[data-action="pen.1"]')).toHaveAttribute('aria-pressed', 'true');
+    // J and K move between blocks inside the panel.
+    await firstBlock(page).focus();
+    await page.keyboard.press('j');
+    await expect(panelOf(page).locator('button[data-block]').nth(1)).toBeFocused();
+    await page.keyboard.press('k');
+    await expect(firstBlock(page)).toBeFocused();
+  });
+});
+
+test.describe('screen readers (criterion 10)', () => {
+  test('a region named Reinschrift, uncertain tokens said as unsicher', async ({ page }) => {
+    await openLectureToCheck(page);
+    await openPanel(page);
+    await expect(panelOf(page)).toHaveCount(1);
+    await expect(panelOf(page).locator('.pg-unsure').first()).toBeVisible();
+    await expect(
+      panelOf(page).locator('.visually-hidden', { hasText: 'unsicher' }).first(),
+    ).toBeAttached();
+  });
+});
+
+test.describe('medium and compact (criterion 11)', () => {
+  test('800 × 1280: over the right 360 dp without a scrim; the page keeps its zoom', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 800, height: 1280 });
+    await openLectureToCheck(page);
+    const before = await page.locator('.stage').boundingBox();
+    await openPanel(page);
+    const panel = await settledBox(page);
+    expect(panel?.width).toBe(360);
+    expect((panel?.x ?? 0) + (panel?.width ?? 0)).toBe(800);
+    expect(await page.locator('.stage').boundingBox()).toEqual(before);
+    expect(panel?.x).toBe(440);
+    await expect(panelOf(page).locator('[data-action="typeset.fullscreen"]')).toBeVisible();
+  });
+
+  test('700 × 1000: the full-screen sheet', async ({ page }) => {
+    await page.setViewportSize({ width: 700, height: 1000 });
+    await openLectureToCheck(page);
+    await openPanel(page);
+    expect(await settledBox(page)).toEqual({ x: 0, y: 0, width: 700, height: 1000 });
+    await expect(panelOf(page).locator('[data-action="typeset.fullscreen"]')).toHaveCount(0);
+  });
+
+  test('412 × 915: ⋮ › Reinschrift opens a full-screen sheet with Schließen only', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 412, height: 915 });
+    await openLectureToCheck(page);
+    await expect(typesetButton(page)).toHaveCount(0);
+    await page.locator('[data-action="more.open"]').click();
+    await page.getByRole('menuitem', { name: 'Reinschrift' }).click();
+    await expect(panelOf(page)).toBeVisible();
+    expect(await settledBox(page)).toEqual({ x: 0, y: 0, width: 412, height: 915 });
+    const header = panelOf(page).locator('header');
+    await expect(header.getByRole('button')).toHaveCount(1);
+    await header.getByRole('button', { name: 'Schließen' }).click();
+    await expect(panelOf(page)).toHaveCount(0);
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(overflow).toBe(0);
+  });
+});
+
+test.describe('the reader and the states (criterion 12)', () => {
+  test('without a reader: unread blocks as ink and Einstellungen öffnen', async ({ page }) => {
+    await openLectureToCheck(page, 'mock=no-reader');
+    await openPanel(page);
+    await expect(
+      panelOf(page).getByText('Kein Gerät liest deine Handschrift gerade. Die Blöcke warten.'),
+    ).toBeVisible();
+    await expect(panelOf(page).locator('li[data-status="unread"] canvas').first()).toBeVisible();
+    await expect(countRow(page)).toHaveCount(0);
+    await panelOf(page).getByRole('button', { name: 'Einstellungen öffnen' }).click();
+    await expect(page).toHaveURL(/#\/settings/);
+  });
+
+  test('a missing model: its size, Modell laden, and the blocks are read once it is there', async ({
+    page,
+  }) => {
+    await openLectureToCheck(page, 'mock=no-model');
+    await openPanel(page);
+    await expect(
+      panelOf(page).getByText('Zum Lesen braucht dieses Gerät ein Modell (2,7 GB).'),
+    ).toBeVisible();
+    await panelOf(page).getByRole('button', { name: 'Modell laden' }).click();
+    await expect(panelOf(page).getByText(/Das Modell wird geladen/)).toBeVisible();
+    await expect(panelOf(page).locator('[role="status"]')).toHaveCount(0, { timeout: 5000 });
+    await expect(panelOf(page).locator('li[data-status="unread"]')).toHaveCount(0);
+  });
+
+  test('the home server offline: a row without a button', async ({ page }) => {
+    await openLectureToCheck(page, 'mock=reader-offline');
+    await openPanel(page);
+    const row = panelOf(page).locator('[role="status"]');
+    await expect(row).toHaveText(
+      'Der Heimserver ist nicht erreichbar. Die Blöcke werden gelesen, sobald er antwortet.',
+    );
+    await expect(row.getByRole('button')).toHaveCount(0);
+  });
+
+  test('an error says the handwriting is safe and tries again', async ({ page }) => {
+    await openLectureToCheck(page, 'mock=typeset-fail');
+    await page.keyboard.press('v');
+    await expect(
+      panelOf(page).getByText(
+        'Die Reinschrift lässt sich gerade nicht zeigen. Deine Handschrift ist sicher.',
+      ),
+    ).toBeVisible();
+    await expect(panelOf(page).getByRole('button', { name: 'Erneut versuchen' })).toBeVisible();
+  });
+
+  test('an empty lecture says what to do', async ({ page }) => {
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Kurs anlegen' }).click();
+    await page.getByLabel('Name des Kurses').fill('Analysis');
+    await page.getByLabel('Name des Kurses').press('Enter');
+    await expect(page.locator('.stage')).toHaveAttribute('aria-busy', 'false');
+    await page.keyboard.press('v');
+    await expect(
+      panelOf(page).getByText(
+        'Noch nichts zu lesen. Schreib auf die Seite, die Reinschrift folgt.',
+      ),
+    ).toBeVisible();
+  });
+});
+
+test.describe('accessibility', () => {
+  for (const scheme of ['light', 'dark'] as const) {
+    test(`axe finds nothing serious or critical in the panel (${scheme})`, async ({ page }) => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await openLectureToCheck(page);
+      await openPanel(page);
+      await firstToCheck(page);
+      const { violations } = await new AxeBuilder({ page })
+        .include('section[data-key-scope="panel"]')
+        .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+        .analyze();
+      const serious = violations.filter((v) => v.impact === 'serious' || v.impact === 'critical');
+      expect(serious.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
+    });
+  }
+});

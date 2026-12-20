@@ -35,12 +35,15 @@
     thumbnail: (page: DocId, width: number) => Promise<ImageBitmap | HTMLCanvasElement>;
     /** Height over width of a page, for its thumbnail before it is painted. */
     ratio: (page: DocId) => number;
+    /** Where focus goes when the surface closes: ⋮, whichever way it was opened. */
+    returnFocus?: HTMLElement | undefined;
     /** Zuerst prüfen: the surface closes and the panel opens on the readings to check. */
     oncheckfirst: () => void;
     onclose: () => void;
   }
 
-  let { locale, course, section, thumbnail, ratio, oncheckfirst, onclose }: Props = $props();
+  let { locale, course, section, thumbnail, ratio, returnFocus, oncheckfirst, onclose }: Props =
+    $props();
 
   const uid = $props.id();
   /** Thumbnails are about this many CSS px wide; the grid gives them their real width. */
@@ -95,7 +98,7 @@
     const trigger = document.activeElement as HTMLElement | null;
     dialog?.showModal();
     void load();
-    return () => trigger?.focus();
+    return () => (returnFocus ?? trigger)?.focus();
   });
 
   async function load() {
@@ -289,6 +292,7 @@
               bind:group={format}
               data-action="export.format"
             />
+            <span class="radio" aria-hidden="true"></span>
             <span class="text">
               <span class="name">{f.name()}</span>
               <span class="hint">{f.hint()}</span>
@@ -308,6 +312,13 @@
               data-place="context"
               onchange={(event) => setAll(event.currentTarget.checked)}
             />
+            <span class={['box', { on: count > 0 }]} aria-hidden="true">
+              {#if count > 0 && count === pages.length}
+                <Icon name="check" size="menu" />
+              {:else if count > 0}
+                <span class="mixed"></span>
+              {/if}
+            </span>
             <span>{m.export_all()}</span>
           </label>
           <span class="count" aria-live="polite">
@@ -471,13 +482,58 @@
     }
   }
 
+  /* The input is stretched over its row, so the whole row is the target (48 dp on touch); the
+     drawn radio and box are its face. */
+  .format,
+  .all {
+    position: relative;
+  }
+
   .format input,
   .all input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+
+  .format:has(input:focus-visible),
+  .all:has(input:focus-visible) {
+    outline: var(--focus-width) solid var(--focus);
+    outline-offset: calc(var(--focus-width) * -1);
+  }
+
+  .radio {
+    display: inline-flex;
     flex: none;
+    align-items: center;
+    justify-content: center;
     width: var(--space-24);
     height: var(--space-24);
-    margin: 0;
-    accent-color: var(--accent);
+    border: var(--focus-width) solid var(--border-strong);
+    border-radius: var(--radius-round);
+    background: var(--bg);
+  }
+
+  .format:has(input:checked) .radio {
+    border-color: var(--accent);
+  }
+
+  .format:has(input:checked) .radio::after {
+    content: '';
+    width: var(--space-12);
+    height: var(--space-12);
+    border-radius: var(--radius-round);
+    background: var(--accent);
+  }
+
+  .mixed {
+    width: var(--space-12);
+    height: var(--focus-width);
+    background: currentColor;
   }
 
   .format:has(input:checked) {
@@ -573,10 +629,8 @@
   }
 
   .box {
-    position: absolute;
-    top: var(--space-4);
-    inset-inline-end: var(--space-4);
     display: inline-flex;
+    flex: none;
     align-items: center;
     justify-content: center;
     width: var(--space-24);
@@ -590,6 +644,12 @@
     border-color: var(--accent);
     background: var(--accent);
     color: var(--text-on-accent);
+  }
+
+  .paper .box {
+    position: absolute;
+    top: var(--space-4);
+    inset-inline-end: var(--space-4);
   }
 
   .number {

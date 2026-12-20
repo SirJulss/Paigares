@@ -38,10 +38,10 @@ shot 150 ms after its first tile canvas, while the tiles of two scales still sto
 | `controlsAtRest`, `counted` | Controls at rest by the plan's counting rule: bar, reserved slot, header and content (`data-place`); list rows, menus, popovers, dialogs, the selection toolbar and the toast are left out |
 | `unregistered` | Counted controls without a `data-place`: each should come from the action registry |
 | `contextControls` | The most controls in one open popover, dialog or selection toolbar, without content choices (`data-place="row"`) |
-| `pageShare` | The editor's page area over the window; `null` on other screens |
-| `smallestTarget`, `smallestFont` | Smallest hit box side and font size on screen, CSS px |
+| `pageShare` | The editor's page area over the window; `null` on other screens and while the Reinschrift panel is open (`editor.md`: the page share with the panel open is the panel spec's) |
+| `smallestTarget`, `smallestFont` | Smallest hit box side and font size on screen, CSS px; typeset maths (`.katex`) is left out, it follows TeX's script sizes like the PDF (`.ux-profile.md` E4) |
 | `overflow` | Sideways scroll of the page, px |
-| `typeSizes`, `fontWeights` | Distinct values on screen |
+| `typeSizes`, `fontWeights` | Distinct values on screen, typeset maths left out |
 | `consoleErrors` | Console errors and uncaught exceptions |
 | `caps` | Which caps of the round these numbers hit (budget 8/12/12, context ≤ 6, page share 80/88/90 %, targets 48/40, fonts ≥ 12, overflow, console errors, a state that could not be captured) |
 
