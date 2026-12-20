@@ -225,6 +225,7 @@ pub fn bundle() -> Bundle {
         ink,
         slides: Default::default(),
         words: Words::De,
+        ..Bundle::default()
     }
 }
 

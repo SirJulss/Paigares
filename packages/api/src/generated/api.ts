@@ -22,6 +22,7 @@ import type {
   ExportOverview,
   ExportRead,
   ExportRun,
+  ExportSlide,
   ExportStarted,
   ImportReport,
   ImportV03,
@@ -201,6 +202,8 @@ export interface Api {
   'export.cancel': { req: ExportCancel; res: null };
   /** Reads bytes of a finished export kept in memory. */
   'export.read': { req: ExportRead; res: Binary };
+  /** Hands a running export the picture of a slide it asked for (PNG payload). */
+  'export.slide': { req: WithPayload<ExportSlide>; res: null };
   /** Reads the device's home server and the state of the connection. */
   'server.status': { req: ServerStatusGet; res: ServerStatus };
   /** Asks the home server at an address who it is, before pairing. */
@@ -283,6 +286,7 @@ export const OPS: { readonly [K in OpName]: OpInfo } = {
   'export.run': { kind: 'command', bytesIn: false, bytesOut: false, undo: false },
   'export.cancel': { kind: 'command', bytesIn: false, bytesOut: false, undo: false },
   'export.read': { kind: 'query', bytesIn: false, bytesOut: true, undo: false },
+  'export.slide': { kind: 'command', bytesIn: true, bytesOut: false, undo: false },
   'server.status': { kind: 'query', bytesIn: false, bytesOut: false, undo: false },
   'server.check': { kind: 'query', bytesIn: false, bytesOut: false, undo: false },
   'server.connect': { kind: 'command', bytesIn: false, bytesOut: false, undo: false },

@@ -13,8 +13,9 @@
 //!   `export_failed`. One export runs at a time.
 //! - `export.cancel`, `export.read`: stop a job; read the newest export kept in memory.
 //!
-//! The formats this build writes are the study PDF and the LaTeX project; the others answer
-//! `not_implemented` `error.export_format` ([`writes`]), the place where more join.
+//! The formats this build writes are the study PDF, the LaTeX project and the handwriting PDF;
+//! the others answer `not_implemented` `error.export_format` ([`writes`]), the place where more
+//! join. A job that needs slides gets their pictures from the UI first (`engine/slides.rs`).
 //!
 //! The browser core runs no job thread: it has the checks and answers `export.run` with
 //! `not_implemented`, so most of this module is unused there.
@@ -23,14 +24,16 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use paigares_doc::page;
 use paigares_export::bundle::{Bundle, Words};
 use paigares_export::ink::InkLine;
+use paigares_export::sheet::InkPage;
 use paigares_model::ast::TypesetGet;
 use paigares_model::export::{
     EXPORT_NAME_MAX, EXPORT_PAGES_MAX, ExportCancel, ExportChoose, ExportChosen, ExportInfo,
-    ExportOverview, ExportRead, ExportRun, ExportStarted, ExportTarget,
+    ExportOverview, ExportRead, ExportRun, ExportStarted, ExportTarget, SlideWanted,
 };
 use paigares_model::ops::{Event, Language};
 use paigares_model::pdf::{BLOB_READ_MAX, FileToken};
@@ -38,11 +41,20 @@ use paigares_model::wire::Binary;
 use paigares_model::{ApiError, CancelToken, DocId, ErrorCode, ExportFormat, JobId};
 
 use super::read::section_ref;
+use super::slides::{SLIDE_WAIT, SlideInbox};
 use super::{Engine, fail};
 
-/// Whether this build writes a format. The handwriting PDF and the images join here.
+/// Whether this build writes a format. The images join here.
 pub(crate) const fn writes(format: ExportFormat) -> bool {
-    matches!(format, ExportFormat::StudyPdf | ExportFormat::TexZip)
+    matches!(
+        format,
+        ExportFormat::StudyPdf | ExportFormat::TexZip | ExportFormat::InkPdf
+    )
+}
+
+/// Whether a format draws the pages with their ink and paper rather than the typeset document.
+pub(crate) const fn draws_pages(format: ExportFormat) -> bool {
+    matches!(format, ExportFormat::InkPdf | ExportFormat::Png)
 }
 
 /// Most save grants kept; the oldest goes first.
@@ -68,6 +80,11 @@ pub(crate) struct Prepared {
     pub cancel: CancelToken,
     /// The window that asked; only it reads the export kept in memory.
     pub owner: Option<String>,
+    /// The slides the job needs pictures of, and where they arrive.
+    pub wanted: Vec<SlideWanted>,
+    pub slides: Arc<SlideInbox>,
+    /// How long the job waits for the next picture.
+    pub slide_wait: Duration,
 }
 
 /// A file the save dialog chose, granted once to the window that asked.
@@ -87,6 +104,10 @@ pub(crate) struct Exports {
     /// The newest export kept in memory, per window.
     done: Vec<(JobId, Arc<Vec<u8>>, Option<String>)>,
     grants: Vec<SaveGrant>,
+    /// Where the slide pictures of the running job arrive.
+    inbox: Option<(JobId, Arc<SlideInbox>)>,
+    /// How long a job waits for the next slide picture; [`SLIDE_WAIT`] unless a test sets it.
+    pub(crate) slide_wait: Option<Duration>,
 }
 
 /// A file name for the system: characters a file system forbids become hyphens.
@@ -226,6 +247,7 @@ impl Engine {
             }
         };
         let bundle = self.export_bundle(&a, &chosen)?;
+        let wanted = bundle.slides_wanted();
         let job = JobId(self.new_id());
         let cancel = CancelToken::new();
         Ok(Prepared {
@@ -237,6 +259,9 @@ impl Engine {
             destination,
             cancel,
             owner: owner.map(str::to_owned),
+            slides: Arc::new(SlideInbox::new(&wanted)),
+            wanted,
+            slide_wait: self.exports.slide_wait.unwrap_or(SLIDE_WAIT),
         })
     }
 
@@ -246,17 +271,40 @@ impl Engine {
         job: JobId,
         cancel: CancelToken,
         owner: Option<String>,
+        slides: Arc<SlideInbox>,
     ) {
         self.exports.done.retain(|(_, _, o)| *o != owner);
         self.exports.running = Some((job, cancel, owner));
+        self.exports.inbox = Some((job, slides));
     }
 
-    /// The typeset document of the chosen pages, their strokes and the words of the labels.
+    /// The slide inbox of the running job `job`, if the window `owner` started it.
+    pub(crate) fn export_inbox(&self, job: JobId, owner: Option<&str>) -> Option<Arc<SlideInbox>> {
+        let (running, _, by) = self.exports.running.as_ref()?;
+        if *running != job || by.as_deref() != owner {
+            return None;
+        }
+        self.exports
+            .inbox
+            .as_ref()
+            .filter(|(j, _)| *j == job)
+            .map(|(_, inbox)| inbox.clone())
+    }
+
+    /// What the writer of `a.format` draws from: the typeset document of the chosen pages and
+    /// the strokes of its blocks, or for the handwriting formats the pages with all their ink.
     fn export_bundle(
         &mut self,
         a: &ExportRun,
         chosen: &BTreeSet<DocId>,
     ) -> Result<Bundle, ApiError> {
+        let words = match self.device_prefs.language {
+            Language::En => Words::En,
+            Language::De | Language::System => Words::De,
+        };
+        if draws_pages(a.format) {
+            return self.export_pages(a, chosen, words);
+        }
         let mut doc = self.typeset_get(TypesetGet {
             course: a.course,
             section: a.section,
@@ -288,15 +336,64 @@ impl Engine {
                 );
             }
         }
-        let words = match self.device_prefs.language {
-            Language::En => Words::En,
-            Language::De | Language::System => Words::De,
-        };
         Ok(Bundle {
             doc: Some(doc),
             ink,
             slides: BTreeMap::new(),
             words,
+            ..Bundle::default()
+        })
+    }
+
+    /// The chosen pages of the section in its order, each with its slide and all its strokes in
+    /// the order written, for the handwriting PDF and the images.
+    fn export_pages(
+        &mut self,
+        a: &ExportRun,
+        chosen: &BTreeSet<DocId>,
+        words: Words,
+    ) -> Result<Bundle, ApiError> {
+        let (nb, entry) = self.live_section(a.course, a.section)?;
+        let mut pages = Vec::with_capacity(chosen.len());
+        for ((id, _), number) in Self::live_pages(&nb, a.section).into_iter().zip(1u32..) {
+            if !chosen.contains(&id) {
+                continue;
+            }
+            let pdoc = self.doc(id)?;
+            let lines = page::strokes(&pdoc)
+                .into_iter()
+                .filter_map(|(_, stored)| {
+                    let stroke = paigares_ink::decode(&stored.stroke).ok()?;
+                    let style = stored.style.unwrap_or_default();
+                    Some(InkLine {
+                        colour: style.colour.unwrap_or(stroke.colour),
+                        width: style.width,
+                        xf: stored.xf,
+                        stroke,
+                    })
+                })
+                .collect();
+            pages.push(InkPage {
+                id,
+                number,
+                ink_bottom: self.catalogue.get(&id).map_or(0.0, |m| m.ink_bottom),
+                background: paigares_doc::notebook::background(&nb, id),
+                lines,
+            });
+        }
+        let section = section_ref(a.section, &entry);
+        let title = format!(
+            "{}, {} {}",
+            paigares_doc::notebook::title(&nb),
+            words.section(section.kind),
+            section.number
+        );
+        Ok(Bundle {
+            words,
+            paper: paigares_doc::notebook::paper(&nb),
+            pages,
+            title: Some(title),
+            ..Bundle::default()
         })
     }
 
@@ -314,6 +411,9 @@ impl Engine {
             .is_some_and(|(j, _, _)| *j == job)
         {
             self.exports.running = None;
+        }
+        if self.exports.inbox.as_ref().is_some_and(|(j, _)| *j == job) {
+            self.exports.inbox = None;
         }
         if let Some(bytes) = bytes {
             self.exports.done.retain(|(_, _, o)| *o != owner);

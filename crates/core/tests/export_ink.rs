@@ -1,0 +1,465 @@
+//! The handwriting PDF as an export job, and the slide pictures every export gets from the UI
+//! (`docs/api/test3.md` §3 and §4: `export_slides`, `export.slide`): the job names the slides,
+//! the window that started it answers with PNGs, a slide that does not come is a labelled frame
+//! after the wait, a cancelled job leaves no file, and only the window that started a job can
+//! answer it.
+
+mod support;
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use paigares_core::{Request, SaveDialog};
+use paigares_import_v03::synth::tiny_pdf;
+use paigares_model::export::{
+    ExportCancel, ExportChoose, ExportChosen, ExportFailure, ExportRun, ExportSlide, ExportStarted,
+    ExportTarget, SlideWanted,
+};
+use paigares_model::ops::*;
+use paigares_model::pdf::{PdfImport, PdfPageSize};
+use paigares_model::{ApiError, DocId, ErrorCode, ExportFormat, Hash, JobId};
+use support::{World, key};
+
+type Seen = Arc<Mutex<Vec<Event>>>;
+
+/// The window the tests act as: the PDF was dropped on it and it exports.
+const WINDOW: &str = "main";
+
+fn listen(w: &World) -> Seen {
+    let seen: Seen = Arc::default();
+    let sink = seen.clone();
+    w.core
+        .subscribe(
+            vec![Topic::Exports],
+            Some(WINDOW.into()),
+            Box::new(move |e| sink.lock().unwrap().push(e.clone())),
+        )
+        .unwrap();
+    seen
+}
+
+/// Waits until an event of the job matches `pick`.
+fn wait_for<T>(seen: &Seen, pick: impl Fn(&Event) -> Option<T>) -> T {
+    let start = Instant::now();
+    loop {
+        if let Some(t) = seen.lock().unwrap().iter().find_map(&pick) {
+            return t;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(120),
+            "the event never came"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn ended(seen: &Seen, job: JobId) -> Event {
+    wait_for(seen, |e| match e {
+        Event::ExportDone { job: j, .. } | Event::ExportFailed { job: j, .. } if *j == job => {
+            Some(e.clone())
+        }
+        _ => None,
+    })
+}
+
+fn slides_of(seen: &Seen, job: JobId) -> Vec<SlideWanted> {
+    wait_for(seen, |e| match e {
+        Event::ExportSlides { job: j, slides } if *j == job => Some(slides.clone()),
+        _ => None,
+    })
+}
+
+/// A lecture of two pages: a slide with ink on it, and a page with ink only.
+struct Lecture {
+    c: CourseCreated,
+    blob: Hash,
+    pages: Vec<DocId>,
+}
+
+fn lecture(w: &World, dir: &Path) -> Lecture {
+    let s = w.session();
+    let c = w.course(s, "Algorithmen");
+    let pdf = tiny_pdf(&[(960, 540)]);
+    let path = dir.join("Folien.pdf");
+    std::fs::write(&path, &pdf).unwrap();
+    let token = w.core.grant_file(path, WINDOW);
+    w.core
+        .run_as(
+            WINDOW,
+            &PdfImport {
+                session: s,
+                course: c.course,
+                section: c.section,
+                new_lecture: false,
+                token,
+                pages: vec![PdfPageSize { w: 960.0, h: 540.0 }],
+            },
+            None,
+        )
+        .unwrap();
+    let pages = w.pages(c.course, c.section).pages;
+    // The slide went onto the empty first page; a second page gets ink of its own.
+    w.write(s, pages[0].id);
+    w.add_to(
+        s,
+        DocId(w.id()),
+        Some(NewPage {
+            course: c.course,
+            section: c.section,
+        }),
+        vec![w.stroke(300.0, 300.0)],
+    )
+    .unwrap();
+    let pages: Vec<_> = w
+        .pages(c.course, c.section)
+        .pages
+        .into_iter()
+        .map(|p| p.id)
+        .collect();
+    Lecture {
+        c,
+        blob: Hash::of(&pdf),
+        pages,
+    }
+}
+
+fn run(w: &World, l: &Lecture, format: ExportFormat, target: ExportTarget) -> JobId {
+    let started: ExportStarted = w
+        .core
+        .run_as(
+            WINDOW,
+            &ExportRun {
+                course: l.c.course,
+                section: l.c.section,
+                pages: l.pages.clone(),
+                format,
+                target,
+            },
+            None,
+        )
+        .unwrap();
+    started.job
+}
+
+fn memory(name: &str) -> ExportTarget {
+    ExportTarget::Memory { name: name.into() }
+}
+
+/// `export.slide` as `owner`, with the picture as the payload.
+fn answer(
+    w: &World,
+    owner: &str,
+    job: JobId,
+    blob: Hash,
+    page: u32,
+    png: &[u8],
+) -> Result<(), ApiError> {
+    w.core
+        .request(&Request {
+            owner: Some(owner.into()),
+            name: "export.slide".into(),
+            args: serde_json::to_value(ExportSlide { job, blob, page }).unwrap(),
+            payload: png.to_vec(),
+        })
+        .map(|_| ())
+}
+
+fn read_all(w: &World, job: JobId, size: u64) -> Vec<u8> {
+    let mut out = Vec::new();
+    while (out.len() as u64) < size {
+        let mut r = Request::json(
+            "export.read",
+            serde_json::json!({ "job": job, "offset": out.len(), "len": 1 << 20 }),
+        );
+        r.owner = Some(WINDOW.into());
+        let part = w.core.request(&r).unwrap().into_bytes();
+        assert!(!part.is_empty());
+        out.extend(part);
+    }
+    out
+}
+
+/// A PNG of `w` × `h` pixels in one colour.
+fn png(w: u32, h: u32) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut e = png::Encoder::new(&mut out, w, h);
+    e.set_color(png::ColorType::Rgb);
+    e.set_depth(png::BitDepth::Eight);
+    let mut writer = e.write_header().unwrap();
+    let rgb: Vec<u8> = (0..w * h).flat_map(|_| [20, 40, 200]).collect();
+    writer.write_image_data(&rgb).unwrap();
+    writer.finish().unwrap();
+    out
+}
+
+/// Whether a PDF carries a picture: krilla and Typst write an image XObject for it, with or
+/// without a space after the key.
+fn has_image(pdf: &[u8]) -> bool {
+    [&b"/Subtype/Image"[..], b"/Subtype /Image"]
+        .iter()
+        .any(|needle| pdf.windows(needle.len()).any(|w| w == *needle))
+}
+
+#[test]
+fn a_handwriting_pdf_with_the_slide_the_window_rendered() {
+    let dir = tempfile::tempdir().unwrap();
+    let w = World::new();
+    let l = lecture(&w, dir.path());
+    let seen = listen(&w);
+    let job = run(
+        &w,
+        &l,
+        ExportFormat::InkPdf,
+        memory("Algorithmen, Vorlesung 1, Handschrift.pdf"),
+    );
+    // The job names the slide once, 200 dpi over the full width, in its shape.
+    let wanted = slides_of(&seen, job);
+    assert_eq!(
+        wanted,
+        vec![SlideWanted {
+            blob: l.blob,
+            page: 1,
+            width: 1654,
+            height: 930,
+        }]
+    );
+    answer(&w, WINDOW, job, l.blob, 1, &png(1654, 930)).unwrap();
+    let Event::ExportDone {
+        format,
+        pages,
+        size,
+        skipped,
+        ..
+    } = ended(&seen, job)
+    else {
+        panic!("the export failed")
+    };
+    assert_eq!((format, pages, skipped), (ExportFormat::InkPdf, 2, vec![]));
+    let pdf = read_all(&w, job, size);
+    assert!(pdf.starts_with(b"%PDF-"));
+    assert!(has_image(&pdf), "the slide is in the PDF as a picture");
+    // Progress counted the pages.
+    let progress: Vec<u32> = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|e| match e {
+            Event::ExportProgress {
+                job: j,
+                done,
+                total,
+            } if *j == job => {
+                assert_eq!(*total, 2);
+                Some(*done)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(progress, vec![0, 1, 2]);
+}
+
+#[test]
+fn a_slide_that_never_comes_is_a_frame_after_the_wait() {
+    let dir = tempfile::tempdir().unwrap();
+    let w = World::new();
+    w.core.set_export_slide_wait(Duration::from_millis(300));
+    let l = lecture(&w, dir.path());
+    let seen = listen(&w);
+    let t0 = Instant::now();
+    let job = run(&w, &l, ExportFormat::InkPdf, memory("x.pdf"));
+    slides_of(&seen, job);
+    let Event::ExportDone { size, .. } = ended(&seen, job) else {
+        panic!("the export failed")
+    };
+    let took = t0.elapsed();
+    assert!(took >= Duration::from_millis(300), "{took:?}");
+    assert!(took < Duration::from_secs(30), "{took:?}");
+    let pdf = read_all(&w, job, size);
+    assert!(!has_image(&pdf), "no picture: the frame instead");
+    // Too late: the job no longer takes it.
+    assert!(answer(&w, WINDOW, job, l.blob, 1, &png(1654, 930)).is_err());
+}
+
+#[test]
+fn a_slide_the_window_cannot_draw_is_a_frame_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let w = World::new();
+    w.core.set_export_slide_wait(Duration::from_secs(60));
+    let l = lecture(&w, dir.path());
+    let seen = listen(&w);
+    let t0 = Instant::now();
+    let job = run(&w, &l, ExportFormat::InkPdf, memory("x.pdf"));
+    slides_of(&seen, job);
+    answer(&w, WINDOW, job, l.blob, 1, &[]).unwrap();
+    let Event::ExportDone { size, .. } = ended(&seen, job) else {
+        panic!("the export failed")
+    };
+    assert!(
+        t0.elapsed() < Duration::from_secs(30),
+        "no wait for the minute"
+    );
+    assert!(!has_image(&read_all(&w, job, size)));
+}
+
+#[test]
+fn only_the_window_that_started_the_job_answers_and_only_what_it_asked() {
+    let dir = tempfile::tempdir().unwrap();
+    let w = World::new();
+    w.core.set_export_slide_wait(Duration::from_secs(60));
+    let l = lecture(&w, dir.path());
+    let seen = listen(&w);
+    let job = run(&w, &l, ExportFormat::InkPdf, memory("x.pdf"));
+    slides_of(&seen, job);
+    let e = answer(&w, "other", job, l.blob, 1, &png(1654, 930)).unwrap_err();
+    assert_eq!(
+        (e.code, key(&e)),
+        (ErrorCode::NotFound, "error.export_not_found")
+    );
+    let e = answer(&w, WINDOW, JobId(w.id()), l.blob, 1, &png(1654, 930)).unwrap_err();
+    assert_eq!(
+        (e.code, key(&e)),
+        (ErrorCode::NotFound, "error.export_not_found")
+    );
+    let e = answer(&w, WINDOW, job, l.blob, 2, &png(1654, 930)).unwrap_err();
+    assert_eq!(
+        (e.code, key(&e)),
+        (ErrorCode::BadRequest, "error.export_slide")
+    );
+    let e = answer(&w, WINDOW, job, Hash::of(b"other"), 1, &png(1654, 930)).unwrap_err();
+    assert_eq!(
+        (e.code, key(&e)),
+        (ErrorCode::BadRequest, "error.export_slide")
+    );
+    // A picture of the wrong shape is refused, and the slide becomes its frame without the
+    // wait.
+    let e = answer(&w, WINDOW, job, l.blob, 1, &png(1654, 1654)).unwrap_err();
+    assert_eq!(
+        (e.code, key(&e)),
+        (ErrorCode::BadRequest, "error.export_slide")
+    );
+    let Event::ExportDone { size, .. } = ended(&seen, job) else {
+        panic!("the export failed")
+    };
+    assert!(!has_image(&read_all(&w, job, size)));
+}
+
+struct Dialog(PathBuf);
+
+impl SaveDialog for Dialog {
+    fn choose(&self, _name: &str) -> Option<PathBuf> {
+        Some(self.0.clone())
+    }
+}
+
+#[test]
+fn a_cancelled_job_leaves_no_file_behind() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let w = World::new();
+    w.core.set_export_slide_wait(Duration::from_secs(60));
+    let l = lecture(&w, dir.path());
+    let target = out.path().join("Algorithmen, Vorlesung 1, Handschrift.pdf");
+    w.core.set_save_dialog(Arc::new(Dialog(target.clone())));
+    let chosen: ExportChosen = w
+        .core
+        .run_as(
+            WINDOW,
+            &ExportChoose {
+                format: ExportFormat::InkPdf,
+                pages: 2,
+                name: "Algorithmen, Vorlesung 1, Handschrift".into(),
+            },
+            None,
+        )
+        .unwrap();
+    let ExportChosen::Target { target: t, .. } = chosen else {
+        panic!("a target")
+    };
+    let seen = listen(&w);
+    let job = run(&w, &l, ExportFormat::InkPdf, t);
+    // The job waits for its slide: cancel it there.
+    slides_of(&seen, job);
+    // Another window cannot cancel it.
+    w.core.run_as("other", &ExportCancel { job }, None).unwrap();
+    w.core.run_as(WINDOW, &ExportCancel { job }, None).unwrap();
+    let Event::ExportFailed { reason, .. } = ended(&seen, job) else {
+        panic!("the job went on")
+    };
+    assert_eq!(reason, ExportFailure::Cancelled);
+    let left: Vec<_> = std::fs::read_dir(out.path()).unwrap().collect();
+    assert!(left.is_empty(), "nothing is left: {left:?}");
+
+    // The same export again, not cancelled, writes the file.
+    let chosen: ExportChosen = w
+        .core
+        .run_as(
+            WINDOW,
+            &ExportChoose {
+                format: ExportFormat::InkPdf,
+                pages: 2,
+                name: "Algorithmen, Vorlesung 1, Handschrift".into(),
+            },
+            None,
+        )
+        .unwrap();
+    let ExportChosen::Target { target: t, .. } = chosen else {
+        panic!("a target")
+    };
+    let job = run(&w, &l, ExportFormat::InkPdf, t);
+    slides_of(&seen, job);
+    answer(&w, WINDOW, job, l.blob, 1, &png(827, 465)).unwrap();
+    assert!(matches!(ended(&seen, job), Event::ExportDone { .. }));
+    let written = std::fs::read(&target).unwrap();
+    assert!(written.starts_with(b"%PDF-") && has_image(&written));
+    assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn a_study_pdf_asks_for_its_slides_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let w = World::new();
+    w.core.set_export_slide_wait(Duration::from_secs(60));
+    let l = lecture(&w, dir.path());
+    let seen = listen(&w);
+    let job = run(&w, &l, ExportFormat::StudyPdf, memory("x.pdf"));
+    let wanted = slides_of(&seen, job);
+    assert_eq!(wanted.len(), 1);
+    assert_eq!((wanted[0].blob, wanted[0].page), (l.blob, 1));
+    answer(
+        &w,
+        WINDOW,
+        job,
+        l.blob,
+        1,
+        &png(wanted[0].width, wanted[0].height),
+    )
+    .unwrap();
+    let Event::ExportDone { size, .. } = ended(&seen, job) else {
+        panic!("the export failed")
+    };
+    assert!(
+        has_image(&read_all(&w, job, size)),
+        "the slide as a picture"
+    );
+}
+
+#[test]
+fn a_picture_that_does_not_decode_is_a_frame_and_the_export_goes_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let w = World::new();
+    w.core.set_export_slide_wait(Duration::from_secs(60));
+    let l = lecture(&w, dir.path());
+    let seen = listen(&w);
+    let job = run(&w, &l, ExportFormat::InkPdf, memory("x.pdf"));
+    slides_of(&seen, job);
+    // A right header and broken data: the core looks at the header first, the job decodes it.
+    let mut broken = png(1654, 930);
+    let n = broken.len();
+    broken[n - 40..n - 12].fill(0xAA);
+    answer(&w, WINDOW, job, l.blob, 1, &broken).unwrap();
+    let Event::ExportDone { size, .. } = ended(&seen, job) else {
+        panic!("the export failed")
+    };
+    assert!(!has_image(&read_all(&w, job, size)));
+}

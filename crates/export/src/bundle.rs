@@ -4,10 +4,13 @@
 
 use std::collections::BTreeMap;
 
-use paigares_model::ast::{Block, Doc};
+use paigares_model::ast::{Block, Content, Doc};
+use paigares_model::export::SlideWanted;
+use paigares_model::ops::Paper;
 use paigares_model::{DocId, Hash, SectionKind, StrokeId};
 
 use crate::ink::InkLine;
+use crate::sheet::{self, InkPage};
 
 /// The language of the words an export writes itself (headings, environment names, dates).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -128,9 +131,58 @@ pub struct Bundle {
     pub slides: BTreeMap<(Hash, u32), Vec<u8>>,
     /// The words of the labels.
     pub words: Words,
+    /// The course's paper: the handwriting exports draw it.
+    pub paper: Paper,
+    /// The chosen pages with all their ink, for the handwriting PDF and the images; empty for
+    /// the typeset formats.
+    pub pages: Vec<InkPage>,
+    /// The document title of a PDF ("Theoretische Informatik, Vorlesung 8").
+    pub title: Option<String>,
 }
 
 impl Bundle {
+    /// The slides this export draws, each once, in the order they appear: the slides of the
+    /// typeset document's blocks and the backgrounds of the pages. Each is asked for as wide as
+    /// it is drawn at 200 dpi, the widest place it appears.
+    pub fn slides_wanted(&self) -> Vec<SlideWanted> {
+        let blocks = self
+            .doc
+            .iter()
+            .flat_map(|d| &d.blocks)
+            .filter_map(|b| match &b.content {
+                Content::Slide { background } => Some(*background),
+                _ => None,
+            });
+        let pages = self.pages.iter().filter_map(|p| p.background);
+        let mut out: Vec<SlideWanted> = Vec::new();
+        for bg in blocks.chain(pages) {
+            let r = bg.rect;
+            if !(r.w.is_finite() && r.h.is_finite() && r.w > 0.0 && r.h > 0.0) {
+                continue;
+            }
+            let width = sheet::slide_width(r);
+            let height =
+                ((f64::from(width) * f64::from(r.h) / f64::from(r.w)).round() as u32).max(1);
+            match out
+                .iter_mut()
+                .find(|w| (w.blob, w.page) == (bg.blob, bg.page))
+            {
+                Some(w) if w.width >= width => {}
+                Some(w) => {
+                    w.width = width;
+                    w.height = height;
+                }
+                None => out.push(SlideWanted {
+                    blob: bg.blob,
+                    page: bg.page,
+                    width,
+                    height,
+                }),
+            }
+        }
+        out
+    }
+
     /// The strokes of a block that are there.
     pub fn lines<'a>(&'a self, block: &Block) -> Vec<&'a InkLine> {
         block

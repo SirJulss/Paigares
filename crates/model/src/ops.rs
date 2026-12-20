@@ -26,7 +26,7 @@ use crate::enums::{
 };
 use crate::export::{
     ExportCancel, ExportChoose, ExportChosen, ExportFailure, ExportInfo, ExportOverview,
-    ExportRead, ExportRun, ExportStarted,
+    ExportRead, ExportRun, ExportSlide, ExportStarted, SlideWanted,
 };
 use crate::id::{DocId, Id, JobId, SectionId, SessionId, StrokeId, UserId};
 use crate::import::{ImportReport, ImportV03};
@@ -1266,6 +1266,16 @@ pub enum Event {
         /// The file's size in bytes; a target in memory is read with `export.read`.
         size: u64,
     },
+    /// An export needs pictures of slides: the window that started the job renders each with
+    /// pdf.js and answers with `export.slide`, one by one, only while the pen is up. Slides that
+    /// get no answer within `SLIDE_WAIT_MS` of the last one are drawn as labelled frames.
+    /// Topic `exports`.
+    ExportSlides {
+        /// The job.
+        job: JobId,
+        /// The slides, each once, in page order.
+        slides: Vec<SlideWanted>,
+    },
     /// An export ended without its file; nothing is left behind and the notes are unchanged.
     /// Topic `exports`.
     ExportFailed {
@@ -1302,6 +1312,7 @@ impl Event {
             Event::ReaderChanged { .. } => Topic::Reader,
             Event::ExportProgress { .. }
             | Event::ExportDone { .. }
+            | Event::ExportSlides { .. }
             | Event::ExportFailed { .. } => Topic::Exports,
             Event::ServerChanged { .. } => Topic::Server,
         }
@@ -1653,6 +1664,8 @@ api! {
     command "export.cancel" ExportCancel => (), no_undo;
     /// Reads bytes of a finished export kept in memory.
     query_bin "export.read" ExportRead => Binary, no_undo;
+    /// Hands a running export the picture of a slide it asked for (PNG payload).
+    command_bin "export.slide" ExportSlide => (), no_undo;
 
     /// Reads the device's home server and the state of the connection.
     query "server.status" ServerStatusGet => ServerStatus, no_undo;

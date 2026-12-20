@@ -34,7 +34,7 @@ const STACK: usize = 64 << 20;
 
 /// The fonts of the study PDF (`fonts/README.md`): text, maths, code.
 static FONT_FILES: [&[u8]; 7] = [
-    include_bytes!("../fonts/LibertinusSerif-Regular.otf"),
+    crate::label::TEXT_FONT,
     include_bytes!("../fonts/LibertinusSerif-Italic.otf"),
     include_bytes!("../fonts/LibertinusSerif-Bold.otf"),
     include_bytes!("../fonts/LibertinusSerif-BoldItalic.otf"),

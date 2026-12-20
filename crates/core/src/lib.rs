@@ -484,6 +484,12 @@ impl Core {
         }
     }
 
+    /// How long an export waits for the next slide picture from the UI before it draws frames
+    /// for the slides still missing (`SLIDE_WAIT_MS` by default; tests shorten it).
+    pub fn set_export_slide_wait(&self, wait: std::time::Duration) {
+        self.engine().exports.slide_wait = Some(wait);
+    }
+
     /// Whether a `pdf.import` runs now; another one is refused at once.
     pub fn import_running(&self) -> bool {
         self.importing.load(std::sync::atomic::Ordering::SeqCst)
