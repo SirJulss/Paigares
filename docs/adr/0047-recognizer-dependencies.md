@@ -16,13 +16,13 @@ Test 3 builds the reader's runtime in `paigares-recognize` ([ADR-0012](0012-reco
 - **The HTTP client is written by hand** (`http.rs`, about 300 lines): one request per connection to a unix socket or loopback TCP, a streamed reply, and cancel by closing the socket. It needs no TLS, proxies, redirects, pools or async runtime, which is most of what an HTTP crate brings.
 - **SHA-256, hex and base64 are written by hand** (`sha256.rs`, `chat.rs`): sixty lines checked against the FIPS 180-4 vectors, and fifteen checked against RFC 4648. Hashing speed does not matter next to a 1.5 GB download.
 - **`serde`, `serde_json`, `toml` and `getrandom`** are used from the workspace: the manifest is TOML, llama-server speaks JSON, and the API key of a TCP server needs randomness.
-- **Model downloads run the system's `curl`** (`download::CurlSource`) behind the `Source` trait: HTTPS only, also after redirects. The app has no TLS stack of its own in Test 3. Whatever a source delivers is only used after its size and SHA-256 match the manifest, so `curl` is trusted for transport, not for integrity.
+- **Model downloads run the system's `curl`** (`download::CurlSource`) behind the `Source` trait: HTTPS only, also after redirects. The app's own TLS (ADR-0046) only speaks to a home server whose certificate it has pinned; verifying public hosts is not built in Test 3. Whatever a source delivers is only used after its size and SHA-256 match the manifest, so `curl` is trusted for transport, not for integrity.
 
 ## Options considered
 
 - **`regex`** (chosen): MIT or Apache-2.0, already in the tree through Tauri, linear-time matching (no catastrophic backtracking on model output).
 - **Hand-written matchers for the cleanup:** no dependency, but 25 chances for a subtle difference from behaviour that is proven in 0.3.
-- **`ureq` or `reqwest` with rustls for llama-server and downloads:** would also download. It brings rustls, a crypto provider and `rustls-platform-verifier` into every app, each with a licence to clear in `deny.toml`. That is a decision for the download screen, not for a command-line fetch.
+- **A client inside the app for llama-server and downloads (`ureq`, `reqwest`, or the `hyper` and `rustls` of ADR-0046):** would also download. Public hosts need certificate verification against the system's roots (`rustls-platform-verifier`) in every app, which ADR-0046 leaves out on purpose. That is a decision for the download screen, not for a command-line fetch.
 - **`sha2`:** faster and audited, but its only use would be this check.
 
 ## Consequences

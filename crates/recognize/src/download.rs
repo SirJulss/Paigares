@@ -8,7 +8,7 @@
 //!
 //! The bytes come from a [`Source`]. The one for Hugging Face, [`CurlSource`], runs the
 //! system's `curl`: Test 3 needs downloads only from the command line, and a TLS stack in the
-//! app is a decision for the download screen (ADR-0046). Whatever the source delivers, nothing
+//! app is a decision for the download screen (ADR-0047). Whatever the source delivers, nothing
 //! is used before the hash matches.
 
 use std::fs::{self, File, OpenOptions};

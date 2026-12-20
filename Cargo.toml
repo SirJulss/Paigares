@@ -77,7 +77,7 @@ blake3 = "1.8.9"
 # Free space of a file system (statvfs, GetDiskFreeSpaceExW) without unsafe code of ours, for
 # the store's one-time switch to incremental vacuum (ADR-0045).
 fs4 = { version = "1.1.1", default-features = false }
-# The cleanup of model output in `recognize` (ADR-0046); already in the tree through Tauri.
+# The cleanup of model output in `recognize` (ADR-0047); already in the tree through Tauri.
 regex = "1.13.2"
 loro = "=1.20.0"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
