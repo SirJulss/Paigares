@@ -43,7 +43,8 @@ engine.on('op', (op) => {
   // erase, transform, restyle, move: see "Operations".
 });
 
-engine.setTool({ kind: 'pen', pen: prefs.pens[0] });
+// The Stift as a stroke style: { tool: prefs.pen.kind, colour: { ink: prefs.pen.ink }, width }.
+engine.setTool({ kind: 'pen', pen: { tool: 'fountain', colour: { ink: 'ink' }, width: 240 } });
 ```
 
 `host` is an element with a size (for example `position: absolute; inset: 0` under the bar). The
@@ -145,7 +146,7 @@ selection commands below treat it differently.
 ## Tools and pens
 
 ```ts
-engine.setTool({ kind: 'pen', pen }); // a PenPreset: Füller, Kugelschreiber, Bleistift, Marker
+engine.setTool({ kind: 'pen', pen }); // a PenPreset: the Stift (Füller, Kugelschreiber, Bleistift) or the Textmarker
 engine.setTool({ kind: 'eraser' });
 engine.setTool({ kind: 'lasso' });
 engine.setEraser({ mode: 'precise', size: 'small' });

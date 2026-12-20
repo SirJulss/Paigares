@@ -93,5 +93,5 @@ Row 5: each change is one call.
 
 ## Open questions
 
-1. The section Stift und Textmarker changed on 19 December 2026 (four rows became two); `settings` is rare (bar 8), so the change gets a short round of its own when it is built.
+1. The section Stift und Textmarker changed on 19 December 2026 (four rows became two), built on 20 December 2026; `settings` is rare (bar 8), so the change gets a short round of its own (states `settings-pen` and `settings-marker`). On a 360 px phone the seven inks inside the card wrap into a second row rather than shrink below 48 dp (plan line of 20 December 2026).
 2. The Linux pen helper row is decided by the Tauri shell plus `navigator.userAgent`; the app shell could report the platform instead.

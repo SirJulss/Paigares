@@ -1173,6 +1173,20 @@ export type Handedness = 'right' | 'left';
 export type Hash = string;
 
 /**
+ * The Textmarker: colour and width. One tap in the bar, key 2.
+ */
+export type Highlighter = {
+  /**
+   * One of the five highlighter colours.
+   */
+  colour: HighlighterId;
+  /**
+   * Width in 0.01 page units (an A4 page is 1000 units wide).
+   */
+  width: number;
+};
+
+/**
  * The five highlighter colours (colour byte 16-20).
  */
 export type HighlighterId = 'yellow' | 'green' | 'blue' | 'pink' | 'orange';
@@ -2094,6 +2108,24 @@ export type PdfRead = {
 };
 
 /**
+ * The Stift: kind, ink and width. One tap in the bar, key 1.
+ */
+export type Pen = {
+  /**
+   * Füller, Kugelschreiber or Bleistift.
+   */
+  kind: PenKind;
+  /**
+   * One of the inks.
+   */
+  ink: InkId;
+  /**
+   * Width in 0.01 page units (an A4 page is 1000 units wide).
+   */
+  width: number;
+};
+
+/**
  * A pen colour: one of the inks or one of the highlighter colours.
  * JSON: `{"ink": "blue"}` or `{"highlighter": "yellow"}`.
  */
@@ -2105,15 +2137,23 @@ export type PenColour = { ink: InkId } | { highlighter: HighlighterId };
 export type PenHelper = 'auto' | 'off';
 
 /**
- * One of the four saved pens: tool, colour and width in one button.
+ * The kind of the Stift. The highlighter is not one of them: it is the Textmarker, a tool of its
+ * own (owner decision of 19 December 2026, plan "Stift und Textmarker").
+ */
+export type PenKind = 'fountain' | 'ballpoint' | 'pencil';
+
+/**
+ * A stroke style: tool, colour and width. The ink engine draws with it, and Test 1 stored its
+ * four saved pens in this form (the private document's `prefs.presets`, read once more for
+ * [`pens_from_presets`]).
  */
 export type PenPreset = {
   /**
-   * Füller, Kugelschreiber, Bleistift or Marker.
+   * Füller, Kugelschreiber, Bleistift or Textmarker.
    */
   tool: Tool;
   /**
-   * Its colour: an ink, or a highlighter colour for the Marker.
+   * Its colour: an ink, or a highlighter colour for the Textmarker.
    */
   colour: PenColour;
   /**
@@ -2179,8 +2219,8 @@ export type PositionSet = {
 };
 
 /**
- * The preferences. The person's own ones (appearance, themes, pens, eraser, gestures, handedness)
- * live in the private document and sync later; the device's ones (language, finger mode, pen
+ * The preferences. The person's own ones (appearance, themes, Stift and Textmarker, eraser,
+ * gestures, handedness) live in the private document and sync later; the device's ones (language, finger mode, pen
  * helper, pen seen, who reads the handwriting, the Reinschrift panel, the export format) stay
  * on this device.
  */
@@ -2202,9 +2242,13 @@ export type Prefs = {
    */
   language: Language;
   /**
-   * The four saved pens.
+   * The Stift.
    */
-  pens: [PenPreset, PenPreset, PenPreset, PenPreset];
+  pen: Pen;
+  /**
+   * The Textmarker.
+   */
+  highlighter: Highlighter;
   /**
    * The eraser.
    */
@@ -2272,9 +2316,13 @@ export type PrefsSet = {
    */
   language?: Language | null;
   /**
-   * The four pens, all at once.
+   * The Stift.
    */
-  pens?: [PenPreset, PenPreset, PenPreset, PenPreset] | null;
+  pen?: Pen | null;
+  /**
+   * The Textmarker.
+   */
+  highlighter?: Highlighter | null;
   /**
    * The eraser.
    */

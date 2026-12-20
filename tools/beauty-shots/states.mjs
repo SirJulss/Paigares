@@ -302,7 +302,18 @@ export const STATES = [
     name: 'editor-pen',
     setup: async (page) => {
       await openLecture(page);
-      await page.locator('[data-action="pen.1"]').click();
+      await page.locator('[data-action="pen.main"]').click();
+    },
+  },
+  {
+    // The Textmarker's popover: tap it once to take it, once more to open its popover.
+    screen: 'editor',
+    name: 'editor-marker',
+    setup: async (page) => {
+      await openLecture(page);
+      await page.locator('[data-action="pen.marker"]').click();
+      await page.locator('[data-action="pen.marker"]').click();
+      await page.getByRole('dialog').waitFor();
     },
   },
   {
@@ -378,6 +389,14 @@ export const STATES = [
   {
     screen: 'settings',
     name: 'settings-pen',
+    query: '?mock=demo#/settings',
+    setup: async (page) => {
+      await page.locator('.pen-row').nth(0).click();
+    },
+  },
+  {
+    screen: 'settings',
+    name: 'settings-marker',
     query: '?mock=demo#/settings',
     setup: async (page) => {
       await page.locator('.pen-row').nth(1).click();

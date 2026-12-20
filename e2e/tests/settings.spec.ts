@@ -31,10 +31,31 @@ test.describe('Einstellungen while the core is slow', () => {
   });
 });
 
-test.describe('Einstellungen, pens', () => {
+test.describe('Einstellungen, Stift und Textmarker', () => {
   test.use({ locale: 'de-DE' });
 
-  test('changing a pen’s colour saves it', async ({ page }) => {
+  test('two rows, the Stift and the Textmarker', async ({ page }) => {
+    await page.goto('/?mock=demo#/settings');
+    await expect(page.getByRole('heading', { name: 'Stift und Textmarker' })).toBeVisible();
+    await expect(page.locator('.pen-name')).toHaveText(['Stift', 'Textmarker']);
+    await expect(page.locator('.pen-meta')).toHaveText(['Füller, Tinte', 'Gelb']);
+  });
+
+  test('the Textmarker’s editor has its five colours and no Stiftart', async ({ page }) => {
+    const errors = watchErrors(page);
+    await page.goto('/?mock=demo#/settings');
+    const row = page.locator('.pen-row').nth(1);
+    await row.click();
+    const editor = page.locator('.pen-editor');
+    await expect(editor.getByText('Stiftart')).toHaveCount(0);
+    await expect(editor.locator('.swatch')).toHaveCount(5);
+    await editor.getByRole('radio', { name: 'Pink' }).check();
+    await expect(row.locator('.pen-meta')).toHaveText('Pink');
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
+  test('changing the Stift’s colour saves it', async ({ page }) => {
     const errors = watchErrors(page);
     await page.goto('/?mock=demo#/settings');
     const row = page.locator('.pen-row').nth(0);
@@ -68,12 +89,8 @@ test.describe('Settings in English', () => {
 
   test('pen summaries are sentence case', async ({ page }) => {
     await page.goto('/?mock=demo#/settings');
-    await expect(page.locator('.pen-meta')).toHaveText([
-      'Fountain pen, ink',
-      'Highlighter, yellow',
-      'Fountain pen, blue',
-      'Ballpoint, red',
-    ]);
+    await expect(page.locator('.pen-name')).toHaveText(['Pen', 'Highlighter']);
+    await expect(page.locator('.pen-meta')).toHaveText(['Fountain pen, ink', 'Yellow']);
   });
 });
 

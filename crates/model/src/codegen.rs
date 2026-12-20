@@ -79,6 +79,8 @@ fn roots(v: &mut impl TypeVisitor) {
     v.visit::<ops::Event>();
     v.visit::<ops::Topic>();
     v.visit::<ops::TrashRef>();
+    // The stroke style the ink engine draws with: the Stift and the Textmarker as strokes.
+    v.visit::<ops::PenPreset>();
     v.visit::<Capabilities>();
     v.visit::<crate::api::ServerHello>();
     v.visit::<crate::api::ErrorEnvelope>();
