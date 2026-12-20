@@ -260,6 +260,9 @@ pub struct Sim {
     pub knobs: Knobs,
     /// The hub's last backup.
     pub backup: Option<MemoryBacking>,
+    /// How many accepted batches the log held when the backup was taken: a restore takes the
+    /// hub back to exactly those.
+    backup_log: usize,
     next_conn: ConnId,
     conns: BTreeMap<ConnId, usize>,
     clock: u64,
@@ -338,6 +341,7 @@ impl Sim {
             account,
             knobs,
             backup: None,
+            backup_log: 0,
             next_conn: 0,
             conns: BTreeMap::new(),
             clock: START_MS,
@@ -505,6 +509,7 @@ impl Sim {
         let to = MemoryBacking::new();
         copy_hub(&mut self.store.inner, &to);
         self.backup = Some(to);
+        self.backup_log = self.store.log.len();
     }
 
     /// Restores the last backup: the hub stops, its storage goes back, and it starts again.
@@ -521,6 +526,9 @@ impl Sim {
         let to = MemoryBacking::new();
         copy_hub(&mut from, &to);
         self.hub_backing = to;
+        // Batches accepted after the backup are gone from the hub; what the devices send
+        // again is logged again.
+        self.store.log.truncate(self.backup_log);
         self.restart_hub();
     }
 
@@ -541,6 +549,7 @@ impl Sim {
         self.hub_backing = to.clone();
         self.store.inner = HubCore::open(Box::new(to), self.hub_env.clone(), self.hub_options)
             .expect("the hub opens");
+        self.store.log.truncate(self.backup_log);
     }
 
     fn deliver(&mut self, from: Node, to: Node, bytes: Vec<u8>) {
