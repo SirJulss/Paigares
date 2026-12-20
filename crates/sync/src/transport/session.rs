@@ -5,16 +5,29 @@
 //! what it answers, and tells the [`Device`] where the connection stands. When the connection
 //! drops it waits and connects again: 1 s, then twice as long each time up to a minute, each
 //! wait a little shorter or longer at random so that devices do not return in step, or for as
-//! long as the server's `Retry-After` says. A revoked device and an app the server finds too old
-//! stop for good; a new [`spawn`] starts over.
+//! long as the server's `Retry-After` says. The address is resolved and checked again before
+//! every connection, so a name that did not resolve at the start is found once the network is
+//! back, and one that now points elsewhere is not followed. A revoked device and an app the
+//! server finds too old stop for good; a new [`spawn`] starts over.
+//!
+//! Reading never waits for writing: frames to send wait in a queue that the socket drains
+//! while the loop keeps taking what arrives. Two sides that each send a large document
+//! therefore cannot block each other.
+//!
+//! "Revoked" is believed only from the server the device paired with: before the thread gives
+//! up, it asks `GET /api/v1/hello` and compares the installation id ([`Connect::instance`]).
+//! Another server on the same address, or any program that answers `401`, leaves the device
+//! offline with its token.
 //!
 //! Nothing is queued here: what a device wrote while it was offline is found again when the
 //! client joins its documents on the next connection ([`crate::client`]).
 
 use std::time::Duration;
 
+use std::collections::VecDeque;
+
 use futures_util::{SinkExt, StreamExt};
-use paigares_model::DocId;
+use paigares_model::{DocId, Id, ServerHello};
 use tokio::sync::mpsc;
 use tokio::time::Instant;
 use tokio_tungstenite::WebSocketStream;
@@ -159,11 +172,29 @@ impl Drop for Link {
     }
 }
 
-/// Starts the sync connection of a device to `target` on a thread of its own. `cursor` is what
+/// Where and as whom the connection is made.
+pub struct Connect {
+    /// Resolves and checks the server's address; called before every connection.
+    pub target: Box<dyn FnMut() -> Result<Target, TransportError> + Send>,
+    /// The device token.
+    pub token: String,
+    /// The server installation the device paired with ([`ServerHello::instance`]). With it, a
+    /// refusal counts as "revoked" only when `hello` still names this installation.
+    pub instance: Option<Id>,
+}
+
+impl std::fmt::Debug for Connect {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Connect")
+            .field("instance", &self.instance)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Starts the sync connection of a device on a thread of its own. `cursor` is what
 /// [`Device::cursor_moved`] last saved.
 pub fn spawn<D: Device>(
-    target: Target,
-    token: String,
+    connect: Connect,
     config: ClientConfig,
     cursor: Cursor,
     timing: Timing,
@@ -178,10 +209,10 @@ pub fn spawn<D: Device>(
         .name("paigares-sync".into())
         .spawn(move || {
             let session = Session {
-                target,
-                token,
+                connect,
                 timing,
-                client: Client::new(config, cursor),
+                client: Client::new(config.clone(), cursor),
+                config,
                 device,
                 rx,
                 failures: 0,
@@ -207,10 +238,11 @@ enum End {
 type Socket = WebSocketStream<Stream>;
 
 struct Session<D: Device> {
-    target: Target,
-    token: String,
+    connect: Connect,
     timing: Timing,
     client: Client,
+    /// For a fresh client after a refusal that was not the paired server's.
+    config: ClientConfig,
     device: D,
     rx: mpsc::UnboundedReceiver<Signal>,
     /// Connections in a row that did not reach `Welcome`.
@@ -243,13 +275,21 @@ impl<D: Device> Session<D> {
             }
             let end = match self.connect().await {
                 Ok(socket) => self.serve(socket).await,
-                Err(TransportError::Refused {
-                    status: 401 | 403, ..
-                }) => End::Revoked,
+                // The token is not accepted. `403` is the server refusing the request itself
+                // (its `Host` check), never a removal.
+                Err(TransportError::Refused { status: 401, .. }) => End::Revoked,
                 Err(TransportError::Refused { retry_after, .. }) => {
                     End::Lost(retry_after.map(Duration::from_secs))
                 }
                 Err(_) => End::Lost(None),
+            };
+            let end = match end {
+                End::Revoked if !self.paired_server_answers().await => {
+                    // Someone else said so: the client forgets it, the device stays paired.
+                    self.client = Client::new(self.config.clone(), self.client.cursor());
+                    End::Lost(None)
+                }
+                end => end,
             };
             self.client.disconnected();
             let wait = match end {
@@ -285,18 +325,34 @@ impl<D: Device> Session<D> {
         }
     }
 
-    /// Opens the WebSocket: the stream the target allows, then the upgrade with the token.
+    /// Whether the server at the address is the installation the device paired with. Without
+    /// a known installation there is nothing to compare, and the refusal stands.
+    async fn paired_server_answers(&mut self) -> bool {
+        let Some(instance) = self.connect.instance else {
+            return true;
+        };
+        let Ok(target) = (self.connect.target)() else {
+            return false;
+        };
+        let asking = http::send(&target, "GET", "/api/v1/hello", None, None);
+        let Ok(Ok(answer)) = tokio::time::timeout(super::REQUEST_TIMEOUT, asking).await else {
+            return false;
+        };
+        answer.status == 200
+            && serde_json::from_slice::<ServerHello>(&answer.body)
+                .is_ok_and(|hello| hello.instance == instance)
+    }
+
+    /// Opens the WebSocket: the address resolved and checked now, the stream it allows, then
+    /// the upgrade with the token.
     async fn connect(&mut self) -> Result<Socket, TransportError> {
         let protocol = |e: &dyn std::fmt::Display| TransportError::Protocol(e.to_string());
-        let scheme = if self.target.pin().is_some() {
-            "wss"
-        } else {
-            "ws"
-        };
-        let url = format!("{scheme}://{}/api/v1/sync", self.target.authority());
+        let target = (self.connect.target)()?;
+        let scheme = if target.pin().is_some() { "wss" } else { "ws" };
+        let url = format!("{scheme}://{}/api/v1/sync", target.authority());
         let mut request = url.into_client_request().map_err(|e| protocol(&e))?;
-        let bearer =
-            HeaderValue::from_str(&format!("Bearer {}", self.token)).map_err(|e| protocol(&e))?;
+        let bearer = HeaderValue::from_str(&format!("Bearer {}", self.connect.token))
+            .map_err(|e| protocol(&e))?;
         request.headers_mut().insert(AUTHORIZATION, bearer);
         if let Ok(agent) = HeaderValue::from_str(&http::user_agent()) {
             request.headers_mut().insert(USER_AGENT, agent);
@@ -305,7 +361,7 @@ impl<D: Device> Session<D> {
             .max_message_size(Some(MAX_FRAME_BYTES))
             .max_frame_size(Some(MAX_FRAME_BYTES));
         let opening = async {
-            let stream = self.target.open().await?;
+            let stream = target.open().await?;
             match tokio_tungstenite::client_async_with_config(request, stream, Some(config)).await {
                 Ok((socket, _)) => Ok(socket),
                 Err(WsError::Http(response)) => Err(TransportError::Refused {
@@ -326,26 +382,16 @@ impl<D: Device> Session<D> {
         }
     }
 
-    async fn send(&mut self, socket: &mut Socket, frames: Vec<Frame>) -> bool {
-        for frame in frames {
-            let sending = socket.send(Message::Binary(frame.encode().into()));
-            if !matches!(
-                tokio::time::timeout(self.timing.send, sending).await,
-                Ok(Ok(()))
-            ) {
-                return false;
-            }
-        }
-        true
-    }
-
     /// Runs one connection until it ends.
-    async fn serve(&mut self, mut socket: Socket) -> End {
+    async fn serve(&mut self, socket: Socket) -> End {
+        use std::future::poll_fn;
+        let (mut sink, mut stream) = socket.split();
         let now = self.device.now_ms();
-        let hello = self.client.connect(now);
-        if !self.send(&mut socket, hello).await {
-            return End::Lost(None);
-        }
+        // Frames waiting for the socket, and whether some were handed over but not flushed.
+        let mut queue: VecDeque<Frame> = self.client.connect(now).into();
+        let mut unflushed = false;
+        // When the socket last took a frame while some waited.
+        let mut progress = Instant::now();
         let mut heard = Instant::now();
         let mut next_tick = Instant::now() + TICK_BUSY;
         let mut online = false;
@@ -353,8 +399,10 @@ impl<D: Device> Session<D> {
         let mut settle: Option<Instant> = Some(Instant::now() + SETTLE);
         let mut cursor = self.client.cursor();
         let end = loop {
+            let feeding = !queue.is_empty();
+            let writing = feeding || unflushed;
             let frames = tokio::select! {
-                message = socket.next() => {
+                message = stream.next() => {
                     heard = Instant::now();
                     match message {
                         Some(Ok(Message::Binary(bytes))) => match Frame::decode(&bytes) {
@@ -369,6 +417,33 @@ impl<D: Device> Session<D> {
                         // Text, a close, an error or the end of the stream.
                         _ => break End::Lost(None),
                     }
+                }
+                // Room for a frame: hand over the next one; nothing left to hand over: flush.
+                // Waiting is all this branch does, so dropping it for another loses nothing.
+                wrote = poll_fn(|cx| if feeding {
+                    sink.poll_ready_unpin(cx)
+                } else {
+                    sink.poll_flush_unpin(cx)
+                }), if writing => {
+                    if wrote.is_err() {
+                        break End::Lost(None);
+                    }
+                    match queue.pop_front() {
+                        Some(frame) if feeding => {
+                            let message = Message::Binary(frame.encode().into());
+                            if sink.start_send_unpin(message).is_err() {
+                                break End::Lost(None);
+                            }
+                            unflushed = true;
+                        }
+                        _ => unflushed = false,
+                    }
+                    progress = Instant::now();
+                    continue;
+                }
+                // The socket takes nothing: the connection is gone in all but name.
+                () = tokio::time::sleep_until(progress + self.timing.send), if writing => {
+                    break End::Lost(None);
                 }
                 signal = self.rx.recv() => match signal {
                     None | Some(Signal::Stop) => break End::Stop,
@@ -402,21 +477,24 @@ impl<D: Device> Session<D> {
                     if settle.is_some() =>
                 {
                     settle = None;
-                    if self.client.quiet() {
+                    // A document the server refused does not sync: that is not "in sync".
+                    if self.client.quiet() && self.client.blocked().is_empty() && !writing {
                         if !synced {
                             synced = true;
                             self.device.status(LinkStatus::Synced);
                         }
-                    } else {
-                        // Still under way: the busy tick keeps the timers running.
+                    } else if !self.client.quiet() || writing {
+                        // Still under way: look again, and keep the timers running.
+                        settle = Some(Instant::now() + SETTLE);
                         next_tick = next_tick.min(Instant::now() + TICK_BUSY);
                     }
                     continue;
                 }
             };
-            if !self.send(&mut socket, frames).await {
-                break End::Lost(None);
+            if queue.is_empty() && !unflushed {
+                progress = Instant::now();
             }
+            queue.extend(frames);
             match self.client.phase() {
                 Phase::Revoked => break End::Revoked,
                 Phase::Upgrade => break End::Upgrade,
@@ -438,7 +516,7 @@ impl<D: Device> Session<D> {
             }
         };
         // A goodbye when the socket still takes one; the server notices either way.
-        let _ = tokio::time::timeout(Duration::from_secs(1), socket.close(None)).await;
+        let _ = tokio::time::timeout(Duration::from_secs(1), sink.close()).await;
         end
     }
 }

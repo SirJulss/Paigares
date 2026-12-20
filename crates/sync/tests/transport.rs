@@ -11,7 +11,8 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use paigares_model::{DocId, ReadingRoute};
 use paigares_sync::transport::{
-    Device, Fingerprint, LinkStatus, Resolve, Target, Timing, TransportError, request, spawn,
+    Connect, Device, Fingerprint, Link, LinkStatus, Resolve, Target, Timing, TransportError,
+    request, spawn,
 };
 use paigares_sync::{ClientConfig, Cursor, Frame, Imported, Replicas, Source, VersionVector};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -87,6 +88,22 @@ impl Device for Probe {
 fn probe() -> (Probe, std_mpsc::Receiver<LinkStatus>) {
     let (tx, rx) = std_mpsc::channel();
     (Probe { status: tx }, rx)
+}
+
+/// Starts a connection to a fixed target.
+fn start(target: Target, token: &str, instance: Option<paigares_model::Id>, device: Probe) -> Link {
+    spawn(
+        Connect {
+            target: Box::new(move || Ok(target.clone())),
+            token: token.to_owned(),
+            instance,
+        },
+        config(),
+        Cursor::default(),
+        timing(),
+        device,
+    )
+    .unwrap()
 }
 
 fn config() -> ClientConfig {
@@ -314,15 +331,7 @@ fn the_connection_says_hello_with_its_token_and_stops_when_revoked() {
     let server = ws_server(&rt, vec![Act::Revoke]);
     let target = Target::resolve(&format!("http://{}", server.addr), None, &NoNames).unwrap();
     let (device, status) = probe();
-    let link = spawn(
-        target,
-        "pgd_token".into(),
-        config(),
-        Cursor::default(),
-        timing(),
-        device,
-    )
-    .unwrap();
+    let link = start(target, "pgd_token", None, device);
     let seen = wait_for(&status, LinkStatus::Revoked);
     assert_eq!(seen, vec![LinkStatus::Connecting, LinkStatus::Revoked]);
     let (auth, first) = server.seen.lock().unwrap()[0].clone();
@@ -340,15 +349,7 @@ fn a_refused_token_is_a_revoked_device() {
     let server = ws_server(&rt, vec![Act::Refuse(401)]);
     let target = Target::resolve(&format!("http://{}", server.addr), None, &NoNames).unwrap();
     let (device, status) = probe();
-    let link = spawn(
-        target,
-        "pgd_old".into(),
-        config(),
-        Cursor::default(),
-        timing(),
-        device,
-    )
-    .unwrap();
+    let link = start(target, "pgd_old", None, device);
     wait_for(&status, LinkStatus::Revoked);
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(server.count.load(Ordering::SeqCst), 1);
@@ -366,15 +367,7 @@ fn a_lost_connection_is_opened_again_until_the_handle_goes() {
     );
     let target = Target::resolve(&format!("http://{}", server.addr), None, &NoNames).unwrap();
     let (device, status) = probe();
-    let _link = spawn(
-        target,
-        "pgd_token".into(),
-        config(),
-        Cursor::default(),
-        timing(),
-        device,
-    )
-    .unwrap();
+    let _link = start(target, "pgd_token", None, device);
     let seen = wait_for(&status, LinkStatus::Revoked);
     assert_eq!(
         seen,
@@ -392,15 +385,7 @@ fn a_lost_connection_is_opened_again_until_the_handle_goes() {
     let server = ws_server(&rt, vec![Act::Drop]);
     let target = Target::resolve(&format!("http://{}", server.addr), None, &NoNames).unwrap();
     let (device, status) = probe();
-    let link = spawn(
-        target,
-        "pgd_token".into(),
-        config(),
-        Cursor::default(),
-        timing(),
-        device,
-    )
-    .unwrap();
+    let link = start(target, "pgd_token", None, device);
     wait_for(&status, LinkStatus::Offline);
     link.stop();
     let after = server.count.load(Ordering::SeqCst);
@@ -481,15 +466,7 @@ fn tls_accepts_the_pinned_certificate_and_no_other() {
     // The sync connection obeys the same pin: it never gets as far as the upgrade, and a
     // wrong certificate is an outage to wait out, not a reason to drop the device's token.
     let (device, status) = probe();
-    let link = spawn(
-        wrong,
-        "pgd_secret".into(),
-        config(),
-        Cursor::default(),
-        timing(),
-        device,
-    )
-    .unwrap();
+    let link = start(wrong, "pgd_secret", None, device);
     wait_for(&status, LinkStatus::Offline);
     link.stop();
     assert_eq!(requests.load(Ordering::SeqCst), 1);
@@ -515,4 +492,159 @@ fn a_plain_server_behind_https_is_not_reachable() {
         request(&target, "GET", "/api/v1/hello", None, None),
         Err(TransportError::Unreachable(_))
     ));
+}
+
+/// Answers `hello` as the installation `instance` and refuses every upgrade with `401`.
+async fn hello_and_401(
+    listener: TcpListener,
+    instance: paigares_model::Id,
+    hits: Arc<AtomicUsize>,
+) {
+    loop {
+        let Ok((mut stream, _)) = listener.accept().await else {
+            return;
+        };
+        let hits = hits.clone();
+        tokio::spawn(async move {
+            let mut buf = vec![0u8; 8192];
+            let mut n = 0;
+            while !buf[..n].windows(4).any(|w| w == b"\r\n\r\n") {
+                match stream.read(&mut buf[n..]).await {
+                    Ok(0) | Err(_) => return,
+                    Ok(m) => n += m,
+                }
+            }
+            let head = String::from_utf8_lossy(&buf[..n]).into_owned();
+            let response = if head.starts_with("GET /api/v1/hello ") {
+                let body = serde_json::json!({
+                    "server": "paigares", "version": "0.4.0-alpha.0", "protocol": 1,
+                    "min_client": "0.4.0-alpha.0", "instance": instance, "name": "Heim",
+                    "kernel": 1, "auth": ["token"], "time": 0,
+                })
+                .to_string();
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                )
+            } else {
+                hits.fetch_add(1, Ordering::SeqCst);
+                "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n".to_owned()
+            };
+            let _ = stream.write_all(response.as_bytes()).await;
+            let _ = stream.shutdown().await;
+        });
+    }
+}
+
+#[test]
+fn only_the_paired_server_can_tell_a_device_it_was_removed() {
+    let rt = runtime();
+    let paired = paigares_model::Id::from_u128(0x1111);
+    let other = paigares_model::Id::from_u128(0x2222);
+
+    // Another installation answers at the address (a fresh data directory, a restored copy
+    // of another server): its `401` leaves the device offline, token and all.
+    let listener = rt.block_on(TcpListener::bind("127.0.0.1:0")).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let hits = Arc::new(AtomicUsize::new(0));
+    rt.spawn(hello_and_401(listener, other, hits.clone()));
+    let target = Target::resolve(&format!("http://{addr}"), None, &NoNames).unwrap();
+    let (device, status) = probe();
+    let link = start(target, "pgd_token", Some(paired), device);
+    wait_for(&status, LinkStatus::Offline);
+    while hits.load(Ordering::SeqCst) < 3 {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!link.ended(), "it keeps trying");
+    assert!(status.try_iter().all(|s| s == LinkStatus::Offline));
+    link.stop();
+
+    // The paired installation says the same: the device is removed.
+    let listener = rt.block_on(TcpListener::bind("127.0.0.1:0")).unwrap();
+    let addr = listener.local_addr().unwrap();
+    rt.spawn(hello_and_401(listener, paired, Arc::default()));
+    let target = Target::resolve(&format!("http://{addr}"), None, &NoNames).unwrap();
+    let (device, status) = probe();
+    let _link = start(target, "pgd_token", Some(paired), device);
+    wait_for(&status, LinkStatus::Revoked);
+
+    // A `403` is the server refusing the request, never a removal.
+    let server = ws_server(&rt, vec![Act::Refuse(403), Act::Refuse(403), Act::Revoke]);
+    let target = Target::resolve(&format!("http://{}", server.addr), None, &NoNames).unwrap();
+    let (device, status) = probe();
+    let _link = start(target, "pgd_token", None, device);
+    let seen = wait_for(&status, LinkStatus::Revoked);
+    assert_eq!(
+        seen.iter().filter(|s| **s == LinkStatus::Offline).count(),
+        2
+    );
+}
+
+#[test]
+fn an_address_that_does_not_resolve_yet_is_resolved_again_for_every_try() {
+    let rt = runtime();
+    let server = ws_server(&rt, vec![Act::Revoke]);
+    let addr = server.addr;
+    let tries = Arc::new(AtomicUsize::new(0));
+    let counted = tries.clone();
+    let (device, status) = probe();
+    // No network when the app starts: the name resolves from the third try on.
+    let _link = spawn(
+        Connect {
+            target: Box::new(move || {
+                if counted.fetch_add(1, Ordering::SeqCst) < 2 {
+                    Err(TransportError::Unreachable("no such host".into()))
+                } else {
+                    Target::resolve(&format!("http://{addr}"), None, &NoNames)
+                }
+            }),
+            token: "pgd_token".into(),
+            instance: None,
+        },
+        config(),
+        Cursor::default(),
+        timing(),
+        device,
+    )
+    .unwrap();
+    let seen = wait_for(&status, LinkStatus::Revoked);
+    assert_eq!(
+        seen,
+        vec![
+            LinkStatus::Connecting,
+            LinkStatus::Offline,
+            LinkStatus::Offline,
+            LinkStatus::Revoked
+        ]
+    );
+    assert_eq!(tries.load(Ordering::SeqCst), 3);
+    assert_eq!(server.count.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn a_name_with_two_loopback_addresses_reaches_the_one_that_listens() {
+    struct Both;
+    impl Resolve for Both {
+        fn resolve(&self, _: &str) -> std::io::Result<Vec<IpAddr>> {
+            Ok(vec!["::1".parse().unwrap(), "127.0.0.1".parse().unwrap()])
+        }
+    }
+    let rt = runtime();
+    // The server listens on 127.0.0.1 only, as `paigares serve` does by default.
+    let listener = rt.block_on(TcpListener::bind("127.0.0.1:0")).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    rt.spawn(canned(
+        listener,
+        "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok",
+        seen.clone(),
+    ));
+    let target = Target::resolve(&format!("localhost:{port}"), None, &Both).unwrap();
+    let answer = request(&target, "GET", "/api/v1/hello", None, None).unwrap();
+    assert_eq!(answer.body, b"ok");
+    let head = seen.lock().unwrap()[0].to_ascii_lowercase();
+    assert!(
+        head.contains(&format!("\r\nhost: localhost:{port}\r\n")),
+        "{head}"
+    );
 }

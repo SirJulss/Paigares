@@ -25,7 +25,7 @@ pub(crate) fn user_agent() -> String {
     format!("paigares/{}", env!("CARGO_PKG_VERSION"))
 }
 
-async fn send(
+pub(crate) async fn send(
     target: &Target,
     method: &str,
     path: &str,
