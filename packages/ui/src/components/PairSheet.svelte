@@ -239,7 +239,19 @@
     padding: var(--space-24);
     background: var(--surface-raised);
     color: var(--text);
-    box-shadow: var(--shadow-3), var(--edge-highlight);
+    box-shadow: var(--shadow-3);
+  }
+
+  /* The dark themes' top highlight on its own layer: light themes set --edge-highlight to none,
+   * dark themes --shadow-3, and none cannot stand in a shadow list. showModal() makes the dialog
+   * position: fixed, so it holds this layer without a position of its own. */
+  dialog::after {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: var(--edge-highlight);
+    content: '';
+    pointer-events: none;
   }
 
   dialog::backdrop {
@@ -378,7 +390,8 @@
       border-width: 1px 0 0;
       border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
       padding-bottom: max(var(--space-24), env(safe-area-inset-bottom));
-      box-shadow: var(--edge-highlight);
+      /* No shadow on the sheet; its top highlight stays on ::after. */
+      box-shadow: none;
       animation: rise var(--motion-200) var(--ease-out);
     }
 
