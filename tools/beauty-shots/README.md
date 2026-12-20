@@ -27,6 +27,10 @@ node tools/beauty-shots/shoot.mjs --url http://127.0.0.1:5173 --no-build   # a r
 R1's size comes from `BEAUTY_R1=WxH` (default 1920×1080 until `tools/devicecheck` records it).
 Touch is on for every size but 1280×800, so the 48 px target rule applies there.
 
+A shot waits until the editor's tiles are painted at the current zoom (`data-tiles="ready"` on the
+ink engine's stage), then the state's settle time. Before 20 December 2026 the blank lecture was
+shot 150 ms after its first tile canvas, while the tiles of two scales still stood side by side.
+
 ## Metrics (`metrics.mjs`)
 
 | Field | Meaning |

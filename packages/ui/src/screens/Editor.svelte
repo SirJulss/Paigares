@@ -864,8 +864,10 @@
             if (!next && (open?.kind === 'colour' || open?.kind === 'move')) open = undefined;
           }),
         );
-        applyLayout();
+        // The zoom first: tiles are painted from the layout on, and a layout at the engine's
+        // first zoom would paint a screen of tiles that nobody sees.
         live.fitWidth();
+        applyLayout();
         stops.push(live.guardTouches(document.body));
 
         // The page to open first: an undo target, the route's page, or the first page.
@@ -1296,6 +1298,12 @@
               : undefined}
           expanded={(action.id === 'more.open' && open?.kind === 'more') ||
             (action.id === 'tool.eraser' && open?.kind === 'eraser')}
+          roomy={action.id === 'tool.eraser'}
+          caret={action.id === 'tool.eraser' && pressed(action)
+            ? compact
+              ? 'up'
+              : 'down'
+            : undefined}
           tooltip={compact ? 'above' : 'below'}
           onclick={() => void action.run(ctx)}
         />
@@ -1425,11 +1433,14 @@
       />
     </Popover>
   {:else if open?.kind === 'eraser' && prefs}
+    <!-- The same frame as the Stift and Textmarker: under its button, a full-width sheet on a
+         phone (bar round 2 of 20 December 2026). -->
     <Popover
       anchor={anchors['tool.eraser']}
       label={m.action_eraser_edit()}
       placement={{ side: compact ? 'above' : 'below', align: 'start' }}
       edges={popoverEdges}
+      fill={compact}
       onclose={() => (open = undefined)}
     >
       <EraserEditor
@@ -1581,13 +1592,16 @@
     display: inline-flex;
   }
 
-  /* The ink dot: the pen's colour, the one filled mark in the bar (ux-design §8.11). */
+  /* The ink dot: the pen's colour, the one filled mark in the bar (ux-design §8.11). 8 px, beside
+     the glyph's lower corner instead of on it, so the nib and the highlighter's chisel stay whole
+     (bar round 2 of 20 December 2026: the 12 px dot on the corner hid half of the Textmarker),
+     and below the caret, which ends 2 px above its ring. */
   .dot {
     position: absolute;
-    right: calc(var(--space-4) * -1);
-    bottom: calc(var(--space-4) * -1);
-    width: var(--space-12);
-    height: var(--space-12);
+    top: calc(100% - var(--space-4));
+    left: calc(100% + var(--space-4) / 2);
+    width: var(--space-8);
+    height: var(--space-8);
     border-radius: var(--radius-round);
     /* A hairline gap in the bar colour keeps the dot apart from the icon; a hairline ring just
        outside it in the bar's contrast colour lets a dark ink still read as a dot. */
@@ -1667,16 +1681,29 @@
     top: calc(var(--desk-top, 0px) + var(--space-12));
   }
 
+  /* Its edge as the popovers' (Floating): the strong border on a dark theme, where there is no
+     shadow to lift it off the paper's grid. */
   .selection {
     position: fixed;
     z-index: var(--z-menu);
     display: flex;
     gap: var(--space-4);
     border: 1px solid var(--border);
+    border-color: light-dark(var(--border), var(--border-strong));
     border-radius: var(--radius-float);
     padding: var(--space-4);
     background: var(--surface-raised);
-    box-shadow: var(--shadow-2), var(--edge-highlight);
+    box-shadow: var(--shadow-2);
+  }
+
+  /* The dark themes' top highlight on its own: in one list with the shadow it was invalid. */
+  .selection::after {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: var(--edge-highlight);
+    content: '';
+    pointer-events: none;
   }
 
   .failed {

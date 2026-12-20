@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { scaleOf } from '../units';
-import type { ToRenderer } from './protocol';
+import type { PaintJob, ToRenderer } from './protocol';
 import { TILE_PX, TileLayer } from './tiles';
 
 type Style = Record<string, string>;
@@ -8,6 +8,7 @@ type Style = Record<string, string>;
 /** Just enough of an element for the tile layer: a style, children and a document. */
 class FakeElement {
   readonly style: Style = {};
+  readonly dataset: Record<string, string> = {};
   readonly children: FakeElement[] = [];
   parent: FakeElement | undefined;
   width = 0;
@@ -53,7 +54,14 @@ function setup(view = { x: 0, y: 0, zoom: 1 }, dpr = DPR) {
   layer.setView(view);
   layer.setViewport(800, 600, dpr, 5000);
   const tiles = () => stage.children.filter((c) => c !== (layer.units as unknown as FakeElement));
-  return { stage, layer, tiles };
+  /** Delivers every job sent so far, or the ones `pick` keeps, as the renderer would. */
+  const paint = (pick: (job: PaintJob) => boolean = () => true, rev = 0) => {
+    const jobs = sent.flatMap((m) => (m.type === 'paint' ? m.jobs : []));
+    for (const job of jobs.filter(pick)) {
+      layer.receive({ type: 'painted', key: job.key, rev, image: {} as HTMLCanvasElement });
+    }
+  };
+  return { stage, layer, tiles, sent, paint };
 }
 
 /** Whether a CSS length lands on a whole device pixel. */
@@ -132,5 +140,75 @@ describe('the tile layer', () => {
     layer.setFrozen(false);
     expect(stage.style['transform']).toBe('translate(0px, 0px)');
     expect(layer.units.style.transform).toBe(`scale(${scaleOf(1.5)})`);
+  });
+
+  // Editor review of 20 December 2026: a lecture opens at the zoom its page fits at, and its
+  // first screen was a patchwork of sharp new tiles and stretched old ones, with seams and line
+  // weights that jumped, until the last new tile came.
+  it('shows the tiles of a new zoom together, once the screen is painted at it', () => {
+    const { stage, layer, tiles, paint } = setup();
+    paint();
+    expect(stage.dataset['tiles']).toBe('ready');
+    const before = new Set(tiles());
+    layer.setView({ x: 0, y: 0, zoom: 1.25 });
+    expect(stage.dataset['tiles']).toBe('painting');
+    vi.advanceTimersByTime(150);
+    const fresh = tiles().filter((t) => !before.has(t));
+    expect(fresh.length).toBeGreaterThan(1);
+    expect(fresh.every((t) => t.style['visibility'] === 'hidden')).toBe(true);
+    // All but the top-left one painted: still only the old tiles to be seen.
+    const isNew = (job: PaintJob) => job.scale === DPR * scaleOf(1.25);
+    paint((job) => isNew(job) && !job.key.endsWith(':0:0'));
+    const visible = () => tiles().filter((t) => t.style['visibility'] !== 'hidden');
+    expect(visible().every((t) => before.has(t))).toBe(true);
+    expect(stage.dataset['tiles']).toBe('painting');
+    expect(layer.covered({ x0: 0, y0: 0, x1: 10, y1: 10 }, 0)).toBe(false);
+    // The last one: the new tiles show, the old ones go, in the same step.
+    paint();
+    expect(tiles().every((t) => !before.has(t))).toBe(true);
+    expect(visible().length).toBe(tiles().length);
+    expect(new Set(tiles().map((t) => t.style['width']))).toEqual(new Set([`${TILE_PX / DPR}px`]));
+    expect(stage.dataset['tiles']).toBe('ready');
+    expect(layer.covered({ x0: 0, y0: 0, x1: 10, y1: 10 }, 0)).toBe(true);
+  });
+
+  it('shows new tiles at once where no tile of the old zoom is left', () => {
+    const { layer, tiles } = setup({ x: 0, y: 0, zoom: 1 });
+    // Nothing painted, nothing kept: the first tiles of a view are never hidden.
+    expect(tiles().length).toBeGreaterThan(0);
+    expect(tiles().every((t) => t.style['visibility'] !== 'hidden')).toBe(true);
+    layer.setView({ x: 0, y: 0, zoom: 2 }, true);
+    expect(tiles().some((t) => t.style['visibility'] === 'hidden')).toBe(true);
+  });
+
+  it('adds and removes no tile while the pen is down, and shows the new zoom at the lift', () => {
+    const { layer, tiles, paint } = setup();
+    paint();
+    layer.setView({ x: 0, y: 0, zoom: 1.5 }, true);
+    paint();
+    const shown = tiles().filter((t) => t.style['visibility'] !== 'hidden').length;
+    layer.setFrozen(true);
+    layer.setView({ x: 0, y: 0, zoom: 1 }, true);
+    expect(tiles().filter((t) => t.style['visibility'] !== 'hidden').length).toBe(shown);
+    layer.setFrozen(false);
+    paint();
+    expect(tiles().every((t) => t.style['visibility'] !== 'hidden')).toBe(true);
+  });
+
+  // #28: a zoom there and back lands a rounding error away from where it was; the tiles found
+  // by their key were pruned as tiles of another scale, and the page showed bare sheets.
+  it('keeps the tiles of a zoom there and back that lands a rounding error away', () => {
+    const z1 = 1.1;
+    const z2 = z1 * Math.exp(0.25);
+    const z3 = z2 * Math.exp(-0.25);
+    expect(z3).not.toBe(z1);
+    const { layer, tiles, paint } = setup({ x: 0, y: 0, zoom: z1 });
+    paint();
+    layer.setView({ x: 0, y: 0, zoom: z2 });
+    vi.advanceTimersByTime(150);
+    layer.setView({ x: 0, y: 0, zoom: z3 });
+    vi.advanceTimersByTime(150);
+    expect(tiles().length).toBeGreaterThan(0);
+    expect(layer.covered({ x0: 0, y0: 0, x1: 10, y1: 10 }, 0)).toBe(true);
   });
 });
