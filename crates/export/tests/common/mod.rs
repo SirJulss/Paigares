@@ -91,6 +91,16 @@ fn block(n: u64, block_type: BlockType, status: BlockStatus, content: Content, y
     }
 }
 
+/// Adds a paragraph line at the end; `continues` says that it goes on with the paragraph of
+/// the block before it.
+pub fn add_line(bundle: &mut Bundle, t: &str, status: BlockStatus, continues: bool) {
+    let doc = bundle.doc.as_mut().unwrap();
+    let n = doc.blocks.len() as u64 + 100;
+    let mut b = block(n, BlockType::Paragraph, status, text(t), 1200.0 + n as f32);
+    b.continues = continues.then_some(true);
+    doc.blocks.push(b);
+}
+
 fn text(t: &str) -> Content {
     Content::Text {
         inlines: vec![Inline::Text { text: t.into() }],

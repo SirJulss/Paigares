@@ -14,7 +14,7 @@ use std::fmt::Write as _;
 use paigares_model::BlockType;
 use paigares_model::ast::{Block, Content, Inline};
 
-use crate::assemble::exported;
+use crate::assemble::{exported, flows_on};
 use crate::bundle::{Bundle, Words};
 use crate::study::plain;
 use crate::{conv, ink};
@@ -1075,6 +1075,8 @@ pub fn project(bundle: &Bundle) -> Project {
         doc.section.number,
         text(&words.date(doc.section.date))
     );
+    // The block before this one, when it was set as text: a line may go on with it.
+    let mut above: Option<&Block> = None;
     for (i, block) in doc.blocks.iter().enumerate() {
         let content = exported(block);
         let typeset_text = typeset(block, &content, &mut needs);
@@ -1082,6 +1084,12 @@ pub fn project(bundle: &Bundle) -> Project {
         {
             project.as_ink.push(i);
         }
+        // A handwritten line that goes on with the paragraph above it: without the blank line
+        // that starts a paragraph, so TeX sets both as one.
+        if typeset_text.is_some() && above.is_some_and(|above| flows_on(above, block)) {
+            body.pop();
+        }
+        above = typeset_text.is_some().then_some(block);
         match (typeset_text, &content) {
             (Some(t), _) => body.push_str(&t),
             (None, Content::Slide { background }) => {
