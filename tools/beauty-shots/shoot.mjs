@@ -200,6 +200,13 @@ async function take(browser, url, size, state, theme, opts) {
     await page.goto(`${url}/${state.query ?? '?mock=demo'}`);
     await page.locator('main, .editor').first().waitFor({ timeout: 15_000 });
     await state.setup(page, size);
+    // The editor's tiles: shot once every screen of them is painted at the current zoom, not
+    // while the renderer is still at work (packages/ink/src/render/tiles.ts, `data-tiles`).
+    await page.waitForFunction(
+      () => [...document.querySelectorAll('[data-tiles]')].every((e) => e.dataset.tiles === 'ready'),
+      undefined,
+      { timeout: 10_000 },
+    );
     await page.waitForTimeout(state.settle ?? 150);
     await page.screenshot({ path: join(opts.out, `${name}.png`) });
     const metrics = await collectMetrics(page, { screen: state.screen, width: size.width });

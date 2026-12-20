@@ -325,11 +325,12 @@ export const REGISTRY: readonly Action[] = [
   action({
     id: 'sel.move',
     label: both(m.action_move_to_page, {}),
-    // Two stacked pages and an arrow into the stack: the action picks another page of the
-    // lecture. The four arrows of `move` read as dragging (fresh beauty round of 13 December
-    // 2026), the page with an arrow of `file-input` as opening a file (bar round of 20 December
-    // 2026); the label and tooltip say "Auf Seite verschieben".
-    icon: 'between-horizontal-start',
+    // A page with an arrow into it: the selection goes onto another page of the lecture. The
+    // four arrows of `move` read as dragging (fresh beauty round of 13 December 2026), the page
+    // with an arrow of `file-input` as opening a file and the stacked boxes of
+    // `between-horizontal-start` as nothing (bar rounds of 20 December 2026); the label, and the
+    // tooltip on hover, focus and a long press, say "Auf Seite verschieben".
+    icon: 'file-symlink',
     scope: 'selection',
     frequency: 'W',
     priority: 6,

@@ -299,23 +299,19 @@ test.describe('Einstellungen at 800 × 1280', () => {
     }
   });
 
-  test('Gesten sits as close to its first switch as Stift und Textmarker to its card', async ({
-    page,
-  }) => {
-    // Round 1 of 13 December 2026: about 46 px under Gesten against 13 px under Stifte.
+  test('Gesten sits close to its first switch', async ({ page }) => {
+    // Round 1 of 13 December 2026: about 46 px under Gesten against 13 px under Stifte. The
+    // sub-heading over Stift and Textmarker went in bar round 2 of 20 December 2026; Gesten keeps
+    // its label as close as a field label to its control.
     await page.goto('/?mock=demo#/settings');
     const gap = await page.evaluate(() => {
-      const [pens, gestures] = [...document.querySelectorAll('.settings h3')];
-      const card = document.querySelector('ul.pens');
+      const gestures = document.querySelector('.settings h3');
       const label = document.querySelector('.rows .text');
-      if (!pens || !gestures || !card || !label) return null;
-      return {
-        pens: card.getBoundingClientRect().top - pens.getBoundingClientRect().bottom,
-        gestures: label.getBoundingClientRect().top - gestures.getBoundingClientRect().bottom,
-      };
+      if (!gestures || !label) return null;
+      return label.getBoundingClientRect().top - gestures.getBoundingClientRect().bottom;
     });
     expect(gap).not.toBeNull();
-    expect(Math.abs((gap?.gestures ?? 99) - (gap?.pens ?? 0))).toBeLessThanOrEqual(4);
+    expect(gap ?? 99).toBeLessThanOrEqual(16);
   });
 
   test('an open pen puts Stiftart across the top and Farbe beside Breite', async ({

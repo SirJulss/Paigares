@@ -29,11 +29,11 @@ describe('the registry', () => {
   // Beauty round of 13 December 2026 (fresh, loop 0): `scan` read as Vollbild, `move` as
   // dragging; Auf Seite verschieben takes a page with an arrow. Loop 1: the eye read as show and
   // hide or preview, so Ansicht takes the page-layout icon. Bar round of 20 December 2026: the
-  // page with an arrow (`file-input`) read as opening a file, so the move takes the stacked pages
-  // with an arrow into them.
-  it('gives Ansicht the page layout and Auf Seite verschieben the stacked pages', () => {
+  // page with an arrow (`file-input`) read as opening a file, and round 2 found the stacked boxes
+  // (`between-horizontal-start`) said nothing, so the move takes a page with an arrow into it.
+  it('gives Ansicht the page layout and Auf Seite verschieben a page with an arrow into it', () => {
     expect(actionById('view.menu').icon).toBe('file-search');
-    expect(actionById('sel.move').icon).toBe('between-horizontal-start');
+    expect(actionById('sel.move').icon).toBe('file-symlink');
   });
 
   it('passes every rule in every resting state, apart from the open decisions', () => {
