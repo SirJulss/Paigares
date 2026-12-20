@@ -6,6 +6,7 @@ import {
   blocksOfStrokes,
   changedKeys,
   checkList,
+  contentPieces,
   editableSource,
   showsInk,
   sourceOf,
@@ -109,5 +110,39 @@ describe('linking the page and the panel', () => {
   it('names the blocks a reload changed', () => {
     const next = [blocks[0], { ...blocks[1], status: 'confirmed' as const }, blocks[2]] as Block[];
     expect(changedKeys(blocks, next)).toEqual(['b']);
+  });
+});
+
+describe('the pieces of a block', () => {
+  it('keep a dollar sign and a backslash in plain text as text', () => {
+    // Review of #63: "kostet 5$ pro Monat" was parsed again from its source and drew nothing.
+    expect(
+      contentPieces(
+        { kind: 'text', inlines: [{ kind: 'text', text: 'kostet 5$ pro \\Monat' }] },
+        [],
+      ),
+    ).toEqual([{ math: false, text: 'kostet 5$ pro \\Monat', spans: [] }]);
+  });
+
+  it('move the uncertain spans of the source into each piece', () => {
+    // Source: "Ein $M$ mit Q" — the formula M starts at 5, " mit Q" at 7.
+    const content = {
+      kind: 'text' as const,
+      inlines: [
+        { kind: 'text' as const, text: 'Ein ' },
+        { kind: 'math' as const, tex: 'M' },
+        { kind: 'text' as const, text: ' mit Q' },
+      ],
+    };
+    expect(contentPieces(content, [{ start: 2, end: 8 }])).toEqual([
+      { math: false, text: 'Ein ', spans: [{ start: 2, end: 4 }] },
+      { math: true, text: 'M', spans: [{ start: 0, end: 1 }] },
+      { math: false, text: ' mit Q', spans: [{ start: 0, end: 1 }] },
+    ]);
+    expect(
+      contentPieces({ kind: 'math', tex: '\\delta(q, 3)', display: true }, [
+        { start: 10, end: 11 },
+      ]),
+    ).toEqual([{ math: true, text: '\\delta(q, 3)', spans: [{ start: 10, end: 11 }] }]);
   });
 });
