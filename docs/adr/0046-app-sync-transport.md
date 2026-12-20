@@ -48,7 +48,7 @@ The rule is about the resolved address, so the client must connect to exactly th
 
 ## Action items
 
-- Owner: decide about `aws-lc-rs` (OpenSSL licence) before the server's TLS listener ships.
+- Done: the owner decided on 20 December 2026 to stay on `ring` (#62): its licences are on the list, it builds more simply on every platform, and inside WireGuard the post-quantum key exchange of `aws-lc-rs` adds little. A rustls release that removes the `ring` provider reopens the question.
 - With the server's TLS listener: the server creates its certificate, `hello` and the pairing link carry the fingerprint, and the end-to-end test runs once over TLS.
 
 ## Links
