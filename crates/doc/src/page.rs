@@ -6,6 +6,7 @@
 //! ink_xf      StrokeId → [1] + six f32 LE (a b c d e f); absent = identity
 //! ink_style   StrokeId → [1] + 8 bytes (docs/api/test1.md, "Style override"); absent = the stroke's own
 //! meta.bg     {blob, page, rect}: a PDF page as the background (plan: `meta.bg?{blob, page, rect}`)
+//! items       ItemId → {kind, x, y, w, h, z, by, at, …}; kind `photo`: {processed, w_px, h_px}
 //! readings    "<region hash, 32 hex>/<model id>" → ReadingV1 as a map
 //! corrections "<op>:<smallest anchor stroke id>:<correction id>" → {anchor, payload, by, at}
 //! ```
@@ -19,14 +20,21 @@
 //! this build does not know, and a correction with an op it does not know, stay in the document
 //! untouched and are left out by [`readings`] and [`corrections`]: additive changes of newer
 //! versions never make a page invalid.
+//!
+//! Items (architecture §4.4; ADR-0051) are plain map values as well, one per item, written as a
+//! whole: a move and a scale both change the rectangle, so one value loses nothing a second
+//! key would keep. An item of a kind this build does not show (and a `photo` with a quad, filter
+//! or mask) stays untouched; [`images`] lists only the images it draws.
 
 use loro::{LoroDoc, LoroValue};
-use paigares_model::ops::{Matrix, PageBackground};
+use paigares_model::Hash;
+use paigares_model::image::{KIND_PHOTO, PageImage};
+use paigares_model::ops::{Matrix, PageBackground, PageRect};
 use paigares_model::reading::{
     Anchor, Correction, CorrectionOp, READING_VERSION, ReadingV1, RegionHash, model_id_valid,
 };
 use paigares_model::wire::{STYLE_LEN, StyleOverride, XF_LEN};
-use paigares_model::{CorrectionId, StrokeId, UserId};
+use paigares_model::{CorrectionId, ItemId, StrokeId, UserId};
 use serde::{Deserialize, Serialize};
 
 use crate::key;
@@ -50,6 +58,8 @@ pub const CORRECTIONS: &str = "corrections";
 
 /// `meta.bg`: the page's PDF background.
 pub const BG: &str = "bg";
+/// Root map: images and, later, the page's other items.
+pub const ITEMS: &str = "items";
 
 /// Version byte of an `ink_xf` entry.
 pub const XF_VERSION: u8 = 1;
@@ -143,6 +153,109 @@ pub fn background(doc: &LoroDoc) -> Option<PageBackground> {
     map_get(doc, key::META, BG)
         .and_then(|v| from_value::<PageBackground>(&v))
         .filter(background_valid)
+}
+
+/// The stored form of an image item.
+#[derive(Serialize, Deserialize)]
+struct StoredPhoto {
+    kind: String,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    z: String,
+    processed: Hash,
+    w_px: u32,
+    h_px: u32,
+    by: String,
+    at: u64,
+    // A photo of the later photo pipeline: drawn through its quad, filter and mask, which this
+    // build does not do, so it is not listed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    quad: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    filter: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mask: Option<serde_json::Value>,
+}
+
+/// The stored form of an image that `by` placed at `at` (ms).
+pub fn encode_image(image: &PageImage, by: UserId, at: u64) -> Result<LoroValue, crate::DocError> {
+    to_value(&StoredPhoto {
+        kind: KIND_PHOTO.to_owned(),
+        x: image.rect.x,
+        y: image.rect.y,
+        w: image.rect.w,
+        h: image.rect.h,
+        z: image.z.clone(),
+        processed: image.blob,
+        w_px: image.w_px,
+        h_px: image.h_px,
+        by: id_key(by.0),
+        at,
+        quad: None,
+        filter: None,
+        mask: None,
+    })
+}
+
+/// An image item under `key`, if it is one this build draws and its fields are valid.
+pub fn decode_image(key: &str, value: &LoroValue) -> Option<PageImage> {
+    let id = ItemId(parse_id_key(key)?);
+    let p = from_value::<StoredPhoto>(value)?;
+    if p.kind != KIND_PHOTO || p.quad.is_some() || p.filter.is_some() || p.mask.is_some() {
+        return None;
+    }
+    let image = PageImage {
+        id,
+        blob: p.processed,
+        rect: PageRect {
+            x: p.x,
+            y: p.y,
+            w: p.w,
+            h: p.h,
+        },
+        z: p.z,
+        w_px: p.w_px,
+        h_px: p.h_px,
+    };
+    image.is_valid().then_some(image)
+}
+
+/// The images of a page, bottom first: by `z`, then by id.
+pub fn images(doc: &LoroDoc) -> Vec<PageImage> {
+    let mut out: Vec<PageImage> = map_entries(doc, ITEMS)
+        .iter()
+        .filter_map(|(k, v)| decode_image(k, v))
+        .collect();
+    out.sort_by(|a, b| a.z.cmp(&b.z).then(a.id.cmp(&b.id)));
+    out
+}
+
+/// The image `id`, if the page has it.
+pub fn image(doc: &LoroDoc, id: ItemId) -> Option<PageImage> {
+    map_get(doc, ITEMS, &id_key(id.0)).and_then(|v| decode_image(&id_key(id.0), &v))
+}
+
+/// Whether the page has an item under `id`, of any kind.
+pub fn has_item(doc: &LoroDoc, id: ItemId) -> bool {
+    doc.get_map(ITEMS).get(&id_key(id.0)).is_some()
+}
+
+/// How many items the page holds, of every kind.
+pub fn item_count(doc: &LoroDoc) -> usize {
+    map_len(doc, ITEMS)
+}
+
+/// The highest `z` of the page's items, of every kind.
+pub fn top_z(doc: &LoroDoc) -> Option<String> {
+    map_entries(doc, ITEMS)
+        .iter()
+        .filter_map(|(_, v)| match v {
+            LoroValue::Map(m) => m.get("z").and_then(as_str).map(str::to_owned),
+            _ => None,
+        })
+        .max()
 }
 
 /// Whether the stroke is on the page.
@@ -550,6 +663,54 @@ pub fn weight(value: &LoroValue, stop: usize) -> usize {
 mod tests {
     use super::*;
     use paigares_ink::{Colour, InkId};
+
+    fn photo(n: u128, z: &str) -> PageImage {
+        PageImage {
+            id: ItemId(paigares_model::Id::from_u128(n)),
+            blob: Hash::of(b"png"),
+            rect: PageRect {
+                x: 100.0,
+                y: 200.0,
+                w: 400.0,
+                h: 300.0,
+            },
+            z: z.to_owned(),
+            w_px: 800,
+            h_px: 600,
+        }
+    }
+
+    #[test]
+    fn images_round_trip_in_drawing_order_and_other_items_stay_unlisted() {
+        let doc = LoroDoc::new();
+        let items = doc.get_map(ITEMS);
+        let by = UserId(paigares_model::Id::from_u128(9));
+        for p in [photo(1, "0000000000002"), photo(2, "0000000000001")] {
+            items
+                .insert(&id_key(p.id.0), encode_image(&p, by, 5).unwrap())
+                .unwrap();
+        }
+        // A later kind, and a photo of the later pipeline with a quad: kept, not listed.
+        let mut text = loro::LoroMapValue::default();
+        text.make_mut().insert("kind".into(), "text".into());
+        items
+            .insert(&id_key(paigares_model::Id::from_u128(3)), LoroValue::Map(text))
+            .unwrap();
+        let LoroValue::Map(mut quad) = encode_image(&photo(4, "0000000000003"), by, 5).unwrap()
+        else {
+            panic!("an image is a map");
+        };
+        quad.make_mut().insert("quad".into(), LoroValue::List(vec![LoroValue::Double(0.0)].into()));
+        items
+            .insert(&id_key(paigares_model::Id::from_u128(4)), LoroValue::Map(quad))
+            .unwrap();
+        let listed = images(&doc);
+        assert_eq!(listed, vec![photo(2, "0000000000001"), photo(1, "0000000000002")]);
+        assert_eq!(image(&doc, photo(1, "").id).map(|p| p.blob), Some(Hash::of(b"png")));
+        assert_eq!(item_count(&doc), 4);
+        assert!(has_item(&doc, ItemId(paigares_model::Id::from_u128(3))));
+        assert_eq!(top_z(&doc).as_deref(), Some("0000000000003"));
+    }
 
     #[test]
     fn transforms_and_styles_round_trip() {

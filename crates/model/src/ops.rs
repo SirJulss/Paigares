@@ -28,7 +28,8 @@ use crate::export::{
     ExportCancel, ExportChoose, ExportChosen, ExportFailure, ExportInfo, ExportOverview,
     ExportRead, ExportRun, ExportStarted,
 };
-use crate::id::{DocId, Id, JobId, SectionId, SessionId, StrokeId, UserId};
+use crate::id::{DocId, Id, ItemId, JobId, SectionId, SessionId, StrokeId, UserId};
+use crate::image::{ImageChoose, ImageInsert, ImageInserted, ItemList, PageImage, PageItems};
 use crate::import::{ImportReport, ImportV03};
 use crate::pdf::{
     BlobRead, PdfChoose, PdfChosen, PdfFile, PdfFileInfo, PdfImport, PdfImported, PdfRead,
@@ -220,6 +221,9 @@ pub struct InkDelta {
     pub upserted: Vec<StrokeId>,
     /// Strokes that are gone.
     pub removed: Vec<StrokeId>,
+    /// Items (images) that came, changed or went: reload the page's `item.list`.
+    #[serde(default)]
+    pub items: Vec<ItemId>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -546,7 +550,11 @@ pub struct NewPage {
 /// step and keeps redo. A page in the trash takes the ink and stays there
 /// ([`Applied::in_trash`]); only a page that is gone (purged, or its creation undone) is
 /// `not_found`, and `new_page` makes that one again.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// `images` adds images in the same step (a paste of a selection with images): each with a new
+/// id and a blob the store already holds (`error.blob_not_found` otherwise), placed as
+/// `image.insert` places one.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct InkAdd {
     /// The session.
@@ -556,6 +564,9 @@ pub struct InkAdd {
     /// Create the page first, at the end of this section.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub new_page: Option<NewPage>,
+    /// Images to add with the strokes, at most [`IDS_MAX`].
+    #[serde(default)]
+    pub images: Vec<PageImage>,
 }
 
 /// Erases: removes strokes and adds the pieces a precise erase cut from them (the ink batch next
@@ -574,10 +585,19 @@ pub struct InkErase {
     /// The parent of each piece, parallel to the batch's records: a stroke in `remove`.
     #[serde(default)]
     pub parents: Vec<StrokeId>,
+    /// Items (images) to remove in the same step (a lasso delete); the eraser never names any.
+    #[serde(default)]
+    pub items: Vec<ItemId>,
 }
 
 /// Transforms strokes (lasso move and scale): the new transform of each stroke is `matrix`
-/// after its current one.
+/// after its current one. Items move with them: an item's rectangle goes through `matrix`
+/// (a move and a uniform scale; any rotation or shear is refused with `error.matrix_invalid`
+/// when items are named), and a rectangle `image.insert` would refuse is `error.image_rect`.
+///
+/// With `join`, the step joins the session's last step when that step changed every named
+/// item and nothing came between: the placement of an image (`image.insert` and every move
+/// until it ends) is one undo step.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct InkTransform {
@@ -589,6 +609,12 @@ pub struct InkTransform {
     pub ids: Vec<StrokeId>,
     /// Applied after each stroke's current transform.
     pub matrix: Matrix,
+    /// Items (images) moved with the strokes, at most [`IDS_MAX`].
+    #[serde(default)]
+    pub items: Vec<ItemId>,
+    /// Join the last step (the placement of an image).
+    #[serde(default)]
+    pub join: bool,
 }
 
 /// Changes the colour of strokes (lasso colour). The stroke bytes never change; the colour goes
@@ -621,6 +647,12 @@ pub struct InkMoveToPage {
     pub ids: Vec<StrokeId>,
     /// Applied after each stroke's current transform, into the coordinates of `to`.
     pub matrix: Matrix,
+    /// Items (images) that go along, keeping their ids; their rectangles go through `matrix`.
+    #[serde(default)]
+    pub items: Vec<ItemId>,
+    /// Join the last step, as for `ink.transform`.
+    #[serde(default)]
+    pub join: bool,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1747,8 +1779,15 @@ api! {
     query_bin "pdf.read" PdfRead => Binary, no_undo;
     /// Imports a dropped PDF as slides: one page per PDF page, in a lecture.
     command "pdf.import" PdfImport => PdfImported, undo;
-    /// Reads bytes of a stored blob (a PDF for pdf.js).
+    /// Reads bytes of a stored blob (a PDF for pdf.js, an image).
     query_bin "blob.read" BlobRead => Binary, no_undo;
+    /// Opens the system file dialog for an image and grants the chosen file to the caller's
+    /// window.
+    command "image.choose" ImageChoose => PdfChosen, no_undo;
+    /// Adds a dropped or chosen image to a page.
+    command "image.insert" ImageInsert => ImageInserted, undo;
+    /// Lists the items (images) of a page.
+    query "item.list" ItemList => PageItems, no_undo;
     /// Searches titles and PDF text.
     query "search.find" SearchFind => SearchResults, no_undo;
     /// Hands over the text of a PDF's pages for search.

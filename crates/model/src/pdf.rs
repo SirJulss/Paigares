@@ -95,8 +95,9 @@ pub enum PdfChosen {
     },
 }
 
-/// Describes a granted file: its name and size, after checking that it is a regular file of
-/// at most [`PDF_BYTES_MAX`] bytes that starts like a PDF (`%PDF-` within the first KiB).
+/// Describes a granted file: its name, size and kind, after checking that it is a regular file
+/// that starts like a PDF (`%PDF-` within the first KiB; at most [`PDF_BYTES_MAX`] bytes) or
+/// like a PNG, JPEG or WebP image (at most [`crate::image::IMAGE_BYTES_MAX`] bytes).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct PdfFile {
@@ -104,7 +105,7 @@ pub struct PdfFile {
     pub token: FileToken,
 }
 
-/// A granted file that looks like a PDF.
+/// A granted file that looks like a PDF or an image.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct PdfFileInfo {
@@ -112,6 +113,9 @@ pub struct PdfFileInfo {
     pub name: String,
     /// Its size in bytes.
     pub size: u64,
+    /// A PDF or an image: `pdf.read` reads either, `pdf.import` takes only a PDF and
+    /// `image.insert` only an image.
+    pub kind: crate::image::FileKind,
 }
 
 /// Reads bytes of a granted file, for pdf.js before the import. Like `blob.read`: at most

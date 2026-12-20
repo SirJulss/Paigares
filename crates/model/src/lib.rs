@@ -46,6 +46,7 @@ pub mod export;
 mod hash;
 pub mod hub;
 pub mod id;
+pub mod image;
 pub mod import;
 pub mod ops;
 pub mod pdf;
