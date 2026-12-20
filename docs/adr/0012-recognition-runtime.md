@@ -18,6 +18,19 @@ Recognition must not slow down the pen, must survive model crashes, and has to r
 - During a pen session devices use max(1, cores / 2) threads, otherwise all of them.
 - Phones read through the home server. A local 0.8B model is an opt-in, and only if SP-PHONE-AI passes. On Android, llama-server starts from `nativeLibraryDir`.
 
+## As built in Test 3 (20 December 2026)
+
+`paigares-recognize` runs the reader on desktops; the spikes above concern phones only and stay open.
+
+- **Transport:** a unix socket `llama.sock` in a run directory with mode 0700. Where there are no unix sockets (Windows) or the path is longer than 100 bytes, loopback TCP on a port the system picked, with a 192-bit random API key passed in `LLAMA_API_KEY`, never as an argument.
+- **Flags** come from `models/manifest.toml`: `-np 1 -c 4096 --no-webui --poll 0 --prio -1 --reasoning off --cache-ram 0 --offline --no-slots`, then the model's own (`--image-max-tokens 1024` for Qwen3-VL-2B). The supervisor adds model, projector, address and `-t`. nice 10 comes from running the server through `nice -n 10`; Windows uses the priority class below normal.
+- **Threads** are a start flag of llama-server. A pen session starts with the first pen contact and ends after 2 minutes without the pen. When the wanted count (max(1, cores / 2) in a session, all cores otherwise) differs from the running server's, the server is restarted before the next crop, never during one. A restart costs one model load (about 2 s for Qwen3-VL-2B from the page cache).
+- **Lifecycle:** the server starts with the first crop and is killed when the reader is dropped. A server left behind by a killed app is found through a pid file and stopped before the next start (Linux, where the command line of the process can be checked). A crash is noticed when the next crop asks for the server; five failures within 60 s open a circuit breaker for 60 s.
+- **Requests:** `POST /v1/chat/completions`, streamed, `n_probs: 5`, temperature 0, no thinking, the kind's token cap. Cancel and timeout close the socket. A timeout doubles the timeout of the following crops (at most 8 times the table's value), so a slow machine reads slowly instead of reporting "Nicht lesbar".
+- **Scheduler:** one worker; priority with ageing, then age; no start while the pen is down and for 300 ms after; 2 retries after 0.5 s and 2 s (other jobs run in between), then unreadable; unusable output ("NONE") is not retried. Round robin across people and GPU slots wait for the home server's reader.
+- **Confidence:** a token below 75 % makes a reading unsure. Up to 3 alternatives replace one unsure token by a runner-up with at least 5 %.
+- **Downloads** run through the system's `curl` ([ADR-0047](0047-recognizer-dependencies.md)); `paigares models fetch --data <DIR>` is the only entry point in Test 3.
+
 ## Spike
 
 | Spike | Exit criterion | Fallback |

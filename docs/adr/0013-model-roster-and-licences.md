@@ -23,6 +23,30 @@ Only open-source models and no cloud. Weights trained on non-commercial data mus
 - Downloads are resumable and pinned by SHA-256 and Hugging Face revision in `models/manifest.toml`.
 - Crops: text with an x-height of 32 to 40 px, formulas with 64 to 256 image tokens, labels with 64, never 1,024. Reading uses `n_probs: 5`, no thinking mode, streamed.
 
+## The reader of Test 3: Qwen3-VL-2B Q4_K_M (20 December 2026)
+
+Test 3 reads on the laptop R1, and the owner's rule (plan, "20.12.2026, Lesemodell in Test 3") makes the small pair the default if it reads at most 0.5 points worse in CER and at most 1 point worse in formula exact match than Q8_0. Both were run with the SP-MODELS harness on the same 270 synthetic crops (Hershey handwriting, not the owner's), with the prompts of 0.3, `--image-max-tokens 1024`, temperature 0 and 2 threads:
+
+| | Q8_0 + mmproj F16 (0.3) | Q4_K_M + mmproj Q8_0 | Difference |
+| --- | --- | --- | --- |
+| Download | 2.65 GB | 1.55 GB | |
+| Text lines, CER (150 lines, 5,950 characters) | 0.47 % | 0.57 % | +0.10 points |
+| Text lines read exactly | 137 of 150 | 134 of 150 | |
+| Formulas, exact match after KaTeX normalisation (80) | 48.8 % (39) | 50.0 % (40) | +1.2 points |
+| Formulas KaTeX accepts | 100 % | 100 % | |
+| Code lines, CER without white space (20 lines, 463 characters) | 0.43 % | 0.65 % | +0.22 points |
+| Labels read exactly (20) | 11 | 9 | −2 labels |
+| Wrong readings that have a token below 75 % | 49 of 64 | 51 of 69 | |
+| Right readings that have one (false alarms) | 31 of 206 | 33 of 201 | |
+| Peak memory of llama-server | 5.6 GB | 3.6 GB | |
+
+- **Q4_K_M with the Q8_0 projector is the default reader** (`tier = "default"` in `models/manifest.toml`); Q8_0 with the F16 projector stays in the manifest as the fallback. Both pass the rule's two numbers.
+- Labels and code are not part of the rule and are small samples (20 each). They go the other way, by two labels and one line of code, and are the first thing to look at on the owner's handwriting.
+- The uncertainty mark at 75 % catches about three quarters of the wrong readings at 16 % false alarms for both, below the spike's target of 90 %. The threshold is calibrated on the golden set, as planned.
+- Timings are not in the table: the Q4 run shared the build machine with other work. On that machine (4 cores, 2 threads for the model) a text line took about 11 s with Q8_0. Test 3 measures the speed on R1 and does not gate on it (plan, "20.12.2026, Abnahme der Erkennung in Test 3").
+- The raw records stay on the build machine beside the spike (`sp-models/runs/v0-synthetic-t2` and `v0-synthetic-t2-q4-20261220`); 24 of the Q4 replies with their crops are the replay fixtures in `crates/recognize/tests/fixtures/`.
+- All hashes in the manifest are filled in from the Hugging Face tree at the pinned revisions; Qwen3.5-2B is listed as `candidate` until SP-MODELS has run on the owner's handwriting.
+
 ## Spike
 
 | Spike | Exit criterion | Fallback |

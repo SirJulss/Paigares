@@ -1,0 +1,40 @@
+# ADR-0047: What the recognizer depends on: `regex`, hand-written HTTP and SHA-256, `curl` for downloads
+
+**Status:** Accepted
+
+**Date:** 2026-12-20
+
+**Deciders:** SirJulss and the build
+
+## Context
+
+Test 3 builds the reader's runtime in `paigares-recognize` ([ADR-0012](0012-recognition-runtime.md)): the cleanup of model output ported from 0.3, an HTTP client for the llama-server child, a check of downloaded model files against the manifest, and the download itself. The plan asks that a library enters the product only when it meets a concrete need better than our own code would. 0.3 used `regex`, `reqwest`, `sha2`, `base64` and `hex` for the same jobs.
+
+## Decision
+
+- **`regex` becomes a dependency of `paigares-recognize`.** The cleanup (`cleanup.rs`) is a port of 0.3's, which is a string-for-string port of Mathboard's Python cleanup: about 25 patterns with Unicode classes and lazy quantifiers. Matching them by hand would be a rewrite, not a port, and the golden test (465 recorded replies with the Python cleanup's output) only proves the patterns we keep.
+- **The HTTP client is written by hand** (`http.rs`, about 300 lines): one request per connection to a unix socket or loopback TCP, a streamed reply, and cancel by closing the socket. It needs no TLS, proxies, redirects, pools or async runtime, which is most of what an HTTP crate brings.
+- **SHA-256, hex and base64 are written by hand** (`sha256.rs`, `chat.rs`): sixty lines checked against the FIPS 180-4 vectors, and fifteen checked against RFC 4648. Hashing speed does not matter next to a 1.5 GB download.
+- **`serde`, `serde_json`, `toml` and `getrandom`** are used from the workspace: the manifest is TOML, llama-server speaks JSON, and the API key of a TCP server needs randomness.
+- **Model downloads run the system's `curl`** (`download::CurlSource`) behind the `Source` trait: HTTPS only, also after redirects. The app has no TLS stack of its own in Test 3. Whatever a source delivers is only used after its size and SHA-256 match the manifest, so `curl` is trusted for transport, not for integrity.
+
+## Options considered
+
+- **`regex`** (chosen): MIT or Apache-2.0, already in the tree through Tauri, linear-time matching (no catastrophic backtracking on model output).
+- **Hand-written matchers for the cleanup:** no dependency, but 25 chances for a subtle difference from behaviour that is proven in 0.3.
+- **`ureq` or `reqwest` with rustls for llama-server and downloads:** would also download. It brings rustls, a crypto provider and `rustls-platform-verifier` into every app, each with a licence to clear in `deny.toml`. That is a decision for the download screen, not for a command-line fetch.
+- **`sha2`:** faster and audited, but its only use would be this check.
+
+## Consequences
+
+- Need: the cleanup behaves as in 0.3; the reader talks to its child without a network stack; no file is used before its hash matches.
+- Updates: `regex` is pinned once in the workspace and Dependabot moves it; the golden test catches a behaviour change. The hand-written parts have no upstream.
+- Failures: a pattern that does not compile fails every cleanup test at start. A malformed reply of llama-server is a `RecError::Backend`, never a panic: every size in the client is capped. A missing `curl` fails `paigares models fetch` with a message; nothing else needs it.
+- Compatibility: `curl` ships with Windows 10 and later, macOS and practically every Linux; Android has none, and phones read through the home server (ADR-0012). The download screen (after Test 3) replaces `CurlSource` by a source inside the app, or by the home server's mirror, without changing the check.
+- `white space` in the cleanup is Unicode White_Space, not Python's `str.isspace()` (which also counts U+001C to U+001F): no model writes those characters, and the 0.3 helpers that emulated Python are not ported.
+
+## Links
+
+- [Plan: Architektur › Erkennung, Satz und Export; Übernahme aus 0.3](../plan.md)
+- [ADR-0012](0012-recognition-runtime.md), [ADR-0013](0013-model-roster-and-licences.md)
+- `crates/recognize/LICENSE-mathboard`, `THIRD_PARTY_NOTICES.md`
