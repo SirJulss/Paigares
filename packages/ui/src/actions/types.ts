@@ -90,6 +90,10 @@ export interface ActionContext {
   hasItems?: boolean;
   /** Editor: strokes were copied, so Einfügen has something to paste. */
   hasClipboard?: boolean;
+  /** Verbinden: the home server answered who it is, so the button connects. */
+  identified?: boolean;
+  /** Verbinden: the device is connected (the form's last state). */
+  paired?: boolean;
 }
 
 /** A value, or a function of the context for values that differ by screen or state. */

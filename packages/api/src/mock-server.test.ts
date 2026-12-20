@@ -25,7 +25,7 @@ describe('the mock home server', () => {
       address: 'paigares://pair?s=http%3A%2F%2F127.0.0.1%3A8795&c=K7QM-4XPA',
     });
     expect(pasted).toMatchObject({
-      name: 'Heimserver',
+      name: 'Zuhause',
       address: 'http://127.0.0.1:8795',
       host: '127.0.0.1:8795',
       code: 'K7QM-4XPA',

@@ -157,6 +157,13 @@
       "en": "Pair device"
     },
     {
+      "id": "unpair",
+      "de": "Trennen",
+      "en": "Unpair",
+      "avoid": { "de": ["Entkoppeln", "Widerrufen"], "en": ["Revoke", "Disconnect device"] },
+      "note": "Ends a device's pairing with the home server (docs/screens/pair.md)."
+    },
+    {
       "id": "hand-in",
       "de": "Abgeben",
       "en": "Hand in",

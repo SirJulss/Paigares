@@ -1,6 +1,6 @@
 // Routes live in the location hash, so a reload, the browser's back button and the Tauri shell's
 // own scheme all keep the place: #/, #/course/<id>, #/course/<id>/lecture/<id>[/page/<id>],
-// #/settings, #/trash. Ids are Crockford base32 and need no escaping.
+// #/settings, #/pair (Mit Heimserver verbinden), #/trash. Ids are Crockford base32 and need no escaping.
 
 import type { DocId, SectionId } from '@paigares/api';
 
@@ -9,6 +9,7 @@ export type Route =
   | { name: 'course'; course: DocId }
   | { name: 'editor'; course: DocId; section: SectionId; page?: DocId }
   | { name: 'settings' }
+  | { name: 'pair' }
   | { name: 'trash' };
 
 const ID = '[0-9A-Z]{26}';
@@ -24,6 +25,7 @@ export function parseRoute(hash: string): Route {
   match = new RegExp(`^/course/(${ID})$`).exec(path);
   if (match) return { name: 'course', course: match[1] as string };
   if (path === '/settings') return { name: 'settings' };
+  if (path === '/pair') return { name: 'pair' };
   if (path === '/trash') return { name: 'trash' };
   return { name: 'library' };
 }
@@ -39,14 +41,21 @@ export function hashOf(route: Route): string {
       return `#/course/${route.course}/lecture/${route.section}${route.page ? `/page/${route.page}` : ''}`;
     case 'settings':
       return '#/settings';
+    case 'pair':
+      return '#/pair';
     case 'trash':
       return '#/trash';
   }
 }
 
-/** One level up: the editor goes to its course, everything else to the library (ux-design §2). */
+/**
+ * One level up: the editor goes to its course, Verbinden to Einstellungen, everything else to
+ * the library (ux-design §2).
+ */
 export function parentOf(route: Route): Route {
-  return route.name === 'editor' ? { name: 'course', course: route.course } : { name: 'library' };
+  if (route.name === 'editor') return { name: 'course', course: route.course };
+  if (route.name === 'pair') return { name: 'settings' };
+  return { name: 'library' };
 }
 
 class Router {
@@ -61,7 +70,8 @@ class Router {
   }
 
   go(route: Route, options: { replace?: boolean } = {}) {
-    if (route.name === 'settings' && this.route.name !== 'settings') {
+    // Verbinden is a page of Einstellungen: coming back from it keeps where they were opened.
+    if (route.name === 'settings' && this.route.name !== 'settings' && this.route.name !== 'pair') {
       this.#settingsFrom = this.route;
     }
     const hash = hashOf(route);

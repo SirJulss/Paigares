@@ -8,13 +8,15 @@
 //                    @paigares/api/mock): latex-invalid, no-reader, no-model, reader-offline,
 //                    typeset-fail, export, export-writefail, export-typesetfail
 //   &latency=1500    every call waits this long, to show the loading states
+//   &server=ok       how the mock's home server behaves (MockServerKind: ok, offline, revoked,
+//                    unreachable, codewrong, codeexpired, codeused, ratelimit, shortcode)
 //
 // Each backend is loaded only when it is used, so the app build never carries the mock's demo
 // data into the Tauri shell's hot path.
 
 import type { ApiEvent, Backend, OpName, Req, Res, Topic } from '@paigares/api';
 import { BackendError } from '@paigares/api';
-import type { MockScenario } from '@paigares/api/mock';
+import type { MockScenario, MockServerKind } from '@paigares/api/mock';
 import type { Locale } from './locale';
 
 export type MockKind = 'empty' | 'demo' | 'fail';
@@ -31,6 +33,19 @@ const SCENARIOS: readonly MockScenario[] = [
   'export-typesetfail',
 ];
 
+const SERVER_KINDS: readonly MockServerKind[] = [
+  'none',
+  'ok',
+  'offline',
+  'revoked',
+  'unreachable',
+  'codewrong',
+  'codeexpired',
+  'codeused',
+  'ratelimit',
+  'shortcode',
+];
+
 /**
  * What the URL asks for; anything unknown falls back to the first start. A scenario is the demo
  * data in that state.
@@ -39,15 +54,18 @@ export function mockOptions(search: string): {
   kind: MockKind;
   latencyMs: number;
   scenario?: MockScenario;
+  server?: MockServerKind;
 } {
   const params = new URLSearchParams(search);
   const kind = params.get('mock');
   const latency = Number(params.get('latency') ?? 0);
   const scenario = SCENARIOS.find((s) => s === kind);
+  const server = SERVER_KINDS.find((k) => k !== 'none' && k === params.get('server'));
   return {
     kind: scenario ? 'demo' : kind === 'demo' || kind === 'fail' ? kind : 'empty',
     latencyMs: Number.isFinite(latency) && latency > 0 ? Math.min(latency, 10_000) : 0,
     ...(scenario ? { scenario } : {}),
+    ...(server ? { server } : {}),
   };
 }
 
@@ -78,11 +96,15 @@ export async function createBackend(locale: Locale, search = location.search): P
     return new TauriBackend();
   }
   const { MockBackend, demoBackend } = await import('@paigares/api/mock');
-  const { kind, latencyMs, scenario } = mockOptions(search);
+  const { kind, latencyMs, scenario, server } = mockOptions(search);
   const mock =
     kind === 'demo'
-      ? demoBackend(locale, { latencyMs, ...(scenario ? { scenario } : {}) })
-      : new MockBackend({ latencyMs });
+      ? demoBackend(locale, {
+          latencyMs,
+          ...(server ? { server } : {}),
+          ...(scenario ? { scenario } : {}),
+        })
+      : new MockBackend({ latencyMs, ...(server ? { server } : {}) });
   // Browser e2e reads what the UI stored through the same contract (e2e/tests/flows.spec.ts).
   Object.assign(globalThis, { paigaresMock: mock });
   return kind === 'fail' ? new FailingBackend(mock) : mock;

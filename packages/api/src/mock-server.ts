@@ -56,7 +56,7 @@ export const MOCK_SERVER_KINDS: readonly MockServerKind[] = [
   'shortcode',
 ];
 
-const NAME = 'Heimserver';
+const NAME = 'Zuhause';
 const ADDRESS = 'http://127.0.0.1:8795';
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const CODE_TTL_MS = 10 * 60 * 1000;

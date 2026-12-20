@@ -1,7 +1,8 @@
 <!--
   Einstellungen (docs/screens/settings.md). Pattern 5, Settings: one column of sections, every
   control saves itself (ui-ux-form: toggles take effect at once), a failure shows under its
-  control and the old value stays. Only what Test 1 can do: Darstellung, Sprache, Schreiben.
+  control and the old value stays. Darstellung, Sprache, Schreiben, and since Test 2 Heimserver
+  (a component of its own).
 -->
 <script lang="ts">
   import type { PenPreset, Prefs, PrefsSet } from '@paigares/api';
@@ -13,6 +14,7 @@
   import { labelOf } from '../actions/run';
   import type { ActionContext } from '../actions/types';
   import Button from '../components/Button.svelte';
+  import HomeServer from '../components/HomeServer.svelte';
   import IconButton from '../components/IconButton.svelte';
   import PenEditor from '../components/PenEditor.svelte';
   import Segmented from '../components/Segmented.svelte';
@@ -315,6 +317,10 @@
         </div>
       {/if}
     </section>
+
+    <!-- Heimserver: its own data (the status and the devices), so it loads by itself and a
+         failure there never hides the settings above (docs/screens/pair.md). -->
+    <HomeServer {locale} />
   {:else}
     <!-- page.loading: the header stays usable; skeleton sections appear after 100 ms (CSS delay,
          no timer), shaped like the sections they stand for: Darstellung (a segmented control

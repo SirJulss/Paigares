@@ -3,6 +3,7 @@
 // family, 24 px in bars, 20 px in menus, stroke 1.75 (ux-design §8.11).
 
 export const ICONS = [
+  'arrow-right',
   'book-x',
   'check',
   'chevron-left',
@@ -19,6 +20,8 @@ export const ICONS = [
   'highlighter',
   'lasso-select',
   'layout-grid',
+  'link',
+  'monitor-smartphone',
   'move-horizontal',
   'notebook-pen',
   'palette',
@@ -27,11 +30,16 @@ export const ICONS = [
   'pencil-line',
   'plus',
   'redo-2',
+  'refresh-cw',
   'rotate-ccw',
+  'rotate-cw',
+  'search-check',
+  'server',
   'settings',
   'text-cursor-input',
   'trash-2',
   'undo-2',
+  'unplug',
   'x',
   'zoom-in',
   'zoom-out',
