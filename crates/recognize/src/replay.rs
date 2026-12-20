@@ -11,7 +11,7 @@ use paigares_model::RegionKind;
 use paigares_model::{Accel, CancelToken};
 use serde::Deserialize;
 
-use crate::chat::{RawReply, Token, interpret_crop};
+use crate::chat::{RawReply, Token, interpret, interpret_crop};
 use crate::sha256::sha256_hex;
 use crate::{BoxFuture, CPU_SLOTS, CropJob, Reading, RecError, Recognizer, RecognizerInfo};
 
@@ -42,7 +42,7 @@ pub struct Recording {
     pub png_sha256: String,
     /// What the model answered.
     pub raw: String,
-    /// The reading the Python cleanup of 0.3 made of it.
+    /// The reading the cleanup made of it when it was recorded.
     pub want: String,
     /// The reply was cut off by the token cap.
     #[serde(default)]
@@ -143,7 +143,9 @@ impl ReplayRecognizer {
     }
 
     /// Answers every crop of `kind` that has no recording with `raw`, as a reply the model was
-    /// sure of.
+    /// sure of. Such a reading is not checked against the size of the crop ([`crate::guard`]):
+    /// it stays sure on a crop of any size. A reply added with
+    /// [`ReplayRecognizer::with_crop`] is checked like a live one.
     pub fn with_default(mut self, kind: RegionKind, raw: &str) -> ReplayRecognizer {
         let token = Token {
             bytes: raw.as_bytes().to_vec(),
@@ -177,12 +179,16 @@ impl ReplayRecognizer {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push(job.clone());
+        if let Some(reply) = self.by_png.get(&sha256_hex(&job.png)) {
+            return interpret_crop(reply, job, false, 1);
+        }
+        // A default is a stand-in for any crop of its kind, not a reply to this one: its length
+        // says nothing about the crop, so the size check is left out.
         let reply = self
-            .by_png
-            .get(&sha256_hex(&job.png))
-            .or_else(|| self.by_kind.get(&job.kind))
+            .by_kind
+            .get(&job.kind)
             .ok_or_else(|| RecError::Backend("no recording for this crop".into()))?;
-        interpret_crop(reply, job, false, 1)
+        interpret(reply, job.kind, false, 1)
     }
 }
 
