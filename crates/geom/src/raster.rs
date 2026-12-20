@@ -5,8 +5,9 @@
 //! pipeline under the stroke's render profile ([`paigares_ink::pipeline::outline_path`]), filled
 //! with the nonzero rule and anti-aliased. Two palettes:
 //!
-//! - [`Palette::Recognition`]: black on white, every stroke opaque, highlighters left out. A model
-//!   sees the writing, not its colours (ux-design-system §8.6).
+//! - [`Palette::Recognition`]: black on white, every stroke opaque. Only the tools that are
+//!   typeset are drawn ([`Tool::is_typeset`]): pencil and highlighter never reach the reader. A
+//!   model sees the writing, not its colours (ux-design-system §8.6).
 //! - [`Palette::Print`]: the light ink set that exports use, as the editor draws it on light
 //!   paper: highlighters first, under all ink, multiplied at their opacity; then the ink at its
 //!   tool's opacity, stroke by stroke in the order given.
@@ -88,7 +89,7 @@ impl View {
 /// The colours strokes are drawn in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Palette {
-    /// Black on white, highlighters left out.
+    /// Black on white; pencil and highlighter strokes left out.
     Recognition,
     /// The light ink set of the exports, highlighters under the ink.
     Print,
@@ -183,7 +184,7 @@ fn print_fill(tool: Tool, colour: Colour, opacity: f32) -> Fill {
 fn fill_of(ink: &Inked<'_>, palette: Palette) -> Option<Fill> {
     let tool = ink.stroke.tool;
     match palette {
-        Palette::Recognition => (tool != Tool::Highlighter).then_some(Fill {
+        Palette::Recognition => tool.is_typeset().then_some(Fill {
             rgb: [0, 0, 0],
             alpha: 1.0,
             under: false,
@@ -446,22 +447,25 @@ mod tests {
         }
     }
 
+    /// Regression: pencil strokes were drawn into the reader's crops in solid black, although the
+    /// pencil is never typeset (plan "Umfang").
     #[test]
-    fn recognition_leaves_out_highlighters_and_colour() {
-        let hl = line(
-            Tool::Highlighter,
-            Colour::Highlighter(HighlighterId::Yellow),
-        );
-        let pencil = line(Tool::Pencil, Colour::Ink(InkId::Red));
+    fn recognition_draws_only_typeset_tools_in_black() {
         let v = view(0.0, 0.0, 1.0, 100, 40);
-        let p = render(&[Inked::new(&hl)], &v, Palette::Recognition).unwrap();
-        assert_eq!(ink_box(&p), None);
-        let p = render(&[Inked::new(&pencil)], &v, Palette::Recognition).unwrap();
-        assert_eq!(
-            pixel(&p, 50, 20),
-            [0, 0, 0, 255],
-            "opaque black, not red pencil"
-        );
+        for tool in [Tool::Highlighter, Tool::Pencil] {
+            let s = line(tool, Colour::Ink(InkId::Red));
+            let p = render(&[Inked::new(&s)], &v, Palette::Recognition).unwrap();
+            assert_eq!(ink_box(&p), None, "{tool:?} is left out");
+        }
+        for tool in [Tool::Fountain, Tool::Ballpoint] {
+            let s = line(tool, Colour::Ink(InkId::Red));
+            let p = render(&[Inked::new(&s)], &v, Palette::Recognition).unwrap();
+            assert_eq!(
+                pixel(&p, 50, 20),
+                [0, 0, 0, 255],
+                "{tool:?} in opaque black"
+            );
+        }
     }
 
     #[test]
