@@ -112,7 +112,8 @@ fn lecture(w: &World) -> CourseCreated {
             None,
         )
         .unwrap();
-    w.write(s, c.page);
+    // An unread line further down the page.
+    w.add(s, c.page, vec![w.stroke(100.0, 700.0)]).unwrap();
     c
 }
 
