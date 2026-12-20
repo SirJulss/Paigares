@@ -353,9 +353,11 @@
   }
 
   button.device-name {
-    margin: 0;
+    /* The box reaches over the row's padding (and the meta line's rows), so the target itself
+       measures the row's height, not the text's; the text stays where it was. */
+    margin: calc(var(--space-12) * -1) 0 calc(var(--space-12) * -1) calc(var(--space-16) * -1);
     border: 0;
-    padding: 0;
+    padding: var(--space-12) 0 var(--space-12) var(--space-16);
     background: none;
     color: var(--text);
     text-align: start;
