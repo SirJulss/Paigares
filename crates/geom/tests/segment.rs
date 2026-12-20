@@ -360,3 +360,113 @@ fn a_full_page_is_cut_quickly() {
         strokes.len()
     );
 }
+
+/// Regression (review of the kernel): a line of fewer than three glyphs took the fixed size 30
+/// instead of the page's, so in small writing a short line came out as a heading.
+#[test]
+fn a_short_line_in_small_writing_is_no_heading() {
+    let fonts = Fonts::load();
+    let mut pen = Pen::new(&fonts, 21);
+    let small = synth::Style {
+        mono: false,
+        scale: 0.9,
+    };
+    pen.text("Die Laufzeit ist quadratisch", 60.0, 100.0, small);
+    let a = pen.strokes.len();
+    pen.text("so", 60.0, 125.0, small);
+    let short = a;
+    let c = pen.strokes.len();
+    pen.text("Die Laufzeit ist linear", 60.0, 150.0, small);
+    let blocks = cut(&pen.strokes);
+    assert_partition(&pen.strokes, &blocks);
+    let b = block_of(&blocks, pen.strokes[short].id());
+    assert_eq!(b.block_type, BlockType::Paragraph, "{blocks:?}");
+    assert_eq!(
+        b.strokes.len(),
+        pen.strokes.len() - short - (pen.strokes.len() - c),
+        "{blocks:?}"
+    );
+    assert!(blocks.iter().all(|b| b.block_type != BlockType::Heading));
+}
+
+/// Regression (review of the kernel): a heading written larger with blank space under it is alone
+/// in its band and was never "big".
+#[test]
+fn a_large_heading_alone_in_its_band_is_a_heading() {
+    let fonts = Fonts::load();
+    let mut pen = Pen::new(&fonts, 22);
+    pen.text(
+        "Kapitel drei",
+        60.0,
+        40.0,
+        synth::Style {
+            mono: false,
+            scale: 4.0,
+        },
+    );
+    let a = pen.strokes.len();
+    pen.text("Ein DFA ist ein 5-Tupel aus", 60.0, 300.0, synth::T);
+    pen.text("Zustaenden und Uebergaengen.", 60.0, 358.0, synth::T);
+    let blocks = cut(&pen.strokes);
+    assert_partition(&pen.strokes, &blocks);
+    assert_eq!(
+        block_of(&blocks, pen.strokes[0].id()).block_type,
+        BlockType::Heading
+    );
+    assert_eq!(
+        block_of(&blocks, pen.strokes[a].id()).block_type,
+        BlockType::Paragraph
+    );
+}
+
+/// Regression (review of the kernel): writing circled with an ellipse became part of a sketch and
+/// was never read. The outline is a sketch of its own; the writing stays a line.
+#[test]
+fn circled_writing_stays_writing() {
+    let fonts = Fonts::load();
+    let mut pen = Pen::new(&fonts, 23);
+    let a = pen.strokes.len();
+    pen.text("x = 3", 200.0, 100.0, synth::M);
+    let text = a..pen.strokes.len();
+    let ring: Vec<[f64; 2]> = (0..=80)
+        .map(|k| {
+            let t = -2.2 + 2.0 * std::f64::consts::PI * f64::from(k) / 74.0;
+            [240.0 + 75.0 * libm::cos(t), 116.0 + 35.0 * libm::sin(t)]
+        })
+        .collect();
+    let ring = pen.add(&ring);
+    let blocks = cut(&pen.strokes);
+    assert_partition(&pen.strokes, &blocks);
+    let line = block_of(&blocks, pen.strokes[text.start].id());
+    assert_ne!(line.block_type, BlockType::Sketch, "{blocks:?}");
+    assert_eq!(
+        line.strokes.iter().copied().collect::<BTreeSet<_>>(),
+        ids(&pen.strokes, text)
+    );
+    assert_eq!(
+        block_of(&blocks, pen.strokes[ring].id()).block_type,
+        BlockType::Sketch
+    );
+}
+
+/// Regression (review of the kernel): the separate crossbar of a printed t sat at x-height after
+/// a glyph on the baseline and counted as an exponent, so short printed words became formulas.
+#[test]
+fn printed_words_with_a_t_are_text() {
+    let fonts = Fonts::load();
+    for word in ["Test", "Satz", "Ast"] {
+        let mut pen = Pen::new(&fonts, 24);
+        pen.text(
+            word,
+            100.0,
+            100.0,
+            synth::Style {
+                mono: true,
+                scale: 2.2,
+            },
+        );
+        let blocks = cut(&pen.strokes);
+        assert_eq!(blocks.len(), 1, "{word}: {blocks:?}");
+        assert_eq!(blocks[0].block_type, BlockType::Paragraph, "{word}");
+    }
+}
