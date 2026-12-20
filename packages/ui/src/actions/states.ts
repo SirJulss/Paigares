@@ -15,16 +15,9 @@ export interface OpenViolation {
  * Known violations, each waiting for a decision. The registry test fails on any other violation
  * and on an entry here that no longer occurs, so this list only shrinks.
  */
-export const OPEN_VIOLATIONS: readonly OpenViolation[] = (['mittel', 'breit'] as const).map(
-  (width) => ({
-    rule: 'budget',
-    state: `Vorlesung, Reinschrift offen, ${width}`,
-    reason:
-      'Beides with Wiederholen counts 13: the bar still has Stift 1 to 4. The bar of 19.12.2026 ' +
-      '(owner decision 1: Stift and Textmarker; editor.md) brings it to 12 with "+"; until it is ' +
-      'built, the resting panel without Wiederholen is at 12.',
-  }),
-);
+// The bar of 19 December 2026 (one Stift and one Textmarker, "+" and Reinschrift) keeps Beides
+// with Wiederholen at 12, so no resting state breaks a rule.
+export const OPEN_VIOLATIONS: readonly OpenViolation[] = [];
 
 const widths = ['compact', 'medium', 'expanded'] as const;
 const names = { compact: 'kompakt', medium: 'mittel', expanded: 'breit' } as const;
