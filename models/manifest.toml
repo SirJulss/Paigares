@@ -1,18 +1,18 @@
 # Model manifest: every file the handwriting reader may download, pinned by Hugging Face revision,
-# SHA-256 and size (plan: "Erkennung, Satz und Export"; architecture §8). `recognize` compiles it
-# in; the downloader resumes with HTTP Range, hashes while streaming and refuses any mismatch.
-# `cargo xtask licenses` checks the licences here; `paigares models presets` turns the entries into
-# the llama-server router presets (deploy/compose.yaml, profile ai).
+# SHA-256 and size (plan: "Erkennung, Satz und Export"; architecture §8), and the prompts the
+# readers are asked with. `paigares-recognize` compiles this file in; its downloader resumes with
+# HTTP Range, hashes while streaming and refuses any mismatch. `cargo xtask licenses` checks the
+# licences here; `paigares models presets` turns the entries into the llama-server router presets
+# (deploy/compose.yaml, profile ai).
 #
-# NOT FILLED IN YET: every sha256 and hf_revision below says "TODO", and so does the revision part
-# of each url. SP-MODELS (M0) picks the files and fills them in. An entry with a TODO is never
-# downloaded. Sizes are exact bytes where Paigares 0.3 already used the file, otherwise 0 with the
-# plan's rough size in the comment.
+# Every hash and size is the Hugging Face LFS oid of the file at the pinned revision (read from
+# the tree API on 13 and 20 December 2026); the two Qwen3-VL-2B pairs were also downloaded and
+# hashed. A test in `paigares-recognize` refuses an entry that is not filled in.
 #
 # Schema, one [[model]] per downloadable file (weights or image projector):
 #   id           stable id, used in readings ("<region hash>/<model id>") and in presets
 #   role         reader (lines, cells, labels, code) | math (formula specialist) | projector (mmproj)
-#   file         file name on disk and on Hugging Face
+#   file         file name on Hugging Face; on disk it is models/<id>/<file>
 #   url          https://huggingface.co/<repo>/resolve/<hf_revision>/<file>
 #   sha256       hex digest of the whole file
 #   size         bytes
@@ -20,106 +20,194 @@
 #   nc_trained   true when the training data includes non-commercial material: such files are
 #                never bundled and never mirrored publicly, only downloaded after a licence notice
 #   hf_revision  the Hugging Face commit the url points at
-# Readers also name their projector and their tier:
+# Readers and math models also name:
 #   projector    id of the mmproj file the model needs for images
-#   tier         default (if SP-MODELS passes) | fallback | small | opt-in
+#   tier         default (read with this one) | fallback | candidate (waits for SP-MODELS) |
+#                small | opt-in. Exactly one reader is the default.
+#   rank         0-255; a reading of a higher-ranked model is shown first
+#   prompts      id of the [[prompts]] set the model is asked with
+#   few_shot_k   how many of the owner's corrected examples go into the prompt (SP-FEWSHOT); 0
+#                until that spike has run
+#   llama_args   llama-server flags of this model, after the ones in [runtime]
 #
 # Excluded on purpose: HunyuanOCR (its licence excludes the EU), LFM3-VL (not permissive),
 # DeTikZify (8B, no licence for the weights).
 
 # The llama.cpp build the readers run on. Runtime binaries for devices (CPU, Vulkan, Metal, OpenCL)
-# are built in CI from this commit and get their own entries in M3.
+# are built in CI from this commit and get their own entries in M3. `llama_args` are the flags
+# every model gets: one slot, the context of 0.3, no web UI, idle threads sleep (`--poll 0`), low
+# priority (`--prio -1`), no thinking, no prompt cache in host memory (every crop is new; the slot
+# still reuses the system prompt), no downloads by llama-server itself (`--offline`) and no
+# `/slots` endpoint, which would show the last prompt. Model, projector, address and thread count
+# are added by the supervisor.
 [runtime]
 llama_cpp_commit = "e73bdeb3436c60a96ed02f8649078298ee5deea1"
+llama_args = [
+    "-np", "1",
+    "-c", "4096",
+    "--no-webui",
+    "--poll", "0",
+    "--prio", "-1",
+    "--reasoning", "off",
+    "--cache-ram", "0",
+    "--offline",
+    "--no-slots",
+]
 
-# Qwen3.5-2B: the planned default reader, non-thinking mode, if it passes SP-MODELS.
+# The prompts of Paigares 0.3 (crates/paigares-server/src/recognize.rs there), byte for byte. The
+# system message is `system_head`, the hint of the notebook's language, a line break and
+# `system_rules`; it comes before the image, so llama-server keeps it cached and only the image
+# and the one-line task are processed per crop. A change here is a new `version` and has to pass
+# the golden gates (ADR-0013).
+[[prompts]]
+id = "paigares-0.3"
+version = 1
+image_first = false
+system_head = """
+You transcribe handwritten lecture notes of a computer science student from images.
+You copy exactly what is written; you never solve, complete, correct or translate anything."""
+system_rules = '''
+Rules:
+- Output only the transcription, on one line. No code fences, no quotes, no comments.
+- Words stay plain text.
+- Put every mathematical expression, formula, variable, set or symbol into $...$ as LaTeX, for example $q_0 \in Q$, $\frac{a}{b}$, $x \leq y$.
+- If the whole image is a formula, output only $...$ with the formula.
+- Copy spelling, capital letters and punctuation exactly as written. Numbers stay as written.
+- If nothing readable is written (a doodle or a shape), output exactly: NONE'''
+
+[prompts.lang]
+de = " The notes are mostly German: keep ä, ö, ü and ß."
+en = " The notes are mostly English."
+# Mixed notes get the German hint: it is the one that keeps the umlauts.
+de_en = " The notes are mostly German: keep ä, ö, ü and ß."
+
+[prompts.task]
+line = "Transcribe this handwritten line."
+# 0.3 read formulas with the line task; rule 4 of the system message covers them.
+math = "Transcribe this handwritten line."
+cell = "This is one cell of a handwritten table. Transcribe it. A number or a word is plain text; a single variable letter is math, like $x$."
+label = "This is a short label next to a drawing: a state name, an edge label or an axis name. Transcribe it. State names and single letters are math, like $q_0$ or $a$."
+code = "This is one handwritten line of program code or pseudocode. Transcribe it exactly as plain text, keeping every symbol, bracket, operator and the indentation. Here: no LaTeX and no $ signs."
+
+# Uni-MuMER's training prompt, verbatim (phxember/Uni-MuMER-Data): the image comes first and there
+# is no system message.
+[[prompts]]
+id = "unimumer"
+version = 1
+image_first = true
+
+[prompts.task]
+math = "I have an image of a handwritten mathematical expression. Please write out the expression of the formula in the image using LaTeX format."
+
+
+# Qwen3-VL-2B-Instruct: the reader of Paigares 0.3 and of Test 3. Q4_K_M with the Q8_0 projector is
+# the default after the comparison on the synthetic crops (ADR-0013, 20 December 2026); Q8_0 with
+# the F16 projector is the pair 0.3 used.
 
 [[model]]
-id = "qwen3.5-2b-q8"
+id = "qwen3-vl-2b-q4"
 role = "reader"
 tier = "default"
-projector = "qwen3.5-2b-mmproj"
-file = "TODO" # the Q8_0 GGUF; repository and name decided in SP-MODELS
-url = "https://huggingface.co/TODO/resolve/TODO/TODO"
-sha256 = "TODO"
-size = 0 # TODO: about 2.01 GB
+rank = 75
+projector = "qwen3-vl-2b-mmproj-q8"
+prompts = "paigares-0.3"
+few_shot_k = 0
+llama_args = ["--image-max-tokens", "1024"]
+file = "Qwen3VL-2B-Instruct-Q4_K_M.gguf"
+url = "https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-GGUF/resolve/52d6c8ffea26cc873ac5ad116f8631268d7eb503/Qwen3VL-2B-Instruct-Q4_K_M.gguf"
+sha256 = "089d75c52f4b7ffc56ba998ffc50aae89fcafc755f9e7208aacca281dca6c2ae"
+size = 1107409952
 licence = "Apache-2.0"
 nc_trained = false
-hf_revision = "TODO"
-
-[[model]]
-id = "qwen3.5-2b-q4"
-role = "reader"
-tier = "default"
-projector = "qwen3.5-2b-mmproj"
-file = "TODO" # the Q4_K_M GGUF
-url = "https://huggingface.co/TODO/resolve/TODO/TODO"
-sha256 = "TODO"
-size = 0 # TODO: about 1.28 GB
-licence = "Apache-2.0"
-nc_trained = false
-hf_revision = "TODO"
-
-[[model]]
-id = "qwen3.5-2b-mmproj"
-role = "projector"
-file = "TODO" # the image projector
-url = "https://huggingface.co/TODO/resolve/TODO/TODO"
-sha256 = "TODO"
-size = 0 # TODO: about 0.67 GB
-licence = "Apache-2.0"
-nc_trained = false
-hf_revision = "TODO"
-
-# Qwen3-VL-2B-Instruct: the reader of Paigares 0.3, the fallback if Qwen3.5 fails the gate.
+hf_revision = "52d6c8ffea26cc873ac5ad116f8631268d7eb503"
 
 [[model]]
 id = "qwen3-vl-2b-q8"
 role = "reader"
 tier = "fallback"
+rank = 80
 projector = "qwen3-vl-2b-mmproj-f16"
+prompts = "paigares-0.3"
+few_shot_k = 0
+llama_args = ["--image-max-tokens", "1024"]
 file = "Qwen3VL-2B-Instruct-Q8_0.gguf"
-url = "https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-GGUF/resolve/TODO/Qwen3VL-2B-Instruct-Q8_0.gguf"
-sha256 = "TODO"
+url = "https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-GGUF/resolve/52d6c8ffea26cc873ac5ad116f8631268d7eb503/Qwen3VL-2B-Instruct-Q8_0.gguf"
+sha256 = "1e8db19207c8ce0733ddd78c2eff8a9e22c27c82f4443df94c25792ed8fe04f2"
 size = 1834427424
 licence = "Apache-2.0"
 nc_trained = false
-hf_revision = "TODO"
-
-[[model]]
-id = "qwen3-vl-2b-q4"
-role = "reader"
-tier = "fallback"
-projector = "qwen3-vl-2b-mmproj-q8"
-file = "Qwen3VL-2B-Instruct-Q4_K_M.gguf"
-url = "https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-GGUF/resolve/TODO/Qwen3VL-2B-Instruct-Q4_K_M.gguf"
-sha256 = "TODO"
-size = 1107409952
-licence = "Apache-2.0"
-nc_trained = false
-hf_revision = "TODO"
-
-[[model]]
-id = "qwen3-vl-2b-mmproj-f16"
-role = "projector"
-file = "mmproj-Qwen3VL-2B-Instruct-F16.gguf"
-url = "https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-GGUF/resolve/TODO/mmproj-Qwen3VL-2B-Instruct-F16.gguf"
-sha256 = "TODO"
-size = 819394848
-licence = "Apache-2.0"
-nc_trained = false
-hf_revision = "TODO"
+hf_revision = "52d6c8ffea26cc873ac5ad116f8631268d7eb503"
 
 [[model]]
 id = "qwen3-vl-2b-mmproj-q8"
 role = "projector"
 file = "mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf"
-url = "https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-GGUF/resolve/TODO/mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf"
-sha256 = "TODO"
+url = "https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-GGUF/resolve/52d6c8ffea26cc873ac5ad116f8631268d7eb503/mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf"
+sha256 = "f9a68fabba69c3b81e153367b2c7521030b0fa8bb0de400c9599c8e6725f9c82"
 size = 445053216
 licence = "Apache-2.0"
 nc_trained = false
-hf_revision = "TODO"
+hf_revision = "52d6c8ffea26cc873ac5ad116f8631268d7eb503"
+
+[[model]]
+id = "qwen3-vl-2b-mmproj-f16"
+role = "projector"
+file = "mmproj-Qwen3VL-2B-Instruct-F16.gguf"
+url = "https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct-GGUF/resolve/52d6c8ffea26cc873ac5ad116f8631268d7eb503/mmproj-Qwen3VL-2B-Instruct-F16.gguf"
+sha256 = "c3d5afbef5287953acd57b4043d2269456e5761a4eaccb3b71b062996970aea5"
+size = 819394848
+licence = "Apache-2.0"
+nc_trained = false
+hf_revision = "52d6c8ffea26cc873ac5ad116f8631268d7eb503"
+
+# Qwen3.5-2B, non-thinking: the planned reader, a candidate until SP-MODELS has passed on the
+# owner's handwriting. Neither Qwen nor ggml-org publishes a GGUF of the 2B, so these are
+# unsloth's builds.
+
+[[model]]
+id = "qwen3.5-2b-q8"
+role = "reader"
+tier = "candidate"
+rank = 90
+projector = "qwen3.5-2b-mmproj"
+prompts = "paigares-0.3"
+few_shot_k = 0
+llama_args = ["--image-max-tokens", "1024"]
+file = "Qwen3.5-2B-Q8_0.gguf"
+url = "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/f6d5376be1edb4d416d56da11e5397a961aca8ae/Qwen3.5-2B-Q8_0.gguf"
+sha256 = "1b04acba824817554f4ce23639bc8495ff70453b8fcb047900c731521021f2c1"
+size = 2012012800
+licence = "Apache-2.0"
+nc_trained = false
+hf_revision = "f6d5376be1edb4d416d56da11e5397a961aca8ae"
+
+[[model]]
+id = "qwen3.5-2b-q4"
+role = "reader"
+tier = "candidate"
+rank = 85
+projector = "qwen3.5-2b-mmproj"
+prompts = "paigares-0.3"
+few_shot_k = 0
+llama_args = ["--image-max-tokens", "1024"]
+file = "Qwen3.5-2B-Q4_K_M.gguf"
+url = "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/f6d5376be1edb4d416d56da11e5397a961aca8ae/Qwen3.5-2B-Q4_K_M.gguf"
+sha256 = "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223"
+size = 1280835840
+licence = "Apache-2.0"
+nc_trained = false
+hf_revision = "f6d5376be1edb4d416d56da11e5397a961aca8ae"
+
+[[model]]
+id = "qwen3.5-2b-mmproj"
+role = "projector"
+file = "mmproj-F16.gguf"
+url = "https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/f6d5376be1edb4d416d56da11e5397a961aca8ae/mmproj-F16.gguf"
+sha256 = "7035e9cb8d7c6a9681d07eef9a364783e86ea4cd73faab2eabb4f43a101830c7"
+size = 668227264
+licence = "Apache-2.0"
+nc_trained = false
+hf_revision = "f6d5376be1edb4d416d56da11e5397a961aca8ae"
 
 # Qwen3.5-0.8B: the small reader for 8 GB laptops; on phones only as an opt-in after SP-PHONE-AI.
 
@@ -127,25 +215,29 @@ hf_revision = "TODO"
 id = "qwen3.5-0.8b-q4"
 role = "reader"
 tier = "small"
+rank = 65
 projector = "qwen3.5-0.8b-mmproj"
-file = "TODO" # the Q4_K_M GGUF
-url = "https://huggingface.co/TODO/resolve/TODO/TODO"
-sha256 = "TODO"
-size = 0 # TODO: about 0.53 GB
+prompts = "paigares-0.3"
+few_shot_k = 0
+llama_args = ["--image-max-tokens", "1024"]
+file = "Qwen3.5-0.8B-Q4_K_M.gguf"
+url = "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/6ab461498e2023f6e3c1baea90a8f0fe38ab64d0/Qwen3.5-0.8B-Q4_K_M.gguf"
+sha256 = "bd258782e35f7f458f8aced1adc053e6e92e89bc735ba3be89d38a06121dc517"
+size = 532517120
 licence = "Apache-2.0"
 nc_trained = false
-hf_revision = "TODO"
+hf_revision = "6ab461498e2023f6e3c1baea90a8f0fe38ab64d0"
 
 [[model]]
 id = "qwen3.5-0.8b-mmproj"
 role = "projector"
-file = "TODO"
-url = "https://huggingface.co/TODO/resolve/TODO/TODO"
-sha256 = "TODO"
-size = 0 # TODO: about 0.21 GB
+file = "mmproj-F16.gguf"
+url = "https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/6ab461498e2023f6e3c1baea90a8f0fe38ab64d0/mmproj-F16.gguf"
+sha256 = "56e4c6cfe73b0c82e3e82bc518d7591997e61d81f723fc41a586f4fa69ea2453"
+size = 204987232
 licence = "Apache-2.0"
 nc_trained = false
-hf_revision = "TODO"
+hf_revision = "6ab461498e2023f6e3c1baea90a8f0fe38ab64d0"
 
 # Uni-MuMER-Qwen3-VL-2B: formula specialist. Its card says Apache-2.0, but it was trained on
 # MathWriting (CC BY-NC-SA 4.0). Opt-in download behind a licence notice, only if it gains at least
@@ -156,46 +248,54 @@ hf_revision = "TODO"
 id = "uni-mumer-qwen3-vl-2b-q8"
 role = "math"
 tier = "opt-in"
+rank = 95
 projector = "uni-mumer-qwen3-vl-2b-mmproj-f16"
+prompts = "unimumer"
+few_shot_k = 0
+llama_args = ["--image-min-tokens", "64", "--image-max-tokens", "256"]
 file = "Uni-MuMER-Qwen3-VL-2B.Q8_0.gguf"
-url = "https://huggingface.co/mradermacher/Uni-MuMER-Qwen3-VL-2B-GGUF/resolve/TODO/Uni-MuMER-Qwen3-VL-2B.Q8_0.gguf"
-sha256 = "TODO"
+url = "https://huggingface.co/mradermacher/Uni-MuMER-Qwen3-VL-2B-GGUF/resolve/b4a12bb614d47ab95237e1f5c1e139bec186df69/Uni-MuMER-Qwen3-VL-2B.Q8_0.gguf"
+sha256 = "cd5fa951b9575bade6e58978fd93a56112c4458f0ee116fd3ad0e3978cf3cb72"
 size = 1834428608
 licence = "Apache-2.0"
 nc_trained = true
-hf_revision = "TODO"
+hf_revision = "b4a12bb614d47ab95237e1f5c1e139bec186df69"
 
 [[model]]
 id = "uni-mumer-qwen3-vl-2b-q4"
 role = "math"
 tier = "opt-in"
+rank = 93
 projector = "uni-mumer-qwen3-vl-2b-mmproj-q8"
+prompts = "unimumer"
+few_shot_k = 0
+llama_args = ["--image-min-tokens", "64", "--image-max-tokens", "256"]
 file = "Uni-MuMER-Qwen3-VL-2B.Q4_K_M.gguf"
-url = "https://huggingface.co/mradermacher/Uni-MuMER-Qwen3-VL-2B-GGUF/resolve/TODO/Uni-MuMER-Qwen3-VL-2B.Q4_K_M.gguf"
-sha256 = "TODO"
+url = "https://huggingface.co/mradermacher/Uni-MuMER-Qwen3-VL-2B-GGUF/resolve/b4a12bb614d47ab95237e1f5c1e139bec186df69/Uni-MuMER-Qwen3-VL-2B.Q4_K_M.gguf"
+sha256 = "58c2c1bef97e81f930709b5d4bf9a6c4e07ae6d2717b111afccb38e4af15293c"
 size = 1107411136
 licence = "Apache-2.0"
 nc_trained = true
-hf_revision = "TODO"
+hf_revision = "b4a12bb614d47ab95237e1f5c1e139bec186df69"
 
 [[model]]
 id = "uni-mumer-qwen3-vl-2b-mmproj-f16"
 role = "projector"
 file = "Uni-MuMER-Qwen3-VL-2B.mmproj-f16.gguf"
-url = "https://huggingface.co/mradermacher/Uni-MuMER-Qwen3-VL-2B-GGUF/resolve/TODO/Uni-MuMER-Qwen3-VL-2B.mmproj-f16.gguf"
-sha256 = "TODO"
+url = "https://huggingface.co/mradermacher/Uni-MuMER-Qwen3-VL-2B-GGUF/resolve/b4a12bb614d47ab95237e1f5c1e139bec186df69/Uni-MuMER-Qwen3-VL-2B.mmproj-f16.gguf"
+sha256 = "5890d0e560124a1972a0a095b05316a7bf76125045aa85b2fe0c65a67f15a8bf"
 size = 819395616
 licence = "Apache-2.0"
 nc_trained = true
-hf_revision = "TODO"
+hf_revision = "b4a12bb614d47ab95237e1f5c1e139bec186df69"
 
 [[model]]
 id = "uni-mumer-qwen3-vl-2b-mmproj-q8"
 role = "projector"
 file = "Uni-MuMER-Qwen3-VL-2B.mmproj-Q8_0.gguf"
-url = "https://huggingface.co/mradermacher/Uni-MuMER-Qwen3-VL-2B-GGUF/resolve/TODO/Uni-MuMER-Qwen3-VL-2B.mmproj-Q8_0.gguf"
-sha256 = "TODO"
+url = "https://huggingface.co/mradermacher/Uni-MuMER-Qwen3-VL-2B-GGUF/resolve/b4a12bb614d47ab95237e1f5c1e139bec186df69/Uni-MuMER-Qwen3-VL-2B.mmproj-Q8_0.gguf"
+sha256 = "c3707b03a9e36ea82d90507a1d4e82f56528a3f19610696352b19c42ad2e750b"
 size = 445053984
 licence = "Apache-2.0"
 nc_trained = true
-hf_revision = "TODO"
+hf_revision = "b4a12bb614d47ab95237e1f5c1e139bec186df69"

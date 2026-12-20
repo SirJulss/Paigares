@@ -1,6 +1,6 @@
 [package]
 name = "paigares-recognize"
-description = "Handwriting recognition of Paigares: scheduler, crops, prompts and cleanup, llama-server backend, model manifest"
+description = "Handwriting recognition of Paigares: scheduler, prompts and cleanup, llama-server backend, model manifest"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,6 +12,18 @@ publish.workspace = true
 paigares-model.workspace = true
 paigares-geom.workspace = true
 thiserror.workspace = true
+serde = { workspace = true, features = ["std"] }
+serde_json.workspace = true
+# The compiled-in model manifest (models/manifest.toml).
+toml.workspace = true
+# The cleanup of model output is a port of 0.3's regex-based cleanup (ADR-0046).
+regex.workspace = true
+# The API key of a llama-server on loopback TCP (no unix sockets on Windows).
+getrandom.workspace = true
+
+[dev-dependencies]
+paigares-testkit.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

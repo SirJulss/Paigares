@@ -1,0 +1,465 @@
+{"kind": "line", "raw": "Kultur ist das kollektive Programmieren des Geistes.", "want": "Kultur ist das kollektive Programmieren des Geistes."}
+{"kind": "line", "raw": "Hofstede unterscheidet sechs Kulturdimensionen.", "want": "Hofstede unterscheidet sechs Kulturdimensionen."}
+{"kind": "line", "raw": "Machtdistanz: Akzeptanz ungleicher Macht", "want": "Machtdistanz: Akzeptanz ungleicher Macht"}
+{"kind": "line", "raw": "Individualismus vs. Kollektivismus", "want": "Individualismus vs. Kollektivismus"}
+{"kind": "line", "raw": "Unsicherheitsvermeidung ist in Deutschland hoch.", "want": "Unsicherheitsvermeidung ist in Deutschland hoch."}
+{"kind": "line", "raw": "Eisbergmodell: nur 10 % der Kultur sind sichtbar", "want": "Eisbergmodell: nur 10 % der Kultur sind sichtbar"}
+{"kind": "line", "raw": "Stereotype vereinfachen, Vorurteile bewerten.", "want": "Stereotype vereinfachen, Vorurteile bewerten."}
+{"kind": "line", "raw": "Ein Kulturschrock verläuft oft in vier Phasen.", "want": "Ein Kulturschrock verläuft oft in vier Phasen."}
+{"kind": "line", "raw": "High-Context-Kulturen kommunizieren indirekt.", "want": "High-Context-Kulturen kommunizieren indirekt."}
+{"kind": "line", "raw": "Nonsverbałe Signale: Mimik, Gestik, Blickkontakt", "want": "Nonsverbałe Signale: Mimik, Gestik, Blickkontakt"}
+{"kind": "line", "raw": "Ethnozentrismus: die eigene Kultur als Maßstab", "want": "Ethnozentrismus: die eigene Kultur als Maßstab"}
+{"kind": "line", "raw": "Interkulturelle Kompetenz braucht Empathie.", "want": "Interkulturelle Kompetenz braucht Empathie."}
+{"kind": "line", "raw": "Ein Projekt ist einmalig, befristet und komplex.", "want": "Ein Projekt ist einmalig, befristet und komplex."}
+{"kind": "line", "raw": "Magisches Dreieck: Zeit, Kosten, Qualität", "want": "Magisches Dreieck: Zeit, Kosten, Qualität"}
+{"kind": "line", "raw": "Der kritische Pfad bestimmt die Projektlaufzeit.", "want": "Der kritische Pfad bestimmt die Projektlaufzeit."}
+{"kind": "line", "raw": "Meilensteine sind Ereignisse ohne Dauer.", "want": "Meilensteine sind Ereignisse ohne Dauer."}
+{"kind": "line", "raw": "Stakeholderanalyse: Einfluss und Interesse", "want": "Stakeholderanalyse: Einfluss und Interesse"}
+{"kind": "line", "raw": "Das Lastenheft beschreibt, was gefordert ist.", "want": "Das Lastenheft beschreibt, was gefordert ist."}
+{"kind": "line", "raw": "Risiko: Wahrscheinlichkeit mal Schadenshöhe", "want": "Risiko: Wahrscheinlichkeit mal Schadenshöhe"}
+{"kind": "line", "raw": "Gesamtpuffer = spätester minus frühester Start", "want": "Gesamtpuffer = spätester minus frühester Start"}
+{"kind": "line", "raw": "Scrum: Sprint Planning, Daily, Review, Retro", "want": "Scrum: Sprint Planning, Daily, Review, Retro"}
+{"kind": "line", "raw": "Der Product Owner pflegt das Backlog.", "want": "Der Product Owner pflegt das Backlog."}
+{"kind": "line", "raw": "Arbeitspakete werden im RSR gegliedert.", "want": "Arbeitspakete werden im RSR gegliedert."}
+{"kind": "line", "raw": "Statusbericht jede Woche an den Auftraggeber", "want": "Statusbericht jede Woche an den Auftraggeber"}
+{"kind": "line", "raw": "Ökonomisches Prinzip: Maximum oder Minimum", "want": "Ökonomisches Prinzip: Maximum oder Minimum"}
+{"kind": "line", "raw": "Bewinnt ist Vomsatz minus Kosten.", "want": "Bewinnt ist Vomsatz minus Kosten."}
+{"kind": "line", "raw": "Fixkosten fallen unabhängig von der Menge an.", "want": "Fixkosten fallen unabhängig von der Menge an."}
+{"kind": "line", "raw": "Die Bilanz zeigt Vermögen und Kapital.", "want": "Die Bilanz zeigt Vermögen und Kapital."}
+{"kind": "line", "raw": "Aktiva: Anlagevermögen und Umlaufvermögen", "want": "Aktiva: Anlagevermögen und Umlaufvermögen"}
+{"kind": "line", "raw": "Eigenkapital plus Fremdkapital ist Bilanzsumme", "want": "Eigenkapital plus Fremdkapital ist Bilanzsumme"}
+{"kind": "line", "raw": "Rechtsformen: GmbH, AG, KG, OHG", "want": "Rechtsformen: GmbH, AG, KG, OHG"}
+{"kind": "line", "raw": "Der Deckungsbeitrag deckt die Fixkosten.", "want": "Der Deckungsbeitrag deckt die Fixkosten."}
+{"kind": "line", "raw": "Break-even-Punkt: Erlöse gleich Gesamtkosten", "want": "Break-even-Punkt: Erlöse gleich Gesamtkosten"}
+{"kind": "line", "raw": "Liquidität geht vor Rentabilität.", "want": "Liquidität geht vor Rentabilität."}
+{"kind": "line", "raw": "Die Abschreibung verteilt Anschaffungskosten.", "want": "Die Abschreibung verteilt Anschaffungskosten."}
+{"kind": "line", "raw": "Marketing-Mix: Produkt, Preis, Ort, Werbung", "want": "Marketing-Mix: Produkt, Preis, Ort, Werbung"}
+{"kind": "line", "raw": "Die GuV zeigt Erträge und Aufwendungen.", "want": "Die GuV zeigt Erträge und Aufwendungen."}
+{"kind": "line", "raw": "Eine Klasse ist der Bauplan für Objekte.", "want": "Eine Klasse ist der Bauplan für Objekte."}
+{"kind": "line", "raw": "Konstruktoren haben keinen Rückgabetyp.", "want": "Konstruktoren haben keinen Rückgabetyp."}
+{"kind": "line", "raw": "Rekursion braucht eine Abbruchbedingung.", "want": "Rekursion braucht eine Abbruchbedingung."}
+{"kind": "line", "raw": "Interfaces definieren nur Signaturen.", "want": "Interfaces definieren nur Signaturen."}
+{"kind": "line", "raw": "Ausnahmen werden mit try und catch behandelt.", "want": "Ausnahmen werden mit try und catch behandelt."}
+{"kind": "line", "raw": "Arrays haben eine feste Länge.", "want": "Arrays haben eine feste Länge."}
+{"kind": "line", "raw": "Kapselung: Attribute sind private.", "want": "Kapselung: Attribute sind private."}
+{"kind": "line", "raw": "HTML beschreibt die Struktur einer Seite.", "want": "HTML beschreibt die Struktur einer Seite."}
+{"kind": "line", "raw": "CSS trennt Bestätigung und Inhalt.", "want": "CSS trennt Bestätigung und Inhalt."}
+{"kind": "line", "raw": "Das DOM ist ein Baum aus Knoten.", "want": "Das DOM ist ein Baum aus Knoten."}
+{"kind": "line", "raw": "HSTO ist zustandslos, Cookies helfen.", "want": "HSTO ist zustandslos, Cookies helfen."}
+{"kind": "line", "raw": "Statuscode 404 heißt: nicht gefunden.", "want": "Statuscode 404 heißt: nicht gefunden."}
+{"kind": "line", "raw": "Responsive Design nutzt Media Queries.", "want": "Responsive Design nutzt Media Queries."}
+{"kind": "line", "raw": "Formulare senden Daten per GET oder POST.", "want": "Formulare senden Daten per GET oder POST."}
+{"kind": "line", "raw": "Ein DFA ist ein 5-Tupel.", "want": "Ein DFA ist ein 5-Tupel."}
+{"kind": "line", "raw": "Jeder NFA lässt sich in einen DFA umwandeln.", "want": "Jeder NFA lässt sich in einen DFA umwandeln."}
+{"kind": "line", "raw": "Reguläre Sprachen sind unter Vereinigung abgeschlossen.", "want": "Reguläre Sprachen sind unter Vereinigung abgeschlossen."}
+{"kind": "line", "raw": "Das Pumping-Lemma zeigt Nicht-Regularität.", "want": "Das Pumping-Lemma zeigt Nicht-Regularität."}
+{"kind": "line", "raw": "Kellerautomaten erkennen kontextfreie Sprachen.", "want": "Kellerautomaten erkennen kontextfreie Sprachen."}
+{"kind": "line", "raw": "Das Halteproblem ist nicht entscheidbar.", "want": "Das Halteproblem ist nicht entscheidbar."}
+{"kind": "line", "raw": "Eine Turingmaschine hat ein unendliches Band.", "want": "Eine Turingmaschine hat ein unendliches Band."}
+{"kind": "line", "raw": "Chomsky-Hierarchie: Typ 0 bis Typ 3", "want": "Chomsky-Hierarchie: Typ 0 bis Typ 3"}
+{"kind": "line", "raw": "Ein Halbaddierer hat zwei Eingänge.", "want": "Ein Halbaddierer hat zwei Eingänge."}
+{"kind": "line", "raw": "Das Zweierkomplement stellt negative Zahlen dar.", "want": "Das Zweierkomplement stellt negative Zahlen dar."}
+{"kind": "line", "raw": "Ein Flipflop speichert ein Bit.", "want": "Ein Flipflop speichert ein Bit."}
+{"kind": "line", "raw": "IV-Diagramme vereinfachen Schaltfunktionen.", "want": "IV-Diagramme vereinfachen Schaltfunktionen."}
+{"kind": "line", "raw": "Die DNF ist eine Disjunktion von Mintermen.", "want": "Die DNF ist eine Disjunktion von Mintermen."}
+{"kind": "line", "raw": "Ein Multiplexer wählt einen von n Eingängen.", "want": "Ein Multiplexer wählt einen von n Eingängen."}
+{"kind": "line", "raw": "Taktflanke: steigend oder fallend", "want": "Taktflanke: steigend oder fallend"}
+{"kind": "line", "raw": "Hexadezimal nutzt die Ziffern 0 bis F.", "want": "Hexadezimal nutzt die Ziffern 0 bis F."}
+{"kind": "line", "raw": "A ist invertierbar, wenn det A nicht null ist.", "want": "A ist invertierbar, wenn det A nicht null ist."}
+{"kind": "line", "raw": "Der Rang zählt die linear unabhängigen Zeilen.", "want": "Der Rang zählt die linear unabhängigen Zeilen."}
+{"kind": "line", "raw": "Eigenvektoren ändern nur ihre Länge.", "want": "Eigenvektoren ändern nur ihre Länge."}
+{"kind": "line", "raw": "Gauß-Verfahren: Zeilenstufenform herstellen", "want": "Gauß-Verfahren: Zeilenstufenform herstellen"}
+{"kind": "line", "raw": "Ein Vektorraum ist abgeschlossen.", "want": "Ein Vektorraum ist abgeschlossen."}
+{"kind": "line", "raw": "Die Einheitsmatrix hat Einsen auf der Diagonale.", "want": "Die Einheitsmatrix hat Einsen auf der Diagonale."}
+{"kind": "line", "raw": "Lineare Abbildungen erhalten Summen.", "want": "Lineare Abbildungen erhalten Summen."}
+{"kind": "line", "raw": "Orthogonale Vektoren haben Skalarprodukt null.", "want": "Orthogonale Vektoren haben Skalarprodukt null."}
+{"kind": "line", "raw": "Culture is learned, shared and passed on.", "want": "Culture is learned, shared and passed on."}
+{"kind": "line", "raw": "Low-context cultures prefer explicit messages.", "want": "Low-context cultures prefer explicit messages."}
+{"kind": "line", "raw": "Long-term orientation values persistence.", "want": "Long-term orientation values persistence."}
+{"kind": "line", "raw": "Hall: monochronic us. polychronic time", "want": "Hall: monochronic us. polychronic time"}
+{"kind": "line", "raw": "Active listening reduces misunderstandings.", "want": "Active listening reduces misunderstandings."}
+{"kind": "line", "raw": "Small talk norms differ between cultures.", "want": "Small talk norms differ between cultures."}
+{"kind": "line", "raw": "Trompenaars: universalism vs. particularism", "want": "Trompenaars: universalism vs. particularism"}
+{"kind": "line", "raw": "Avoid idioms when you write to global teams.", "want": "Avoid idioms when you write to global teams."}
+{"kind": "line", "raw": "Feedback can be direct or indirect.", "want": "Feedback can be direct or indirect."}
+{"kind": "line", "raw": "The U-curve describes cultural adjustment.", "want": "The U-curve describes cultural adjustment."}
+{"kind": "line", "raw": "Masculinity index: competition vs. care", "want": "Masculinity index: competition vs. care"}
+{"kind": "line", "raw": "Politeness strategies depend on context.", "want": "Politeness strategies depend on context."}
+{"kind": "line", "raw": "Stereotypes are not facts about individuals.", "want": "Stereotypes are not facts about individuals."}
+{"kind": "line", "raw": "A work breakdown structure splits the scope.", "want": "A work breakdown structure splits the scope."}
+{"kind": "line", "raw": "Gantt charts show tasks on a time axis.", "want": "Gantt charts show tasks on a time axis."}
+{"kind": "line", "raw": "Scope creep: requirements grow without control", "want": "Scope creep: requirements grow without control"}
+{"kind": "line", "raw": "Definition of Done agreed with the team", "want": "Definition of Done agreed with the team"}
+{"kind": "line", "raw": "Sprint length: two weeks, fixed", "want": "Sprint length: two weeks, fixed"}
+{"kind": "line", "raw": "Earned value compares plan and progress.", "want": "Earned value compares plan and progress."}
+{"kind": "line", "raw": "Risks are rated by probability and impact.", "want": "Risks are rated by probability and impact."}
+{"kind": "line", "raw": "The kick-off meeting sets goals and roles.", "want": "The kick-off meeting sets goals and roles."}
+{"kind": "line", "raw": "Velocity is measured in story points.", "want": "Velocity is measured in story points."}
+{"kind": "line", "raw": "Lessons learned at the end of each phase", "want": "Lessons learned at the end of each phase"}
+{"kind": "line", "raw": "$RACs: responsible, accountable, consulted$", "want": "$RACs: responsible, accountable, consulted$"}
+{"kind": "line", "raw": "Buffer time protects the critical path.", "want": "Buffer time protects the critical path."}
+{"kind": "line", "raw": "A milestone marks the end of a phase.", "want": "A milestone marks the end of a phase."}
+{"kind": "line", "raw": "Revenue minus costs equals profit.", "want": "Revenue minus costs equals profit."}
+{"kind": "line", "raw": "Variable costs change with the output.", "want": "Variable costs change with the output."}
+{"kind": "line", "raw": "The balance sheet lists assets and liabilities.", "want": "The balance sheet lists assets and liabilities."}
+{"kind": "line", "raw": "Return on investment measures profitability.", "want": "Return on investment measures profitability."}
+{"kind": "line", "raw": "Supply and demand set the market price.", "want": "Supply and demand set the market price."}
+{"kind": "line", "raw": "Opportunity cost: the next best option", "want": "Opportunity cost: the next best option"}
+{"kind": "line", "raw": "Working capital: current assets minus debts", "want": "Working capital: current assets minus debts"}
+{"kind": "line", "raw": "SWOT: strengths, weaknesses, opportunities", "want": "SWOT: strengths, weaknesses, opportunities"}
+{"kind": "line", "raw": "Depreciation spreads the cost of an asset.", "want": "Depreciation spreads the cost of an asset."}
+{"kind": "line", "raw": "Cash flow is not the same as profit.", "want": "Cash flow is not the same as profit."}
+{"kind": "line", "raw": "Economies of scale lower the unit cost.", "want": "Economies of scale lower the unit cost."}
+{"kind": "line", "raw": "Porter: five forces shape competition.", "want": "Porter: five forces shape competition."}
+{"kind": "line", "raw": "Inheritance means an is-a relationship.", "want": "Inheritance means an is-a relationship."}
+{"kind": "line", "raw": "Static methods belong to the class.", "want": "Static methods belong to the class."}
+{"kind": "line", "raw": "Null pointer exceptions are runtime errors.", "want": "Null pointer exceptions are runtime errors."}
+{"kind": "line", "raw": "Binary search needs a sorted array.", "want": "Binary search needs a sorted array."}
+{"kind": "line", "raw": "Overloading: same name, other parameters", "want": "Overloading: same name, other parameters"}
+{"kind": "line", "raw": "Generics give type safety at compile time.", "want": "Generics give type safety at compile time."}
+{"kind": "line", "raw": "Each object has its own state.", "want": "Each object has its own state."}
+{"kind": "line", "raw": "Bubble sort runs in quadratic time.", "want": "Bubble sort runs in quadratic time."}
+{"kind": "line", "raw": "Box model: content, padding, border, margin", "want": "Box model: content, padding, border, margin"}
+{"kind": "line", "raw": "Flexbox aligns items along one axis.", "want": "Flexbox aligns items along one axis."}
+{"kind": "line", "raw": "Fetch returns a promise.", "want": "Fetch returns a promise."}
+{"kind": "line", "raw": "Use semantic tags like header and nav.", "want": "Use semantic tags like header and nav."}
+{"kind": "line", "raw": "REST maps resources to URls.", "want": "REST maps resources to URls."}
+{"kind": "line", "raw": "Event listeners react to user input.", "want": "Event listeners react to user input."}
+{"kind": "line", "raw": "HSTS encrypts the connection with TLS.", "want": "HSTS encrypts the connection with TLS."}
+{"kind": "line", "raw": "Specificity decides which CSS rule wins.", "want": "Specificity decides which CSS rule wins."}
+{"kind": "line", "raw": "A DFA accepts if it ends in a final state.", "want": "A DFA accepts if it ends in a final state."}
+{"kind": "line", "raw": "The empty word has length zero.", "want": "The empty word has length zero."}
+{"kind": "line", "raw": "Every regular language is context-free.", "want": "Every regular language is context-free."}
+{"kind": "line", "raw": "A pushdown automaton uses a stack.", "want": "A pushdown automaton uses a stack."}
+{"kind": "line", "raw": "$P$ is a subset of $N$.", "want": "$P$ is a subset of $N$."}
+{"kind": "line", "raw": "A reduction shows that a problem is hard.", "want": "A reduction shows that a problem is hard."}
+{"kind": "line", "raw": "Proof by induction: base case and step", "want": "Proof by induction: base case and step"}
+{"kind": "line", "raw": "A NAND gate alone is functionally complete.", "want": "A NAND gate alone is functionally complete."}
+{"kind": "line", "raw": "Two's complement of 0101 is 1011.", "want": "Two's complement of 0101 is 1011."}
+{"kind": "line", "raw": "A counter is built from flip-flops.", "want": "A counter is built from flip-flops."}
+{"kind": "line", "raw": "Don't care terms help to simplify.", "want": "Don't care terms help to simplify."}
+{"kind": "line", "raw": "Propagation delay limits the clock rate.", "want": "Propagation delay limits the clock rate."}
+{"kind": "line", "raw": "One byte has eight bits.", "want": "One byte has eight bits."}
+{"kind": "line", "raw": "De Morgan swaps AND and OR.", "want": "De Morgan swaps AND and OR."}
+{"kind": "line", "raw": "Matrix multiplication is not commutative.", "want": "Matrix multiplication is not commutative."}
+{"kind": "line", "raw": "A basis spans the whole space.", "want": "A basis spans the whole space."}
+{"kind": "line", "raw": "The kernel holds all vectors mapped to zero.", "want": "The kernel holds all vectors mapped to zero."}
+{"kind": "line", "raw": "Eigenvalues solve the characteristic equation.", "want": "Eigenvalues solve the characteristic equation."}
+{"kind": "line", "raw": "Swapping two rows flips the sign of det.", "want": "Swapping two rows flips the sign of det."}
+{"kind": "line", "raw": "Orthogonal matrices preserve lengths.", "want": "Orthogonal matrices preserve lengths."}
+{"kind": "line", "raw": "The transpose swaps rows and columns.", "want": "The transpose swaps rows and columns."}
+{"kind": "line", "raw": "$A = \\{1, 2, 4\\}$", "want": "$A = \\{1, 2, 4\\}$"}
+{"kind": "line", "raw": "$det(A) = ad - bc$", "want": "$det(A) = ad - bc$"}
+{"kind": "line", "raw": "$Ax = b$", "want": "$Ax = b$"}
+{"kind": "line", "raw": "$A^{-1}A = E$", "want": "$A^{-1}A = E$"}
+{"kind": "line", "raw": "$(AB)^T = BAT$", "want": "$(AB)^T = BAT$"}
+{"kind": "line", "raw": "$V = \\lambda_1 v_1 + \\lambda_2 v_2$", "want": "$V = \\lambda_1 v_1 + \\lambda_2 v_2$"}
+{"kind": "line", "raw": "$ \\lambda_1 = 3, \\lambda_2 = -1 $", "want": "$\\lambda_1 = 3, \\lambda_2 = -1$"}
+{"kind": "line", "raw": "$||v|| = \\sqrt{x^2 + y^2}$", "want": "$||v|| = \\sqrt{x^2 + y^2}$"}
+{"kind": "line", "raw": "$\\langle u, v \\rangle = u_1v_1 + u_2v_2$", "want": "$\\langle u, v \\rangle = u_1v_1 + u_2v_2$"}
+{"kind": "line", "raw": "$det(A - \\lambda E) = 0$", "want": "$det(A - \\lambda E) = 0$"}
+{"kind": "line", "raw": "$(2 \\ 1)(x) = (5 \\ 6)$", "want": "$(2 \\ 1)(x) = (5 \\ 6)$"}
+{"kind": "line", "raw": "$range(A) = 2$", "want": "$range(A) = 2$"}
+{"kind": "line", "raw": "$ker(A) = \\{x | Ax = 0\\}$", "want": "$ker(A) = \\{x | Ax = 0\\}$"}
+{"kind": "line", "raw": "$ x = \\begin{pmatrix} x_1 \\\\ x_2 \\\\ x_3 \\end{pmatrix} $", "want": "$x = \\begin{pmatrix} x_1 \\\\ x_2 \\\\ x_3 \\end{pmatrix}$"}
+{"kind": "line", "raw": "$\\vec{a} \\cdot \\vec{b} = 0$", "want": "$\\vec{a} \\cdot \\vec{b} = 0$"}
+{"kind": "line", "raw": "$E = \\begin{pmatrix} 1 & 0 & 0 \\\\ 0 & 1 & 0 \\\\ 0 & 0 & 1 \\end{pmatrix}$", "want": "$E = \\begin{pmatrix} 1 & 0 & 0 \\\\ 0 & 1 & 0 \\\\ 0 & 0 & 1 \\end{pmatrix}$"}
+{"kind": "line", "raw": "$det\\left(\\begin{array}{cc}2 & 3 \\\\ 1 & 4\\end{array}\\right) = 5$", "want": "$det\\left(\\begin{array}{cc}2 & 3 \\\\ 1 & 4\\end{array}\\right) = 5$"}
+{"kind": "line", "raw": "$dimV = n$", "want": "$dimV = n$"}
+{"kind": "line", "raw": "$\\sum_{i=1}^{n} a_i b_i$", "want": "$\\sum_{i=1}^{n} a_i b_i$"}
+{"kind": "line", "raw": "$2 \\rightarrow 2 \\rightarrow 2 \\rightarrow 1$", "want": "$2 \\rightarrow 2 \\rightarrow 2 \\rightarrow 1$"}
+{"kind": "line", "raw": "$ \\overline{AB} = \\overline{A \\vee B} $", "want": "$\\overline{AB} = \\overline{A \\vee B}$"}
+{"kind": "line", "raw": "$\\sqrt{A\\overline{B}} = \\overline{A}\\overline{B}$", "want": "$\\sqrt{A\\overline{B}} = \\overline{A}\\overline{B}$"}
+{"kind": "line", "raw": "$Y = A \\circ B$", "want": "$Y = A \\circ B$"}
+{"kind": "line", "raw": "$Y = (AB) \\vee (A \\overline{B})$", "want": "$Y = (AB) \\vee (A \\overline{B})$"}
+{"kind": "line", "raw": "$(1011)_2 = (11)_10$", "want": "$(1011)_2 = (11)_10$"}
+{"kind": "line", "raw": "$(27)_{16} = (47)_{10}$", "want": "$(27)_{16} = (47)_{10}$"}
+{"kind": "line", "raw": "$(255)_{10} = (FF)_{16}$", "want": "$(255)_{10} = (FF)_{16}$"}
+{"kind": "line", "raw": "$Q_{n+1} = S \\cdot v(RQ_n)$", "want": "$Q_{n+1} = S \\cdot v(RQ_n)$"}
+{"kind": "line", "raw": "$A \\backslash 1 = A$", "want": "$A \\backslash 1 = A$"}
+{"kind": "line", "raw": "$A \\backslash a = 1$", "want": "$A \\backslash a = 1$"}
+{"kind": "line", "raw": "$ f(a,b,c) = \\sigma \\{b a c\\} $", "want": "$f(a,b,c) = \\sigma \\{b a c\\}$"}
+{"kind": "line", "raw": "$Y = \\sqrt{AB}$", "want": "$Y = \\sqrt{AB}$"}
+{"kind": "line", "raw": "$2^8 = 256$", "want": "$2^8 = 256$"}
+{"kind": "line", "raw": "$-5 = (1011)_2$", "want": "$-5 = (1011)_2$"}
+{"kind": "line", "raw": "$(0.101)_2 = (0.625)_{10}$", "want": "$(0.101)_2 = (0.625)_{10}$"}
+{"kind": "line", "raw": "$Y = \\overline{AB}AB$", "want": "$Y = \\overline{AB}AB$"}
+{"kind": "line", "raw": "$S = AOB C in$", "want": "$S = AOB C in$"}
+{"kind": "line", "raw": "$Cout = ABvCin(A \\oplus B)$", "want": "$Cout = ABvCin(A \\oplus B)$"}
+{"kind": "line", "raw": "$ t_{pd} = 10ns $", "want": "$t_{pd} = 10ns$"}
+{"kind": "line", "raw": "$f = \\frac{1}{t}$", "want": "$f = \\frac{1}{t}$"}
+{"kind": "line", "raw": "$\\delta(q_0, a) = q_1$", "want": "$\\delta(q_0, a) = q_1$"}
+{"kind": "line", "raw": "$L=\\{a^n b^n | n \\geq 0\\}$", "want": "$L=\\{a^n b^n | n \\geq 0\\}$"}
+{"kind": "line", "raw": "$S \\rightarrow aSb|e$", "want": "$S \\rightarrow aSb|e$"}
+{"kind": "line", "raw": "$M = \\{0, \\Sigma, \\delta, 0, F\\}$", "want": "$M = \\{0, \\Sigma, \\delta, 0, F\\}$"}
+{"kind": "line", "raw": "$8:Q \\times \\sum \\rightarrow Q$", "want": "$8:Q \\times \\sum \\rightarrow Q$"}
+{"kind": "line", "raw": "$W \\sum *$", "want": "$W \\sum *$"}
+{"kind": "line", "raw": "$|w| = n$", "want": "$|w| = n$"}
+{"kind": "line", "raw": "$L_1 \\cup L_2$", "want": "$L_1 \\cup L_2$"}
+{"kind": "line", "raw": "$L^+ = LL^*$", "want": "$L^+ = LL^*$"}
+{"kind": "line", "raw": "A → B C | a", "want": "A → B C | a"}
+{"kind": "line", "raw": "$ f(n) \\in O(n^2) $", "want": "$f(n) \\in O(n^2)$"}
+{"kind": "line", "raw": "$T(n) = 2T(n/2) + n$", "want": "$T(n) = 2T(n/2) + n$"}
+{"kind": "line", "raw": "$Vn \\geq n: f(n) \\leq c \\cdot g(n)$", "want": "$Vn \\geq n: f(n) \\leq c \\cdot g(n)$"}
+{"kind": "line", "raw": "P ⊆ NP", "want": "P ⊆ NP"}
+{"kind": "line", "raw": "$\\delta(q, \\varepsilon) = q$", "want": "$\\delta(q, \\varepsilon) = q$"}
+{"kind": "line", "raw": "$L(G) \\leq \\sum *$", "want": "$L(G) \\leq \\sum *$"}
+{"kind": "line", "raw": "$\\sum = \\{0, 1\\}$", "want": "$\\sum = \\{0, 1\\}$"}
+{"kind": "line", "raw": "$(a|b)^*abb$", "want": "$(a|b)^*abb$"}
+{"kind": "line", "raw": "$ \\Sigma \\ast \\backslash L $", "want": "$\\Sigma \\ast \\backslash L$"}
+{"kind": "line", "raw": "F ≈ Q", "want": "F ≈ Q"}
+{"kind": "line", "raw": "$G = U - K$", "want": "$G = U - K$"}
+{"kind": "line", "raw": "$u = p \\cdot x$", "want": "$u = p \\cdot x$"}
+{"kind": "line", "raw": "$K = K_f + k_v \\cdot X$", "want": "$K = K_f + k_v \\cdot X$"}
+{"kind": "line", "raw": "$XBE = \\frac{Kf}{p-k}$", "want": "$XBE = \\frac{Kf}{p-k}$"}
+{"kind": "line", "raw": "DB = p - k_v", "want": "DB = p - $k_v$"}
+{"kind": "line", "raw": "$ROL = \\frac{G \\cdot 100}{K}$", "want": "$ROL = \\frac{G \\cdot 100}{K}$"}
+{"kind": "line", "raw": "$K_n = K_0 \\cdot (1 + i)^n$", "want": "$K_n = K_0 \\cdot (1 + i)^n$"}
+{"kind": "line", "raw": "$C_0 = -l_0 + \\sum_{t=1}^{n} \\frac{E_t - A_t}{(1+i)^t}$", "want": "$C_0 = -l_0 + \\sum_{t=1}^{n} \\frac{E_t - A_t}{(1+i)^t}$"}
+{"kind": "line", "raw": "$EK + FK = GK$", "want": "$EK + FK = GK$"}
+{"kind": "line", "raw": "EKR = G·100", "want": "EKR = G·100"}
+{"kind": "line", "raw": "$A = \\frac{AK - RW}{n}$", "want": "$A = \\frac{AK - RW}{n}$"}
+{"kind": "line", "raw": "$k = \\frac{K}{X}$", "want": "$k = \\frac{K}{X}$"}
+{"kind": "line", "raw": "$z = \\frac{kpt}{100 \\cdot 360}$", "want": "$z = \\frac{kpt}{100 \\cdot 360}$"}
+{"kind": "line", "raw": "Umsatz = Preis · Menge", "want": "Umsatz = Preis · Menge"}
+{"kind": "line", "raw": "Gewinn = Umsatz - Kosten", "want": "Gewinn = Umsatz - Kosten"}
+{"kind": "line", "raw": "$ i = \\frac{2.100}{K \\cdot t} $", "want": "$i = \\frac{2.100}{K \\cdot t}$"}
+{"kind": "line", "raw": "$E = \\frac{Ax/x}{Ap/p}$", "want": "$E = \\frac{Ax/x}{Ap/p}$"}
+{"kind": "line", "raw": "$ L_1 = \\frac{LM}{kVb} \\cdot 100 $", "want": "$L_1 = \\frac{LM}{kVb} \\cdot 100$"}
+{"kind": "line", "raw": "$RW = AK - n \\cdot A$", "want": "$RW = AK - n \\cdot A$"}
+{"kind": "line", "raw": "ROI = Umsatzrendite·Kapitalumschlag", "want": "ROI = Umsatzrendite·Kapitalumschlag"}
+{"kind": "code", "raw": "body { margin: 0; }", "want": "body { margin: 0; }"}
+{"kind": "code", "raw": ".card { padding: 8px; }", "want": ".card { padding: 8px; }"}
+{"kind": "code", "raw": "h1 { color: #333; }", "want": "h1 { color: #333; }"}
+{"kind": "code", "raw": "@media (max-width: 600px) {", "want": "@media (max-width: 600px) {"}
+{"kind": "code", "raw": "grid-template-columns: 1fr 2fr;", "want": "grid-template-columns: 1fr 2fr;"}
+{"kind": "code", "raw": "<!DOCTYPE html>", "want": "<!DOCTYPE html>"}
+{"kind": "code", "raw": "<html lang=\"de\">", "want": "<html lang=\"de\">"}
+{"kind": "code", "raw": "<h1>Projektplan</h1>", "want": "<h1>Projektplan</h1>"}
+{"kind": "code", "raw": "<a href=\"index.html\">Start</a>", "want": "<a href=\"index.html\">Start</a>"}
+{"kind": "code", "raw": "<input type=\"text\" name=\"email\">", "want": "<input type=\"text\" name=\"email\">"}
+{"kind": "code", "raw": "public static void main(String[] args) {", "want": "public static void main(String[] args) {"}
+{"kind": "code", "raw": "for (int i = 0; i < n; i++) {", "want": "for (int i = 0; i < n; i++) {"}
+{"kind": "code", "raw": "System.out.println(\"Hallo\");", "want": "System.out.println(\"Hallo\");"}
+{"kind": "code", "raw": "int max(int[ ] a) {", "want": "int max(int[ ] a) {"}
+{"kind": "code", "raw": "{ catch (NumberFormatException e) }", "want": "{ catch (NumberFormatException e) }"}
+{"kind": "code", "raw": "const xs = [1, 2, 3].map(x => x * 2);", "want": "const xs = [1, 2, 3].map(x => x * 2);"}
+{"kind": "code", "raw": "let total = 0;", "want": "let total = 0;"}
+{"kind": "code", "raw": "const app = document.querySelector(\"#app\");", "want": "const app = document.querySelector(\"#app\");"}
+{"kind": "code", "raw": "if (a === b) { return true; }", "want": "if (a === b) { return true; }"}
+{"kind": "code", "raw": "const r = await fetch(url);", "want": "const r = await fetch(url);"}
+{"kind": "label", "raw": "Start", "want": "Start"}
+{"kind": "label", "raw": "$jo$", "want": "$jo$"}
+{"kind": "label", "raw": "nein", "want": "nein"}
+{"kind": "label", "raw": "Kunde", "want": "Kunde"}
+{"kind": "label", "raw": "+ getName(): String", "want": "+ getName(): String"}
+{"kind": "label", "raw": "$CK$", "want": "$CK$"}
+{"kind": "label", "raw": "$KW 1$", "want": "$KW 1$"}
+{"kind": "label", "raw": "200 ok", "want": "200 ok"}
+{"kind": "label", "raw": "belegt", "want": "belegt"}
+{"kind": "label", "raw": "$q_0$", "want": "$q_0$"}
+{"kind": "label", "raw": "$01$", "want": "01"}
+{"kind": "label", "raw": "NONE", "want": ""}
+{"kind": "label", "raw": "$b$", "want": "$b$"}
+{"kind": "label", "raw": "$20$", "want": "20"}
+{"kind": "label", "raw": "$0/1$", "want": "$0/1$"}
+{"kind": "label", "raw": "$x > 0$", "want": "$x > 0$"}
+{"kind": "label", "raw": "$1.*$", "want": "$1.*$"}
+{"kind": "label", "raw": "$f(x)$", "want": "$f(x)$"}
+{"kind": "line", "raw": "Macht distanz: Akzeptanz ungleicher Macht", "want": "Macht distanz: Akzeptanz ungleicher Macht"}
+{"kind": "line", "raw": "Eisbergmodell: nur 10% der Kultur sind sichtbar", "want": "Eisbergmodell: nur 10% der Kultur sind sichtbar"}
+{"kind": "line", "raw": "Ein Kulturschock verläuft oft in vier Phasen.", "want": "Ein Kulturschock verläuft oft in vier Phasen."}
+{"kind": "line", "raw": "Nonverbale Signale: Mimik, Gestik, Blickkontakt", "want": "Nonverbale Signale: Mimik, Gestik, Blickkontakt"}
+{"kind": "line", "raw": "Der kritische Pfad bestimmt die Projektdauer.", "want": "Der kritische Pfad bestimmt die Projektdauer."}
+{"kind": "line", "raw": "Arbeitspakete werden im $\\rho \\delta \\rho$ gegliedert.", "want": "Arbeitspakete werden im $\\rho \\delta \\rho$ gegliedert."}
+{"kind": "line", "raw": "Gewinn ist Umsatz minus Kosten.", "want": "Gewinn ist Umsatz minus Kosten."}
+{"kind": "line", "raw": "Den Bechungsbeitrag deckt die Fixkosten.", "want": "Den Bechungsbeitrag deckt die Fixkosten."}
+{"kind": "line", "raw": "CSS trennt Gestaltung und Inhalt.", "want": "CSS trennt Gestaltung und Inhalt."}
+{"kind": "line", "raw": "$H T T P$ ist zustandslos, Cookies helfen.", "want": "$H T T P$ ist zustandslos, Cookies helfen."}
+{"kind": "line", "raw": "$X V - D i a g r a m m e \\ v e r e i n f a c h e n \\ S c h a l t f u n k t i o n e n .$", "want": "$X V - D i a g r a m m e \\ v e r e i n f a c h e n \\ S c h a l t f u n k t i o n e n .$"}
+{"kind": "line", "raw": "Hasa dezimal nutzt die giffern 0 bis 7.", "want": "Hasa dezimal nutzt die giffern 0 bis 7."}
+{"kind": "line", "raw": "$A$ ist invertierbar, wenn det $A$ nicht null ist.", "want": "$A$ ist invertierbar, wenn det $A$ nicht null ist."}
+{"kind": "line", "raw": "RACI: responsible, accountable, consulted", "want": "RACI: responsible, accountable, consulted"}
+{"kind": "line", "raw": "REST maps resources to URIs.", "want": "REST maps resources to URIs."}
+{"kind": "line", "raw": "$HTTPs$ encrypts the connection with TLS.", "want": "$HTTPs$ encrypts the connection with TLS."}
+{"kind": "line", "raw": "$A$ pushdown automaton uses a stack.", "want": "$A$ pushdown automaton uses a stack."}
+{"kind": "line", "raw": "$\\rho$ is a subset of $N$.", "want": "$\\rho$ is a subset of $N$."}
+{"kind": "line", "raw": "$Orthogonal$ matrices preserve lengths.", "want": "$Orthogonal$ matrices preserve lengths."}
+{"kind": "line", "raw": "$A=\\left(\\begin{array}{ll}1 & 2 \\\\ 3 & 4\\end{array}\\right)$", "want": "$A=\\left(\\begin{array}{ll}1 & 2 \\\\ 3 & 4\\end{array}\\right)$"}
+{"kind": "line", "raw": "$\\operatorname { d e t } ( A ) = a d - b c$", "want": "$\\operatorname { d e t } ( A ) = a d - b c$"}
+{"kind": "line", "raw": "$A x = b$", "want": "$A x = b$"}
+{"kind": "line", "raw": "$A ^ { - 1 } A = E$", "want": "$A ^ { - 1 } A = E$"}
+{"kind": "line", "raw": "$( A B ) ^ { T } = B ^ { T } A ^ { T }$", "want": "$( A B ) ^ { T } = B ^ { T } A ^ { T }$"}
+{"kind": "line", "raw": "$V = \\lambda _ { 1 } V _ { 1 } + \\lambda _ { 2 } V _ { 2 }$", "want": "$V = \\lambda _ { 1 } V _ { 1 } + \\lambda _ { 2 } V _ { 2 }$"}
+{"kind": "line", "raw": "$\\lambda _ { 1 } = 3 , \\lambda _ { 2 } = - 1$", "want": "$\\lambda _ { 1 } = 3 , \\lambda _ { 2 } = - 1$"}
+{"kind": "line", "raw": "$$\\left\\| { \\mathbf { v } } \\right\\| = \\sqrt { x ^ { 2 } + y ^ { 2 } }$$", "want": "$\\left\\| { \\mathbf { v } } \\right\\| = \\sqrt { x ^ { 2 } + y ^ { 2 } }$"}
+{"kind": "line", "raw": "$\\langle u , v \\rangle = u _ { 1 } v _ { 1 } + u _ { 2 } v _ { 2 }$", "want": "$\\langle u , v \\rangle = u _ { 1 } v _ { 1 } + u _ { 2 } v _ { 2 }$"}
+{"kind": "line", "raw": "$\\operatorname* { d e t } ( A - \\lambda E ) = 0$", "want": "$\\operatorname* { d e t } ( A - \\lambda E ) = 0$"}
+{"kind": "line", "raw": "$( \\frac { 2 } { 0 } \\frac { 1 } { 3 } ) ( x ) = ( \\frac { 5 } { 6 } )$", "want": "$( \\frac { 2 } { 0 } \\frac { 1 } { 3 } ) ( x ) = ( \\frac { 5 } { 6 } )$"}
+{"kind": "line", "raw": "$\\operatorname { r a n g } ( A ) = 2$", "want": "$\\operatorname { r a n g } ( A ) = 2$"}
+{"kind": "line", "raw": "$\\operatorname { k e r } ( A ) = \\{ x \\mid A x = 0 \\}$", "want": "$\\operatorname { k e r } ( A ) = \\{ x \\mid A x = 0 \\}$"}
+{"kind": "line", "raw": "$x = \\left[ \\begin{array} { c } { x _ { 1 } } \\\\ { x _ { 2 } } \\\\ { x _ { 3 } } \\end{array} \\right.$", "want": "$x = \\left[ \\begin{array} { c } { x _ { 1 } } \\\\ { x _ { 2 } } \\\\ { x _ { 3 } } \\end{array} \\right.$"}
+{"kind": "line", "raw": "$\\overrightarrow { a } \\cdot \\overrightarrow { b } = 0$", "want": "$\\overrightarrow { a } \\cdot \\overrightarrow { b } = 0$"}
+{"kind": "line", "raw": "$E = \\left( \\begin{array} { c c c } { { 1 } } & { { 0 } } & { { 0 } } \\\\ { { 0 } } & { { 1 } } & { { 0 } } \\\\ { { 0 } } & { { 0 } } & { { 1 } } \\end{array} \\right)$", "want": "$E = \\left( \\begin{array} { c c c } { { 1 } } & { { 0 } } & { { 0 } } \\\\ { { 0 } } & { { 1 } } & { { 0 } } \\\\ { { 0 } } & { { 0 } } & { { 1 } } \\end{array} \\right)$"}
+{"kind": "line", "raw": "$\\operatorname*{det}\\left(\\begin{array}{ll} 2 & 3 \\\\ 1 & 4 \\end{array}\\right)=5$", "want": "$\\operatorname*{det}\\left(\\begin{array}{ll} 2 & 3 \\\\ 1 & 4 \\end{array}\\right)=5$"}
+{"kind": "line", "raw": "$\\dim V = n$", "want": "$\\dim V = n$"}
+{"kind": "line", "raw": "$\\sum _ { i = 1 } ^ { n } a _ { i } b _ { i }$", "want": "$\\sum _ { i = 1 } ^ { n } a _ { i } b _ { i }$"}
+{"kind": "line", "raw": "$z _ { 2 } \\rightarrow z _ { 2 } - 2 z _ { 1 }$", "want": "$z _ { 2 } \\rightarrow z _ { 2 } - 2 z _ { 1 }$"}
+{"kind": "line", "raw": "$\\overline { A \\land B } = \\overline { A } \\lor \\overline { B }$", "want": "$\\overline { A \\land B } = \\overline { A } \\lor \\overline { B }$"}
+{"kind": "line", "raw": "$\\overline { A \\lor B } = \\overline { A } \\land \\overline { B }$", "want": "$\\overline { A \\lor B } = \\overline { A } \\land \\overline { B }$"}
+{"kind": "line", "raw": "$Y=A \\oplus B$", "want": "$Y=A \\oplus B$"}
+{"kind": "line", "raw": "$Y = ( A \\land \\overline { B } ) \\lor ( \\overline { A } \\land B )$", "want": "$Y = ( A \\land \\overline { B } ) \\lor ( \\overline { A } \\land B )$"}
+{"kind": "line", "raw": "$( 1 0 1 1 ) _ { 2 } = ( 1 1 ) _ { 1 0 }$", "want": "$( 1 0 1 1 ) _ { 2 } = ( 1 1 ) _ { 1 0 }$"}
+{"kind": "line", "raw": "$( 2 F ) _ { 1 6 } = ( 4 7 ) _ { 1 0 }$", "want": "$( 2 F ) _ { 1 6 } = ( 4 7 ) _ { 1 0 }$"}
+{"kind": "line", "raw": "$( 2 5 5 ) _ { 1 0 } = ( F F ) _ { 1 6 }$", "want": "$( 2 5 5 ) _ { 1 0 } = ( F F ) _ { 1 6 }$"}
+{"kind": "line", "raw": "$Q _ { n + 1 } = S V ( R \\wedge Q _ { n } )$", "want": "$Q _ { n + 1 } = S V ( R \\wedge Q _ { n } )$"}
+{"kind": "line", "raw": "$A \\wedge 1 = A$", "want": "$A \\wedge 1 = A$"}
+{"kind": "line", "raw": "$A V \\bar { A } = 1$", "want": "$A V \\bar { A } = 1$"}
+{"kind": "line", "raw": "$f ( a , b , c ) = a \\lor ( b \\land c )$", "want": "$f ( a , b , c ) = a \\lor ( b \\land c )$"}
+{"kind": "line", "raw": "$Y = \\overline { A \\land B }$", "want": "$Y = \\overline { A \\land B }$"}
+{"kind": "line", "raw": "$2 ^ { 8 } = 2 5 6$", "want": "$2 ^ { 8 } = 2 5 6$"}
+{"kind": "line", "raw": "$- 5 = ( 1 0 1 1 ) _ { 2 }$", "want": "$- 5 = ( 1 0 1 1 ) _ { 2 }$"}
+{"kind": "line", "raw": "$( 0 . 1 0 1 ) _ { 2 } = ( 0 . 6 2 5 ) _ { 1 0 }$", "want": "$( 0 . 1 0 1 ) _ { 2 } = ( 0 . 6 2 5 ) _ { 1 0 }$"}
+{"kind": "line", "raw": "$Y = \\overline { A B } \\vee A B$", "want": "$Y = \\overline { A B } \\vee A B$"}
+{"kind": "line", "raw": "$S = A \\oplus B \\oplus C_{in}$", "want": "$S = A \\oplus B \\oplus C_{in}$"}
+{"kind": "line", "raw": "$c_{\\mathrm{out}}=A B \\lor C_{\\mathrm{in}}(A \\oplus B)$", "want": "$c_{\\mathrm{out}}=A B \\lor C_{\\mathrm{in}}(A \\oplus B)$"}
+{"kind": "line", "raw": "$t_{pd}=10ns$", "want": "$t_{pd}=10ns$"}
+{"kind": "line", "raw": "$f=\\frac{1}{T}$", "want": "$f=\\frac{1}{T}$"}
+{"kind": "line", "raw": "$\\delta ( q _ { 0 } , a ) = q _ { 1 }$", "want": "$\\delta ( q _ { 0 } , a ) = q _ { 1 }$"}
+{"kind": "line", "raw": "$${ \\cal L } = \\{ a ^ { n } b ^ { n } | n \\geq 0 \\}$$", "want": "${ \\cal L } = \\{ a ^ { n } b ^ { n } | n \\geq 0 \\}$"}
+{"kind": "line", "raw": "$S \\rightarrow a S b \\mid S$", "want": "$S \\rightarrow a S b \\mid S$"}
+{"kind": "line", "raw": "$M = ( Q , \\Sigma , \\delta , q _ { 0 } , F )$", "want": "$M = ( Q , \\Sigma , \\delta , q _ { 0 } , F )$"}
+{"kind": "line", "raw": "$\\delta : Q \\times \\Sigma \\rightarrow Q$", "want": "$\\delta : Q \\times \\Sigma \\rightarrow Q$"}
+{"kind": "line", "raw": "$w \\in \\Sigma ^ { * }$", "want": "$w \\in \\Sigma ^ { * }$"}
+{"kind": "line", "raw": "$| w | = n$", "want": "$| w | = n$"}
+{"kind": "line", "raw": "$L_1 + L_2$", "want": "$L_1 + L_2$"}
+{"kind": "line", "raw": "$L^{+}=L^{*}$", "want": "$L^{+}=L^{*}$"}
+{"kind": "line", "raw": "$A \\rightarrow B C \\mid a$", "want": "$A \\rightarrow B C \\mid a$"}
+{"kind": "line", "raw": "$f(n) \\in O(n^2)$", "want": "$f(n) \\in O(n^2)$"}
+{"kind": "line", "raw": "$T ( n ) = 2 T ( n / 2 ) + n$", "want": "$T ( n ) = 2 T ( n / 2 ) + n$"}
+{"kind": "line", "raw": "$\\forall n \\geq n_0 : f(n) \\leq c \\cdot g(n)$", "want": "$\\forall n \\geq n_0 : f(n) \\leq c \\cdot g(n)$"}
+{"kind": "line", "raw": "$P \\leq NP$", "want": "$P \\leq NP$"}
+{"kind": "line", "raw": "$\\sigma ( q , \\varepsilon ) = q$", "want": "$\\sigma ( q , \\varepsilon ) = q$"}
+{"kind": "line", "raw": "$|G| \\leq \\Sigma ^ { * }$", "want": "$|G| \\leq \\Sigma ^ { * }$"}
+{"kind": "line", "raw": "$\\Sigma = \\{ 0 , 1 \\}$", "want": "$\\Sigma = \\{ 0 , 1 \\}$"}
+{"kind": "line", "raw": "$( a \\mid b ) ^ { * } a b b$", "want": "$( a \\mid b ) ^ { * } a b b$"}
+{"kind": "line", "raw": "$I = \\Sigma ^ { * } \\backslash L$", "want": "$I = \\Sigma ^ { * } \\backslash L$"}
+{"kind": "line", "raw": "$F=q$", "want": "$F=q$"}
+{"kind": "line", "raw": "$k=k_{f}+k_{v}\\cdot x$", "want": "$k=k_{f}+k_{v}\\cdot x$"}
+{"kind": "line", "raw": "$X _ { B E } = \\frac { k _ { f } } { p - k _ { v } }$", "want": "$X _ { B E } = \\frac { k _ { f } } { p - k _ { v } }$"}
+{"kind": "line", "raw": "$D B = p - k _ { v }$", "want": "$D B = p - k _ { v }$"}
+{"kind": "line", "raw": "$\\pi a 1 = \\frac { G } { k } \\cdot 1 0 0$", "want": "$\\pi a 1 = \\frac { G } { k } \\cdot 1 0 0$"}
+{"kind": "line", "raw": "$k _ { n } = k _ { 0 } \\cdot ( 1 + i ) ^ { n }$", "want": "$k _ { n } = k _ { 0 } \\cdot ( 1 + i ) ^ { n }$"}
+{"kind": "line", "raw": "$c_{0}=-10+\\sum _ { t = 1 } ^ { n } { \\frac { E _ { t } - A _ { t } } { ( 1 + i ) ^ { t } } }$", "want": "$c_{0}=-10+\\sum _ { t = 1 } ^ { n } { \\frac { E _ { t } - A _ { t } } { ( 1 + i ) ^ { t } } }$"}
+{"kind": "line", "raw": "$E K + F K = G K$", "want": "$E K + F K = G K$"}
+{"kind": "line", "raw": "$E K R = \\frac { G } { E K } \\cdot 1 0 0$", "want": "$E K R = \\frac { G } { E K } \\cdot 1 0 0$"}
+{"kind": "line", "raw": "$A = \\frac { A K - R W } { n }$", "want": "$A = \\frac { A K - R W } { n }$"}
+{"kind": "line", "raw": "$k=\\frac{k}{x}$", "want": "$k=\\frac{k}{x}$"}
+{"kind": "line", "raw": "$z = \\frac { k \\cdot p \\cdot t } { 1 0 0 \\cdot 3 6 0 }$", "want": "$z = \\frac { k \\cdot p \\cdot t } { 1 0 0 \\cdot 3 6 0 }$"}
+{"kind": "line", "raw": "$U m s a t z = P r e i s \\cdot M e n g e$", "want": "$U m s a t z = P r e i s \\cdot M e n g e$"}
+{"kind": "line", "raw": "$i = \\frac{2 \\cdot 100}{k \\cdot t}$", "want": "$i = \\frac{2 \\cdot 100}{k \\cdot t}$"}
+{"kind": "line", "raw": "$E = \\frac { \\Delta x / x } { \\Delta p / p }$", "want": "$E = \\frac { \\Delta x / x } { \\Delta p / p }$"}
+{"kind": "line", "raw": "$L_{1}=\\frac{L M}{k V b} \\cdot 100$", "want": "$L_{1}=\\frac{L M}{k V b} \\cdot 100$"}
+{"kind": "line", "raw": "$R W = A K - n \\cdot A$", "want": "$R W = A K - n \\cdot A$"}
+{"kind": "line", "raw": "$ROI = Umsatzrendite \\cdot Kapitalumschlag$", "want": "$ROI = Umsatzrendite \\cdot Kapitalumschlag$"}
+{"kind": "code", "raw": "@media(max-width:600px){}", "want": "@media(max-width:600px){}"}
+{"kind": "code", "raw": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>HTML Document</title>\n    <style>\n        body {\n            font-family: Arial, sans-serif;\n            margin: 20px;\n        }\n        .code-block {\n            background-color: #f4f4f4;\n            padding: 10px;\n            border: 1px solid #ddd;\n            border-radius: 5px;\n            white-space: pre;\n            font-family: monospace;\n            font-size: 14px;\n        }\n    </style>\n</head>\n<body>\n    <div class=\"code-block\">\n<!DOCTYPE html>\n    </div>\n</body>\n</html>\n</think>\n\n<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>HTML Document</title", "want": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>HTML Document</title>\n    <style>\n        body {\n            font-family: Arial, sans-serif;\n            margin: 20px;\n        }\n        .code-block {\n            background-color: #f4f4f4;\n            padding: 10px;\n            border: 1px solid #ddd;\n            border-radius: 5px;\n            white-space: pre;\n            font-family: monospace;\n            font-size: 14px;\n        }\n    </style>\n</head>\n<body>\n    <div class=\"code-block\">\n<!DOCTYPE html>\n    </div>\n</body>\n</html>\n</think>\n\n<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"UTF-8\">\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n    <title>HTML Document</title"}
+{"kind": "code", "raw": "int max(int[] a) {\n</think>\n\nint max(int[] a) {\nNONE", "want": "int max(int[] a) {\n</think>\n\nint max(int[] a) {\nNONE"}
+{"kind": "code", "raw": "} catch (NumberFormatException e) {\n</think>\n\n} catch (NumberFormatException e) {", "want": "} catch (NumberFormatException e) {\n</think>\n\n} catch (NumberFormatException e) {"}
+{"kind": "code", "raw": "const xs = [1,2,3].map(x=>x*2);", "want": "const xs = [1,2,3].map(x=>x*2);"}
+{"kind": "code", "raw": "if (a == b) { return true; }", "want": "if (a == b) { return true; }"}
+{"kind": "label", "raw": "$start$", "want": "$start$"}
+{"kind": "label", "raw": "$S_1$", "want": "$S_1$"}
+{"kind": "label", "raw": "rein", "want": "rein"}
+{"kind": "label", "raw": "$K u n d e$", "want": "$K u n d e$"}
+{"kind": "label", "raw": "$+ \\text{getName}() : \\text{String}$", "want": "$+ \\text{getName}() : \\text{String}$"}
+{"kind": "label", "raw": "$S_k$", "want": "$S_k$"}
+{"kind": "label", "raw": "$q_1$", "want": "$q_1$"}
+{"kind": "label", "raw": "$200 \\mathrm{OK}$", "want": "$200 \\mathrm{OK}$"}
+{"kind": "label", "raw": "$belegt$", "want": "$belegt$"}
+{"kind": "label", "raw": "$90$", "want": "90"}
+{"kind": "label", "raw": "$S_{1}$", "want": "$S_{1}$"}
+{"kind": "label", "raw": "$\\epsilon$", "want": "$\\epsilon$"}
+{"kind": "label", "raw": "$x>0$", "want": "$x>0$"}
+{"kind": "label", "raw": "$1 . *$", "want": "$1 . *$"}
+{"kind": "label", "raw": "$X$", "want": "$X$"}
+{"kind": "unimumer", "raw": "A = \\begin {pmatrix} 1 & 2 \\\\ 3 & 4 \\end {pmatrix}", "want": "$A=\\begin{pmatrix}1 & 2 \\\\ 3 & 4\\end{pmatrix}$"}
+{"kind": "unimumer", "raw": "d e t ( A ) = a d - b c", "want": "$det(A)=ad-bc$"}
+{"kind": "unimumer", "raw": "A x = b", "want": "$Ax=b$"}
+{"kind": "unimumer", "raw": "A ^ { - 1 } A = E", "want": "$A^{-1}A=E$"}
+{"kind": "unimumer", "raw": "( A B ) ^ { T } = B ^ { T } A ^ { T }", "want": "$(AB)^{T}=B^{T}A^{T}$"}
+{"kind": "unimumer", "raw": "v = \\lambda _ { 1 } v _ { 1 } + \\lambda _ { 2 } v _ { 2 }", "want": "$v=\\lambda_{1}v_{1}+\\lambda_{2}v_{2}$"}
+{"kind": "unimumer", "raw": "\\lambda _ { 1 } = 3 , \\lambda _ { 2 } = - 1", "want": "$\\lambda_{1}=3,\\lambda_{2}=-1$"}
+{"kind": "unimumer", "raw": "\\parallel v \\parallel = \\sqrt { x ^ { 2 } + y ^ { 2 } }", "want": "$\\parallel v\\parallel=\\sqrt{x^{2}+y^{2}}$"}
+{"kind": "unimumer", "raw": "\\langle u , v \\rangle = u _ { 1 } v _ { 1 } + u _ { 2 } v _ { 2 }", "want": "$\\langle u,v\\rangle=u_{1}v_{1}+u_{2}v_{2}$"}
+{"kind": "unimumer", "raw": "d e t ( A - \\lambda E ) = 0", "want": "$det(A-\\lambda E)=0$"}
+{"kind": "unimumer", "raw": "\\begin {pmatrix} 2 & 1 \\\\ 0 & 3 \\end {pmatrix} \\begin {pmatrix} x \\\\ y \\end {pmatrix} = \\begin {pmatrix} 5 \\\\ 6 \\end {pmatrix}", "want": "$\\begin{pmatrix}2 & 1 \\\\ 0 & 3\\end{pmatrix}\\begin{pmatrix}x \\\\ y\\end{pmatrix}=\\begin{pmatrix}5 \\\\ 6\\end{pmatrix}$"}
+{"kind": "unimumer", "raw": "r a n g ( A ) = 2", "want": "$rang(A)=2$"}
+{"kind": "unimumer", "raw": "k e r ( A ) = \\{ x | A x = 0 \\}", "want": "$ker(A)=\\{x|Ax=0\\}$"}
+{"kind": "unimumer", "raw": "x = \\begin {pmatrix} x _ { 1 } \\\\ x _ { 2 } \\\\ x _ { 3 } \\end {pmatrix}", "want": "$x=\\begin{pmatrix}x_{1} \\\\ x_{2} \\\\ x_{3}\\end{pmatrix}$"}
+{"kind": "unimumer", "raw": "\\vec { a } \\cdot \\vec { b } = 0", "want": "$\\vec{a}\\cdot\\vec{b}=0$"}
+{"kind": "unimumer", "raw": "E = \\begin {pmatrix} 1 & 0 & 0 \\\\ 0 & 1 & 0 \\\\ 0 & 0 & 1 \\end {pmatrix}", "want": "$E=\\begin{pmatrix}1 & 0 & 0 \\\\ 0 & 1 & 0 \\\\ 0 & 0 & 1\\end{pmatrix}$"}
+{"kind": "unimumer", "raw": "d e t \\begin {pmatrix} 2 & 3 \\\\ 1 & 4 \\end {pmatrix} = 5", "want": "$det\\begin{pmatrix}2 & 3 \\\\ 1 & 4\\end{pmatrix}=5$"}
+{"kind": "unimumer", "raw": "d i m V = n", "want": "$dimV=n$"}
+{"kind": "unimumer", "raw": "\\sum _ { i = 1 } ^ { n } a _ { i } b _ { i }", "want": "$\\sum_{i=1}^{n}a_{i}b_{i}$"}
+{"kind": "unimumer", "raw": "z _ { 2 } \\rightarrow z _ { 2 } - 2 z _ { 1 }", "want": "$z_{2}\\rightarrow z_{2}-2z_{1}$"}
+{"kind": "unimumer", "raw": "\\bar { A \\wedge B } = \\bar { A } \\vee \\bar { B }", "want": "$\\bar{A\\wedge B}=\\bar{A}\\vee\\bar{B}$"}
+{"kind": "unimumer", "raw": "\\bar { A \\vee B } = \\bar { A } \\wedge \\bar { B }", "want": "$\\bar{A\\vee B}=\\bar{A}\\wedge\\bar{B}$"}
+{"kind": "unimumer", "raw": "Y = A \\oplus B", "want": "$Y=A\\oplus B$"}
+{"kind": "unimumer", "raw": "Y = ( A \\wedge \\bar { B } ) \\vee ( \\bar { A } \\wedge B )", "want": "$Y=(A\\wedge\\bar{B})\\vee(\\bar{A}\\wedge B)$"}
+{"kind": "unimumer", "raw": "( 1 0 1 1 ) _ { 2 } = ( 1 1 ) _ { 1 0 }", "want": "$(1011)_{2}=(11)_{10}$"}
+{"kind": "unimumer", "raw": "( 2 F ) _ { 1 6 } = ( 4 7 ) _ { 1 0 }", "want": "$(2F)_{16}=(47)_{10}$"}
+{"kind": "unimumer", "raw": "( 2 5 5 ) _ { 1 0 } = ( F F ) _ { 1 6 }", "want": "$(255)_{10}=(FF)_{16}$"}
+{"kind": "unimumer", "raw": "Q _ { n + 1 } = S V ( \\bar { R } \\wedge Q _ { n } )", "want": "$Q_{n+1}=SV(\\bar{R}\\wedge Q_{n})$"}
+{"kind": "unimumer", "raw": "A \\wedge 1 = A", "want": "$A\\wedge1=A$"}
+{"kind": "unimumer", "raw": "A \\vee \\bar { A } = 1", "want": "$A\\vee\\bar{A}=1$"}
+{"kind": "unimumer", "raw": "f ( a , b , c ) = a \\vee ( b \\wedge c )", "want": "$f(a,b,c)=a\\vee(b\\wedge c)$"}
+{"kind": "unimumer", "raw": "Y = \\bar { \\bar { A } \\wedge \\bar { B } }", "want": "$Y=\\bar{\\bar{A}\\wedge\\bar{B}}$"}
+{"kind": "unimumer", "raw": "2 ^ { 8 } = 2 5 6", "want": "$2^{8}=256$"}
+{"kind": "unimumer", "raw": "- 5 = ( 1 0 1 1 ) _ { 2 }", "want": "$-5=(1011)_{2}$"}
+{"kind": "unimumer", "raw": "( 0 . 1 0 1 ) _ { 2 } = ( 0 . 6 2 5 ) _ { 1 0 }", "want": "$(0.101)_{2}=(0.625)_{10}$"}
+{"kind": "unimumer", "raw": "Y = \\bar { A } \\bar { B } \\vee A B", "want": "$Y=\\bar{A}\\bar{B}\\vee AB$"}
+{"kind": "unimumer", "raw": "S = A \\oplus B \\oplus C _ { i n }", "want": "$S=A\\oplus B\\oplus C_{in}$"}
+{"kind": "unimumer", "raw": "C _ { o u t } = A B \\vee C _ { i n } ( A \\oplus B )", "want": "$C_{out}=AB\\vee C_{in}(A\\oplus B)$"}
+{"kind": "unimumer", "raw": "t _ { p d } = 1 0 n s", "want": "$t_{pd}=10ns$"}
+{"kind": "unimumer", "raw": "f = \\frac { 1 } { T }", "want": "$f=\\frac{1}{T}$"}
+{"kind": "unimumer", "raw": "\\delta ( q _ { 0 } , a ) = q _ { 1 }", "want": "$\\delta(q_{0},a)=q_{1}$"}
+{"kind": "unimumer", "raw": "L = \\{ a ^ { n } b ^ { n } | n \\geq 0 \\}", "want": "$L=\\{a^{n}b^{n}|n\\geq0\\}$"}
+{"kind": "unimumer", "raw": "S \\rightarrow a S b | \\epsilon", "want": "$S\\rightarrow aSb|\\epsilon$"}
+{"kind": "unimumer", "raw": "M = ( Q , \\Sigma , \\delta , q _ { 0 } , F )", "want": "$M=(Q,\\Sigma,\\delta,q_{0},F)$"}
+{"kind": "unimumer", "raw": "\\delta : Q \\times \\Sigma \\rightarrow Q", "want": "$\\delta:Q\\times\\Sigma\\rightarrow Q$"}
+{"kind": "unimumer", "raw": "w \\in \\Sigma ^ { * }", "want": "$w\\in\\Sigma^{*}$"}
+{"kind": "unimumer", "raw": "| W | = n", "want": "$|W|=n$"}
+{"kind": "unimumer", "raw": "L _ { 1 } \\cup L _ { 2 }", "want": "$L_{1}\\cup L_{2}$"}
+{"kind": "unimumer", "raw": "L ^ { + } = L L ^ { * }", "want": "$L^{+}=LL^{*}$"}
+{"kind": "unimumer", "raw": "A \\rightarrow B C | a", "want": "$A\\rightarrow BC|a$"}
+{"kind": "unimumer", "raw": "f ( n ) \\in O ( n ^ { 2 } )", "want": "$f(n)\\in O(n^{2})$"}
+{"kind": "unimumer", "raw": "T ( n ) = 2 T ( n / 2 ) + n", "want": "$T(n)=2T(n/2)+n$"}
+{"kind": "unimumer", "raw": "\\forall n \\geq n _ { 0 } : f ( n ) \\leq c \\cdot g ( n )", "want": "$\\forall n\\geq n_{0}:f(n)\\leq c\\cdot g(n)$"}
+{"kind": "unimumer", "raw": "P \\subseteq N P", "want": "$P\\subseteq NP$"}
+{"kind": "unimumer", "raw": "\\delta ( q , \\epsilon ) = q", "want": "$\\delta(q,\\epsilon)=q$"}
+{"kind": "unimumer", "raw": "L ( G ) \\subseteq \\Sigma ^ { * }", "want": "$L(G)\\subseteq\\Sigma^{*}$"}
+{"kind": "unimumer", "raw": "\\Sigma = \\{ 0 , 1 \\}", "want": "$\\Sigma=\\{0,1\\}$"}
+{"kind": "unimumer", "raw": "( a | b ) ^ { * } a b b", "want": "$(a|b)^{*}abb$"}
+{"kind": "unimumer", "raw": "\\bar { L } = \\Sigma ^ { * } \\backslash L", "want": "$\\bar{L}=\\Sigma^{*}\\backslash L$"}
+{"kind": "unimumer", "raw": "F \\subseteq Q", "want": "$F\\subseteq Q$"}
+{"kind": "unimumer", "raw": "G = U - K", "want": "$G=U-K$"}
+{"kind": "unimumer", "raw": "U = p \\cdot x", "want": "$U=p\\cdot x$"}
+{"kind": "unimumer", "raw": "K = K _ { f } + k _ { v } \\cdot x", "want": "$K=K_{f}+k_{v}\\cdot x$"}
+{"kind": "unimumer", "raw": "x _ { B E } = \\frac { K _ { f } } { p - K _ { v } }", "want": "$x_{BE}=\\frac{K_{f}}{p-K_{v}}$"}
+{"kind": "unimumer", "raw": "D B = p - k _ { v }", "want": "$DB=p-k_{v}$"}
+{"kind": "unimumer", "raw": "R O I = \\frac { G } { K } \\cdot 1 0 0", "want": "$ROI=\\frac{G}{K}\\cdot100$"}
+{"kind": "unimumer", "raw": "K _ { n } = K _ { 0 } \\cdot ( 1 + i ) ^ { n }", "want": "$K_{n}=K_{0}\\cdot(1+i)^{n}$"}
+{"kind": "unimumer", "raw": "C _ { 0 } = - I _ { 0 } + \\sum _ { t = 1 } ^ { n } \\frac { E _ { t } - A _ { t } } { ( 1 + i ) ^ { t } }", "want": "$C_{0}=-I_{0}+\\sum_{t=1}^{n}\\frac{E_{t}-A_{t}}{(1+i)^{t}}$"}
+{"kind": "unimumer", "raw": "E K + F K = G K", "want": "$EK+FK=GK$"}
+{"kind": "unimumer", "raw": "E K R = \\frac { G } { E K } \\cdot 1 0 0", "want": "$EKR=\\frac{G}{EK}\\cdot100$"}
+{"kind": "unimumer", "raw": "A = \\frac { A K - R W } { n }", "want": "$A=\\frac{AK-RW}{n}$"}
+{"kind": "unimumer", "raw": "k = \\frac { K } { x }", "want": "$k=\\frac{K}{x}$"}
+{"kind": "unimumer", "raw": "Z = \\frac { K \\cdot p \\cdot t } { 1 0 0 \\cdot 3 6 0 }", "want": "$Z=\\frac{K\\cdot p\\cdot t}{100\\cdot360}$"}
+{"kind": "unimumer", "raw": "U m s a t z = P r e i s \\cdot M e n g e", "want": "$Umsatz=Preis\\cdot Menge$"}
+{"kind": "unimumer", "raw": "G e w i n n = U m s a t z - K o s t e n", "want": "$Gewinn=Umsatz-Kosten$"}
+{"kind": "unimumer", "raw": "i = \\frac { Z \\cdot 1 0 0 } { K \\cdot t }", "want": "$i=\\frac{Z\\cdot100}{K\\cdot t}$"}
+{"kind": "unimumer", "raw": "E = \\frac { \\Delta x / x } { \\Delta p / p }", "want": "$E=\\frac{\\Delta x/x}{\\Delta p/p}$"}
+{"kind": "unimumer", "raw": "L _ { 1 } = \\frac { L M } { k V b } \\cdot 1 0 0", "want": "$L_{1}=\\frac{LM}{kVb}\\cdot100$"}
+{"kind": "unimumer", "raw": "R W = A K - n \\cdot A", "want": "$RW=AK-n\\cdot A$"}
+{"kind": "unimumer", "raw": "R O I = U m s a t z r e n d i t e \\cdot K a p i t a l u m s c h l a g", "want": "$ROI=Umsatzrendite\\cdot Kapitalumschlag$"}

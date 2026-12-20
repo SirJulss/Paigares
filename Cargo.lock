@@ -3513,9 +3513,16 @@ dependencies = [
 name = "paigares-recognize"
 version = "0.4.0-alpha.0"
 dependencies = [
+ "getrandom 0.4.4",
  "paigares-geom",
  "paigares-model",
+ "paigares-testkit",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
+ "toml",
 ]
 
 [[package]]
@@ -3585,9 +3592,11 @@ version = "0.4.0-alpha.0"
 dependencies = [
  "paigares-core",
  "paigares-doc",
+ "paigares-geom",
  "paigares-import-v03",
  "paigares-ink",
  "paigares-model",
+ "paigares-recognize",
  "paigares-store",
  "paigares-sync",
  "proptest",
