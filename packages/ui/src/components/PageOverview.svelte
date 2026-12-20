@@ -115,7 +115,15 @@
       width: clamp(var(--slideover-min), 40vw, var(--slideover-max));
       margin-inline-start: auto;
       border-inline-start: 1px solid var(--border);
-      box-shadow: var(--shadow-3), var(--edge-highlight);
+      box-shadow: var(--shadow-3);
+    }
+
+    /* The dark themes' top highlight sits on the sticky head, not in the sheet's shadow list:
+     * light themes set --edge-highlight to none, dark themes --shadow-3, and none cannot stand
+     * in a list. The head stays at the sheet's top edge while the pages scroll, where a layer
+     * over the scrolling sheet would scroll away. */
+    .head {
+      box-shadow: var(--edge-highlight);
     }
   }
 
