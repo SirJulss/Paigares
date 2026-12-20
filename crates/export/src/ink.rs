@@ -39,37 +39,69 @@ const fn ink_rgb(id: InkId) -> [u8; 3] {
     }
 }
 
-/// The light set of the highlighters (`highlighters.light`), drawn at 35 % opacity.
-const fn highlighter_rgb(id: HighlighterId) -> [u8; 3] {
+/// The light set of the highlighters (`papers.light.highlighters`): colour and the opacity the
+/// screen multiplies it with on light paper.
+const fn highlighter_paint(id: HighlighterId) -> ([u8; 3], f32) {
     match id {
-        HighlighterId::Yellow => [0xff, 0xd8, 0x3d],
-        HighlighterId::Green => [0x7e, 0xe0, 0x8f],
-        HighlighterId::Blue => [0x7c, 0xc0, 0xff],
-        HighlighterId::Pink => [0xff, 0x8f, 0xc6],
-        HighlighterId::Orange => [0xff, 0xaa, 0x55],
+        HighlighterId::Yellow => ([0xff, 0xd8, 0x3d], 0.79),
+        HighlighterId::Green => ([0x7e, 0xe0, 0x8f], 0.54),
+        HighlighterId::Blue => ([0x7c, 0xc0, 0xff], 0.41),
+        HighlighterId::Pink => ([0xff, 0x8f, 0xc6], 0.37),
+        HighlighterId::Orange => ([0xff, 0xaa, 0x55], 0.43),
     }
 }
 
-/// The colour and opacity of a stroke on light paper. A custom colour picked on dark paper is
-/// inverted in lightness, roughly, so it stays readable.
-pub fn paint(line: &InkLine) -> ([u8; 3], f32) {
-    match line.colour {
-        Colour::Ink(id) => (ink_rgb(id), 1.0),
-        Colour::Highlighter(id) => (highlighter_rgb(id), 0.35),
-        Colour::Custom(c) => {
-            let rgb = [c.r, c.g, c.b];
-            let rgb = match c.tone {
-                Tone::Light => rgb,
-                Tone::Dark => rgb.map(|v| 255 - v),
-            };
-            let alpha = if line.stroke.tool == Tool::Highlighter {
-                0.35
-            } else {
-                1.0
-            };
-            (rgb, alpha)
+/// The opacity of a highlighter stroke in another colour (`DEFAULT_HIGHLIGHTER_ALPHA`).
+const HIGHLIGHTER_ALPHA: f32 = 0.35;
+
+/// A custom colour on light paper: picked on dark paper, its lightness is mirrored and its hue
+/// kept, as the screen does (`customColour` in `packages/ink/src/render/theme.ts`).
+fn custom_rgb(r: u8, g: u8, b: u8, tone: Tone) -> [u8; 3] {
+    match tone {
+        Tone::Light => [r, g, b],
+        Tone::Dark => {
+            let (r, g, b) = (i32::from(r), i32::from(g), i32::from(b));
+            let shift = 255 - r.max(g).max(b) - r.min(g).min(b);
+            [r, g, b].map(|v| (v + shift).clamp(0, 255) as u8)
         }
     }
+}
+
+/// The colour and opacity of a stroke on light paper, as the screen fills it there
+/// (`fillOf`): a highlighter at its theme opacity (multiplied, see [`under`]), a pencil at its
+/// profile's opacity, any other pen opaque.
+pub fn paint(line: &InkLine) -> ([u8; 3], f32) {
+    let highlighter = line.stroke.tool == Tool::Highlighter;
+    let opacity = paigares_ink::profile::profile(line.stroke.render_profile)
+        .map_or(1.0, |p| p.tool(line.stroke.tool).opacity as f32);
+    match line.colour {
+        Colour::Highlighter(id) => {
+            let (rgb, alpha) = highlighter_paint(id);
+            (rgb, if highlighter { alpha } else { opacity })
+        }
+        Colour::Ink(id) => (
+            ink_rgb(id),
+            if highlighter {
+                HIGHLIGHTER_ALPHA
+            } else {
+                opacity
+            },
+        ),
+        Colour::Custom(c) => (
+            custom_rgb(c.r, c.g, c.b, c.tone),
+            if highlighter {
+                HIGHLIGHTER_ALPHA
+            } else {
+                opacity
+            },
+        ),
+    }
+}
+
+/// Whether a stroke is drawn under the ink of its page, multiplied with what is below it: the
+/// highlighter.
+pub fn under(line: &InkLine) -> bool {
+    line.stroke.tool == Tool::Highlighter
 }
 
 /// The outline polygon of a stroke in page units.

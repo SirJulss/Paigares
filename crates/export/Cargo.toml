@@ -10,8 +10,16 @@ publish.workspace = true
 
 [features]
 default = []
-# The study PDF through Typst in-process (apps and the server; not the browser core).
-pdf = ["dep:typst", "dep:typst-layout", "dep:typst-pdf"]
+# The study PDF through Typst in-process, the handwriting PDF through krilla and the images
+# (apps and the server; not the browser core).
+pdf = [
+    "dep:typst",
+    "dep:typst-layout",
+    "dep:typst-pdf",
+    "dep:krilla",
+    "dep:skrifa",
+    "dep:png",
+]
 
 [dependencies]
 paigares-ink.workspace = true
@@ -23,6 +31,9 @@ unicode-normalization.workspace = true
 typst = { workspace = true, optional = true }
 typst-layout = { workspace = true, optional = true }
 typst-pdf = { workspace = true, optional = true }
+krilla = { workspace = true, optional = true }
+skrifa = { workspace = true, optional = true }
+png = { workspace = true, optional = true }
 
 [dev-dependencies]
 proptest.workspace = true

@@ -4210,6 +4210,7 @@ dependencies = [
  "paigares-store",
  "paigares-sync",
  "paigares-testkit",
+ "png",
  "proptest",
  "rusqlite",
  "serde",
@@ -4235,11 +4236,14 @@ dependencies = [
 name = "paigares-export"
 version = "0.4.0-alpha.0"
 dependencies = [
+ "krilla",
  "paigares-geom",
  "paigares-ink",
  "paigares-model",
+ "png",
  "proptest",
  "serde_json",
+ "skrifa",
  "tempfile",
  "thiserror 2.0.21",
  "typst",

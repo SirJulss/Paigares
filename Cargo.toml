@@ -94,6 +94,17 @@ unicode-normalization = "0.1.26"
 typst = "=0.15.1"
 typst-layout = "=0.15.1"
 typst-pdf = "=0.15.1"
+# The handwriting PDF (plan, "Export": "Tinte auf Papier", krilla): filled outlines, paper,
+# slide images, without Typst's layout. Already in the tree through typst-pdf, at the version the
+# plan's table names; raster-images for the PNG of a slide.
+krilla = { version = "=0.8.2", default-features = false, features = ["raster-images"] }
+# Glyph outlines of the label in a slide's frame, drawn as paths into the handwriting PDF and the
+# PNG, so neither embeds a font nor needs a text shaper. The font reader krilla uses, already in
+# the tree (not ttf-parser, which is unmaintained: RUSTSEC-2026-0192).
+skrifa = { version = "0.42.1", default-features = false, features = ["std"] }
+# Decoding the slide pictures the UI sends (they cross IPC, so with a memory limit) and encoding
+# the PNG export row by row. Already in the tree through krilla and Typst.
+png = "0.18.1"
 # ts-rs ignores `serde(transparent)` and `serde(other)` with a warning per type; the generated
 # TypeScript is right for both (ids carry an explicit `ts(type = "string")`).
 ts-rs = { version = "12.0.1", features = ["no-serde-warnings"] }

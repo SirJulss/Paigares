@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use paigares_core::Request;
 use paigares_model::ast::TypesetGet;
 use paigares_model::export::{
-    ExportCancel, ExportChoose, ExportInfo, ExportRead, ExportRun, ExportTarget,
+    ExportCancel, ExportChoose, ExportInfo, ExportRead, ExportRun, ExportSlide, ExportTarget,
 };
 use paigares_model::ops::*;
 use paigares_model::reading::{
@@ -18,13 +18,13 @@ use paigares_model::reading::{
     ReadingRetry, ReadingSetType,
 };
 use paigares_model::{
-    ApiError, BlockType, ErrorCode, ExportFormat, JobId, ReadingRoute, StrokeId, TypesetView,
+    ApiError, BlockType, ErrorCode, ExportFormat, Hash, JobId, ReadingRoute, StrokeId, TypesetView,
 };
 use serde_json::{Value, json};
 use support::{World, key};
 
 /// The operations Test 3 adds, in the order of the `api!` list.
-const TEST3: [&str; 13] = [
+const TEST3: [&str; 14] = [
     "typeset.get",
     "reading.accept",
     "reading.correct",
@@ -38,10 +38,11 @@ const TEST3: [&str; 13] = [
     "export.run",
     "export.cancel",
     "export.read",
+    "export.slide",
 ];
 
 /// The operations whose handlers are built.
-const BUILT: [&str; 12] = [
+const BUILT: [&str; 13] = [
     "typeset.get",
     "reading.accept",
     "reading.correct",
@@ -54,6 +55,7 @@ const BUILT: [&str; 12] = [
     "export.run",
     "export.cancel",
     "export.read",
+    "export.slide",
 ];
 
 fn is_test3(name: &str) -> bool {
@@ -130,6 +132,11 @@ fn requests(w: &World) -> Vec<(&'static str, Value)> {
             job,
             offset: 0,
             len: 1024,
+        }),
+        entry(&ExportSlide {
+            job,
+            blob: Hash::of(b"slides.pdf"),
+            page: 1,
         }),
     ]
 }

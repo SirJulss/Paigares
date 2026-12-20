@@ -21,7 +21,14 @@ pub mod assemble;
 pub mod bundle;
 pub mod conv;
 pub mod ink;
+#[cfg(feature = "pdf")]
+pub mod inkpdf;
+#[cfg(feature = "pdf")]
+pub mod label;
 pub mod latex;
+#[cfg(feature = "pdf")]
+pub mod picture;
+pub mod sheet;
 pub mod study;
 #[cfg(feature = "pdf")]
 pub mod typst_engine;
@@ -100,6 +107,9 @@ pub enum ExportError {
     /// Typesetting failed.
     #[error("typesetting failed: {0}")]
     Typeset(#[from] TypesetError),
+    /// The PDF writer failed.
+    #[error("the PDF could not be written: {0}")]
+    Pdf(String),
 }
 
 /// Input of a PDF engine: generated source, never user preambles.

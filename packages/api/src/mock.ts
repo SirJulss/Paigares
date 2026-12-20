@@ -1107,6 +1107,10 @@ export class MockBackend implements Backend {
       const end = Math.min(file.bytes.length, start + Math.min(len, BLOB_READ_MAX));
       return file.bytes.slice(start, end);
     },
+    // The mock's exports draw no slides and never ask for pictures, so an answer names no job.
+    'export.slide': () => {
+      throw fail('not_found', 'error.export_not_found');
+    },
     'server.status': () => this.#server.status(),
     'server.check': ({ address }) => this.#server.check(address),
     'server.connect': ({ address, code }) => this.#server.connect(address, code),

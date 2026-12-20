@@ -215,6 +215,17 @@ export type ApiEvent =
       size: number;
     }
   | {
+      type: 'export_slides';
+      /**
+       * The job.
+       */
+      job: JobId;
+      /**
+       * The slides, each once, in page order.
+       */
+      slides: Array<SlideWanted>;
+    }
+  | {
       type: 'export_failed';
       /**
        * The job.
@@ -1106,6 +1117,33 @@ export type ExportRun = {
    * Where the file goes.
    */
   target: ExportTarget;
+};
+
+/**
+ * Hands an export the picture of a slide it asked for in `export_slides`: a PNG as the
+ * payload, at most `width` pixels wide (narrower when the PNG would not fit the 4 MiB of a
+ * payload) and of the slide's shape. An empty payload says the slide cannot be drawn (pdf.js
+ * failed, or there is no renderer): its frame is drawn at once instead of after the wait.
+ *
+ * Only the window that started the job may answer, once per slide. Errors: `not_found`
+ * `error.export_not_found` for a job that is not running or not the caller's; `bad_request`
+ * `error.export_slide` (param `reason`: `not_wanted`, `not_png`, `size`) for a slide the job
+ * did not ask for or already has, or a picture it cannot use; that slide is then drawn as its
+ * frame.
+ */
+export type ExportSlide = {
+  /**
+   * The job of the `export_slides` event.
+   */
+  job: JobId;
+  /**
+   * The PDF.
+   */
+  blob: Hash;
+  /**
+   * The page, from 1.
+   */
+  page: number;
 };
 
 /**
@@ -3188,6 +3226,33 @@ export type SessionOpened = {
  * How much a deviation matters.
  */
 export type Severity = 'info' | 'source' | 'error';
+
+/**
+ * A slide picture an export needs (`export_slides`). The core has no PDF parser (plan,
+ * 19.12.2026), so the UI renders page `page` of the PDF `blob` with pdf.js, as the editor
+ * shows it (crop box and rotation), `width` pixels wide, and hands it over with
+ * `export.slide`.
+ */
+export type SlideWanted = {
+  /**
+   * The PDF, read with `blob.read`.
+   */
+  blob: Hash;
+  /**
+   * The page, from 1.
+   */
+  page: number;
+  /**
+   * The picture's width in pixels, at most [`SLIDE_WIDTH_MAX`]: the slide's width on the
+   * page at 200 dpi.
+   */
+  width: number;
+  /**
+   * The height that goes with it, from the slide's shape on the page. A picture whose shape
+   * differs by more than 2 % is refused.
+   */
+  height: number;
+};
 
 /**
  * A range of a block's source text ([`Content::source`]), in UTF-16 code units as JavaScript

@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use paigares_export::bundle::Bundle;
 use paigares_export::typst_engine::TypstEngine;
-use paigares_export::{TypesetError, latex, study, zip};
+use paigares_export::{ExportError, TypesetError, inkpdf, latex, picture, study, zip};
 use paigares_model::export::{
     ExportChoose, ExportChosen, ExportFailure, ExportRun, ExportStarted, ExportTarget,
 };
@@ -24,8 +24,13 @@ fn failed(reason: ExportFailure, key: &str) -> Failed {
     Failed(reason, ApiError::new(ErrorCode::Internal).with_key(key))
 }
 
-/// Writes the file of an export.
-fn write(format: ExportFormat, bundle: &Bundle, cancel: &CancelToken) -> Result<Vec<u8>, Failed> {
+/// Writes the file of an export; `progress` hears the pages done where a writer counts them.
+fn write(
+    format: ExportFormat,
+    bundle: &Bundle,
+    cancel: &CancelToken,
+    progress: &mut dyn FnMut(u32),
+) -> Result<Vec<u8>, Failed> {
     match format {
         ExportFormat::StudyPdf => match study::study_pdf(bundle, &TypstEngine::default(), cancel) {
             Ok(out) => Ok(out.pdf),
@@ -41,6 +46,10 @@ fn write(format: ExportFormat, bundle: &Bundle, cancel: &CancelToken) -> Result<
         },
         ExportFormat::TexZip => zip::stored(&latex::project(bundle).files)
             .map_err(|e| Failed(ExportFailure::Other, internal(e))),
+        ExportFormat::InkPdf => inkpdf::ink_pdf(bundle, cancel, progress).map_err(|e| match e {
+            ExportError::Cancelled => failed(ExportFailure::Cancelled, "error.cancelled"),
+            e => Failed(ExportFailure::Other, internal(e)),
+        }),
         _ => Err(failed(ExportFailure::Other, "error.export_format")),
     }
 }
@@ -110,16 +119,46 @@ fn deliver(destination: &Destination, bytes: &[u8], cancel: &CancelToken) -> Res
 }
 
 /// The job: write, deliver, report. Runs on its own thread; takes the lock only to report.
-fn run_job(engine: Arc<Mutex<Engine>>, job: Prepared) {
+fn run_job(engine: Arc<Mutex<Engine>>, mut job: Prepared) {
     let lock = || engine.lock().unwrap_or_else(|e| e.into_inner());
     lock().notify(Event::ExportProgress {
         job: job.job,
         done: 0,
         total: job.pages,
     });
+    // Slides first: the window renders them with pdf.js (`engine/slides.rs`). What does not
+    // come in time is drawn as a labelled frame.
+    if !job.wanted.is_empty() {
+        lock().notify(Event::ExportSlides {
+            job: job.job,
+            slides: std::mem::take(&mut job.wanted),
+        });
+        // The core looked only at each header; whatever does not decode as a whole (it came
+        // over IPC) becomes a frame here, off the lock, before a writer trips over it.
+        job.bundle.slides = job
+            .slides
+            .wait(&job.cancel, job.slide_wait)
+            .into_iter()
+            .filter(|(_, png)| picture::decode_png(png).is_some())
+            .collect();
+    }
+    let (id, total) = (job.job, job.pages);
+    let mut progress = |done: u32| {
+        // The last step is announced with the file.
+        if done < total {
+            lock().notify(Event::ExportProgress {
+                job: id,
+                done,
+                total,
+            });
+        }
+    };
     // A panic in a writer ends the job like any failure, so the next export can run.
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        write(job.format, &job.bundle, &job.cancel).and_then(|bytes| {
+        if job.cancel.is_cancelled() {
+            return Err(failed(ExportFailure::Cancelled, "error.cancelled"));
+        }
+        write(job.format, &job.bundle, &job.cancel, &mut progress).and_then(|bytes| {
             if job.cancel.is_cancelled() {
                 return Err(failed(ExportFailure::Cancelled, "error.cancelled"));
             }
@@ -205,6 +244,7 @@ impl Core {
                 prepared.job,
                 prepared.cancel.clone(),
                 prepared.owner.clone(),
+                prepared.slides.clone(),
             );
             prepared
         };

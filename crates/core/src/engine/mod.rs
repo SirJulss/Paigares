@@ -24,6 +24,7 @@ pub use pdf::{DroppedFile, open_dropped};
 pub(crate) use pdf::{copy_pdf, read_range};
 mod read;
 mod search;
+mod slides;
 pub use search::SLICE_LINES;
 pub(crate) mod reader;
 mod sync;
@@ -219,7 +220,7 @@ pub(crate) struct Engine {
     /// Files the app's native side granted (`pdf.rs`).
     grants: pdf::Grants,
     /// The running export, the one kept in memory, and the save grants (`export.rs`).
-    exports: export::Exports,
+    pub(crate) exports: export::Exports,
     /// What the engine keeps for the read loop (`reader.rs`).
     reader: reader::ReaderState,
 }
@@ -1393,6 +1394,7 @@ impl Engine {
             | Call::ServerDeviceRevoke(_) => {
                 Err(fail(ErrorCode::NotImplemented, "error.not_implemented"))
             }
+            Call::ExportSlide(a) => json(&self.export_slide(a, payload, owner)?),
         }
     }
 
