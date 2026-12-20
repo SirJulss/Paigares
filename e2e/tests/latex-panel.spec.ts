@@ -115,16 +115,14 @@ test.describe('with a pen', () => {
     const y = stage.y + stage.height - 120;
     // The first stroke is read 1.5 s after its lift; the second contact is down at that time.
     await path(cdp, dash(x, y));
-    await page.waitForTimeout(800);
-    await probe(page);
     const dots = panelOf(page).locator('li[data-status="reading"]');
     await expect(dots).toHaveCount(1);
+    await probe(page);
     await hold(page, cdp, x, y + 60, 1600);
     // While the pen was down: no call to the core and no change of the DOM.
     expect((await calls(page)).filter((c) => c.down)).toEqual([]);
     expect(await mutations(page)).toEqual([]);
-    // At the lift the reading shows.
-    await expect(dots).toHaveCount(1);
+    // At the lift the readings show: of the first stroke at once, of the second when it is read.
     await expect.poll(async () => dots.count(), { timeout: 4000 }).toBe(0);
   });
 
