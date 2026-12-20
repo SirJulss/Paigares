@@ -4,7 +4,12 @@
   a real tooltip shows the same label and the shortcut on hover and keyboard focus (never
   `title`). Toggle buttons set aria-pressed; menu buttons aria-haspopup and aria-expanded.
   A menu button that holds the active tool (the editor's ⋮ with the Lasso on a phone) shows the
-  pressed look through `active`, without turning into a toggle; its description says why.
+  pressed look through `active`, without turning into a toggle; its description says why. The
+  pressed look is the accent's tint inside a hairline in the accent, so the active tool stands out
+  from the bar by at least 3:1 in every theme (the accent passes 4.5:1 on the bar).
+  A toggle whose next press opens its options (the active Stift and Textmarker) shows a small caret
+  at its end, pointing where the options open (`caret`); such a button is 48 px wide also with a
+  mouse, so the caret clears the icon.
   On touch, where nothing hovers, a long press shows the tooltip and the lift does not run the
   action; a tap runs at once (lib/long-press.ts).
 -->
@@ -33,6 +38,10 @@
     tooltip?: 'below' | 'below-end' | 'above' | 'none';
     /** Extra text for screen readers, such as the pen's tool and colour. */
     description?: string | undefined;
+    /** A caret at the end: the next press opens options above or below. */
+    caret?: 'up' | 'down' | undefined;
+    /** Room for a caret (48 px wide also with a mouse), kept while the caret is away. */
+    roomy?: boolean;
     onclick?: (event: MouseEvent) => void;
     ref?: HTMLButtonElement | undefined;
     children?: Snippet;
@@ -50,6 +59,8 @@
     expanded,
     tooltip = 'below',
     description,
+    caret,
+    roomy = false,
     onclick,
     ref = $bindable(),
     children,
@@ -68,7 +79,7 @@
   <button
     bind:this={ref}
     type="button"
-    class={['icon-button', { active }]}
+    class={['icon-button', { active, roomy }]}
     aria-label={label}
     aria-pressed={pressed}
     aria-haspopup={haspopup}
@@ -95,6 +106,11 @@
     }}
   >
     {#if children}{@render children()}{:else if icon}<Icon name={icon} />{/if}
+    {#if caret}
+      <span class="caret" aria-hidden="true">
+        <Icon name={caret === 'up' ? 'chevron-up' : 'chevron-down'} size="menu" />
+      </span>
+    {/if}
   </button>
   {#if description}<span id="{uid}-desc" class="visually-hidden">{description}</span>{/if}
   {#if tooltip !== 'none'}
@@ -130,10 +146,35 @@
     user-select: none;
   }
 
+  /* The icon moves 2 px toward the start, so the caret at the end clears it. */
+  .roomy {
+    width: var(--space-48);
+    padding-inline-end: var(--space-4);
+  }
+
+  /* The tint alone is about 1.2:1 on a light bar; the hairline in the accent carries the state
+     (bar round of 20 December 2026). Inset, so it never reads as the focus ring outside. */
   .icon-button[aria-pressed='true'],
   .icon-button.active {
     background: var(--accent-soft);
     color: var(--accent);
+    box-shadow: inset 0 0 0 1px var(--accent);
+  }
+
+  /* The caret at the button's end, above the ink dot at the icon's corner. */
+  .caret {
+    position: absolute;
+    top: calc(50% - var(--space-12));
+    inset-inline-end: 0;
+    display: inline-flex;
+    pointer-events: none;
+  }
+
+  /* 16 px, drawn with the bar icons' visual stroke (1.75 px at 24 px), so it reads at its size. */
+  .caret :global(svg.icon) {
+    width: var(--space-16);
+    height: var(--space-16);
+    stroke-width: calc(var(--icon-stroke) * 1.5);
   }
 
   .icon-button[aria-expanded='true'] {

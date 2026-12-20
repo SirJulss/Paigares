@@ -218,7 +218,10 @@ test.describe('Editor', () => {
 test.describe('Editor on a phone, 360 × 800 with touch', () => {
   test.use({ viewport: { width: 360, height: 800 }, hasTouch: true, locale: 'de-DE' });
 
-  test('the seven inks keep one row with 48 px targets', async ({ page }) => {
+  // Bar round of 20 December 2026: the popover keeps the page's 16 px margins, which leaves no
+  // room for seven 48 px targets in one row on 360 px; the inks wrap into four and three rather
+  // than shrink.
+  test('the seven inks keep 48 px targets inside the page’s margins', async ({ page }) => {
     await openFirstCourse(page);
     await page
       .getByRole('link', { name: /^Seite \d+ von Vorlesung \d+$/ })
@@ -235,10 +238,11 @@ test.describe('Editor on a phone, 360 × 800 with touch', () => {
           return { top: Math.round(r.top), width: r.width, right: r.right };
         }),
       );
-    expect(new Set(boxes.map((b) => b.top)).size).toBe(1);
+    expect(boxes).toHaveLength(7);
+    expect(new Set(boxes.map((b) => b.top)).size).toBe(2);
     for (const b of boxes) {
       expect(b.width).toBeGreaterThanOrEqual(48);
-      expect(b.right).toBeLessThanOrEqual(360);
+      expect(b.right).toBeLessThanOrEqual(360 - 16);
     }
   });
 

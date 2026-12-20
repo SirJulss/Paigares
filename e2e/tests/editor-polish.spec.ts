@@ -161,8 +161,9 @@ test.describe('phone, 412x915 with touch', () => {
   });
 });
 
-// Loop 1: "Farbe Tinte" read as two headings (Tinte is the default colour's name, the chosen
-// swatch already shows it), and "Radiert" over its choices read as a past participle.
+// Loop 1: "Farbe Tinte" read as two headings, and "Radiert" over its choices read as a past
+// participle. Bar round of 20 December 2026: the colour's name returns at the label's end, muted,
+// the way Breite shows its width, so it reads as the value and not as a second heading.
 test('the pen and eraser popovers head their choices plainly', async ({ page }) => {
   await page.goto('/?mock=demo');
   await page.locator('.screen-row').first().click();
@@ -173,7 +174,8 @@ test('the pen and eraser popovers head their choices plainly', async ({ page }) 
   await expect(page.locator('.stage')).toHaveAttribute('aria-busy', 'false');
   await page.locator('[data-action="pen.main"]').click();
   const dialog = page.getByRole('dialog');
-  await expect(dialog.locator('.colour legend')).toHaveText('Farbe');
+  await expect(dialog.locator('.colour legend > span').first()).toHaveText('Farbe');
+  await expect(dialog.locator('.colour legend .value')).toHaveText('Tinte');
   await page.keyboard.press('Escape');
   await page.locator('[data-action="tool.eraser"]').click();
   await page.locator('[data-action="tool.eraser"]').click();

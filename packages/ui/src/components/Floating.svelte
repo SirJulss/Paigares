@@ -2,12 +2,13 @@
   A floating panel next to an anchor: the base of Menu, Popover and the selection toolbar's
   sub-panels (ux-design §8.13). Non-modal: the page stays usable, a press outside or Esc closes
   it, and focus returns to the trigger (vectorlab keyboard). It enters with opacity only, 150 ms,
-  and with reduced motion at once (vectorlab motion, reduced-motion).
+  and with reduced motion at once (vectorlab motion, reduced-motion). A screen may keep it inside
+  edges (a bar, the page's margins on a phone) and let it fill the width between them.
 -->
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { onMount, tick } from 'svelte';
-  import { placeNear, type Placement, type Rect } from '../lib/position';
+  import { placeNear, type Edges, type Placement, type Rect } from '../lib/position';
 
   interface Props {
     /** The trigger; focus returns to it. */
@@ -15,6 +16,10 @@
     /** The rectangle to place against, when it is not the trigger's (a selection). */
     rect?: Rect | undefined;
     placement?: Placement | undefined;
+    /** How close it may come to each window edge, read at every placement (bars move). */
+    edges?: (() => Partial<Edges>) | undefined;
+    /** Fill the width between the left and right edges (a phone's popovers). */
+    fill?: boolean;
     role: 'menu' | 'dialog' | 'toolbar';
     label: string;
     onclose: (reason: 'escape' | 'outside' | 'select') => void;
@@ -31,6 +36,8 @@
     anchor,
     rect,
     placement: preferred,
+    edges,
+    fill = false,
     role,
     label,
     onclose,
@@ -44,6 +51,8 @@
   let x = $state(0);
   let y = $state(0);
   let placed = $state(false);
+  /** The left and right edges a filling panel spans between. */
+  let span: { left: number; right: number } | undefined = $state();
   /** Whether the focus is inside the panel (plain, not reactive: only the close reads it). */
   let held = false;
 
@@ -51,12 +60,25 @@
     if (!panel) return;
     const box = rect ?? anchor?.getBoundingClientRect();
     if (!box) return;
+    const limits = edges?.() ?? {};
+    if (fill) {
+      const next = { left: limits.left ?? 4, right: limits.right ?? 4 };
+      if (next.left !== span?.left || next.right !== span.right) {
+        // The width follows from the edges; its height is measured once it has it.
+        span = next;
+        x = next.left;
+        void tick().then(measure);
+        return;
+      }
+    }
     const size = panel.getBoundingClientRect();
     const at = placeNear(
       { x: box.x, y: box.y, width: box.width, height: box.height },
       { width: size.width, height: size.height },
       { width: innerWidth, height: innerHeight },
       preferred ?? { side: 'below', align: 'end' },
+      4,
+      limits,
     );
     x = at.x;
     y = at.y;
@@ -116,6 +138,7 @@
   aria-label={label}
   tabindex="-1"
   style:left="{x}px"
+  style:right={span ? `${span.right}px` : undefined}
   style:top="{y}px"
   onkeydown={keydown}
   onfocusin={() => (held = true)}

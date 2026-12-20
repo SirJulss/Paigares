@@ -27,6 +27,57 @@ describe('placeNear', () => {
   });
 });
 
+// Bar round of 20 December 2026, polish loop 1: at 800x1280 the selection toolbar above a
+// selection near the top overlapped the tool bar by 8 px, and on a phone the Stift popover sat on
+// the bottom bar's edge and wider than the page.
+describe('placeNear inside edges', () => {
+  const tablet = { width: 800, height: 1280 };
+  const toolbar = { width: 220, height: 56 };
+
+  it('keeps a panel 8 px below the top bar and takes the selection’s lower side then', () => {
+    const selection = { x: 70, y: 110, width: 420, height: 275 };
+    const at = placeNear(selection, toolbar, tablet, { side: 'above', align: 'start' }, 8, {
+      top: 56 + 8,
+    });
+    expect(at.side).toBe('below');
+    expect(at.y).toBe(110 + 275 + 8);
+  });
+
+  it('stays above the selection where there is room below the bar', () => {
+    const selection = { x: 70, y: 300, width: 420, height: 275 };
+    const at = placeNear(selection, toolbar, tablet, { side: 'above', align: 'start' }, 8, {
+      top: 64,
+    });
+    expect(at).toEqual({ x: 70, y: 300 - 8 - 56, side: 'above' });
+  });
+
+  it('never covers the bar, also when neither side has room', () => {
+    const selection = { x: 70, y: 70, width: 420, height: 1190 };
+    const at = placeNear(selection, toolbar, tablet, { side: 'above', align: 'start' }, 8, {
+      top: 64,
+    });
+    expect(at.y).toBe(64);
+  });
+
+  it('keeps a phone popover 8 px above the bottom bar and inside the page’s margins', () => {
+    const phone = { width: 412, height: 915 };
+    const stift = { x: 64, y: 859, width: 48, height: 48 };
+    const at = placeNear(
+      stift,
+      { width: 380, height: 300 },
+      phone,
+      { side: 'above', align: 'start' },
+      4,
+      {
+        left: 16,
+        right: 16,
+        bottom: 915 - 851 + 8,
+      },
+    );
+    expect(at).toEqual({ x: 16, y: 851 - 8 - 300, side: 'above' });
+  });
+});
+
 // Beauty round of 13 December 2026 (fresh, loop 0): on a phone the selection toolbar above a
 // selection in the upper half sat out of thumb reach.
 describe('selectionSide', () => {
