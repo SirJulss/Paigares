@@ -82,6 +82,7 @@ The source text of a block is the LaTeX of a formula, or for text the pieces in 
 - **`ReaderStatus`** is tagged by `state`: `off` (the setting is "Aus", or nobody can read), `no_model {model, size}`, `downloading {model, done, size}`, `starting`, `ready {model, server}`, `offline` (the home server reads and cannot be reached).
 - **Export.** `export.choose` comes first: in the desktop app it opens the system save dialog and answers when the person closed it, with a single-use grant `{kind: "file", token}` (the UI never names a path, ADR-0017); without a dialog it answers `{kind: "memory", name}` at once. `export.run` starts the job and answers at once; one export runs at a time. `pages` are exported in the section's order. For a target in memory the UI reads the file with `export.read` (ranges of at most 4 MiB) and hands it to the browser's download.
 - **`ExportFormat`** on the surface: `study_pdf`, `ink_pdf`, `png` (one page: a PNG; several: a zip) and `tex_zip`.
+- **What this build writes** (20 December 2026): `study_pdf` and `tex_zip`; `ink_pdf` and `png` answer `not_implemented` `error.export_format` until they join the same job. A second `export.choose` while the save dialog is open answers `conflict` `error.export_running`. Save grants, `export.read` and `export.cancel` belong to the window that asked (as dropped files do); closing it drops its grants and its kept export. Until the surface hands the core slide images (the export reads no PDF), a slide exports as a labelled frame.
 
 ## 4. Events
 

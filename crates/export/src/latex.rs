@@ -256,6 +256,326 @@ const FORBIDDEN: &[&str] = &[
     "and",
 ];
 
+/// Commands of the converter's own grammar (`conv`) that the project lets through: every other
+/// control word of a formula must be a symbol or operator the converter knows, or one of
+/// [`DEFINITIONS`] or the package commands. Macro definitions, links, files, labels, `\relax` and
+/// `\char` are left out on purpose.
+const COMMANDS: &[&str] = &[
+    "AA",
+    "AE",
+    "Alpha",
+    "Bbb",
+    "Beta",
+    "Big",
+    "Bmatrix",
+    "Bra",
+    "Braket",
+    "C",
+    "Complex",
+    "Epsilon",
+    "Eta",
+    "H",
+    "Iota",
+    "KaTeX",
+    "Kappa",
+    "Ket",
+    "LARGE",
+    "LaTeX",
+    "Large",
+    "Mu",
+    "N",
+    "Nu",
+    "O",
+    "OE",
+    "Omicron",
+    "Overrightarrow",
+    "P",
+    "Q",
+    "R",
+    "Reals",
+    "Rho",
+    "S",
+    "Set",
+    "Tau",
+    "TeX",
+    "Vert",
+    "Vmatrix",
+    "Z",
+    "Zeta",
+    "aa",
+    "above",
+    "acute",
+    "ae",
+    "allowbreak",
+    "angl",
+    "angln",
+    "array",
+    "atop",
+    "backslash",
+    "bar",
+    "bcancel",
+    "begin",
+    "bf",
+    "bfseries",
+    "big",
+    "bigg",
+    "binom",
+    "bm",
+    "bmatrix",
+    "bmod",
+    "bold",
+    "boldsymbol",
+    "boxed",
+    "bra",
+    "brace",
+    "braket",
+    "breve",
+    "c",
+    "cal",
+    "cancel",
+    "cases",
+    "cfrac",
+    "check",
+    "choose",
+    "circledR",
+    "clap",
+    "colon",
+    "color",
+    "colorbox",
+    "copyright",
+    "cr",
+    "dag",
+    "darray",
+    "dbinom",
+    "dcases",
+    "ddag",
+    "ddddot",
+    "dddot",
+    "ddot",
+    "degree",
+    "dfrac",
+    "displaystyle",
+    "dot",
+    "dots",
+    "drcases",
+    "emph",
+    "end",
+    "enspace",
+    "ensuremath",
+    "fbox",
+    "fcolorbox",
+    "footnotesize",
+    "frac",
+    "frak",
+    "genfrac",
+    "grave",
+    "hat",
+    "hbox",
+    "hphantom",
+    "hskip",
+    "hspace",
+    "huge",
+    "i",
+    "intop",
+    "it",
+    "itshape",
+    "j",
+    "kern",
+    "ket",
+    "l",
+    "lVert",
+    "large",
+    "lbrace",
+    "ldots",
+    "left",
+    "llap",
+    "lvert",
+    "maltese",
+    "mathbb",
+    "mathbf",
+    "mathbin",
+    "mathcal",
+    "mathchoice",
+    "mathclap",
+    "mathclose",
+    "mathfrak",
+    "mathinner",
+    "mathit",
+    "mathllap",
+    "mathnormal",
+    "mathop",
+    "mathopen",
+    "mathord",
+    "mathpunct",
+    "mathreflectbox",
+    "mathrel",
+    "mathring",
+    "mathrlap",
+    "mathrm",
+    "mathscr",
+    "mathsf",
+    "mathsfit",
+    "mathstrut",
+    "mathtt",
+    "mbox",
+    "medspace",
+    "middle",
+    "mkern",
+    "mod",
+    "mskip",
+    "mspace",
+    "natnums",
+    "negmedspace",
+    "negthickspace",
+    "negthinspace",
+    "newline",
+    "nobreak",
+    "nobreakspace",
+    "normalsize",
+    "not",
+    "o",
+    "oe",
+    "operatorname",
+    "over",
+    "overbrace",
+    "overbracket",
+    "overgroup",
+    "overleftarrow",
+    "overleftharpoon",
+    "overleftrightarrow",
+    "overline",
+    "overlinesegment",
+    "overrightarrow",
+    "overrightharpoon",
+    "overset",
+    "phantom",
+    "phase",
+    "pmatrix",
+    "pmb",
+    "pmod",
+    "pod",
+    "pounds",
+    "qquad",
+    "quad",
+    "r",
+    "rVert",
+    "raisebox",
+    "rbrace",
+    "rcases",
+    "reals",
+    "reflectbox",
+    "right",
+    "rlap",
+    "rm",
+    "rule",
+    "rvert",
+    "scriptscriptstyle",
+    "scriptsize",
+    "scriptstyle",
+    "set",
+    "sf",
+    "sffamily",
+    "sl",
+    "small",
+    "smash",
+    "sout",
+    "space",
+    "sqrt",
+    "ss",
+    "stackrel",
+    "strut",
+    "subarray",
+    "substack",
+    "tag",
+    "tbinom",
+    "text",
+    "textasciicircum",
+    "textasciitilde",
+    "textbackslash",
+    "textbar",
+    "textbf",
+    "textbullet",
+    "textcolor",
+    "textcopyright",
+    "textdagger",
+    "textdaggerdbl",
+    "textdegree",
+    "textdollar",
+    "textellipsis",
+    "textemdash",
+    "textendash",
+    "textgreater",
+    "textit",
+    "textless",
+    "textmd",
+    "textnormal",
+    "textparagraph",
+    "textquotedblleft",
+    "textquotedblright",
+    "textquoteleft",
+    "textquoteright",
+    "textregistered",
+    "textrm",
+    "textsection",
+    "textsf",
+    "textsfmath",
+    "textsl",
+    "textsterling",
+    "textstyle",
+    "texttt",
+    "textunderscore",
+    "textup",
+    "tfrac",
+    "thickspace",
+    "thinspace",
+    "tilde",
+    "tiny",
+    "tt",
+    "ttfamily",
+    "u",
+    "underbar",
+    "underbrace",
+    "underbracket",
+    "undergroup",
+    "underleftarrow",
+    "underleftrightarrow",
+    "underline",
+    "underlinesegment",
+    "underrightarrow",
+    "underset",
+    "utilde",
+    "v",
+    "vcenter",
+    "vec",
+    "vert",
+    "vmatrix",
+    "vphantom",
+    "widecheck",
+    "widehat",
+    "widetilde",
+    "xLeftarrow",
+    "xLeftrightarrow",
+    "xRightarrow",
+    "xcancel",
+    "xhookleftarrow",
+    "xhookrightarrow",
+    "xleftarrow",
+    "xleftequilibrium",
+    "xleftharpoondown",
+    "xleftharpoonup",
+    "xleftrightarrow",
+    "xleftrightharpoons",
+    "xlongequal",
+    "xmapsto",
+    "xrightarrow",
+    "xrightequilibrium",
+    "xrightharpoondown",
+    "xrightharpoonup",
+    "xrightleftharpoons",
+    "xtwoheadleftarrow",
+    "xtwoheadrightarrow",
+];
+
 /// Environments a formula may open: the ones amsmath has.
 const ENVIRONMENTS: &[&str] = &[
     "matrix",
@@ -336,7 +656,28 @@ fn control_words(tex: &str) -> (Vec<&str>, Vec<&str>) {
 /// comment, no `\begin` or `\end` of an environment amsmath lacks, and no line break that could
 /// end a paragraph.
 pub fn math_safe(tex: &str) -> bool {
-    if tex.contains("^^") || tex.contains('\r') {
+    // No control character but line breaks and tabs: TeX reads some of them as `^` (character
+    // codes) or as the end of a paragraph.
+    if tex.contains("^^")
+        || tex
+            .chars()
+            .any(|c| c.is_control() && c != '\n' && c != '\t')
+    {
+        return false;
+    }
+    // Arguments the converter passes on unread: inserted material in array columns.
+    if ["@{", "!{", ">{", "<{", "\\@"]
+        .iter()
+        .any(|p| tex.contains(p))
+    {
+        return false;
+    }
+    // A quote is a babel shorthand, a lone `#` a macro parameter.
+    let b = tex.as_bytes();
+    if b.iter()
+        .enumerate()
+        .any(|(i, &c)| (c == b'"' || c == b'#') && (i == 0 || b[i - 1] != b'\\'))
+    {
         return false;
     }
     // A line of nothing but spaces ends the paragraph, inside maths too.
@@ -352,7 +693,7 @@ pub fn math_safe(tex: &str) -> bool {
         escaped = c == '\\' && !escaped;
     }
     let (words, envs) = control_words(tex);
-    if words.iter().any(|w| FORBIDDEN.contains(w)) {
+    if words.iter().any(|w| FORBIDDEN.contains(w) || !allowed(w)) {
         return false;
     }
     if envs.iter().any(|e| !ENVIRONMENTS.contains(e)) {
@@ -457,6 +798,45 @@ fn math_packages(tex: &str, needs: &mut Needs) {
             _ => {}
         }
     }
+}
+
+/// Whether a control word may stand in a formula of the project.
+fn allowed(word: &str) -> bool {
+    COMMANDS.contains(&word)
+        || conv::known_symbol(word)
+        || DEFINITIONS.iter().any(|(n, _)| *n == word)
+        || matches!(
+            word,
+            "coloneqq"
+                | "Coloneqq"
+                | "eqqcolon"
+                | "Eqqcolon"
+                | "coloneq"
+                | "Coloneq"
+                | "eqcolon"
+                | "Eqcolon"
+                | "vcentcolon"
+                | "dblcolon"
+                | "mathclap"
+                | "mathllap"
+                | "mathrlap"
+                | "dcases"
+                | "rcases"
+                | "bm"
+                | "boldsymbol"
+                | "cancel"
+                | "bcancel"
+                | "xcancel"
+                | "cancelto"
+                | "color"
+                | "textcolor"
+                | "colorbox"
+                | "fcolorbox"
+                | "mathscr"
+                | "sin"
+                | "cos"
+                | "lim"
+        )
 }
 
 /// Whether the formula is one environment of [`TOP_LEVEL`] and nothing else.
@@ -824,6 +1204,22 @@ mod tests {
         assert!(math_safe(r"\begin{align}x &= 1\end{align}"));
         assert!(!math_safe(r"y = \begin{equation}x\end{equation}"));
         assert!(!math_safe(r"\htmlClass{a}{x}"));
+        // Security review: words outside the converter's grammar, material inserted into array
+        // columns, control characters, quotes and parameter signs never reach the project.
+        for bad in [
+            r"\begin{array}{@{\pdffiledump length 4096 {/etc/passwd}}c}x\end{array}",
+            r"\pdffiledump{x}",
+            r"\ExplSyntaxOn x",
+            r"\lstinputlisting{x}",
+            "x \u{b}\u{b}5cinput{/etc/passwd}",
+            "x \u{c} y",
+            r#"\text{"a}"#,
+            r"\text{#}",
+        ] {
+            assert!(!math_safe(bad), "{bad:?}");
+        }
+        assert!(math_safe(r"\lim_{n \to \infty} \frac{1}{n} = 0"));
+        assert!(math_safe(r"\text{Nr. \#1}"));
     }
 
     #[test]

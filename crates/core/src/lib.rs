@@ -205,6 +205,9 @@ pub struct Core {
     server: Arc<server::ServerLink>,
     /// The app's save dialog for `export.choose`; none in a browser or a test.
     save_dialog: Mutex<Option<Arc<dyn SaveDialog>>>,
+    /// A save dialog is open (at most one at a time).
+    #[cfg_attr(not(feature = "native"), allow(dead_code))]
+    choosing: std::sync::atomic::AtomicBool,
     /// A `pdf.import` runs (at most one at a time).
     importing: std::sync::atomic::AtomicBool,
 }
@@ -273,6 +276,7 @@ impl Core {
             #[cfg(feature = "native")]
             server: Arc::new(server::ServerLink::new(None)),
             save_dialog: Mutex::new(None),
+            choosing: std::sync::atomic::AtomicBool::new(false),
             importing: std::sync::atomic::AtomicBool::new(false),
         })
     }

@@ -82,8 +82,10 @@ struct SaveGrant {
 /// may read it), the save grants.
 #[derive(Default)]
 pub(crate) struct Exports {
-    running: Option<(JobId, CancelToken)>,
-    done: Option<(JobId, Arc<Vec<u8>>, Option<String>)>,
+    /// The running job, its cancel and the window that started it.
+    running: Option<(JobId, CancelToken, Option<String>)>,
+    /// The newest export kept in memory, per window.
+    done: Vec<(JobId, Arc<Vec<u8>>, Option<String>)>,
     grants: Vec<SaveGrant>,
 }
 
@@ -166,14 +168,9 @@ impl Engine {
         self.exports
             .grants
             .retain(|g| g.owner.as_deref() != Some(owner));
-        if self
-            .exports
+        self.exports
             .done
-            .as_ref()
-            .is_some_and(|(_, _, o)| o.as_deref() == Some(owner))
-        {
-            self.exports.done = None;
-        }
+            .retain(|(_, _, o)| o.as_deref() != Some(owner));
     }
 
     /// Checks an `export.run` of the window `owner` and gathers what the writer needs. The
@@ -208,7 +205,14 @@ impl Engine {
             return Err(fail(ErrorCode::Conflict, "error.export_running"));
         }
         let (destination, name) = match &a.target {
-            ExportTarget::Memory { name } => (Destination::Memory, file_name(name)),
+            ExportTarget::Memory { name } => {
+                let name = file_name(name);
+                if name.is_empty() || name.chars().count() > EXPORT_NAME_MAX + 16 {
+                    return Err(fail(ErrorCode::BadRequest, "error.export_name")
+                        .with_param("max", EXPORT_NAME_MAX));
+                }
+                (Destination::Memory, name)
+            }
             ExportTarget::File { token } => {
                 // Says nothing about any path or window: granted to the caller or not.
                 let i = self
@@ -236,10 +240,15 @@ impl Engine {
         })
     }
 
-    /// Marks a prepared job running; the next export replaces the one kept in memory.
-    pub(crate) fn export_started(&mut self, job: JobId, cancel: CancelToken) {
-        self.exports.running = Some((job, cancel));
-        self.exports.done = None;
+    /// Marks a prepared job of `owner` running; its next export replaces the one it kept.
+    pub(crate) fn export_started(
+        &mut self,
+        job: JobId,
+        cancel: CancelToken,
+        owner: Option<String>,
+    ) {
+        self.exports.done.retain(|(_, _, o)| *o != owner);
+        self.exports.running = Some((job, cancel, owner));
     }
 
     /// The typeset document of the chosen pages, their strokes and the words of the labels.
@@ -302,12 +311,13 @@ impl Engine {
             .exports
             .running
             .as_ref()
-            .is_some_and(|(j, _)| *j == job)
+            .is_some_and(|(j, _, _)| *j == job)
         {
             self.exports.running = None;
         }
         if let Some(bytes) = bytes {
-            self.exports.done = Some((job, bytes, owner));
+            self.exports.done.retain(|(_, _, o)| *o != owner);
+            self.exports.done.push((job, bytes, owner));
         }
     }
 
@@ -316,9 +326,15 @@ impl Engine {
         self.deliver(std::slice::from_ref(&event));
     }
 
-    pub(crate) fn export_cancel(&mut self, a: ExportCancel) -> Result<(), ApiError> {
-        if let Some((job, cancel)) = &self.exports.running
+    /// Cancels the running job, if the window that started it asks.
+    pub(crate) fn export_cancel(
+        &mut self,
+        a: ExportCancel,
+        owner: Option<&str>,
+    ) -> Result<(), ApiError> {
+        if let Some((job, cancel, by)) = &self.exports.running
             && *job == a.job
+            && by.as_deref() == owner
         {
             cancel.cancel();
         }
@@ -330,12 +346,14 @@ impl Engine {
         a: ExportRead,
         owner: Option<&str>,
     ) -> Result<Binary, ApiError> {
-        let Some((job, bytes, reader)) = &self.exports.done else {
+        let Some((_, bytes, _)) = self
+            .exports
+            .done
+            .iter()
+            .find(|(job, _, reader)| *job == a.job && reader.as_deref() == owner)
+        else {
             return Err(fail(ErrorCode::NotFound, "error.export_not_found"));
         };
-        if *job != a.job || reader.as_deref() != owner {
-            return Err(fail(ErrorCode::NotFound, "error.export_not_found"));
-        }
         let len = u64::from(a.len).min(u64::from(BLOB_READ_MAX));
         let start = a.offset.min(bytes.len() as u64) as usize;
         let end = (a.offset.saturating_add(len)).min(bytes.len() as u64) as usize;

@@ -59,15 +59,42 @@ fn deliver(destination: &Destination, bytes: &[u8], cancel: &CancelToken) -> Res
                 .with_param("reason", e.kind().to_string()),
         )
     };
-    let mut part = path.clone().into_os_string();
-    part.push(".paigares-part");
-    let part = std::path::PathBuf::from(part);
+    // A new file of our own beside the target: never one that is there already, never through a
+    // link someone placed. Only it is removed again.
+    let mut created = None;
+    let mut last = std::io::Error::other("no name left");
+    for attempt in 0..16u32 {
+        let mut name = path.clone().into_os_string();
+        name.push(format!(
+            ".{}-{attempt}.paigares-part",
+            std::process::id()
+                ^ (std::time::UNIX_EPOCH
+                    .elapsed()
+                    .map_or(0, |d| d.subsec_nanos()))
+        ));
+        let candidate = std::path::PathBuf::from(name);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(file) => {
+                created = Some((candidate, file));
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last = e,
+            Err(e) => return Err(write_error(e)),
+        }
+    }
+    let Some((part, mut file)) = created else {
+        return Err(write_error(last));
+    };
     let result = (|| {
-        let mut file = std::fs::File::create(&part)?;
         file.write_all(bytes)?;
         file.sync_all()?;
         Ok(())
     })();
+    drop(file);
     if let Err(e) = result {
         let _ = std::fs::remove_file(&part);
         return Err(write_error(e));
@@ -133,7 +160,33 @@ fn run_job(engine: Arc<Mutex<Engine>>, job: Prepared) {
     }
 }
 
+/// Clears the flag of an open save dialog when it closes, also by a panic.
+struct Choosing<'a>(&'a std::sync::atomic::AtomicBool);
+
+impl Drop for Choosing<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 impl Core {
+    /// Runs the save dialog; while one is open another is refused at once.
+    fn choosing(
+        &self,
+        dialog: impl FnOnce() -> Option<std::path::PathBuf>,
+    ) -> Result<Option<std::path::PathBuf>, ApiError> {
+        use std::sync::atomic::Ordering;
+        if self
+            .choosing
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return Err(ApiError::new(ErrorCode::Conflict).with_key("error.export_running"));
+        }
+        let _open = Choosing(&self.choosing);
+        Ok(dialog())
+    }
+
     /// `export.run`: checks and gathers under the lock, then writes on a thread of its own and
     /// answers at once.
     pub(crate) fn export_run(&self, request: &Request) -> Result<Reply, ApiError> {
@@ -148,7 +201,11 @@ impl Core {
             engine.end()?;
             let prepared = prepared?;
             // Running only once the group is saved: a failed save leaves no job behind.
-            engine.export_started(prepared.job, prepared.cancel.clone());
+            engine.export_started(
+                prepared.job,
+                prepared.cancel.clone(),
+                prepared.owner.clone(),
+            );
             prepared
         };
         let job: JobId = prepared.job;
@@ -182,8 +239,9 @@ impl Core {
                 target: ExportTarget::Memory { name: name.clone() },
                 name,
             },
-            // The dialog may stay open a long while: the lock is not held meanwhile.
-            Some(dialog) => match dialog.choose(&name) {
+            // The dialog may stay open a long while: the lock is not held meanwhile, and one
+            // dialog at a time is open.
+            Some(dialog) => match self.choosing(|| dialog.choose(&name))? {
                 None => ExportChosen::Cancelled,
                 Some(path) => {
                     let shown = path
