@@ -163,14 +163,16 @@ test.describe('Mit Heimserver verbinden', () => {
   test('an unreachable home server keeps the form and offers to try again', async ({ page }) => {
     await page.goto('/?mock=demo&server=unreachable#/pair');
     await address(page).fill('http://127.0.0.1:8795');
+    // Leaving the address field asks the home server, which does not answer.
     await code(page).fill('K7QM-4XPA');
-    await page.locator('[data-action="pair.check"]').click();
     const block = page.locator('.block');
     await expect(block).toContainText('Der Heimserver ist nicht erreichbar');
     await expect(block).toContainText('Deine Notizen sind auf diesem Gerät sicher.');
     await expect(address(page)).toHaveValue('http://127.0.0.1:8795');
     await expect(code(page)).toHaveValue('K7QM-4XPA');
-    await block.locator('[data-action="pair.retry"]').click();
+    // One button on the page: it now tries again.
+    await expect(page.locator('main button[type="submit"]')).toHaveCount(0);
+    await page.locator('[data-action="pair.retry"]').click();
     await expect(block).toContainText('Der Heimserver ist nicht erreichbar');
   });
 

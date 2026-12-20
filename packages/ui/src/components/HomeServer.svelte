@@ -120,7 +120,12 @@
 
   {#if status.failed}
     <p class="line" role="alert">{m.server_load_error()}</p>
-    <Button variant="secondary" data-action={retry.id} onclick={() => void reload()}>
+    <Button
+      variant="secondary"
+      data-action={retry.id}
+      data-place="context"
+      onclick={() => void reload()}
+    >
       {labelOf(retry, locale)}
     </Button>
   {:else if status.data}
@@ -132,7 +137,12 @@
         <span class="chevron"><Icon name="chevron-right" /></span>
       </a>
     {:else if standing === 'offline'}
-      <Button variant="secondary" data-action={retry.id} onclick={() => void tryAgain()}>
+      <Button
+        variant="secondary"
+        data-action={retry.id}
+        data-place="context"
+        onclick={() => void tryAgain()}
+      >
         {labelOf(retry, locale)}
       </Button>
     {:else if online}
