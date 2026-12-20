@@ -86,10 +86,9 @@ rusqlite = { version = "0.44.0", features = ["bundled"] }
 # Strokes drawn into pixels with the screen's outline: the crops the reader reads and the PNG
 # export (ADR-0048). Without default features: std and the PNG encoder, plus SIMD.
 tiny-skia = { version = "0.12.0", default-features = false, features = ["std", "simd", "png-format"] }
-# Search: NFKC and NFKD for folding words as 0.3 did (ADR-0042). Pinned: 0.1.26 declares
-# Unicode-3.0 for its tables, which needs a named exception in deny.toml (an owner decision);
-# 0.1.25 is MIT OR Apache-2.0.
-unicode-normalization = "=0.1.25"
+# Search: NFKC and NFKD for folding words as 0.3 did (ADR-0042). From 0.1.26 its tables are
+# Unicode-3.0, a named exception in deny.toml (owner, 20.12.2026).
+unicode-normalization = "0.1.26"
 # The study PDF (ADR-0015): Typst in-process, pinned to the version SP-PDF measured. Typst's
 # symbol names and APIs change between minor versions; the converter writes Unicode, not names.
 typst = "=0.15.1"
