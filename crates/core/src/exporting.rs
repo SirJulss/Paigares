@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use paigares_export::bundle::Bundle;
 use paigares_export::typst_engine::TypstEngine;
-use paigares_export::{ExportError, TypesetError, inkpdf, latex, picture, study, zip};
+use paigares_export::{ExportError, TypesetError, images, inkpdf, latex, picture, study, zip};
 use paigares_model::export::{
     ExportChoose, ExportChosen, ExportFailure, ExportRun, ExportStarted, ExportTarget,
 };
@@ -22,6 +22,14 @@ struct Failed(ExportFailure, ApiError);
 
 fn failed(reason: ExportFailure, key: &str) -> Failed {
     Failed(reason, ApiError::new(ErrorCode::Internal).with_key(key))
+}
+
+/// Why a writer that draws pages stopped.
+fn drawn(e: ExportError) -> Failed {
+    match e {
+        ExportError::Cancelled => failed(ExportFailure::Cancelled, "error.cancelled"),
+        e => Failed(ExportFailure::Other, internal(e)),
+    }
 }
 
 /// Writes the file of an export; `progress` hears the pages done where a writer counts them.
@@ -46,10 +54,8 @@ fn write(
         },
         ExportFormat::TexZip => zip::stored(&latex::project(bundle).files)
             .map_err(|e| Failed(ExportFailure::Other, internal(e))),
-        ExportFormat::InkPdf => inkpdf::ink_pdf(bundle, cancel, progress).map_err(|e| match e {
-            ExportError::Cancelled => failed(ExportFailure::Cancelled, "error.cancelled"),
-            e => Failed(ExportFailure::Other, internal(e)),
-        }),
+        ExportFormat::InkPdf => inkpdf::ink_pdf(bundle, cancel, progress).map_err(drawn),
+        ExportFormat::Png => images::png_export(bundle, cancel, progress).map_err(drawn),
         _ => Err(failed(ExportFailure::Other, "error.export_format")),
     }
 }
@@ -292,7 +298,8 @@ impl Core {
                         .map(|n| n.to_string_lossy().into_owned())
                         .unwrap_or(name);
                     let mut engine = self.engine.lock().unwrap_or_else(|e| e.into_inner());
-                    let token = engine.grant_save(path, shown.clone(), request.owner.clone());
+                    let token =
+                        engine.grant_save(path, shown.clone(), request.owner.clone(), &args);
                     ExportChosen::Target {
                         target: ExportTarget::File { token },
                         name: shown,

@@ -19,6 +19,7 @@ pdf = [
     "dep:krilla",
     "dep:skrifa",
     "dep:png",
+    "paigares-geom/raster",
 ]
 
 [dependencies]

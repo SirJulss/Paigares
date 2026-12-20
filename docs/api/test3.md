@@ -75,7 +75,7 @@ The source text of a block is the LaTeX of a formula, or for text the pieces in 
 | `reader.download` | command | `{}` → `null` | no | – |
 | `export.info` | query | `{course, section}` → `{course_title, section, paper, pages, unchecked}` | – | `not_found` as `typeset.get` |
 | `export.choose` | command | `{format, pages, name}` → `{choice: "cancelled"}` or `{choice: "target", target, name}` | no | `bad_request`: `error.export_name` |
-| `export.run` | command | `{course, section, pages, format, target}` → `{job}` | no | `bad_request`: `error.export_no_pages`; `not_found`: `error.page_not_found`, `error.file_token`; `conflict`: `error.export_running`; `not_implemented`: `error.export_format` |
+| `export.run` | command | `{course, section, pages, format, target}` → `{job}` | no | `bad_request`: `error.export_no_pages`, `error.export_name` (the target was chosen for another format, or for one PNG and now gets several pages, or the other way round); `not_found`: `error.page_not_found`, `error.file_token`; `conflict`: `error.export_running`; `not_implemented`: `error.export_format` |
 | `export.cancel` | command | `{job}` → `null` | no | – |
 | `export.read` | query, bytes out | `{job, offset, len}` → bytes | – | `not_found`: `error.export_not_found` |
 | `export.slide` | command, bytes in | `{job, blob, page}` and a PNG → `null` | no | `not_found`: `error.export_not_found`; `bad_request`: `error.export_slide` (`reason`: `not_wanted`, `not_png`, `size`) |

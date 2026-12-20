@@ -13,9 +13,9 @@
 //!   `export_failed`. One export runs at a time.
 //! - `export.cancel`, `export.read`: stop a job; read the newest export kept in memory.
 //!
-//! The formats this build writes are the study PDF, the LaTeX project and the handwriting PDF;
-//! the others answer `not_implemented` `error.export_format` ([`writes`]), the place where more
-//! join. A job that needs slides gets their pictures from the UI first (`engine/slides.rs`).
+//! The formats this build writes are the study PDF, the LaTeX project, the handwriting PDF and
+//! the images; the others answer `not_implemented` `error.export_format` ([`writes`]), the place
+//! where more join. A job that needs slides gets their pictures from the UI first (`engine/slides.rs`).
 //!
 //! The browser core runs no job thread: it has the checks and answers `export.run` with
 //! `not_implemented`, so most of this module is unused there.
@@ -44,11 +44,11 @@ use super::read::section_ref;
 use super::slides::{SLIDE_WAIT, SlideInbox};
 use super::{Engine, fail};
 
-/// Whether this build writes a format. The images join here.
+/// Whether this build writes a format.
 pub(crate) const fn writes(format: ExportFormat) -> bool {
     matches!(
         format,
-        ExportFormat::StudyPdf | ExportFormat::TexZip | ExportFormat::InkPdf
+        ExportFormat::StudyPdf | ExportFormat::TexZip | ExportFormat::InkPdf | ExportFormat::Png
     )
 }
 
@@ -93,6 +93,15 @@ struct SaveGrant {
     path: PathBuf,
     name: String,
     owner: Option<String>,
+    /// The format and page count the file was chosen for: its extension follows from them.
+    format: ExportFormat,
+    pages: u32,
+}
+
+/// Whether a file named for `format` and `named` pages can take an export of `pages` pages:
+/// the same format and the same extension (one PNG, or a zip of several).
+fn same_kind(format: ExportFormat, named: u32, run: ExportFormat, pages: u32) -> bool {
+    format == run && format.file_extension(named) == run.file_extension(pages)
 }
 
 /// The exports of this core: the one running, the newest kept in memory (with the window that
@@ -168,6 +177,7 @@ impl Engine {
         path: PathBuf,
         name: String,
         owner: Option<String>,
+        chosen: &ExportChoose,
     ) -> FileToken {
         let mut bytes = [0u8; 16];
         self.env.random(&mut bytes);
@@ -177,6 +187,8 @@ impl Engine {
             path,
             name,
             owner,
+            format: chosen.format,
+            pages: chosen.pages,
         });
         if self.exports.grants.len() > SAVE_GRANTS_MAX {
             self.exports.grants.remove(0);
@@ -232,6 +244,12 @@ impl Engine {
                     return Err(fail(ErrorCode::BadRequest, "error.export_name")
                         .with_param("max", EXPORT_NAME_MAX));
                 }
+                // A name in memory carries the extension `export.choose` gave it.
+                let ext = format!(".{}", a.format.file_extension(chosen.len() as u32));
+                if !name.ends_with(&ext) {
+                    return Err(fail(ErrorCode::BadRequest, "error.export_name")
+                        .with_param("reason", "extension"));
+                }
                 (Destination::Memory, name)
             }
             ExportTarget::File { token } => {
@@ -242,6 +260,13 @@ impl Engine {
                     .iter()
                     .position(|g| g.token == *token && g.owner.as_deref() == owner)
                     .ok_or_else(|| fail(ErrorCode::NotFound, "error.file_token"))?;
+                // A file chosen for one PNG cannot take a zip of several pages, nor one chosen
+                // for a PDF an image; the grant stays for the export it was chosen for.
+                let g = &self.exports.grants[i];
+                if !same_kind(g.format, g.pages, a.format, chosen.len() as u32) {
+                    return Err(fail(ErrorCode::BadRequest, "error.export_name")
+                        .with_param("reason", "changed"));
+                }
                 let grant = self.exports.grants.remove(i);
                 (Destination::File(grant.path), grant.name)
             }
