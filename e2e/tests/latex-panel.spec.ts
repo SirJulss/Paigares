@@ -57,10 +57,13 @@ test.describe('opening and closing (criteria 1, 2)', () => {
     const full = await panelOf(page).boundingBox();
     expect(full?.x).toBe(0);
     expect(full?.width).toBe(1280);
-    await expect(page.locator('[data-action="pen.1"]')).toBeVisible();
+    await expect(page.locator('[data-action="pen.main"]')).toBeVisible();
     // A writing tool in the bar leaves Vollbild for Beides with that tool.
-    await page.locator('[data-action="pen.2"]').click();
-    await expect(page.locator('[data-action="pen.2"]')).toHaveAttribute('aria-pressed', 'true');
+    await page.locator('[data-action="pen.marker"]').click();
+    await expect(page.locator('[data-action="pen.marker"]')).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
     expect((await panelOf(page).boundingBox())?.x).toBeGreaterThan(600);
     // Esc and F leave Vollbild; Esc never closes the panel.
     await page.locator('[data-action="typeset.fullscreen"]').click();
@@ -384,7 +387,7 @@ test.describe('keyboard (criteria 9, 13)', () => {
     await field.pressSequentially('1EJV');
     await expect(field).toHaveValue('1EJV');
     await expect(panelOf(page)).toBeVisible();
-    await expect(page.locator('[data-action="pen.1"]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('[data-action="pen.main"]')).toHaveAttribute('aria-pressed', 'true');
     await field.press('Escape');
     await expect(field).toHaveCount(0);
     await expect(firstBlock(page)).toBeFocused();
@@ -392,12 +395,15 @@ test.describe('keyboard (criteria 9, 13)', () => {
     const before = await toCheckOf(page, lecture);
     await page.keyboard.press('1');
     await expect.poll(() => toCheckOf(page, lecture)).toBe(before - 1);
-    // 2 on the page is the second pen, 1 the first: the page's keys stay the page's.
+    // 2 on the page is the Textmarker, 1 the Stift: the page's keys stay the page's.
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await page.keyboard.press('2');
-    await expect(page.locator('[data-action="pen.2"]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('[data-action="pen.marker"]')).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
     await page.keyboard.press('1');
-    await expect(page.locator('[data-action="pen.1"]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('[data-action="pen.main"]')).toHaveAttribute('aria-pressed', 'true');
     // J and K move between blocks inside the panel.
     await firstBlock(page).focus();
     await page.keyboard.press('j');
