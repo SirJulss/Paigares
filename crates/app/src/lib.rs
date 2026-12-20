@@ -386,10 +386,21 @@ pub fn run() {
             Ok(())
         })
         .register_uri_scheme_protocol("pg", |_ctx, request| pg_respond(&request))
-        .run(tauri::generate_context!());
-    if let Err(e) = result {
-        eprintln!("Paigares could not start: {e}");
-        std::process::exit(1);
+        .build(tauri::generate_context!());
+    match result {
+        // The process ends without dropping the core, so the reader is told: llama-server and
+        // the model in its memory must not outlive the app.
+        Ok(app) => app.run(|app, event| {
+            if let tauri::RunEvent::Exit = event
+                && let Some(core) = app.try_state::<CoreHandle>()
+            {
+                core.reader_stop();
+            }
+        }),
+        Err(e) => {
+            eprintln!("Paigares could not start: {e}");
+            std::process::exit(1);
+        }
     }
 }
 
