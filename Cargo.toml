@@ -79,8 +79,10 @@ blake3 = "1.8.9"
 fs4 = { version = "1.1.1", default-features = false }
 loro = "=1.20.0"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
-# Search: NFKC and NFKD for folding words as 0.3 did (ADR-0042).
-unicode-normalization = "0.1.26"
+# Search: NFKC and NFKD for folding words as 0.3 did (ADR-0042). Pinned: 0.1.26 declares
+# Unicode-3.0 for its tables, which needs a named exception in deny.toml (an owner decision);
+# 0.1.25 is MIT OR Apache-2.0.
+unicode-normalization = "=0.1.25"
 # ts-rs ignores `serde(transparent)` and `serde(other)` with a warning per type; the generated
 # TypeScript is right for both (ids carry an explicit `ts(type = "string")`).
 ts-rs = { version = "12.0.1", features = ["no-serde-warnings"] }

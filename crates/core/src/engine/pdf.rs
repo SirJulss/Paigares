@@ -203,7 +203,7 @@ pub(crate) fn copy_pdf(opened: &Opened, sink: &dyn BlobSink) -> Result<Hash, Api
     };
     sink.put(&mut src).map_err(|e| match e {
         _ if src.over => too_large(),
-        crate::BackingError::Full(_) => storage(e),
+        crate::BackingError::Full(_) | crate::BackingError::Unsupported => storage(e),
         crate::BackingError::Other(_) => unreadable(),
     })
 }
