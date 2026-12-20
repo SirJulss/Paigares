@@ -200,6 +200,8 @@ interface CorrectionRow {
   block_type?: BlockType;
   /** The source the block showed before `text`, for "the same wrong readings". */
   replaced?: string;
+  /** The block's region when `text` was set; another one since means the ink changed. */
+  region?: string;
   at: number;
 }
 
@@ -703,8 +705,14 @@ export class MockBackend implements Backend {
       for (const [k, v] of Object.entries(patch)) {
         if (v !== undefined && v !== null) (next as unknown as Record<string, unknown>)[k] = v;
       }
+      const reader = JSON.stringify(this.#readerStatus());
       this.#prefs = next;
       this.#emit([{ type: 'prefs_changed', prefs: structuredClone(next) }]);
+      // "Handschrift lesen" decides who reads: the reader's state and every block follow.
+      if (JSON.stringify(this.#readerStatus()) !== reader) {
+        this.#emit([{ type: 'reader_changed', status: this.#readerStatus() }]);
+        this.#announceReadings();
+      }
       return next;
     },
 
@@ -895,12 +903,23 @@ export class MockBackend implements Backend {
       };
       return doc;
     },
-    'reading.accept': ({ session, page, anchor }) => {
-      const block = this.#blockAt(page, anchor, 'reading.accept');
-      const text = sourceOf(block.content);
-      if (text === '') throw fail('conflict', 'error.reading_missing');
+    'reading.accept': ({ session, page, anchor, text }) => {
+      const block = this.#blockAt(page, anchor);
+      const shown = sourceOf(block.content);
+      if (shown === '') throw fail('conflict', 'error.reading_missing');
+      // The person confirms what they saw, not what arrived since.
+      if (shown !== text) throw fail('conflict', 'error.reading_changed');
+      const key = correctionKey(block);
+      const before = this.#corrections.get(key);
       return this.#applied(session, (put) =>
-        put('correction', correctionKey(block), { page, text, replaced: text, at: this.#now() }),
+        put('correction', key, {
+          ...before,
+          page,
+          text,
+          replaced: before?.replaced ?? text,
+          region: block.region ?? '',
+          at: this.#now(),
+        }),
       );
     },
     'reading.correct': ({ session, page, anchor, text }) => {
@@ -908,19 +927,26 @@ export class MockBackend implements Backend {
       if (new TextEncoder().encode(text).length > READING_TEXT_MAX) {
         throw fail('bad_request', 'error.reading_too_long');
       }
-      const block = this.#blockAt(page, anchor, 'reading.correct');
+      const block = this.#blockAt(page, anchor);
       const replaced = this.#replacedBy(block);
       const key = correctionKey(block);
       const before = this.#corrections.get(key);
       this.#tx(session, true, (put) =>
-        put('correction', key, { ...before, page, text, replaced, at: this.#now() }),
+        put('correction', key, {
+          ...before,
+          page,
+          text,
+          replaced,
+          region: block.region ?? '',
+          at: this.#now(),
+        }),
       );
       const same = replaced === text ? [] : this.#sameReadings(block, replaced);
       return { same_count: same.length, undo: undoState(s) };
     },
     'reading.correct_same': ({ session, page, anchor }) => {
       const s = this.#session(session);
-      const block = this.#blockAt(page, anchor, 'reading.correct_same');
+      const block = this.#blockAt(page, anchor);
       const row = this.#corrections.get(correctionKey(block));
       const { text, replaced } = row ?? {};
       if (text === undefined || replaced === undefined || replaced === text) {
@@ -929,21 +955,30 @@ export class MockBackend implements Backend {
       const same = this.#sameReadings(block, replaced);
       this.#tx(session, true, (put) => {
         for (const b of same) {
-          put('correction', correctionKey(b), { page: b.page, text, replaced, at: this.#now() });
+          // Keeps what else the person said about the block ("Lesen als…").
+          put('correction', correctionKey(b), {
+            ...this.#corrections.get(correctionKey(b)),
+            page: b.page,
+            text,
+            replaced,
+            region: b.region ?? '',
+            at: this.#now(),
+          });
         }
       });
       return { count: same.length, undo: undoState(s) };
     },
     'reading.set_type': ({ session, page, anchor, block_type }) => {
-      const block = this.#blockAt(page, anchor, 'reading.set_type');
+      const block = this.#blockAt(page, anchor);
       const key = correctionKey(block);
       const before = this.#corrections.get(key);
       return this.#applied(session, (put) =>
         put('correction', key, { ...before, page, block_type, at: before?.at ?? this.#now() }),
       );
     },
-    'reading.retry': ({ page }) => {
+    'reading.retry': ({ page, anchor }) => {
       this.#page(page);
+      if (anchor !== undefined && anchor !== null) this.#blockAt(page, anchor);
       return null;
     },
 
@@ -1195,10 +1230,12 @@ export class MockBackend implements Backend {
       alts: [],
     };
     if (row?.text !== undefined) {
-      // A correction shows whoever reads or not: it is the person's own text.
-      block.status = 'confirmed';
+      // A correction shows whoever reads or not: it is the person's own text. When the ink of
+      // the block changed since, it stays and is to check again.
+      block.status =
+        row.region === undefined || row.region === block.region ? 'confirmed' : 'stale';
       block.content = contentOf(blockType, row.text);
-      block.origin = { model: MODEL, at: row.at, corrected: true, ink_changed: false };
+      block.origin = { model: MODEL, at: row.at, corrected: true };
       if (row.replaced !== undefined && row.replaced !== row.text) {
         block.alts = [{ text: row.replaced, conf: 0 }];
       }
@@ -1209,7 +1246,7 @@ export class MockBackend implements Backend {
     block.content = row?.block_type === undefined ? reading.content : contentOf(blockType, source);
     block.tok_conf = reading.tok_conf;
     block.alts = reading.alts;
-    block.origin = { model: MODEL, at: p.created_at, corrected: false, ink_changed: false };
+    block.origin = { model: MODEL, at: p.created_at, corrected: false };
     if (status === 'uncertain') {
       const span = differingSpan(source, reading.alts[0]?.text ?? source);
       if (span) block.uncertain = [span];
@@ -1217,16 +1254,12 @@ export class MockBackend implements Backend {
     return block;
   }
 
-  /** The block of `page` that holds the first stroke of `anchor`. */
-  #blockAt(page: DocId, anchor: readonly StrokeId[], command: string): Block {
+  /** The block of `page` that holds the stroke `anchor`. */
+  #blockAt(page: DocId, anchor: StrokeId): Block {
     const p = this.#page(page);
-    if (anchor.length === 0 || anchor.length > ANCHOR_STROKES_MAX) {
-      throw fail('bad_request', 'error.bad_arguments', { command, reason: 'anchor' });
-    }
     const sec = this.#sections.get(p.section);
-    const first = [...anchor].sort()[0] ?? '';
     const block = sec
-      ? this.#blocks(sec).find((b) => b.page === page && b.strokes.includes(first))
+      ? this.#blocks(sec).find((b) => b.page === page && b.strokes.includes(anchor))
       : undefined;
     if (!block) throw fail('not_found', 'error.block_not_found');
     return block;
@@ -2049,7 +2082,6 @@ const READ_MS = 1500;
 const DOWNLOAD_STEP_MS = 400;
 /** Limits as in crates/model/src/reading.rs and export.rs. */
 const READING_TEXT_MAX = 16 * 1024;
-const ANCHOR_STROKES_MAX = 4096;
 const EXPORT_NAME_MAX = 200;
 /** The formats that show readings (`ExportFormat::is_typeset`), as far as the surface offers them. */
 const TYPESET_FORMATS: readonly ExportFormat[] = [
@@ -2067,7 +2099,7 @@ function correctionKey(block: Block): string {
 
 /** `BlockStatus::needs_check` in crates/model. */
 function needsCheck(block: Block): boolean {
-  return block.status === 'uncertain' || block.status === 'parse_error';
+  return block.status === 'uncertain' || block.status === 'parse_error' || block.status === 'stale';
 }
 
 /** `ExportFormat::file_extension` in crates/model. */

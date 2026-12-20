@@ -38,7 +38,9 @@ async function rejects(p: Promise<unknown>): Promise<BackendError> {
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 const toCheck = (blocks: Block[]) =>
-  blocks.filter((b) => b.status === 'uncertain' || b.status === 'parse_error');
+  blocks.filter(
+    (b) => b.status === 'uncertain' || b.status === 'parse_error' || b.status === 'stale',
+  );
 
 afterEach(() => {
   vi.useRealTimers();
@@ -154,7 +156,8 @@ describe('corrections', () => {
     const applied = await api.call('reading.accept', {
       session,
       page: block.page,
-      anchor: block.strokes,
+      anchor: must(block.strokes[0]),
+      text: shown,
     });
     expect(applied).toEqual({
       undo: { can_undo: true, can_redo: false },
@@ -196,7 +199,7 @@ describe('corrections', () => {
     const corrected = await api.call('reading.correct', {
       session,
       page: block.page,
-      anchor: block.strokes,
+      anchor: must(block.strokes[0]),
       text: right,
     });
     expect(corrected).toEqual({ same_count: 2, undo: { can_undo: true, can_redo: false } });
@@ -212,15 +215,20 @@ describe('corrections', () => {
     const all = await api.call('reading.correct_same', {
       session,
       page: block.page,
-      anchor: block.strokes,
+      anchor: must(block.strokes[0]),
     });
     expect(all.count).toBe(2);
     let blocks = (await doc()).blocks;
     expect(blocks.filter((b) => sourceOf(b.content) === right)).toHaveLength(3);
     expect(toCheck(blocks)).toHaveLength(4);
     expect(
-      (await api.call('reading.correct_same', { session, page: block.page, anchor: block.strokes }))
-        .count,
+      (
+        await api.call('reading.correct_same', {
+          session,
+          page: block.page,
+          anchor: must(block.strokes[0]),
+        })
+      ).count,
     ).toBe(0);
 
     await api.call('edit.undo', { session });
@@ -237,7 +245,7 @@ describe('corrections', () => {
     const again = await api.call('reading.correct', {
       session,
       page: plain.page,
-      anchor: plain.strokes,
+      anchor: must(plain.strokes[0]),
       text: 'x',
     });
     expect(again.same_count).toBe(0);
@@ -250,7 +258,7 @@ describe('corrections', () => {
     await api.call('reading.set_type', {
       session,
       page: block.page,
-      anchor: block.strokes,
+      anchor: must(block.strokes[0]),
       block_type: 'code',
     });
     const after = must((await doc()).blocks.find((b) => b.strokes[0] === block.strokes[0]));
@@ -264,10 +272,9 @@ describe('corrections', () => {
   it('rejects what the contract rejects', async () => {
     const { api, session, doc } = await demo();
     const block = must((await doc()).blocks[0]);
-    const base = { session, page: block.page, anchor: block.strokes };
-    let e = await rejects(api.call('reading.accept', { ...base, anchor: [] }));
-    expect([e.code, e.msgKey]).toEqual(['bad_request', 'error.bad_arguments']);
-    e = await rejects(api.call('reading.accept', { ...base, anchor: [ids.next()] }));
+    const text = sourceOf(block.content);
+    const base = { session, page: block.page, anchor: must(block.strokes[0]), text };
+    let e = await rejects(api.call('reading.accept', { ...base, anchor: ids.next() }));
     expect([e.code, e.msgKey]).toEqual(['not_found', 'error.block_not_found']);
     e = await rejects(api.call('reading.accept', { ...base, page: ids.next() }));
     expect([e.code, e.msgKey]).toEqual(['not_found', 'error.page_not_found']);
@@ -275,20 +282,157 @@ describe('corrections', () => {
     expect([e.code, e.msgKey]).toEqual(['bad_request', 'error.reading_too_long']);
     e = await rejects(api.call('reading.accept', { ...base, session: ids.next() }));
     expect(e.msgKey).toBe('error.session_unknown');
-    expect(await api.call('reading.retry', { page: block.page, anchor: [] })).toBeNull();
+    expect(await api.call('reading.retry', { page: block.page })).toBeNull();
+    expect(await api.call('reading.retry', { page: block.page, anchor: base.anchor })).toBeNull();
+    e = await rejects(api.call('reading.retry', { page: block.page, anchor: ids.next() }));
+    expect(e.msgKey).toBe('error.block_not_found');
+  });
+
+  // Review of PR 49: Übernehmen confirmed whatever the block showed when the command ran,
+  // also a reading the person had not seen yet.
+  it('confirms only the text the person saw', async () => {
+    const { api, session, doc } = await demo();
+    const block = must(toCheck((await doc()).blocks)[0]);
+    const anchor = must(block.strokes[0]);
+    const shown = sourceOf(block.content);
+    const e = await rejects(
+      api.call('reading.accept', { session, page: block.page, anchor, text: `${shown} + 1` }),
+    );
+    expect([e.code, e.msgKey]).toEqual(['conflict', 'error.reading_changed']);
+    expect(must((await doc()).blocks.find((b) => b.key === block.key)).status).toBe('uncertain');
+    expect((await api.call('edit.undo', { session })).applied).toBe(false);
+    await api.call('reading.accept', { session, page: block.page, anchor, text: shown });
+    expect(must((await doc()).blocks.find((b) => b.key === block.key)).status).toBe('confirmed');
+  });
+
+  // Review of PR 49: Übernehmen and the same fix dropped an earlier "Lesen als…".
+  it('keeps the type of a block through Übernehmen and the same fix', async () => {
+    const { api, session, doc } = await demo();
+    const wrong = '\\delta(q_0, 3) = q_0';
+    const [first, second] = (await doc()).blocks.filter((b) => sourceOf(b.content) === wrong);
+    const a = must(first);
+    const b = must(second);
+    for (const block of [a, b]) {
+      await api.call('reading.set_type', {
+        session,
+        page: block.page,
+        anchor: must(block.strokes[0]),
+        block_type: 'code',
+      });
+    }
+    const typed = (stroke: string) => async () =>
+      must((await doc()).blocks.find((x) => x.strokes[0] === stroke));
+    const blockA = typed(must(a.strokes[0]));
+    const blockB = typed(must(b.strokes[0]));
+    expect((await blockA()).block_type).toBe('code');
+    await api.call('reading.accept', {
+      session,
+      page: a.page,
+      anchor: must(a.strokes[0]),
+      text: sourceOf((await blockA()).content),
+    });
+    expect(await blockA()).toMatchObject({ block_type: 'code', status: 'confirmed' });
+    // A correction of the first, then the same fix: the second keeps its type too.
+    await api.call('reading.correct', {
+      session,
+      page: a.page,
+      anchor: must(a.strokes[0]),
+      text: 'fixed',
+    });
+    const same = await api.call('reading.correct_same', {
+      session,
+      page: a.page,
+      anchor: must(a.strokes[0]),
+    });
+    expect(same.count).toBeGreaterThan(0);
+    expect(await blockB()).toMatchObject({ block_type: 'code', status: 'confirmed' });
+    expect(sourceOf((await blockB()).content)).toBe('fixed');
+  });
+
+  // Review of PR 49: a correction on ink that changed afterwards counted as checked.
+  it('marks a correction stale when the ink of its block changes', async () => {
+    let now = NOW;
+    const api = new MockBackend({ now: () => now });
+    const { session } = await api.call('session.open', {});
+    const c = await api.call('course.create', {
+      session,
+      id: ids.next(),
+      section: ids.next(),
+      title: 'Logik',
+    });
+    const write = (x: number) =>
+      api.call('ink.add', {
+        session,
+        page: c.page,
+        payload: encodeInkBatch({
+          page: c.page,
+          rev: 0,
+          records: [
+            {
+              id: ids.next(),
+              stroke: encodeSyntheticStroke({
+                tool: 'fountain',
+                colour: 0,
+                width: 240,
+                t0: NOW,
+                dur: 100,
+                points: [
+                  [x, 100],
+                  [x + 60, 108],
+                ],
+              }),
+            },
+          ],
+        }),
+      });
+    const get = async () =>
+      (await api.call('typeset.get', { course: c.course, section: c.section })).blocks;
+    await write(100);
+    const block = must((await get())[0]);
+    const anchor = must(block.strokes[0]);
+    await api.call('reading.correct', { session, page: c.page, anchor, text: 'a + b' });
+    expect((await get()).map((b) => b.status)).toEqual(['confirmed']);
+    const info = () => api.call('export.info', { course: c.course, section: c.section });
+    expect((await info()).unchecked).toBe(0);
+
+    // The person writes "+ c" behind it on the same line.
+    now += 60_000;
+    await write(200);
+    const after = must((await get())[0]);
+    expect(after.strokes).toHaveLength(2);
+    expect(after.status).toBe('stale');
+    expect(sourceOf(after.content)).toBe('a + b');
+    expect(after.origin?.corrected).toBe(true);
+    expect((await info()).unchecked).toBe(1);
+    // Confirming what is shown, or correcting it, settles it for the ink as it is now.
+    await api.call('reading.accept', { session, page: c.page, anchor, text: 'a + b' });
+    expect((await get()).map((b) => b.status)).toEqual(['confirmed']);
+    expect((await info()).unchecked).toBe(0);
   });
 });
 
 describe('the reader', () => {
   it('is ready by default and off when the setting says so', async () => {
-    const { api, doc } = await demo();
+    const { api, course, doc } = await demo();
     expect(await api.call('reader.status', {})).toEqual({
       state: 'ready',
       model: 'qwen3.5-2b-q8_0',
       server: false,
     });
+    // Review of PR 49: the setting changed the reader's state without an event.
+    const events: ApiEvent[] = [];
+    api.events([{ topic: 'reader' }, { topic: 'course', course }], (e) => events.push(e));
+    await flush();
     const prefs = await api.call('prefs.set', { reader: 'off' });
     expect(prefs.reader).toBe('off');
+    await flush();
+    expect(events).toContainEqual({ type: 'reader_changed', status: { state: 'off' } });
+    expect(events.some((e) => e.type === 'readings_changed')).toBe(true);
+    events.length = 0;
+    // A setting that leaves the reader as it is says nothing.
+    await api.call('prefs.set', { handedness: 'left' });
+    await flush();
+    expect(events).toEqual([]);
     expect(await api.call('reader.status', {})).toEqual({ state: 'off' });
     expect(new Set((await doc()).blocks.map((b) => b.status))).toEqual(new Set(['unread']));
   });
@@ -310,14 +454,19 @@ describe('the reader', () => {
     // Nothing to confirm on a block nobody read.
     const block = must(blocks[0]);
     const e = await rejects(
-      api.call('reading.accept', { session, page: block.page, anchor: block.strokes }),
+      api.call('reading.accept', {
+        session,
+        page: block.page,
+        anchor: must(block.strokes[0]),
+        text: 'x',
+      }),
     );
     expect([e.code, e.msgKey]).toEqual(['conflict', 'error.reading_missing']);
     // The person can still type the LaTeX themselves.
     await api.call('reading.correct', {
       session,
       page: block.page,
-      anchor: block.strokes,
+      anchor: must(block.strokes[0]),
       text: 'a^2 + b^2',
     });
     expect((await doc()).blocks[0]).toMatchObject({ status: 'confirmed' });

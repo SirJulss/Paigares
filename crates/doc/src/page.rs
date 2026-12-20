@@ -214,8 +214,9 @@ pub fn strokes(doc: &LoroDoc) -> Vec<(StrokeId, StoredStroke)> {
 // Readings
 // ---------------------------------------------------------------------------------------------
 
-/// Largest stored reading or correction of a version or op this build does not know, in
-/// [`weight`] units (about bytes). Known ones have their own, tighter limits.
+/// Largest stored reading or correction in [`weight`] units (about bytes), whatever its
+/// version or op, with every field a newer build may have added. The fields this build knows
+/// have their own, tighter limits.
 pub const FOREIGN_VALUE_MAX: usize = 256 * 1024;
 
 /// The key of a reading: `"<region hash>/<model id>"`.
@@ -249,20 +250,21 @@ fn reading_version(value: &LoroValue) -> Option<i64> {
     }
 }
 
-/// What is wrong with an entry of `readings`, if anything. A reading of a newer format version
-/// passes as long as its key has the form and it stays below [`FOREIGN_VALUE_MAX`].
+/// What is wrong with an entry of `readings`, if anything. No reading is larger than
+/// [`FOREIGN_VALUE_MAX`]; one of a newer format version passes as long as its key has the form.
 pub fn check_reading(key: &str, value: &LoroValue) -> Result<(), &'static str> {
     let (_, model) = parse_reading_key(key).ok_or("the key is not <region hash>/<model id>")?;
     let version = reading_version(value).ok_or("the reading is not a map with a version")?;
     if version < i64::from(READING_VERSION) {
         return Err("the reading has no known version");
     }
+    // Every reading, also one of this version: fields this build does not know are ignored
+    // when reading, so only their weight keeps them small.
+    if weight(value, FOREIGN_VALUE_MAX) > FOREIGN_VALUE_MAX {
+        return Err("the reading is too large");
+    }
     if version > i64::from(READING_VERSION) {
-        return if weight(value, FOREIGN_VALUE_MAX) > FOREIGN_VALUE_MAX {
-            Err("the reading is too large")
-        } else {
-            Ok(())
-        };
+        return Ok(());
     }
     let reading: ReadingV1 = from_value(value).ok_or("the reading has the wrong shape")?;
     reading.check()?;
@@ -454,7 +456,24 @@ pub fn decode_correction(key: &str, value: &LoroValue) -> Option<StoredCorrectio
     })
 }
 
-/// Stores a correction under its key and answers the key.
+/// The time a new correction of `op` on the anchor stroke `stroke` carries: `now`, or one more
+/// than the newest stored correction of that op on that stroke when the clock is not past it.
+/// So the correction a person makes last wins on every replica, also from a device whose clock
+/// runs behind ([`winning_corrections`] goes by this time). At the latest time there is
+/// (`TIME_MAX`) the greater correction id decides, and a new id is the greater one.
+pub fn correction_time(doc: &LoroDoc, stroke: StrokeId, op: &CorrectionOp, now: u64) -> u64 {
+    corrections(doc)
+        .iter()
+        .filter(|c| {
+            c.correction.op.name() == op.name() && c.correction.anchor.key_stroke() == Some(stroke)
+        })
+        .map(|c| c.correction.at.saturating_add(1))
+        .fold(now, u64::max)
+        .min(paigares_model::reading::TIME_MAX)
+}
+
+/// Stores a correction under its key and answers the key. The caller sets
+/// [`Correction::at`] with [`correction_time`].
 pub fn put_correction(
     doc: &LoroDoc,
     id: CorrectionId,
@@ -842,6 +861,74 @@ mod tests {
         });
         assert_eq!(check_correction(&ink_key, &bare), Ok(()));
         assert_eq!(decode_correction(&ink_key, &bare).unwrap().correction, ink);
+    }
+
+    /// Review of PR 49: the winner went by the wall clock of the device alone, so a correction
+    /// made later on a device whose clock runs behind lost to the one it was meant to replace.
+    #[test]
+    fn a_later_correction_wins_whatever_the_clock_says() {
+        let doc = crate::new_page(paigares_model::DocId::default()).unwrap();
+        let text = |t: &str| CorrectionOp::Reading { text: t.to_owned() };
+        // The tablet's clock runs ten minutes fast.
+        let on_tablet = correction(text("a + b"), 10, 600_000);
+        put_correction(&doc, cid(2), &on_tablet).unwrap();
+        doc.commit();
+        // Five minutes later, on the laptop, whose clock is right.
+        let now = 300_000;
+        let at = correction_time(&doc, sid(10), &text(""), now);
+        assert_eq!(at, 600_001, "past the correction it replaces");
+        let on_laptop = correction(text("a + b^2"), 10, at);
+        // A smaller id, so only the time can make it win.
+        put_correction(&doc, cid(1), &on_laptop).unwrap();
+        doc.commit();
+        let winner = winning_corrections(&doc);
+        assert_eq!(winner.len(), 1);
+        assert_eq!(winner[0].correction, on_laptop);
+
+        // Other ops and other blocks do not push the time.
+        let ty = CorrectionOp::Type {
+            block_type: paigares_model::BlockType::Code,
+        };
+        assert_eq!(correction_time(&doc, sid(10), &ty, now), now);
+        assert_eq!(correction_time(&doc, sid(20), &text(""), now), now);
+        // A clock that is ahead stays as it is.
+        assert_eq!(correction_time(&doc, sid(10), &text(""), 900_000), 900_000);
+        // Times end at 2^53 - 1: a later one is never stored, and the id decides from there.
+        let max = paigares_model::reading::TIME_MAX;
+        assert!(put_correction(&doc, cid(3), &correction(text("x"), 30, max + 1)).is_err());
+        put_correction(&doc, cid(3), &correction(text("x"), 30, max)).unwrap();
+        doc.commit();
+        assert_eq!(correction_time(&doc, sid(30), &text(""), now), max);
+        let last = correction(text("y"), 30, max);
+        put_correction(&doc, cid(4), &last).unwrap();
+        doc.commit();
+        assert_eq!(winning_corrections(&doc).last().unwrap().correction, last);
+    }
+
+    /// Review of PR 49: a reading of version 1 was not weighed, so fields this build ignores
+    /// could make it as large as a whole sync batch.
+    #[test]
+    fn a_known_reading_with_a_huge_unknown_field_is_rejected() {
+        let key = reading_key(RegionHash([1; 16]), "m-1");
+        let mut v = serde_json::to_value(reading("m-1", "x")).unwrap();
+        v["junk"] = "x".repeat(FOREIGN_VALUE_MAX).into();
+        let huge = LoroValue::from(v);
+        assert_eq!(check_reading(&key, &huge), Err("the reading is too large"));
+        assert_eq!(decode_reading(&key, &huge), None);
+        // The largest reading the limits allow still fits.
+        let mut full = reading(
+            "m-1",
+            &"x".repeat(paigares_model::reading::READING_TEXT_MAX),
+        );
+        full.tok = vec![50; paigares_model::reading::TOKENS_MAX];
+        full.alts = vec![
+            paigares_model::reading::Alt {
+                text: "y".repeat(paigares_model::reading::READING_TEXT_MAX),
+                conf: 1,
+            };
+            paigares_model::reading::ALTS_MAX
+        ];
+        assert_eq!(check_reading(&key, &encode_reading(&full).unwrap()), Ok(()));
     }
 
     #[test]

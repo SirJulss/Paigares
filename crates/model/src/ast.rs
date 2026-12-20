@@ -98,6 +98,10 @@ pub enum BlockStatus {
     /// The person confirmed or corrected it, or it needs no reading (a slide, a block marked
     /// ink only). Shown and exported as its content.
     Confirmed,
+    /// The person corrected it, and the handwriting changed afterwards ("Handschrift seit
+    /// deiner Korrektur geändert"): the correction stays and is shown, but it is to check again
+    /// and exports as ink until the person confirms or corrects it once more.
+    Stale,
     /// The reading cannot be typeset (KaTeX rejects it): the ink with a solid underline;
     /// exports as ink.
     ParseError,
@@ -115,7 +119,10 @@ impl BlockStatus {
     /// Whether the block has a reading the person should check: it appears in "Zu prüfen" and
     /// counts as unchecked in an export.
     pub const fn needs_check(self) -> bool {
-        matches!(self, BlockStatus::Uncertain | BlockStatus::ParseError)
+        matches!(
+            self,
+            BlockStatus::Uncertain | BlockStatus::ParseError | BlockStatus::Stale
+        )
     }
 }
 
@@ -214,8 +221,6 @@ pub struct Origin {
     pub at: u64,
     /// The shown text is the person's: a correction or a confirmed reading.
     pub corrected: bool,
-    /// The ink changed since the correction ("Handschrift seit deiner Korrektur geändert").
-    pub ink_changed: bool,
 }
 
 /// One block of the document.
@@ -233,16 +238,17 @@ pub struct Block {
     pub block_type: BlockType,
     /// Its bounding box on the page in page units, after transforms.
     pub bbox: PageRect,
-    /// Its member strokes, sorted; empty for a slide. They are the `anchor` of the `reading.*`
-    /// commands, and the strokes the UI highlights and crops.
+    /// Its member strokes, sorted; empty for a slide. The UI highlights and crops them; the
+    /// first one is the `anchor` of the `reading.*` commands.
     pub strokes: Vec<StrokeId>,
     /// The region input hash of its strokes; absent for a slide.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub region: Option<RegionHash>,
     /// Where it stands.
     pub status: BlockStatus,
-    /// What it shows. A block that is `uncertain` or `parse_error` carries its reading here, so
-    /// the panel can show and edit it; the export goes by the status and writes ink.
+    /// What it shows. A block that is `uncertain`, `parse_error` or `stale` carries its reading
+    /// or correction here, so the panel can show and edit it; the export goes by the status and
+    /// writes ink.
     pub content: Content,
     /// Confidence per token of the reading it shows, 0 to 100; empty without a reading or
     /// after a correction.
@@ -295,7 +301,6 @@ mod tests {
                 model: Some("qwen3.5-2b-q8_0".to_owned()),
                 at: 1_797_400_000_000,
                 corrected: false,
-                ink_changed: false,
             }),
         }
     }
@@ -355,13 +360,17 @@ mod tests {
     fn only_checked_or_certain_blocks_export_as_text() {
         use BlockStatus::*;
         let typeset: Vec<_> = [
-            Unread, Reading, Read, Uncertain, Confirmed, ParseError, Unreadable,
+            Unread, Reading, Read, Uncertain, Confirmed, Stale, ParseError, Unreadable,
         ]
         .into_iter()
         .filter(|s| s.exports_typeset())
         .collect();
         assert_eq!(typeset, [Read, Confirmed]);
         assert!(Uncertain.needs_check() && ParseError.needs_check());
+        // Review of PR 49: a correction on ink that changed since counted as checked and
+        // exported its old text.
+        assert!(Stale.needs_check() && !Stale.exports_typeset());
+        assert_eq!(serde_json::to_value(Stale).unwrap(), json!("stale"));
         assert!(!Unread.needs_check() && !Unreadable.needs_check() && !Read.needs_check());
 
         let doc = Doc {
@@ -379,9 +388,11 @@ mod tests {
                 block(Uncertain, Content::Ink),
                 block(ParseError, Content::Ink),
                 block(Read, Content::Ink),
+                block(Stale, Content::Ink),
+                block(Confirmed, Content::Ink),
             ],
         };
-        assert_eq!(doc.to_check(), 2);
+        assert_eq!(doc.to_check(), 3);
         let v = serde_json::to_value(&doc).unwrap();
         assert_eq!(v["section"]["kind"], "lecture");
         assert_eq!(v["course"]["title"], "Theoretische Informatik");

@@ -32,7 +32,9 @@ export type Alt = {
  */
 export type Anchor = {
   /**
-   * The member strokes, sorted, without repeats: 1 to [`ANCHOR_STROKES_MAX`].
+   * The member strokes, sorted, without repeats: 1 to [`ANCHOR_STROKES_MAX`]. Of a block
+   * with more strokes the anchor keeps the smallest ones ([`Anchor::new`]); the box and the
+   * hash still cover the whole block.
    */
   strokes: Array<StrokeId>;
   /**
@@ -336,8 +338,8 @@ export type Block = {
    */
   bbox: PageRect;
   /**
-   * Its member strokes, sorted; empty for a slide. They are the `anchor` of the `reading.*`
-   * commands, and the strokes the UI highlights and crops.
+   * Its member strokes, sorted; empty for a slide. The UI highlights and crops them; the
+   * first one is the `anchor` of the `reading.*` commands.
    */
   strokes: Array<StrokeId>;
   /**
@@ -349,8 +351,9 @@ export type Block = {
    */
   status: BlockStatus;
   /**
-   * What it shows. A block that is `uncertain` or `parse_error` carries its reading here, so
-   * the panel can show and edit it; the export goes by the status and writes ink.
+   * What it shows. A block that is `uncertain`, `parse_error` or `stale` carries its reading
+   * or correction here, so the panel can show and edit it; the export goes by the status and
+   * writes ink.
    */
   content: Content;
   /**
@@ -379,7 +382,14 @@ export type Block = {
  * Where a block stands between ink and typeset text.
  */
 export type BlockStatus =
-  'unread' | 'reading' | 'read' | 'uncertain' | 'confirmed' | 'parse_error' | 'unreadable';
+  | 'unread'
+  | 'reading'
+  | 'read'
+  | 'uncertain'
+  | 'confirmed'
+  | 'stale'
+  | 'parse_error'
+  | 'unreadable';
 
 /**
  * The type of a derived block. Blocks are computed by `paigares-geom` and never synced, but a
@@ -520,7 +530,10 @@ export type Correction = {
    */
   by: UserId;
   /**
-   * When, in ms since the Unix epoch.
+   * When, in ms since the Unix epoch, and never before a correction it supersedes: the
+   * writer takes the later of its clock and one more than the newest `at` of the same op on
+   * the same anchor stroke (`paigares_doc::page::correction_time`), so a device whose clock
+   * runs behind still wins with its newer correction.
    */
   at: number;
 } & (
@@ -1688,10 +1701,6 @@ export type Origin = {
    * The shown text is the person's: a correction or a confirmed reading.
    */
   corrected: boolean;
-  /**
-   * The ink changed since the correction ("Handschrift seit deiner Korrektur geändert").
-   */
-  ink_changed: boolean;
 };
 
 /**
@@ -2330,8 +2339,13 @@ export type ReaderStatusGet = Record<symbol, never>;
  * Confirms the reading a block shows (Übernehmen): stores it as a `reading` correction with the
  * shown text, so the block counts as confirmed and exports as typeset text. One undo step.
  *
- * Errors: `not_found` `error.block_not_found` when the strokes are not on the page or belong
- * to no block; `conflict` `error.reading_missing` when the block shows no reading to confirm.
+ * The person confirms what they saw, so the command names it: a reading that arrived between
+ * the last `typeset.get` and the tap (another model, another device) is never confirmed unseen.
+ *
+ * Errors: `not_found` `error.block_not_found` when the stroke is not on the page or belongs
+ * to no block; `conflict` `error.reading_missing` when the block shows no reading to confirm;
+ * `conflict` `error.reading_changed` when it shows another text than `text` (the UI reloads
+ * `typeset.get`).
  */
 export type ReadingAccept = {
   /**
@@ -2343,18 +2357,23 @@ export type ReadingAccept = {
    */
   page: DocId;
   /**
-   * The block: its member strokes as `typeset.get` answered them ([`crate::ast::Block`]),
-   * 1 to [`ANCHOR_STROKES_MAX`]. The core builds the anchor (box and region hash) itself.
+   * The block: its smallest member stroke, the first of [`crate::ast::Block::strokes`]. The
+   * core finds the block that holds the stroke now and builds the anchor (strokes, box and
+   * region hash) itself.
    */
-  anchor: Array<StrokeId>;
+  anchor: StrokeId;
+  /**
+   * The source text the block showed ([`crate::ast::Content::source`]).
+   */
+  text: string;
 };
 
 /**
  * Corrects the reading of a block: by picking an alternative or after "LaTeX bearbeiten". The
  * UI saves only a source KaTeX parses. One undo step; the block counts as confirmed.
  *
- * Errors: as [`ReadingAccept`]; `bad_request` `error.reading_too_long` above
- * [`READING_TEXT_MAX`] bytes.
+ * Errors: `not_found` `error.block_not_found` as for [`ReadingAccept`]; `bad_request`
+ * `error.reading_too_long` above [`READING_TEXT_MAX`] bytes.
  */
 export type ReadingCorrect = {
   /**
@@ -2366,9 +2385,9 @@ export type ReadingCorrect = {
    */
   page: DocId;
   /**
-   * The block: its member strokes, as in [`ReadingAccept`].
+   * The block: its smallest member stroke, as in [`ReadingAccept`].
    */
-  anchor: Array<StrokeId>;
+  anchor: StrokeId;
   /**
    * The corrected text.
    */
@@ -2391,9 +2410,9 @@ export type ReadingCorrectSame = {
    */
   page: DocId;
   /**
-   * The corrected block: its member strokes.
+   * The corrected block: its smallest member stroke.
    */
-  anchor: Array<StrokeId>;
+  anchor: StrokeId;
 };
 
 /**
@@ -2426,8 +2445,9 @@ export type ReadingCorrectedSame = {
 };
 
 /**
- * Reads a block again that the reader gave up on ("Nicht lesbar" after two retries), or the
- * whole page when `anchor` is empty. Changes no data, so it is not part of the undo journal.
+ * Reads a block again that the reader gave up on ("Nicht lesbar" after two retries), or every
+ * such block of the page without `anchor`. Changes no data, so it is not part of the undo
+ * journal.
  */
 export type ReadingRetry = {
   /**
@@ -2435,9 +2455,9 @@ export type ReadingRetry = {
    */
   page: DocId;
   /**
-   * The block: its member strokes; empty for every unreadable block of the page.
+   * The block: its smallest member stroke; absent for every unreadable block of the page.
    */
-  anchor: Array<StrokeId>;
+  anchor?: StrokeId | null;
 };
 
 /**
@@ -2459,9 +2479,9 @@ export type ReadingSetType = {
    */
   page: DocId;
   /**
-   * The block: its member strokes.
+   * The block: its smallest member stroke.
    */
-  anchor: Array<StrokeId>;
+  anchor: StrokeId;
   /**
    * The type to read it as.
    */

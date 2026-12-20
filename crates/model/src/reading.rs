@@ -15,7 +15,8 @@
 //!   region hash at the time. It survives a change of the ink (the block then carries a hint),
 //!   and no machine overwrites it. Of several corrections of the same op on the same anchor
 //!   stroke the newest wins ([`Correction::at`], then the greater correction id); the others
-//!   stay in the document.
+//!   stay in the document. A new correction is always written with a later `at` than the ones
+//!   it supersedes, whatever the device's clock says.
 //! - Which text a block shows: a `reading` correction beats the reading of the highest-ranked
 //!   model (rank from `models/manifest.toml`), which beats the newest.
 //!
@@ -52,8 +53,12 @@ pub const TOKENS_MAX: usize = 1024;
 /// Longest model id (`models/manifest.toml`): lower-case letters, digits, `.`, `_` and `-`.
 pub const MODEL_ID_MAX: usize = 64;
 
-/// Most member strokes of an anchor, and of the `anchor` of a `reading.*` command.
+/// Most member strokes an anchor stores; a larger block keeps its smallest ones.
 pub const ANCHOR_STROKES_MAX: usize = 4096;
+
+/// The latest time a reading or a correction can carry, in ms since the Unix epoch: 2^53 − 1,
+/// the largest whole number a document value and JavaScript both keep exactly.
+pub const TIME_MAX: u64 = (1 << 53) - 1;
 
 /// A token below this confidence (0 to 100) is uncertain: the plan's threshold 0.75,
 /// calibrated on the golden set.
@@ -261,6 +266,9 @@ impl ReadingV1 {
         if !model_id_valid(&self.model) {
             return Err("the model id is not valid");
         }
+        if self.at > TIME_MAX {
+            return Err("the time is out of range");
+        }
         Ok(())
     }
 
@@ -289,7 +297,9 @@ impl ReadingV1 {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Anchor {
-    /// The member strokes, sorted, without repeats: 1 to [`ANCHOR_STROKES_MAX`].
+    /// The member strokes, sorted, without repeats: 1 to [`ANCHOR_STROKES_MAX`]. Of a block
+    /// with more strokes the anchor keeps the smallest ones ([`Anchor::new`]); the box and the
+    /// hash still cover the whole block.
     pub strokes: Vec<StrokeId>,
     /// Their bounding box in page units, after transforms.
     pub bbox: PageRect,
@@ -298,6 +308,19 @@ pub struct Anchor {
 }
 
 impl Anchor {
+    /// The anchor of a block with these member strokes: sorted, without repeats, and cut to
+    /// the [`ANCHOR_STROKES_MAX`] smallest, so a block of any size can be corrected.
+    pub fn new(mut strokes: Vec<StrokeId>, bbox: PageRect, hash: RegionHash) -> Anchor {
+        strokes.sort_unstable();
+        strokes.dedup();
+        strokes.truncate(ANCHOR_STROKES_MAX);
+        Anchor {
+            strokes,
+            bbox,
+            hash,
+        }
+    }
+
     /// The stroke in the correction's key: the smallest member id.
     pub fn key_stroke(&self) -> Option<StrokeId> {
         self.strokes.first().copied()
@@ -369,7 +392,10 @@ pub struct Correction {
     pub anchor: Anchor,
     /// Who made it.
     pub by: UserId,
-    /// When, in ms since the Unix epoch.
+    /// When, in ms since the Unix epoch, and never before a correction it supersedes: the
+    /// writer takes the later of its clock and one more than the newest `at` of the same op on
+    /// the same anchor stroke (`paigares_doc::page::correction_time`), so a device whose clock
+    /// runs behind still wins with its newer correction.
     pub at: u64,
 }
 
@@ -377,6 +403,9 @@ impl Correction {
     /// What is wrong with the correction, if anything.
     pub fn check(&self) -> Result<(), &'static str> {
         self.anchor.check()?;
+        if self.at > TIME_MAX {
+            return Err("the time is out of range");
+        }
         match &self.op {
             CorrectionOp::Reading { text } if text.len() > READING_TEXT_MAX => {
                 Err("the text is too long")
@@ -393,8 +422,13 @@ impl Correction {
 /// Confirms the reading a block shows (Übernehmen): stores it as a `reading` correction with the
 /// shown text, so the block counts as confirmed and exports as typeset text. One undo step.
 ///
-/// Errors: `not_found` `error.block_not_found` when the strokes are not on the page or belong
-/// to no block; `conflict` `error.reading_missing` when the block shows no reading to confirm.
+/// The person confirms what they saw, so the command names it: a reading that arrived between
+/// the last `typeset.get` and the tap (another model, another device) is never confirmed unseen.
+///
+/// Errors: `not_found` `error.block_not_found` when the stroke is not on the page or belongs
+/// to no block; `conflict` `error.reading_missing` when the block shows no reading to confirm;
+/// `conflict` `error.reading_changed` when it shows another text than `text` (the UI reloads
+/// `typeset.get`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ReadingAccept {
@@ -402,16 +436,19 @@ pub struct ReadingAccept {
     pub session: SessionId,
     /// The page.
     pub page: DocId,
-    /// The block: its member strokes as `typeset.get` answered them ([`crate::ast::Block`]),
-    /// 1 to [`ANCHOR_STROKES_MAX`]. The core builds the anchor (box and region hash) itself.
-    pub anchor: Vec<StrokeId>,
+    /// The block: its smallest member stroke, the first of [`crate::ast::Block::strokes`]. The
+    /// core finds the block that holds the stroke now and builds the anchor (strokes, box and
+    /// region hash) itself.
+    pub anchor: StrokeId,
+    /// The source text the block showed ([`crate::ast::Content::source`]).
+    pub text: String,
 }
 
 /// Corrects the reading of a block: by picking an alternative or after "LaTeX bearbeiten". The
 /// UI saves only a source KaTeX parses. One undo step; the block counts as confirmed.
 ///
-/// Errors: as [`ReadingAccept`]; `bad_request` `error.reading_too_long` above
-/// [`READING_TEXT_MAX`] bytes.
+/// Errors: `not_found` `error.block_not_found` as for [`ReadingAccept`]; `bad_request`
+/// `error.reading_too_long` above [`READING_TEXT_MAX`] bytes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ReadingCorrect {
@@ -419,8 +456,8 @@ pub struct ReadingCorrect {
     pub session: SessionId,
     /// The page.
     pub page: DocId,
-    /// The block: its member strokes, as in [`ReadingAccept`].
-    pub anchor: Vec<StrokeId>,
+    /// The block: its smallest member stroke, as in [`ReadingAccept`].
+    pub anchor: StrokeId,
     /// The corrected text.
     pub text: String,
 }
@@ -447,8 +484,8 @@ pub struct ReadingCorrectSame {
     pub session: SessionId,
     /// The page of the corrected block.
     pub page: DocId,
-    /// The corrected block: its member strokes.
-    pub anchor: Vec<StrokeId>,
+    /// The corrected block: its smallest member stroke.
+    pub anchor: StrokeId,
 }
 
 /// What `reading.correct_same` did.
@@ -470,22 +507,23 @@ pub struct ReadingSetType {
     pub session: SessionId,
     /// The page.
     pub page: DocId,
-    /// The block: its member strokes.
-    pub anchor: Vec<StrokeId>,
+    /// The block: its smallest member stroke.
+    pub anchor: StrokeId,
     /// The type to read it as.
     pub block_type: BlockType,
 }
 
-/// Reads a block again that the reader gave up on ("Nicht lesbar" after two retries), or the
-/// whole page when `anchor` is empty. Changes no data, so it is not part of the undo journal.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// Reads a block again that the reader gave up on ("Nicht lesbar" after two retries), or every
+/// such block of the page without `anchor`. Changes no data, so it is not part of the undo
+/// journal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ReadingRetry {
     /// The page.
     pub page: DocId,
-    /// The block: its member strokes; empty for every unreadable block of the page.
-    #[serde(default)]
-    pub anchor: Vec<StrokeId>,
+    /// The block: its smallest member stroke; absent for every unreadable block of the page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<StrokeId>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -627,6 +665,7 @@ mod tests {
         assert!(bad(|r| r.alts[0].conf = 200));
         assert!(bad(|r| r.model = "Qwen/2B".to_owned()));
         assert!(bad(|r| r.model = String::new()));
+        assert!(bad(|r| r.at = TIME_MAX + 1));
     }
 
     #[test]
@@ -679,6 +718,11 @@ mod tests {
         assert_eq!(serde_json::from_value::<Correction>(v).unwrap(), c);
         assert!(c.check().is_ok());
         assert_eq!(c.anchor.key_stroke(), Some(stroke(1)));
+        let late = Correction {
+            at: TIME_MAX + 1,
+            ..c.clone()
+        };
+        assert_eq!(late.check(), Err("the time is out of range"));
 
         assert_eq!(c.op.name(), "reading");
         let ty = CorrectionOp::Type {
@@ -741,6 +785,55 @@ mod tests {
         );
         let retry: ReadingRetry =
             serde_json::from_value(json!({"page": DocId(Id::from_u128(3))})).unwrap();
-        assert!(retry.anchor.is_empty());
+        assert_eq!(retry.anchor, None);
+        assert!(serde_json::to_value(retry).unwrap().get("anchor").is_none());
+    }
+
+    /// Review of PR 49: a block with more strokes than an anchor stores could not be named
+    /// by a command or stored at all. A command names the block by one stroke, and the stored
+    /// anchor keeps the smallest strokes.
+    #[test]
+    fn a_block_of_any_size_has_an_anchor() {
+        let many: Vec<StrokeId> = (1..=ANCHOR_STROKES_MAX as u128 + 500)
+            .rev()
+            .map(stroke)
+            .collect();
+        let bbox = PageRect {
+            x: 0.0,
+            y: 0.0,
+            w: 900.0,
+            h: 400.0,
+        };
+        let anchor = Anchor::new(many, bbox, RegionHash([9; 16]));
+        assert_eq!(anchor.check(), Ok(()));
+        assert_eq!(anchor.strokes.len(), ANCHOR_STROKES_MAX);
+        assert_eq!(anchor.key_stroke(), Some(stroke(1)));
+        assert_eq!(
+            anchor.strokes.last(),
+            Some(&stroke(ANCHOR_STROKES_MAX as u128))
+        );
+        let small = Anchor::new(
+            vec![stroke(3), stroke(1), stroke(3)],
+            bbox,
+            RegionHash([9; 16]),
+        );
+        assert_eq!(small.strokes, [stroke(1), stroke(3)]);
+
+        // The commands carry one stroke, whatever the size of the block.
+        let accept = ReadingAccept {
+            session: SessionId(Id::from_u128(7)),
+            page: DocId(Id::from_u128(3)),
+            anchor: stroke(1),
+            text: "x^2".to_owned(),
+        };
+        assert_eq!(
+            serde_json::to_value(&accept).unwrap(),
+            json!({
+                "session": SessionId(Id::from_u128(7)),
+                "page": DocId(Id::from_u128(3)),
+                "anchor": stroke(1),
+                "text": "x^2"
+            })
+        );
     }
 }
