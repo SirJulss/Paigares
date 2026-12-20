@@ -11,7 +11,7 @@ use paigares_export::{ExportError, TypesetError, inkpdf, latex, picture, study, 
 use paigares_model::export::{
     ExportChoose, ExportChosen, ExportFailure, ExportRun, ExportStarted, ExportTarget,
 };
-use paigares_model::ops::{Event, Operation};
+use paigares_model::ops::{Event, Operation, Topic};
 use paigares_model::{ApiError, CancelToken, ErrorCode, ExportFormat, JobId};
 
 use crate::engine::{Destination, Engine, Prepared, internal};
@@ -126,22 +126,6 @@ fn run_job(engine: Arc<Mutex<Engine>>, mut job: Prepared) {
         done: 0,
         total: job.pages,
     });
-    // Slides first: the window renders them with pdf.js (`engine/slides.rs`). What does not
-    // come in time is drawn as a labelled frame.
-    if !job.wanted.is_empty() {
-        lock().notify(Event::ExportSlides {
-            job: job.job,
-            slides: std::mem::take(&mut job.wanted),
-        });
-        // The core looked only at each header; whatever does not decode as a whole (it came
-        // over IPC) becomes a frame here, off the lock, before a writer trips over it.
-        job.bundle.slides = job
-            .slides
-            .wait(&job.cancel, job.slide_wait)
-            .into_iter()
-            .filter(|(_, png)| picture::decode_png(png).is_some())
-            .collect();
-    }
     let (id, total) = (job.job, job.pages);
     let mut progress = |done: u32| {
         // The last step is announced with the file.
@@ -153,8 +137,27 @@ fn run_job(engine: Arc<Mutex<Engine>>, mut job: Prepared) {
             });
         }
     };
-    // A panic in a writer ends the job like any failure, so the next export can run.
+    // Only a window that listens can render the slides; without one the job does not wait.
+    let listening = lock().listens(job.owner.as_deref(), &Topic::Exports);
+    // A panic in a writer, or in the slides before it, ends the job like any failure, so the
+    // next export can run.
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        // Slides first: the window renders them with pdf.js (`engine/slides.rs`). What does not
+        // come in time is drawn as a labelled frame.
+        if !job.wanted.is_empty() && listening {
+            lock().notify(Event::ExportSlides {
+                job: job.job,
+                slides: std::mem::take(&mut job.wanted),
+            });
+            // The core looked only at each header; whatever does not decode as a whole (it came
+            // over IPC) becomes a frame here, off the lock, before a writer trips over it.
+            job.bundle.slides = job
+                .slides
+                .wait(&job.cancel, job.slide_wait)
+                .into_iter()
+                .filter(|(_, png)| picture::decode_png(png).is_some())
+                .collect();
+        }
         if job.cancel.is_cancelled() {
             return Err(failed(ExportFailure::Cancelled, "error.cancelled"));
         }
