@@ -33,6 +33,12 @@ export const REST_STATES: readonly RestState[] = widths.flatMap((width) => [
   },
   { name: `Einstellungen, ${names[width]}`, ctx: { screen: 'settings', width } },
   { name: `Papierkorb, ${names[width]}`, ctx: { screen: 'trash', width, hasItems: true } },
+  { name: `Verbinden, ${names[width]}`, ctx: { screen: 'pair', width } },
+  {
+    name: `Verbinden, Heimserver geprüft, ${names[width]}`,
+    ctx: { screen: 'pair', width, identified: true },
+  },
+  { name: `Verbinden, verbunden, ${names[width]}`, ctx: { screen: 'pair', width, paired: true } },
 ]);
 
 /** The plan's gestures in Test 1 and the action that is each one's visible alternative. */

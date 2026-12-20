@@ -89,6 +89,30 @@ async function menuEntry(page, action) {
   await page.locator(`[role="menu"] [data-action="${action}"]`).click();
 }
 
+/** Verbinden: types the address and lets the home server answer who it is. */
+async function identify(page) {
+  await page.locator('input').first().fill('http://127.0.0.1:8795');
+  await page.locator('[data-action="pair.check"]').click();
+  await page.locator('[data-action="pair.connect"]').waitFor();
+}
+
+/** Verbinden: address, code and the button; the scenario decides what the home server says. */
+async function connect(page) {
+  await identify(page);
+  await page.locator('input').nth(1).fill('K7QM-4XPA');
+  await page.locator('[data-action="pair.connect"]').click();
+  await page.waitForTimeout(100);
+}
+
+/** Einstellungen: scrolls the section Heimserver into view once `action` is there. */
+async function section(page, action) {
+  const control = page.locator(`[data-action="${action}"]`).first();
+  await control.waitFor();
+  await control.evaluate((el) =>
+    el.closest('section')?.scrollIntoView({ block: 'start', behavior: 'instant' }),
+  );
+}
+
 /** @type {{ screen: string, name: string, query?: string, allThemes?: boolean, settle?: number, only?: (size: { width: number, height: number }) => boolean, setup: (page: import('@playwright/test').Page, size: { width: number, height: number }) => Promise<void> }[]} */
 export const STATES = [
   // Bibliothek
@@ -373,6 +397,156 @@ export const STATES = [
     name: 'settings-error',
     query: '?mock=fail#/settings',
     setup: async () => {},
+  },
+
+  // Koppeln (docs/screens/pair.md): Verbinden, Gerät koppeln and the section Heimserver. The
+  // mock's home server is a scenario (`&server=`, packages/api/src/mock-server.ts).
+  { screen: 'pair', name: 'pair-ready', query: '?mock=demo#/pair', setup: async () => {} },
+  {
+    screen: 'pair',
+    name: 'pair-identity',
+    query: '?mock=demo#/pair',
+    setup: (page) => identify(page),
+  },
+  {
+    screen: 'pair',
+    name: 'pair-checking',
+    query: `?mock=demo&latency=${LATENCY}#/pair`,
+    settle: LOADING_SETTLE,
+    setup: async (page) => {
+      await page.locator('input').first().fill('http://127.0.0.1:8795');
+      await page.locator('[data-action="pair.check"]').click();
+    },
+  },
+  {
+    screen: 'pair',
+    name: 'pair-code-wrong',
+    query: '?mock=demo&server=codewrong#/pair',
+    setup: (page) => connect(page),
+  },
+  {
+    screen: 'pair',
+    name: 'pair-code-expired',
+    query: '?mock=demo&server=codeexpired#/pair',
+    setup: (page) => connect(page),
+  },
+  {
+    screen: 'pair',
+    name: 'pair-rate-limited',
+    query: '?mock=demo&server=ratelimit#/pair',
+    setup: (page) => connect(page),
+  },
+  {
+    screen: 'pair',
+    name: 'pair-unreachable',
+    query: '?mock=demo&server=unreachable#/pair',
+    setup: async (page) => {
+      await page.locator('input').first().fill('http://127.0.0.1:8795');
+      await page.locator('[data-action="pair.check"]').click();
+      await page.locator('[role="alert"]').waitFor();
+    },
+  },
+  {
+    screen: 'pair',
+    name: 'pair-insecure',
+    query: '?mock=demo#/pair',
+    setup: async (page) => {
+      await page.locator('input').first().fill('http://192.168.1.5:8795');
+      await page.locator('[data-action="pair.check"]').click();
+      await page.locator('[aria-invalid="true"]').waitFor();
+    },
+  },
+  {
+    screen: 'pair',
+    name: 'pair-done',
+    query: '?mock=demo#/pair',
+    setup: async (page) => {
+      await connect(page);
+      await page.locator('[data-action="pair.done"]').waitFor();
+    },
+  },
+  {
+    screen: 'pair',
+    name: 'pair-section-none',
+    query: '?mock=demo#/settings',
+    setup: (page) => section(page, 'server.connect'),
+  },
+  {
+    screen: 'pair',
+    name: 'pair-section-ready',
+    query: '?mock=demo&server=ok#/settings',
+    setup: (page) => section(page, 'device.revoke'),
+  },
+  {
+    screen: 'pair',
+    name: 'pair-offline',
+    query: '?mock=demo&server=offline#/settings',
+    setup: (page) => section(page, 'pair.retry'),
+  },
+  {
+    screen: 'pair',
+    name: 'pair-revoked',
+    query: '?mock=demo&server=revoked#/settings',
+    setup: (page) => section(page, 'server.connect'),
+  },
+  {
+    screen: 'pair',
+    name: 'pair-revoke',
+    query: '?mock=demo&server=ok#/settings',
+    setup: async (page) => {
+      await section(page, 'device.revoke');
+      await page.locator('[data-action="device.revoke"]').nth(1).click();
+      await page.locator('dialog[open]').waitFor();
+    },
+  },
+  {
+    screen: 'pair',
+    name: 'pair-show',
+    query: '?mock=demo&server=ok#/settings',
+    setup: async (page) => {
+      await section(page, 'device.pair');
+      await page.locator('[data-action="device.pair"]').click();
+      await page.locator('dialog[open] .code').waitFor();
+    },
+  },
+  {
+    screen: 'pair',
+    name: 'pair-show-expired',
+    query: '?mock=demo&server=shortcode#/settings',
+    setup: async (page) => {
+      await section(page, 'device.pair');
+      await page.locator('[data-action="device.pair"]').click();
+      await page.locator('dialog[open] [data-action="pair.code.new"]').waitFor();
+    },
+  },
+  {
+    screen: 'pair',
+    name: 'pair-loading',
+    query: `?mock=demo&server=ok&latency=${LATENCY}#/settings`,
+    settle: LOADING_SETTLE,
+    setup: async (page) => {
+      await section(page, 'device.pair');
+      await page.locator('[data-action="device.pair"]').click();
+      await page.locator('dialog[open]').waitFor();
+    },
+  },
+  {
+    // sheet.error: the device went offline after the section loaded. The mock cannot change
+    // its scenario, so the call is made to fail in the page.
+    screen: 'pair',
+    name: 'pair-show-error',
+    query: '?mock=demo&server=ok#/settings',
+    setup: async (page) => {
+      await section(page, 'device.pair');
+      await page.evaluate(() => {
+        const mock = globalThis.paigaresMock;
+        const call = mock.call.bind(mock);
+        mock.call = (name, args) =>
+          name === 'server.pair_code' ? Promise.reject(new Error('offline')) : call(name, args);
+      });
+      await page.locator('[data-action="device.pair"]').click();
+      await page.locator('dialog[open] [data-action="pair.retry"]').waitFor();
+    },
   },
 
   // Papierkorb

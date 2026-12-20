@@ -15,7 +15,7 @@ node tools/beauty-shots/shoot.mjs --url http://127.0.0.1:5173 --no-build   # a r
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `--out DIR` | `$TMPDIR/paigares-beauty-shots/<date>` | Where shots go; never the repository |
-| `--screens a,b` | all | `library`, `course`, `editor`, `settings`, `trash` |
+| `--screens a,b` | all | `library`, `course`, `editor`, `settings`, `trash`, `pair` |
 | `--states a,b` | all | State names from `states.mjs`, such as `editor-ready,library-ready` |
 | `--scale N` | `1` | Device pixel ratio; the round measures at 1, pictures for people use 2 |
 | `--dist DIR` | `packages/ui/dist` | Build and serve from this folder, so several rounds (and the e2e tests) can build at once |

@@ -32,4 +32,15 @@ describe('createBackend in a browser', () => {
     const plain = await createBackend('de', '?mock=demo');
     expect(await plain.call('reader.status', {})).toMatchObject({ state: 'ready' });
   });
+
+  it('takes the home server scenario next to the data, and nothing it does not know', () => {
+    expect(mockOptions('?mock=demo&server=ok')).toEqual({
+      kind: 'demo',
+      latencyMs: 0,
+      server: 'ok',
+    });
+    expect(mockOptions('?server=codewrong').server).toBe('codewrong');
+    expect(mockOptions('?mock=demo&server=none')).toEqual({ kind: 'demo', latencyMs: 0 });
+    expect(mockOptions('?mock=demo&server=elsewhere').server).toBeUndefined();
+  });
 });

@@ -4,10 +4,23 @@
 | --- | --- |
 | Id | `pair` |
 | Milestone | Test 2 (27 December 2026) |
-| Scope tier | v1 (plan, "Umfang": "Dein Konto am Heimserver, Geräte koppeln"); Test 2 builds the code and link flow; the device list is conditional on open question 5 |
-| Spec status | draft; one point waits for the owner (the device list with Trennen, open question 5) |
+| Scope tier | v1 (plan, "Umfang": "Dein Konto am Heimserver, Geräte koppeln"); Test 2 builds the code and link flow and the device list with Trennen (owner's decision of 20 December 2026) |
+| Spec status | built for Test 2 (pull request after #53); the section "As built in Test 2" lists where the build differs from the text below |
 | Beauty tier | rare (bar 8): every action is R (ADR-0036) |
 | Depends on | `settings` (the section "Heimserver" lives there and gets a pointer from `settings.md`); the home server's pairing endpoints (sync and server branches) |
+
+## As built in Test 2
+
+The build follows this spec. Where the spec was silent, contradicted itself or asked for something Test 2 does not have, the plainest option was taken (plan, 20.12.2026):
+
+- **Courses block:** the identity card says how many courses will be uploaded; the switch per course (`local_only`) is not built, because the data model has no `local_only` yet (issue #61). Every course is uploaded.
+- **Editing the code keeps the identity card.** Only a changed address removes it (the card belongs to the address). Otherwise criterion 3's four taps would need a fifth: type the address, see the card, type the code, check again.
+- **Device rows say "gekoppelt am 19.12.2026"**, not "zuletzt am": the home server does not record when a device was last seen (plan, "Heimserver, Konto und Geräte"). The key `device_last_seen` is not used.
+- **`sheet.codeUsed` is not built:** it needs the push of open question 7. The surface shows the code until it expires; the device list shows the new device the next time it loads.
+- **Registry places:** the buttons of the Verbinden form carry the place `row`, like the form controls of Einstellungen, and are not counted. The registry gate allows only M and L actions as counted controls at rest, and these are R; an exception would need the owner's decision. Controls at rest on Verbinden by the counting rule: 1 (‹).
+- **Offline, removed, outdated:** the section has one status line for each (`server_status_offline` with Erneut versuchen, `server_status_revoked` with Mit Heimserver verbinden…, `server_status_outdated`). A device the home server removed, or an app it finds too old, also gets one toast on whatever screen is open; nothing else about the home server shows outside Einstellungen (plan, P7).
+- **The address hint** names `http://127.0.0.1:8795`, the address Test 2 really uses, not a tailnet name that cannot connect yet (TLS to a public certificate waits for SP-TAILNET).
+- **Mock states** use `&server=` next to `?mock=demo`: `ok`, `offline`, `revoked`, `unreachable`, `codewrong`, `codeexpired`, `codeused`, `ratelimit`, `shortcode` (`tools/beauty-shots/states.mjs` has the list of shots).
 
 ## Job
 
@@ -246,6 +259,6 @@ Before a screen (CLAUDE.md §4): page-patterns (Form as wizard, Settings section
 2. **The first device and the account (decided by the owner, 19 December 2026).** The first account is created with the server CLI (`paigares user add`), which prints a normal pairing code. The app has no account screen.
 3. **QR code and scanner.** Options: (a) none in Test 2 (this spec); (b) show the QR on the connected device, scan comes with Android; (c) both. Recommendation: (a); the plan's "QR scannen" returns with the Android app, together with the renderer's ADR.
 4. **"Mit Heimserver verbinden" on the first start of the library.** The UX design puts it as a secondary action in the empty state. Options: keep it in Einstellungen only (4 taps); or add it to the empty state as a second R action at rest (needs an entry in `REST_EXCEPTIONS` and changes a frequent screen, bar 9). Recommendation: Einstellungen only for Test 2, and watch the owner's test.
-5. **Device list and Trennen in Test 2 (open, owner decides).** Everything in this spec about the device list, the dialog and the keys `devices_*`, `device_*` and `action_device_revoke` is conditional on this answer. The plan names revoking per device (threat table) but does not put it into Test 2. Options: include it (this spec; the server needs the endpoint anyway for lost devices); leave the list out and let the CLI revoke. Recommendation: include; the list is also the only place that shows the pairing worked. Not decided.
+5. **Device list and Trennen in Test 2 (decided by the owner, 20 December 2026: yes, in Test 2).** Everything in this spec about the device list, the dialog and the keys `devices_*`, `device_*` and `action_device_revoke` is conditional on this answer. The plan names revoking per device (threat table) but does not put it into Test 2. Options: include it (this spec; the server needs the endpoint anyway for lost devices); leave the list out and let the CLI revoke. Recommendation: include; the list is also the only place that shows the pairing worked. Not decided.
 6. **Wording of "Trennen".** The plan says "widerrufen" in the threat table and `.ux-profile.md` says "revoke a device". Recommendation: "Trennen" in the UI, because "Zugriff widerrufen" reads like an account term.
 7. **A "device joined" push.** `sheet.codeUsed` and the live message need the home server to tell the showing device that its code was used. Neither the plan nor the architecture lists such an event. Ask the sync and server agents; without it the sheet shows the code until it expires and the device list updates on its next load.
