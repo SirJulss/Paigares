@@ -3537,6 +3537,7 @@ dependencies = [
  "paigares-import-v03",
  "paigares-ink",
  "paigares-model",
+ "paigares-recognize",
  "paigares-sync",
  "paigares-testkit",
  "serde",
