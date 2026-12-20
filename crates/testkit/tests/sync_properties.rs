@@ -1273,3 +1273,58 @@ fn a_course_undone_during_a_change_round_does_not_hold_it_open() {
     };
     run_case(&c).unwrap();
 }
+
+/// Found by CI on PR #37 (19 December 2026, seed 1351092310974791577), and on `main` as well:
+/// device 1 added a page, the hub accepted its batch, then the hub was restored from a backup
+/// taken before it, and an undo removed the page from the lecture. Nothing reaches the page
+/// any more, so no device sends it again and the hub rightly does not hold it, but the log of
+/// accepted batches still had it, and I3 found the replay different from the hub. A restore
+/// now takes the log back to the backup as well.
+#[test]
+fn a_restored_hub_forgets_the_batches_after_its_backup() {
+    let c = Case {
+        seed: 1351092310974791577,
+        skews: vec![0, 322851],
+        faults: (21, 28, 53),
+        knobs: Knobs {
+            rate: (50, 200),
+            changes_page: 1,
+            part_bytes: 262080,
+            reject_per_mille: 0,
+            backlog_bytes: 16777216,
+            slow_ms: 0,
+        },
+        before_pairing: 1,
+        ops: vec![
+            Op::Backup,
+            Op::Pump(128),
+            Op::Erase {
+                d: 11,
+                page: 0,
+                pick: 0,
+            },
+            Op::Add {
+                d: 30,
+                page: 0,
+                n: 1,
+            },
+            Op::Bounce { d: 19, after: 14 },
+            Op::AddPage { d: 19, section: 0 },
+            Op::Prefs { d: 0, theme: 0 },
+            Op::Section { d: 0, course: 0 },
+            Op::Course(1),
+            Op::Add {
+                d: 0,
+                page: 5,
+                n: 1,
+            },
+            Op::RestoreBackup,
+            Op::Undo(29),
+            Op::Section { d: 0, course: 35 },
+            Op::Pump(59),
+            Op::RestartDevice(19),
+            Op::RestoreBackup,
+        ],
+    };
+    run_case(&c).unwrap();
+}
