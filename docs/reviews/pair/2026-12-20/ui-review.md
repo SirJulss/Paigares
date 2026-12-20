@@ -1,19 +1,30 @@
-# UI review of Koppeln, by the builder (20 December 2026)
+# UI review of Koppeln (pair), independent, 20 December 2026
 
-Not an independent review: the session that built the screen looked at the rendered shots (412x915, 800x1280 and 1280x800, light and dark) before the raters run. It is kept so the raters' findings can be told apart from what was already seen.
+Replaces the builder's own look. UXKIN tools were not connected (proxy refused), so no real products were compared; findings rest on the spec, `.ux-profile.md` and the shots. Material: 144 shots in `/tmp/claude-0/s/148651424614/scratchpad/shots/pair-r1` (412x915, 800x1280, 1280x800, R1; light and dark; 18 states), seen in part (identity, show, show-expired, show-error, section-none, section-ready, loading, revoke, done, insecure, rate-limited, code-wrong, unreachable, checking, offline, revoked). Not looked at one by one: the remaining R1 and 800x1280 variants of the same states.
 
-## Fixed before the round
+**Purpose:** connect one's own device to one's own home server, or let another one in. **User:** the owner-student, rarely, once per device. **Main task:** get a second device to show the same courses.
 
-| Where | What was wrong | Change |
-| --- | --- | --- |
-| Gerät koppeln, 412x915 | The bottom sheet filled the whole screen; the code sat at the top, far from the thumb, above a large empty area | The sheet is as tall as its content and sits on the bottom edge |
-| Verbinden, home server unreachable | Two buttons that did the same: Erneut versuchen inside the message and Heimserver prüfen below it | The message has no button; the page's one button says Erneut versuchen |
-| Section Heimserver, device list | The rows were indented by the browser's list padding, so the hairlines started inside the frame | The list has no padding; rows span the frame |
-| Verbinden, code field | The typed code was shown in capitals by `text-transform`, which the behave audit counts as an all-caps label | Removed; the field shows what was typed, the home server compares without case |
+## What works
+Calm, one-column form, one primary per state, no decoration; every error says what is safe and one way out; the card names the server before anything connects; the code is the one big thing in the sheet. Tokens only, three weights, at most four sizes per shot.
 
-## Seen and left (for the raters to weigh)
+## Must fix
+1. **Defect.** Copy confirmation is lost. The toast sits under the modal sheet (`ToastHost.svelte` not in the top layer), so "Koppel-Link kopieren" gives no visible result. `PairSheet.svelte`. Fix: confirm inside the sheet (status line under the buttons or the button label for 2 s).
+2. **Defect.** The address example is the loopback address and equals the value in the field (`pair-identity-1280x800-paigares-light.png`); on a real second device the flow dead-ends at "außer mit diesem Gerät" (`pair-insecure-1280x800-paigares-dark.png`) with no next step. Known for Test 2. Fix: example that differs from the value; add a line that the address is on the other device's Gerät koppeln.
 
-- **Cosmetic:** on phones each device row is three lines tall because Trennen takes its own line (as the spec asks, like the Papierkorb rows). With three devices the list fills half the screen.
-- **Cosmetic:** the slide-over Gerät koppeln is full height from medium up and mostly empty below its two buttons.
-- **Cosmetic:** on a 915 px tall phone the form's button sits at about two thirds of the height, not on the bottom edge; it is sticky at the foot only once the form is taller than the screen.
-- **Not cosmetic, by design of Test 2:** the address hint and the example are a loopback address. On a second physical device nothing can connect until the home server has TLS (plan, "Loopback ohne TLS").
+## Should fix
+3. **Defect (low).** The primary button shifts when a check starts (status line appears above it, `pair-checking-r1-paigares-light.png`) and again when the card appears between code field and button. Reserve the status line; keep the card's slot stable.
+4. **Defect (low).** After a failed connect the card is replaced by the message, so the page no longer shows which server "Erneut versuchen" retries. Keep the card above the block, or name the server in the block.
+5. **Cosmetic.** Identity step repeats the host in field, card and button (`pair-identity-*`); button "Verbinden mit Zuhause" would do.
+6. **Cosmetic.** Slide-over from 600 px is full height with content in the top 40 %; below, empty paper (`pair-show-1280x800-paigares-light.png`, `pair-show-expired-800x1280-paigares-light.png`). A shorter panel or a right-aligned card would sit better; spec asks for slide-over.
+7. **Cosmetic.** Heimserver is the last block of Einstellungen; at 412 px the entry is the last 60 px of a long scroll (`pair-section-none-412x915-paigares-light.png`).
+8. **Cosmetic.** Phone device rows are three lines each; Trennen alone on a line under the date (`pair-section-ready-412x915-paigares-dark.png`). Spec mandated, matches Papierkorb.
+9. **Cosmetic.** The Verbinden page is a 576 px column at the left of 1280 and 1920 px windows (`pair-checking-r1-paigares-light.png`): right half empty. Fine for a form; flagged for the wide R1 shot.
+10. **Cosmetic.** Teal focus ring and red border both show on an invalid field (`pair-code-wrong-412x915-paigares-light.png`). Reads busy but not wrong.
+
+## Checked, no finding
+Hierarchy (H1 26, labels 16/500, helper 14); spacing on the 4/8 grid; dark theme: surfaces, danger coral and accent hold (`pair-rate-limited-412x915-paigares-dark.png`); the bottom sheet hugs its content (`pair-show-error-412x915-paigares-light.png`); done page is short and clear (`pair-done-1280x800-paigares-light.png`); loading shows a skeleton block, no spinner (`pair-loading-412x915-paigares-light.png`); no emoji, gradients or glass; touch targets 48 px, mouse 40 px (`metrics.json`).
+
+## Not seen
+`pair.failed`, version mismatch and a long tailnet host name have no shot; behaviour at the largest text size; any state at 375 px.
+
+Which of these should `ui-polish` fix?

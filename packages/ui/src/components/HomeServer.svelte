@@ -1,7 +1,8 @@
 <!--
   The section Heimserver of Einstellungen (docs/screens/pair.md): where the device stands with
-  its home server, the way in (Mit Heimserver verbinden…, a page) or the way to add another
-  device (Gerät koppeln…, a surface), and the paired devices with Trennen. Trennen cannot be
+  its home server, the way in (Mit Heimserver verbinden, a page: a chevron) or the way to add
+  another device (Gerät koppeln…, a dialog: the ellipsis), and the paired devices with Trennen at
+  the end of each row. Trennen cannot be
   undone, so a dialog names the device with Abbrechen focused (ui-ux-dialog); afterwards the row
   is gone, focus moves to the next row and a live region says so.
 -->
@@ -121,7 +122,7 @@
   {#if status.failed}
     <p class="line" role="alert">{m.server_load_error()}</p>
     <Button
-      variant="secondary"
+      variant="primary"
       data-action={retry.id}
       data-place="context"
       onclick={() => void reload()}
@@ -138,7 +139,7 @@
       </a>
     {:else if standing === 'offline'}
       <Button
-        variant="secondary"
+        variant="primary"
         data-action={retry.id}
         data-place="context"
         onclick={() => void tryAgain()}
@@ -155,7 +156,6 @@
         onclick={() => (sheet = true)}
       >
         <span class="entry-label">{labelOf(pair, locale)}</span>
-        <span class="chevron"><Icon name="chevron-right" /></span>
       </button>
 
       <h3 id="{uid}-devices" tabindex="-1">{m.devices_title()}</h3>
@@ -198,7 +198,7 @@
 </section>
 
 {#if sheet}
-  <PairSheet {locale} onclose={() => (sheet = false)} />
+  <PairSheet {locale} address={status.data?.address ?? ''} onclose={() => (sheet = false)} />
 {/if}
 
 {#if asking}
@@ -280,15 +280,14 @@
     border: 1px solid var(--border);
     border-radius: var(--radius-control);
     background: var(--surface);
-    container-type: inline-size;
   }
 
   .device + .device {
     border-top: 1px solid var(--border);
   }
 
-  /* Name over meta on the left, Trennen at the row's end; on a phone Trennen takes its own
-   * line under the meta, as the rows of the Papierkorb do. */
+  /* Name over meta on the left, Trennen at the row's end, on phones too: a two-line row of
+   * 72 dp. */
   .device {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
@@ -317,21 +316,6 @@
   .device-action {
     grid-area: action;
     display: inline-flex;
-  }
-
-  @container (max-width: 479px) {
-    .device {
-      grid-template-columns: minmax(0, 1fr);
-      grid-template-areas:
-        'name'
-        'meta'
-        'action';
-      padding-bottom: var(--space-4);
-    }
-
-    .device-action {
-      justify-self: end;
-    }
   }
 
   .skeleton {
