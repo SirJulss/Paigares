@@ -185,7 +185,7 @@ describe('shortcuts', () => {
 
   it('allows one shortcut on different screens', () => {
     const registry = [
-      make('pen.1', { shortcut: '1', visibleWhen: (c) => c.screen === 'editor' }),
+      make('pen.main', { shortcut: '1', visibleWhen: (c) => c.screen === 'editor' }),
       make('card.rate.again', {
         shortcut: '1',
         visibleWhen: (c) => c.screen === 'study',

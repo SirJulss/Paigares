@@ -249,7 +249,9 @@ try {
     `document.querySelector('[data-action="${action}"]')?.getAttribute('aria-pressed') === 'true'`;
   const tools: number[] = [];
   for (let i = 0; i < 10; i++) {
-    for (const action of ['pen.2', 'tool.eraser', 'pen.3', 'pen.1']) {
+    // Every press changes the tool: Textmarker, Radierer, Stift, Radierer (the Lasso is in ⋮ on
+    // a phone).
+    for (const action of ['pen.marker', 'tool.eraser', 'pen.main', 'tool.eraser']) {
       tools.push(await bench.timed(pressedIs(action), () => app.act(action)));
     }
   }
@@ -383,7 +385,7 @@ try {
   if (saved < 300) throw new Error(`only ${saved} strokes on the page after 300 saves`);
 
   // ----- row 12: the editor at rest, after a stroke and after a menu -----
-  await app.act('pen.1');
+  await app.act('pen.main');
   await app.session.stroke(
     'mouse',
     await app.onPage([0.2, 0.3, 0.4, 0.5].map((x, i) => ({ x, y: 0.1 + (i % 2) * 0.01 }))),

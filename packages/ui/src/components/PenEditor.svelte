@@ -1,15 +1,17 @@
 <!--
-  The pen editor: pen type, colour and width of one saved pen (plan: "Antippen des aktiven Stifts
-  öffnet Farbe, Breite, Werkzeug"). Used in the editor's pen popover and in Einstellungen. Every
-  change applies at once. Pen type and colour are content choices; the width slider is the one
-  control (counting rule for context surfaces).
-  Stiftart is one segmented control (four segments in one frame); the seven inks keep one row at
-  every width. In the popover the editor stays compact; in Einstellungen (`wide`) it takes the
-  width of its row and, from 560 px, splits into two columns: Stiftart beside Farbe and Breite;
-  from 660 px, Stiftart (four segments in a row) runs across the top over Farbe and Breite.
+  The editor of the Stift or the Textmarker (owner decision of 19 December 2026, editor.md
+  "Popovers and surfaces"; settings.md "Schreiben"). Used in the editor's popovers and in
+  Einstellungen. Every change applies at once. Stiftart and Farbe are content choices; the width
+  slider is the one control (counting rule for context surfaces).
+  The Stift: Stiftart (Füller, Kugelschreiber, Bleistift) as one segmented control in one row,
+  Farbe (the seven inks in one row at every width) and Breite. The Textmarker: the same frame and
+  order without Stiftart, with its five colours as their bright base colour (E8).
+  In the popover the editor stays compact; in Einstellungen (`wide`) it takes the width of its
+  row and, from 560 px, splits into two columns: Stiftart beside Farbe and Breite; from 660 px,
+  Stiftart runs across the top over Farbe and Breite.
 -->
 <script lang="ts">
-  import type { PenColour, PenPreset } from '@paigares/api';
+  import type { Highlighter, Pen, PenColour } from '@paigares/api';
   import { m } from '@paigares/i18n/messages';
   import { formatNumber } from '../lib/format';
   import type { Locale } from '../lib/locale';
@@ -17,73 +19,97 @@
     colourName,
     HIGHLIGHTERS,
     INKS,
+    PEN_KINDS,
     sameColour,
     toolIcon,
     toolName,
-    TOOLS,
     widthInMm,
     WIDTH_RANGE,
-    withTool,
+    withKind,
   } from '../lib/pens';
   import Icon from './Icon.svelte';
   import { swatchToken } from './swatch';
 
-  interface Props {
-    pen: PenPreset;
+  type Props = {
     locale: Locale;
-    onchange: (pen: PenPreset) => void;
     /** Einstellungen: fill the row, two columns when there is room, with the pressure note. */
     wide?: boolean;
-  }
+  } & (
+    | { pen: Pen; onpen: (pen: Pen) => void; highlighter?: never; onhighlighter?: never }
+    | {
+        highlighter: Highlighter;
+        onhighlighter: (highlighter: Highlighter) => void;
+        pen?: never;
+        onpen?: never;
+      }
+  );
 
-  let { pen, locale, onchange, wide = false }: Props = $props();
+  let props: Props = $props();
   const uid = $props.id();
 
-  const colours = $derived<PenColour[]>(
-    pen.tool === 'highlighter'
-      ? HIGHLIGHTERS.map((highlighter) => ({ highlighter }))
-      : INKS.map((ink) => ({ ink })),
+  const pen = $derived(props.pen);
+  const tool = $derived(props.pen ? props.pen.kind : 'highlighter');
+  const colour = $derived<PenColour>(
+    props.pen ? { ink: props.pen.ink } : { highlighter: props.highlighter.colour },
   );
-  const range = $derived(WIDTH_RANGE[pen.tool]);
-  const mm = $derived(formatNumber(widthInMm(pen.width), locale));
+  const width = $derived(props.pen ? props.pen.width : props.highlighter.width);
+  const colours = $derived<PenColour[]>(
+    props.pen ? INKS.map((ink) => ({ ink })) : HIGHLIGHTERS.map((highlighter) => ({ highlighter })),
+  );
+  const range = $derived(WIDTH_RANGE[tool]);
+  const mm = $derived(formatNumber(widthInMm(width), props.locale));
+
+  function pick(next: PenColour) {
+    if (props.pen && 'ink' in next) props.onpen({ ...props.pen, ink: next.ink });
+    else if (props.highlighter && 'highlighter' in next) {
+      props.onhighlighter({ ...props.highlighter, colour: next.highlighter });
+    }
+  }
+
+  function setWidth(next: number) {
+    if (props.pen) props.onpen({ ...props.pen, width: next });
+    else props.onhighlighter({ ...props.highlighter, width: next });
+  }
 </script>
 
-<div class={['editor', { wide }]}>
+<div class={['editor', { wide: props.wide, marker: !pen }]}>
   <div class="body">
-    <fieldset class="type">
-      <legend>{m.pen_type()}</legend>
-      <div class="tools">
-        {#each TOOLS as tool (tool)}
-          <label class={['tool', { checked: tool === pen.tool }]} data-place="row">
-            <input
-              type="radio"
-              name="{uid}-tool"
-              checked={tool === pen.tool}
-              onchange={() => onchange(withTool(pen, tool))}
-            />
-            <Icon name={toolIcon(tool)} size="menu" />
-            <span>{toolName(tool)}</span>
-          </label>
-        {/each}
-      </div>
-      {#if wide && pen.tool === 'fountain'}<p class="note">{m.pen_pressure_note()}</p>{/if}
-    </fieldset>
+    {#if pen}
+      <fieldset class="type">
+        <legend>{m.pen_type()}</legend>
+        <div class="kinds">
+          {#each PEN_KINDS as kind (kind)}
+            <label class={['kind', { checked: kind === pen.kind }]} data-place="row">
+              <input
+                type="radio"
+                name="{uid}-kind"
+                checked={kind === pen.kind}
+                onchange={() => props.onpen?.(withKind(pen, kind))}
+              />
+              <Icon name={toolIcon(kind)} size="menu" />
+              <span>{toolName(kind)}</span>
+            </label>
+          {/each}
+        </div>
+        {#if props.wide && pen.kind === 'fountain'}<p class="note">{m.pen_pressure_note()}</p>{/if}
+      </fieldset>
+    {/if}
 
     <fieldset class="colour">
       <!-- No colour name beside the heading: the chosen swatch shows it, and the default's name
            "Tinte" read as a second heading (fresh beauty round of 13 December 2026). -->
       <legend>{m.action_colour()}</legend>
       <div class="swatches">
-        {#each colours as colour (JSON.stringify(colour))}
+        {#each colours as option (JSON.stringify(option))}
           <label class="swatch" data-place="row">
             <input
               type="radio"
               name="{uid}-colour"
-              aria-label={colourName(colour)}
-              checked={sameColour(colour, pen.colour)}
-              onchange={() => onchange({ ...pen, colour })}
+              aria-label={colourName(option)}
+              checked={sameColour(option, colour)}
+              onchange={() => pick(option)}
             />
-            <span class="dot" style:background={swatchToken(colour)}></span>
+            <span class="dot" style:background={swatchToken(option)}></span>
           </label>
         {/each}
       </div>
@@ -98,10 +124,10 @@
         min={range.min}
         max={range.max}
         step={range.step}
-        value={pen.width}
+        value={width}
         aria-valuetext={m.pen_width_value({ mm })}
         data-place="context"
-        onchange={(event) => onchange({ ...pen, width: Number(event.currentTarget.value) })}
+        onchange={(event) => setWidth(Number(event.currentTarget.value))}
       />
     </div>
   </div>
@@ -115,15 +141,16 @@
 
   .editor {
     width: min(calc(100vw - 2 * var(--space-24)), calc(var(--space-64) * 5));
+    container-type: inline-size;
   }
 
   .editor.wide {
     width: auto;
-    container-type: inline-size;
   }
 
   /* Two columns where the row is wide enough: Stiftart on the left, Farbe and Breite on the
-     right, so the open card is not half empty. */
+     right, so the open card is not half empty. The Textmarker has no Stiftart: its colours and
+     width share the row instead. */
   @container (min-width: 560px) {
     .wide .body {
       grid-template-columns: 1fr 1fr;
@@ -131,12 +158,24 @@
       align-items: start;
     }
 
-    .wide .type {
+    .wide:not(.marker) .type {
       grid-row: span 2;
+    }
+
+    .wide:not(.marker) .kinds {
+      grid-template-columns: 1fr;
+    }
+
+    .wide:not(.marker) .kind {
+      justify-content: flex-start;
+    }
+
+    .wide:not(.marker) .kind:nth-child(n + 2) {
+      box-shadow: inset 0 1px 0 var(--border);
     }
   }
 
-  /* Where the four pen types fit in one row, Stiftart runs across the top and Farbe and Breite
+  /* Where the three kinds fit in one row, Stiftart runs across the top and Farbe and Breite
      share the row below, so both columns end together and no empty band stays under Stiftart. */
   @container (min-width: 660px) {
     .wide .type {
@@ -144,11 +183,15 @@
       grid-row: auto;
     }
 
-    .wide .tools {
-      grid-template-columns: repeat(4, 1fr);
+    .wide:not(.marker) .kinds {
+      grid-template-columns: repeat(3, 1fr);
     }
 
-    .wide .tool:nth-child(n + 2) {
+    .wide:not(.marker) .kind {
+      justify-content: center;
+    }
+
+    .wide:not(.marker) .kind:nth-child(n + 2) {
       box-shadow: inset 1px 0 0 var(--border);
     }
   }
@@ -175,48 +218,54 @@
     font-variant-numeric: tabular-nums;
   }
 
-  /* One segmented control: one frame, hairlines between the four segments (two by two). */
-  .tools {
+  /* One segmented control in one row: one frame, hairlines between the three segments. Each
+     segment is as wide as its name needs, so "Kugelschreiber" fits next to the others down to a
+     360 px phone; the icons join where the row has room for them. */
+  .kinds {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: auto auto auto;
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-control);
     overflow: hidden;
   }
 
-  .tool {
+  .kind {
     position: relative;
     display: flex;
     align-items: center;
+    justify-content: center;
     gap: var(--space-8);
     min-height: var(--size-target);
     padding: 0 var(--space-12);
     font: var(--type-label);
+    white-space: nowrap;
     cursor: pointer;
   }
 
+  /* The popover and a phone's row have room for the three names only; the bar's button shows
+     the kind's icon. */
+  .kind :global(.icon) {
+    display: none;
+  }
+
+  @container (min-width: 400px) {
+    .kind :global(.icon) {
+      display: block;
+    }
+  }
+
   /* Hairlines drawn inside the segments, so every segment keeps a full target. */
-  .tool:nth-child(2) {
+  .kind:nth-child(n + 2) {
     box-shadow: inset 1px 0 0 var(--border);
   }
 
-  .tool:nth-child(3) {
-    box-shadow: inset 0 1px 0 var(--border);
-  }
-
-  .tool:nth-child(4) {
-    box-shadow:
-      inset 1px 0 0 var(--border),
-      inset 0 1px 0 var(--border);
-  }
-
-  .tool.checked {
+  .kind.checked {
     background: var(--accent-soft);
     color: var(--accent);
   }
 
   @media (hover: hover) and (pointer: fine) {
-    .tool:not(.checked):hover {
+    .kind:not(.checked):hover {
       background: var(--hover-overlay);
     }
   }
@@ -229,7 +278,7 @@
     cursor: pointer;
   }
 
-  .tool:has(input:focus-visible) {
+  .kind:has(input:focus-visible) {
     outline: var(--focus-width) solid var(--focus);
     outline-offset: calc(var(--focus-width) * -1);
   }
@@ -245,6 +294,15 @@
     display: flex;
     flex-wrap: nowrap;
     margin-inline: calc(var(--space-12) * -1);
+  }
+
+  /* Narrower than seven full targets (Einstellungen inside its card on a 360 px phone): the
+     inks wrap into a second row rather than shrink below 48 px. The popover is wide enough
+     down to 360 px. */
+  @container (max-width: 311px) {
+    .swatches {
+      flex-wrap: wrap;
+    }
   }
 
   .swatch {

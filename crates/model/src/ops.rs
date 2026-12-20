@@ -691,16 +691,119 @@ pub enum Language {
     En,
 }
 
-/// One of the four saved pens: tool, colour and width in one button.
+/// A stroke style: tool, colour and width. The ink engine draws with it, and Test 1 stored its
+/// four saved pens in this form (the private document's `prefs.presets`, read once more for
+/// [`pens_from_presets`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct PenPreset {
-    /// Füller, Kugelschreiber, Bleistift or Marker.
+    /// Füller, Kugelschreiber, Bleistift or Textmarker.
     pub tool: Tool,
-    /// Its colour: an ink, or a highlighter colour for the Marker.
+    /// Its colour: an ink, or a highlighter colour for the Textmarker.
     pub colour: PenColour,
     /// Width in 0.01 page units (an A4 page is 1000 units wide).
     pub width: u16,
+}
+
+/// The kind of the Stift. The highlighter is not one of them: it is the Textmarker, a tool of its
+/// own (owner decision of 19 December 2026, plan "Stift und Textmarker").
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub enum PenKind {
+    /// Füller: its width follows the pen's pressure.
+    #[default]
+    Fountain,
+    /// Kugelschreiber.
+    Ballpoint,
+    /// Bleistift: notes to self, never typeset.
+    Pencil,
+}
+
+impl PenKind {
+    /// The stroke tool of this kind.
+    pub const fn tool(self) -> Tool {
+        match self {
+            PenKind::Fountain => Tool::Fountain,
+            PenKind::Ballpoint => Tool::Ballpoint,
+            PenKind::Pencil => Tool::Pencil,
+        }
+    }
+
+    /// The kind of a stroke tool; `None` for the highlighter.
+    pub const fn of(tool: Tool) -> Option<PenKind> {
+        match tool {
+            Tool::Fountain => Some(PenKind::Fountain),
+            Tool::Ballpoint => Some(PenKind::Ballpoint),
+            Tool::Pencil => Some(PenKind::Pencil),
+            Tool::Highlighter => None,
+        }
+    }
+}
+
+/// The Stift: kind, ink and width. One tap in the bar, key 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Pen {
+    /// Füller, Kugelschreiber or Bleistift.
+    pub kind: PenKind,
+    /// One of the inks.
+    pub ink: InkId,
+    /// Width in 0.01 page units (an A4 page is 1000 units wide).
+    pub width: u16,
+}
+
+impl Default for Pen {
+    /// Füller in Tinte, 0.5 mm.
+    fn default() -> Pen {
+        Pen {
+            kind: PenKind::Fountain,
+            ink: InkId::Ink,
+            width: 240,
+        }
+    }
+}
+
+impl Pen {
+    /// The stroke style the ink engine draws with.
+    pub const fn style(self) -> PenPreset {
+        PenPreset {
+            tool: self.kind.tool(),
+            colour: PenColour::Ink(self.ink),
+            width: self.width,
+        }
+    }
+}
+
+/// The Textmarker: colour and width. One tap in the bar, key 2.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct Highlighter {
+    /// One of the five highlighter colours.
+    pub colour: HighlighterId,
+    /// Width in 0.01 page units (an A4 page is 1000 units wide).
+    pub width: u16,
+}
+
+impl Default for Highlighter {
+    /// Gelb, 5 mm.
+    fn default() -> Highlighter {
+        Highlighter {
+            colour: HighlighterId::Yellow,
+            width: 2400,
+        }
+    }
+}
+
+impl Highlighter {
+    /// The stroke style the ink engine draws with.
+    pub const fn style(self) -> PenPreset {
+        PenPreset {
+            tool: Tool::Highlighter,
+            colour: PenColour::Highlighter(self.colour),
+            width: self.width,
+        }
+    }
 }
 
 /// What the eraser takes.
@@ -796,8 +899,8 @@ pub enum PenHelper {
     Off,
 }
 
-/// The preferences. The person's own ones (appearance, themes, pens, eraser, gestures, handedness)
-/// live in the private document and sync later; the device's ones (language, finger mode, pen
+/// The preferences. The person's own ones (appearance, themes, Stift and Textmarker, eraser,
+/// gestures, handedness) live in the private document and sync later; the device's ones (language, finger mode, pen
 /// helper, pen seen, who reads the handwriting, the Reinschrift panel, the export format) stay
 /// on this device.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -811,8 +914,10 @@ pub struct Prefs {
     pub theme_dark: String,
     /// The UI language (device).
     pub language: Language,
-    /// The four saved pens.
-    pub pens: [PenPreset; 4],
+    /// The Stift.
+    pub pen: Pen,
+    /// The Textmarker.
+    pub highlighter: Highlighter,
     /// The eraser.
     pub eraser: EraserPrefs,
     /// Gestures.
@@ -837,36 +942,16 @@ pub struct Prefs {
 }
 
 impl Default for Prefs {
-    /// The plan's defaults: Füller in Tinte, gelber Marker, blauer Füller, feiner roter
-    /// Kugelschreiber; Paigares Hell and Dunkel; everything else on its default.
+    /// The plan's defaults: the Stift a Füller in Tinte, the Textmarker yellow; Paigares Hell
+    /// and Dunkel; everything else on its default.
     fn default() -> Prefs {
         Prefs {
             appearance: Appearance::Auto,
             theme_light: "paigares-light".to_owned(),
             theme_dark: "paigares-dark".to_owned(),
             language: Language::System,
-            pens: [
-                PenPreset {
-                    tool: Tool::Fountain,
-                    colour: PenColour::Ink(InkId::Ink),
-                    width: 240,
-                },
-                PenPreset {
-                    tool: Tool::Highlighter,
-                    colour: PenColour::Highlighter(HighlighterId::Yellow),
-                    width: 2400,
-                },
-                PenPreset {
-                    tool: Tool::Fountain,
-                    colour: PenColour::Ink(InkId::Blue),
-                    width: 240,
-                },
-                PenPreset {
-                    tool: Tool::Ballpoint,
-                    colour: PenColour::Ink(InkId::Red),
-                    width: 160,
-                },
-            ],
+            pen: Pen::default(),
+            highlighter: Highlighter::default(),
             eraser: EraserPrefs::default(),
             gestures: Gestures::default(),
             handedness: Handedness::Right,
@@ -878,6 +963,32 @@ impl Default for Prefs {
             export_format: ExportFormat::StudyPdf,
         }
     }
+}
+
+/// Test 1's four saved pens as the Stift and the Textmarker (owner decision of 19 December 2026,
+/// plan "Stift und Textmarker"): the Stift takes the first saved pen that is not a Marker, the
+/// Textmarker the first Marker. A preset whose colour does not fit its tool is skipped, and
+/// whichever finds none is `None`, so it keeps its default. The other presets are dropped;
+/// strokes keep their own tool and colour, so no ink changes.
+pub fn pens_from_presets(presets: &[PenPreset]) -> (Option<Pen>, Option<Highlighter>) {
+    let pen = presets
+        .iter()
+        .find_map(|p| match (PenKind::of(p.tool), p.colour) {
+            (Some(kind), PenColour::Ink(ink)) => Some(Pen {
+                kind,
+                ink,
+                width: p.width,
+            }),
+            _ => None,
+        });
+    let highlighter = presets.iter().find_map(|p| match (p.tool, p.colour) {
+        (Tool::Highlighter, PenColour::Highlighter(colour)) => Some(Highlighter {
+            colour,
+            width: p.width,
+        }),
+        _ => None,
+    });
+    (pen, highlighter)
 }
 
 /// Reads the preferences.
@@ -901,9 +1012,12 @@ pub struct PrefsSet {
     /// The UI language.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub language: Option<Language>,
-    /// The four pens, all at once.
+    /// The Stift.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pens: Option<[PenPreset; 4]>,
+    pub pen: Option<Pen>,
+    /// The Textmarker.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub highlighter: Option<Highlighter>,
     /// The eraser.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub eraser: Option<EraserPrefs>,
@@ -945,7 +1059,8 @@ impl PrefsSet {
             theme_light,
             theme_dark,
             language,
-            pens,
+            pen,
+            highlighter,
             eraser,
             gestures,
             handedness,
@@ -1807,7 +1922,8 @@ mod tests {
     #[test]
     fn prefs_defaults_and_patch() {
         let mut prefs = Prefs::default();
-        assert_eq!(prefs.pens[1].tool, Tool::Highlighter);
+        assert_eq!(prefs.pen.style().tool, Tool::Fountain);
+        assert_eq!(prefs.highlighter.style().tool, Tool::Highlighter);
         let patch: PrefsSet =
             serde_json::from_value(json!({"handedness": "left", "language": "en"})).unwrap();
         patch.apply(&mut prefs);
@@ -1834,6 +1950,99 @@ mod tests {
         );
         let round: Prefs = serde_json::from_value(serde_json::to_value(&prefs).unwrap()).unwrap();
         assert_eq!(round, prefs);
+    }
+
+    #[test]
+    fn the_four_saved_pens_become_the_stift_and_the_textmarker() {
+        let preset = |tool, colour, width| PenPreset {
+            tool,
+            colour,
+            width,
+        };
+        let ink = |i| PenColour::Ink(i);
+        let hl = |h| PenColour::Highlighter(h);
+        // Test 1's defaults: Füller Tinte, gelber Marker, blauer Füller, roter Kugelschreiber.
+        let defaults = [
+            preset(Tool::Fountain, ink(InkId::Ink), 240),
+            preset(Tool::Highlighter, hl(HighlighterId::Yellow), 2400),
+            preset(Tool::Fountain, ink(InkId::Blue), 240),
+            preset(Tool::Ballpoint, ink(InkId::Red), 160),
+        ];
+        assert_eq!(
+            pens_from_presets(&defaults),
+            (Some(Pen::default()), Some(Highlighter::default()))
+        );
+        // The first that is not a Marker, the first Marker; a preset whose colour does not fit
+        // its tool is skipped.
+        let changed = [
+            preset(Tool::Highlighter, hl(HighlighterId::Pink), 3000),
+            preset(Tool::Pencil, hl(HighlighterId::Green), 200),
+            preset(Tool::Pencil, ink(InkId::Grey), 300),
+            preset(Tool::Highlighter, hl(HighlighterId::Blue), 1200),
+        ];
+        assert_eq!(
+            pens_from_presets(&changed),
+            (
+                Some(Pen {
+                    kind: PenKind::Pencil,
+                    ink: InkId::Grey,
+                    width: 300,
+                }),
+                Some(Highlighter {
+                    colour: HighlighterId::Pink,
+                    width: 3000,
+                })
+            )
+        );
+        // No Marker among them: the Textmarker keeps its default; no pen at all: the Stift does.
+        let no_marker = [preset(Tool::Ballpoint, ink(InkId::Red), 160); 4];
+        assert_eq!(
+            pens_from_presets(&no_marker).1,
+            None,
+            "the Textmarker stays yellow"
+        );
+        let only_markers = [preset(Tool::Highlighter, hl(HighlighterId::Orange), 2000); 4];
+        assert_eq!(pens_from_presets(&only_markers).0, None);
+    }
+
+    #[test]
+    fn the_stift_and_the_textmarker_as_json_and_as_strokes() {
+        let prefs = Prefs::default();
+        let v = serde_json::to_value(&prefs).unwrap();
+        assert_eq!(
+            v["pen"],
+            json!({"kind": "fountain", "ink": "ink", "width": 240})
+        );
+        assert_eq!(v["highlighter"], json!({"colour": "yellow", "width": 2400}));
+        assert!(v.get("pens").is_none());
+        let pencil = Pen {
+            kind: PenKind::Pencil,
+            ink: InkId::Violet,
+            width: 200,
+        };
+        assert_eq!(
+            pencil.style(),
+            PenPreset {
+                tool: Tool::Pencil,
+                colour: PenColour::Ink(InkId::Violet),
+                width: 200,
+            }
+        );
+        assert_eq!(
+            Highlighter::default().style().colour,
+            PenColour::Highlighter(HighlighterId::Yellow)
+        );
+        for tool in Tool::ALL {
+            match PenKind::of(tool) {
+                Some(kind) => assert_eq!(kind.tool(), tool),
+                None => assert_eq!(tool, Tool::Highlighter),
+            }
+        }
+        // A Marker is no Stift kind: the core never receives one as the Stift.
+        let marker: Result<PrefsSet, _> = serde_json::from_value(
+            json!({"pen": {"kind": "highlighter", "ink": "ink", "width": 1}}),
+        );
+        assert!(marker.is_err());
     }
 
     #[test]

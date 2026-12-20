@@ -1,13 +1,13 @@
 // Fresh beauty round of 13 December 2026, loop 0 of the editor: on expanded the course name in
 // ‹ pushed the pens (M targets) to a different x in every course. The way back now has a fixed
-// width and truncates the name, so Stift 1 starts at the same x whatever the course is called.
+// width and truncates the name, so the Stift starts at the same x whatever the course is called.
 
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { editorReady } from './editor-probe';
 
 test.use({ locale: 'de-DE' });
 
-/** Opens a fresh course called `name` and returns where Stift 1 starts. */
+/** Opens a fresh course called `name` and returns where the Stift starts. */
 async function penStart(
   browser: Browser,
   baseURL: string,
@@ -21,13 +21,13 @@ async function penStart(
   await page.getByLabel('Name des Kurses').press('Enter');
   await editorReady(page);
   await expect(page.locator('.back-named')).toBeVisible();
-  const box = await page.locator('[data-action="pen.1"]').boundingBox();
+  const box = await page.locator('[data-action="pen.main"]').boundingBox();
   await page.close();
-  if (!box) throw new Error('no Stift 1');
+  if (!box) throw new Error('no Stift');
   return box.x;
 }
 
-test('Stift 1 starts at the same x in a short and a long course name at 1280x800', async ({
+test('the Stift starts at the same x in a short and a long course name at 1280x800', async ({
   browser,
   baseURL,
 }) => {
@@ -59,7 +59,7 @@ for (const touch of [true, false]) {
       .locator('.bar [data-place="bar"]:not(.back-named)')
       .evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().height)));
     await page.close();
-    expect(sizes.length).toBeGreaterThanOrEqual(8);
+    expect(sizes.length).toBeGreaterThanOrEqual(6);
     expect(new Set(sizes)).toEqual(new Set([touch ? 48 : 40]));
   });
 }
@@ -67,7 +67,7 @@ for (const touch of [true, false]) {
 // Loop 1 of the fresh round: the upright tablet (800x1280) showed only ‹, so the editor did not
 // say which course it belongs to. The plan's tablet bar reads "[‹ ThI]": the name now shows on
 // medium too, in the same fixed width, so the pens keep their x in every course.
-test('Stift 1 starts at the same x in a short and a long course name at 800x1280', async ({
+test('the Stift starts at the same x in a short and a long course name at 800x1280', async ({
   browser,
   baseURL,
 }) => {
@@ -171,7 +171,7 @@ test('the pen and eraser popovers head their choices plainly', async ({ page }) 
     .first()
     .click();
   await expect(page.locator('.stage')).toHaveAttribute('aria-busy', 'false');
-  await page.locator('[data-action="pen.1"]').click();
+  await page.locator('[data-action="pen.main"]').click();
   const dialog = page.getByRole('dialog');
   await expect(dialog.locator('.colour legend')).toHaveText('Farbe');
   await page.keyboard.press('Escape');
