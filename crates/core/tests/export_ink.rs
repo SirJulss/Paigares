@@ -463,3 +463,27 @@ fn a_picture_that_does_not_decode_is_a_frame_and_the_export_goes_on() {
     };
     assert!(!has_image(&read_all(&w, job, size)));
 }
+
+/// Review of the first build: a job waited the whole minute for slides nobody could render.
+#[test]
+fn without_a_window_that_listens_the_job_does_not_wait_for_slides() {
+    let dir = tempfile::tempdir().unwrap();
+    let w = World::new();
+    w.core.set_export_slide_wait(Duration::from_secs(60));
+    let l = lecture(&w, dir.path());
+    let t0 = Instant::now();
+    let job = run(&w, &l, ExportFormat::InkPdf, memory("x.pdf"));
+    let pdf = loop {
+        let mut r = Request::json(
+            "export.read",
+            serde_json::json!({ "job": job, "offset": 0, "len": 1 << 20 }),
+        );
+        r.owner = Some(WINDOW.into());
+        if let Ok(reply) = w.core.request(&r) {
+            break reply.into_bytes();
+        }
+        assert!(t0.elapsed() < Duration::from_secs(30), "the job waited");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(pdf.starts_with(b"%PDF-") && !has_image(&pdf));
+}

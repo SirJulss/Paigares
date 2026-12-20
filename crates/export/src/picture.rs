@@ -21,8 +21,8 @@ pub struct Picture {
 /// PDF import allows, 8 widths) in RGBA, with room for the decoder's own buffers.
 pub const DECODE_BYTES_MAX: usize = 96 << 20;
 
-/// Decodes a PNG into RGBA, or `None` if it is not a whole, readable PNG within
-/// [`DECODE_BYTES_MAX`].
+/// Decodes a PNG into RGBA, or `None` if it is not a whole, readable PNG whose picture and the
+/// decoder's buffers each fit [`DECODE_BYTES_MAX`].
 pub fn decode_png(bytes: &[u8]) -> Option<Picture> {
     let mut decoder = Decoder::new_with_limits(
         Cursor::new(bytes),
@@ -32,7 +32,12 @@ pub fn decode_png(bytes: &[u8]) -> Option<Picture> {
     );
     decoder.set_transformations(Transformations::normalize_to_color8());
     let mut reader = decoder.read_info().ok()?;
-    let mut buf = vec![0; reader.output_buffer_size()?];
+    // The decoder's limit does not count the buffer the picture goes into.
+    let size = reader.output_buffer_size()?;
+    if size > DECODE_BYTES_MAX {
+        return None;
+    }
+    let mut buf = vec![0; size];
     let info = reader.next_frame(&mut buf).ok()?;
     let (width, height) = (info.width, info.height);
     let pixels = (width as usize).checked_mul(height as usize)?;

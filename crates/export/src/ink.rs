@@ -162,12 +162,14 @@ pub fn svg(lines: &[InkLine], frame: PageRect) -> String {
 }
 
 /// The strokes as a PDF of one page the size of `frame` (1 page unit = 1 pt), for the figures of
-/// the LaTeX project. Uncompressed, no fonts, nothing but filled paths.
+/// the LaTeX project. Uncompressed, no fonts, nothing but filled paths; each stroke at its
+/// opacity ([`paint`]), a highlighter multiplied as on screen.
 pub fn pdf(lines: &[InkLine], frame: PageRect) -> Vec<u8> {
     let mut content = String::new();
     let mut ordered: Vec<&InkLine> = lines.iter().collect();
     ordered.sort_by_key(|l| l.stroke.tool != Tool::Highlighter);
-    let mut translucent = false;
+    // One graphics state per opacity and blend mode in use, named /G0, /G1 and so on.
+    let mut states: Vec<(String, bool)> = Vec::new();
     for line in ordered {
         let poly = polygon(line);
         if poly.len() < 3 {
@@ -175,13 +177,12 @@ pub fn pdf(lines: &[InkLine], frame: PageRect) -> Vec<u8> {
         }
         let (rgb, alpha) = paint(line);
         let [r, g, b] = rgb.map(|v| f32::from(v) / 255.0);
-        if alpha < 1.0 {
-            translucent = true;
-            content.push_str("/H gs ");
-        } else {
-            content.push_str("/I gs ");
-        }
-        let _ = write!(content, "{r:.3} {g:.3} {b:.3} rg ");
+        let state = (format!("{:.3}", alpha.clamp(0.0, 1.0)), under(line));
+        let n = states.iter().position(|s| *s == state).unwrap_or_else(|| {
+            states.push(state);
+            states.len() - 1
+        });
+        let _ = write!(content, "/G{n} gs {r:.3} {g:.3} {b:.3} rg ");
         for (i, (x, y)) in poly.iter().enumerate() {
             let px = x - f64::from(frame.x);
             let py = f64::from(frame.y + frame.h) - y;
@@ -190,11 +191,13 @@ pub fn pdf(lines: &[InkLine], frame: PageRect) -> Vec<u8> {
         }
         content.push_str("h f\n");
     }
-    let states = if translucent {
-        "/ExtGState << /I << /ca 1 >> /H << /ca 0.35 >> >>"
-    } else {
-        "/ExtGState << /I << /ca 1 >> /H << /ca 1 >> >>"
-    };
+    let mut states_dict = String::from("/ExtGState <<");
+    for (n, (alpha, multiply)) in states.iter().enumerate() {
+        let blend = if *multiply { "/Multiply" } else { "/Normal" };
+        let _ = write!(states_dict, " /G{n} << /ca {alpha} /BM {blend} >>");
+    }
+    states_dict.push_str(" >>");
+    let states = states_dict;
     let objects = [
         "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
@@ -272,6 +275,9 @@ mod tests {
         assert!(text.starts_with("%PDF-1.4"));
         assert!(text.contains("/MediaBox [0 0 52.00 17.00]"));
         assert!(text.contains(" h f"));
+        // The highlighter at its theme opacity, multiplied; the ink opaque.
+        assert!(text.contains("/ca 0.790 /BM /Multiply"), "{text}");
+        assert!(text.contains("/ca 1.000 /BM /Normal"), "{text}");
         assert!(text.ends_with("%%EOF\n"));
         // The cross-reference table points at the objects (byte offsets, not characters).
         let xref = pdf.windows(6).position(|w| w == b"\nxref\n").unwrap() + 1;

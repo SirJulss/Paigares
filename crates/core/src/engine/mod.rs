@@ -1239,6 +1239,13 @@ impl Engine {
         }
     }
 
+    /// Whether the window `owner` (any, for `None`) listens to `topic`.
+    pub(crate) fn listens(&self, owner: Option<&str>, topic: &Topic) -> bool {
+        self.subs.iter().any(|s| {
+            s.topics.contains(topic) && owner.is_none_or(|o| s.owner.as_deref() == Some(o))
+        })
+    }
+
     fn deliver(&self, events: &[Event]) {
         for event in events {
             let topic = event.topic();
