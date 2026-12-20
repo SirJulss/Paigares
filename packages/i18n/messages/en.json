@@ -45,7 +45,7 @@
   "action_photo_save": "Save photo",
   "action_rate_again": "Again",
   "action_rate_good": "Got it",
-  "action_read_as": "Read as",
+  "action_read_as": "Read as…",
   "action_retry": "Try again",
   "action_search": "Search",
   "action_server_connect": "Connect home server",
@@ -334,5 +334,175 @@
   "view_show_typeset": "Show typeset",
   "view_split": "Split",
   "view_typeset": "Typeset",
-  "zoom_label": "Zoom {percent}%"
+  "zoom_label": "Zoom {percent}%",
+  "action_typeset": "Typeset",
+  "typeset_description": "LaTeX from your handwriting",
+  "typeset_title": "Typeset",
+  "action_typeset_fullscreen": "Full screen",
+  "action_typeset_fullscreen_exit": "Exit full screen",
+  "typeset_to_check": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Check 1 reading",
+        "countPlural=other": "Check {count} readings"
+      }
+    }
+  ],
+  "typeset_all_blocks": "All blocks",
+  "typeset_nothing_to_check": "Nothing left to check.",
+  "typeset_empty": "Nothing to read yet. Write on the page and the typeset text follows.",
+  "typeset_error": "The typeset view can’t be shown right now. Your handwriting is safe.",
+  "typeset_no_reader": "No device is reading your handwriting right now. The blocks are waiting.",
+  "action_open_settings": "Open settings",
+  "typeset_model_needed": "To read, this device needs a model ({size}).",
+  "typeset_model_loading": "Downloading the model: {done} of {size}.",
+  "typeset_server_offline": "The home server can’t be reached. The blocks will be read once it answers.",
+  "typeset_blocks_label": "Blocks",
+  "block_reading": "being read",
+  "block_uncertain": "uncertain",
+  "block_parse_error": "This reading can’t be typeset.",
+  "block_unreadable": "This handwriting could not be read.",
+  "block_ink": "Handwriting of this block",
+  "block_alternatives": "Other readings",
+  "action_edit_latex": "Edit LaTeX",
+  "action_read_again": "Read again",
+  "action_block_next": "Next block",
+  "action_block_previous": "Previous block",
+  "latex_field_label": "LaTeX of this block",
+  "latex_preview_label": "Preview",
+  "error_correction_save": "The correction could not be saved. Try again.",
+  "error_reading_changed": "The reading has changed meanwhile. Check it again.",
+  "same_fix_offer": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Also fix the identical reading in this course",
+        "countPlural=other": "Also fix the {count} identical readings in this course"
+      }
+    }
+  ],
+  "typeset_corrected": "Reading corrected.",
+  "typeset_accepted": "Reading accepted.",
+  "typeset_fixed_same": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "1 identical reading fixed.",
+        "countPlural=other": "{count} identical readings fixed."
+      }
+    }
+  ],
+  "correction_ink_changed": "Handwriting changed since your correction",
+  "latex_error_unclosed": "A closing bracket is missing in line {line}.",
+  "latex_error_extra_brace": "Line {line} has one closing brace too many.",
+  "latex_error_unknown_command": "Line {line} has an unknown command: {name}",
+  "latex_error_unknown_environment": "Line {line} has an unknown environment: {name}",
+  "latex_error_missing_right": "The matching \\right is missing in line {line}.",
+  "latex_error_extra_right": "Line {line} has \\right without \\left.",
+  "latex_error_missing_end": "In line {line}, \\begin and \\end do not match.",
+  "latex_error_missing_group": "Line {line} needs an expression after ^ or _.",
+  "latex_error_stray_ampersand": "Line {line} has & outside a table or alignment.",
+  "latex_error_unclosed_dollar": "The closing $ is missing in line {line}.",
+  "latex_error_other": "Line {line} can’t be typeset.",
+  "block_type_paragraph": "Text",
+  "block_type_math": "Formula",
+  "block_type_heading": "Heading",
+  "block_type_definition": "Definition",
+  "block_type_theorem": "Theorem",
+  "block_type_proof": "Proof",
+  "block_type_example": "Example",
+  "block_type_remark": "Remark",
+  "block_type_code": "Code",
+  "action_export": "Export…",
+  "export_title": "Export {section}",
+  "export_format": "Format",
+  "export_study_pdf": "Study PDF",
+  "export_study_pdf_hint": "Typeset with an outline. Unchecked parts appear as handwriting.",
+  "export_ink_pdf": "Handwriting PDF",
+  "export_ink_pdf_hint": "Your ink on the paper, with slides underneath.",
+  "export_png": "Image (PNG)",
+  "export_png_hint": "One image file per page.",
+  "export_latex": "LaTeX project",
+  "export_latex_hint": "ZIP with the LaTeX files, compiles on Overleaf.",
+  "export_pages": "Pages",
+  "export_all": "Export everything",
+  "export_empty": "{section} is still empty. Write something first, then you can export it.",
+  "export_count": [
+    {
+      "declarations": ["input total", "input selected", "local totalPlural = total: plural"],
+      "selectors": ["totalPlural"],
+      "match": {
+        "totalPlural=one": "{selected} of 1 page",
+        "totalPlural=other": "{selected} of {total} pages"
+      }
+    }
+  ],
+  "export_page_selected": "Page {number}, selected",
+  "export_none_selected": "Choose at least one page.",
+  "export_unchecked": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "1 reading is unchecked and appears as handwriting.",
+        "countPlural=other": "{count} readings are unchecked and appear as handwriting."
+      }
+    }
+  ],
+  "action_check_first": "Check first",
+  "action_export_png": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Export image",
+        "countPlural=other": "Export {count} images"
+      }
+    }
+  ],
+  "action_export_latex": "Export LaTeX project",
+  "export_progress_title": "Exporting {section}",
+  "export_progress": "Page {done} of {total}",
+  "export_starting": "Starting export",
+  "toast_export_pdf": "PDF saved: {name}",
+  "toast_export_png": [
+    {
+      "declarations": ["input count", "input name", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Image saved: {name}",
+        "countPlural=other": "{count} images saved: {name}"
+      }
+    }
+  ],
+  "toast_export_latex": "LaTeX project saved: {name}",
+  "error_export_write": "The file could not be saved.",
+  "error_export_write_way": "Your notes are unchanged. Choose another folder or free up space.",
+  "error_export_typeset": "The study PDF could not be made.",
+  "error_export_typeset_latex": "The LaTeX project could not be made.",
+  "error_export_typeset_way": "Export the pages as a handwriting PDF.",
+  "action_export_ink_instead": "Export as handwriting PDF",
+  "error_export_other": "The export could not be finished.",
+  "error_export_other_way": "Your notes are unchanged. Try again.",
+  "error_export_page": [
+    {
+      "declarations": ["input count", "input pages", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Page {pages} could not be drawn. The other pages were exported.",
+        "countPlural=other": "Pages {pages} could not be drawn. The other pages were exported."
+      }
+    }
+  ],
+  "export_file_lecture": "{course}, {section}",
+  "export_file_ink": "{stem}, handwriting",
+  "export_file_page": "{stem}, page {number}",
+  "export_file_pages": "{stem}, pages",
+  "export_file_latex": "{stem}, LaTeX",
+  "action_typeset_check": "Check readings",
+  "error_export_running": "An export is already running. Wait until it is done."
 }

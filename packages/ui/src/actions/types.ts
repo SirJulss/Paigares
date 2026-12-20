@@ -90,7 +90,20 @@ export interface ActionContext {
   hasItems?: boolean;
   /** Editor: strokes were copied, so Einfügen has something to paste. */
   hasClipboard?: boolean;
+  /**
+   * Editor: the Reinschrift panel (docs/screens/latex-panel.md). `open` is Beides, `full` its
+   * Vollbild, `sheet` the full-screen sheet of compact and narrow medium windows (no Vollbild
+   * there); absent while it is closed (Handschrift).
+   */
+  panel?: 'open' | 'full' | 'sheet';
 }
+
+/**
+ * Where focus has to be for a key without a modifier to act (editor.md, "Keyboard map"): on the
+ * page (anywhere outside the Reinschrift panel) or in the panel. Keys with Mod or Alt act
+ * everywhere, and no key without a modifier acts in a text field.
+ */
+export type KeyScope = 'page' | 'panel';
 
 /** A value, or a function of the context for values that differ by screen or state. */
 export type Resolvable<T> = T | ((ctx: ActionContext) => T);
@@ -108,6 +121,8 @@ export interface Action {
   icon?: IconName;
   /** Platform-neutral: `Mod` is Ctrl, or ⌘ on macOS. Single letters work while the page has focus. */
   shortcut?: string;
+  /** Where a shortcut without a modifier acts; the page by default ({@link KeyScope}). */
+  keys?: readonly KeyScope[];
   scope: Scope;
   /** How often it is used. A function where it differs by screen (Suchen is L on phones). */
   frequency: Resolvable<Frequency>;
@@ -125,6 +140,16 @@ export interface Action {
 export interface RestState {
   name: string;
   ctx: ActionContext;
+}
+
+/** Whether a shortcut has no modifier, so it acts only in its {@link KeyScope}s. */
+export function plainKey(shortcut: string): boolean {
+  return !/(^|\+)(Mod|Alt)\+/.test(shortcut);
+}
+
+/** The key scopes of an action's shortcut: the page unless it says otherwise. */
+export function keyScopes(action: Action): readonly KeyScope[] {
+  return action.keys ?? ['page'];
 }
 
 /** Resolves a {@link Resolvable} for a context. */

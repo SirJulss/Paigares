@@ -45,7 +45,7 @@
   "action_photo_save": "Foto speichern",
   "action_rate_again": "Nochmal",
   "action_rate_good": "Gewusst",
-  "action_read_as": "Lesen als",
+  "action_read_as": "Lesen als…",
   "action_retry": "Erneut versuchen",
   "action_search": "Suchen",
   "action_server_connect": "Mit Heimserver verbinden",
@@ -334,5 +334,175 @@
   "view_show_typeset": "Reinschrift anzeigen",
   "view_split": "Beides",
   "view_typeset": "Reinschrift",
-  "zoom_label": "Zoom {percent} %"
+  "zoom_label": "Zoom {percent} %",
+  "action_typeset": "Reinschrift",
+  "typeset_description": "LaTeX aus deiner Handschrift",
+  "typeset_title": "Reinschrift",
+  "action_typeset_fullscreen": "Vollbild",
+  "action_typeset_fullscreen_exit": "Vollbild beenden",
+  "typeset_to_check": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "1 Lesart prüfen",
+        "countPlural=other": "{count} Lesarten prüfen"
+      }
+    }
+  ],
+  "typeset_all_blocks": "Alle Blöcke",
+  "typeset_nothing_to_check": "Nichts mehr zu prüfen.",
+  "typeset_empty": "Noch nichts zu lesen. Schreib auf die Seite, die Reinschrift folgt.",
+  "typeset_error": "Die Reinschrift lässt sich gerade nicht zeigen. Deine Handschrift ist sicher.",
+  "typeset_no_reader": "Kein Gerät liest deine Handschrift gerade. Die Blöcke warten.",
+  "action_open_settings": "Einstellungen öffnen",
+  "typeset_model_needed": "Zum Lesen braucht dieses Gerät ein Modell ({size}).",
+  "typeset_model_loading": "Das Modell wird geladen: {done} von {size}.",
+  "typeset_server_offline": "Der Heimserver ist nicht erreichbar. Die Blöcke werden gelesen, sobald er antwortet.",
+  "typeset_blocks_label": "Blöcke",
+  "block_reading": "wird gelesen",
+  "block_uncertain": "unsicher",
+  "block_parse_error": "Diese Lesart lässt sich nicht setzen.",
+  "block_unreadable": "Diese Handschrift ließ sich nicht lesen.",
+  "block_ink": "Handschrift dieses Blocks",
+  "block_alternatives": "Andere Lesarten",
+  "action_edit_latex": "LaTeX bearbeiten",
+  "action_read_again": "Erneut lesen",
+  "action_block_next": "Nächster Block",
+  "action_block_previous": "Vorheriger Block",
+  "latex_field_label": "LaTeX dieses Blocks",
+  "latex_preview_label": "Vorschau",
+  "error_correction_save": "Die Korrektur ließ sich nicht speichern. Versuche es erneut.",
+  "error_reading_changed": "Die Lesart hat sich inzwischen geändert. Prüfe sie noch einmal.",
+  "same_fix_offer": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Auch die gleiche Lesart im Kurs korrigieren",
+        "countPlural=other": "Auch die {count} gleichen Lesarten im Kurs korrigieren"
+      }
+    }
+  ],
+  "typeset_corrected": "Lesart korrigiert.",
+  "typeset_accepted": "Lesart übernommen.",
+  "typeset_fixed_same": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "1 gleiche Lesart korrigiert.",
+        "countPlural=other": "{count} gleiche Lesarten korrigiert."
+      }
+    }
+  ],
+  "correction_ink_changed": "Handschrift seit deiner Korrektur geändert",
+  "latex_error_unclosed": "In Zeile {line} fehlt eine schließende Klammer.",
+  "latex_error_extra_brace": "In Zeile {line} steht eine schließende Klammer zu viel.",
+  "latex_error_unknown_command": "In Zeile {line} steht ein unbekannter Befehl: {name}",
+  "latex_error_unknown_environment": "In Zeile {line} steht eine unbekannte Umgebung: {name}",
+  "latex_error_missing_right": "In Zeile {line} fehlt das passende \\right.",
+  "latex_error_extra_right": "In Zeile {line} steht \\right ohne \\left.",
+  "latex_error_missing_end": "In Zeile {line} passen \\begin und \\end nicht zusammen.",
+  "latex_error_missing_group": "In Zeile {line} fehlt nach ^ oder _ ein Ausdruck.",
+  "latex_error_stray_ampersand": "In Zeile {line} steht & außerhalb einer Tabelle oder Ausrichtung.",
+  "latex_error_unclosed_dollar": "In Zeile {line} fehlt das schließende $.",
+  "latex_error_other": "Zeile {line} lässt sich nicht setzen.",
+  "block_type_paragraph": "Text",
+  "block_type_math": "Formel",
+  "block_type_heading": "Überschrift",
+  "block_type_definition": "Definition",
+  "block_type_theorem": "Satz",
+  "block_type_proof": "Beweis",
+  "block_type_example": "Beispiel",
+  "block_type_remark": "Bemerkung",
+  "block_type_code": "Code",
+  "action_export": "Exportieren…",
+  "export_title": "{section} exportieren",
+  "export_format": "Format",
+  "export_study_pdf": "Lern-PDF",
+  "export_study_pdf_hint": "Reinschrift mit Gliederung. Ungeprüftes erscheint als Handschrift.",
+  "export_ink_pdf": "Handschrift-PDF",
+  "export_ink_pdf_hint": "Deine Tinte auf dem Papier, Folien darunter.",
+  "export_png": "Bild (PNG)",
+  "export_png_hint": "Eine Bilddatei pro Seite.",
+  "export_latex": "LaTeX-Projekt",
+  "export_latex_hint": "ZIP mit den LaTeX-Dateien, kompiliert auf Overleaf.",
+  "export_pages": "Seiten",
+  "export_all": "Alles exportieren",
+  "export_empty": "In {section} steht noch nichts. Schreib zuerst etwas, dann kannst du sie exportieren.",
+  "export_count": [
+    {
+      "declarations": ["input total", "input selected", "local totalPlural = total: plural"],
+      "selectors": ["totalPlural"],
+      "match": {
+        "totalPlural=one": "{selected} von 1 Seite",
+        "totalPlural=other": "{selected} von {total} Seiten"
+      }
+    }
+  ],
+  "export_page_selected": "Seite {number}, ausgewählt",
+  "export_none_selected": "Wähle mindestens eine Seite.",
+  "export_unchecked": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "1 Lesart ist ungeprüft und erscheint als Handschrift.",
+        "countPlural=other": "{count} Lesarten sind ungeprüft und erscheinen als Handschrift."
+      }
+    }
+  ],
+  "action_check_first": "Zuerst prüfen",
+  "action_export_png": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Bild exportieren",
+        "countPlural=other": "{count} Bilder exportieren"
+      }
+    }
+  ],
+  "action_export_latex": "LaTeX-Projekt exportieren",
+  "export_progress_title": "{section} exportieren",
+  "export_progress": "Seite {done} von {total}",
+  "export_starting": "Export startet",
+  "toast_export_pdf": "PDF gespeichert: {name}",
+  "toast_export_png": [
+    {
+      "declarations": ["input count", "input name", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Bild gespeichert: {name}",
+        "countPlural=other": "{count} Bilder gespeichert: {name}"
+      }
+    }
+  ],
+  "toast_export_latex": "LaTeX-Projekt gespeichert: {name}",
+  "error_export_write": "Die Datei ließ sich nicht speichern.",
+  "error_export_write_way": "Deine Notizen sind unverändert. Wähle einen anderen Ordner oder gib Speicher frei.",
+  "error_export_typeset": "Das Lern-PDF ließ sich nicht erstellen.",
+  "error_export_typeset_latex": "Das LaTeX-Projekt ließ sich nicht erstellen.",
+  "error_export_typeset_way": "Exportiere die Seiten als Handschrift-PDF.",
+  "action_export_ink_instead": "Als Handschrift-PDF exportieren",
+  "error_export_other": "Der Export ließ sich nicht abschließen.",
+  "error_export_other_way": "Deine Notizen sind unverändert. Versuche es erneut.",
+  "error_export_page": [
+    {
+      "declarations": ["input count", "input pages", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Seite {pages} ließ sich nicht zeichnen. Die übrigen Seiten sind exportiert.",
+        "countPlural=other": "Seiten {pages} ließen sich nicht zeichnen. Die übrigen Seiten sind exportiert."
+      }
+    }
+  ],
+  "export_file_lecture": "{course}, {section}",
+  "export_file_ink": "{stem}, Handschrift",
+  "export_file_page": "{stem}, Seite {number}",
+  "export_file_pages": "{stem}, Seiten",
+  "export_file_latex": "{stem}, LaTeX",
+  "action_typeset_check": "Lesarten prüfen",
+  "error_export_running": "Es läuft schon ein Export. Warte, bis er fertig ist."
 }

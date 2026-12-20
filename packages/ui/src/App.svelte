@@ -8,6 +8,7 @@
   import { provide } from './actions/handlers';
   import { shortcutAction } from './actions/run';
   import type { ActionContext } from './actions/types';
+  import ExportCard from './components/ExportCard.svelte';
   import ToastHost from './components/ToastHost.svelte';
   import type { Locale } from './lib/locale';
   import { app } from './lib/app.svelte';
@@ -70,4 +71,5 @@
   {/if}
 {/key}
 
+<ExportCard {locale} />
 <ToastHost />

@@ -218,14 +218,16 @@ event arrives, in the same task.
 
 ## View
 
-| Call                     | Effect                                                                                                                                                                                                                   |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `viewport()`             | `{ page, y, zoom, column, desk }`: the page at the top of the screen and the offset into it, for `position.set`; `desk` is the desk left, right and above the page in CSS px, for what the app pins to the page's corner |
-| `setZoom(zoom, x?, y?)`  | 0.25 to 6, around a point of the host in CSS px (default: its centre)                                                                                                                                                    |
-| `fitWidth()`             | The page width fills the host, with 16 px of desk on each side                                                                                                                                                           |
-| `scrollTo(page, y?)`     | That page (plus `y` units) to the top                                                                                                                                                                                    |
-| `reveal(page, rect?)`    | Scrolls as little as needed to show a `PageRect`: use it with `Location.rect` after undo and redo                                                                                                                        |
-| `thumbnail(page, width)` | `Promise<ImageBitmap \| HTMLCanvasElement>` of the page, `width` device px wide, for the page overview                                                                                                                   |
+| Call                      | Effect                                                                                                                                                                                                                   |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `viewport()`              | `{ page, y, zoom, column, desk }`: the page at the top of the screen and the offset into it, for `position.set`; `desk` is the desk left, right and above the page in CSS px, for what the app pins to the page's corner |
+| `setZoom(zoom, x?, y?)`   | 0.25 to 6, around a point of the host in CSS px (default: its centre)                                                                                                                                                    |
+| `fitWidth()`              | The page width fills the host, with 16 px of desk on each side                                                                                                                                                           |
+| `scrollTo(page, y?)`      | That page (plus `y` units) to the top                                                                                                                                                                                    |
+| `reveal(page, rect?)`     | Scrolls as little as needed to show a `PageRect`: use it with `Location.rect` after undo and redo                                                                                                                        |
+| `thumbnail(page, width)`  | `Promise<ImageBitmap \| HTMLCanvasElement>` of the page, `width` device px wide, for the page overview                                                                                                                   |
+| `crop(page, rect, width)` | The same for a `PageRect` of the page: the ink crop of a typeset block                                                                                                                                                   |
+| `screenRect(page, rect)`  | Where a `PageRect` of a page is on screen, in CSS px of the host, to mark it from the outside                                                                                                                            |
 
 A zoom of 1 shows the page at its physical size (5 mm of grid are 5 mm on a 96 dpi screen). The
 wheel scrolls, ctrl + wheel (and a trackpad pinch) zooms; fingers scroll and pinch. Pan and zoom

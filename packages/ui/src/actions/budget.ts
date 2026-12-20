@@ -3,7 +3,7 @@
 // a list of resting states, so the gate needs no browser.
 
 import type { Action, ActionContext, Place, RestState, WidthClass } from './types';
-import { placeOf, resolve } from './types';
+import { keyScopes, placeOf, plainKey, resolve } from './types';
 
 /** Controls allowed at rest (plan, P3): 8 compact, 12 medium and expanded. */
 export const BUDGET: Readonly<Record<WidthClass, number>> = {
@@ -160,7 +160,17 @@ export function checkBudgets(
   return violations;
 }
 
-/** No two actions that exist in the same state share a shortcut. */
+/**
+ * Whether two actions with the same shortcut could both fire: always for a key with a modifier,
+ * and for a key without one when their key scopes share the page or the panel (editor.md,
+ * "Keyboard map": 1 is the Stift on the page and the first alternative in the panel).
+ */
+function clash(a: Action, b: Action): boolean {
+  if (!plainKey(a.shortcut ?? '')) return true;
+  return keyScopes(a).some((scope) => keyScopes(b).includes(scope));
+}
+
+/** No two actions that exist in the same state and could both fire share a shortcut. */
 export function checkShortcuts(
   registry: readonly Action[],
   states: readonly RestState[],
@@ -169,10 +179,12 @@ export function checkShortcuts(
   for (const { name, ctx } of states) {
     const present = registry.filter((a) => a.shortcut && placeOf(a, ctx) !== 'none');
     for (const group of duplicates(present, (a) => a.shortcut?.toLowerCase())) {
+      const clashing = group.filter((a) => group.some((b) => b !== a && clash(a, b)));
+      if (clashing.length < 2) continue;
       violations.push({
         rule: 'shortcut',
         state: name,
-        ids: ids(group),
+        ids: ids(clashing),
         detail: `shortcut ${group[0]?.shortcut} is used twice`,
       });
     }

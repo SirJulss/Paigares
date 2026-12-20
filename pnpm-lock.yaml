@@ -142,6 +142,9 @@ importers:
       '@paigares/ink':
         specifier: workspace:*
         version: link:../ink
+      '@paigares/preview':
+        specifier: workspace:*
+        version: link:../preview
       svelte:
         specifier: 5.60.2
         version: 5.60.2(@typescript-eslint/types@8.75.0)

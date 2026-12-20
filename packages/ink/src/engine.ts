@@ -2146,6 +2146,51 @@ export class InkEngine {
     });
   }
 
+  /**
+   * Paints a rectangle of a page with its paper and ink, `width` device px wide: the ink crop of
+   * a block in the Reinschrift panel. The page has to be in the layout and its ink loaded.
+   */
+  crop(page: DocId, rect: PageRect, width: number): Promise<ImageBitmap | HTMLCanvasElement> {
+    const state = this.#pages.get(page);
+    if (!state?.placed || !(rect.w > 0) || !(rect.h > 0)) {
+      return Promise.reject(new Error('the page is not in the layout'));
+    }
+    const scale = width / rect.w;
+    const key = `thumb:${this.#nextThumb++}`;
+    const job: PaintJob = {
+      key,
+      x: rect.x,
+      y: state.top + rect.y,
+      scale,
+      w: Math.max(1, Math.round(width)),
+      h: Math.max(1, Math.round(rect.h * scale)),
+      page: state.handle,
+    };
+    return new Promise((resolve) => {
+      this.#thumbs.set(key, { job, resolve });
+      this.#send({ type: 'paint', jobs: [job] });
+    });
+  }
+
+  /**
+   * Where a rectangle of a page is on screen, in CSS px relative to the host: for what the app
+   * marks on the page (the strokes of a typeset block). Undefined for a page not in the layout.
+   */
+  screenRect(
+    page: DocId,
+    rect: PageRect,
+  ): { x: number; y: number; width: number; height: number } | undefined {
+    const state = this.#pages.get(page);
+    if (!state?.placed) return undefined;
+    const k = scaleOf(this.#view.zoom);
+    return {
+      x: (rect.x - this.#view.x) * k,
+      y: (rect.y + state.top - this.#view.y) * k,
+      width: rect.w * k,
+      height: rect.h * k,
+    };
+  }
+
   /** How long the engine took per pen event since the last {@link resetPenStats}. */
   penStats(): PenStats {
     return this.#metrics.stats();

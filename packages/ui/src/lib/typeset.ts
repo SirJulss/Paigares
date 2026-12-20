@@ -1,0 +1,145 @@
+// What the Reinschrift panel (docs/screens/latex-panel.md) works out from the typeset document
+// of `typeset.get` (docs/api/test3.md §2): which blocks are to check and in what order, the
+// source text a correction edits, the blocks a lasso selection touches, and the block the page
+// shows. Plain functions, no Svelte and no DOM, so the unit tests run them alone.
+
+import type {
+  Block,
+  BlockStatus,
+  BlockType,
+  Content,
+  DocId,
+  PageRect,
+  StrokeId,
+} from '@paigares/api';
+
+/** Paints a rectangle of a page with its ink (the ink engine's `crop`). */
+export type Crop = (
+  page: DocId,
+  rect: PageRect,
+  width: number,
+) => Promise<ImageBitmap | HTMLCanvasElement>;
+
+/** The statuses of the readings to check ("7 Lesarten prüfen"; `unchecked` of `export.info`). */
+const TO_CHECK: ReadonlySet<BlockStatus> = new Set<BlockStatus>([
+  'uncertain',
+  'parse_error',
+  'stale',
+]);
+
+/** Whether a block's reading is one to check. */
+export function toCheck(block: Block): boolean {
+  return TO_CHECK.has(block.status);
+}
+
+/** The lowest token confidence of a block's reading; 0 when it has none (a stale correction). */
+export function confidence(block: Block): number {
+  if (block.status === 'parse_error') return 0;
+  return block.tok_conf.length > 0 ? Math.min(...block.tok_conf) : 0;
+}
+
+/**
+ * The blocks to check, lowest confidence first (product spec §6.4); blocks of equal confidence
+ * keep their order in the document.
+ */
+export function checkList(blocks: readonly Block[]): Block[] {
+  return blocks
+    .map((block, index) => ({ block, index }))
+    .filter(({ block }) => toCheck(block))
+    .sort((a, b) => confidence(a.block) - confidence(b.block) || a.index - b.index)
+    .map(({ block }) => block);
+}
+
+/** Whether blocks of this type hold one formula: their source is LaTeX, not text with `$…$`. */
+export function isMath(blockType: BlockType): boolean {
+  return blockType === 'math' || blockType === 'derivation' || blockType === 'matrix';
+}
+
+/**
+ * The source text of a block: the LaTeX of a formula, or for text the pieces in order with
+ * inline formulas in `$…$` (`Content::source` in crates/model). Empty for ink and slides.
+ */
+export function sourceOf(content: Content): string {
+  if (content.kind === 'math') return content.tex;
+  if (content.kind !== 'text') return '';
+  return content.inlines.map((p) => (p.kind === 'text' ? p.text : `$${p.tex}$`)).join('');
+}
+
+/** Whether the panel shows the block's handwriting instead of typeset text. */
+export function showsInk(block: Block): boolean {
+  return (
+    block.status === 'unread' ||
+    block.status === 'reading' ||
+    block.status === 'parse_error' ||
+    block.status === 'unreadable' ||
+    block.content.kind === 'ink'
+  );
+}
+
+/** Whether a block can be corrected: it has handwriting behind it, and it is no slide. */
+export function correctable(block: Block): boolean {
+  return block.strokes.length > 0 && block.content.kind !== 'slide';
+}
+
+/** The stroke a `reading.*` command names the block by: its smallest member stroke. */
+export function anchorOf(block: Block): StrokeId | undefined {
+  return block.strokes[0];
+}
+
+/** The keys of the blocks that hold any of the selected strokes of `page`. */
+export function blocksOfStrokes(
+  blocks: readonly Block[],
+  page: DocId,
+  ids: readonly StrokeId[],
+): Set<string> {
+  const chosen = new Set(ids);
+  return new Set(
+    blocks
+      .filter((b) => b.page === page && b.strokes.some((id) => chosen.has(id)))
+      .map((b) => b.key),
+  );
+}
+
+/**
+ * The block of the page part in view: on the page at the top of the view, the first block
+ * whose bottom lies below the top of the view (`y` page units into that page). The panel scrolls
+ * to it after the pen lifts (latex-panel.md, "Linking the two panes").
+ */
+export function blockInView(
+  blocks: readonly Block[],
+  page: DocId | undefined,
+  y: number,
+): Block | undefined {
+  if (page === undefined) return undefined;
+  const onPage = blocks.filter((b) => b.page === page);
+  return onPage.find((b) => b.bbox.y + b.bbox.h > y) ?? onPage.at(-1);
+}
+
+/**
+ * The text for the field of "LaTeX bearbeiten": the block's source, or for a block the panel
+ * shows as ink, its rejected reading (parse error) or its best alternative.
+ */
+export function editableSource(block: Block): string {
+  const shown = sourceOf(block.content);
+  if (shown !== '') return shown;
+  return block.alts[0]?.text ?? '';
+}
+
+/** The block types "Lesen als…" offers, in the order of the menu. */
+export const READ_AS: readonly BlockType[] = [
+  'paragraph',
+  'math',
+  'heading',
+  'definition',
+  'theorem',
+  'proof',
+  'example',
+  'remark',
+  'code',
+];
+
+/** The keys of `after` whose block is new or changed against `before`, for one announcement. */
+export function changedKeys(before: readonly Block[], after: readonly Block[]): string[] {
+  const old = new Map(before.map((b) => [b.key, JSON.stringify(b)]));
+  return after.filter((b) => old.get(b.key) !== JSON.stringify(b)).map((b) => b.key);
+}

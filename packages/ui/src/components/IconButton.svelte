@@ -33,6 +33,8 @@
     tooltip?: 'below' | 'below-end' | 'above' | 'none';
     /** Extra text for screen readers, such as the pen's tool and colour. */
     description?: string | undefined;
+    /** A second, quieter line of the tooltip; screen readers hear it as the description. */
+    hint?: string | undefined;
     onclick?: (event: MouseEvent) => void;
     ref?: HTMLButtonElement | undefined;
     children?: Snippet;
@@ -50,6 +52,7 @@
     expanded,
     tooltip = 'below',
     description,
+    hint,
     onclick,
     ref = $bindable(),
     children,
@@ -73,7 +76,7 @@
     aria-pressed={pressed}
     aria-haspopup={haspopup}
     aria-expanded={haspopup ? (expanded ?? false) : undefined}
-    aria-describedby={description ? `${uid}-desc` : undefined}
+    aria-describedby={description || hint ? `${uid}-desc` : undefined}
     aria-keyshortcuts={shortcut ? shortcut.replace('Mod', 'Control') : undefined}
     data-action={action}
     data-place={place}
@@ -96,10 +99,19 @@
   >
     {#if children}{@render children()}{:else if icon}<Icon name={icon} />{/if}
   </button>
-  {#if description}<span id="{uid}-desc" class="visually-hidden">{description}</span>{/if}
+  {#if description || hint}<span id="{uid}-desc" class="visually-hidden">
+      {description ?? hint}
+    </span>{/if}
   {#if tooltip !== 'none'}
-    <span class={['tooltip', tooltip]} aria-hidden="true">
-      {label}{#if shortcut}<Kbd {shortcut} />{/if}
+    <span class={['tooltip', tooltip, { two: hint }]} aria-hidden="true">
+      {#if hint}
+        <span class="first">
+          {label}{#if shortcut}<Kbd {shortcut} />{/if}
+        </span>
+        <span>{hint}</span>
+      {:else}
+        {label}{#if shortcut}<Kbd {shortcut} />{/if}
+      {/if}
     </span>
   {/if}
 </span>
@@ -175,6 +187,20 @@
 
   .below {
     top: calc(100% + var(--space-4));
+  }
+
+  /* A second line under the name: what the button is for (the Reinschrift's "LaTeX aus deiner
+     Handschrift"). */
+  .two {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
+  }
+
+  .first {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-8);
   }
 
   .above {
