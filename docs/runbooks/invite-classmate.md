@@ -55,6 +55,27 @@ The join screen checks whether the device can reach the server and names the cau
 | The app is older than the server allows (`min_client`) | "Aktualisiere Paigares, um zu synchronisieren." | Install the current release |
 | Connected, but the course is missing | (no error) | The owner has not shared the course yet (step 4) |
 
+## Your own other devices in Test 2
+
+Paigares names the short form of this in the app: Einstellungen › Heimserver › Weiteres Gerät koppeln warns "Vorerst kann sich nur Paigares auf diesem Computer verbinden.", and an `http://` address of another machine gets "Verbinde vorerst Paigares auf dem Computer des Heimservers, dort mit http://127.0.0.1." The app cannot open a link to this page, so here are the details.
+
+The steps above do not work in Test 2 yet, for two reasons:
+
+- The home server listens on 127.0.0.1 or a Unix socket only, and it answers only requests whose `Host` is a loopback address (`same_server` in `crates/server/src/lib.rs`). Its tailnet name joins with SP-TAILNET.
+- Paigares connects over plain `http://` only to an address on its own computer, and over `https://` only to a certificate whose fingerprint is in the pairing link (plan, 20.12.2026, "App-Sync, TLS"). The certificate of `tailscale serve` is refused until `rustls-platform-verifier` comes with SP-TAILNET.
+
+So in Test 2:
+
+1. **On the home server's computer**, Paigares connects with `http://127.0.0.1:8795` (the address Weiteres Gerät koppeln shows) and the code. This is the setup of Test 2 (plan, 15.12.2026, "SP-TAILNET").
+2. **From another computer**, an SSH tunnel makes the same address local there, so Paigares accepts it and SSH encrypts the way:
+
+   ```sh
+   ssh -N -L 8795:127.0.0.1:8795 <you>@<home server>
+   ```
+
+   While the tunnel runs, connect with `http://127.0.0.1:8795` and a code from Weiteres Gerät koppeln. Sync pauses while the tunnel is down and catches up when it is back. Not yet tried on real hardware: note in the Test 2 report what happened.
+3. **Phones and tablets** wait for `https://` through Tailscale (SP-TAILNET); the Android app waits too (plan, 15.12.2026, "Test 2, Umfang").
+
 ## Ending access
 
 - **Remove the person from a course:** **⋮** → **Teilen** → the person → remove. This is one of the few dialogs: it names the person and the course. Anything they wrote offline that their new role forbids becomes a private conflict copy in a course of their own.

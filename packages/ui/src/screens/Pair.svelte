@@ -3,13 +3,15 @@
   wizard on one page: address and code, then the line that says which home server answered,
   then "Verbunden". Nothing is saved before the last button, so ‹ is also the way to cancel.
 
-  ui-ux-form: labels above the fields and a line under each, never a placeholder. Each line
-  holds the hint, a mistake, or (under the address) who answered or why the home server did
-  not; the line keeps the height of its hint, so nothing on the page moves between these
+  ui-ux-form: one line above the fields says where address and code come from; labels above
+  the fields and a line under each, never a placeholder. Each line holds the hint, a mistake,
+  or (under the address) who answered or why the home server did not; the line keeps the
+  height of the longest message it can hold, so nothing on the page moves between these
   states. Mistakes show when a field is left or the form is sent and go with the next
-  keystroke. The one button changes its label with the state and says when a call runs
-  ("Prüft …"); a second press then does nothing. A pairing link pasted into the address field
-  only fills the form. The page opens no connection itself: the core checks and connects.
+  keystroke. The one button keeps its width, changes its label with the state and says when a
+  call runs ("Prüft …" with a turning ring); a second press then does nothing. A pairing link
+  pasted into the address field only fills the form. The page opens no connection itself: the
+  core checks and connects.
 -->
 <script lang="ts">
   import type { ServerIdentity } from '@paigares/api';
@@ -20,6 +22,7 @@
   import { labelOf } from '../actions/run';
   import type { ActionContext } from '../actions/types';
   import Button from '../components/Button.svelte';
+  import Icon from '../components/Icon.svelte';
   import IconButton from '../components/IconButton.svelte';
   import { app } from '../lib/app.svelte';
   import type { Locale } from '../lib/locale';
@@ -36,6 +39,12 @@
   const retry = actionById('pair.retry');
   const done = actionById('pair.done');
   const uid = $props.id();
+
+  /** The server command that prints the first code; set in the code face inside the intro. */
+  const COMMAND = 'paigares pair';
+  const SPLIT = '\u0000';
+  /** An address of the hint's length, for the reserved height of the address line. */
+  const EXAMPLE = 'https://zuhause.example.ts.net';
 
   let addressInput: HTMLInputElement | undefined = $state();
   let codeInput: HTMLInputElement | undefined = $state();
@@ -65,7 +74,7 @@
           lead: m.pair_identity_title({ name: identity.name }),
           text:
             identity.courses > 0
-              ? `${m.pair_done_upload({ count: identity.courses })} ${m.pair_courses_hint()}`
+              ? `${m.pair_identity_upload({ count: identity.courses })} ${m.pair_courses_hint()}`
               : m.pair_courses_from_server(),
         }
       : undefined,
@@ -81,6 +90,15 @@
           ? { error: false, ...answered }
           : undefined,
   );
+
+  /** The intro around the command, which is set apart in the code face. */
+  const intro = $derived.by(() => {
+    const [before = '', after = ''] = m.pair_intro({ command: SPLIT }).split(SPLIT);
+    return { before, after };
+  });
+
+  /** The address field is the one at fault: a mistake in it, or no answer at that address. */
+  const addressInvalid = $derived(addressError !== undefined || failure?.invalid === true);
 
   /** The button's label while a call runs, once it has run long enough to say so. */
   const busyLabel = $derived(
@@ -115,6 +133,8 @@
     } else {
       failure = { ...found, again };
       said = found.text;
+      // No answer at the address: the address is the field to fix, as with a mistake in it.
+      if (found.invalid && focus) addressInput?.focus();
     }
   }
 
@@ -288,7 +308,10 @@
       <p>{m.pair_done_next()}</p>
     </div>
   {:else}
-    <form class="form" id="{uid}-form" onsubmit={submit} novalidate>
+    <form class="form" id="{uid}-form" aria-describedby="{uid}-intro" onsubmit={submit} novalidate>
+      <!-- Where both come from, once for the two fields. -->
+      <p id="{uid}-intro" class="intro">{intro.before}<code>{COMMAND}</code>{intro.after}</p>
+
       <div class="field">
         <label for="{uid}-address">{m.pair_address_label()}</label>
         <input
@@ -304,15 +327,25 @@
           data-place="row"
           readonly={busy === 'connect'}
           aria-required="true"
-          aria-invalid={addressError ? 'true' : undefined}
+          aria-invalid={addressInvalid ? 'true' : undefined}
           aria-describedby="{uid}-address-help"
           oninput={addressInputChanged}
           onblur={addressBlur}
           onpaste={addressPaste}
         />
-        <!-- The hint keeps its place under whatever covers it, so the line never changes its
-             height. Who answered is text nodes only. -->
+        <!-- The hint keeps its place under whatever covers it, and the longest messages of the
+             line stand hidden in the same cell, so the line never changes its height. Who
+             answered is text nodes only. -->
         <div id="{uid}-address-help" class="help">
+          <span class="sizer" aria-hidden="true">
+            {m.error_pair_unreachable({ address: EXAMPLE })}
+          </span>
+          <span class="sizer" aria-hidden="true">{m.error_pair_https()}</span>
+          <span class="sizer" aria-hidden="true">
+            {m.pair_identity_title({ name: 'Zuhause' })}
+            {m.pair_identity_upload({ count: 7 })}
+            {m.pair_courses_hint()}
+          </span>
           <p class={['hint', { covered: addressLine }]}>{m.pair_address_paste_hint()}</p>
           {#if addressLine}
             <p class={['line', { error: addressLine.error }]}>
@@ -346,6 +379,12 @@
           }}
         />
         <div id="{uid}-code-help" class="help">
+          <span class="sizer" aria-hidden="true">{m.error_pair_rate()}</span>
+          <span class="sizer" aria-hidden="true">
+            {m.error_pair_code_wrong()}
+            {m.pair_tries_left({ count: 3 })}
+          </span>
+          <span class="sizer" aria-hidden="true">{m.error_pair_code_used()}</span>
           <p class={['hint', { covered: codeError }]}>{m.pair_code_hint()}</p>
           {#if codeError}
             <p class="line error">{codeExtra ? `${codeError} ${codeExtra}` : codeError}</p>
@@ -377,7 +416,7 @@
         data-place="row"
         onclick={failure.again}
       >
-        {busyLabel ?? labelOf(retry, locale)}
+        {@render waiting()}{busyLabel ?? labelOf(retry, locale)}
       </Button>
     {:else if identity}
       <Button
@@ -389,7 +428,7 @@
         data-action={connect.id}
         data-place="row"
       >
-        {busyLabel ?? m.action_pair_connect({ name: identity.name })}
+        {@render waiting()}{busyLabel ?? m.action_pair_connect({ name: identity.name })}
       </Button>
     {:else}
       <Button
@@ -401,11 +440,16 @@
         data-action={check.id}
         data-place="row"
       >
-        {busyLabel ?? labelOf(check, locale)}
+        {@render waiting()}{busyLabel ?? labelOf(check, locale)}
       </Button>
     {/if}
   </div>
 </main>
+
+<!-- The busy look beside "Prüft …": a ring that turns (still with reduced motion). -->
+{#snippet waiting()}
+  {#if busyLabel}<span class="ring"><Icon name="loader-circle" size="menu" /></span>{/if}
+{/snippet}
 
 <style>
   .form,
@@ -423,6 +467,19 @@
   .field {
     display: grid;
     gap: var(--space-8);
+  }
+
+  /* One line of help for both fields, in the size of the hints under them. */
+  .intro {
+    max-width: 65ch;
+    color: var(--text-muted);
+    font: var(--type-secondary);
+    text-wrap: pretty;
+  }
+
+  .intro code {
+    color: var(--text);
+    font-family: var(--font-code);
   }
 
   label {
@@ -465,12 +522,14 @@
     font: var(--type-secondary);
   }
 
-  .help > p {
+  .help > p,
+  .help > .sizer {
     grid-area: 1 / 1;
     text-wrap: pretty;
   }
 
-  .covered {
+  .covered,
+  .sizer {
     visibility: hidden;
   }
 
@@ -493,6 +552,29 @@
     justify-items: start;
     max-width: calc(var(--space-64) * 9);
     margin-top: var(--space-24);
+  }
+
+  /* One width in every state, as wide as the code field above it: a new label never moves the
+   * button's edge. */
+  .foot > :global(.button) {
+    min-width: min(100%, calc(var(--space-64) * 5));
+  }
+
+  .ring {
+    display: inline-flex;
+    animation: turn calc(var(--motion-300) * 3) linear infinite;
+  }
+
+  @keyframes turn {
+    to {
+      transform: rotate(1turn);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .ring {
+      animation: none;
+    }
   }
 
   /* Phones: the one button full width at the foot, in thumb reach; the form scrolls above. */

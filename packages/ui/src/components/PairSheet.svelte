@@ -6,8 +6,9 @@
   opened it.
 
   The surface keeps one frame while the code loads, shows, expires or does not come: the hint,
-  the code's place, the address and the validity line are always there, and only what sits in
-  them changes, so it never jumps. The code is text to read and select, set in the mono face in
+  the code's place, the address, the validity line and the two buttons are always there, and
+  only what sits in them changes, so it never jumps. The main button is one button whose label
+  and action follow the phase; it is as wide as its widest label, so Schließen never moves. The code is text to read and select, set in the mono face in
   groups of four. One timer runs while a code is on screen, set to the moment it expires (no
   countdown); it goes with the surface. What happens here that the eye may miss (copied,
   expired, no code) is said through one polite live region inside the dialog, because the page
@@ -24,6 +25,7 @@
   import { LOADER_DELAY_MS } from '../lib/resource.svelte';
   import { copyText, formatTime, isLoopback, spokenCode } from '../lib/server';
   import Button from './Button.svelte';
+  import Icon from './Icon.svelte';
 
   let {
     locale,
@@ -47,7 +49,7 @@
 
   let dialog: HTMLDialogElement | undefined = $state();
   let codeText: HTMLElement | undefined = $state();
-  let againButton: HTMLButtonElement | undefined = $state();
+  let mainButton: HTMLButtonElement | undefined = $state();
   let shown: PairCodeShown | undefined = $state.raw();
   let phase: 'loading' | 'ready' | 'expired' | 'error' = $state('loading');
   let slow = $state(false);
@@ -60,6 +62,25 @@
 
   const address = $derived(shown?.address ?? known);
   const local = $derived(isLoopback(address));
+
+  /** The main button per phase: copy (waiting while the code loads), a new code, or again. */
+  const main = $derived.by(() => {
+    if (phase === 'expired') return { key: 'again', action: again.id };
+    if (phase === 'error') return { key: 'retry', action: retry.id };
+    return { key: copied ? 'copied' : 'copy', action: copy.id };
+  });
+  /** Every label the main button can have, stacked, so its width never changes. */
+  const labels = $derived([
+    { key: 'copy', text: labelOf(copy, locale) },
+    { key: 'copied', text: m.pair_link_copied() },
+    { key: 'again', text: labelOf(again, locale) },
+    { key: 'retry', text: labelOf(retry, locale) },
+  ]);
+
+  function pressMain() {
+    if (phase === 'ready') void copyLink();
+    else if (phase === 'expired' || phase === 'error') void load();
+  }
 
   async function load() {
     const mine = ++run;
@@ -97,7 +118,7 @@
     phase = 'expired';
     said = m.pair_show_expired();
     await tick();
-    againButton?.focus();
+    mainButton?.focus();
   }
 
   async function copyLink() {
@@ -167,17 +188,18 @@
   </dl>
 
   {#if local}
-    <!-- Test 2 runs the home server on 127.0.0.1: say so instead of offering an address that
-         another device cannot reach. -->
-    <p class="local">{m.pair_show_local()}</p>
+    <!-- Test 2 runs the home server on 127.0.0.1: a warning says so, and what other devices
+         need, instead of offering an address that another device cannot reach. -->
+    <div class="local">
+      <span class="local-icon"><Icon name="triangle-alert" size="menu" /></span>
+      <p><span class="lead">{m.pair_show_local()}</span> {m.pair_show_local_next()}</p>
+    </div>
   {/if}
 
-  <!-- The validity line keeps its place in every phase. -->
-  <p class={['valid', { quiet: phase !== 'ready' && phase !== 'error' }]}>
+  <!-- The validity line keeps its place in every phase; it shows only with a code. -->
+  <p class={['valid', { quiet: phase !== 'ready' }]}>
     {#if phase === 'ready' && shown}
       {m.pair_show_valid({ time: formatTime(shown.expires, locale) })}
-    {:else if phase === 'error'}
-      {m.pair_show_error_safe()}
     {:else}
       <!-- Hidden, so the line keeps its height. -->
       {m.pair_show_valid({ time: formatTime(0, locale) })}
@@ -190,35 +212,21 @@
     <Button variant="secondary" data-action={close.id} onclick={() => onclose()}>
       {labelOf(close, locale)}
     </Button>
-    {#if phase === 'expired'}
-      <Button
-        variant="primary"
-        bind:ref={againButton}
-        data-action={again.id}
-        onclick={() => void load()}
-      >
-        {labelOf(again, locale)}
-      </Button>
-    {:else if phase === 'error'}
-      <Button
-        variant="primary"
-        data-action={retry.id}
-        data-place="context"
-        onclick={() => void load()}
-      >
-        {labelOf(retry, locale)}
-      </Button>
-    {:else}
-      <!-- While the code loads the button already holds its place and does nothing yet. -->
-      <Button
-        variant="primary"
-        data-action={copy.id}
-        aria-disabled={phase !== 'ready'}
-        onclick={() => void copyLink()}
-      >
-        {copied ? m.pair_link_copied() : labelOf(copy, locale)}
-      </Button>
-    {/if}
+    <!-- One button for the main action of every phase. While the code loads it is Koppel-Link
+         kopieren, waiting: it holds its place and does nothing yet. -->
+    <Button
+      variant="primary"
+      bind:ref={mainButton}
+      data-action={main.action}
+      aria-disabled={phase === 'loading'}
+      onclick={pressMain}
+    >
+      <span class="labels">
+        {#each labels as label (label.key)}
+          <span class={{ shown: label.key === main.key }}>{label.text}</span>
+        {/each}
+      </span>
+    </Button>
   </div>
 </dialog>
 
@@ -242,8 +250,7 @@
     font: var(--type-h3);
   }
 
-  .hint,
-  .local {
+  .hint {
     max-width: 65ch;
     margin-top: var(--space-8);
     color: var(--text-muted);
@@ -294,9 +301,31 @@
     user-select: all;
   }
 
+  /* A warning, not a footnote: the warning fill and sign, the text in the text colour. */
   .local {
+    display: flex;
+    gap: var(--space-12);
+    align-items: flex-start;
     margin-top: var(--space-16);
+    border-radius: var(--radius-control);
+    padding: var(--space-12);
+    background: var(--warning-soft);
+    color: var(--text);
     font: var(--type-secondary);
+  }
+
+  .local p {
+    max-width: 65ch;
+    text-wrap: pretty;
+  }
+
+  .local-icon {
+    display: inline-flex;
+    color: var(--warning);
+  }
+
+  .lead {
+    font-weight: var(--weight-medium);
   }
 
   .valid {
@@ -323,6 +352,20 @@
     justify-content: flex-end;
     gap: var(--space-12);
     margin-top: var(--space-24);
+  }
+
+  /* The main button's labels in one cell: the widest sets the width, one is seen and named. */
+  .labels {
+    display: grid;
+  }
+
+  .labels > span {
+    grid-area: 1 / 1;
+    visibility: hidden;
+  }
+
+  .labels > .shown {
+    visibility: visible;
   }
 
   /* Phones: a bottom sheet, the buttons full width one under the other, in thumb reach, the

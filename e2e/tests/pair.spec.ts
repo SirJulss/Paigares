@@ -37,14 +37,35 @@ async function onTop(page: Page, selector: string) {
   });
 }
 
-/** The page's layout, as the top edges of the fields' lines and of the one button. */
+/**
+ * The page's layout: top edge and height of the fields' lines, and top edge, height and width of
+ * the one button, so a new label or a busy look that changed its size shows too.
+ */
 async function layout(page: Page) {
   return page.evaluate(() =>
     ['[id$="-address-help"]', '[id$="-code-help"]', 'main .foot button'].map((selector) => {
       const box = document.querySelector(selector)?.getBoundingClientRect();
-      return box ? [Math.round(box.top), Math.round(box.height)] : null;
+      return box ? [Math.round(box.top), Math.round(box.height), Math.round(box.width)] : null;
     }),
   );
+}
+
+/** Where the surface's two buttons are: Schließen and the main action. */
+async function footer(page: Page) {
+  return page.evaluate(() =>
+    ['[data-action="pair.close"]', '.buttons > button:not([data-action="pair.close"])'].map(
+      (selector) => {
+        const box = document.querySelector(`dialog[open] ${selector}`)?.getBoundingClientRect();
+        return box ? [box.x, box.y, box.width, box.height].map(Math.round) : null;
+      },
+    ),
+  );
+}
+
+/** Opens the connected section once, so the UI has seen the device list. */
+async function listOnce(page: Page) {
+  await page.goto('/?mock=demo&server=ok#/settings');
+  await expect(page.locator('.devices .device')).toHaveCount(3);
 }
 
 test.describe('Mit Heimserver verbinden', () => {
@@ -66,6 +87,13 @@ test.describe('Mit Heimserver verbinden', () => {
       page.getByRole('heading', { level: 1, name: 'Mit Heimserver verbinden' }),
     ).toBeVisible();
 
+    // One line above the fields says where address and code come from; the path stays on one
+    // line, and the server command is set apart.
+    const intro = page.locator('main .intro');
+    await expect(intro).toContainText('Weiteres Gerät koppeln');
+    expect(await intro.textContent()).toContain('Einstellungen\u00a0›\u00a0Heimserver');
+    await expect(intro.locator('code')).toHaveText('paigares pair');
+    await expect(lineOf(page, 'code')).toHaveText('8 Zeichen, gilt 10 Minuten.');
     // The address field has the focus; the button says what it will do.
     await expect(address(page)).toBeFocused();
     await expect(page.locator('[data-action="pair.check"]')).toHaveText('Heimserver prüfen');
@@ -76,14 +104,15 @@ test.describe('Mit Heimserver verbinden', () => {
     await page.keyboard.press('Tab');
     const answered = lineOf(page, 'address');
     await expect(answered).toHaveText(
-      'Heimserver „Zuhause“ antwortet. 7 Kurse werden hochgeladen. Danach hast du sie auf jedem Gerät.',
+      'Heimserver „Zuhause“ antwortet. Beim Verbinden werden 7 Kurse hochgeladen. Danach hast du sie auf jedem Gerät.',
     );
     await expect(page.locator('main [role="status"]')).toHaveText(
       /^Heimserver „Zuhause“ antwortet\./,
     );
     await expect(address(page)).toHaveValue('http://127.0.0.1:8795');
     await expect(code(page)).toBeFocused();
-    // The answer takes the hint's place: nothing on the page moved.
+    // The answer takes the hint's place: nothing on the page moved, and the button kept its
+    // width under its new label.
     expect(await layout(page)).toEqual(before);
     await page.keyboard.type('k7qm-4xpa');
     // Typing the code keeps the answer; Enter runs the one button.
@@ -96,7 +125,7 @@ test.describe('Mit Heimserver verbinden', () => {
     await expect(title).toBeFocused();
     await expect(page.getByText('7 Kurse werden hochgeladen.')).toBeVisible();
     await expect(
-      page.getByText(/Dieses Gerät steht jetzt unter Einstellungen › Heimserver\./),
+      page.getByText(/Dieses Gerät steht jetzt unter Einstellungen\s›\sHeimserver\./),
     ).toBeVisible();
     await expect(page.locator('main [role="status"]')).toHaveText('Verbunden mit Zuhause');
     await page.locator('[data-action="pair.done"]').click();
@@ -155,8 +184,9 @@ test.describe('Mit Heimserver verbinden', () => {
     await address(page).fill('http://192.168.1.5:8795');
     await expect(page.locator('.help .error')).toHaveCount(0);
     await page.locator('[data-action="pair.check"]').click();
+    // The way on in one sentence: the home server's own computer, with its loopback address.
     await expect(page.locator('.help .error')).toHaveText(
-      'Diese Adresse braucht https://. Hat dein Heimserver noch keine, kann sich nur Paigares auf seinem Computer verbinden.',
+      'Diese Adresse braucht https://. Verbinde vorerst Paigares auf dem Computer des Heimservers, dort mit http://127.0.0.1.',
     );
     // The mistake takes the hint's place: nothing moved.
     expect(await layout(page)).toEqual(before);
@@ -221,6 +251,7 @@ test.describe('Mit Heimserver verbinden', () => {
 
   test('an unreachable home server keeps the form and offers to try again', async ({ page }) => {
     await page.goto('/?mock=demo&server=unreachable#/pair');
+    const before = await layout(page);
     await address(page).fill('http://127.0.0.1:8795');
     // Leaving the address field asks the home server, which does not answer.
     await code(page).fill('K7QM-4XPA');
@@ -231,10 +262,21 @@ test.describe('Mit Heimserver verbinden', () => {
     await expect(page.locator('main [role="status"]')).toContainText('Keine Antwort von');
     await expect(address(page)).toHaveValue('http://127.0.0.1:8795');
     await expect(code(page)).toHaveValue('K7QM-4XPA');
-    // One button on the page: it now tries again.
+    // The address is the field at fault, as with a mistake in it; leaving the field kept the
+    // focus where it went.
+    await expect(address(page)).toHaveAttribute('aria-invalid', 'true');
+    await expect(code(page)).toBeFocused();
+    // One button on the page, as wide as before: it now tries again.
     await expect(page.locator('main button[type="submit"]')).toHaveCount(0);
+    expect(await layout(page)).toEqual(before);
     await page.locator('[data-action="pair.retry"]').click();
     await expect(line).toContainText('Keine Antwort von http://127.0.0.1:8795.');
+    // A sent retry that fails again takes focus to the address, the field to fix.
+    await expect(address(page)).toBeFocused();
+    await expect(address(page)).toHaveAttribute('aria-invalid', 'true');
+    // Editing the address clears the mark.
+    await page.keyboard.type('1');
+    await expect(address(page)).not.toHaveAttribute('aria-invalid', 'true');
   });
 
   test('a slow check says so after a moment and ‹ leads back to Einstellungen', async ({
@@ -249,15 +291,46 @@ test.describe('Mit Heimserver verbinden', () => {
     // inserted above it, and the live region says it.
     await expect(button).toHaveText('Prüft …');
     await expect(button).toHaveAttribute('aria-disabled', 'true');
+    // Besides the words, a ring says it is busy.
+    await expect(button.locator('.ring svg')).toBeVisible();
     await expect(page.locator('main [role="status"]')).toHaveText('Paigares prüft den Heimserver.');
     expect(await layout(page)).toEqual(before);
     await expect(address(page)).toBeEditable();
+    await expect(page.locator('main .foot button')).toHaveText('Mit Zuhause verbinden', {
+      timeout: 4000,
+    });
     await page.locator('[data-action="nav.back"]').click();
     await expect(page).toHaveURL(/#\/settings$/);
     // And from there back to where Einstellungen was opened, not into the form again.
     await page.locator('[data-action="nav.back"]').click();
     await expect(page).toHaveURL(/#\/$/);
   });
+});
+
+test.describe('Mit Heimserver verbinden, wide', () => {
+  test.use({ locale: 'de-DE' });
+
+  for (const width of [800, 1280]) {
+    test(`the one button keeps its width in every state at ${width} px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto('/?mock=demo&latency=500#/pair');
+      const button = page.locator('main .foot button');
+      const widths = new Set<number>();
+      const measure = async () => widths.add(Math.round((await button.boundingBox())?.width ?? 0));
+      await measure();
+      await address(page).fill('http://127.0.0.1:8795');
+      await button.click();
+      await expect(button).toHaveText('Prüft …');
+      await measure();
+      await expect(button).toHaveText('Mit Zuhause verbinden');
+      await measure();
+      await code(page).fill('K7QM-4XPA');
+      await button.click();
+      await expect(button).toHaveText('Verbindet …');
+      await measure();
+      expect([...widths]).toHaveLength(1);
+    });
+  }
 });
 
 test.describe('Gerät koppeln and the device list', () => {
@@ -277,8 +350,10 @@ test.describe('Gerät koppeln and the device list', () => {
     ).toBeVisible();
     const row = page.locator('[data-action="device.pair"]');
     await row.click();
+    await expect(row).toHaveText('Weiteres Gerät koppeln');
+    await expect(row.locator('svg')).toHaveCount(1);
     const sheet = page.locator('dialog[open]');
-    await expect(sheet.getByRole('heading', { name: 'Gerät koppeln' })).toBeVisible();
+    await expect(sheet.getByRole('heading', { name: 'Weiteres Gerät koppeln' })).toBeVisible();
     await expect(sheet.locator('.code')).toHaveText('K7QM-4XPA');
     // Read out character by character.
     await expect(sheet.locator('dd .visually-hidden')).toHaveText('K 7 Q M, 4 X P A');
@@ -286,21 +361,26 @@ test.describe('Gerät koppeln and the device list', () => {
     await expect(sheet.getByText(/^Gilt bis \d\d:\d\d$/)).toBeVisible();
     // Two controls: copy and close.
     await expect(sheet.locator('button')).toHaveCount(2);
-    // Test 2's home server is on this computer: the surface says so.
-    await expect(sheet).toContainText('vorerst nur Paigares auf diesem Computer');
+    // Test 2's home server is on this computer: a warning says so and what other devices need.
+    const warning = sheet.locator('.local');
+    await expect(warning).toContainText(
+      'Vorerst kann sich nur Paigares auf diesem Computer verbinden.',
+    );
+    await expect(warning).toContainText('Andere Geräte kommen über Tailscale mit https:// dazu');
     if (browserName === 'chromium') {
       const copy = sheet.locator('[data-action="pair.link.copy"]');
       await copy.click();
       // The confirmation is in the open dialog, so it is drawn above the page and not inert:
       // seen on the button that was pressed (and on top where it is), heard through the
       // dialog's own live region.
-      await expect(copy).toHaveText('Koppel-Link kopiert');
+      await expect(copy).toHaveText('Koppel-Link kopiert', { useInnerText: true });
+      await expect(copy).toHaveAccessibleName('Koppel-Link kopiert');
       expect(await onTop(page, 'dialog[open] [data-action="pair.link.copy"]')).toBe(true);
       await expect(sheet.locator('[role="status"]')).toHaveText('Koppel-Link kopiert');
       const copied = await page.evaluate(() => navigator.clipboard.readText());
       expect(copied).toBe('paigares://pair?s=http%3A%2F%2F127.0.0.1%3A8795&c=K7QM-4XPA');
       // After a moment the button names its action again.
-      await expect(copy).toHaveText('Koppel-Link kopieren', { timeout: 4000 });
+      await expect(copy).toHaveText('Koppel-Link kopieren', { timeout: 4000, useInnerText: true });
     }
     await page.keyboard.press('Escape');
     await expect(page.locator('dialog[open]')).toHaveCount(0);
@@ -326,6 +406,42 @@ test.describe('Gerät koppeln and the device list', () => {
     await expect(sheet.locator('.code')).toHaveText('R2DW-9HTC');
     await sheet.locator('[data-action="pair.close"]').click();
     await expect(page.locator('dialog[open]')).toHaveCount(0);
+  });
+
+  test('the buttons keep their places while the code loads, shows, expires or does not come', async ({
+    page,
+  }) => {
+    await page.goto('/?mock=demo&server=shortcode&latency=500#/settings');
+    await page.locator('[data-action="device.pair"]').click();
+    const sheet = page.locator('dialog[open]');
+    const main = sheet.locator('.buttons > button:not([data-action="pair.close"])');
+    // Loading: Koppel-Link kopieren holds its place, but cannot be pressed yet.
+    await sheet.locator('.skeleton').waitFor();
+    await expect(main).toHaveAccessibleName('Koppel-Link kopieren');
+    await expect(main).toHaveAttribute('aria-disabled', 'true');
+    await expect(main).toBeDisabled();
+    const loading = await footer(page);
+    await sheet.locator('.code').waitFor();
+    await expect(main).not.toHaveAttribute('aria-disabled', 'true');
+    expect(await footer(page)).toEqual(loading);
+    // Expired: the same place says Neuen Code zeigen.
+    await expect(main).toHaveAccessibleName('Neuen Code zeigen', { timeout: 5000 });
+    expect(await footer(page)).toEqual(loading);
+    // No code: the same place says Erneut versuchen, and the reassurance is said only once.
+    await page.evaluate(() => {
+      const mock = (
+        globalThis as unknown as {
+          paigaresMock: { call: (name: string, args: object) => Promise<unknown> };
+        }
+      ).paigaresMock;
+      const call = mock.call.bind(mock);
+      mock.call = (name, args) =>
+        name === 'server.pair_code' ? Promise.reject(new Error('offline')) : call(name, args);
+    });
+    await main.click();
+    await expect(main).toHaveAccessibleName('Erneut versuchen');
+    expect(await footer(page)).toEqual(loading);
+    await expect(sheet).not.toContainText('Deine Notizen');
   });
 
   test('on a phone the surface keeps one size while the code loads, shows or does not come', async ({
@@ -359,6 +475,7 @@ test.describe('Gerät koppeln and the device list', () => {
     await sheet.locator('[data-action="pair.retry"]').waitFor();
     await expect(sheet).toContainText('Gerade kam kein Code vom Heimserver.');
     await expect(sheet).not.toContainText('Ohne Verbindung');
+    await expect(sheet).not.toContainText('Deine Notizen');
     await expect(sheet.locator('[role="status"]')).toHaveText(
       'Gerade kam kein Code vom Heimserver.',
     );
@@ -366,40 +483,73 @@ test.describe('Gerät koppeln and the device list', () => {
     expect((await sheet.boundingBox())?.height).toBe(ready?.height);
   });
 
-  test('on a phone a device row keeps Trennen at its end', async ({ page }) => {
+  test('on a phone a device row is one target with a chevron, and no Trennen in it', async ({
+    page,
+  }) => {
     await page.setViewportSize({ width: 412, height: 915 });
     await page.goto('/?mock=demo&server=ok#/settings');
-    const rows = page.locator('.device');
+    const rows = page.locator('.devices .device');
     await expect(rows).toHaveCount(3);
+    await expect(page.locator('.devices')).not.toContainText('Trennen');
     for (const index of [0, 1, 2]) {
+      await expect(rows.nth(index).getByRole('button')).toHaveCount(1);
+      // The whole row answers a tap: what a finger hits at the chevron is the row's button.
+      const hit = await rows.nth(index).evaluate((row) => {
+        row.scrollIntoView({ block: 'center' });
+        const chevron = row.querySelector('.chevron')?.getBoundingClientRect();
+        if (!chevron) return false;
+        const at = document.elementFromPoint(chevron.x + chevron.width / 2, chevron.y + 4);
+        return at === row.querySelector('button');
+      });
+      expect(hit).toBe(true);
       const box = await rows.nth(index).boundingBox();
-      const unpair = await rows.nth(index).locator('[data-action="device.revoke"]').boundingBox();
+      const chevron = await rows.nth(index).locator('.chevron').boundingBox();
       expect(box && box.height).toBeLessThanOrEqual(76);
-      expect(box && unpair && unpair.x + unpair.width).toBeGreaterThan(
+      expect(box && box.height).toBeGreaterThanOrEqual(48);
+      expect(box && chevron && chevron.x + chevron.width).toBeGreaterThan(
         (box?.x ?? 0) + (box?.width ?? 0) - 16,
       );
     }
   });
 
-  test('without a connection there is no code, and the section says so', async ({ page }) => {
+  test('without a connection the list stays read-only with the last sync, and retrying is quiet', async ({
+    page,
+  }) => {
+    await listOnce(page);
     await page.goto('/?mock=demo&server=offline#/settings');
-    await expect(page.getByText(/Zuhause ist gerade nicht erreichbar/)).toBeVisible();
+    await expect(
+      page.getByText(
+        /^Zuhause ist gerade nicht erreichbar, zuletzt synchronisiert .+\. Paigares versucht es weiter/,
+      ),
+    ).toBeVisible();
     await expect(page.locator('[data-action="device.pair"]')).toHaveCount(0);
-    await expect(page.locator('[data-action="pair.retry"]')).toBeVisible();
+    // The devices as last seen, to read, not to tap.
+    await expect(page.locator('.devices .device')).toHaveCount(3);
+    await expect(page.locator('.devices button')).toHaveCount(0);
+    await expect(page.locator('.devices')).toContainText('Android');
+    // Paigares tries by itself: Erneut versuchen is a text action, not a filled button.
+    const retry = page.locator('[data-action="pair.retry"]');
+    await expect(retry).toBeVisible();
+    await expect(retry).toHaveClass(/\blink\b/);
   });
 
-  test('Trennen names the device, focuses Abbrechen, and the row goes', async ({ page }) => {
+  test('without a connection and no list seen yet, the section says so', async ({ page }) => {
+    await page.goto('/?mock=demo&server=offline#/settings');
+    await expect(page.getByText(/Zuhause ist gerade nicht erreichbar/)).toBeVisible();
+    await expect(
+      page.getByText('Ohne Verbindung zum Heimserver ist die Geräteliste nicht da.'),
+    ).toBeVisible();
+  });
+
+  test('tapping a row names the device, focuses Abbrechen, and the row goes', async ({ page }) => {
     await page.goto('/?mock=demo&server=ok#/settings');
     const rows = page.locator('.device');
     await expect(rows).toHaveCount(3);
-    await expect(rows.nth(0)).toContainText(/Dieses Gerät, seit \d\d\.\d\d\.\d{4}/);
-    // Trennen sits at the end of its row.
-    const row = await rows.nth(1).boundingBox();
-    const unpair = await rows.nth(1).locator('[data-action="device.revoke"]').boundingBox();
-    expect(
-      row && unpair && Math.abs(row.y + row.height / 2 - (unpair.y + unpair.height / 2)),
-    ).toBeLessThan(2);
+    await expect(rows.nth(0)).toContainText('Dieses Gerät');
+    await expect(rows.nth(0)).toContainText(/Linux, seit \d\d\.\d\d\.\d{4}/);
+    // The row is the target; its name says what tapping it does.
     const android = page.getByRole('button', { name: '„Android“ trennen' });
+    await expect(android).toContainText('Android');
     await android.click();
     const dialog = page.locator('dialog[open]');
     await expect(dialog.getByRole('heading')).toHaveText('„Android“ trennen?');
@@ -419,13 +569,16 @@ test.describe('Gerät koppeln and the device list', () => {
     await expect(page.getByRole('button', { name: '„Windows“ trennen' })).toBeFocused();
   });
 
-  test('Trennen on this device ends the pairing', async ({ page }) => {
+  test('the own row leaves the home server, in its own words', async ({ page }) => {
     await page.goto('/?mock=demo&server=ok#/settings');
-    await page.getByRole('button', { name: '„Dieses Gerät“ trennen' }).click();
+    await page.getByRole('button', { name: 'Dieses Gerät von Zuhause trennen' }).click();
     const dialog = page.locator('dialog[open]');
-    await expect(dialog.getByRole('heading')).toHaveText('„Dieses Gerät“ trennen?');
+    await expect(dialog.getByRole('heading')).toHaveText('Dieses Gerät von Zuhause trennen?');
     await expect(dialog).toContainText('Dieses Gerät synchronisiert danach nicht mehr.');
-    await dialog.getByRole('button', { name: '„Dieses Gerät“ trennen' }).click();
+    await dialog.getByRole('button', { name: 'Von Zuhause trennen' }).click();
+    await expect(page.locator('[aria-live="polite"]').filter({ hasText: 'getrennt' })).toHaveText(
+      'Dieses Gerät ist von Zuhause getrennt.',
+    );
     await expect(
       page.getByText('Nicht verbunden. Deine Notizen sind auf diesem Gerät.'),
     ).toBeVisible();

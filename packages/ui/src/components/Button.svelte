@@ -65,14 +65,20 @@
     color: var(--link);
   }
 
-  /* A text action: the link colour, always underlined. The hit area keeps the target height;
-     the text lines up with the text above it. */
   /* A button whose call runs or whose data is still coming: it stays in its place, says so in
      its label where it can, keeps its focus, and a press does nothing. */
   .button[aria-disabled='true'] {
     cursor: progress;
   }
 
+  /* Waiting for its data (not running a call): a quiet fill, so it does not look pressable. */
+  .primary[aria-disabled='true']:not([aria-busy='true']) {
+    background: var(--accent-soft);
+    color: var(--text-muted);
+  }
+
+  /* A text action: the link colour, always underlined. The hit area keeps the target height;
+     the text lines up with the text above it. */
   .link {
     justify-content: flex-start;
     padding: 0;
@@ -84,7 +90,7 @@
 
   /* Hover only where a pointer can hover (ux-design §8.13). */
   @media (hover: hover) and (pointer: fine) {
-    .primary:hover {
+    .primary:not([aria-disabled='true']):hover {
       background: var(--accent-hover);
     }
 
@@ -99,7 +105,7 @@
   }
 
   /* Pressed comes last, so it also shows under a hovering mouse. */
-  .primary:active {
+  .primary:not([aria-disabled='true']):active {
     background: var(--accent-pressed);
   }
 
