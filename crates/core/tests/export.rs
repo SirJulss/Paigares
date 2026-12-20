@@ -301,6 +301,9 @@ fn the_save_dialog_grants_a_file_once() {
         ExportChosen::Cancelled
     );
     let path = dir.path().join("Analysis-LaTeX.zip");
+    // Security review: a file beside the target that is there already is never touched.
+    let squatter = dir.path().join("Analysis-LaTeX.zip.paigares-part");
+    std::fs::write(&squatter, b"mine").unwrap();
     w.core.set_save_dialog(Arc::new(Dialog(Some(path.clone()))));
     let ExportChosen::Target {
         target: target @ ExportTarget::File { .. },
@@ -319,7 +322,8 @@ fn the_save_dialog_grants_a_file_once() {
     assert_eq!(written.len() as u64, size);
     assert!(written.starts_with(b"PK"));
     let left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
-    assert_eq!(left.len(), 1, "nothing but the file");
+    assert_eq!(left.len(), 2, "nothing but the file and what was there");
+    assert_eq!(std::fs::read(&squatter).unwrap(), b"mine");
     // The grant was used.
     let e = w
         .core
@@ -374,6 +378,12 @@ fn an_open_save_dialog_does_not_hold_up_reading_slides() {
     ));
     // Give the dialog time to open.
     std::thread::sleep(Duration::from_millis(100));
+    // Security review: one dialog at a time.
+    let second = handle.call_blocking(Request::json(
+        "export.choose",
+        serde_json::json!({"format": "study_pdf", "pages": 1, "name": "Analysis"}),
+    ));
+    assert_eq!(key(&second.unwrap_err()), "error.export_running");
     let (tx, rx) = std::sync::mpsc::channel();
     let reader = handle.clone();
     std::thread::spawn(move || {
@@ -390,4 +400,54 @@ fn an_open_save_dialog_does_not_hold_up_reading_slides() {
     close.send(()).unwrap();
     let chosen = choosing.wait().unwrap().unwrap().into_json();
     assert_eq!(chosen, serde_json::json!({"choice": "cancelled"}));
+}
+
+/// Security review: the export kept in memory belongs to the window that started it.
+#[test]
+fn only_the_window_that_exported_reads_the_file() {
+    let w = World::new();
+    let c = lecture(&w);
+    let seen = listen(&w);
+    let started: ExportStarted = w
+        .core
+        .run_as(
+            "window-a",
+            &ExportRun {
+                course: c.course,
+                section: c.section,
+                pages: vec![c.page],
+                format: ExportFormat::TexZip,
+                target: ExportTarget::Memory {
+                    name: "a.zip".into(),
+                },
+            },
+            None,
+        )
+        .unwrap();
+    let Event::ExportDone { .. } = ended(&seen, started.job) else {
+        panic!()
+    };
+    let read = |owner: &str| {
+        let mut r = paigares_core::Request::json(
+            "export.read",
+            serde_json::to_value(ExportRead {
+                job: started.job,
+                offset: 0,
+                len: 2,
+            })
+            .unwrap(),
+        );
+        r.owner = Some(owner.to_owned());
+        w.core.request(&r)
+    };
+    assert_eq!(
+        key(&read("window-b").unwrap_err()),
+        "error.export_not_found"
+    );
+    assert_eq!(read("window-a").unwrap().into_bytes(), b"PK");
+    w.core.release("window-a");
+    assert_eq!(
+        key(&read("window-a").unwrap_err()),
+        "error.export_not_found"
+    );
 }

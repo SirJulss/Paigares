@@ -222,6 +222,9 @@ impl Typesetter for TypstEngine {
                         .unwrap_or_else(|_| {
                             Err(TypesetError::Rejected("typst panicked".into(), Vec::new()))
                         });
+                // Typst memoizes across compiles; what no later compile reuses is let go, so the
+                // app does not grow with every export (as the Typst CLI does after a compile).
+                typst::comemo::evict(0);
                 COMPILING.store(false, Ordering::SeqCst);
                 let _ = tx.send(result);
             })

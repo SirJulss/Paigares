@@ -1331,7 +1331,7 @@ impl Engine {
             Call::ExportInfo(a) => json(&self.export_info(a)?),
             Call::ExportChoose(a) => json(&self.export_choose(a)?),
             Call::ExportRun(a) => json(&self.export_run(a)?),
-            Call::ExportCancel(a) => json(&self.export_cancel(a)?),
+            Call::ExportCancel(a) => json(&self.export_cancel(a, owner)?),
             Call::ExportRead(a) => self.export_read(a, owner).map(|Binary(b)| Reply::Bytes(b)),
             // The home server's calls wait for the network and run outside the engine
             // (`Core::server_call`); a core without sockets (the web build) has none.

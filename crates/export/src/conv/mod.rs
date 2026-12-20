@@ -19,6 +19,15 @@ use std::collections::HashMap;
 use symbols::{color_hex, color_macro, is_big_op, named_op, negated, symbol};
 use unicode_normalization::UnicodeNormalization;
 
+/// Whether the converter knows `name` (without the backslash) as a symbol, an operator or a
+/// colour: the LaTeX project lets such words through.
+pub fn known_symbol(name: &str) -> bool {
+    symbol(name).is_some()
+        || named_op(name).is_some()
+        || is_big_op(name)
+        || color_macro(name).is_some()
+}
+
 /// Typst helpers some converted formulas call (`pgarray`, `pgboxed`, ...). Include once per
 /// document, before the first formula.
 pub const PRELUDE: &str = include_str!("prelude.typ");
