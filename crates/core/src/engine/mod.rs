@@ -1247,6 +1247,7 @@ impl Engine {
     /// Closes every session, subscription and file grant of a window (it closed or reloaded).
     pub fn release(&mut self, owner: &str) {
         self.release_grants(owner);
+        self.release_exports(owner);
         self.subs.retain(|s| s.owner.as_deref() != Some(owner));
         self.sessions
             .retain(|_, s| s.owner.as_deref() != Some(owner));
@@ -1331,7 +1332,7 @@ impl Engine {
             Call::ExportChoose(a) => json(&self.export_choose(a)?),
             Call::ExportRun(a) => json(&self.export_run(a)?),
             Call::ExportCancel(a) => json(&self.export_cancel(a)?),
-            Call::ExportRead(a) => self.export_read(a).map(|Binary(b)| Reply::Bytes(b)),
+            Call::ExportRead(a) => self.export_read(a, owner).map(|Binary(b)| Reply::Bytes(b)),
             // The home server's calls wait for the network and run outside the engine
             // (`Core::server_call`); a core without sockets (the web build) has none.
             Call::ServerStatusGet(_)

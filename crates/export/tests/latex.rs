@@ -75,6 +75,22 @@ fn the_project_compiles_with_pdflatex_and_lualatex() {
         r"\begin{pmatrix} 1 & 2 \\ 3 & 4 \end{pmatrix} \cdot \mathbb{R}^2",
     );
     common::confirm_math(&mut bundle, r"\begin{align*} a &= b \\ &= c \end{align*}");
+    // Review of the first build: commands KaTeX knows and plain LaTeX does not.
+    for tex in [
+        r"a \coloneqq \bm{x}",
+        r"\braket{\psi} + \llbracket a \rrbracket",
+        r"\argmax_x f(x) \in \R, \lang x \rang",
+    ] {
+        common::confirm_math(&mut bundle, tex);
+    }
+    common::confirm_text(&mut bundle, r#"Er sagte "ok" und "so"."#);
+    // An environment of its own inside running text goes in as ink.
+    common::confirm_inline_math(
+        &mut bundle,
+        "Es gilt ",
+        r"\begin{align}x&=1\end{align}",
+        ".",
+    );
     let p = project(&bundle);
     for engine in ["pdflatex", "lualatex"] {
         let dir = tempfile::tempdir().unwrap();
@@ -82,6 +98,13 @@ fn the_project_compiles_with_pdflatex_and_lualatex() {
             let path = dir.path().join(name);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, bytes).unwrap();
+        }
+        if let Ok(keep) = std::env::var("PAIGARES_KEEP_TEX") {
+            for (name, bytes) in &p.files {
+                let path = std::path::Path::new(&keep).join(name);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, bytes).unwrap();
+            }
         }
         let Some(out) = compile(engine, dir.path()) else {
             eprintln!("{engine} is not installed: skipped");

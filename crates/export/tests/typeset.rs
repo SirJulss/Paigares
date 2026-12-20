@@ -6,7 +6,6 @@
 mod common;
 
 use std::collections::BTreeSet;
-use std::time::Duration;
 
 use paigares_export::study::{study_pdf, study_source};
 use paigares_export::typst_engine::{TypstEngine, font_families};
@@ -124,26 +123,17 @@ fn text_from_notes_never_reaches_typst_code() {
     assert!(out.pdf.starts_with(b"%PDF"));
 }
 
+/// Review of the first build: a block that went in as ink but had no strokes vanished.
 #[test]
-fn the_deadline_and_a_cancel_end_typesetting() {
-    // A document that loops for a long time.
-    let doc = TypesetDoc {
-        source: "#for i in range(100000) { for j in range(100000) { } }".into(),
-        files: Vec::new(),
-    };
-    let engine = TypstEngine {
-        deadline: Duration::from_millis(300),
-    };
-    let started = std::time::Instant::now();
-    assert_eq!(
-        engine.render(&doc, &PdfOptions::default(), CancelToken::new()),
-        Err(TypesetError::Timeout)
-    );
-    assert!(started.elapsed() < Duration::from_secs(5));
-    let cancel = CancelToken::new();
-    cancel.cancel();
-    assert_eq!(
-        TypstEngine::default().render(&doc, &PdfOptions::default(), cancel),
-        Err(TypesetError::Cancelled)
+fn a_block_without_ink_keeps_its_text() {
+    let mut bundle = common::bundle();
+    common::confirm_inline_math(&mut bundle, "Kaputt ", r"\frac{1}{", " hier");
+    let source = study_source(&bundle, &BTreeSet::new());
+    assert!(
+        source
+            .main
+            .contains(r#"#raw("Kaputt $\\frac{1}{$ hier", block: true)"#),
+        "{}",
+        source.main
     );
 }

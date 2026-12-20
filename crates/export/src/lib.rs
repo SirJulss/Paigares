@@ -134,6 +134,9 @@ pub enum TypesetError {
     /// The engine is not available here.
     #[error("the engine is not available")]
     Unavailable,
+    /// The engine still sets an earlier document, one whose caller stopped waiting for it.
+    #[error("the engine is still busy with an earlier document")]
+    Busy,
 }
 
 /// A PDF engine.

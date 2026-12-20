@@ -251,6 +251,18 @@ type FileCall = (Request, Resolver<Result<Reply, ApiError>>);
 
 impl Files {
     fn run(&mut self, request: Request, resolver: Resolver<Result<Reply, ApiError>>) {
+        // An export may wait for the save dialog: on a thread of its own, never in front of the
+        // reads of slide PDFs.
+        if request.name == "export.choose" || request.name == "export.run" {
+            let core = self.core.clone();
+            if let Err(e) = std::thread::Builder::new()
+                .name("paigares-export-call".into())
+                .spawn(move || resolver.resolve(core.request(&request)))
+            {
+                eprintln!("paigares-core: no export thread: {e}");
+            }
+            return;
+        }
         if request.name == <paigares_model::pdf::PdfImport as paigares_model::ops::Operation>::NAME
         {
             if self.core.import_running() {

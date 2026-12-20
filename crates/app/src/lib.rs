@@ -237,8 +237,24 @@ fn start_core<R: Runtime>(
         None => library_dir(app.path().app_data_dir()?, cfg!(dev)),
     };
     let core = Core::open(CoreRole::Device, &dir)?;
+    core.set_save_dialog(std::sync::Arc::new(SaveFile(app.clone())));
     app.manage(core.spawn());
     Ok(())
+}
+
+/// The system save dialog of an export (ADR-0017: the core grants the chosen file, the page
+/// never names a path). The core calls it off the main thread, so it may block.
+struct SaveFile<R: Runtime>(tauri::AppHandle<R>);
+
+impl<R: Runtime> paigares_core::SaveDialog for SaveFile<R> {
+    fn choose(&self, name: &str) -> Option<PathBuf> {
+        use tauri_plugin_dialog::DialogExt;
+        let mut dialog = self.0.dialog().file().set_file_name(name);
+        if let Ok(dir) = self.0.path().download_dir() {
+            dialog = dialog.set_directory(dir);
+        }
+        dialog.blocking_save_file()?.into_path().ok()
+    }
 }
 
 /// Whether the window may go to `url`: the app's own pages only. Those are `tauri://localhost`
