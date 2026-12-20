@@ -10,12 +10,12 @@
 //!   corrections under the session's peer, one undo step each. `readings_changed` goes out for
 //!   every page whose readings or corrections changed (`Engine::announce`), also after undo and
 //!   sync.
-//! - `reading.retry` belongs to the reader and still answers `not_implemented`.
+//! - `reading.retry` belongs to the reader (`engine/reader.rs`).
 //!
 //! The blocks come from [`SEGMENTER`], the kernel of `paigares-geom`: a block per line of
 //! writing, typed from its strokes, and a sketch per table, graph or drawing.
 
-use paigares_doc::loro::LoroDoc;
+use paigares_doc::loro::{LoroDoc, LoroValue};
 use paigares_doc::page;
 use paigares_doc::value::{as_bytes, map_entries, map_get, parse_id_key};
 use paigares_export::assemble::{
@@ -27,22 +27,22 @@ use paigares_model::ast::{BlockStatus, Content, Doc, DocCourse, DocSection, Type
 use paigares_model::ops::{Applied, PageBackground};
 use paigares_model::reading::{
     Anchor, Correction, CorrectionOp, READING_TEXT_MAX, ReadingAccept, ReadingCorrect,
-    ReadingCorrectSame, ReadingCorrected, ReadingCorrectedSame, ReadingRetry, ReadingSetType,
-    ReadingV1, RegionHash,
+    ReadingCorrectSame, ReadingCorrected, ReadingCorrectedSame, ReadingSetType, ReadingV1,
+    RegionHash,
 };
 use paigares_model::{ApiError, BlockType, CorrectionId, DocId, ErrorCode, SectionId, StrokeId};
 
 use super::read::section_ref;
-use super::{Engine, Txn, fail, internal, not_built};
+use super::{Engine, Txn, fail, internal};
 use crate::bounds::Bounds;
 use crate::journal::Slot;
 
 /// The segmenter of this build: the kernel of `paigares_geom`.
-const SEGMENTER: GeomSegmenter = GeomSegmenter;
+pub(crate) const SEGMENTER: GeomSegmenter = GeomSegmenter;
 
 /// Model ids, best first. Empty until `models/manifest.toml` ranks its readers: the newest
 /// reading of a region is shown.
-const MODEL_RANK: &[&str] = &[];
+pub(crate) const MODEL_RANK: &[&str] = &[];
 
 /// A page of a course with its blocks.
 pub(crate) struct PageBlocks {
@@ -77,6 +77,43 @@ fn block_not_found() -> ApiError {
     fail(ErrorCode::NotFound, "error.block_not_found")
 }
 
+/// One stroke of a page as the blocks need it, from its stored bytes and its stored transform
+/// (the `ink_xf` value, if any); `bounds` is the box of its points when the page's cache has
+/// it. `None` when the bytes are no stroke. The typeset document and the read loop both build
+/// their strokes here, so both cut the same blocks with the same region hashes.
+pub(crate) fn ink_stroke(
+    id: StrokeId,
+    bytes: &[u8],
+    stored_xf: Option<&LoroValue>,
+    bounds: Option<Bounds>,
+) -> Option<(InkStroke, Bounds)> {
+    // The stroke format keeps the tool in its third byte (`paigares_ink::codec`).
+    let tool = bytes.get(2).copied().and_then(Tool::from_code)?;
+    let raw = bounds.or_else(|| Bounds::of_stroke(bytes))?;
+    let xf = stored_xf.and_then(page::decode_xf);
+    let xf_bytes = stored_xf
+        .filter(|_| xf.is_some())
+        .and_then(as_bytes)
+        .and_then(|b| <[u8; 25]>::try_from(b).ok());
+    // The centre line the segmentation cuts by, after the transform.
+    let line = paigares_ink::decode(bytes)
+        .map(|stroke| {
+            let affine = xf_bytes.as_ref().and_then(paigares_geom::stored_transform);
+            paigares_ink::pipeline::centre_line(&stroke, affine)
+        })
+        .unwrap_or_default();
+    Some((
+        InkStroke {
+            id,
+            bbox: raw.transformed(xf).rect(),
+            tool,
+            xf: xf_bytes,
+            line,
+        },
+        raw,
+    ))
+}
+
 impl Engine {
     /// The strokes of a page with their boxes, tools, transforms and centre lines. The boxes come
     /// from the page's cache; the centre lines are decoded each time.
@@ -89,44 +126,17 @@ impl Engine {
             let (Some(id), Some(bytes)) = (parse_id_key(key).map(StrokeId), as_bytes(value)) else {
                 continue;
             };
-            // The stroke format keeps the tool in its third byte (`paigares_ink::codec`).
-            let Some(tool) = bytes.get(2).copied().and_then(Tool::from_code) else {
-                continue;
-            };
-            let raw = match cache.as_mut().and_then(|c| c.get(&id).copied()) {
-                Some(b) => Some(b),
-                None => {
-                    let b = Bounds::of_stroke(bytes);
-                    if let (Some(b), Some(c)) = (b, cache.as_mut()) {
-                        c.insert(id, b);
-                    }
-                    b
-                }
-            };
-            let Some(raw) = raw else {
-                continue;
-            };
+            let cached = cache.as_mut().and_then(|c| c.get(&id).copied());
             let stored = map_get(doc, page::INK_XF, key);
-            let xf = stored.as_ref().and_then(page::decode_xf);
-            let xf_bytes = stored
-                .as_ref()
-                .filter(|_| xf.is_some())
-                .and_then(as_bytes)
-                .and_then(|b| <[u8; 25]>::try_from(b).ok());
-            // The centre line the segmentation cuts by, after the transform.
-            let line = paigares_ink::decode(bytes)
-                .map(|stroke| {
-                    let affine = xf_bytes.as_ref().and_then(paigares_geom::stored_transform);
-                    paigares_ink::pipeline::centre_line(&stroke, affine)
-                })
-                .unwrap_or_default();
-            out.push(InkStroke {
-                id,
-                bbox: raw.transformed(xf).rect(),
-                tool,
-                xf: xf_bytes,
-                line,
-            });
+            let Some((stroke, raw)) = ink_stroke(id, bytes, stored.as_ref(), cached) else {
+                continue;
+            };
+            if cached.is_none()
+                && let Some(c) = cache.as_mut()
+            {
+                c.insert(id, raw);
+            }
+            out.push(stroke);
         }
         out.sort_unstable_by_key(|s| s.id);
         out
@@ -178,7 +188,7 @@ impl Engine {
     }
 
     /// The number of a page in its section, from 1.
-    fn page_number(nb: &LoroDoc, section: SectionId, page_id: DocId) -> u32 {
+    pub(crate) fn page_number(nb: &LoroDoc, section: SectionId, page_id: DocId) -> u32 {
         Self::live_pages(nb, section)
             .iter()
             .position(|(p, _)| *p == page_id)
@@ -186,9 +196,13 @@ impl Engine {
     }
 
     /// The blocks of one page.
-    fn blocks_of(&mut self, page_id: DocId, number: u32) -> Result<Vec<Assembled>, ApiError> {
+    pub(crate) fn blocks_of(
+        &mut self,
+        page_id: DocId,
+        number: u32,
+    ) -> Result<Vec<Assembled>, ApiError> {
         let data = self.page_data(page_id, number, None)?;
-        let reader = ReaderView::default();
+        let reader = self.reader.view.clone();
         Ok(assemble_page(
             &data.input(),
             &SEGMENTER as &dyn Segmenter,
@@ -210,7 +224,11 @@ impl Engine {
     }
 
     /// The block of a live page that holds `anchor` now.
-    fn block_at(&mut self, page_id: DocId, anchor: StrokeId) -> Result<Assembled, ApiError> {
+    pub(crate) fn block_at(
+        &mut self,
+        page_id: DocId,
+        anchor: StrokeId,
+    ) -> Result<Assembled, ApiError> {
         let ctx = self.live_page(page_id)?;
         let number = Self::page_number(&ctx.nb, ctx.entry.section, page_id);
         self.blocks_of(page_id, number)?
@@ -291,7 +309,7 @@ impl Engine {
             pages.push(self.page_data(page_id, number, background)?);
         }
         let inputs: Vec<PageInput<'_>> = pages.iter().map(PageData::input).collect();
-        let reader = ReaderView::default();
+        let reader = self.reader.view.clone();
         Ok(assemble(
             course,
             section,
@@ -438,9 +456,5 @@ impl Engine {
             })?;
         }
         Ok(self.applied(a.session, &[], false))
-    }
-
-    pub(crate) fn reading_retry(&mut self, _: ReadingRetry) -> Result<(), ApiError> {
-        Err(not_built("reading.retry"))
     }
 }

@@ -965,6 +965,9 @@ impl Drop for Core {
         // only makes that prompt. Never joined: a drop must not wait for the network.
         let link = self.server.inner().link.take();
         drop(link);
+        // The read loop ends with its core: its thread, the scheduler's, and llama-server. A
+        // running job is cancelled, which closes its connection; nothing here waits for a model.
+        self.reader.stop();
     }
 }
 

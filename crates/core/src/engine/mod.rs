@@ -25,9 +25,9 @@ pub(crate) use pdf::{copy_pdf, read_range};
 mod read;
 mod search;
 pub use search::SLICE_LINES;
-mod reader;
+pub(crate) mod reader;
 mod sync;
-mod typeset;
+pub(crate) mod typeset;
 mod undo;
 mod write;
 
@@ -220,6 +220,8 @@ pub(crate) struct Engine {
     grants: pdf::Grants,
     /// The running export, the one kept in memory, and the save grants (`export.rs`).
     exports: export::Exports,
+    /// What the engine keeps for the read loop (`reader.rs`).
+    reader: reader::ReaderState,
 }
 
 /// Most pages one `position.set` folds (SP-LORO: a page of a lecture folds in about 9 ms on
@@ -317,6 +319,7 @@ impl Engine {
             reading: HashMap::new(),
             grants: pdf::Grants::new(),
             exports: export::Exports::default(),
+            reader: reader::ReaderState::default(),
         };
         match identity {
             Some(i) => {
@@ -1150,6 +1153,7 @@ impl Engine {
                 self.readings_changed(doc, session);
             }
         }
+        self.tell_reader(session.is_some(), changes);
         let deltas = self.ink_deltas(changes)?;
         for delta in &deltas {
             self.emit(Event::InkChanged {
@@ -1158,6 +1162,45 @@ impl Engine {
             });
         }
         Ok(deltas)
+    }
+
+    /// Tells the read loop which pages changed what it reads: their ink (a block's region hash
+    /// follows from its strokes and their transforms) or their corrections (a `type`
+    /// correction changes what a block is read as), and which pages got readings from
+    /// elsewhere. Only queues notes.
+    fn tell_reader(&mut self, local: bool, changes: &[Change]) {
+        let mut inked: Vec<(DocId, Vec<StrokeId>)> = Vec::new();
+        let mut read: Vec<DocId> = Vec::new();
+        for c in changes {
+            let page_id = c.slot.doc;
+            if is_ink_map(c.slot.map) || c.slot.map == page::CORRECTIONS {
+                let at = match inked.iter().position(|(p, _)| *p == page_id) {
+                    Some(at) => at,
+                    None => {
+                        inked.push((page_id, Vec::new()));
+                        inked.len() - 1
+                    }
+                };
+                let stroke = paigares_doc::value::parse_id_key(&c.slot.key).map(StrokeId);
+                if let Some(stroke) = stroke.filter(|_| is_ink_map(c.slot.map))
+                    && !inked[at].1.contains(&stroke)
+                {
+                    inked[at].1.push(stroke);
+                }
+            } else if c.slot.map == page::READINGS && !read.contains(&page_id) {
+                read.push(page_id);
+            }
+        }
+        for (page_id, strokes) in inked {
+            self.reader.note(reader::Note::Ink {
+                page: page_id,
+                local,
+                strokes,
+            });
+        }
+        for page_id in read {
+            self.reader.note(reader::Note::Readings { page: page_id });
+        }
     }
 
     /// Queues `readings_changed` for a page whose readings or corrections changed, on its

@@ -21,8 +21,12 @@
 //! A device also keeps its home server ([`server`], native builds): it pairs, holds the device
 //! token and runs the sync connection of `paigares_sync::transport` on a thread of its own.
 //!
-//! What grows here later: the derive pipeline (geometry kernel → blocks → AST), the search
-//! index, routing of recognition jobs, accounts and access control on the hub.
+//! For Test 3 a device reads its own handwriting ([`Core::reader_start`], `reader.rs`): a loop
+//! on its own thread cuts changed pages into blocks, has a `Recognizer` read them and writes
+//! the readings into the pages, without a command ever waiting for it.
+//!
+//! What grows here later: reading on the home server and routing of recognition jobs between
+//! machines, accounts and access control on the hub.
 
 mod backing;
 #[cfg(feature = "native")]
@@ -38,6 +42,8 @@ pub mod hub;
 mod journal;
 #[cfg(feature = "native")]
 mod native;
+#[cfg(feature = "native")]
+mod reader;
 #[cfg(feature = "native")]
 mod server;
 pub mod sync;
@@ -66,7 +72,11 @@ pub use engine::{DroppedFile, open_dropped};
 pub use engine::{FOLDS_PER_SWITCH, SESSIONS_MAX, SLICE_LINES, SUBSCRIPTIONS_MAX, TOPICS_MAX};
 pub use hub::{HubCore, HubOptions};
 #[cfg(feature = "native")]
+pub use paigares_recognize::{Recognizer, SchedulerConfig};
+#[cfg(feature = "native")]
 pub use paigares_sync::transport::Timing as SyncTiming;
+#[cfg(feature = "native")]
+pub use reader::{ReaderLoad, ReaderTiming};
 #[cfg(feature = "native")]
 pub use server::TOKEN_FILE;
 
@@ -208,6 +218,9 @@ pub struct Core {
     /// A save dialog is open (at most one at a time).
     #[cfg_attr(not(feature = "native"), allow(dead_code))]
     choosing: std::sync::atomic::AtomicBool,
+    /// The read loop (`reader.rs`): it runs once [`Core::reader_start`] was called.
+    #[cfg(feature = "native")]
+    reader: Arc<reader::ReadLoop>,
     /// A `pdf.import` runs (at most one at a time).
     importing: std::sync::atomic::AtomicBool,
 }
@@ -260,6 +273,8 @@ impl Core {
         )?;
         // The device token lives next to the database (`server.rs`).
         core.server = Arc::new(server::ServerLink::new(Some(dir.to_owned())));
+        // The model files live there too (`<dir>/models`, `paigares models fetch`).
+        core.reader = Arc::new(reader::ReadLoop::new(&core.engine, Some(dir.to_owned())));
         Ok(core)
     }
 
@@ -270,9 +285,12 @@ impl Core {
         env: Arc<dyn Env>,
         options: Options,
     ) -> Result<Core, ApiError> {
+        let engine = Arc::new(Mutex::new(Engine::open(backing, env, options)?));
         Ok(Core {
             role,
-            engine: Arc::new(Mutex::new(Engine::open(backing, env, options)?)),
+            #[cfg(feature = "native")]
+            reader: Arc::new(reader::ReadLoop::new(&engine, None)),
+            engine,
             #[cfg(feature = "native")]
             server: Arc::new(server::ServerLink::new(None)),
             save_dialog: Mutex::new(None),
