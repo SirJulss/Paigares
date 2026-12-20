@@ -26,7 +26,7 @@ Only if the synthetic handwriting generator is ported. The distribution terms of
 
 ### Synthetic crops in `crates/recognize/tests/fixtures/crops/` (tests only, never shipped)
 
-The 24 PNG files are lines, formulas, code and labels drawn with three of the original Hershey fonts (script, sans and Greek, single stroke) from hersheytext (MIT, `crates/recognize/tests/fixtures/hersheytext-LICENSE`, https://github.com/techninja/hersheytextjs), by the generator of the model spike (a port of 0.3 `tools/synth.mjs`). The font data itself is not in this repository. The distribution terms of the Hershey fonts ask for these acknowledgements:
+The 60 PNG files are lines, formulas, code and labels drawn with three of the original Hershey fonts (script, sans and Greek, single stroke) from hersheytext (MIT, `crates/recognize/tests/fixtures/hersheytext-LICENSE`, https://github.com/techninja/hersheytextjs), by the generator of the model spike (a port of 0.3 `tools/synth.mjs`). The font data itself is not in this repository. The distribution terms of the Hershey fonts ask for these acknowledgements:
 
 - The Hershey Fonts were originally created by Dr. A. V. Hershey while working at the
   U. S. National Bureau of Standards.

@@ -21,6 +21,9 @@
 //! - [`Scheduler`]: the queue in front of a recognizer, with [`JobEvent`]s for the read loop.
 //! - [`manifest`]: models, prompts and llama-server flags from `models/manifest.toml`.
 //! - [`download`]: fetching model files, checked by SHA-256.
+//! - [`guard`]: the check of a reading against the size of its crop. Handwriting is content to
+//!   copy, never an instruction to the reader; a reading that is an answer instead of a
+//!   transcription is marked unsure whatever the model was told.
 //! - [`cleanup`], [`chat`], [`http`], [`supervisor`], [`sha256`]: the parts the above are made of.
 //!
 //! Segmentation, crops and writing `ReadingV1` into the page document are not here: `geom` and
@@ -30,6 +33,7 @@ pub mod chat;
 pub mod cleanup;
 pub mod crop;
 pub mod download;
+pub mod guard;
 pub mod http;
 mod job;
 mod llama;
@@ -50,7 +54,9 @@ pub use paigares_model::reading::Alt;
 pub use chat::{CONFIDENCE_THRESHOLD, MAX_ALTERNATIVES, is_uncertain};
 pub use llama::{LlamaConfig, LlamaRecognizer};
 pub use manifest::{Manifest, ModelSpec, manifest};
-pub use replay::{GOLDEN_RECORDINGS, Recording, ReplayRecognizer, parse_recordings};
+pub use replay::{
+    GOLDEN_RECORDINGS, INJECTION_RECORDINGS, Recording, ReplayRecognizer, parse_recordings,
+};
 pub use scheduler::{
     JobEvent, JobKey, PEN_SESSION_IDLE_MS, RETRY_BASE_MS, Scheduler, SchedulerConfig,
     SchedulerStatus, block_on,

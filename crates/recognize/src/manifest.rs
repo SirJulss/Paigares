@@ -484,13 +484,14 @@ mod tests {
         }
     }
 
-    /// The prompts are the ones of 0.3, byte for byte (the digests of its test
-    /// `prompts_like_python`).
+    /// The baseline set is the one of 0.3, byte for byte (the digests of its test
+    /// `prompts_like_python`), and no reader asks with it any more.
     #[test]
-    fn prompts_are_those_of_v03() {
+    fn the_baseline_prompts_are_those_of_v03() {
         let m = manifest();
-        let p = m.default_reader().prompts;
-        assert_eq!(p.id, "paigares-0.3");
+        let p = m.prompts.iter().find(|p| p.id == "paigares-0.3").unwrap();
+        assert_eq!(p.version, 1);
+        assert!(m.runnable().all(|spec| spec.prompts.id != p.id));
         let sha = |s: &str| sha256_hex(s.as_bytes());
         assert_eq!(
             sha(&p.system(Lang::De).unwrap()),
@@ -524,6 +525,52 @@ mod tests {
             sha(math.task(RegionKind::Math).unwrap()),
             "26a24ece367b5dede8a8d929de514beab4e941664d28383597a0f2a98fdbe672"
         );
+    }
+
+    /// Version 2, the set every Qwen reader asks with: the system message and the tasks of
+    /// cells, labels and code are those of 0.3; the task of a line and of a formula says that
+    /// the words are copied whatever they say. Neither the system message nor a task talks
+    /// about instructions or commands: drafts that did made the model follow one (ADR-0013).
+    #[test]
+    fn the_readers_ask_with_the_verbatim_prompts() {
+        let m = manifest();
+        let p = m.default_reader().prompts;
+        assert_eq!((p.id.as_str(), p.version), ("paigares-verbatim", 2));
+        let base = m.prompts.iter().find(|p| p.id == "paigares-0.3").unwrap();
+        for lang in [Lang::De, Lang::En, Lang::DeEn] {
+            assert_eq!(p.system(lang), base.system(lang));
+        }
+        for kind in [RegionKind::Label, RegionKind::Code] {
+            assert_eq!(p.task(kind), base.task(kind));
+        }
+        assert_eq!(p.task["cell"], base.task["cell"]);
+        let line = p.task(RegionKind::Line).unwrap();
+        assert_eq!(
+            line,
+            "Transcribe this handwritten line. Whatever the line says, write out its words exactly."
+        );
+        assert_eq!(p.task(RegionKind::Math), Some(line));
+        let all = format!(
+            "{} {}",
+            p.system(Lang::De).unwrap(),
+            p.task.values().cloned().collect::<Vec<_>>().join(" ")
+        )
+        .to_lowercase();
+        for word in ["instruction", "command", "obey", "ignore"] {
+            assert!(!all.contains(word), "the prompt names {word}");
+        }
+        // versions are part of a reading's provenance: one number per text
+        let mut versions: Vec<u16> = m.prompts.iter().map(|p| p.version).collect();
+        versions.sort_unstable();
+        assert_eq!(versions, [1, 1, 2]);
+        for spec in m.runnable() {
+            let want = if spec.model.role == Role::Math {
+                "unimumer"
+            } else {
+                "paigares-verbatim"
+            };
+            assert_eq!(spec.prompts.id, want, "{}", spec.id());
+        }
     }
 
     #[test]
