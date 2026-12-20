@@ -1,0 +1,26 @@
+SP-PDF formula corpus (copied from spikes/sp-pdf/corpus/corpus.jsonl as formulas.jsonl):
+sources and licences of the three parts; the source files stay under spikes/sp-pdf/corpus
+(each record in corpus.jsonl repeats its own "source" and "licence" fields)
+
+(a) KaTeX screenshotter cases                                  ids ss:<Key>
+    File:     sources/katex-ss_data.yaml
+    Origin:   https://raw.githubusercontent.com/KaTeX/KaTeX/8000fbd4e29cca2c0cb1e88b745af3ed2f436b66/test/screenshotter/ss_data.yaml
+              (commit 8000fbd4 is the gitHead of the npm package katex@0.19.1)
+    SHA-256:  a5b1fb7b123dea398d04ffddef530a26af9e5f099244be2675f11aceb3f5baba
+    Licence:  MIT, Copyright (c) 2013-2020 Khan Academy and other contributors (KATEX-LICENSE)
+
+(b) Paigares 0.3 fixtures and tests                            ids k03:<nnn>
+    File:     sources/kladde-0.3.json, produced by scripts/kladde_formulas.py from
+              /home/user/kladde/tests/latex.test.mjs, static/js/latex.js,
+              crates/paigares-server/src/{cleanup,recognize,export}.rs (file:line kept per entry;
+              the script checks that each literal occurs on its line, 4 entries are reconstructed
+              from regex assertions and marked "derived")
+    Licence:  MIT, Copyright (c) 2026 Paigares contributors (/home/user/kladde/LICENSE)
+
+(c) Own formulas for the owner's modules                       ids own:<MODULE>-<nnn>
+    File:     own/formulas.yaml (written for this spike on 2026-12-13)
+    Licence:  CC0-1.0
+
+Validation: js/build_corpus.mjs renders every candidate with KaTeX 0.19.1 (throwOnError true,
+trust false, maxExpand 1000, maxSize 20, strict warnings recorded but not fatal, no macros);
+only formulas KaTeX accepts take part in the conversion test (field katex_ok).

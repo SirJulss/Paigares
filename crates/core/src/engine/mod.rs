@@ -1134,6 +1134,9 @@ impl Engine {
             if trash_map {
                 self.emit(Event::TrashChanged);
             }
+            if c.slot.map == page::READINGS || c.slot.map == page::CORRECTIONS {
+                self.readings_changed(doc, session)?;
+            }
         }
         let deltas = self.ink_deltas(changes)?;
         for delta in &deltas {
@@ -1143,6 +1146,36 @@ impl Engine {
             });
         }
         Ok(deltas)
+    }
+
+    /// Queues `readings_changed` for a page whose readings or corrections changed, on its
+    /// course's topic. A page no course lists any more has nobody to tell.
+    fn readings_changed(
+        &mut self,
+        page_id: DocId,
+        session: Option<SessionId>,
+    ) -> Result<(), ApiError> {
+        let Some(course) = self
+            .catalogue
+            .get(&page_id)
+            .filter(|m| m.kind == DocKind::Page)
+            .and_then(|m| m.parent)
+        else {
+            return Ok(());
+        };
+        if !self.catalogue.contains_key(&course) {
+            return Ok(());
+        }
+        let nb = self.doc(course)?;
+        if let Some(entry) = notebook::page(&nb, page_id) {
+            self.emit(Event::ReadingsChanged {
+                course,
+                section: entry.section,
+                page: page_id,
+                session,
+            });
+        }
+        Ok(())
     }
 
     fn deliver(&self, events: &[Event]) {

@@ -11,6 +11,7 @@ Paigares is released under the MIT licence (see `LICENSE`).
 | Mathboard board geometry: writing size, expression grouping, fraction bar, scripts, scratch-out and lasso tests | MIT | 0.3 `static/js/vendor/mathboard-geom.js` and the rules in `static/js/analysis.js` | `crates/geom` | https://github.com/mrcal17/mathboard |
 | perfect-freehand stroke outline | MIT | the perfect-freehand algorithm (npm `perfect-freehand` 1.2.3, or the Rust port `perfect_freehand` 0.1.1) | `crates/ink` (outline) | https://www.npmjs.com/package/perfect-freehand |
 | Hershey fonts in JSON form, for the synthetic handwriting generator | hersheytext: MIT; font data: the Hershey distribution terms below | 0.3 `tools/synth.mjs` and `tests/fixtures/hershey.json` | `crates/testkit` and `tools/synth/` (tests only, never shipped) | https://github.com/techninja/hersheytextjs |
+| KaTeX screenshotter formulas, part of the formula corpus | MIT, Copyright (c) 2013-2020 Khan Academy and other contributors | KaTeX `test/screenshotter/ss_data.yaml` at commit 8000fbd4 (through `spikes/sp-pdf/corpus`) | `crates/export/tests/corpus/` with `KATEX-LICENSE` (tests only, never shipped) | https://github.com/KaTeX/KaTeX |
 
 What a port does:
 

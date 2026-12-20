@@ -17,6 +17,8 @@
 //!
 //! The seams are [`Exporter`] and [`Typesetter`]. The LaTeX escaper in [`latex`] is fuzzed later.
 
+pub mod assemble;
+pub mod conv;
 pub mod latex;
 
 pub use paigares_model::enums::ExportFormat;

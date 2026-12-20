@@ -3448,9 +3448,13 @@ dependencies = [
 name = "paigares-export"
 version = "0.4.0-alpha.0"
 dependencies = [
+ "paigares-geom",
+ "paigares-ink",
  "paigares-model",
  "proptest",
+ "serde_json",
  "thiserror 2.0.21",
+ "unicode-normalization",
 ]
 
 [[package]]

@@ -14,7 +14,6 @@ default = ["native"]
 native = [
     "dep:paigares-store",
     "dep:paigares-recognize",
-    "dep:paigares-export",
     "dep:paigares-import-v03",
     "dep:getrandom",
 ]
@@ -29,7 +28,9 @@ paigares-doc.workspace = true
 paigares-sync.workspace = true
 paigares-store = { workspace = true, optional = true }
 paigares-recognize = { workspace = true, optional = true }
-paigares-export = { workspace = true, optional = true }
+# `assemble` and the formula converter build everywhere, the browser too; the PDF engine is a
+# feature of its own.
+paigares-export.workspace = true
 # The 0.3 importer reads files, so only native builds have it.
 paigares-import-v03 = { workspace = true, optional = true }
 getrandom = { workspace = true, optional = true }

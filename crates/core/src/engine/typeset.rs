@@ -2,53 +2,411 @@
 //! Korrigieren"; architecture §4.5 and §9; `docs/screens/latex-panel.md`).
 //!
 //! The contract is in `paigares_model::ast` and `paigares_model::reading`; the page maps
-//! `readings` and `corrections` are in `paigares_doc::page`. The handlers are not built yet:
-//! each answers `not_implemented` with its name, so the UI can be built against the contract
-//! (`MockBackend` answers with demo data).
+//! `readings` and `corrections` are in `paigares_doc::page`; the rules that turn ink, readings
+//! and corrections into blocks are in `paigares_export::assemble`.
 //!
-//! What comes here:
-//! - `typeset.get`: segment the pages of the section (`paigares_geom`), join the blocks with the
-//!   readings whose region hash matches and with the winning corrections, and answer the
-//!   document (`paigares_export::assemble`).
+//! - `typeset.get`: the blocks of every page of the section, in page order.
 //! - `reading.accept`, `reading.correct`, `reading.correct_same`, `reading.set_type`: write
-//!   corrections under the session's peer, one undo step each, and send `readings_changed`.
-//! - `reading.retry`: hand unreadable blocks back to the reader's queue.
+//!   corrections under the session's peer, one undo step each. `readings_changed` goes out for
+//!   every page whose readings or corrections changed (`Engine::announce`), also after undo and
+//!   sync.
+//! - `reading.retry` belongs to the reader and still answers `not_implemented`.
+//!
+//! The blocks come from [`SEGMENTER`]: until the kernel of `paigares-geom` cuts lines and
+//! formulas, the strokes of each correction's anchor are a block and the rest of a page is one.
 
-use paigares_model::ApiError;
-use paigares_model::ast::{Doc, TypesetGet};
-use paigares_model::ops::Applied;
-use paigares_model::reading::{
-    ReadingAccept, ReadingCorrect, ReadingCorrectSame, ReadingCorrected, ReadingCorrectedSame,
-    ReadingRetry, ReadingSetType,
+use paigares_doc::loro::LoroDoc;
+use paigares_doc::page;
+use paigares_doc::value::{as_bytes, map_entries, map_get, parse_id_key};
+use paigares_export::assemble::{
+    AnchorSegmenter, Assembled, DEFAULT_LANG, InkStroke, PageInput, ReaderView, Segmenter,
+    Settings, assemble, assemble_page,
 };
+use paigares_ink::Tool;
+use paigares_model::ast::{Content, Doc, DocCourse, DocSection, TypesetGet};
+use paigares_model::ops::{Applied, PageBackground};
+use paigares_model::reading::{
+    Anchor, Correction, CorrectionOp, READING_TEXT_MAX, ReadingAccept, ReadingCorrect,
+    ReadingCorrectSame, ReadingCorrected, ReadingCorrectedSame, ReadingRetry, ReadingSetType,
+    ReadingV1, RegionHash,
+};
+use paigares_model::{ApiError, BlockType, CorrectionId, DocId, ErrorCode, SectionId, StrokeId};
 
-use super::{Engine, not_built};
+use super::read::section_ref;
+use super::{Engine, Txn, fail, internal, not_built};
+use crate::bounds::Bounds;
+use crate::journal::Slot;
+
+/// The segmenter of this build: the seam where `paigares_geom`'s kernel plugs in.
+const SEGMENTER: AnchorSegmenter = AnchorSegmenter;
+
+/// Model ids, best first. Empty until `models/manifest.toml` ranks its readers: the newest
+/// reading of a region is shown.
+const MODEL_RANK: &[&str] = &[];
+
+/// A page of a course with its blocks.
+pub(crate) struct PageBlocks {
+    pub page: DocId,
+    pub blocks: Vec<Assembled>,
+}
+
+/// Everything `assemble` needs of one page, owned.
+struct PageData {
+    page: DocId,
+    number: u32,
+    background: Option<PageBackground>,
+    strokes: Vec<InkStroke>,
+    readings: Vec<(RegionHash, ReadingV1)>,
+    corrections: Vec<(CorrectionId, Correction)>,
+}
+
+impl PageData {
+    fn input(&self) -> PageInput<'_> {
+        PageInput {
+            page: self.page,
+            number: self.number,
+            background: self.background.as_ref(),
+            strokes: &self.strokes,
+            readings: &self.readings,
+            corrections: &self.corrections,
+        }
+    }
+}
+
+fn block_not_found() -> ApiError {
+    fail(ErrorCode::NotFound, "error.block_not_found")
+}
 
 impl Engine {
-    pub(crate) fn typeset_get(&mut self, _: TypesetGet) -> Result<Doc, ApiError> {
-        Err(not_built("typeset.get"))
+    /// The strokes of a page with their boxes, tools and transforms. The boxes come from the
+    /// page's cache, so a stroke is decoded once while its page is in memory.
+    fn ink_strokes(&mut self, page_id: DocId, doc: &LoroDoc) -> Vec<InkStroke> {
+        let ink = map_entries(doc, page::INK);
+        let mut out = Vec::with_capacity(ink.len());
+        let loaded = self.docs.get_mut(&page_id);
+        let mut cache = loaded.map(|l| &mut l.bounds);
+        for (key, value) in &ink {
+            let (Some(id), Some(bytes)) = (parse_id_key(key).map(StrokeId), as_bytes(value)) else {
+                continue;
+            };
+            // The stroke format keeps the tool in its third byte (`paigares_ink::codec`).
+            let Some(tool) = bytes.get(2).copied().and_then(Tool::from_code) else {
+                continue;
+            };
+            let raw = match cache.as_mut().and_then(|c| c.get(&id).copied()) {
+                Some(b) => Some(b),
+                None => {
+                    let b = Bounds::of_stroke(bytes);
+                    if let (Some(b), Some(c)) = (b, cache.as_mut()) {
+                        c.insert(id, b);
+                    }
+                    b
+                }
+            };
+            let Some(raw) = raw else {
+                continue;
+            };
+            let stored = map_get(doc, page::INK_XF, key);
+            let xf = stored.as_ref().and_then(page::decode_xf);
+            let xf_bytes = stored
+                .as_ref()
+                .filter(|_| xf.is_some())
+                .and_then(as_bytes)
+                .and_then(|b| <[u8; 25]>::try_from(b).ok());
+            out.push(InkStroke {
+                id,
+                bbox: raw.transformed(xf).rect(),
+                tool,
+                xf: xf_bytes,
+            });
+        }
+        out.sort_unstable_by_key(|s| s.id);
+        out
     }
 
-    pub(crate) fn reading_accept(&mut self, _: ReadingAccept) -> Result<Applied, ApiError> {
-        Err(not_built("reading.accept"))
+    fn page_data(
+        &mut self,
+        page_id: DocId,
+        number: u32,
+        background: Option<PageBackground>,
+    ) -> Result<PageData, ApiError> {
+        let doc = self.doc(page_id)?;
+        let strokes = self.ink_strokes(page_id, &doc);
+        let corrections = page::winning_corrections(&doc)
+            .into_iter()
+            .map(|c| (c.id, c.correction))
+            .collect();
+        Ok(PageData {
+            page: page_id,
+            number,
+            background: background.or_else(|| page::background(&doc)),
+            strokes,
+            readings: page::readings(&doc),
+            corrections,
+        })
+    }
+
+    fn settings<'a>(reader: &'a ReaderView) -> Settings<'a> {
+        Settings {
+            lang: DEFAULT_LANG,
+            model_rank: MODEL_RANK,
+            reader,
+        }
+    }
+
+    /// The pages of a course that are not in the trash, nor in a section that is, with their
+    /// numbers in their sections.
+    fn course_pages(nb: &LoroDoc) -> Vec<(DocId, u32)> {
+        let mut out = Vec::new();
+        for (section, _) in paigares_doc::notebook::sections(nb) {
+            if paigares_doc::notebook::trashed(nb, section.0).is_some() {
+                continue;
+            }
+            for ((page_id, _), number) in Self::live_pages(nb, section).into_iter().zip(1u32..) {
+                out.push((page_id, number));
+            }
+        }
+        out
+    }
+
+    /// The number of a page in its section, from 1.
+    fn page_number(nb: &LoroDoc, section: SectionId, page_id: DocId) -> u32 {
+        Self::live_pages(nb, section)
+            .iter()
+            .position(|(p, _)| *p == page_id)
+            .map_or(1, |i| i as u32 + 1)
+    }
+
+    /// The blocks of one page.
+    fn blocks_of(&mut self, page_id: DocId, number: u32) -> Result<Vec<Assembled>, ApiError> {
+        let data = self.page_data(page_id, number, None)?;
+        let reader = ReaderView::default();
+        Ok(assemble_page(
+            &data.input(),
+            &SEGMENTER as &dyn Segmenter,
+            &Self::settings(&reader),
+        ))
+    }
+
+    /// The blocks of every page of a course.
+    fn course_blocks(&mut self, nb: &LoroDoc) -> Result<Vec<PageBlocks>, ApiError> {
+        let mut out = Vec::new();
+        for (page_id, number) in Self::course_pages(nb) {
+            let blocks = self.blocks_of(page_id, number)?;
+            out.push(PageBlocks {
+                page: page_id,
+                blocks,
+            });
+        }
+        Ok(out)
+    }
+
+    /// The block of a live page that holds `anchor` now.
+    fn block_at(&mut self, page_id: DocId, anchor: StrokeId) -> Result<Assembled, ApiError> {
+        let ctx = self.live_page(page_id)?;
+        let number = Self::page_number(&ctx.nb, ctx.entry.section, page_id);
+        self.blocks_of(page_id, number)?
+            .into_iter()
+            .find(|a| a.block.strokes.binary_search(&anchor).is_ok())
+            .ok_or_else(block_not_found)
+    }
+
+    /// Writes a correction of `block` in the transaction: the anchor is the block as it is now,
+    /// the time later than every correction of the same op it supersedes.
+    fn put_correction(
+        &mut self,
+        txn: &mut Txn,
+        page_id: DocId,
+        block: &Assembled,
+        op: CorrectionOp,
+    ) -> Result<(), ApiError> {
+        let b = &block.block;
+        let region = b.region.ok_or_else(block_not_found)?;
+        let anchor = Anchor::new(b.strokes.clone(), b.bbox, region);
+        let key_stroke = anchor.key_stroke().ok_or_else(block_not_found)?;
+        let doc = self.view(txn, page_id)?;
+        let at = page::correction_time(&doc, key_stroke, &op, self.env.now_ms());
+        let correction = Correction {
+            op,
+            anchor,
+            by: self.user,
+            at,
+        };
+        let id = CorrectionId(self.new_id());
+        let key = page::correction_key(&correction, id).ok_or_else(block_not_found)?;
+        let value = page::encode_correction(&correction).map_err(internal)?;
+        self.set(
+            txn,
+            Slot {
+                doc: page_id,
+                map: page::CORRECTIONS,
+                key,
+            },
+            Some(value),
+        )
+    }
+
+    pub(crate) fn typeset_get(&mut self, a: TypesetGet) -> Result<Doc, ApiError> {
+        let (nb, entry) = self.live_section(a.course, a.section)?;
+        let course = DocCourse {
+            id: a.course,
+            title: paigares_doc::notebook::title(&nb),
+        };
+        let section = section_ref(a.section, &entry);
+        let section = DocSection {
+            id: section.id,
+            kind: section.kind,
+            number: section.number,
+            date: entry.created,
+        };
+        let mut pages = Vec::new();
+        for ((page_id, _), number) in Self::live_pages(&nb, a.section).into_iter().zip(1u32..) {
+            let background = paigares_doc::notebook::background(&nb, page_id);
+            pages.push(self.page_data(page_id, number, background)?);
+        }
+        let inputs: Vec<PageInput<'_>> = pages.iter().map(PageData::input).collect();
+        let reader = ReaderView::default();
+        Ok(assemble(
+            course,
+            section,
+            &inputs,
+            &SEGMENTER,
+            &Self::settings(&reader),
+        ))
+    }
+
+    pub(crate) fn reading_accept(&mut self, a: ReadingAccept) -> Result<Applied, ApiError> {
+        self.session(a.session)?;
+        let block = self.block_at(a.page, a.anchor)?;
+        let shown = match &block.block.content {
+            Content::Text { .. } | Content::Math { .. } => block.block.content.source(),
+            Content::Ink | Content::Slide { .. } => {
+                return Err(fail(ErrorCode::Conflict, "error.reading_missing"));
+            }
+        };
+        if shown != a.text {
+            return Err(fail(ErrorCode::Conflict, "error.reading_changed"));
+        }
+        // Confirmed already: the person's own text for the ink as it is.
+        let settled = block.correction.is_some()
+            && block.block.status == paigares_model::ast::BlockStatus::Confirmed;
+        if !settled {
+            self.step(a.session, |e, txn| {
+                e.put_correction(txn, a.page, &block, CorrectionOp::Reading { text: shown })
+            })?;
+        }
+        Ok(self.applied(a.session, &[], false))
     }
 
     pub(crate) fn reading_correct(
         &mut self,
-        _: ReadingCorrect,
+        a: ReadingCorrect,
     ) -> Result<ReadingCorrected, ApiError> {
-        Err(not_built("reading.correct"))
+        if a.text.len() > READING_TEXT_MAX {
+            return Err(fail(ErrorCode::BadRequest, "error.reading_too_long")
+                .with_param("max", READING_TEXT_MAX));
+        }
+        self.session(a.session)?;
+        let block = self.block_at(a.page, a.anchor)?;
+        let same_count = match &block.machine {
+            Some(replaced) if *replaced != a.text => {
+                let nb = self.live_page(a.page)?.nb;
+                self.same_readings(&nb, replaced, &block.block.key)?.len() as u32
+            }
+            _ => 0,
+        };
+        let unchanged = block.correction.is_some()
+            && block.block.status == paigares_model::ast::BlockStatus::Confirmed
+            && block.block.content.source() == a.text;
+        if !unchanged {
+            let text = a.text.clone();
+            self.step(a.session, |e, txn| {
+                e.put_correction(txn, a.page, &block, CorrectionOp::Reading { text })
+            })?;
+        }
+        Ok(ReadingCorrected {
+            same_count,
+            undo: self.undo_state(a.session),
+        })
+    }
+
+    /// The other blocks of a course that show `replaced`, a model's reading nobody corrected.
+    fn same_readings(
+        &mut self,
+        nb: &LoroDoc,
+        replaced: &str,
+        except: &str,
+    ) -> Result<Vec<(DocId, Assembled)>, ApiError> {
+        let mut out = Vec::new();
+        for page in self.course_blocks(nb)? {
+            for a in page.blocks {
+                let shows = matches!(a.block.content, Content::Text { .. } | Content::Math { .. });
+                if a.correction.is_none()
+                    && shows
+                    && a.block.key != except
+                    && a.machine.as_deref() == Some(replaced)
+                {
+                    out.push((page.page, a));
+                }
+            }
+        }
+        Ok(out)
     }
 
     pub(crate) fn reading_correct_same(
         &mut self,
-        _: ReadingCorrectSame,
+        a: ReadingCorrectSame,
     ) -> Result<ReadingCorrectedSame, ApiError> {
-        Err(not_built("reading.correct_same"))
+        self.session(a.session)?;
+        let block = self.block_at(a.page, a.anchor)?;
+        let text = block.block.content.source();
+        let targets = match (&block.correction, &block.machine) {
+            (Some(_), Some(replaced)) if *replaced != text => {
+                let nb = self.live_page(a.page)?.nb;
+                self.same_readings(&nb, replaced, &block.block.key)?
+            }
+            _ => Vec::new(),
+        };
+        if !targets.is_empty() {
+            self.step(a.session, |e, txn| {
+                for (page_id, target) in &targets {
+                    e.put_correction(
+                        txn,
+                        *page_id,
+                        target,
+                        CorrectionOp::Reading { text: text.clone() },
+                    )?;
+                }
+                Ok(())
+            })?;
+        }
+        Ok(ReadingCorrectedSame {
+            count: targets.len() as u32,
+            undo: self.undo_state(a.session),
+        })
     }
 
-    pub(crate) fn reading_set_type(&mut self, _: ReadingSetType) -> Result<Applied, ApiError> {
-        Err(not_built("reading.set_type"))
+    pub(crate) fn reading_set_type(&mut self, a: ReadingSetType) -> Result<Applied, ApiError> {
+        if a.block_type == BlockType::Unknown {
+            return Err(fail(ErrorCode::BadRequest, "error.bad_arguments")
+                .with_param("command", "reading.set_type")
+                .with_param("reason", "unknown block type"));
+        }
+        self.session(a.session)?;
+        let block = self.block_at(a.page, a.anchor)?;
+        if block.block.block_type != a.block_type {
+            self.step(a.session, |e, txn| {
+                e.put_correction(
+                    txn,
+                    a.page,
+                    &block,
+                    CorrectionOp::Type {
+                        block_type: a.block_type,
+                    },
+                )
+            })?;
+        }
+        Ok(self.applied(a.session, &[], false))
     }
 
     pub(crate) fn reading_retry(&mut self, _: ReadingRetry) -> Result<(), ApiError> {

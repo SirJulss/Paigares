@@ -1,6 +1,7 @@
 //! The Test 3 contract against the core: the operations of the Reinschrift panel, the reader
-//! and the export. Their handlers are not built yet, so each one decodes its arguments and
-//! answers `not_implemented` with its name; the three new preferences work.
+//! and the export. Every operation decodes its arguments; those whose handlers are not built yet
+//! answer `not_implemented` with their name (`tests/typeset.rs` covers the built ones); the
+//! three new preferences work.
 
 mod support;
 
@@ -37,6 +38,15 @@ const TEST3: [&str; 13] = [
     "export.run",
     "export.cancel",
     "export.read",
+];
+
+/// The operations whose handlers are built.
+const BUILT: [&str; 5] = [
+    "typeset.get",
+    "reading.accept",
+    "reading.correct",
+    "reading.correct_same",
+    "reading.set_type",
 ];
 
 fn is_test3(name: &str) -> bool {
@@ -145,7 +155,7 @@ fn the_list_holds_exactly_the_test3_operations() {
 }
 
 #[test]
-fn every_test3_operation_dispatches_and_answers_not_implemented() {
+fn every_unbuilt_test3_operation_dispatches_and_answers_not_implemented() {
     let w = World::new();
     let requests = requests(&w);
     assert_eq!(
@@ -154,7 +164,7 @@ fn every_test3_operation_dispatches_and_answers_not_implemented() {
         "one request per operation"
     );
     let before = w.library();
-    for (name, args) in &requests {
+    for (name, args) in requests.iter().filter(|(n, _)| !BUILT.contains(n)) {
         // As JSON, the way the UI calls.
         let e = w.core.call(name, args).unwrap_err();
         assert_eq!(
@@ -228,7 +238,7 @@ fn test3_operations_check_their_arguments_before_they_answer() {
         let e = w.core.call(name, &args).unwrap_err();
         assert_eq!(e.code, ErrorCode::BadRequest, "{name} {args}");
     }
-    // A block type of a newer version is not an error of the frame.
+    // A block type of a newer version decodes, and this build refuses to set it.
     let e = w
         .core
         .call(
@@ -236,7 +246,10 @@ fn test3_operations_check_their_arguments_before_they_answer() {
             &json!({"session": s, "page": c.page, "anchor": w.id(), "block_type": "karnaugh_map"}),
         )
         .unwrap_err();
-    assert_eq!(e.code, ErrorCode::NotImplemented);
+    assert_eq!(
+        (e.code, key(&e)),
+        (ErrorCode::BadRequest, "error.bad_arguments")
+    );
 }
 
 #[test]

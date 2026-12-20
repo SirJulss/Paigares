@@ -9,11 +9,16 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+paigares-ink.workspace = true
 paigares-model.workspace = true
+paigares-geom.workspace = true
 thiserror.workspace = true
+# The LaTeX-to-Typst converter folds its input to NFC (ADR-0015); already in the tree for search.
+unicode-normalization.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true
