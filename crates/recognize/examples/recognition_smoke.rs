@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
-use paigares_geom::{Lang, RegionHash};
 use paigares_model::CancelToken;
+use paigares_model::{Lang, RegionHash};
 use paigares_recognize::download::installed;
 use paigares_recognize::supervisor::Transport;
 use paigares_recognize::{

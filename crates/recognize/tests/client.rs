@@ -4,8 +4,8 @@
 use std::thread;
 use std::time::{Duration, Instant};
 
-use paigares_geom::{Lang, RegionKind};
 use paigares_model::CancelToken;
+use paigares_model::{Lang, RegionKind};
 use paigares_recognize::chat::{ask, interpret, request_body};
 use paigares_recognize::http::{Endpoint, HttpError};
 use paigares_recognize::manifest::manifest;

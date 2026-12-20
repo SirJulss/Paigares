@@ -3514,7 +3514,6 @@ name = "paigares-recognize"
 version = "0.4.0-alpha.0"
 dependencies = [
  "getrandom 0.4.4",
- "paigares-geom",
  "paigares-model",
  "paigares-testkit",
  "regex",
@@ -3593,7 +3592,6 @@ version = "0.4.0-alpha.0"
 dependencies = [
  "paigares-core",
  "paigares-doc",
- "paigares-geom",
  "paigares-import-v03",
  "paigares-ink",
  "paigares-model",

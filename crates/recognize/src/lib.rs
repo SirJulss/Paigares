@@ -41,8 +41,10 @@ pub mod supervisor;
 use std::future::Future;
 use std::pin::Pin;
 
-use paigares_geom::{Lang, RegionHash, RegionKind};
-use paigares_model::{Accel, CancelToken};
+use paigares_model::reading::{READING_VERSION, ReadBy, ReadingV1, RegionHash};
+use paigares_model::{Accel, CancelToken, Lang, RegionKind};
+
+pub use paigares_model::reading::Alt;
 
 pub use chat::{CONFIDENCE_THRESHOLD, MAX_ALTERNATIVES, is_uncertain};
 pub use llama::{LlamaConfig, LlamaRecognizer};
@@ -79,15 +81,6 @@ pub struct CropJob {
     pub png: Vec<u8>,
 }
 
-/// One alternative reading.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Alternative {
-    /// The text (LaTeX for formulas).
-    pub text: String,
-    /// Confidence 0-100.
-    pub conf: u8,
-}
-
 /// What a model read, before it is stored as `ReadingV1`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reading {
@@ -98,9 +91,32 @@ pub struct Reading {
     /// Confidence per token, for the dotted underline of unsure parts.
     pub token_conf: Vec<u8>,
     /// Up to three alternatives.
-    pub alts: Vec<Alternative>,
+    pub alts: Vec<Alt>,
     /// Time the model took, in ms.
     pub ms: u32,
+}
+
+impl Reading {
+    /// The reading as it is stored in the page (`paigares_model::reading::ReadingV1`). The job
+    /// says model, prompt version, kind and language; the caller adds the segmentation kernel
+    /// that cut the region, who read and when (ms since the Unix epoch).
+    pub fn to_v1(&self, job: &CropJob, kernel: u16, by: ReadBy, at: u64) -> ReadingV1 {
+        ReadingV1 {
+            v: READING_VERSION,
+            text: self.text.clone(),
+            conf: self.conf,
+            tok: self.token_conf.clone(),
+            alts: self.alts.clone(),
+            model: job.model.clone(),
+            prompt: job.prompt,
+            kernel,
+            kind: job.kind,
+            lang: job.lang,
+            by,
+            at,
+            ms: self.ms,
+        }
+    }
 }
 
 /// A recognition backend as reported in the capabilities.
@@ -125,9 +141,14 @@ pub enum RecError {
     /// The model took longer than the timeout of the job's kind.
     #[error("the model did not answer in time")]
     Timeout,
-    /// The backend is down; the circuit breaker opens after 5 failures in 60 s.
+    /// Reading this crop failed in the backend: a broken reply, an HTTP error, a crash.
     #[error("recognition backend failed: {0}")]
     Backend(String),
+    /// The backend cannot read anything right now and the crop is not at fault: the model
+    /// files are missing, or llama-server failed 5 times in 60 s and the circuit breaker is
+    /// open. The scheduler keeps such a job and tries again later.
+    #[error("the reader is not available: {0}")]
+    Unavailable(String),
     /// The output could not be cleaned up into a reading.
     #[error("the model output is not usable")]
     Unusable,
@@ -199,6 +220,38 @@ mod tests {
             model: "test".into(),
             prompt: 1,
             png: Vec::new(),
+        }
+    }
+
+    /// A reading of this crate passes the checks of the stored form.
+    #[test]
+    fn a_reading_becomes_a_valid_reading_v1() {
+        let reading = Reading {
+            text: "$q_0$".into(),
+            conf: 80,
+            token_conf: vec![99, 60, 99],
+            alts: vec![Alt {
+                text: "$9_0$".into(),
+                conf: 70,
+            }],
+            ms: 1_234,
+        };
+        let mut job = job();
+        job.model = manifest().default_reader().id().to_string();
+        let v1 = reading.to_v1(&job, 7, ReadBy::Server, 1_800_000_000_000);
+        assert_eq!(v1.check(), Ok(()));
+        assert_eq!((v1.v, v1.kernel, v1.prompt, v1.ms), (1, 7, 1, 1_234));
+        assert_eq!(
+            (v1.kind, v1.lang, v1.tok.len()),
+            (RegionKind::Math, Lang::De, 3)
+        );
+        assert_eq!(v1.is_uncertain(), is_uncertain(&reading));
+        for spec in manifest().runnable() {
+            assert!(
+                paigares_model::reading::model_id_valid(spec.id()),
+                "{}",
+                spec.id()
+            );
         }
     }
 

@@ -129,7 +129,6 @@ struct Running {
     child: Child,
     access: Access,
     threads: usize,
-    started: Instant,
     /// `/health` has answered once.
     ready: bool,
     /// A reply broke off: the process may be dying.
@@ -272,7 +271,7 @@ impl Supervisor {
         {
             let why = format!("llama-server keeps failing; next try in {seconds} s");
             self.set_state(ServerState::Failed(why.clone()));
-            return Err(RecError::Backend(why));
+            return Err(RecError::Unavailable(why));
         }
         self.set_state(ServerState::Starting);
         let started = match waiting_for {
@@ -296,6 +295,10 @@ impl Supervisor {
                 Ok(access)
             }
             Err(RecError::Cancelled) => Err(RecError::Cancelled),
+            Err(e @ RecError::Unavailable(_)) => {
+                self.set_state(ServerState::Failed(e.to_string()));
+                Err(e)
+            }
             Err(e) => {
                 self.note_failure();
                 self.set_state(ServerState::Failed(e.to_string()));
@@ -341,7 +344,7 @@ impl Supervisor {
             ("the image projector", &self.cfg.mmproj),
         ] {
             if !path.is_file() {
-                return Err(backend(format!("{what} is missing")));
+                return Err(RecError::Unavailable(format!("{what} is missing")));
             }
         }
         create_private_dir(&self.cfg.run_dir)
@@ -359,7 +362,6 @@ impl Supervisor {
             child,
             access: access.clone(),
             threads,
-            started: Instant::now(),
             ready: false,
             suspect: false,
         };
@@ -369,6 +371,9 @@ impl Supervisor {
 
     /// Waits until the spawned server answers `/health`.
     fn wait_ready(&self, access: Access, cancel: &CancelToken) -> Result<Access, Wait> {
+        // Measured from here, not from the start of the process: a server that has run for an
+        // hour and is only checked again gets the same patience as a new one.
+        let waiting_since = Instant::now();
         let stopped = || Wait::Failed(RecError::Backend("the reader was stopped".into()));
         let mut pause = Duration::from_millis(20);
         loop {
@@ -378,7 +383,7 @@ impl Supervisor {
             if cancel.is_cancelled() {
                 return Err(Wait::Failed(RecError::Cancelled));
             }
-            let started = {
+            {
                 let mut running = lock(&self.running);
                 let Some(r) = running.as_mut() else {
                     return Err(stopped());
@@ -393,15 +398,14 @@ impl Supervisor {
                         "llama-server exited while starting ({status})"
                     )));
                 }
-                r.started
-            };
+            }
             if healthy(&access, cancel) {
                 if let Some(r) = lock(&self.running).as_mut() {
                     r.ready = true;
                 }
                 return Ok(access);
             }
-            if started.elapsed() >= self.cfg.start_timeout {
+            if waiting_since.elapsed() >= self.cfg.start_timeout {
                 self.stop_child_now();
                 let late = "llama-server did not become ready in time";
                 return Err(Wait::Failed(RecError::Backend(late.into())));
@@ -566,6 +570,13 @@ impl Supervisor {
         }
     }
 
+    /// The server is alive but does not answer (a crop ran into the longest timeout): kills
+    /// it, counts a failure, and lets the next crop start a new one.
+    pub fn restart_stuck(&self) {
+        self.note_failure();
+        self.stop_child_now();
+    }
+
     /// Stops the server; the next crop starts it again.
     pub fn stop(&self) {
         self.stopping.store(true, Ordering::Relaxed);
@@ -629,40 +640,50 @@ fn create_private_dir(dir: &Path) -> std::io::Result<()> {
 }
 
 /// Finds a llama-server binary: the hint, `PAIGARES_LLAMA_SERVER`, the `PATH`, then the places
-/// 0.3's installer used.
+/// 0.3's installer used (unix only). Only absolute paths are returned, so nothing is ever run
+/// from the working directory.
 pub fn find_llama_server(hint: Option<&Path>) -> Option<PathBuf> {
-    let env = std::env::var_os("PAIGARES_LLAMA_SERVER").map(PathBuf::from);
+    let var = |name: &str| std::env::var_os(name);
+    llama_server_candidates(hint, &var)
+        .into_iter()
+        .find(|p| is_executable(p))
+        .map(|p| fs::canonicalize(&p).unwrap_or(p))
+}
+
+/// The places [`find_llama_server`] looks at, in order. Relative entries of the environment
+/// are skipped: they would depend on the working directory.
+fn llama_server_candidates(
+    hint: Option<&Path>,
+    var: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+) -> Vec<PathBuf> {
+    let exe = if cfg!(windows) { ".exe" } else { "" };
+    let mut out = Vec::new();
+    let env = var("PAIGARES_LLAMA_SERVER").map(PathBuf::from);
     for candidate in [hint.map(Path::to_path_buf), env].into_iter().flatten() {
-        if is_executable(&candidate) {
-            return Some(fs::canonicalize(&candidate).unwrap_or(candidate));
+        // the hint and the variable name a file on purpose; make it absolute
+        match std::path::absolute(&candidate) {
+            Ok(p) => out.push(p),
+            Err(_) => continue,
         }
     }
-    let exe = if cfg!(windows) { ".exe" } else { "" };
-    if let Some(path) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&path) {
+    if let Some(path) = var("PATH") {
+        for dir in std::env::split_paths(&path).filter(|d| d.is_absolute()) {
             for name in ["llama-server", "llama.cpp-server"] {
-                let candidate = dir.join(format!("{name}{exe}"));
-                if dir.is_absolute() && is_executable(&candidate) {
-                    return Some(candidate);
-                }
+                out.push(dir.join(format!("{name}{exe}")));
             }
         }
     }
-    let home = std::env::var_os("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_default();
-    let data = std::env::var_os("XDG_DATA_HOME")
-        .filter(|d| !d.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".local/share"));
-    [
-        data.join("paigares/llama.cpp/build/bin"),
-        "/usr/local/bin".into(),
-        "/opt/llama.cpp/bin".into(),
-    ]
-    .into_iter()
-    .map(|d| d.join(format!("llama-server{exe}")))
-    .find(|p| is_executable(p))
+    if cfg!(unix) {
+        let absolute = |name: &str| var(name).map(PathBuf::from).filter(|p| p.is_absolute());
+        let data =
+            absolute("XDG_DATA_HOME").or_else(|| absolute("HOME").map(|h| h.join(".local/share")));
+        if let Some(data) = data {
+            out.push(data.join("paigares/llama.cpp/build/bin/llama-server"));
+        }
+        out.push("/usr/local/bin/llama-server".into());
+        out.push("/opt/llama.cpp/bin/llama-server".into());
+    }
+    out
 }
 
 fn is_executable(path: &Path) -> bool {
@@ -787,6 +808,37 @@ mod tests {
         assert_eq!(sup.starts(), 0);
     }
 
+    /// Nothing relative to the working directory, and no unix places on Windows.
+    #[test]
+    fn llama_server_is_only_looked_for_at_absolute_places() {
+        let none = |_: &str| None;
+        let found = llama_server_candidates(None, &none);
+        assert!(found.iter().all(|p| p.is_absolute()), "{found:?}");
+        if cfg!(unix) {
+            assert_eq!(
+                found.len(),
+                2,
+                "without HOME only the two system places: {found:?}"
+            );
+        } else {
+            assert!(found.is_empty(), "{found:?}");
+        }
+        let relative = |name: &str| match name {
+            "HOME" => Some("".into()),
+            "XDG_DATA_HOME" => Some("data".into()),
+            "PATH" => Some(std::env::join_paths(["bin", "."]).unwrap()),
+            _ => None,
+        };
+        let found = llama_server_candidates(None, &relative);
+        assert!(found.iter().all(|p| p.is_absolute()), "{found:?}");
+        assert!(
+            !found
+                .iter()
+                .any(|p| p.to_string_lossy().contains("paigares")),
+            "{found:?}"
+        );
+    }
+
     #[test]
     fn missing_files_fail_without_a_spawn() {
         let dir = tempfile::tempdir().unwrap();
@@ -794,7 +846,12 @@ mod tests {
         fs::remove_file(&cfg.model).unwrap();
         let sup = Supervisor::new(cfg);
         let err = sup.ensure_ready(&CancelToken::new()).unwrap_err();
-        assert_eq!(err, RecError::Backend("the model is missing".into()));
+        assert_eq!(err, RecError::Unavailable("the model is missing".into()));
+        // a missing file is no crash: it does not count for the breaker
+        for _ in 0..6 {
+            let _ = sup.ensure_ready(&CancelToken::new());
+        }
+        assert_eq!(sup.breaker_open(), None);
         assert_eq!(sup.starts(), 0);
         assert!(matches!(sup.state(), ServerState::Failed(_)));
     }
@@ -811,7 +868,7 @@ mod tests {
         assert!(sup.breaker_open().is_some());
         let err = sup.ensure_ready(&CancelToken::new()).unwrap_err();
         assert!(
-            matches!(err, RecError::Backend(ref m) if m.contains("keeps failing")),
+            matches!(err, RecError::Unavailable(ref m) if m.contains("keeps failing")),
             "{err:?}"
         );
         assert_eq!(sup.starts(), 0);

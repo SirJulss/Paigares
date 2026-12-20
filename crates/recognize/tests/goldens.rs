@@ -3,8 +3,8 @@
 
 use std::path::Path;
 
-use paigares_geom::{Lang, RegionHash, RegionKind};
 use paigares_model::CancelToken;
+use paigares_model::{Lang, RegionHash, RegionKind};
 use paigares_recognize::cleanup::{clean_latex, clean_reading, tidy_spacing};
 use paigares_recognize::{
     CropJob, GOLDEN_RECORDINGS, RecError, Recognizer, ReplayRecognizer, block_on, is_uncertain,

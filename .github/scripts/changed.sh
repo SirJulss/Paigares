@@ -32,7 +32,7 @@ case "$lane" in
   desktop) want="$ci|$rust|$js|^e2e/app/" ;;
   android) want="$ci|^(Cargo\.(toml|lock)|rust-toolchain\.toml|\.cargo/)|$android_crates|$js" ;;
   # The server image, built in pr-e2e only when its own files change (the lab builds it nightly).
-  image) want="$ci|^deploy/(Dockerfile|Dockerfile\.dockerignore|healthcheck\.sh)$" ;;
+  image) want="$ci|^deploy/(Dockerfile|Dockerfile\.dockerignore|healthcheck\.sh)$|^models/manifest\.toml$" ;;
   *)
     echo "unknown lane: $lane" >&2
     exit 2

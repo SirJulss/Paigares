@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
-use paigares_geom::{Lang, RegionKind};
+use paigares_model::{Lang, RegionKind};
 use serde::Deserialize;
 
 /// The manifest text as compiled in.
@@ -426,6 +426,23 @@ mod tests {
             "52d6c8ffea26cc873ac5ad116f8631268d7eb503"
         );
         assert_eq!(q8.model.few_shot_k, Some(0));
+    }
+
+    /// The manifest is compiled in from outside `crates/`: the server image's build context
+    /// has to carry it, or the image no longer builds.
+    #[test]
+    fn the_server_image_gets_the_manifest() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let read = |p: &str| std::fs::read_to_string(root.join(p)).unwrap();
+        assert!(
+            read("deploy/Dockerfile").contains("COPY models/manifest.toml ./models/manifest.toml")
+        );
+        assert!(
+            read("deploy/Dockerfile.dockerignore")
+                .lines()
+                .any(|l| l == "!models/manifest.toml")
+        );
+        assert!(read(".github/scripts/changed.sh").contains("models/manifest"));
     }
 
     #[test]

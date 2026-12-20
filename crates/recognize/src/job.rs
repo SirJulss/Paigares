@@ -1,6 +1,6 @@
 //! Job priorities and the scheduler's fixed numbers (architecture §8, task-scheduling skill).
 
-use paigares_geom::RegionKind;
+use paigares_model::RegionKind;
 
 /// Parallel jobs on a CPU: one, across all models.
 pub const CPU_SLOTS: u16 = 1;
