@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+paigares-ink.workspace = true
 paigares-model.workspace = true
 # Crops are drawn with the screen's outline (ADR-0048).
 paigares-geom = { workspace = true, features = ["raster"] }

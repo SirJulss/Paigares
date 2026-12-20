@@ -18,7 +18,13 @@ raster = ["dep:tiny-skia"]
 paigares-ink.workspace = true
 paigares-model.workspace = true
 blake3.workspace = true
+libm.workspace = true
 tiny-skia = { workspace = true, optional = true }
+
+[dev-dependencies]
+proptest.workspace = true
+# The Hershey fixture of the synthetic handwriting (tests only).
+serde_json.workspace = true
 
 [lints]
 workspace = true

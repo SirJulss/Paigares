@@ -3468,9 +3468,24 @@ name = "paigares-geom"
 version = "0.4.0-alpha.0"
 dependencies = [
  "blake3",
+ "libm",
  "paigares-ink",
  "paigares-model",
+ "proptest",
+ "serde_json",
  "tiny-skia",
+]
+
+[[package]]
+name = "paigares-geom-golden"
+version = "0.4.0-alpha.0"
+dependencies = [
+ "blake3",
+ "libm",
+ "paigares-geom",
+ "paigares-ink",
+ "paigares-model",
+ "serde_json",
 ]
 
 [[package]]
@@ -3522,6 +3537,7 @@ version = "0.4.0-alpha.0"
 dependencies = [
  "getrandom 0.4.4",
  "paigares-geom",
+ "paigares-ink",
  "paigares-model",
  "paigares-testkit",
  "regex",

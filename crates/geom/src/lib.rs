@@ -16,14 +16,21 @@
 //!
 //! Determinism rules: integer quanta as input, ids break ties, and only `libm` for transcendental
 //! functions, so native and wasm32 builds give identical blocks (a CI golden checks both).
-//! Ported from 0.3 later: `analysis.js` and `vendor/mathboard-geom.js` (MIT, notice kept).
+//! Ported from 0.3: `analysis.js` and `vendor/mathboard-geom.js` (MIT, notice kept), in
+//! [`segment`]. Shapes, tables and graphs are found and kept whole as sketches; their content
+//! types (graph JSON, table cells) come with v0.7, as do `$P` margin symbols and hold-to-snap.
+//!
+//! With the feature `raster` (native only), [`raster`] draws strokes into pixels for the reader's
+//! crops and the PNG export.
 
 #[cfg(feature = "raster")]
 pub mod raster;
 mod rect;
 mod region;
+pub mod segment;
 
 use paigares_ink::geom::Affine;
+use paigares_model::BlockType;
 pub use rect::Rect;
 pub use region::{Lang, RegionHash, RegionKind, RegionMember, region_hash};
 
@@ -31,6 +38,55 @@ pub use region::{Lang, RegionHash, RegionKind, RegionMember, region_hash};
 /// with an older kernel than the one seen in a document writes no readings, and the server
 /// announces its kernel in `/api/v1/hello`.
 pub const KERNEL: u16 = 1;
+
+/// The crop policy in the region hash: how a region's image is cut for the model. It changes when
+/// a crop of the same strokes can look different to the model.
+pub const CROP_POLICY: u16 = 1;
+
+/// What a block of this type is read as; `None` for blocks that stay ink (diagrams, sketches,
+/// figures, rules, types of a newer version).
+pub const fn region_kind(block_type: BlockType) -> Option<RegionKind> {
+    match block_type {
+        BlockType::Math | BlockType::Derivation | BlockType::Matrix => Some(RegionKind::Math),
+        BlockType::Code | BlockType::Pseudocode => Some(RegionKind::Code),
+        BlockType::Label => Some(RegionKind::Label),
+        BlockType::Heading
+        | BlockType::Paragraph
+        | BlockType::List
+        | BlockType::Frame
+        | BlockType::Definition
+        | BlockType::Theorem
+        | BlockType::Lemma
+        | BlockType::Proof
+        | BlockType::Example
+        | BlockType::Remark
+        | BlockType::Grammar
+        | BlockType::Table
+        | BlockType::TruthTable => Some(RegionKind::Line),
+        BlockType::Automaton
+        | BlockType::Flowchart
+        | BlockType::UmlClass
+        | BlockType::Tree
+        | BlockType::Graph
+        | BlockType::Plot
+        | BlockType::Figure
+        | BlockType::Sketch
+        | BlockType::Rule
+        | BlockType::Unknown => None,
+    }
+}
+
+/// The region hash of a block of this type: its kind ([`region_kind`], a line for blocks that stay
+/// ink), the language, [`CROP_POLICY`] and its strokes. The typeset document and the reader's
+/// crops both key readings by it.
+pub fn block_region(block_type: BlockType, lang: Lang, members: &[RegionMember<'_>]) -> RegionHash {
+    region_hash(
+        region_kind(block_type).unwrap_or(RegionKind::Line),
+        lang,
+        CROP_POLICY,
+        members,
+    )
+}
 
 /// The transform a page stores for a moved stroke (`ink_xf`: version byte 1, then six `f32` in
 /// little-endian order, `a b c d e f`), or `None` for another version or a transform that is not

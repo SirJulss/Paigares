@@ -1,0 +1,288 @@
+//! Segmentation: the strokes of a page cut into blocks (plan "Erkennung, Satz und Export" step 1,
+//! architecture §4.5 and §8, ADR-0014).
+//!
+//! 1. **Writing size** S: the median glyph height of the page; every threshold is a multiple of S.
+//! 2. **Bands:** the strokes are cut at blank vertical gaps of 1.5 S; a block never spans two
+//!    bands.
+//! 3. **Units** per band, by the rules of 0.3's `analysis.js` ([`analysis`]): tables, graphs,
+//!    frames, the lines that belong to the writing (fraction bars, underlines, brackets),
+//!    lines of writing, sketches with their labels, rules, and text.
+//! 4. **Blocks:** every line of writing is a block, typed from its strokes: a heading (underlined
+//!    or written clearly larger), a formula (a fraction bar, an equals sign or raised and lowered
+//!    parts in a short line, or many of them in a long one), a list item (a bullet before it) or a
+//!    paragraph line. Tables, graphs and drawings are sketch blocks that export as ink until the
+//!    content types arrive in v0.7; a lone line across the page is a rule; a frame drawn around
+//!    writing is a sketch of its own.
+//!
+//! Only strokes of tools that are typeset take part ([`Tool::is_typeset`]): pencil and
+//! highlighter strokes belong to no block. The result depends only on the input: ids break ties,
+//! and only `libm` does the maths, so native and wasm32 builds give the same blocks.
+
+mod analysis;
+mod board;
+mod geo;
+
+use std::collections::BTreeSet;
+
+use paigares_ink::Tool;
+use paigares_ink::geom::{P2, Rect};
+use paigares_model::{BlockType, StrokeId};
+
+use crate::KERNEL;
+use analysis::{Feat, TextLine, Unit, analyze_band, writing_size_of};
+use geo::{B, cen, h, ov_x, w};
+
+/// One stroke as the segmentation sees it.
+#[derive(Clone, Copy, Debug)]
+pub struct StrokeView<'a> {
+    /// The stroke.
+    pub id: StrokeId,
+    /// Its tool.
+    pub tool: Tool,
+    /// Its centre line in page units after its transform
+    /// ([`paigares_ink::pipeline::centre_line`]).
+    pub points: &'a [P2],
+}
+
+/// A block of a page.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Block {
+    /// What the block is.
+    pub block_type: BlockType,
+    /// Its strokes, sorted by id; never empty.
+    pub strokes: Vec<StrokeId>,
+    /// The box of its strokes' centre lines, in page units.
+    pub bbox: Rect,
+    /// Whether a paragraph starts with this line: a blank line's worth of space, a heading or a
+    /// frame lies before it. Always true for blocks that are not lines of writing.
+    pub starts_paragraph: bool,
+}
+
+/// The writing size of a page: the median glyph height in page units, from the boxes of its
+/// strokes in writing order, rounded to an even number; 30 for a page with too little writing.
+pub fn writing_size(boxes: &[Rect]) -> f64 {
+    let bs: Vec<B> = boxes.iter().map(|r| [r.x0, r.y0, r.x1, r.y1]).collect();
+    even_size(&bs)
+}
+
+fn even_size(boxes: &[B]) -> f64 {
+    let s = libm::floor(writing_size_of(boxes) / 2.0 + 0.5) * 2.0;
+    if s > 0.0 { s } else { 30.0 }
+}
+
+/// The writing size of a single line or block, as the crops scale by it: the same rules, not
+/// rounded.
+pub fn block_size(boxes: &[Rect]) -> f64 {
+    let bs: Vec<B> = boxes.iter().map(|r| [r.x0, r.y0, r.x1, r.y1]).collect();
+    writing_size_of(&bs)
+}
+
+/// Cuts the strokes of a page into blocks with the kernel `kernel`. This build has one kernel,
+/// [`KERNEL`]; for any other version it cuts nothing, so a device never writes blocks of a kernel
+/// it does not know. The blocks come top to bottom, then left to right.
+pub fn segment(strokes: &[StrokeView<'_>], kernel: u16) -> Vec<Block> {
+    if kernel != KERNEL {
+        return Vec::new();
+    }
+    let mut views: Vec<&StrokeView<'_>> = strokes
+        .iter()
+        .filter(|v| v.tool.is_typeset() && !v.points.is_empty())
+        .filter(|v| v.points.iter().all(|p| p.x.is_finite() && p.y.is_finite()))
+        .collect();
+    views.sort_by_key(|v| v.id);
+    views.dedup_by_key(|v| v.id);
+    let ids: Vec<StrokeId> = views.iter().map(|v| v.id).collect();
+    let pts: Vec<Vec<[f64; 2]>> = views
+        .iter()
+        .map(|v| v.points.iter().map(|p| [p.x, p.y]).collect())
+        .collect();
+    let boxes: Vec<B> = pts.iter().map(|p| geo::bbox(p)).collect();
+    let s = even_size(&boxes);
+
+    // Bands: strokes cut at blank vertical gaps (`bands` in analysis.js).
+    let mut order: Vec<usize> = (0..ids.len()).collect();
+    order.sort_by(|&a, &b| (boxes[a][1] - 0.75 * s).total_cmp(&(boxes[b][1] - 0.75 * s)));
+    let mut bands: Vec<(f64, Vec<usize>)> = Vec::new();
+    for i in order {
+        let (y0, y1) = (boxes[i][1] - 0.75 * s, boxes[i][3] + 0.75 * s);
+        match bands.last_mut() {
+            Some((end, members)) if y0 <= *end => {
+                *end = end.max(y1);
+                members.push(i);
+            }
+            _ => bands.push((y1, vec![i])),
+        }
+    }
+
+    let mut out: Vec<Block> = Vec::new();
+    let mut placed: BTreeSet<usize> = BTreeSet::new();
+    for (_, members) in bands {
+        let mut feats: Vec<Feat> = members
+            .iter()
+            .map(|&i| Feat::new(i, pts[i].clone()))
+            .collect();
+        let band = analyze_band(&mut feats, s);
+        let global = |fi: usize| feats[fi].id;
+        let mut push = |kind: BlockType, local: &[usize], starts: bool, out: &mut Vec<Block>| {
+            let mut members: Vec<usize> = local
+                .iter()
+                .map(|&fi| global(fi))
+                .filter(|g| !placed.contains(g))
+                .collect();
+            members.sort_unstable();
+            members.dedup();
+            if members.is_empty() {
+                return;
+            }
+            placed.extend(members.iter().copied());
+            let bx = members
+                .iter()
+                .map(|&g| boxes[g])
+                .fold(geo::union_all([]), geo::union);
+            out.push(Block {
+                block_type: kind,
+                strokes: members.iter().map(|&g| ids[g]).collect(),
+                bbox: Rect {
+                    x0: bx[0],
+                    y0: bx[1],
+                    x1: bx[2],
+                    y1: bx[3],
+                },
+                starts_paragraph: starts,
+            });
+        };
+        for unit in &band.units {
+            match unit {
+                Unit::Drawing(local) => push(BlockType::Sketch, local, true, &mut out),
+                Unit::Rule(f) => push(BlockType::Rule, &[*f], true, &mut out),
+                Unit::Frame(f) => push(BlockType::Sketch, &[*f], true, &mut out),
+                Unit::Text(lines) => {
+                    for line in lines {
+                        let kind = line_type(&feats, line, s, &band.bars);
+                        let mut local = line.ids.clone();
+                        local.extend(line.underlines.iter().copied());
+                        push(kind, &local, line.starts_paragraph, &mut out);
+                    }
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| {
+        a.bbox
+            .y0
+            .total_cmp(&b.bbox.y0)
+            .then(a.bbox.x0.total_cmp(&b.bbox.x0))
+            .then(a.strokes[0].cmp(&b.strokes[0]))
+    });
+    out
+}
+
+/// What a line of writing is, from its strokes.
+fn line_type(feats: &[Feat], line: &TextLine, s: f64, bars: &BTreeSet<usize>) -> BlockType {
+    if line.heading {
+        return BlockType::Heading;
+    }
+    if formula(feats, line, s, bars) {
+        return BlockType::Math;
+    }
+    if line.bullet.is_some() {
+        return BlockType::List;
+    }
+    BlockType::Paragraph
+}
+
+/// Whether a line is a formula: a fraction bar decides; an equals sign or raised and lowered
+/// parts decide in a short line (at most 12 glyphs) or when there is one per 6 glyphs. A text line
+/// with a formula inside stays text: the text reader writes inline formulas as `$…$`.
+fn formula(feats: &[Feat], line: &TextLine, s: f64, bars: &BTreeSet<usize>) -> bool {
+    let ids: Vec<usize> = line
+        .ids
+        .iter()
+        .copied()
+        .filter(|&fi| Some(fi) != line.bullet)
+        .collect();
+    if ids.iter().any(|fi| bars.contains(fi)) {
+        return true;
+    }
+    let boxes: Vec<B> = ids.iter().map(|&fi| feats[fi].bx).collect();
+    let glyphs: Vec<B> = board::glyph_boxes(&boxes)
+        .into_iter()
+        .filter(|&g| w(g).max(h(g)) >= 0.2 * s)
+        .collect();
+    let marks = equals_signs(&boxes, s) + scripts(&glyphs, s);
+    marks >= 1 && (glyphs.len() <= 12 || marks * 6 >= glyphs.len())
+}
+
+/// Equals signs: two flat strokes about a glyph wide, one above the other.
+fn equals_signs(boxes: &[B], s: f64) -> usize {
+    let flat: Vec<B> = boxes
+        .iter()
+        .copied()
+        .filter(|&b| board::is_flat(b) && w(b) >= 0.4 * s && w(b) <= 2.0 * s)
+        .collect();
+    let mut used = vec![false; flat.len()];
+    let mut n = 0;
+    for i in 0..flat.len() {
+        if used[i] {
+            continue;
+        }
+        for j in i + 1..flat.len() {
+            if used[j] {
+                continue;
+            }
+            let (a, b) = (flat[i], flat[j]);
+            let dy = (cen(a)[1] - cen(b)[1]).abs();
+            if (0.1 * s..=0.8 * s).contains(&dy) && ov_x(a, b) >= 0.6 * w(a).min(w(b)) {
+                used[i] = true;
+                used[j] = true;
+                n += 1;
+                break;
+            }
+        }
+    }
+    n
+}
+
+/// Raised and lowered parts: a small glyph right after a glyph on the baseline, clearly above it
+/// (an exponent) or below it (an index), with nothing under or over it (not an accent or the dot
+/// of an i).
+fn scripts(glyphs: &[B], s: f64) -> usize {
+    let bottoms: Vec<f64> = glyphs
+        .iter()
+        .filter(|&&g| h(g) >= 0.25 * s && h(g) <= 1.3 * s)
+        .map(|g| g[3])
+        .collect();
+    if bottoms.len() < 2 {
+        return 0;
+    }
+    let base = geo::median(&bottoms);
+    let mut n = 0;
+    for (i, &g) in glyphs.iter().enumerate() {
+        if h(g) > 0.8 * s || w(g).max(h(g)) < 0.35 * s {
+            continue;
+        }
+        let raised = g[3] <= base - 0.45 * s;
+        let lowered = g[1] >= base - 0.35 * s
+            && cen(g)[1] > base + 0.15 * s
+            && h(g) >= 0.45 * s
+            && w(g) >= 0.35 * s;
+        if !raised && !lowered {
+            continue;
+        }
+        let others = || glyphs.iter().enumerate().filter(move |&(j, _)| j != i);
+        let after_base = others().any(|(_, &k)| {
+            k[2] >= g[0] - 0.6 * s
+                && k[2] <= g[0] + 0.2 * s
+                && k[3] >= base - 0.2 * s
+                && k[0] < g[0]
+        });
+        let stacked = others().any(|(_, &k)| ov_x(k, g) > 0.3 * w(g).max(1.0));
+        if after_base && !stacked {
+            n += 1;
+        }
+    }
+    n
+}
+
+#[cfg(test)]
+mod tests;

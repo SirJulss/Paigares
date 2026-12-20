@@ -133,6 +133,7 @@ jobs:
               "paigares-ink-wasm": ["paigares-ink"],
               "paigares-model": ["paigares-ink"],
               "paigares-geom": ["paigares-ink", "paigares-model"],
+              "paigares-geom-golden": ["paigares-ink", "paigares-model", "paigares-geom"],
               "paigares-doc": (low - ["paigares-doc"]),
               "paigares-store": (low), "paigares-sync": (low),
               "paigares-recognize": (low), "paigares-export": (low),
@@ -210,6 +211,14 @@ jobs:
             -p paigares-ink -p paigares-ink-wasm -p paigares-model -p paigares-geom -p paigares-doc
           cargo build --locked --target wasm32-unknown-unknown \
             -p paigares-core --no-default-features --features web
+
+      # ADR-0014: the segmentation cuts the same blocks natively and on wasm32. The native side is
+      # the test golden_digests_of_the_full_pages of crates/geom/tests/segment.rs.
+      - name: Segmentation golden on wasm32
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          cargo build --locked --release --target wasm32-unknown-unknown -p paigares-geom-golden
+          node crates/geom/golden/check.mjs target/wasm32-unknown-unknown/release/paigares_geom_golden.wasm
 
       - name: Themes and contrast gate
         if: steps.gate.outputs.run == 'true'

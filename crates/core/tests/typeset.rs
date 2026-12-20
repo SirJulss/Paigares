@@ -319,8 +319,10 @@ fn a_correction_stays_shown_and_goes_stale_when_its_ink_changes() {
         r"\frac{1}{2}"
     );
 
-    // New ink joins the rest of the page; the corrected block keeps its strokes.
-    let later = w.write(s, c.page);
+    // New ink further down is a block of its own; the corrected block keeps its strokes.
+    let r = w.stroke(100.0, 600.0);
+    let later = r.id;
+    w.add(s, c.page, vec![r]).unwrap();
     let doc = typeset(&w, c.course, c.section);
     assert_eq!(doc.blocks.len(), 2);
     let corrected = doc.blocks.iter().find(|x| x.strokes == [a, b]).unwrap();
