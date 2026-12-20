@@ -358,20 +358,32 @@ pub fn run() {
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_opener::init());
+    // The pen helper tells the core when the pen touches the page and when it lifts: the
+    // reader starts nothing and leaves the core alone meanwhile. The core comes in `setup`.
+    let pen: std::sync::Arc<std::sync::OnceLock<CoreHandle>> = std::sync::Arc::default();
     #[cfg(target_os = "linux")]
     {
-        builder = builder.plugin(tauri_plugin_paigares_pen::init());
+        let core = pen.clone();
+        builder = builder.plugin(tauri_plugin_paigares_pen::init_with_contact(Some(
+            std::sync::Arc::new(move |down| {
+                if let Some(core) = core.get() {
+                    core.pen(down);
+                }
+            }),
+        )));
     }
     #[cfg(target_os = "android")]
     {
         builder = builder.plugin(tauri_plugin_paigares_android::init());
     }
     let result = with_commands(builder)
-        .setup(|app| {
+        .setup(move |app| {
             start_core(
                 app.handle(),
                 data_dir_override(std::env::var_os(DATA_DIR_ENV)),
-            )
+            )?;
+            let _ = pen.set(app.state::<CoreHandle>().inner().clone());
+            Ok(())
         })
         .register_uri_scheme_protocol("pg", |_ctx, request| pg_respond(&request))
         .run(tauri::generate_context!());

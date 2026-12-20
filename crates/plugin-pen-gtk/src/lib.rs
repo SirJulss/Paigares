@@ -59,21 +59,29 @@ pub struct Status {
     pub forced_off: bool,
 }
 
+/// Hears when the pen touches the page (`true`) and when it lifts (`false`), on the GTK main
+/// thread, before the samples go to the WebView. It must return at once: set a flag, nothing
+/// more. The app uses it to keep background work off the machine while the pen is down.
+pub type Contact = Arc<dyn Fn(bool) + Send + Sync>;
+
 /// State shared by the commands and the GTK handlers.
 struct Shared {
     enabled: Arc<AtomicBool>,
     forced_off: bool,
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    contact: Option<Contact>,
     channels: Mutex<HashMap<String, Channel<InvokeResponseBody>>>,
     backend: Mutex<&'static str>,
     tablet_seat: AtomicBool,
 }
 
 impl Shared {
-    fn new() -> Shared {
+    fn new(contact: Option<Contact>) -> Shared {
         let forced_off = std::env::var("PAIGARES_PEN_GTK").is_ok_and(|v| v.trim() == "0");
         Shared {
             enabled: Arc::new(AtomicBool::new(!forced_off)),
             forced_off,
+            contact,
             channels: Mutex::new(HashMap::new()),
             backend: Mutex::new("other"),
             tablet_seat: AtomicBool::new(false),
@@ -158,6 +166,11 @@ fn set_enabled(state: State<'_, Shared>, enabled: bool) -> Status {
 /// The plugin. Register it on Linux; elsewhere it attaches nothing and `status` reports
 /// `other`.
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
+    init_with_contact(None)
+}
+
+/// The plugin, with a hook that hears the pen's contact ([`Contact`]).
+pub fn init_with_contact<R: Runtime>(contact: Option<Contact>) -> TauriPlugin<R> {
     Builder::new(NAME)
         .invoke_handler(tauri::generate_handler![
             subscribe,
@@ -166,8 +179,8 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             now,
             set_enabled
         ])
-        .setup(|app, _api| {
-            app.manage(Shared::new());
+        .setup(move |app, _api| {
+            app.manage(Shared::new(contact));
             Ok(())
         })
         .on_webview_ready(on_webview_ready)
@@ -210,6 +223,7 @@ fn on_webview_ready<R: Runtime>(webview: Webview<R>) {
             gtk::prelude::Cast::upcast_ref(&wv),
             Arc::clone(&shared.enabled),
             send,
+            shared.contact.clone(),
         );
         linux::register(&of, &helper);
     });
@@ -236,7 +250,7 @@ mod tests {
 
     #[test]
     fn status_serializes_in_camel_case() {
-        let s = Shared::new().status();
+        let s = Shared::new(None).status();
         let json = serde_json::to_string(&s).unwrap();
         assert!(json.contains("\"tabletSeat\":false"));
         assert!(json.contains("\"forcedOff\""));
