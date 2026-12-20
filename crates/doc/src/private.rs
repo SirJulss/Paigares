@@ -9,13 +9,14 @@
 //! ```
 //!
 //! Each preference is its own key, so two devices that change different settings offline both
-//! keep theirs. Language, finger mode, pen helper and "pen seen" belong to the device and live
-//! in the store's `device_kv`, not here.
+//! keep theirs: a write stores only the keys whose value differs from what the document reads
+//! as, never a value the person did not change. Language, finger mode, pen helper and "pen
+//! seen" belong to the device and live in the store's `device_kv`, not here.
 //!
 //! Test 1 stored four saved pens under `presets` [{tool, colour, width}]. Since the Stift and
 //! the Textmarker replaced them (19 December 2026), a document without `pen` or `highlighter`
-//! takes them from `presets` ([`pens_from_presets`]), and the next write of the preferences
-//! removes `presets`.
+//! takes them from `presets` ([`pens_from_presets`]). `presets` itself stays as it is, so an
+//! older build that reads the same document keeps its four pens.
 
 use loro::LoroDoc;
 use paigares_model::ops::{
@@ -99,19 +100,30 @@ pub fn read_prefs(doc: &LoroDoc, prefs: &mut Prefs) {
     }
 }
 
-/// Stores the person's part of `prefs`. Keys that already hold the value record no operation.
-/// The caller commits.
+/// Stores the person's part of `prefs`: only the keys whose value differs from what the
+/// document reads as (a missing key reads as its default, a missing Stift or Textmarker as the
+/// one taken from `presets`). A value the person did not change is never written, so it cannot
+/// win over a change another device made to the same key meanwhile (sync keeps the last writer
+/// per key). The caller commits.
 pub fn write_prefs(doc: &LoroDoc, prefs: &Prefs) -> Result<(), DocError> {
+    let mut stored = Prefs::default();
+    read_prefs(doc, &mut stored);
     let set = |k: &str, v: loro::LoroValue| map_set(doc, PREFS, k, Some(&v));
-    set("appearance", to_value(&prefs.appearance)?)?;
-    set("theme_light", to_value(&prefs.theme_light)?)?;
-    set("theme_dark", to_value(&prefs.theme_dark)?)?;
-    set("handedness", to_value(&prefs.handedness)?)?;
-    set("pen", to_value(&prefs.pen)?)?;
-    set("highlighter", to_value(&prefs.highlighter)?)?;
-    map_set(doc, PREFS, PRESETS, None)?;
-    set("eraser", to_value(&prefs.eraser)?)?;
-    set("gestures", to_value(&prefs.gestures)?)?;
+    macro_rules! changed {
+        ($($field:ident => $key:literal),* $(,)?) => {
+            $( if prefs.$field != stored.$field { set($key, to_value(&prefs.$field)?)?; } )*
+        };
+    }
+    changed!(
+        appearance => "appearance",
+        theme_light => "theme_light",
+        theme_dark => "theme_dark",
+        handedness => "handedness",
+        pen => "pen",
+        highlighter => "highlighter",
+        eraser => "eraser",
+        gestures => "gestures",
+    );
     Ok(())
 }
 
@@ -218,22 +230,77 @@ mod tests {
         };
         assert_eq!((read.pen, read.highlighter), (stift, marker));
 
-        // The next write keeps the two and drops the four.
-        write_prefs(&doc, &read).unwrap();
+        // Saving another setting writes neither the Stift nor the Textmarker, and the four
+        // presets stay for an older build that reads the same document.
+        let mut other = read.clone();
+        other.handedness = Handedness::Left;
+        write_prefs(&doc, &other).unwrap();
         doc.commit();
-        assert!(map_get(&doc, PREFS, PRESETS).is_none());
+        assert!(map_get(&doc, PREFS, "pen").is_none());
+        assert!(map_get(&doc, PREFS, "highlighter").is_none());
+        assert!(map_get(&doc, PREFS, PRESETS).is_some());
         let mut again = Prefs::default();
         read_prefs(&doc, &mut again);
-        assert_eq!(again, read);
+        assert_eq!(again, other);
 
-        // A Textmarker changed meanwhile stays; nothing comes back from the old presets.
+        // A changed Textmarker is written and wins over the presets from then on.
         let mut changed = again.clone();
         changed.highlighter.colour = HighlighterId::Orange;
         write_prefs(&doc, &changed).unwrap();
         doc.commit();
+        assert!(
+            map_get(&doc, PREFS, "pen").is_none(),
+            "the Stift did not change"
+        );
         let mut last = Prefs::default();
         read_prefs(&doc, &mut last);
-        assert_eq!(last.highlighter.colour, HighlighterId::Orange);
+        assert_eq!(last, changed);
+    }
+
+    /// Two devices with the same private document, both still on Test 1's presets: one changes
+    /// the Stift, the other only a gesture. After they sync, the changed Stift is everyone's,
+    /// whichever write came last (review finding of 20 December 2026).
+    #[test]
+    fn a_setting_saved_elsewhere_never_takes_back_a_changed_stift() {
+        use loro::ExportMode;
+        use paigares_model::enums::{HighlighterId, InkId, Tool};
+        use paigares_model::ops::PenColour;
+        let ink = PenPreset {
+            tool: Tool::Fountain,
+            colour: PenColour::Ink(InkId::Ink),
+            width: 240,
+        };
+        let marker = PenPreset {
+            tool: Tool::Highlighter,
+            colour: PenColour::Highlighter(HighlighterId::Yellow),
+            width: 2400,
+        };
+        let a = test1_doc(&[ink, marker, ink, ink]);
+        let b = a.fork();
+        b.set_peer_id(a.peer_id() + 1).unwrap();
+
+        let mut on_a = Prefs::default();
+        read_prefs(&a, &mut on_a);
+        on_a.pen.ink = InkId::Red;
+        write_prefs(&a, &on_a).unwrap();
+        a.commit();
+        // B saves later: under last-writer-wins its write would come out on top.
+        let mut on_b = Prefs::default();
+        read_prefs(&b, &mut on_b);
+        on_b.gestures.two_finger_undo = false;
+        write_prefs(&b, &on_b).unwrap();
+        b.commit();
+
+        a.import(&b.export(ExportMode::updates(&a.oplog_vv())).unwrap())
+            .unwrap();
+        b.import(&a.export(ExportMode::updates(&b.oplog_vv())).unwrap())
+            .unwrap();
+        for doc in [&a, &b] {
+            let mut read = Prefs::default();
+            read_prefs(doc, &mut read);
+            assert_eq!(read.pen.ink, InkId::Red);
+            assert!(!read.gestures.two_finger_undo);
+        }
     }
 
     #[test]
