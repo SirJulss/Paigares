@@ -50,6 +50,38 @@ enum Command {
     /// The paired devices of the running server.
     #[command(subcommand)]
     Device(DeviceCommand),
+    /// The models that read handwriting: list them, or download one into a data directory.
+    Models(ModelsArgs),
+}
+
+#[derive(Debug, Args)]
+struct ModelsArgs {
+    #[command(subcommand)]
+    command: ModelsCommand,
+}
+
+#[derive(Debug, Subcommand)]
+enum ModelsCommand {
+    /// List the models of the manifest with their sizes and licences.
+    List,
+    /// Download a model and its image projector from Hugging Face into `<DATA>/models`. Each
+    /// file is checked against the SHA-256 the manifest pins; an interrupted download
+    /// continues where it stopped. Needs `curl`. Exits 0 when the files are in place, 1 when
+    /// the download failed, 2 for a model the manifest does not have.
+    Fetch(FetchArgs),
+}
+
+#[derive(Debug, Args)]
+struct FetchArgs {
+    /// The data directory (the app's `PAIGARES_DATA_DIR`, or the server's data directory).
+    #[arg(long, value_name = "DIR")]
+    data: PathBuf,
+    /// The model's id in the manifest [default: the reader in use].
+    #[arg(long, value_name = "ID")]
+    model: Option<String>,
+    /// Accept the licence notice of a model trained on non-commercial data.
+    #[arg(long)]
+    accept_licence: bool,
 }
 
 #[derive(Debug, Args)]
@@ -157,6 +189,10 @@ fn main() -> ExitCode {
         Command::Backup(args) => run_backup(args),
         Command::Verify(args) => run_verify(args),
         Command::Restore(args) => run_restore(args),
+        Command::Models(args) => match args.command {
+            ModelsCommand::List => run_models_list(),
+            ModelsCommand::Fetch(args) => run_models_fetch(args),
+        },
         Command::User(UserCommand::Add { name, config }) => {
             let call = HubCall::AccountCreate(AccountCreate { name });
             admin_run(&config, &call, |v: AccountInfo| {
@@ -222,6 +258,94 @@ fn main() -> ExitCode {
                     }
                 }
             })
+        }
+    }
+}
+
+fn gib(bytes: u64) -> String {
+    format!("{:.2} GB", bytes as f64 / 1e9)
+}
+
+fn run_models_list() -> ExitCode {
+    use paigares_recognize::manifest::{Tier, manifest};
+    for spec in manifest().runnable() {
+        let tier = match spec.model.tier {
+            Some(Tier::Default) => "default",
+            Some(Tier::Fallback) => "fallback",
+            Some(Tier::Candidate) => "candidate",
+            Some(Tier::Small) => "small",
+            Some(Tier::OptIn) => "opt-in",
+            None => "",
+        };
+        let nc = if spec.model.nc_trained {
+            ", trained on non-commercial data"
+        } else {
+            ""
+        };
+        println!(
+            "{:<28} {:<10} {:>8}  {}{nc}",
+            spec.id(),
+            tier,
+            gib(spec.model.size + spec.projector.size),
+            spec.model.licence
+        );
+    }
+    ExitCode::SUCCESS
+}
+
+fn run_models_fetch(args: FetchArgs) -> ExitCode {
+    use paigares_recognize::download::{CurlSource, fetch_model, file_path, models_dir};
+    use paigares_recognize::manifest::manifest;
+
+    let manifest = manifest();
+    let spec = match &args.model {
+        Some(id) => match manifest.model(id) {
+            Some(spec) => spec,
+            None => {
+                eprintln!("paigares: the manifest has no model {id:?}; see `paigares models list`");
+                return ExitCode::from(2);
+            }
+        },
+        None => manifest.default_reader(),
+    };
+    if spec.model.nc_trained && !args.accept_licence {
+        eprintln!(
+            "paigares: {} was trained on data under a non-commercial licence (CC BY-NC-SA 4.0). \
+             Use it for private study only; add --accept-licence to download it.",
+            spec.id()
+        );
+        return ExitCode::from(2);
+    }
+    let dir = models_dir(&args.data);
+    let mut last = (String::new(), u64::MAX);
+    let mut progress = |p: paigares_recognize::download::Progress<'_>| {
+        let percent = p
+            .done
+            .saturating_mul(100)
+            .checked_div(p.total)
+            .unwrap_or(100);
+        if last != (p.id.to_string(), percent) {
+            last = (p.id.to_string(), percent);
+            eprintln!("{}: {percent} % of {}", p.id, gib(p.total));
+        }
+    };
+    let cancel = paigares_model::CancelToken::new();
+    match fetch_model(
+        &spec,
+        &dir,
+        &mut CurlSource::default(),
+        &cancel,
+        &mut progress,
+    ) {
+        Ok(()) => {
+            for entry in spec.files() {
+                println!("{}", file_path(&dir, entry).display());
+            }
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("paigares: {e}");
+            ExitCode::FAILURE
         }
     }
 }
