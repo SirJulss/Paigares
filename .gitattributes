@@ -5,6 +5,7 @@
 
 # Binary files
 *.png binary
+*.der binary
 *.jpg binary
 *.jpeg binary
 *.ico binary

@@ -97,6 +97,16 @@ tower = "0.5.3"
 tokio-tungstenite = "0.29.0"
 # `next` and `send` on that client's stream; already in the tree through axum.
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
+# The app's sync transport (ADR-0046): HTTP/1.1 requests on connections of our own (hyper and
+# its helpers are in the tree through axum) and TLS with a pinned certificate (rustls with ring;
+# no root store, so neither webpki-roots nor a platform verifier).
+hyper = { version = "1.13.1", default-features = false }
+hyper-util = { version = "0.1.22", default-features = false }
+http-body-util = "0.1.5"
+rustls = { version = "0.23.31", default-features = false, features = ["ring", "std"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring"] }
+# SHA-256 for certificate fingerprints; already in the tree.
+sha2 = { version = "0.11.3", default-features = false }
 clap = { version = "4.6.0", features = ["derive"] }
 toml = "1.2.0"
 tracing = "0.1.44"

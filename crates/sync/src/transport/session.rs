@@ -1,0 +1,463 @@
+//! The sync connection of a device: one WebSocket to `/api/v1/sync` after another, on a thread
+//! of its own, carrying the frames of [`Client`].
+//!
+//! The thread connects with the device token, feeds what arrives into the client and sends
+//! what it answers, and tells the [`Device`] where the connection stands. When the connection
+//! drops it waits and connects again: 1 s, then twice as long each time up to a minute, each
+//! wait a little shorter or longer at random so that devices do not return in step, or for as
+//! long as the server's `Retry-After` says. A revoked device and an app the server finds too old
+//! stop for good; a new [`spawn`] starts over.
+//!
+//! Nothing is queued here: what a device wrote while it was offline is found again when the
+//! client joins its documents on the next connection ([`crate::client`]).
+
+use std::time::Duration;
+
+use futures_util::{SinkExt, StreamExt};
+use paigares_model::DocId;
+use tokio::sync::mpsc;
+use tokio::time::Instant;
+use tokio_tungstenite::WebSocketStream;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+use tokio_tungstenite::tungstenite::http::HeaderValue;
+use tokio_tungstenite::tungstenite::http::header::{AUTHORIZATION, RETRY_AFTER, USER_AGENT};
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
+use tokio_tungstenite::tungstenite::{Error as WsError, Message};
+
+use super::tls::Stream;
+use super::{CONNECT_TIMEOUT, Target, TransportError, http};
+use crate::{
+    Client, ClientConfig, Cursor, Frame, MAX_FRAME_BYTES, PING_INTERVAL_MS, Phase, Replicas,
+};
+
+/// Where the connection stands, as the device hears it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkStatus {
+    /// The first connection is being opened.
+    Connecting,
+    /// Connected and welcomed; documents are being exchanged.
+    Online,
+    /// Connected, and nothing waits on either side as far as this side knows.
+    Synced,
+    /// No connection; the next try is scheduled.
+    Offline,
+    /// The server removed this device (or does not know its token). The thread ended.
+    Revoked,
+    /// The server needs a newer app. The thread ended.
+    Upgrade,
+}
+
+/// What the connection needs from the device: its documents ([`Replicas`]), its clock, and a
+/// place to report to. Called only on the connection's thread.
+pub trait Device: Replicas + Send + 'static {
+    /// Now, in ms since the Unix epoch.
+    fn now_ms(&mut self) -> u64;
+    /// Documents saved since the last call; asked after [`Link::changed`].
+    fn take_changed(&mut self) -> Vec<DocId>;
+    /// The change cursor moved: persist it.
+    fn cursor_moved(&mut self, cursor: Cursor);
+    /// The connection's state changed.
+    fn status(&mut self, status: LinkStatus);
+    /// Whether the device still exists; the thread ends when it does not.
+    fn alive(&mut self) -> bool {
+        true
+    }
+}
+
+/// Timings of a connection. The defaults are the product's; tests shorten them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Timing {
+    /// The wait before the first reconnect.
+    pub backoff_min: Duration,
+    /// The longest wait between reconnects.
+    pub backoff_max: Duration,
+    /// Silence after which the connection counts as gone: the server answers every ping.
+    pub silence: Duration,
+    /// Longest wait for the socket to take one frame.
+    pub send: Duration,
+}
+
+impl Default for Timing {
+    fn default() -> Timing {
+        Timing {
+            backoff_min: Duration::from_secs(1),
+            backoff_max: Duration::from_secs(60),
+            silence: Duration::from_millis(PING_INTERVAL_MS * 5 / 2),
+            send: Duration::from_secs(30),
+        }
+    }
+}
+
+/// How often the client's timers run while something is under way.
+const TICK_BUSY: Duration = Duration::from_secs(1);
+/// ... and while nothing is: only the ping is due then.
+const TICK_QUIET: Duration = Duration::from_secs(10);
+/// How long nothing must happen before the connection reports [`LinkStatus::Synced`].
+const SETTLE: Duration = Duration::from_millis(200);
+
+#[derive(Debug)]
+enum Signal {
+    Changed,
+    Retry,
+    Stop,
+}
+
+/// The handle to a running connection. Dropping it ends the connection.
+#[derive(Debug)]
+pub struct Link {
+    tx: mpsc::UnboundedSender<Signal>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+/// Tells a connection that documents changed, from wherever they are saved. Cheap to clone
+/// and to call; it outlives the connection without harm.
+#[derive(Clone, Debug)]
+pub struct LinkWaker(mpsc::UnboundedSender<Signal>);
+
+impl LinkWaker {
+    /// Documents changed on the device: the connection asks [`Device::take_changed`].
+    pub fn changed(&self) {
+        let _ = self.0.send(Signal::Changed);
+    }
+}
+
+impl Link {
+    /// Documents changed on the device: the connection asks [`Device::take_changed`].
+    pub fn changed(&self) {
+        let _ = self.tx.send(Signal::Changed);
+    }
+
+    /// A handle that reports changes without holding the connection.
+    pub fn waker(&self) -> LinkWaker {
+        LinkWaker(self.tx.clone())
+    }
+
+    /// Connects now instead of waiting out the backoff (the person asked, the network is
+    /// back).
+    pub fn retry(&self) {
+        let _ = self.tx.send(Signal::Retry);
+    }
+
+    /// Whether the thread has ended (revoked, upgrade needed, or the device is gone).
+    pub fn ended(&self) -> bool {
+        self.thread.as_ref().is_none_or(|t| t.is_finished())
+    }
+
+    /// Ends the connection and waits for its thread. Never call it while holding a lock the
+    /// [`Device`] takes.
+    pub fn stop(mut self) {
+        let _ = self.tx.send(Signal::Stop);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Drop for Link {
+    fn drop(&mut self) {
+        let _ = self.tx.send(Signal::Stop);
+    }
+}
+
+/// Starts the sync connection of a device to `target` on a thread of its own. `cursor` is what
+/// [`Device::cursor_moved`] last saved.
+pub fn spawn<D: Device>(
+    target: Target,
+    token: String,
+    config: ClientConfig,
+    cursor: Cursor,
+    timing: Timing,
+    device: D,
+) -> std::io::Result<Link> {
+    let (tx, rx) = mpsc::unbounded_channel();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_io()
+        .enable_time()
+        .build()?;
+    let thread = std::thread::Builder::new()
+        .name("paigares-sync".into())
+        .spawn(move || {
+            let session = Session {
+                target,
+                token,
+                timing,
+                client: Client::new(config, cursor),
+                device,
+                rx,
+                failures: 0,
+            };
+            runtime.block_on(session.run());
+        })?;
+    Ok(Link {
+        tx,
+        thread: Some(thread),
+    })
+}
+
+/// How a connection ended.
+enum End {
+    /// The handle asked, or the device is gone.
+    Stop,
+    Revoked,
+    Upgrade,
+    /// The connection dropped or never opened; `Some` wait when the server named one.
+    Lost(Option<Duration>),
+}
+
+type Socket = WebSocketStream<Stream>;
+
+struct Session<D: Device> {
+    target: Target,
+    token: String,
+    timing: Timing,
+    client: Client,
+    device: D,
+    rx: mpsc::UnboundedReceiver<Signal>,
+    /// Connections in a row that did not reach `Welcome`.
+    failures: u32,
+}
+
+/// The wait before reconnect number `failures`: doubling from `min` to `max`, then between
+/// three and five quarters of that, by `random`.
+fn backoff(timing: &Timing, failures: u32, random: u64) -> Duration {
+    let exp = failures.saturating_sub(1).min(16);
+    let base = timing
+        .backoff_min
+        .saturating_mul(1 << exp)
+        .min(timing.backoff_max);
+    let quarter = base / 4;
+    let span = u64::try_from(quarter.as_millis() * 2)
+        .unwrap_or(u64::MAX)
+        .max(1);
+    base - quarter + Duration::from_millis(random % span)
+}
+
+impl<D: Device> Session<D> {
+    async fn run(mut self) {
+        loop {
+            if !self.device.alive() {
+                return;
+            }
+            if self.failures == 0 {
+                self.device.status(LinkStatus::Connecting);
+            }
+            let end = match self.connect().await {
+                Ok(socket) => self.serve(socket).await,
+                Err(TransportError::Refused {
+                    status: 401 | 403, ..
+                }) => End::Revoked,
+                Err(TransportError::Refused { retry_after, .. }) => {
+                    End::Lost(retry_after.map(Duration::from_secs))
+                }
+                Err(_) => End::Lost(None),
+            };
+            self.client.disconnected();
+            let wait = match end {
+                End::Stop => return,
+                End::Revoked => {
+                    self.device.status(LinkStatus::Revoked);
+                    return;
+                }
+                End::Upgrade => {
+                    self.device.status(LinkStatus::Upgrade);
+                    return;
+                }
+                End::Lost(wait) => wait,
+            };
+            self.device.status(LinkStatus::Offline);
+            self.failures = self.failures.saturating_add(1);
+            let random = self.device.now_ms().wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 20;
+            let wait = wait
+                .unwrap_or_else(|| backoff(&self.timing, self.failures, random))
+                .min(self.timing.backoff_max.max(Duration::from_secs(60)));
+            let until = Instant::now() + wait;
+            loop {
+                tokio::select! {
+                    () = tokio::time::sleep_until(until) => break,
+                    signal = self.rx.recv() => match signal {
+                        None | Some(Signal::Stop) => return,
+                        Some(Signal::Retry) => break,
+                        // Found again when the documents are joined.
+                        Some(Signal::Changed) => {}
+                    },
+                }
+            }
+        }
+    }
+
+    /// Opens the WebSocket: the stream the target allows, then the upgrade with the token.
+    async fn connect(&mut self) -> Result<Socket, TransportError> {
+        let protocol = |e: &dyn std::fmt::Display| TransportError::Protocol(e.to_string());
+        let scheme = if self.target.pin().is_some() {
+            "wss"
+        } else {
+            "ws"
+        };
+        let url = format!("{scheme}://{}/api/v1/sync", self.target.authority());
+        let mut request = url.into_client_request().map_err(|e| protocol(&e))?;
+        let bearer =
+            HeaderValue::from_str(&format!("Bearer {}", self.token)).map_err(|e| protocol(&e))?;
+        request.headers_mut().insert(AUTHORIZATION, bearer);
+        if let Ok(agent) = HeaderValue::from_str(&http::user_agent()) {
+            request.headers_mut().insert(USER_AGENT, agent);
+        }
+        let config = WebSocketConfig::default()
+            .max_message_size(Some(MAX_FRAME_BYTES))
+            .max_frame_size(Some(MAX_FRAME_BYTES));
+        let opening = async {
+            let stream = self.target.open().await?;
+            match tokio_tungstenite::client_async_with_config(request, stream, Some(config)).await {
+                Ok((socket, _)) => Ok(socket),
+                Err(WsError::Http(response)) => Err(TransportError::Refused {
+                    status: response.status().as_u16(),
+                    retry_after: response
+                        .headers()
+                        .get(RETRY_AFTER)
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(|v| v.trim().parse().ok()),
+                }),
+                Err(WsError::Io(e)) => Err(TransportError::Unreachable(e.kind().to_string())),
+                Err(e) => Err(protocol(&e)),
+            }
+        };
+        match tokio::time::timeout(CONNECT_TIMEOUT, opening).await {
+            Ok(socket) => socket,
+            Err(_) => Err(TransportError::Unreachable("timed out".into())),
+        }
+    }
+
+    async fn send(&mut self, socket: &mut Socket, frames: Vec<Frame>) -> bool {
+        for frame in frames {
+            let sending = socket.send(Message::Binary(frame.encode().into()));
+            if !matches!(
+                tokio::time::timeout(self.timing.send, sending).await,
+                Ok(Ok(()))
+            ) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Runs one connection until it ends.
+    async fn serve(&mut self, mut socket: Socket) -> End {
+        let now = self.device.now_ms();
+        let hello = self.client.connect(now);
+        if !self.send(&mut socket, hello).await {
+            return End::Lost(None);
+        }
+        let mut heard = Instant::now();
+        let mut next_tick = Instant::now() + TICK_BUSY;
+        let mut online = false;
+        let mut synced = false;
+        let mut settle: Option<Instant> = Some(Instant::now() + SETTLE);
+        let mut cursor = self.client.cursor();
+        let end = loop {
+            let frames = tokio::select! {
+                message = socket.next() => {
+                    heard = Instant::now();
+                    match message {
+                        Some(Ok(Message::Binary(bytes))) => match Frame::decode(&bytes) {
+                            Ok(frame) => {
+                                let now = self.device.now_ms();
+                                self.client.receive(frame, &mut self.device, now)
+                            }
+                            // A server that speaks another protocol: not ours to guess at.
+                            Err(_) => break End::Lost(None),
+                        },
+                        Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
+                        // Text, a close, an error or the end of the stream.
+                        _ => break End::Lost(None),
+                    }
+                }
+                signal = self.rx.recv() => match signal {
+                    None | Some(Signal::Stop) => break End::Stop,
+                    Some(Signal::Retry) => continue,
+                    Some(Signal::Changed) => {
+                        let now = self.device.now_ms();
+                        let mut frames = Vec::new();
+                        for doc in self.device.take_changed() {
+                            frames.extend(self.client.changed(doc, &mut self.device, now));
+                        }
+                        frames
+                    }
+                },
+                () = tokio::time::sleep_until(next_tick) => {
+                    if !self.device.alive() {
+                        break End::Stop;
+                    }
+                    if heard.elapsed() > self.timing.silence {
+                        break End::Lost(None);
+                    }
+                    let quiet = self.client.quiet();
+                    next_tick = Instant::now() + if quiet { TICK_QUIET } else { TICK_BUSY };
+                    let now = self.device.now_ms();
+                    let frames = self.client.tick(&mut self.device, now);
+                    if quiet && frames.is_empty() {
+                        continue;
+                    }
+                    frames
+                }
+                () = async { tokio::time::sleep_until(settle.unwrap_or_else(Instant::now)).await },
+                    if settle.is_some() =>
+                {
+                    settle = None;
+                    if self.client.quiet() {
+                        if !synced {
+                            synced = true;
+                            self.device.status(LinkStatus::Synced);
+                        }
+                    } else {
+                        // Still under way: the busy tick keeps the timers running.
+                        next_tick = next_tick.min(Instant::now() + TICK_BUSY);
+                    }
+                    continue;
+                }
+            };
+            if !self.send(&mut socket, frames).await {
+                break End::Lost(None);
+            }
+            match self.client.phase() {
+                Phase::Revoked => break End::Revoked,
+                Phase::Upgrade => break End::Upgrade,
+                Phase::Open if !online => {
+                    online = true;
+                    self.failures = 0;
+                    self.device.status(LinkStatus::Online);
+                }
+                _ => {}
+            }
+            if self.client.cursor() != cursor {
+                cursor = self.client.cursor();
+                self.device.cursor_moved(cursor);
+            }
+            if online {
+                synced = false;
+                settle = Some(Instant::now() + SETTLE);
+                next_tick = next_tick.min(Instant::now() + TICK_BUSY);
+            }
+        };
+        // A goodbye when the socket still takes one; the server notices either way.
+        let _ = tokio::time::timeout(Duration::from_secs(1), socket.close(None)).await;
+        end
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_wait_doubles_to_its_cap_and_varies_by_a_quarter() {
+        let t = Timing::default();
+        for (failures, base) in [(1u32, 1u64), (2, 2), (3, 4), (6, 32), (7, 60), (40, 60)] {
+            let base = Duration::from_secs(base);
+            for random in [0u64, 1, 499, 12_345, u64::MAX] {
+                let wait = backoff(&t, failures, random);
+                assert!(wait >= base * 3 / 4, "{failures}: {wait:?}");
+                assert!(wait < base * 5 / 4, "{failures}: {wait:?}");
+            }
+        }
+        assert_ne!(backoff(&t, 3, 0), backoff(&t, 3, 777));
+    }
+}

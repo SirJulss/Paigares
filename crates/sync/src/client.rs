@@ -329,6 +329,19 @@ impl Client {
         })
     }
 
+    /// Whether nothing is under way as far as this side knows, without reading a document:
+    /// welcomed, the change round done, no join waiting or sent, no batch in flight and none
+    /// held back. Cheaper than [`Client::synced`], which compares every document's version.
+    pub fn quiet(&self) -> bool {
+        self.phase == Phase::Open
+            && self.round.is_none()
+            && self.inbox.is_empty()
+            && self.joining.is_empty()
+            && self.to_join.is_empty()
+            && self.flying.is_empty()
+            && self.waiting.is_empty()
+    }
+
     /// Whether everything is in sync: welcomed, the change round done, every document held
     /// here joined, and nothing pending or in flight on either side as far as this side knows.
     pub fn synced(&self, store: &mut dyn Replicas) -> bool {
@@ -610,15 +623,19 @@ impl Client {
                     out.extend(self.join(doc, store, now));
                 }
             }
-            _ if self.phase != Phase::Open => {
-                if let Frame::Error {
+            _ if self.phase != Phase::Open => match frame {
+                Frame::Error {
                     code: ErrorCode::UpgradeRequired,
                     ..
-                } = frame
-                {
-                    self.phase = Phase::Upgrade;
+                } => self.phase = Phase::Upgrade,
+                // The server sends `Revoked` in place of `Welcome` when the device was
+                // removed between the upgrade and the opening of the connection.
+                Frame::Revoked if matches!(self.phase, Phase::Hello(_)) => {
+                    self.phase = Phase::Revoked;
+                    self.reset();
                 }
-            }
+                _ => {}
+            },
             Frame::DocChanged { doc, hub_seq, ask } => {
                 if let Some(round) = &mut self.round
                     && round.head.is_none()
