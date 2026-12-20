@@ -327,6 +327,27 @@ pub fn newest_kernel(doc: &LoroDoc) -> u16 {
         .unwrap_or(0)
 }
 
+/// Whether the region has a reading, of any model and of any format version, also one this
+/// build cannot show. A device asks before it reads a region and before it writes its reading.
+pub fn has_reading(doc: &LoroDoc, region: RegionHash) -> bool {
+    map_entries(doc, READINGS)
+        .iter()
+        .any(|(key, _)| parse_reading_key(key).is_some_and(|(r, _)| r == region))
+}
+
+/// The regions that have a reading of a newer format version than this build's. Such a reading
+/// stays in the page untouched: this build shows nothing for it and writes nothing over it.
+pub fn foreign_regions(doc: &LoroDoc) -> Vec<RegionHash> {
+    let mut out: Vec<RegionHash> = map_entries(doc, READINGS)
+        .iter()
+        .filter(|(_, value)| reading_version(value).is_some_and(|v| v > i64::from(READING_VERSION)))
+        .filter_map(|(key, _)| parse_reading_key(key).map(|(region, _)| region))
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
 /// The readings of one region, one per model, sorted by model.
 pub fn readings_of(doc: &LoroDoc, region: RegionHash) -> Vec<ReadingV1> {
     readings(doc)
@@ -744,9 +765,15 @@ mod tests {
             v["v"] = 2.into();
             v["kernel"] = 7.into();
         });
+        assert!(!has_reading(&doc, RegionHash([1; 16])));
         crate::value::map_set(&doc, READINGS, &key, Some(&next)).unwrap();
         doc.commit();
         assert_eq!(newest_kernel(&doc), 7);
+        // It is nothing this build shows, and still the region's reading.
+        assert!(readings(&doc).is_empty());
+        assert!(has_reading(&doc, RegionHash([1; 16])));
+        assert!(!has_reading(&doc, RegionHash([2; 16])));
+        assert_eq!(foreign_regions(&doc), [RegionHash([1; 16])]);
         let huge = with(&|v| {
             v["v"] = 2.into();
             v["text"] = "x".repeat(FOREIGN_VALUE_MAX).into();

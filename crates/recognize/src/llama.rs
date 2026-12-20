@@ -307,4 +307,12 @@ impl Recognizer for LlamaRecognizer {
     fn pen_session(&self, active: bool) {
         self.supervisor.set_pen_session(active);
     }
+
+    fn status(&self) -> Option<ReaderStatus> {
+        Some(self.reader_status())
+    }
+
+    fn release(&self) {
+        self.stop();
+    }
 }
