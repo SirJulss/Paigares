@@ -42,7 +42,10 @@ export interface PaintJob {
 /** Engine to renderer. Every message that changes what tiles show carries the new `rev`. */
 export type ToRenderer =
   | { type: 'init'; wasm: Uint8Array<ArrayBuffer> }
-  | { type: 'theme'; rev: number; theme: InkTheme }
+  /** `light`: the theme of pages with a picture under the ink (always light paper). */
+  | { type: 'theme'; rev: number; theme: InkTheme; light: InkTheme }
+  /** The picture of a page (a PDF slide), or `null` to forget it. */
+  | { type: 'backdrop'; rev: number; page: number; image: ImageBitmap | null }
   | { type: 'layout'; rev: number; paper: Paper; pages: PageBox[] }
   | { type: 'strokes'; rev: number; page: number; put: StrokePut[]; remove: number[] }
   | { type: 'drop'; rev: number; page: number }

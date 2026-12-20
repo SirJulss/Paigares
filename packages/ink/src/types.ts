@@ -28,7 +28,24 @@ export interface PageLayout {
   top: Units;
   /** Height in units: {@link A4_HEIGHT} on A4 paper; on endless paper whatever the ink needs. */
   height: Units;
+  /**
+   * A picture under the ink (a PDF slide): `key` names it for {@link BackdropSource}, `rect` is
+   * where it lies on the page. A page with one is light paper with the light inks, also in a
+   * dark theme (pdf-import.md: "Pages with a PDF background are always light").
+   */
+  backdrop?: { key: string; rect: PageRect };
 }
+
+/**
+ * Draws the picture `key` of a page `width` device px wide (a PDF slide through pdf.js). The
+ * engine asks only while the pen is up and the window is idle, for the pages near the view, and
+ * aborts what it no longer needs.
+ */
+export type BackdropSource = (
+  key: string,
+  width: number,
+  signal: AbortSignal,
+) => Promise<ImageBitmap>;
 
 /** The tool a pen, a writing finger or the left mouse button uses. */
 export type InkTool = { kind: 'pen'; pen: PenPreset } | { kind: 'eraser' } | { kind: 'lasso' };
@@ -149,6 +166,13 @@ export interface EngineOptions {
   prediction?: 'source' | 'linear' | 'off';
   /** How far `linear` looks ahead, in ms. Default 12. */
   predictMs?: number;
+  /** Draws the pictures under the ink of pages with a {@link PageLayout.backdrop}. */
+  backdrops?: BackdropSource;
+  /**
+   * The light paper and inks of pages with a picture under the ink. Default: the house light
+   * set of themes.json.
+   */
+  lightTheme?: InkTheme;
 }
 
 /** How long the app took per pen event, in ms (budget row 1: p95 ≤ 4, p99 ≤ 8). */

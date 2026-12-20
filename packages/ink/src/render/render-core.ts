@@ -30,6 +30,10 @@ const MIN_VISIBLE_PX = 0.5;
 export class RenderCore {
   readonly #core: InkCore;
   #theme: InkTheme | undefined;
+  /** The theme of pages with a picture under the ink: always light paper. */
+  #light: InkTheme | undefined;
+  /** The pictures under the ink (PDF slides), by page. */
+  readonly #backdrops = new Map<number, ImageBitmap>();
   #paper: Paper = { pattern: 'grid', format: 'a4' };
   #pages: PageBox[] = [];
   readonly #strokes = new Map<number, Map<number, Stroke>>();
@@ -39,8 +43,16 @@ export class RenderCore {
     this.#core = core;
   }
 
-  setTheme(theme: InkTheme): void {
+  setTheme(theme: InkTheme, light?: InkTheme): void {
     this.#theme = theme;
+    this.#light = light ?? theme;
+  }
+
+  /** The picture under a page's ink, or `null` to forget it (its memory goes at once). */
+  setBackdrop(page: number, image: ImageBitmap | null): void {
+    this.#backdrops.get(page)?.close();
+    if (image) this.#backdrops.set(page, image);
+    else this.#backdrops.delete(page);
   }
 
   setLayout(paper: Paper, pages: PageBox[]): void {
@@ -84,6 +96,7 @@ export class RenderCore {
   dropPage(page: number): void {
     this.#strokes.delete(page);
     this.#hidden.delete(page);
+    this.setBackdrop(page, null);
   }
 
   setHidden(page: number, handles: readonly number[]): void {
@@ -132,11 +145,26 @@ export class RenderCore {
         p.top < view.y1 &&
         p.top + p.height > view.y0,
     );
-    for (const page of pages) {
-      drawPaper(ctx, theme, this.#paper, page, job.x, job.y, job.scale, job.w, job.h);
-    }
+    const themeOf = (page: PageBox) => (page.backdrop && this.#light) || theme;
     const ox = Math.round(job.x * job.scale);
     const oy = Math.round(job.y * job.scale);
+    for (const page of pages) {
+      drawPaper(ctx, themeOf(page), this.#paper, page, job.x, job.y, job.scale, job.w, job.h);
+      const image = this.#backdrops.get(page.page);
+      const at = page.backdrop;
+      if (image && at) {
+        // The picture over the paper and under all ink, on whole device pixels.
+        const x0 = Math.round(at.x * job.scale) - ox;
+        const y0 = Math.round((page.top + at.y) * job.scale) - oy;
+        const x1 = Math.round((at.x + at.w) * job.scale) - ox;
+        const y1 = Math.round((page.top + at.y + at.h) * job.scale) - oy;
+        if (x1 > 0 && y1 > 0 && x0 < job.w && y0 < job.h) {
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(image, x0, y0, x1 - x0, y1 - y0);
+        }
+      }
+    }
     // Highlighters go under all ink of the page, so they are painted first.
     for (const under of [true, false]) {
       for (const page of pages) {
@@ -156,7 +184,7 @@ export class RenderCore {
           if (size * job.scale < MIN_VISIBLE_PX) continue;
           const path = this.#outline(s);
           const fill = fillOf(
-            theme,
+            themeOf(page),
             s.tool,
             s.colour ?? s.ownColour,
             s.colourCustom ?? s.custom,

@@ -6,7 +6,9 @@
 //   ?mock=fail       every call fails, to show the error states
 //   ?mock=<scenario> the demo data in a state of the Test 3 screens (MOCK_SCENARIOS of
 //                    @paigares/api/mock): latex-invalid, no-reader, no-model, model-fail,
-//                    reader-offline, typeset-fail, export, export-writefail, export-typesetfail
+//                    reader-offline, typeset-fail, export, export-writefail, export-typesetfail,
+//                    and the PDF import: pdf, pdf-large, pdf-corrupt, pdf-encrypted,
+//                    pdf-savefail, pdf-notpdf, pdf-notext
 //   &latency=1500    every call waits this long, to show the loading states
 //   &server=ok       how the mock's home server behaves (MockServerKind: ok, offline, revoked,
 //                    unreachable, codewrong, codeexpired, codeused, ratelimit, shortcode)
@@ -32,6 +34,13 @@ const SCENARIOS: readonly MockScenario[] = [
   'export',
   'export-writefail',
   'export-typesetfail',
+  'pdf',
+  'pdf-large',
+  'pdf-corrupt',
+  'pdf-encrypted',
+  'pdf-savefail',
+  'pdf-notpdf',
+  'pdf-notext',
 ];
 
 const SERVER_KINDS: readonly MockServerKind[] = [
@@ -85,6 +94,18 @@ class FailingBackend implements Backend {
   }
 }
 
+/** The mock of this window, where there is one: it stands in for the app's native side. */
+let mockDrop: ((name: string, bytes: Uint8Array) => void) | undefined;
+
+/**
+ * A file dropped on the window in a browser: the mock grants it as the app's native side does
+ * and announces it with `file_dropped`. Inside the app the native side takes every drop itself
+ * (ADR-0017); a browser without the mock imports nothing.
+ */
+export function browserDrop(name: string, bytes: Uint8Array): void {
+  mockDrop?.(name, bytes);
+}
+
 /** Whether the page runs inside a Tauri shell. */
 export function inTauri(): boolean {
   return '__TAURI_INTERNALS__' in globalThis;
@@ -108,5 +129,6 @@ export async function createBackend(locale: Locale, search = location.search): P
       : new MockBackend({ latencyMs, ...(server ? { server } : {}) });
   // Browser e2e reads what the UI stored through the same contract (e2e/tests/flows.spec.ts).
   Object.assign(globalThis, { paigaresMock: mock });
+  mockDrop = (name, bytes) => void mock.dropPdf(name, bytes);
   return kind === 'fail' ? new FailingBackend(mock) : mock;
 }

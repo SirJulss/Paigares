@@ -73,7 +73,7 @@ test.describe('the bar', () => {
     { width: 1280, height: 800 },
     { width: 800, height: 1280 },
   ]) {
-    test(`reads ‹ Kurs, Stift, Textmarker, Radierer, Lasso, Rückgängig, ⋮ at ${viewport.width}x${viewport.height}`, async ({
+    test(`reads ‹ Kurs, Stift, Textmarker, Radierer, Lasso, Rückgängig, +, ⋮ at ${viewport.width}x${viewport.height}`, async ({
       page,
     }) => {
       await page.setViewportSize(viewport);
@@ -85,6 +85,7 @@ test.describe('the bar', () => {
         'tool.eraser',
         'tool.lasso',
         'edit.undo',
+        'insert.sheet',
         'more.open',
       ]);
       await expect(stift(page)).toHaveAccessibleName('Stift');

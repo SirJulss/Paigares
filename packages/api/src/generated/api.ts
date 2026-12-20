@@ -41,6 +41,8 @@ import type {
   Pages,
   PairCodeShown,
   PairedDevices,
+  PdfChoose,
+  PdfChosen,
   PdfFile,
   PdfFileInfo,
   PdfImport,
@@ -162,6 +164,8 @@ export interface Api {
    * the result.
    */
   'import.legacy': { req: ImportV03; res: ImportReport };
+  /** Opens the system file dialog for a PDF and grants the chosen file to the caller's window. */
+  'pdf.choose': { req: PdfChoose; res: PdfChosen };
   /** Checks a dropped file (by its grant) and answers its name and size. */
   'pdf.file': { req: PdfFile; res: PdfFileInfo };
   /** Reads bytes of a dropped file (by its grant), for pdf.js before the import. */
@@ -266,6 +270,7 @@ export const OPS: { readonly [K in OpName]: OpInfo } = {
   'trash.purge': { kind: 'command', bytesIn: false, bytesOut: false, undo: false },
   'trash.empty': { kind: 'command', bytesIn: false, bytesOut: false, undo: false },
   'import.legacy': { kind: 'command', bytesIn: false, bytesOut: false, undo: false },
+  'pdf.choose': { kind: 'command', bytesIn: false, bytesOut: false, undo: false },
   'pdf.file': { kind: 'query', bytesIn: false, bytesOut: false, undo: false },
   'pdf.read': { kind: 'query', bytesIn: false, bytesOut: true, undo: false },
   'pdf.import': { kind: 'command', bytesIn: false, bytesOut: false, undo: true },
@@ -312,4 +317,10 @@ export const LIMITS = {
   queryMax: 200,
   /** Letters or digits the longest word of a search query needs to find anything. */
   queryMin: 2,
+  /** Most pages of an imported PDF. */
+  pdfPagesMax: 2000,
+  /** Most bytes one `blob.read` or `pdf.read` answers. */
+  blobReadMax: 4194304,
+  /** Most bytes of the text `search.set_pdf_text` takes for one PDF. */
+  pdfTextMax: 8388608,
 } as const;

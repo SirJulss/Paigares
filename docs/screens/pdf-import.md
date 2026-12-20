@@ -5,7 +5,7 @@
 | Id | `pdf-import` |
 | Milestone | Test 2 (27 December 2026) |
 | Scope tier | v1 (plan, "Umfang": "PDF-Folien mit Schreibplatz darunter"); Test 2 brings "Datei wählen" and dropping into the window, not the "+" sheet (plan, 15 December 2026); from Test 3 the editor's entry is "+" › PDF… in the bar (owner decision of 19 December 2026, `editor.md`) |
-| Spec status | draft; backend questions open (see "Open questions" 7 to 10) |
+| Spec status | built (20 December 2026): drop on Bibliothek, Kurs and editor, "+" › PDF… in the editor, ⋮ › PDF importieren… in Kurs, "Datei wählen" through `pdf.choose` (ADR-0049), pdf.js (ADR-0050); open questions 7 to 10 answered in the build (below) |
 | Beauty tier | rare (bar 8): every action of the new surfaces is W or R (ADR-0036). The ⋮ menus of two frequent screens gain one row each; their resting controls do not change (see "Changes to other specs") |
 | Depends on | `course`, `editor`, `library` (where the entries and the drop live); the PDF backend (page backgrounds, text extraction, blob store); `search` (the text found afterwards) |
 
@@ -233,6 +233,8 @@ Before a screen (CLAUDE.md §4): page-patterns and surfaces (no page: progress c
 4. **Limits.** The screen shows the core's numbers. The server's defaults are 512 MB and 2,000 pages; the desktop's own limit and the phone's (200 MB test in SP-IPC-ANDROID) may be lower. The backend agent reports them.
 5. **Undo for an import.** Rückgängig puts the pages into the trash (30 days). Options: that; delete outright (not allowed by E1's logic: nothing here is destructive, and ink may have been written already). Recommendation: the trash.
 6. **Name of the lecture.** The imported file name could become the lecture's title ("Folien VL3"). The plan gives lectures no title in Test 1. Recommendation: no title; the search finds slide text anyway. Revisit with the sheets in 0.6.
+Answered in the build (20 December 2026, plan "PDF-Import, Bau"): 7. the progress counts the pages pdf.js has read (size and text of each), and Abbrechen stops the reading; while the core writes, Abbrechen takes the pages back at once. 8. pdf.js tells a protected PDF (`PasswordException`) from a broken one. 9. "Has text" comes from the text pdf.js extracts while it reads the pages. 10. Every slide takes the full width in its own aspect ratio, also a portrait page (the backend's rule).
+
 7. **Per-page progress and cancel.** The progress card needs a progress event per page (or per few pages) and a cancel call that leaves nothing behind. Neither the plan nor the architecture names them. Ask the PDF backend; without events the card shows only "PDF wird geöffnet" and a bar that does not move.
 8. **Encrypted and unreadable as separate errors.** The two messages need the backend to tell a password-protected PDF from a corrupt one. If it cannot, both fall under `import.unreadable` and the password sentence goes.
 9. **A "has text" flag.** The second toast line ("Die PDF enthält keinen Text.") needs a per-import flag or count of pages with text. Without it the line goes.

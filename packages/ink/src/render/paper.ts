@@ -22,6 +22,11 @@ export interface PageBox {
   page: number;
   top: number;
   height: number;
+  /**
+   * Where the page's picture lies (a PDF slide), in page units. Such a page is drawn with the
+   * light theme, under its picture and over it.
+   */
+  backdrop?: { x: number; y: number; w: number; h: number };
 }
 
 /** The 2D context of a canvas or an OffscreenCanvas. */

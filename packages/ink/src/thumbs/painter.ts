@@ -513,7 +513,12 @@ class Painter implements ThumbnailPainter {
   async #render(job: Job, prepared: Prepared): Promise<Painted> {
     const renderer = await this.#ensureRenderer();
     if (this.#sent?.gen !== this.#themeGen || this.#sent.tone !== job.tone) {
-      renderer.send({ type: 'theme', rev: ++this.#rev, theme: this.#themes[job.tone] });
+      renderer.send({
+        type: 'theme',
+        rev: ++this.#rev,
+        theme: this.#themes[job.tone],
+        light: this.#themes.light,
+      });
       this.#sent = { gen: this.#themeGen, tone: job.tone };
     }
     const handle = ++this.#nextPage;

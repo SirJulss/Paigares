@@ -21,6 +21,7 @@
   import { app } from '../lib/app.svelte';
   import { formatDate } from '../lib/format';
   import type { Locale } from '../lib/locale';
+  import { pdfImports, type PdfTarget } from '../lib/pdf-import.svelte';
   import { Resource } from '../lib/resource.svelte';
   import { hashOf, router } from '../lib/router.svelte';
   import { screen } from '../lib/screen.svelte';
@@ -64,10 +65,14 @@
       provide('trash.open', () => router.go({ name: 'trash' })),
       provide('app.settings', () => router.go({ name: 'settings' })),
     ];
+    // A PDF dropped here asks for its course first (pdf-import.md).
+    const target: PdfTarget = { kind: 'library' };
+    pdfImports.target = target;
     return () => {
       stop();
       handlers.forEach((release) => release());
       screen.extras = {};
+      if (pdfImports.target === target) pdfImports.target = undefined;
     };
   });
 

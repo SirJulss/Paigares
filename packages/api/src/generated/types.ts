@@ -146,6 +146,21 @@ export type ApiEvent =
       window: string;
     }
   | {
+      type: 'file_hover';
+      /**
+       * The window (its label).
+       */
+      window: string;
+      /**
+       * Over the window now.
+       */
+      over: boolean;
+      /**
+       * Files dropped, when a drop ended the drag.
+       */
+      dropped: number;
+    }
+  | {
       type: 'readings_changed';
       /**
        * The course.
@@ -1991,6 +2006,40 @@ export type PaperFormat = 'a4' | 'endless';
  * The paper pattern of a page.
  */
 export type PaperPattern = 'grid' | 'lined' | 'dotted' | 'blank';
+
+/**
+ * Opens the system file dialog for a PDF ("Datei wählen"; ADR-0049) on the calling window and
+ * grants the chosen file to that window, exactly as a drop does, but tells only the caller: the
+ * answer carries the grant, and no `file_dropped` follows. The page never sees a path
+ * (ADR-0017). The app's native side opens the file once, when it was chosen; a file that is
+ * not a regular file, is a link, is larger than [`PDF_BYTES_MAX`] or has no `%PDF-` header is
+ * still granted, and `pdf.file`, `pdf.read` and `pdf.import` refuse it as for a drop.
+ *
+ * - Where there is no system dialog (a browser, a test): `error.not_implemented`
+ *   (`not_implemented`).
+ * - One dialog at a time per app: another `pdf.choose` meanwhile gets `error.dialog_open`
+ *   (`conflict`) at once.
+ * - It waits while the dialog is open and runs beside the core's queue, so other calls and
+ *   every window go on.
+ */
+export type PdfChoose = Record<symbol, never>;
+
+/**
+ * What `pdf.choose` gave.
+ */
+export type PdfChosen =
+  | { chosen: 'cancelled' }
+  | {
+      chosen: 'file';
+      /**
+       * The single-use grant, as of a drop.
+       */
+      token: string;
+      /**
+       * The file name, without the folder.
+       */
+      name: string;
+    };
 
 /**
  * Describes a granted file: its name and size, after checking that it is a regular file of
