@@ -497,8 +497,8 @@ export const REGISTRY: readonly Action[] = [
     scope: 'device',
     frequency: 'R',
     priority: 2,
-    // Inside a message block or the surface, after a failure.
-    placement: everywhere('context'),
+    // The form's one button after a failure, and inside the surface and the section.
+    placement: (ctx) => everywhere(ctx.screen === 'pair' ? 'row' : 'context'),
     visibleWhen: on('pair', 'settings'),
   }),
   action({

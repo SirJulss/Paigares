@@ -443,7 +443,7 @@ export const STATES = [
     setup: async (page) => {
       await page.locator('input').first().fill('http://127.0.0.1:8795');
       await page.locator('[data-action="pair.check"]').click();
-      await page.locator('[role="alert"]').waitFor();
+      await page.locator('[data-action="pair.retry"]').waitFor();
     },
   },
   {

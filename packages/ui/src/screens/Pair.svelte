@@ -284,15 +284,11 @@
 
       {#if block}
         <!-- A failure that belongs to no field: what happened, what is safe, one way out. It
-             stays until the next try or the next keystroke in the address. -->
+             stays until the next try or the next keystroke in the address. The way out is the
+             page's one button, which then says Erneut versuchen. -->
         <div class="block" role="alert">
           {#if block.title}<h2>{block.title}</h2>{/if}
           <p>{block.text}</p>
-          {#if block.retry}
-            <Button variant="secondary" data-action={retry.id} onclick={block.again}>
-              {labelOf(retry, locale)}
-            </Button>
-          {/if}
         </div>
       {:else if identity}
         <!-- The identity card: which home server answered, before anything connects. Text
@@ -328,6 +324,16 @@
         onclick={() => void done.run(ctx)}
       >
         {labelOf(done, locale)}
+      </Button>
+    {:else if block?.retry}
+      <Button
+        variant="primary"
+        aria-busy={busy !== undefined}
+        data-action={retry.id}
+        data-place="row"
+        onclick={block.again}
+      >
+        {labelOf(retry, locale)}
       </Button>
     {:else if identity}
       <Button
@@ -441,11 +447,6 @@
 
   .card .note {
     font: var(--type-secondary);
-  }
-
-  .block :global(.button) {
-    justify-self: start;
-    margin-top: var(--space-12);
   }
 
   .foot {

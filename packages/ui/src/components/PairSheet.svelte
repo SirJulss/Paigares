@@ -145,7 +145,12 @@
         {labelOf(again, locale)}
       </Button>
     {:else if phase === 'error'}
-      <Button variant="primary" data-action={retry.id} onclick={() => void load()}>
+      <Button
+        variant="primary"
+        data-action={retry.id}
+        data-place="context"
+        onclick={() => void load()}
+      >
         {labelOf(retry, locale)}
       </Button>
     {/if}
@@ -254,9 +259,10 @@
   /* Phones: a bottom sheet, the buttons full width one under the other, in thumb reach. */
   @media (max-width: 599px) {
     dialog {
+      inset: auto 0 0;
       width: 100%;
-      height: auto;
-      margin: auto 0 0;
+      height: fit-content;
+      margin: 0;
       border: 0;
       border-top: 1px solid var(--border);
       border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
