@@ -4,7 +4,7 @@
 -->
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import type { Placement, Rect } from '../lib/position';
+  import type { Edges, Placement, Rect } from '../lib/position';
   import Floating from './Floating.svelte';
 
   interface Props {
@@ -12,15 +12,37 @@
     rect?: Rect | undefined;
     label: string;
     placement?: Placement | undefined;
+    edges?: (() => Partial<Edges>) | undefined;
+    fill?: boolean;
     autofocus?: boolean;
     onclose: () => void;
     children: Snippet;
   }
 
-  let { anchor, rect, label, placement, autofocus = true, onclose, children }: Props = $props();
+  let {
+    anchor,
+    rect,
+    label,
+    placement,
+    edges,
+    fill = false,
+    autofocus = true,
+    onclose,
+    children,
+  }: Props = $props();
 </script>
 
-<Floating {anchor} {rect} {placement} {autofocus} role="dialog" {label} onclose={() => onclose()}>
+<Floating
+  {anchor}
+  {rect}
+  {placement}
+  {edges}
+  {fill}
+  {autofocus}
+  role="dialog"
+  {label}
+  onclose={() => onclose()}
+>
   <div class="body">{@render children()}</div>
 </Floating>
 

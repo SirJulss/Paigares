@@ -119,14 +119,17 @@ test.describe('1280x800 with a mouse', () => {
     expect(Math.abs(fit.x - pages.x)).toBeLessThanOrEqual(0.5);
   });
 
-  test('⋮ ends with Vorlesung in den Papierkorb behind its own separator', async ({ page }) => {
+  // Bar round of 20 December 2026: one separator only, before the two trash entries together at
+  // the far end, Vorlesung in den Papierkorb last.
+  test('⋮ ends with the two trash entries behind the one separator', async ({ page }) => {
     await openLecture(page);
     await page.locator('[data-action="more.open"]').click();
     const menu = page.getByRole('menu');
     const order = await menu
       .locator('[data-action], [role="separator"]')
       .evaluateAll((els) => els.map((el) => el.getAttribute('data-action') ?? '|'));
-    expect(order.slice(-5)).toEqual(['page.trash', '|', 'app.settings', '|', 'lecture.trash']);
+    expect(order.filter((id) => id === '|')).toHaveLength(1);
+    expect(order.slice(-4)).toEqual(['app.settings', '|', 'page.trash', 'lecture.trash']);
 
     // The lecture still goes with an undo toast, at the bottom of the course.
     await menu.locator('[data-action="lecture.trash"]').click();

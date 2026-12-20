@@ -89,12 +89,19 @@ test.describe('the bar', () => {
       ]);
       await expect(stift(page)).toHaveAccessibleName('Stift');
       await expect(marker(page)).toHaveAccessibleName('Textmarker');
-      // The two writing tools stand next to each other, one group.
-      const a = await stift(page).boundingBox();
-      const b = await marker(page).boundingBox();
-      if (!a || !b) throw new Error('no writing tools');
-      expect(b.x).toBeGreaterThanOrEqual(a.x + a.width);
-      expect(b.x - (a.x + a.width)).toBeLessThan(8);
+      // The tools stand at even gaps of 8 px, the two writing tools first (bar round of
+      // 20 December 2026: the gaps were 0, 8 and 0 px).
+      const boxes = await Promise.all(
+        ['pen.main', 'pen.marker', 'tool.eraser', 'tool.lasso', 'edit.undo'].map(async (id) => {
+          const box = await page.locator(`.bar [data-action="${id}"]`).boundingBox();
+          if (!box) throw new Error(`no ${id}`);
+          return box;
+        }),
+      );
+      const gaps = boxes
+        .slice(1)
+        .map((b, i) => b.x - ((boxes[i]?.x ?? 0) + (boxes[i]?.width ?? 0)));
+      for (const gap of gaps) expect(Math.abs(gap - 8)).toBeLessThanOrEqual(0.5);
       expect(await page.locator('[data-action^="pen."]').count()).toBe(2);
     });
   }

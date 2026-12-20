@@ -325,9 +325,11 @@ export const REGISTRY: readonly Action[] = [
   action({
     id: 'sel.move',
     label: both(m.action_move_to_page, {}),
-    // A page with an arrow: the action picks a page. The four arrows of `move` read as dragging
-    // (fresh beauty round of 13 December 2026); the label and tooltip say "Auf Seite verschieben".
-    icon: 'file-input',
+    // Two stacked pages and an arrow into the stack: the action picks another page of the
+    // lecture. The four arrows of `move` read as dragging (fresh beauty round of 13 December
+    // 2026), the page with an arrow of `file-input` as opening a file (bar round of 20 December
+    // 2026); the label and tooltip say "Auf Seite verschieben".
+    icon: 'between-horizontal-start',
     scope: 'selection',
     frequency: 'W',
     priority: 6,
