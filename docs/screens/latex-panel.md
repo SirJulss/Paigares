@@ -5,7 +5,7 @@
 | Id | `latex-panel` |
 | Milestone | Test 3 (31 December 2026), which brings reading with the model from 0.3, the views Handschrift, Beides and Reinschrift, and the Prüfliste (plan, "Releases statt großem Wurf") |
 | Scope tier | v1 (plan, "Umfang": "Ansichten Handschrift, Beides, Reinschrift; Prüfliste"); owner decision 4 of 19 December 2026 gives it its form: a panel from the right |
-| Spec status | draft |
+| Spec status | built for Test 3 on the MockBackend (`packages/ui/src/components/TypesetPanel.svelte`, `TypesetBlock.svelte`); the real handlers follow with `crates/core/src/engine/typeset.rs` |
 | Beauty tier | frequent (bar 9): opening the panel and correcting a reading are L (the plan's `view.menu` is L, and "ein Drittel bis die Hälfte der Formeln braucht eine Korrektur") |
 | Depends on | `editor` (the Reinschrift button and the layout split); recognition (`Recognizer`, readings, corrections; ADR-0011, ADR-0014); the Typst and KaTeX preview (`packages/preview`) |
 
@@ -171,11 +171,16 @@ Checks: du-form; buttons name the action; no "OK"; no middle dots; "Lesart", nev
 | `typeset.close` | Schließen / Close | x | – (V) | L | header | header | header | panel open |
 | `typeset.check` | {count} Lesarten prüfen / Check {count} readings | – | – | L | row | row | row | something uncertain |
 | `block.accept` | Übernehmen / Accept | check | Enter | L | context | context | context | a block expanded, uncertain or edited |
-| `block.alt` | (the alternatives) | – | 1–3 | L | content | content | content | a block expanded with alternatives |
+| `block.alt` | (the alternatives) | – | 1–3 | L | context | context | context | a block expanded with alternatives |
 | `block.edit` | LaTeX bearbeiten / Edit LaTeX | – | E | L | context | context | context | a block expanded |
 | `block.readAs` | Lesen als… / Read as… | – | – | W | context | context | context | a block expanded |
 | `block.cancel` | Abbrechen / Cancel | – | Esc | L | context | context | context | the field open |
-| `block.sameFix` | Auch die {count} gleichen Lesarten… | – | – | W | content | content | content | after a correction with identical readings |
+| `block.sameFix` | Auch die {count} gleichen Lesarten… | – | – | W | context | context | context | after a correction with identical readings |
+| `block.next`, `block.previous` | Nächster Block, Vorheriger Block / Next block, Previous block | – | J, K | L | palette | palette | palette | panel open; focus in the panel |
+| `block.retry` | Erneut lesen / Read again | rotate-cw | – | R | context | context | context | an unreadable block expanded |
+| `typeset.settings`, `typeset.download`, `typeset.reload` | Einstellungen öffnen, Modell laden, Erneut versuchen | – | – | R | context | context | context | the reader's row or the panel's error |
+
+Built (20 December 2026): the expanded block's actions, its alternatives and the offer of the same fix are `context` (like a toast's action, they show after a tap and are not part of the resting panel); the reader's row and the error carry one way out each, also `context`. Keys without a modifier carry their scope in the registry (`keys: ['page']`, `['panel']` or both on `Action`; `scope` already names what an action works on): 1 to 3, E, J and K act in the panel, 1, 2 and E on the page, V and F in both; `checkShortcuts` reports a key twice only where both scopes could fire.
 
 Keyboard scope: 1–3, E, J and K (next and previous block), Enter and Esc act only while focus is in the panel outside a text field (scope `panel`, `editor.md`); inside the LaTeX field no single-letter or digit key acts as a shortcut, only Enter (save), Shift+Enter (new line) and Esc (cancel); with focus on the page, 1, 2 and E are the editor's Stift, Textmarker and Radierer (`editor.md`, "Keyboard map"). Tab moves between header controls, the count row and the blocks; inside the block list the arrow keys move the selection (E2).
 
@@ -245,5 +250,5 @@ Decided on 19 December 2026: few-shot after SP-FEWSHOT (above). The rest are thi
 
 1. **Keep what the correction replaced (open, gated on an ADR).** Readings without a matching region go after 30 days, so later only the corrected half of a pair remains, and SP-FEWSHOT may want the wrong reading too. Storing the replaced reading's text, model and prompt version in the correction changes the corrections format of ADR-0011 and architecture §4.5; it needs its own ADR first. Until then the plan's format stays: `reading{text}` with anchor, author and time.
 2. **Medium widths:** from 720 dp the panel overlays the right 360 dp of the page (concept B above), below 720 dp it is the sheet. Default, owner may change.
-3. **Remember the view per device:** the panel's state (closed, open, Vollbild) is a device setting in `prefs`, starting from the plan's table (tablet Handschrift, Beides from 840 dp, laptop Beides). Default, owner may change.
+3. **Remember the view per device:** the panel's state (closed, open, Vollbild) is a device setting in `prefs` (`typeset_view`). Built (plan, "Entscheidungen beim Bau", 20.12.2026): while it is "auto", a lecture opens in Handschrift, also from 840 dp; once the student opens or closes the panel, the device keeps that. Default, owner may change.
 4. **No resizable divider** in this version; the 40 % width is fixed. Default, owner may change.
