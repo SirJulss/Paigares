@@ -135,6 +135,8 @@
   let extraPage: DocId = app.ids.next();
   let failed = $state(false);
   let ready = $state(false);
+  /** Every page's ink is in the engine: the panel's ink crops paint from then on. */
+  let inkLoaded = $state(false);
   /** Erneut versuchen after a failed open: runs the open again (set on mount). */
   let reload: (() => void) | undefined;
   /** The pen the lasso took over from; ending the lasso on a phone goes back to it. */
@@ -999,6 +1001,7 @@
         await gate.up();
         if (!alive) return;
         grow();
+        inkLoaded = true;
 
         stops.push(
           backend.events(
@@ -1038,6 +1041,7 @@
       // No pen lifts on an engine that is gone.
       gate.set(false);
       ready = false;
+      inkLoaded = false;
       failed = false;
       opening = start();
     };
@@ -1454,7 +1458,7 @@
         course={courseId}
         {section}
         mode={panelMode}
-        crop={engine ? cropOf(engine) : undefined}
+        crop={engine && inkLoaded ? cropOf(engine) : undefined}
         lasso={selection ? { page: selection.page, ids: selection.ids } : undefined}
         {follow}
         bind:checking

@@ -149,22 +149,28 @@ class Exports {
   }
 
   /** Erneut versuchen after a failed write: the save dialog again, then the same export. */
-  async retry(): Promise<ExportStart> {
-    const phase = this.phase;
-    if (phase?.kind !== 'failed') return 'cancelled';
-    this.phase = undefined;
-    const started = await this.start(phase.request);
-    if (started === 'cancelled') this.phase = phase;
-    return started;
+  retry(): Promise<ExportStart> {
+    return this.#again((request) => request);
   }
 
   /** Als Handschrift-PDF exportieren after the typesetting failed. */
-  async inkInstead(): Promise<ExportStart> {
+  inkInstead(): Promise<ExportStart> {
+    return this.#again((request) => ({ ...request, format: 'ink_pdf' }));
+  }
+
+  /**
+   * Starts the export of the error card again. When it does not start (the dialog was closed,
+   * or the core refused), the card stays, and a refusal is said in a toast (review of #63: the
+   * card went and nothing was said).
+   */
+  async #again(next: (request: ExportRequest) => ExportRequest): Promise<ExportStart> {
     const phase = this.phase;
     if (phase?.kind !== 'failed') return 'cancelled';
     this.phase = undefined;
-    const started = await this.start({ ...phase.request, format: 'ink_pdf' });
-    if (started === 'cancelled') this.phase = phase;
+    const started = await this.start(next(phase.request));
+    if (started === 'started') return started;
+    if (this.phase === undefined) this.phase = phase;
+    if (started !== 'cancelled') toasts.show({ message: started.error, error: true });
     return started;
   }
 
@@ -257,6 +263,8 @@ async function download(job: JobId, name: string, size: number): Promise<void> {
   const parts: Uint8Array<ArrayBuffer>[] = [];
   let offset = 0;
   while (offset < size) {
+    // Never a call while the pen is down (CLAUDE.md §3), also between two pieces.
+    await app.pen.up();
     const bytes = await app.core.call('export.read', { job, offset, len: READ_MAX });
     if (bytes.length === 0) break;
     parts.push(new Uint8Array(bytes));

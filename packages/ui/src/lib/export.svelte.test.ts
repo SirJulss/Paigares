@@ -151,6 +151,32 @@ describe('the job', () => {
     expect(core.calls.map((c) => c.op)).toEqual(['export.choose']);
   });
 
+  it('keeps the error card and says why when Erneut versuchen is refused', async () => {
+    // Review of #63: the card went and nothing said that the export did not run.
+    core.answers['export.choose'] = () => ({
+      choice: 'target',
+      target: { kind: 'file', token: 't' },
+      name: 'x.pdf',
+    });
+    core.answers['export.run'] = () => ({ job: 'j5' });
+    await exports.start(request);
+    core.emit({
+      type: 'export_failed',
+      job: 'j5',
+      format: 'ink_pdf',
+      reason: 'write',
+      error: { code: 'internal', msg_key: 'error.internal', retryable: true },
+    });
+    await tick();
+    core.answers['export.choose'] = () => {
+      throw new Error('refused');
+    };
+    const again = await exports.retry();
+    expect(again).toMatchObject({ error: expect.any(String) });
+    expect(exports.phase).toMatchObject({ kind: 'failed', reason: 'write' });
+    expect(toasts.current?.error).toBe(true);
+  });
+
   it('says the file is saved, or which pages could not be drawn', async () => {
     core.answers['export.choose'] = () => ({
       choice: 'target',
