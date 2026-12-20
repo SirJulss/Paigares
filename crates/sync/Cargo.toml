@@ -8,15 +8,43 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+# The network side of a device (ADR-0046): HTTP requests and the WebSocket to the home server.
+# Off for wasm32, where a browser brings its own sockets.
+transport = [
+    "dep:tokio",
+    "dep:tokio-tungstenite",
+    "dep:futures-util",
+    "dep:hyper",
+    "dep:hyper-util",
+    "dep:http-body-util",
+    "dep:rustls",
+    "dep:tokio-rustls",
+    "dep:sha2",
+]
+
 [dependencies]
 paigares-model.workspace = true
 paigares-doc.workspace = true
 serde = { workspace = true, features = ["std"] }
 serde_json.workspace = true
 thiserror.workspace = true
+tokio = { workspace = true, optional = true, features = ["rt", "net", "time", "sync", "io-util", "macros"] }
+tokio-tungstenite = { workspace = true, optional = true }
+futures-util = { workspace = true, optional = true }
+hyper = { workspace = true, optional = true, features = ["client", "http1"] }
+hyper-util = { workspace = true, optional = true, features = ["tokio"] }
+http-body-util = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
+tokio-rustls = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
 
 [dev-dependencies]
 paigares-ink.workspace = true
+
+[[test]]
+name = "transport"
+required-features = ["transport"]
 
 [lints]
 workspace = true

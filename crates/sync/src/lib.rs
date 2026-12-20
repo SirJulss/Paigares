@@ -31,6 +31,8 @@ pub mod client;
 pub mod hub;
 pub mod link;
 pub mod semver;
+#[cfg(feature = "transport")]
+pub mod transport;
 pub mod validate;
 pub mod wire;
 
