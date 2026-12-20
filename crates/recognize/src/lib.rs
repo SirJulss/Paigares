@@ -42,7 +42,7 @@ pub mod supervisor;
 use std::future::Future;
 use std::pin::Pin;
 
-use paigares_model::reading::{READING_VERSION, ReadBy, ReadingV1, RegionHash};
+use paigares_model::reading::{READING_VERSION, ReadBy, ReaderStatus, ReadingV1, RegionHash};
 use paigares_model::{Accel, CancelToken, Lang, RegionKind};
 
 pub use paigares_model::reading::Alt;
@@ -165,6 +165,15 @@ pub trait Recognizer: Send + Sync {
     /// The pen is in use (`true`) or has rested for a while (`false`): a local backend gives up
     /// half its threads during a pen session. Must return at once; the default does nothing.
     fn pen_session(&self, _active: bool) {}
+    /// What the backend can do right now, for `reader.status`: `no_model`, `starting`, `ready`,
+    /// or `off` while it keeps failing. `None`, the default, for a backend that is always
+    /// ready, such as a replay. Must return at once.
+    fn status(&self) -> Option<ReaderStatus> {
+        None
+    }
+    /// Lets go of what the backend holds between crops (a model in memory) because nobody
+    /// reads for now; the next crop takes it again. The default does nothing.
+    fn release(&self) {}
 }
 
 #[cfg(test)]
