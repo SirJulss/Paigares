@@ -7,5 +7,6 @@ export {
   type MockOptions,
   type MockScenario,
 } from './mock';
+export { MOCK_SERVER_KINDS, type MockServerKind } from './mock-server';
 export { DEMO_COURSES, demoBackend, type DemoLanguage } from './demo';
 export { encodeSyntheticStroke, strokeBounds, type SyntheticStroke } from './stroke';

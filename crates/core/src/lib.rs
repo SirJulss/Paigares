@@ -18,6 +18,9 @@
 //! import updates for the sync client, and [`hub::HubCore`] keeps the home server's documents
 //! with their `hub_seq` feed and checks every batch.
 //!
+//! A device also keeps its home server ([`server`], native builds): it pairs, holds the device
+//! token and runs the sync connection of `paigares_sync::transport` on a thread of its own.
+//!
 //! What grows here later: the derive pipeline (geometry kernel → blocks → AST), the search
 //! index, routing of recognition jobs, accounts and access control on the hub.
 
@@ -33,6 +36,8 @@ pub mod hub;
 mod journal;
 #[cfg(feature = "native")]
 mod native;
+#[cfg(feature = "native")]
+mod server;
 pub mod sync;
 
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -58,6 +63,10 @@ use engine::Engine;
 pub use engine::{DroppedFile, open_dropped};
 pub use engine::{FOLDS_PER_SWITCH, SESSIONS_MAX, SLICE_LINES, SUBSCRIPTIONS_MAX, TOPICS_MAX};
 pub use hub::{HubCore, HubOptions};
+#[cfg(feature = "native")]
+pub use paigares_sync::transport::Timing as SyncTiming;
+#[cfg(feature = "native")]
+pub use server::TOKEN_FILE;
 pub use sync::{Account, CoreReplicas};
 
 /// The file name of a device's database inside its data directory (architecture §5.1).
@@ -179,7 +188,10 @@ fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
 /// The core of one process.
 pub struct Core {
     role: CoreRole,
-    engine: Mutex<Engine>,
+    engine: Arc<Mutex<Engine>>,
+    /// The device's home server (`server.rs`).
+    #[cfg(feature = "native")]
+    server: Arc<server::ServerLink>,
     /// A `pdf.import` runs (at most one at a time).
     importing: std::sync::atomic::AtomicBool,
 }
@@ -224,12 +236,15 @@ impl Core {
         let backing = SqliteBacking::open(&dir.join(DATABASE_FILE))
             .map_err(engine::internal)?
             .holding(lock);
-        Core::with(
+        let mut core = Core::with(
             role,
             Box::new(backing),
             Arc::new(SystemEnv),
             Options::default(),
-        )
+        )?;
+        // The device token lives next to the database (`server.rs`).
+        core.server = Arc::new(server::ServerLink::new(Some(dir.to_owned())));
+        Ok(core)
     }
 
     /// A core on the given storage, clock and randomness.
@@ -241,7 +256,9 @@ impl Core {
     ) -> Result<Core, ApiError> {
         Ok(Core {
             role,
-            engine: Mutex::new(Engine::open(backing, env, options)?),
+            engine: Arc::new(Mutex::new(Engine::open(backing, env, options)?)),
+            #[cfg(feature = "native")]
+            server: Arc::new(server::ServerLink::new(None)),
             importing: std::sync::atomic::AtomicBool::new(false),
         })
     }
@@ -392,7 +409,23 @@ impl Core {
     /// for moments (`pdf.read`, `pdf.import`). [`CoreHandle`] runs these off the core's queue.
     pub fn runs_alone(request: &Request) -> bool {
         use paigares_model::pdf::{PdfImport, PdfRead};
-        request.name == PdfImport::NAME || request.name == PdfRead::NAME
+        request.name == PdfImport::NAME
+            || request.name == PdfRead::NAME
+            || Self::waits_for_network(request)
+    }
+
+    /// Whether a call talks to the home server (`server.*`): it waits for the network, so
+    /// [`CoreHandle`] gives it a thread of its own.
+    pub fn waits_for_network(request: &Request) -> bool {
+        #[cfg(feature = "native")]
+        {
+            Self::is_server_call(&request.name)
+        }
+        #[cfg(not(feature = "native"))]
+        {
+            let _ = request;
+            false
+        }
     }
 
     /// Whether a `pdf.import` runs now; another one is refused at once.
@@ -401,6 +434,10 @@ impl Core {
     }
 
     fn run_alone(&self, request: &Request) -> Result<Reply, ApiError> {
+        #[cfg(feature = "native")]
+        if Self::is_server_call(&request.name) {
+            return self.server_call(request);
+        }
         if request.name == <paigares_model::pdf::PdfRead as Operation>::NAME {
             self.pdf_read(request)
         } else {

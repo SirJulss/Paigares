@@ -36,6 +36,10 @@ use crate::reading::{
     ReadingCorrectSame, ReadingCorrected, ReadingCorrectedSame, ReadingRetry, ReadingSetType,
 };
 use crate::search::{SearchFind, SearchRebuild, SearchRebuilt, SearchResults, SearchSetPdfText};
+use crate::server::{
+    PairCodeShown, PairedDevices, ServerCheck, ServerConnect, ServerDeviceRevoke, ServerDevices,
+    ServerIdentity, ServerPairCode, ServerRetry, ServerStatus, ServerStatusGet,
+};
 use crate::wire::Binary;
 
 // ---------------------------------------------------------------------------------------------
@@ -1155,6 +1159,8 @@ pub enum Topic {
     Reader,
     /// Running exports: progress and their end.
     Exports,
+    /// The home server: pairing and the state of the connection.
+    Server,
 }
 
 /// An event of the core. TypeScript calls it `ApiEvent`, so it never shadows the DOM's `Event`.
@@ -1272,6 +1278,12 @@ pub enum Event {
         /// The details, for the log.
         error: ApiError,
     },
+    /// The device's standing with its home server changed: paired, connected, offline,
+    /// removed. Not sent while the connection merely exchanges documents. Topic `server`.
+    ServerChanged {
+        /// The new status.
+        status: ServerStatus,
+    },
 }
 
 impl Event {
@@ -1291,6 +1303,7 @@ impl Event {
             Event::ExportProgress { .. }
             | Event::ExportDone { .. }
             | Event::ExportFailed { .. } => Topic::Exports,
+            Event::ServerChanged { .. } => Topic::Server,
         }
     }
 }
@@ -1640,6 +1653,21 @@ api! {
     command "export.cancel" ExportCancel => (), no_undo;
     /// Reads bytes of a finished export kept in memory.
     query_bin "export.read" ExportRead => Binary, no_undo;
+
+    /// Reads the device's home server and the state of the connection.
+    query "server.status" ServerStatusGet => ServerStatus, no_undo;
+    /// Asks the home server at an address who it is, before pairing.
+    query "server.check" ServerCheck => ServerIdentity, no_undo;
+    /// Pairs this device with a home server and starts to sync.
+    command "server.connect" ServerConnect => ServerStatus, no_undo;
+    /// Connects to the home server now instead of at the next try.
+    command "server.retry" ServerRetry => ServerStatus, no_undo;
+    /// Asks the home server for a pairing code to show.
+    command "server.pair_code" ServerPairCode => PairCodeShown, no_undo;
+    /// Lists the devices paired with the home server.
+    query "server.devices" ServerDevices => PairedDevices, no_undo;
+    /// Removes a device from the home server.
+    command "server.revoke_device" ServerDeviceRevoke => PairedDevices, no_undo;
 }
 
 #[cfg(test)]

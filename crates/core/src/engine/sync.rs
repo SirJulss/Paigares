@@ -62,6 +62,41 @@ fn diff(doc: DocId, before: &Entries, after: &Entries) -> Vec<Change> {
     changes
 }
 
+/// What the device's link to its home server needs of the engine (`crate::server`).
+#[cfg(feature = "native")]
+impl Engine {
+    /// A value of the device's own key-value store; `None` when it was never written.
+    pub(crate) fn kv_get(&mut self, key: &str) -> Result<Option<Vec<u8>>, ApiError> {
+        self.backing.kv_get(key).map_err(storage)
+    }
+
+    /// Writes a value of the device's own key-value store with the group being built.
+    pub(crate) fn kv_put(&mut self, key: &str, value: Vec<u8>) {
+        self.batch.writes.push(Write::KvPut {
+            key: key.to_owned(),
+            value,
+        });
+    }
+
+    /// Now, by the core's clock.
+    pub(crate) fn now_ms(&self) -> u64 {
+        self.env.now_ms()
+    }
+
+    /// A random number that is no secret (the sync client's peer in `Hello`).
+    pub(crate) fn random_u64(&self) -> u64 {
+        let mut bytes = [0u8; 8];
+        self.env.random(&mut bytes);
+        u64::from_le_bytes(bytes)
+    }
+
+    /// Calls `hook` after every group that saved a document, while the engine is busy: it
+    /// must only pass the news on (wake the sync connection) and return.
+    pub(crate) fn on_changed(&mut self, hook: Option<Box<dyn Fn() + Send>>) {
+        self.changed_hook = hook;
+    }
+}
+
 impl Engine {
     /// Every document held here.
     pub(crate) fn held(&self) -> Vec<DocId> {

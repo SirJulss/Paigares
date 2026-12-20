@@ -196,6 +196,15 @@ pub struct DeviceRevoke {
     pub device: DeviceId,
 }
 
+/// The answer of `GET /api/v1/devices`: the account's devices, and which of them asks.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Devices {
+    /// The device whose token the request carried.
+    pub this: DeviceId,
+    /// Every device, revoked ones included, oldest first.
+    pub devices: Vec<DeviceInfo>,
+}
+
 /// The operations of the server's command line, as one tagged value:
 /// `{"op": "pair.code", "args": {}}`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
