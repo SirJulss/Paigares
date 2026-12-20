@@ -23,8 +23,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use paigares_geom::{RegionMember, region_hash};
+use paigares_geom::segment::{StrokeView, segment};
+use paigares_geom::{KERNEL, RegionMember, block_region};
 use paigares_ink::Tool;
+use paigares_ink::geom::P2;
 use paigares_model::ast::{
     Block, BlockStatus, Content, Doc, DocCourse, DocSection, Inline, Origin,
 };
@@ -37,9 +39,7 @@ use paigares_model::{BlockType, CorrectionId, DocId, Lang, RegionKind, StrokeId}
 
 use crate::conv;
 
-/// The crop policy in the region hash: how a region's image is cut for the model. It changes when
-/// a crop of the same strokes can look different to the model.
-pub const CROP_POLICY: u16 = 1;
+pub use paigares_geom::{CROP_POLICY, region_kind};
 
 /// The language regions are read in while a course has no language of its own (architecture
 /// §4.2 gives every course one; the course document does not carry it yet).
@@ -56,6 +56,10 @@ pub struct InkStroke {
     pub tool: Tool,
     /// Its stored transform (`ink_xf`: version byte and six f32), if it has one.
     pub xf: Option<[u8; 25]>,
+    /// Its centre line in page units after its transform
+    /// (`paigares_ink::pipeline::centre_line`), which [`GeomSegmenter`] cuts by. Empty when only
+    /// the box is known: the stroke then counts as the box's diagonal.
+    pub line: Vec<P2>,
 }
 
 /// A block as the segmenter cut it: member strokes and a type.
@@ -163,6 +167,49 @@ impl Segmenter for AnchorSegmenter {
     }
 }
 
+/// The segmenter of `paigares-geom` ([`paigares_geom::segment`], kernel [`KERNEL`]): every line
+/// of writing is a block (a heading, a formula, a list item or a paragraph line), tables, graphs
+/// and drawings are sketches that stay ink, a lone line across the page is a rule. Pencil and
+/// highlighter strokes belong to no block. Corrections do not steer the cut yet; they attach to
+/// the blocks it makes.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct GeomSegmenter;
+
+impl Segmenter for GeomSegmenter {
+    fn segment(
+        &self,
+        strokes: &[InkStroke],
+        _corrections: &[(CorrectionId, Correction)],
+    ) -> Vec<Segment> {
+        let diagonals: Vec<[P2; 2]> = strokes
+            .iter()
+            .map(|s| {
+                let b = s.bbox;
+                [
+                    P2::new(f64::from(b.x), f64::from(b.y)),
+                    P2::new(f64::from(b.x + b.w), f64::from(b.y + b.h)),
+                ]
+            })
+            .collect();
+        let views: Vec<StrokeView<'_>> = strokes
+            .iter()
+            .zip(&diagonals)
+            .map(|(s, d)| StrokeView {
+                id: s.id,
+                tool: s.tool,
+                points: if s.line.is_empty() { d } else { &s.line },
+            })
+            .collect();
+        segment(&views, KERNEL)
+            .into_iter()
+            .map(|b| Segment {
+                strokes: b.strokes,
+                block_type: b.block_type,
+            })
+            .collect()
+    }
+}
+
 /// Whether `a` wins over `b` among corrections of the same op: the later time, then the greater
 /// correction id.
 fn newer(a: &(CorrectionId, Correction), b: &(CorrectionId, Correction)) -> bool {
@@ -217,39 +264,6 @@ pub struct Assembled {
     pub machine: Option<String>,
     /// The `reading` correction the block shows, if any.
     pub correction: Option<CorrectionId>,
-}
-
-/// What a block of this type is read as; `None` for blocks that stay ink (diagrams, sketches,
-/// figures, rules, types of a newer version).
-pub const fn region_kind(block_type: BlockType) -> Option<RegionKind> {
-    match block_type {
-        BlockType::Math | BlockType::Derivation | BlockType::Matrix => Some(RegionKind::Math),
-        BlockType::Code | BlockType::Pseudocode => Some(RegionKind::Code),
-        BlockType::Label => Some(RegionKind::Label),
-        BlockType::Heading
-        | BlockType::Paragraph
-        | BlockType::List
-        | BlockType::Frame
-        | BlockType::Definition
-        | BlockType::Theorem
-        | BlockType::Lemma
-        | BlockType::Proof
-        | BlockType::Example
-        | BlockType::Remark
-        | BlockType::Grammar
-        | BlockType::Table
-        | BlockType::TruthTable => Some(RegionKind::Line),
-        BlockType::Automaton
-        | BlockType::Flowchart
-        | BlockType::UmlClass
-        | BlockType::Tree
-        | BlockType::Graph
-        | BlockType::Plot
-        | BlockType::Figure
-        | BlockType::Sketch
-        | BlockType::Rule
-        | BlockType::Unknown => None,
-    }
 }
 
 /// What a block exports as: its content while it is `read` or `confirmed`, otherwise its ink. A
@@ -586,12 +600,7 @@ fn block_of(
             tool: s.tool,
         })
         .collect();
-    let region = region_hash(
-        kind.unwrap_or(RegionKind::Line),
-        settings.lang,
-        CROP_POLICY,
-        &members,
-    );
+    let region = block_region(block_type, settings.lang, &members);
     let key = format!(
         "{}:{block_type:?}",
         cut.strokes.first().copied().unwrap_or_default()

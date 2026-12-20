@@ -34,6 +34,7 @@ fn stroke(n: u64, y: f32) -> InkStroke {
         },
         tool: Tool::Fountain,
         xf: None,
+        line: Vec::new(),
     }
 }
 

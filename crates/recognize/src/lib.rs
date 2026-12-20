@@ -28,6 +28,7 @@
 
 pub mod chat;
 pub mod cleanup;
+pub mod crop;
 pub mod download;
 pub mod http;
 mod job;

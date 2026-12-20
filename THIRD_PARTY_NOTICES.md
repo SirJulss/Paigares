@@ -11,7 +11,7 @@ Paigares is released under the MIT licence (see `LICENSE`).
 | Mathboard board geometry: writing size, expression grouping, fraction bar, scripts, scratch-out and lasso tests | MIT | 0.3 `static/js/vendor/mathboard-geom.js` and the rules in `static/js/analysis.js` | `crates/geom` | https://github.com/mrcal17/mathboard |
 | Mathboard cleanup of model output: `clean_latex`, `tidy_spacing` and their helpers | MIT | 0.3 `crates/paigares-server/src/cleanup.rs` (from `server/cleanup.py`) | `crates/recognize/src/cleanup.rs`, licence text in `crates/recognize/LICENSE-mathboard` (ported in Test 3) | https://github.com/mrcal17/mathboard |
 | perfect-freehand stroke outline | MIT | the perfect-freehand algorithm (npm `perfect-freehand` 1.2.3, or the Rust port `perfect_freehand` 0.1.1) | `crates/ink` (outline) | https://www.npmjs.com/package/perfect-freehand |
-| Hershey fonts in JSON form, for the synthetic handwriting generator | hersheytext: MIT; font data: the Hershey distribution terms below | 0.3 `tools/synth.mjs` and `tests/fixtures/hershey.json` | `crates/testkit` and `tools/synth/` (tests only, never shipped) | https://github.com/techninja/hersheytextjs |
+| Hershey fonts in JSON form, for the synthetic handwriting generator | hersheytext: MIT; font data: the Hershey distribution terms below | 0.3 `tools/synth.mjs` and `tests/fixtures/hershey.json` | `crates/geom/tests/synth` and `crates/geom/tests/fixtures` (tests only, never shipped) | https://github.com/techninja/hersheytextjs |
 | KaTeX screenshotter formulas, part of the formula corpus | MIT, Copyright (c) 2013-2020 Khan Academy and other contributors | KaTeX `test/screenshotter/ss_data.yaml` at commit 8000fbd4 (through `spikes/sp-pdf/corpus`) | `crates/export/tests/corpus/` with `KATEX-LICENSE` (tests only, never shipped) | https://github.com/KaTeX/KaTeX |
 
 What a port does:
@@ -223,6 +223,45 @@ Copyright 2020-2024 The Atkinson Hyperlegible Mono Project Authors (https://gith
 ```
 
 The text from "This Font Software is licensed under the SIL Open Font License, Version 1.1." on is the same in both files.
+
+## Notices carried in Test 3
+
+### Mathboard board geometry (MIT)
+
+Ported to `crates/geom/src/segment/board.rs` (writing size, joining rules, fraction bar, scripts), with the rules of 0.3's `analysis.js` that build on it in `crates/geom/src/segment/analysis.rs`. Source: https://github.com/mrcal17/mathboard, through 0.3 `static/js/vendor/mathboard-geom.js`. Licence text from `crates/geom/LICENSE-mathboard`:
+
+MIT License
+
+Copyright (c) 2026 mrcal17
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+### Hershey fonts in JSON form (tests only, never shipped)
+
+`crates/geom/tests/fixtures/hershey.json` is 0.3's `tests/fixtures/hershey.json` from hersheytext (MIT, `crates/geom/tests/fixtures/hersheytext-LICENSE`, https://github.com/techninja/hersheytextjs). It contains three of the original Hershey fonts (script, sans and Greek, single stroke). Their distribution terms ask for these acknowledgements:
+
+- The Hershey Fonts were originally created by Dr. A. V. Hershey while working at the
+  U. S. National Bureau of Standards.
+- The format of the font data in this distribution was originally created by James Hurt,
+  Cognition, Inc., 900 Technology Park Drive, Billerica, MA 01821.
+
+The font data may be converted into any format except the format distributed by the U.S. NTIS.
 
 ## Not carried over from 0.3
 

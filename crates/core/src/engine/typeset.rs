@@ -12,15 +12,15 @@
 //!   sync.
 //! - `reading.retry` belongs to the reader and still answers `not_implemented`.
 //!
-//! The blocks come from [`SEGMENTER`]: until the kernel of `paigares-geom` cuts lines and
-//! formulas, the strokes of each correction's anchor are a block and the rest of a page is one.
+//! The blocks come from [`SEGMENTER`], the kernel of `paigares-geom`: a block per line of
+//! writing, typed from its strokes, and a sketch per table, graph or drawing.
 
 use paigares_doc::loro::LoroDoc;
 use paigares_doc::page;
 use paigares_doc::value::{as_bytes, map_entries, map_get, parse_id_key};
 use paigares_export::assemble::{
-    AnchorSegmenter, Assembled, DEFAULT_LANG, InkStroke, PageInput, ReaderView, Segmenter,
-    Settings, assemble, assemble_page, region_kind,
+    Assembled, DEFAULT_LANG, GeomSegmenter, InkStroke, PageInput, ReaderView, Segmenter, Settings,
+    assemble, assemble_page, region_kind,
 };
 use paigares_ink::Tool;
 use paigares_model::ast::{BlockStatus, Content, Doc, DocCourse, DocSection, TypesetGet};
@@ -37,8 +37,8 @@ use super::{Engine, Txn, fail, internal, not_built};
 use crate::bounds::Bounds;
 use crate::journal::Slot;
 
-/// The segmenter of this build: the seam where `paigares_geom`'s kernel plugs in.
-const SEGMENTER: AnchorSegmenter = AnchorSegmenter;
+/// The segmenter of this build: the kernel of `paigares_geom`.
+const SEGMENTER: GeomSegmenter = GeomSegmenter;
 
 /// Model ids, best first. Empty until `models/manifest.toml` ranks its readers: the newest
 /// reading of a region is shown.
@@ -78,8 +78,8 @@ fn block_not_found() -> ApiError {
 }
 
 impl Engine {
-    /// The strokes of a page with their boxes, tools and transforms. The boxes come from the
-    /// page's cache, so a stroke is decoded once while its page is in memory.
+    /// The strokes of a page with their boxes, tools, transforms and centre lines. The boxes come
+    /// from the page's cache; the centre lines are decoded each time.
     fn ink_strokes(&mut self, page_id: DocId, doc: &LoroDoc) -> Vec<InkStroke> {
         let ink = map_entries(doc, page::INK);
         let mut out = Vec::with_capacity(ink.len());
@@ -113,11 +113,19 @@ impl Engine {
                 .filter(|_| xf.is_some())
                 .and_then(as_bytes)
                 .and_then(|b| <[u8; 25]>::try_from(b).ok());
+            // The centre line the segmentation cuts by, after the transform.
+            let line = paigares_ink::decode(bytes)
+                .map(|stroke| {
+                    let affine = xf_bytes.as_ref().and_then(paigares_geom::stored_transform);
+                    paigares_ink::pipeline::centre_line(&stroke, affine)
+                })
+                .unwrap_or_default();
             out.push(InkStroke {
                 id,
                 bbox: raw.transformed(xf).rect(),
                 tool,
                 xf: xf_bytes,
+                line,
             });
         }
         out.sort_unstable_by_key(|s| s.id);

@@ -1,0 +1,29 @@
+[package]
+name = "paigares-geom-golden"
+description = "The segmentation golden of paigares-geom as a WebAssembly module: native and wasm32 must cut the same blocks (tests only, never shipped)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+# cdylib is the .wasm that crates/geom/golden/check.mjs runs; rlib lets it be checked natively.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+paigares-ink.workspace = true
+paigares-model.workspace = true
+paigares-geom.workspace = true
+blake3.workspace = true
+libm.workspace = true
+serde_json.workspace = true
+
+# The export needs `#[unsafe(no_mangle)]`, which the workspace forbids; this crate allows it for
+# that one attribute and has no unsafe block.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
