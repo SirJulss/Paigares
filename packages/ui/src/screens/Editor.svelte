@@ -629,7 +629,7 @@
 
   /** The lecture as the PDF import's target (pdf-import.md): slides go after its last page. */
   const importTarget = $derived.by((): PdfTarget | undefined =>
-    failed || !pages
+    failed || !pages || ctx.readOnly
       ? undefined
       : {
           kind: 'lecture',
@@ -640,7 +640,12 @@
           imported: () => {
             if (alive) void loadPages().catch(() => {});
           },
-          open: (page) => engine?.scrollTo(page),
+          // The toast outlives this editor: once it is gone, Öffnen opens the lecture there.
+          open: (page) => {
+            if (alive && engine) engine.scrollTo(page);
+            // `home`: once the person left, the properties name no lecture any more.
+            else router.go({ name: 'editor', course: home.course, section: home.section, page });
+          },
         },
   );
 

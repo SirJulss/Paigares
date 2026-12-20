@@ -489,6 +489,13 @@ export class InkEngine {
     }
     this.#lifted = undefined;
     this.#sendHidden();
+    // The pictures went with the worker: they are drawn again for the new renderer.
+    for (const page of this.#pages.values()) {
+      page.backdropTask?.abort();
+      page.backdropTask = undefined;
+      page.backdropShown = 0;
+    }
+    this.#wantBackdrops();
     this.#tiles.invalidate(undefined, this.#rev);
     const waiting = [...this.#thumbs.values()].map((t) => t.job);
     if (waiting.length > 0) this.#send({ type: 'paint', jobs: waiting });
@@ -798,7 +805,13 @@ export class InkEngine {
         }
         // Pictures reach the tiles with the pen up, like every other change.
         this.#later(() => {
-          if (this.#destroyed || p.backdrop?.key !== key) {
+          // The page may have gone, or got another picture, while the pen was down.
+          if (
+            this.#destroyed ||
+            this.#pages.get(p.id) !== p ||
+            !p.placed ||
+            p.backdrop?.key !== key
+          ) {
             image.close();
             return;
           }
@@ -922,6 +935,7 @@ export class InkEngine {
     this.#live.redraw((page) => this.#matrixOf(page));
     this.#drawSelection();
     this.#emitViewport();
+    if (!this.#penDown) this.#applyToolStyle();
     this.#wantBackdrops();
   }
 
@@ -1054,6 +1068,11 @@ export class InkEngine {
     const state = this.#pages.get(page);
     if (!state) return;
     if (this.#selection?.page === state) this.clearSelection();
+    // A picture still being drawn for it is not wanted any more (the renderer forgets the one
+    // it has with the page).
+    state.backdropTask?.abort();
+    state.backdropTask = undefined;
+    state.backdropShown = 0;
     this.#core.sceneDrop(state.handle);
     this.#send({ type: 'drop', rev: ++this.#rev, page: state.handle });
     state.sheet?.remove();
@@ -1150,9 +1169,22 @@ export class InkEngine {
     };
   }
 
-  /** Blends the live layer like the active pen. A DOM write: only on tool and theme changes. */
+  /** The live layer's blend that was set last, so a scroll writes the DOM only on a change. */
+  #liveStyle = '';
+
+  /**
+   * Blends the live layer like the active pen, on the paper of the page in the middle of the
+   * view: a slide is light paper also in a dark theme, where a highlighter blends otherwise. A
+   * DOM write, so only with the pen up: on tool, theme, layout and view changes, and only when
+   * the blend changes.
+   */
   #applyToolStyle(): void {
-    const fill = this.#penFill();
+    const middle = this.#view.y + this.#height / scaleOf(this.#view.zoom) / 2;
+    const page = this.#pageAt(middle) ?? this.#pageNear(middle);
+    const fill = this.#penFill(page ? this.#themeOf(page) : this.#theme);
+    const style = `${fill.alpha} ${fill.blend}`;
+    if (style === this.#liveStyle) return;
+    this.#liveStyle = style;
     this.#live.setStyle(fill.alpha, fill.blend);
   }
 
@@ -1190,6 +1222,7 @@ export class InkEngine {
     this.#live.redraw((page) => this.#matrixOf(page));
     this.#drawSelection();
     this.#emitViewport();
+    if (!this.#penDown) this.#applyToolStyle();
     this.#wantBackdrops();
   }
 
