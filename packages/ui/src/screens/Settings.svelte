@@ -153,11 +153,17 @@
   </header>
 
   {#if loadFailed}
-    <!-- page.error: one sentence that names what failed, and one way out; no card around it. -->
-    <div class="load-error" role="alert" data-place="content">
-      <p>{m.settings_load_error()}</p>
-      <Button variant="secondary" onclick={retry}>{m.action_retry()}</Button>
-    </div>
+    <!-- page.error, the editor's pattern (bar round of 20 December 2026): what failed as a
+         heading, what is safe under it, and the filled Erneut versuchen; no card around it. -->
+    <section class="load-error" aria-labelledby="{uid}-error">
+      <div class="screen-message" role="alert" data-place="content">
+        <h2 id="{uid}-error">{m.settings_error_title()}</h2>
+        <p>{m.settings_load_error()}</p>
+        <div class="actions">
+          <Button variant="primary" onclick={retry}>{m.action_retry()}</Button>
+        </div>
+      </div>
+    </section>
   {:else if prefs}
     <section class="section" aria-labelledby="{uid}-appearance">
       <h2 id="{uid}-appearance">{m.settings_appearance()}</h2>
@@ -348,29 +354,41 @@
          failure there never hides the settings above (docs/screens/pair.md). -->
     <HomeServer {locale} />
   {:else}
-    <!-- page.loading: the header stays usable; skeleton sections appear after 100 ms (CSS delay,
-         no timer), shaped like the sections they stand for: Darstellung (a segmented control
-         over the theme fields), Sprache (a segmented control and its hint), Schreiben (the
-         group label over the Stift and Textmarker rows). A named section is a region, so its name is
-         allowed (axe aria-prohibited-attr). -->
+    <!-- page.loading: the header stays usable; the skeleton appears after 100 ms (CSS delay, no
+         timer) and takes the ready layout, so nothing moves when the preferences arrive (bar
+         round of 20 December 2026): Darstellung with its segmented control at its real width
+         (the real names, unseen) over one theme field, Sprache with its control and hint,
+         Schreiben with the group label over the two rows Stift and Textmarker. A named section
+         is a region, so its name is allowed (axe aria-prohibited-attr). -->
     <section class="loading" aria-busy="true" aria-label={m.settings_title()}>
-      <div class="skeleton-section">
-        <span class="bar"></span>
-        <span class="block"></span>
-        <div class="skeleton-fields">
-          <span class="block"></span>
-          <span class="block"></span>
+      <div class="section" aria-hidden="true">
+        <span class="sk-line sk-h2"><span></span></span>
+        <span class="sk-segments">
+          <span>{m.appearance_system()}</span>
+          <span>{m.appearance_light()}</span>
+          <span>{m.appearance_dark()}</span>
+        </span>
+        <div class="theme-card">
+          <span class="sk-line sk-label"><span></span></span>
+          <span class="sk-field"></span>
         </div>
       </div>
-      <div class="skeleton-section">
-        <span class="bar"></span>
-        <span class="block"></span>
-        <span class="line"></span>
+      <div class="section" aria-hidden="true">
+        <span class="sk-line sk-h2"><span></span></span>
+        <span class="sk-segments">
+          <span>{m.language_system()}</span>
+          <span>{m.language_de()}</span>
+          <span>{m.language_en()}</span>
+        </span>
+        <span class="sk-line sk-hint"><span></span></span>
       </div>
-      <div class="skeleton-section">
-        <span class="bar"></span>
-        <span class="bar short"></span>
-        <span class="card"></span>
+      <div class="section" aria-hidden="true">
+        <span class="sk-line sk-h2"><span></span></span>
+        <span class="sk-line sk-group"><span></span></span>
+        <span class="pens sk-rows">
+          <span class="sk-row"><span></span><span></span></span>
+          <span class="sk-row"><span></span><span></span></span>
+        </span>
       </div>
     </section>
   {/if}
@@ -608,10 +626,8 @@
     margin-top: var(--space-32);
   }
 
-  .load-error p {
-    max-width: 65ch;
-    margin-bottom: var(--space-16);
-    text-wrap: pretty;
+  .load-error .screen-message {
+    padding: 0;
   }
 
   .chevron.open {
@@ -627,45 +643,102 @@
     animation: settings-appear 0s linear var(--motion-100) both;
   }
 
-  .skeleton-section {
-    display: grid;
-    gap: var(--space-16);
-    margin-top: var(--space-32);
+  /* The skeleton's parts take the height of what they stand for (a text line's line box, a
+     control's target, a row's height) and draw a quiet block inside it. */
+  .sk-line {
+    display: flex;
+    align-items: center;
   }
 
-  .skeleton-section span {
+  .sk-line > span,
+  .sk-row > span {
     display: block;
+    height: var(--space-12);
     border-radius: var(--radius-control);
     background: var(--border);
   }
 
-  .skeleton-section .bar {
-    width: 25%;
+  .sk-h2 {
+    height: var(--type-h3-line);
+  }
+
+  .sk-h2 > span {
+    width: calc(var(--space-64) * 2);
     height: var(--space-16);
   }
 
-  .skeleton-section .bar.short {
-    width: 15%;
+  .sk-label {
+    height: var(--type-body-line);
   }
 
-  .skeleton-section .block {
+  .sk-label > span {
+    width: calc(var(--space-64) * 1.5);
+  }
+
+  /* The group label (Stift und Textmarker) has the heading's extra space above it. */
+  .sk-group {
+    height: calc(var(--type-body-line) + var(--space-8));
+    padding-top: var(--space-8);
+  }
+
+  .sk-group > span {
+    width: calc(var(--space-64) * 2.5);
+  }
+
+  .sk-hint {
+    height: var(--type-secondary-line);
+  }
+
+  .sk-hint > span {
+    width: min(100%, calc(var(--space-64) * 5.5));
+  }
+
+  /* A segmented control at its real width: the real names in the real type and padding, unseen,
+     inside the frame's 1 px. */
+  .sk-segments {
+    display: inline-flex;
+    max-width: 100%;
+    border: 1px solid transparent;
+    border-radius: var(--radius-control);
+    background: var(--border);
+    color: transparent;
+  }
+
+  .sk-segments > span {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--size-target);
+    padding: 0 var(--space-16);
+    font: var(--type-label);
+    white-space: nowrap;
+  }
+
+  .sk-field {
+    display: block;
     height: var(--size-target);
+    border-radius: var(--radius-control);
+    background: var(--border);
   }
 
-  .skeleton-section .line {
-    width: 50%;
-    height: var(--space-12);
-  }
-
-  .skeleton-section .card {
-    height: calc(var(--row-two-line) * 4);
-    border-radius: var(--radius-float);
-  }
-
-  .skeleton-fields {
+  .sk-row {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(calc(var(--space-64) * 4), 1fr));
-    gap: var(--space-16);
+    align-content: center;
+    gap: var(--space-8);
+    min-height: var(--row-two-line);
+    padding: var(--space-8) var(--space-16) var(--space-8)
+      calc(var(--space-16) * 2 + var(--size-icon));
+  }
+
+  .sk-row + .sk-row {
+    border-top: 1px solid var(--border);
+  }
+
+  .sk-row > span:first-child {
+    width: calc(var(--space-64) * 1.5);
+  }
+
+  .sk-row > span:last-child {
+    width: calc(var(--space-64) * 2);
   }
 
   @keyframes settings-appear {

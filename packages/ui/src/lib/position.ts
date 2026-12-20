@@ -43,21 +43,44 @@ export function dockAboveBar(
   return selection.y + selection.height + gap > y ? undefined : y;
 }
 
-/** The top-left corner of a `panel` × `size` box next to `anchor` in a `view`. */
+/**
+ * How close a panel may come to each edge of the window, in px: a bar's edge plus a gap where a
+ * bar sits there, the page's margins on a phone. An edge that is not given keeps the placement's
+ * gap.
+ */
+export interface Edges {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+}
+
+/**
+ * The top-left corner of a `panel` × `size` box next to `anchor` in a `view`, inside `edges`: on
+ * the preferred side when it fits there, else on the other side when that fits, else pushed
+ * inside the edges.
+ */
 export function placeNear(
   anchor: Rect,
   size: { width: number; height: number },
   view: { width: number; height: number },
   preferred: Placement,
   gap = 4,
+  edges: Partial<Edges> = {},
 ): { x: number; y: number; side: Placement['side'] } {
+  const top = edges.top ?? gap;
+  const bottom = view.height - (edges.bottom ?? gap);
+  const left = edges.left ?? gap;
+  const right = view.width - (edges.right ?? gap);
   const below = anchor.y + anchor.height + gap;
   const above = anchor.y - gap - size.height;
+  const fitsBelow = below + size.height <= bottom;
+  const fitsAbove = above >= top;
   let side = preferred.side;
-  if (side === 'below' && below + size.height > view.height && above >= 0) side = 'above';
-  if (side === 'above' && above < 0 && below + size.height <= view.height) side = 'below';
+  if (side === 'below' && !fitsBelow && fitsAbove) side = 'above';
+  if (side === 'above' && !fitsAbove && fitsBelow) side = 'below';
   const y = side === 'below' ? below : above;
   let x = preferred.align === 'start' ? anchor.x : anchor.x + anchor.width - size.width;
-  x = Math.min(Math.max(gap, x), Math.max(gap, view.width - size.width - gap));
-  return { x, y: Math.min(Math.max(gap, y), Math.max(gap, view.height - size.height - gap)), side };
+  x = Math.min(Math.max(left, x), Math.max(left, right - size.width));
+  return { x, y: Math.min(Math.max(top, y), Math.max(top, bottom - size.height)), side };
 }
