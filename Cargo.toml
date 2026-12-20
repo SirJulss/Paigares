@@ -81,6 +81,9 @@ fs4 = { version = "1.1.1", default-features = false }
 regex = "1.13.2"
 loro = "=1.20.0"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
+# Strokes drawn into pixels with the screen's outline: the crops the reader reads and the PNG
+# export (ADR-0048). Without default features: std and the PNG encoder, plus SIMD.
+tiny-skia = { version = "0.12.0", default-features = false, features = ["std", "simd", "png-format"] }
 # Search: NFKC and NFKD for folding words as 0.3 did (ADR-0042). Pinned: 0.1.26 declares
 # Unicode-3.0 for its tables, which needs a named exception in deny.toml (an owner decision);
 # 0.1.25 is MIT OR Apache-2.0.
