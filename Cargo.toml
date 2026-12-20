@@ -162,6 +162,94 @@ all = { level = "warn", priority = -1 }
 [profile.test.package."*"]
 opt-level = 2
 
+# Typst and the crates only it brings stay unoptimised in tests: built optimised they take more
+# than half an hour on a Windows runner whenever the cache misses them, and the export tests that
+# use them run in seconds either way.
+[profile.test.package.typst]
+opt-level = 0
+[profile.test.package.typst-library]
+opt-level = 0
+[profile.test.package.typst-layout]
+opt-level = 0
+[profile.test.package.typst-eval]
+opt-level = 0
+[profile.test.package.typst-realize]
+opt-level = 0
+[profile.test.package.typst-pdf]
+opt-level = 0
+[profile.test.package.typst-html]
+opt-level = 0
+[profile.test.package.typst-svg]
+opt-level = 0
+[profile.test.package.typst-syntax]
+opt-level = 0
+[profile.test.package.typst-utils]
+opt-level = 0
+[profile.test.package.hayagriva]
+opt-level = 0
+[profile.test.package.citationberg]
+opt-level = 0
+[profile.test.package.biblatex]
+opt-level = 0
+[profile.test.package.two-face]
+opt-level = 0
+[profile.test.package.syntect]
+opt-level = 0
+[profile.test.package.read-fonts]
+opt-level = 0
+[profile.test.package.write-fonts]
+opt-level = 0
+[profile.test.package.skrifa]
+opt-level = 0
+[profile.test.package.fearless_simd]
+opt-level = 0
+[profile.test.package.pic-scale]
+opt-level = 0
+[profile.test.package.rustybuzz]
+opt-level = 0
+[profile.test.package.wasmi]
+opt-level = 0
+[profile.test.package.wasmi_core]
+opt-level = 0
+[profile.test.package.wasmi_ir]
+opt-level = 0
+[profile.test.package.wasmparser]
+opt-level = 0
+[profile.test.package.hypher]
+opt-level = 0
+[profile.test.package.krilla]
+opt-level = 0
+[profile.test.package.krilla-svg]
+opt-level = 0
+[profile.test.package.hayro]
+opt-level = 0
+[profile.test.package.hayro-interpret]
+opt-level = 0
+[profile.test.package.hayro-syntax]
+opt-level = 0
+[profile.test.package.hayro-write]
+opt-level = 0
+[profile.test.package.hayro-svg]
+opt-level = 0
+[profile.test.package.usvg]
+opt-level = 0
+[profile.test.package.resvg]
+opt-level = 0
+[profile.test.package.vello_cpu]
+opt-level = 0
+[profile.test.package.vello_common]
+opt-level = 0
+[profile.test.package.kurbo]
+opt-level = 0
+[profile.test.package.pdf-writer]
+opt-level = 0
+[profile.test.package.subsetter]
+opt-level = 0
+[profile.test.package.fancy-regex]
+opt-level = 0
+[profile.test.package.quick-xml]
+opt-level = 0
+
 [profile.release]
 lto = "thin"
 
