@@ -49,7 +49,7 @@
     type StrokeId,
   } from '@paigares/api';
   import { m } from '@paigares/i18n/messages';
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { provide } from '../actions/handlers';
   import { actionById } from '../actions/registry';
   import { labelOf } from '../actions/run';
@@ -229,8 +229,10 @@
     const stops = [
       app.core.events([{ topic: 'course', course }, { topic: 'reader' }], (event) => {
         if (event.type === 'readings_changed' && event.section === section) void reload();
-        // New ink makes new blocks to read; the lecture's own page list changed.
-        if (event.type === 'course_changed') void reload();
+        // New ink makes new blocks to read. A course change comes with every stroke, so the
+        // document is read once the writing pauses, never between two strokes (the core's queue
+        // belongs to the ink then).
+        if (event.type === 'course_changed') reloadLater();
         if (event.type === 'reader_changed') {
           void gate.up().then(() => {
             if (alive) reader = event.status;
@@ -250,10 +252,24 @@
     ];
     return () => {
       alive = false;
+      clearTimeout(pauseTimer);
       stops.forEach((stop) => stop());
       onselect(undefined);
     };
   });
+
+  /** The writing pause after which new ink is read into the document. */
+  const PAUSE_MS = 800;
+  let pauseTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** Reads the document once no change has come for {@link PAUSE_MS}; the timer then ends. */
+  function reloadLater() {
+    clearTimeout(pauseTimer);
+    pauseTimer = setTimeout(() => {
+      pauseTimer = undefined;
+      void reload();
+    }, PAUSE_MS);
+  }
 
   // ----- linking with the page -----
 
@@ -271,21 +287,35 @@
     scroller.scrollTop += top;
   }
 
-  // The panel follows the page after the pen lifted (the editor sends it 2 s later), unless
-  // the student scrolled the panel lately or works on a block.
+  /** Whether the student scrolled the panel lately or works on a block: then it stays. */
+  const holding = () =>
+    openId !== undefined ||
+    editingId !== undefined ||
+    performance.now() - lastOwnScroll < OWN_SCROLL_MS;
+
+  // The panel follows the page after the pen lifted (the editor sends it 2 s later), once per
+  // lift: a reload of the document does not scroll it again.
+  let followed = 0;
   $effect(() => {
     const at = follow;
-    if (!at || openId || editingId || performance.now() - lastOwnScroll < OWN_SCROLL_MS) return;
-    const target = blockInView(blocks, at.page, at.y);
-    if (target && !gate.down) scrollToBlock(target);
+    if (!at || at.at === followed) return;
+    followed = at.at;
+    untrack(() => {
+      const target = blockInView(blocks, at.page, at.y);
+      if (target && !gate.down && !holding()) scrollToBlock(target);
+    });
   });
 
-  // A lasso selection on the page shows its first block.
+  // A new lasso selection on the page shows its first block, once.
+  let lassoed = '';
   $effect(() => {
-    const first = blocks.find((b) => highlighted.has(b.key));
-    if (first && !gate.down && performance.now() - lastOwnScroll >= OWN_SCROLL_MS) {
-      scrollToBlock(first);
-    }
+    const key = lasso ? `${lasso.page} ${lasso.ids.join()}` : '';
+    if (key === lassoed) return;
+    lassoed = key;
+    untrack(() => {
+      const first = blocks.find((b) => highlighted.has(b.key));
+      if (first && !gate.down && !holding()) scrollToBlock(first);
+    });
   });
 
   function ownScroll() {
