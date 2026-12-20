@@ -111,10 +111,8 @@ exceptions = [
     #   dependency of the GTK and WebKitGTK sys crates (through system-deps and cfg-expr). The
     #   exception only adds permissions to Apache-2.0.
     { allow = ["Apache-2.0 WITH LLVM-exception"], crate = "target-lexicon" },
-    # The block below is for exceptions found later that still await a decision (release-gates.sh
-    # checks the licences with it cut out). It is empty now; keep both marker lines.
-    # BEGIN pending owner decision
-    # Typst 0.15.1 (the study PDF, ADR-0015), found 20.12.2026; all used unmodified:
+    # Approved by the owner on 20.12.2026 for Typst 0.15.1 (the study PDF, ADR-0015), all used
+    # unmodified:
     # - Apache-2.0 WITH LLVM-exception alone: ar_archive_writer, build time only (psm -> stacker
     #   -> typst-eval writes a static archive in a build script; not linked into the app).
     { allow = ["Apache-2.0 WITH LLVM-exception"], crate = "ar_archive_writer" },
@@ -133,6 +131,12 @@ exceptions = [
     { allow = ["Unicode-3.0"], crate = "unicode-properties" },
     # - 0BSD (or CC0-1.0): roman-numerals-rs, Typst's roman page numbers.
     { allow = ["0BSD"], crate = "roman-numerals-rs" },
+    # - Unicode-3.0 for the tables of unicode-normalization 0.1.26 and later (its code is MIT OR
+    #   Apache-2.0; search, ADR-0042), approved by the owner on 20.12.2026.
+    { allow = ["Unicode-3.0"], crate = "unicode-normalization" },
+    # The block below is for exceptions found later that still await a decision (release-gates.sh
+    # checks the licences with it cut out). It is empty now; keep both marker lines.
+    # BEGIN pending owner decision
     # END pending owner decision
 ]
 

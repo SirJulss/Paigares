@@ -23,7 +23,7 @@ Search in Test 2 ports the matching rules of 0.3's `crates/paigares-core/src/sea
 ## Consequences
 
 - Need: umlauts, `ß` and decomposed input are found the same way on every device, and as in 0.3.
-- Updates: pinned to `=0.1.25` in the workspace's `Cargo.toml`. Version 0.1.26 declares `(MIT OR Apache-2.0) AND Unicode-3.0` because its tables come from the Unicode data files; moving to it needs a named exception for this crate in `deny.toml`, which the owner decides. A new Unicode version in an update may change what a word normalises to; the index then needs new entries, so a change of the rules raises `INDEX_VERSION` in `crates/store/src/search/mod.rs` and the next open derives every entry again.
+- Updates: version 0.1.26 declares `(MIT OR Apache-2.0) AND Unicode-3.0` because its tables come from the Unicode data files. The workspace pinned `=0.1.25` until the owner approved Unicode-3.0 for this crate as a named exception in `deny.toml` on 20 December 2026; since then it follows `0.1.26` and later. A new Unicode version in an update may change what a word normalises to; the index then needs new entries, so a change of the rules raises `INDEX_VERSION` in `crates/store/src/search/mod.rs` and the next open derives every entry again.
 - Failures: normalisation cannot fail; a text with no letters or digits simply adds nothing to the index.
 - Compatibility: `paigares-store` is native only, so the wasm32 builds do not change. The licence gate passes without a new exception.
 
