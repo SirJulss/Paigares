@@ -396,6 +396,10 @@ typed_id!(
     UserId
 );
 typed_id!(
+    /// A running export (`export.run`), valid in this process until it ends.
+    JobId
+);
+typed_id!(
     /// A paired device.
     DeviceId
 );

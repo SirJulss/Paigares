@@ -113,6 +113,16 @@ fn roots(v: &mut impl TypeVisitor) {
     v.visit::<InkId>();
     v.visit::<HighlighterId>();
     v.visit::<InputKind>();
+    v.visit::<RegionKind>();
+    v.visit::<Lang>();
+    v.visit::<ExportFormat>();
+    v.visit::<TypesetView>();
+    v.visit::<JobId>();
+    v.visit::<crate::reading::RegionHash>();
+    v.visit::<crate::reading::ReadingV1>();
+    v.visit::<crate::reading::Correction>();
+    v.visit::<crate::ast::Doc>();
+    v.visit::<crate::export::ExportFailure>();
 }
 
 fn types_file(decls: &BTreeMap<String, String>) -> String {
@@ -239,5 +249,20 @@ mod tests {
         assert!(api.contains("'ink.add': { req: WithPayload<InkAdd>; res: Applied };"));
         assert!(api.contains("'ink.page': { req: InkPage; res: Binary };"));
         assert!(api.contains("'session.close': { req: SessionClose; res: null };"));
+        assert!(api.contains("'typeset.get': { req: TypesetGet; res: Doc };"));
+        assert!(api.contains("'reader.status': { req: ReaderStatusGet; res: ReaderStatus };"));
+        assert!(api.contains("'export.read': { req: ExportRead; res: Binary };"));
+        for name in [
+            "ReadingV1",
+            "Correction",
+            "Block",
+            "BlockStatus",
+            "ExportFormat",
+        ] {
+            assert!(
+                types.contains(&format!("export type {name} ")),
+                "{name} missing"
+            );
+        }
     }
 }

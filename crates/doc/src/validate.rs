@@ -191,7 +191,9 @@ fn check_page(doc: &LoroDoc) -> Result<(), Invalid> {
         page::decode_style(v)
             .map(|_| ())
             .ok_or("not a style override v1")
-    })
+    })?;
+    each(doc, page::READINGS, page::check_reading)?;
+    each(doc, page::CORRECTIONS, page::check_correction)
 }
 
 fn check_notebook(doc: &LoroDoc) -> Result<(), Invalid> {
@@ -511,6 +513,41 @@ mod tests {
             Err(Invalid::TooLarge { len: 64, max: 16 })
         ));
         assert_eq!(page::stroke_count(&base), 0, "the base never changes");
+    }
+
+    #[test]
+    fn readings_and_corrections_are_checked_in_updates() {
+        let base = crate::new_page(course()).unwrap();
+        let reject = |map: &'static str, key: &str, value: LoroValue| {
+            let key = key.to_owned();
+            let update = update_from(&base, move |d| {
+                d.get_map(map).insert(&key, value).unwrap();
+            });
+            match check_update(&base, &update, usize::MAX) {
+                Err(Invalid::Entry { map: m, .. }) => assert_eq!(m, map),
+                other => panic!("{map}: {other:?}"),
+            }
+        };
+        reject(page::READINGS, "not-a-key", LoroValue::from(1));
+        reject(
+            page::READINGS,
+            &format!("{}/m", "00".repeat(16)),
+            LoroValue::from("text"),
+        );
+        reject(page::CORRECTIONS, "reading", LoroValue::from(1));
+        // A nested container would hide entries behind one key.
+        let update = update_from(&base, |d| {
+            d.get_map(page::READINGS)
+                .insert_container(&format!("{}/m", "00".repeat(16)), loro::LoroMap::new())
+                .unwrap();
+        });
+        assert!(matches!(
+            check_update(&base, &update, usize::MAX),
+            Err(Invalid::Entry {
+                reason: "a container, not a plain value",
+                ..
+            })
+        ));
     }
 
     #[test]

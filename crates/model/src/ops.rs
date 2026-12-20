@@ -19,10 +19,22 @@ use serde::{Deserialize, Serialize};
 
 use crate::Hash;
 use crate::api::ApiError;
-use crate::enums::{HighlighterId, InkId, PaperFormat, PaperPattern, SectionKind, Tool};
-use crate::id::{DocId, Id, SectionId, SessionId, StrokeId, UserId};
+use crate::ast::{Doc, TypesetGet};
+use crate::enums::{
+    ExportFormat, HighlighterId, InkId, PaperFormat, PaperPattern, ReadingRoute, SectionKind, Tool,
+    TypesetView,
+};
+use crate::export::{
+    ExportCancel, ExportChoose, ExportChosen, ExportFailure, ExportInfo, ExportOverview,
+    ExportRead, ExportRun, ExportStarted,
+};
+use crate::id::{DocId, Id, JobId, SectionId, SessionId, StrokeId, UserId};
 use crate::import::{ImportReport, ImportV03};
 use crate::pdf::{BlobRead, PdfFile, PdfFileInfo, PdfImport, PdfImported, PdfRead};
+use crate::reading::{
+    ReaderDownload, ReaderStatus, ReaderStatusGet, ReadingAccept, ReadingCorrect,
+    ReadingCorrectSame, ReadingCorrected, ReadingCorrectedSame, ReadingRetry, ReadingSetType,
+};
 use crate::search::{SearchFind, SearchRebuild, SearchRebuilt, SearchResults, SearchSetPdfText};
 use crate::wire::Binary;
 
@@ -782,7 +794,8 @@ pub enum PenHelper {
 
 /// The preferences. The person's own ones (appearance, themes, pens, eraser, gestures, handedness)
 /// live in the private document and sync later; the device's ones (language, finger mode, pen
-/// helper, pen seen) stay on this device.
+/// helper, pen seen, who reads the handwriting, the Reinschrift panel, the export format) stay
+/// on this device.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Prefs {
@@ -810,6 +823,13 @@ pub struct Prefs {
     /// this after that first stroke ends (pen-up) or at the first pen hover, never while the
     /// pen is down.
     pub pen_seen: bool,
+    /// "Handschrift lesen" (device): who reads this device's handwriting. `reader.status` says
+    /// what comes of it.
+    pub reader: ReadingRoute,
+    /// The Reinschrift panel of the editor (device): closed, open or Vollbild.
+    pub typeset_view: TypesetView,
+    /// The export format used last (device); the export surface preselects it.
+    pub export_format: ExportFormat,
 }
 
 impl Default for Prefs {
@@ -849,6 +869,9 @@ impl Default for Prefs {
             finger_mode: FingerMode::Auto,
             pen_helper: PenHelper::Auto,
             pen_seen: false,
+            reader: ReadingRoute::Auto,
+            typeset_view: TypesetView::Auto,
+            export_format: ExportFormat::StudyPdf,
         }
     }
 }
@@ -895,6 +918,15 @@ pub struct PrefsSet {
     /// This device has reported a pen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pen_seen: Option<bool>,
+    /// Who reads this device's handwriting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reader: Option<ReadingRoute>,
+    /// The Reinschrift panel: closed, open or Vollbild.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub typeset_view: Option<TypesetView>,
+    /// The export format used last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub export_format: Option<ExportFormat>,
 }
 
 impl PrefsSet {
@@ -915,7 +947,10 @@ impl PrefsSet {
             handedness,
             finger_mode,
             pen_helper,
-            pen_seen
+            pen_seen,
+            reader,
+            typeset_view,
+            export_format
         );
     }
 }
@@ -1116,6 +1151,10 @@ pub enum Topic {
     Status,
     /// Files dropped on the app's windows.
     Files,
+    /// Who reads the handwriting: the reader's state.
+    Reader,
+    /// Running exports: progress and their end.
+    Exports,
 }
 
 /// An event of the core. TypeScript calls it `ApiEvent`, so it never shadows the DOM's `Event`.
@@ -1177,6 +1216,62 @@ pub enum Event {
         /// The window it was dropped on (its label).
         window: String,
     },
+    /// Readings or corrections of a page changed, or the reader started or ended work on one
+    /// of its blocks: reload `typeset.get` (never while the pen is down). Topic `course`, so
+    /// one subscription covers every page of the lecture in the editor.
+    ReadingsChanged {
+        /// The course.
+        course: DocId,
+        /// The section of the page.
+        section: SectionId,
+        /// The page.
+        page: DocId,
+        /// The session whose command changed it; absent for the reader and for sync.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<SessionId>,
+    },
+    /// The reader's state changed. Topic `reader`.
+    ReaderChanged {
+        /// The new state, as `reader.status` answers it.
+        status: ReaderStatus,
+    },
+    /// An export got on. Topic `exports`.
+    ExportProgress {
+        /// The job.
+        job: JobId,
+        /// Pages done.
+        done: u32,
+        /// Pages in total.
+        total: u32,
+    },
+    /// An export wrote its file. Topic `exports`.
+    ExportDone {
+        /// The job.
+        job: JobId,
+        /// The format.
+        format: ExportFormat,
+        /// The file's name with extension, without the folder.
+        name: String,
+        /// Pages exported.
+        pages: u32,
+        /// Page numbers (from 1, as in the section) that could not be drawn and are missing
+        /// from the file ("Seite 7 ließ sich nicht zeichnen."); usually empty.
+        skipped: Vec<u32>,
+        /// The file's size in bytes; a target in memory is read with `export.read`.
+        size: u64,
+    },
+    /// An export ended without its file; nothing is left behind and the notes are unchanged.
+    /// Topic `exports`.
+    ExportFailed {
+        /// The job.
+        job: JobId,
+        /// The format.
+        format: ExportFormat,
+        /// Why; the UI picks its message by this.
+        reason: ExportFailure,
+        /// The details, for the log.
+        error: ApiError,
+    },
 }
 
 impl Event {
@@ -1191,6 +1286,11 @@ impl Event {
             Event::TrashChanged => Topic::Trash,
             Event::SaveFailed { .. } | Event::Saved => Topic::Status,
             Event::FileDropped { .. } => Topic::Files,
+            Event::ReadingsChanged { course, .. } => Topic::Course { course: *course },
+            Event::ReaderChanged { .. } => Topic::Reader,
+            Event::ExportProgress { .. }
+            | Event::ExportDone { .. }
+            | Event::ExportFailed { .. } => Topic::Exports,
         }
     }
 }
@@ -1511,6 +1611,35 @@ api! {
     command "search.set_pdf_text" SearchSetPdfText => (), no_undo;
     /// Builds the search index again from the documents.
     command "search.rebuild" SearchRebuild => SearchRebuilt, no_undo;
+
+    /// Reads the typeset document of a section: the Reinschrift panel.
+    query "typeset.get" TypesetGet => Doc, no_undo;
+    /// Confirms the reading a block shows (Übernehmen).
+    command "reading.accept" ReadingAccept => Applied, undo;
+    /// Corrects the reading of a block.
+    command "reading.correct" ReadingCorrect => ReadingCorrected, undo;
+    /// Applies a block's correction to the same wrong readings in the course.
+    command "reading.correct_same" ReadingCorrectSame => ReadingCorrectedSame, undo;
+    /// Sets the type a block is read as ("Lesen als…").
+    command "reading.set_type" ReadingSetType => Applied, undo;
+    /// Reads unreadable blocks again.
+    command "reading.retry" ReadingRetry => (), no_undo;
+
+    /// Asks who reads this device's handwriting right now.
+    query "reader.status" ReaderStatusGet => ReaderStatus, no_undo;
+    /// Downloads the model this device reads with.
+    command "reader.download" ReaderDownload => (), no_undo;
+
+    /// Asks what a section offers for export: its pages and the unchecked readings.
+    query "export.info" ExportInfo => ExportOverview, no_undo;
+    /// Asks where the file of an export goes (the system save dialog).
+    command "export.choose" ExportChoose => ExportChosen, no_undo;
+    /// Starts an export; events report its progress and end.
+    command "export.run" ExportRun => ExportStarted, no_undo;
+    /// Stops a running export.
+    command "export.cancel" ExportCancel => (), no_undo;
+    /// Reads bytes of a finished export kept in memory.
+    query_bin "export.read" ExportRead => Binary, no_undo;
 }
 
 #[cfg(test)]
@@ -1657,6 +1786,18 @@ mod tests {
         assert_eq!(prefs.handedness, Handedness::Left);
         assert_eq!(prefs.language, Language::En);
         assert_eq!(prefs.appearance, Appearance::Auto);
+        assert_eq!(prefs.reader, ReadingRoute::Auto);
+        assert_eq!(prefs.typeset_view, TypesetView::Auto);
+        assert_eq!(prefs.export_format, ExportFormat::StudyPdf);
+        let patch: PrefsSet = serde_json::from_value(
+            json!({"reader": "off", "typeset_view": "full", "export_format": "png"}),
+        )
+        .unwrap();
+        patch.apply(&mut prefs);
+        assert_eq!(prefs.reader, ReadingRoute::Off);
+        assert_eq!(prefs.typeset_view, TypesetView::Full);
+        assert_eq!(prefs.export_format, ExportFormat::Png);
+        assert_eq!(prefs.handedness, Handedness::Left, "absent fields stay");
         let v = serde_json::to_value(&prefs).unwrap();
         assert_eq!(v["appearance"], "auto");
         assert_eq!(
@@ -1665,6 +1806,107 @@ mod tests {
         );
         let round: Prefs = serde_json::from_value(serde_json::to_value(&prefs).unwrap()).unwrap();
         assert_eq!(round, prefs);
+    }
+
+    #[test]
+    fn test3_operations_and_events() {
+        let by_name = |name: &str| OPS.iter().find(|o| o.name == name).copied().unwrap();
+        for name in [
+            "reading.accept",
+            "reading.correct",
+            "reading.correct_same",
+            "reading.set_type",
+        ] {
+            let op = by_name(name);
+            assert!(op.undo && op.kind == OpKind::Command, "{name}");
+        }
+        for name in [
+            "reading.retry",
+            "reader.download",
+            "export.choose",
+            "export.run",
+            "export.cancel",
+        ] {
+            let op = by_name(name);
+            assert!(!op.undo && op.kind == OpKind::Command, "{name}");
+        }
+        for name in ["typeset.get", "reader.status", "export.info", "export.read"] {
+            assert_eq!(by_name(name).kind, OpKind::Query, "{name}");
+        }
+        assert!(by_name("export.read").bytes_out);
+
+        let call = Call::decode(
+            "reading.correct",
+            json!({"session": sid(), "page": doc(1), "anchor": [StrokeId(Id::from_u128(5))], "text": "x^2"}),
+        )
+        .unwrap();
+        assert!(matches!(call, Call::ReadingCorrect(ref c) if c.text == "x^2"));
+        assert!(matches!(
+            Call::decode("reading.correct", json!({"session": sid(), "page": doc(1)})),
+            Err(CallError::Args(_))
+        ));
+        assert_eq!(
+            Call::decode("reader.status", json!({})).unwrap(),
+            Call::ReaderStatusGet(ReaderStatusGet {})
+        );
+
+        let section = SectionId(Id::from_u128(4));
+        let ev = Event::ReadingsChanged {
+            course: doc(1),
+            section,
+            page: doc(2),
+            session: None,
+        };
+        let v = serde_json::to_value(&ev).unwrap();
+        assert_eq!(v["type"], "readings_changed");
+        assert!(v.get("session").is_none());
+        assert_eq!(ev.topic(), Topic::Course { course: doc(1) });
+        assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
+
+        let ev = Event::ReaderChanged {
+            status: ReaderStatus::Starting,
+        };
+        assert_eq!(
+            serde_json::to_value(&ev).unwrap(),
+            json!({"type": "reader_changed", "status": {"state": "starting"}})
+        );
+        assert_eq!(ev.topic(), Topic::Reader);
+        assert_eq!(
+            serde_json::to_value(Topic::Reader).unwrap(),
+            json!({"topic": "reader"})
+        );
+
+        let job = JobId(Id::from_u128(8));
+        let ev = Event::ExportProgress {
+            job,
+            done: 4,
+            total: 12,
+        };
+        assert_eq!(
+            serde_json::to_value(&ev).unwrap(),
+            json!({"type": "export_progress", "job": job, "done": 4, "total": 12})
+        );
+        assert_eq!(ev.topic(), Topic::Exports);
+        let ev = Event::ExportFailed {
+            job,
+            format: ExportFormat::StudyPdf,
+            reason: ExportFailure::Typeset,
+            error: ApiError::new(crate::ErrorCode::Internal),
+        };
+        let v = serde_json::to_value(&ev).unwrap();
+        assert_eq!(v["reason"], "typeset");
+        assert_eq!(ev.topic(), Topic::Exports);
+        assert_eq!(serde_json::from_value::<Event>(v).unwrap(), ev);
+        let ev = Event::ExportDone {
+            job,
+            format: ExportFormat::Png,
+            name: "Analysis, Vorlesung 2, Seiten.zip".to_owned(),
+            pages: 3,
+            skipped: vec![],
+            size: 912_344,
+        };
+        assert_eq!(serde_json::to_value(&ev).unwrap()["type"], "export_done");
+        assert_eq!(ev.topic(), Topic::Exports);
     }
 
     #[test]

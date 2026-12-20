@@ -14,6 +14,15 @@ import type {
   CourseRename,
   CourseSetPaper,
   CourseTrash,
+  Doc,
+  ExportCancel,
+  ExportChoose,
+  ExportChosen,
+  ExportInfo,
+  ExportOverview,
+  ExportRead,
+  ExportRun,
+  ExportStarted,
   ImportReport,
   ImportV03,
   InkAdd,
@@ -40,6 +49,16 @@ import type {
   PrefsGet,
   PrefsSet,
   Purged,
+  ReaderDownload,
+  ReaderStatus,
+  ReaderStatusGet,
+  ReadingAccept,
+  ReadingCorrect,
+  ReadingCorrectSame,
+  ReadingCorrected,
+  ReadingCorrectedSame,
+  ReadingRetry,
+  ReadingSetType,
   Redo,
   Restored,
   SearchFind,
@@ -58,6 +77,7 @@ import type {
   TrashList,
   TrashPurge,
   TrashRestore,
+  TypesetGet,
   Undo,
   UndoResult,
 } from './types';
@@ -144,6 +164,32 @@ export interface Api {
   'search.set_pdf_text': { req: SearchSetPdfText; res: null };
   /** Builds the search index again from the documents. */
   'search.rebuild': { req: SearchRebuild; res: SearchRebuilt };
+  /** Reads the typeset document of a section: the Reinschrift panel. */
+  'typeset.get': { req: TypesetGet; res: Doc };
+  /** Confirms the reading a block shows (Übernehmen). */
+  'reading.accept': { req: ReadingAccept; res: Applied };
+  /** Corrects the reading of a block. */
+  'reading.correct': { req: ReadingCorrect; res: ReadingCorrected };
+  /** Applies a block's correction to the same wrong readings in the course. */
+  'reading.correct_same': { req: ReadingCorrectSame; res: ReadingCorrectedSame };
+  /** Sets the type a block is read as ("Lesen als…"). */
+  'reading.set_type': { req: ReadingSetType; res: Applied };
+  /** Reads unreadable blocks again. */
+  'reading.retry': { req: ReadingRetry; res: null };
+  /** Asks who reads this device's handwriting right now. */
+  'reader.status': { req: ReaderStatusGet; res: ReaderStatus };
+  /** Downloads the model this device reads with. */
+  'reader.download': { req: ReaderDownload; res: null };
+  /** Asks what a section offers for export: its pages and the unchecked readings. */
+  'export.info': { req: ExportInfo; res: ExportOverview };
+  /** Asks where the file of an export goes (the system save dialog). */
+  'export.choose': { req: ExportChoose; res: ExportChosen };
+  /** Starts an export; events report its progress and end. */
+  'export.run': { req: ExportRun; res: ExportStarted };
+  /** Stops a running export. */
+  'export.cancel': { req: ExportCancel; res: null };
+  /** Reads bytes of a finished export kept in memory. */
+  'export.read': { req: ExportRead; res: Binary };
 }
 
 /** The wire name of an operation. */
@@ -199,6 +245,19 @@ export const OPS: { readonly [K in OpName]: OpInfo } = {
   'search.find': { kind: 'query', bytesIn: false, bytesOut: false, undo: false },
   'search.set_pdf_text': { kind: 'command', bytesIn: false, bytesOut: false, undo: false },
   'search.rebuild': { kind: 'command', bytesIn: false, bytesOut: false, undo: false },
+  'typeset.get': { kind: 'query', bytesIn: false, bytesOut: false, undo: false },
+  'reading.accept': { kind: 'command', bytesIn: false, bytesOut: false, undo: true },
+  'reading.correct': { kind: 'command', bytesIn: false, bytesOut: false, undo: true },
+  'reading.correct_same': { kind: 'command', bytesIn: false, bytesOut: false, undo: true },
+  'reading.set_type': { kind: 'command', bytesIn: false, bytesOut: false, undo: true },
+  'reading.retry': { kind: 'command', bytesIn: false, bytesOut: false, undo: false },
+  'reader.status': { kind: 'query', bytesIn: false, bytesOut: false, undo: false },
+  'reader.download': { kind: 'command', bytesIn: false, bytesOut: false, undo: false },
+  'export.info': { kind: 'query', bytesIn: false, bytesOut: false, undo: false },
+  'export.choose': { kind: 'command', bytesIn: false, bytesOut: false, undo: false },
+  'export.run': { kind: 'command', bytesIn: false, bytesOut: false, undo: false },
+  'export.cancel': { kind: 'command', bytesIn: false, bytesOut: false, undo: false },
+  'export.read': { kind: 'query', bytesIn: false, bytesOut: true, undo: false },
 };
 
 /** Limits of the contract (crates/model/src/ops.rs). */

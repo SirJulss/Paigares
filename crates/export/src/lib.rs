@@ -19,57 +19,8 @@
 
 pub mod latex;
 
+pub use paigares_model::enums::ExportFormat;
 use paigares_model::{CancelToken, DocId, SectionId};
-
-/// An export format.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ExportFormat {
-    /// A single `.tex` file.
-    Tex,
-    /// The LaTeX project as a zip (Overleaf).
-    TexZip,
-    /// Typst source.
-    Typst,
-    /// Markdown, Obsidian style.
-    Markdown,
-    /// Anki deck (`.apkg`).
-    Anki,
-    /// Study PDF: typeset view with outline, diagrams, photos, slides.
-    StudyPdf,
-    /// Handwriting PDF: ink on paper.
-    InkPdf,
-    /// Hand-in PDF of an exercise sheet.
-    SubmissionPdf,
-    /// Archive: readable JSON per page, files and `.tex`; importable again.
-    Archive,
-}
-
-impl ExportFormat {
-    /// The file extension.
-    pub const fn extension(self) -> &'static str {
-        match self {
-            ExportFormat::Tex => "tex",
-            ExportFormat::TexZip | ExportFormat::Archive => "zip",
-            ExportFormat::Typst => "typ",
-            ExportFormat::Markdown => "md",
-            ExportFormat::Anki => "apkg",
-            ExportFormat::StudyPdf | ExportFormat::InkPdf | ExportFormat::SubmissionPdf => "pdf",
-        }
-    }
-
-    /// The media type.
-    pub const fn mime(self) -> &'static str {
-        match self {
-            ExportFormat::Tex => "application/x-tex",
-            ExportFormat::TexZip | ExportFormat::Archive | ExportFormat::Anki => "application/zip",
-            ExportFormat::Typst => "text/vnd.typst",
-            ExportFormat::Markdown => "text/markdown",
-            ExportFormat::StudyPdf | ExportFormat::InkPdf | ExportFormat::SubmissionPdf => {
-                "application/pdf"
-            }
-        }
-    }
-}
 
 /// A PDF engine.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

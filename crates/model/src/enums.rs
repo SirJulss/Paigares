@@ -339,6 +339,153 @@ pub enum Subject {
     Unknown,
 }
 
+/// What kind of crop a region is read as. The code ([`RegionKind::code`]) is part of the region
+/// input hash, so a value never changes its number. The enum is closed on purpose: a reading
+/// with a kind this build does not know is a reading of a newer format version
+/// ([`crate::reading::ReadingV1`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[repr(u8)]
+pub enum RegionKind {
+    /// A line of text.
+    Line = 0,
+    /// A formula.
+    Math = 1,
+    /// A label inside a diagram.
+    Label = 2,
+    /// A line or block of code.
+    Code = 3,
+}
+
+impl RegionKind {
+    /// The byte the region hash takes.
+    pub const fn code(self) -> u8 {
+        self as u8
+    }
+}
+
+/// The language a region is read in: the course's `lang` (architecture §4.2). Its code
+/// ([`Lang::code`]) is part of the region input hash.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+#[repr(u8)]
+pub enum Lang {
+    /// German.
+    #[serde(rename = "de")]
+    De = 0,
+    /// English.
+    #[serde(rename = "en")]
+    En = 1,
+    /// German and English mixed.
+    #[serde(rename = "de+en")]
+    DeEn = 2,
+}
+
+impl Lang {
+    /// The byte the region hash takes.
+    pub const fn code(self) -> u8 {
+        self as u8
+    }
+}
+
+/// An export format. Test 3 offers the study PDF, the handwriting PDF, PNG images and the LaTeX
+/// project (`docs/screens/export.md`); the others follow with their features.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub enum ExportFormat {
+    /// A single `.tex` file.
+    Tex,
+    /// The LaTeX project as a zip (Overleaf): `main.tex` and one file per lecture.
+    TexZip,
+    /// Typst source.
+    Typst,
+    /// Markdown, Obsidian style.
+    Markdown,
+    /// Anki deck (`.apkg`).
+    Anki,
+    /// Study PDF (Lern-PDF): the typeset view with outline, diagrams, photos, slides; unread and
+    /// unchecked blocks as vector ink.
+    #[default]
+    StudyPdf,
+    /// Handwriting PDF: ink on its paper, slides underneath.
+    InkPdf,
+    /// Images: each page as the handwriting PDF draws it, one PNG per page at 200 dpi; several
+    /// pages come as one zip.
+    Png,
+    /// Hand-in PDF of an exercise sheet.
+    SubmissionPdf,
+    /// Archive: readable JSON per page, files and `.tex`; importable again.
+    Archive,
+}
+
+impl ExportFormat {
+    /// The file extension of one exported file. Several PNG pages travel as a zip
+    /// ([`ExportFormat::file_extension`]).
+    pub const fn extension(self) -> &'static str {
+        match self {
+            ExportFormat::Tex => "tex",
+            ExportFormat::TexZip | ExportFormat::Archive => "zip",
+            ExportFormat::Typst => "typ",
+            ExportFormat::Markdown => "md",
+            ExportFormat::Anki => "apkg",
+            ExportFormat::Png => "png",
+            ExportFormat::StudyPdf | ExportFormat::InkPdf | ExportFormat::SubmissionPdf => "pdf",
+        }
+    }
+
+    /// The extension of the file an export of `pages` pages writes: `zip` for more than one
+    /// PNG, otherwise [`ExportFormat::extension`].
+    pub const fn file_extension(self, pages: u32) -> &'static str {
+        match self {
+            ExportFormat::Png if pages > 1 => "zip",
+            other => other.extension(),
+        }
+    }
+
+    /// The media type of one exported file.
+    pub const fn mime(self) -> &'static str {
+        match self {
+            ExportFormat::Tex => "application/x-tex",
+            ExportFormat::TexZip | ExportFormat::Archive | ExportFormat::Anki => "application/zip",
+            ExportFormat::Typst => "text/vnd.typst",
+            ExportFormat::Markdown => "text/markdown",
+            ExportFormat::Png => "image/png",
+            ExportFormat::StudyPdf | ExportFormat::InkPdf | ExportFormat::SubmissionPdf => {
+                "application/pdf"
+            }
+        }
+    }
+
+    /// Whether the format shows readings: unchecked ones then appear as handwriting, and the
+    /// export surface warns about them.
+    pub const fn is_typeset(self) -> bool {
+        !matches!(
+            self,
+            ExportFormat::InkPdf | ExportFormat::Png | ExportFormat::Archive
+        )
+    }
+}
+
+/// The Reinschrift panel of the editor (`docs/screens/latex-panel.md`): the plan's views
+/// Handschrift, Beides and Reinschrift. A device setting.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub enum TypesetView {
+    /// Not chosen yet: the UI starts from the plan's table (Handschrift on a tablet held
+    /// upright, Beides from 840 dp).
+    #[default]
+    Auto,
+    /// Handschrift: the panel is closed.
+    Closed,
+    /// Beides: the panel is open beside the page.
+    Open,
+    /// Reinschrift: the panel in Vollbild.
+    Full,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -356,6 +503,11 @@ mod tests {
         assert_eq!(json(&InkId::Teal), "\"teal\"");
         assert_eq!(json(&Tool::Highlighter), "\"highlighter\"");
         assert_eq!(json(&WebMode::Auto), "\"auto\"");
+        assert_eq!(json(&RegionKind::Math), "\"math\"");
+        assert_eq!(json(&Lang::DeEn), "\"de+en\"");
+        assert_eq!(json(&ExportFormat::StudyPdf), "\"study_pdf\"");
+        assert_eq!(json(&ExportFormat::TexZip), "\"tex_zip\"");
+        assert_eq!(json(&TypesetView::Full), "\"full\"");
     }
 
     #[test]
@@ -364,6 +516,34 @@ mod tests {
         assert_eq!(b, BlockType::Unknown);
         let f: Feature = serde_json::from_str("\"live_strokes\"").unwrap();
         assert_eq!(f, Feature::Unknown);
+    }
+
+    /// The codes feed the region hash: they are fixed for good.
+    #[test]
+    fn region_codes_never_change() {
+        let kinds = [
+            RegionKind::Line,
+            RegionKind::Math,
+            RegionKind::Label,
+            RegionKind::Code,
+        ];
+        assert_eq!(kinds.map(RegionKind::code), [0, 1, 2, 3]);
+        assert_eq!([Lang::De, Lang::En, Lang::DeEn].map(Lang::code), [0, 1, 2]);
+        assert!(serde_json::from_str::<RegionKind>("\"chart\"").is_err());
+    }
+
+    #[test]
+    fn export_formats() {
+        assert_eq!(ExportFormat::default(), ExportFormat::StudyPdf);
+        assert_eq!(ExportFormat::StudyPdf.extension(), "pdf");
+        assert_eq!(ExportFormat::TexZip.mime(), "application/zip");
+        assert_eq!(ExportFormat::Typst.extension(), "typ");
+        assert_eq!(ExportFormat::Png.file_extension(1), "png");
+        assert_eq!(ExportFormat::Png.file_extension(3), "zip");
+        assert_eq!(ExportFormat::InkPdf.file_extension(3), "pdf");
+        assert_eq!(ExportFormat::Png.mime(), "image/png");
+        assert!(ExportFormat::StudyPdf.is_typeset() && ExportFormat::TexZip.is_typeset());
+        assert!(!ExportFormat::Png.is_typeset() && !ExportFormat::InkPdf.is_typeset());
     }
 
     #[test]
