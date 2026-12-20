@@ -69,6 +69,9 @@ pub struct Segment {
     pub strokes: Vec<StrokeId>,
     /// What the segmenter takes the block for.
     pub block_type: BlockType,
+    /// Whether a paragraph starts with the block. `false` only for a handwritten line that
+    /// goes on with the paragraph of the line above it ([`Block::continues`]).
+    pub starts_paragraph: bool,
 }
 
 /// Cuts the strokes of a page into blocks. The seam where the kernel of `paigares-geom` plugs in.
@@ -154,6 +157,7 @@ impl Segmenter for AnchorSegmenter {
             out.push(Segment {
                 strokes: members,
                 block_type: BlockType::Paragraph,
+                starts_paragraph: true,
             });
         }
         let rest: Vec<StrokeId> = present.difference(&claimed).copied().collect();
@@ -161,6 +165,7 @@ impl Segmenter for AnchorSegmenter {
             out.push(Segment {
                 strokes: rest,
                 block_type: BlockType::Paragraph,
+                starts_paragraph: true,
             });
         }
         out
@@ -205,6 +210,7 @@ impl Segmenter for GeomSegmenter {
             .map(|b| Segment {
                 strokes: b.strokes,
                 block_type: b.block_type,
+                starts_paragraph: b.starts_paragraph,
             })
             .collect()
     }
@@ -392,6 +398,7 @@ struct Cut {
     strokes: Vec<StrokeId>,
     bbox: PageRect,
     block_type: BlockType,
+    starts_paragraph: bool,
     /// The winning correction of each op attached to it.
     reading: Option<(CorrectionId, Correction)>,
     kind: Option<(CorrectionId, Correction)>,
@@ -516,6 +523,7 @@ pub fn assemble_page(
             strokes,
             bbox,
             block_type: seg.block_type,
+            starts_paragraph: seg.starts_paragraph,
             reading: None,
             kind: None,
             ink_only: None,
@@ -554,23 +562,49 @@ pub fn assemble_page(
                 uncertain: Vec::new(),
                 alts: Vec::new(),
                 origin: None,
+                continues: None,
             },
             machine: None,
             correction: None,
         });
     }
-    let mut blocks: Vec<Assembled> = cuts
+    let mut blocks: Vec<(Assembled, bool)> = cuts
         .into_iter()
-        .map(|cut| block_of(input, settings, &boxes, cut))
+        .map(|cut| {
+            let starts = cut.starts_paragraph;
+            (block_of(input, settings, &boxes, cut), starts)
+        })
         .collect();
-    blocks.sort_by(|a, b| {
+    blocks.sort_by(|(a, _), (b, _)| {
         let (ra, rb) = (a.block.bbox, b.block.bbox);
         ra.y.total_cmp(&rb.y)
             .then(ra.x.total_cmp(&rb.x))
             .then(a.block.strokes.first().cmp(&b.block.strokes.first()))
     });
-    out.extend(blocks);
+    // A line goes on with the paragraph above it only while both are paragraph lines after
+    // the type corrections, and the line above is the block right before it.
+    let mut above_is_paragraph = false;
+    for (a, starts) in &mut blocks {
+        let paragraph = a.block.block_type == BlockType::Paragraph;
+        if paragraph && !*starts && above_is_paragraph {
+            a.block.continues = Some(true);
+        }
+        above_is_paragraph = paragraph;
+    }
+    out.extend(blocks.into_iter().map(|(a, _)| a));
     out
+}
+
+/// Whether `block` and the block before it in the document, `above`, are set as one paragraph:
+/// the line goes on with the paragraph ([`Block::continues`]), both are on the same page and
+/// both export as typeset text. A line that is still ink keeps its place between the text.
+pub fn flows_on(above: &Block, block: &Block) -> bool {
+    block.continues == Some(true)
+        && above.page == block.page
+        && above.status.exports_typeset()
+        && block.status.exports_typeset()
+        && matches!(above.content, Content::Text { .. })
+        && matches!(block.content, Content::Text { .. })
 }
 
 fn block_of(
@@ -619,6 +653,7 @@ fn block_of(
         uncertain: Vec::new(),
         alts: Vec::new(),
         origin: None,
+        continues: None,
     };
     let reading = kind.and_then(|_| best_reading(input.readings, region, settings.model_rank));
     let machine = reading.map(|r| r.text.clone());
