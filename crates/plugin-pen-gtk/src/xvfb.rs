@@ -102,10 +102,13 @@ fn synthetic_events_under_a_display() {
     let sent = Rc::new(RefCell::new(Vec::<String>::new()));
     let sink = Rc::clone(&sent);
     let enabled = Arc::new(AtomicBool::new(true));
+    let contacts = Arc::new(std::sync::Mutex::new(Vec::<bool>::new()));
+    let heard = Arc::clone(&contacts);
     let helper = linux::attach(
         area.upcast_ref(),
         Arc::clone(&enabled),
         Rc::new(move |msgs| sink.borrow_mut().extend(msgs)),
+        Some(Arc::new(move |down| heard.lock().unwrap().push(down))),
     );
     let take = || std::mem::take(&mut *sent.borrow_mut());
 
@@ -173,6 +176,26 @@ fn synthetic_events_under_a_display() {
     assert!(!emit(&area, &event(gdk::EventType::ButtonPress, None)));
     pump();
     assert!(take().is_empty());
+
+    // Hovering, barrel buttons and a mouse are no contact: the hook heard nothing so far.
+    assert!(contacts.lock().unwrap().is_empty());
+    // A contact is told once when it begins. (A tip press cannot be faked: synthetic presses
+    // carry button 0, so the change is made directly.)
+    let hook = helper.borrow_mut().contact_change(true).expect("a hook");
+    hook(true);
+    assert!(helper.borrow_mut().contact_change(true).is_none());
+    // The next event shows the pen is not down: the contact's end is told.
+    emit(&area, &event(gdk::EventType::MotionNotify, Some(&pen)));
+    pump();
+    take();
+    assert_eq!(*contacts.lock().unwrap(), [true, false]);
+    // A helper switched off in the middle of a contact still tells its end.
+    let hook = helper.borrow_mut().contact_change(true).expect("a hook");
+    hook(true);
+    enabled.store(false, Ordering::Relaxed);
+    emit(&area, &event(gdk::EventType::MotionNotify, Some(&pen)));
+    assert_eq!(*contacts.lock().unwrap(), [true, false, true, false]);
+    enabled.store(true, Ordering::Relaxed);
 
     // Switched off: nothing goes out and barrel buttons reach WebKit.
     enabled.store(false, Ordering::Relaxed);
@@ -296,6 +319,7 @@ fn proximity_through_the_toplevel(
         late.upcast_ref(),
         Arc::new(AtomicBool::new(true)),
         Rc::new(move |msgs| sink.borrow_mut().extend(msgs)),
+        None,
     );
     let other = gtk::Window::new(gtk::WindowType::Toplevel);
     other.add(&late);

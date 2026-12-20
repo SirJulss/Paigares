@@ -32,6 +32,22 @@ pub(crate) struct Helper {
     idle_pending: bool,
     enabled: Arc<AtomicBool>,
     send: Sender,
+    /// Hears when the pen touches the page and when it lifts ([`crate::Contact`]).
+    contact: Option<crate::Contact>,
+    /// What `contact` was last told.
+    touching: bool,
+}
+
+impl Helper {
+    /// What to tell [`crate::Contact`] now, if the pen's contact changed: `down` is whether
+    /// the pen touches. The caller calls the hook after it let go of the helper.
+    pub(crate) fn contact_change(&mut self, down: bool) -> Option<crate::Contact> {
+        if down == self.touching {
+            return None;
+        }
+        self.touching = down;
+        self.contact.clone()
+    }
 }
 
 thread_local! {
@@ -89,6 +105,7 @@ pub(crate) fn attach(
     widget: &gtk::Widget,
     enabled: Arc<AtomicBool>,
     send: Sender,
+    contact: Option<crate::Contact>,
 ) -> Rc<RefCell<Helper>> {
     widget.add_events(
         gdk::EventMask::POINTER_MOTION_MASK
@@ -105,6 +122,8 @@ pub(crate) fn attach(
         idle_pending: false,
         enabled,
         send,
+        contact,
+        touching: false,
     }));
     let h = Rc::clone(&helper);
     widget.connect_event(move |w, ev| on_event(&h, w, ev));
@@ -190,6 +209,11 @@ fn on_event(this: &Rc<RefCell<Helper>>, w: &gtk::Widget, ev: &gdk::Event) -> gli
         _ => return glib::Propagation::Proceed,
     };
     if !this.borrow().enabled.load(Ordering::Relaxed) {
+        // Switched off in the middle of a contact: nobody will report its end.
+        let lifted = this.borrow_mut().contact_change(false);
+        if let Some(hook) = lifted {
+            hook(false);
+        }
         return glib::Propagation::Proceed;
     }
     let tool = match (tool_of(ev), kind) {
@@ -216,7 +240,7 @@ fn on_event(this: &Rc<RefCell<Helper>>, w: &gtk::Widget, ev: &gdk::Event) -> gli
 
     let now = mono_ms();
     let zoom = css_zoom(w);
-    let (msgs, send) = {
+    let (msgs, send, contact) = {
         let mut h = this.borrow_mut();
         // GDK reads axes through the event's device; without one it only logs criticals.
         let axis = |a| ev.device().and_then(|_| ev.axis(a));
@@ -233,8 +257,15 @@ fn on_event(this: &Rc<RefCell<Helper>>, w: &gtk::Widget, ev: &gdk::Event) -> gli
             h.idle_pending = true;
             schedule_flush(this);
         }
-        (h.batcher.drain(now), Rc::clone(&h.send))
+        let down = h.batcher.is_down();
+        let contact = h.contact_change(down).map(|hook| (hook, down));
+        (h.batcher.drain(now), Rc::clone(&h.send), contact)
     };
+    // The contact first: it only sets a flag, and whoever listens holds back before the
+    // samples are even drawn.
+    if let Some((hook, down)) = contact {
+        hook(down);
+    }
     // Sending evaluates JavaScript; no borrow is held meanwhile.
     if !msgs.is_empty() {
         send(msgs);
