@@ -1,0 +1,472 @@
+//! `typeset.get` and the `reading.*` commands on real pages (`docs/api/test3.md` §2 and §3):
+//! readings that arrive by sync, corrections with undo, the same correction across a course,
+//! and `readings_changed`.
+
+mod support;
+
+use std::sync::{Arc, Mutex};
+
+use paigares_doc::loro::{ExportMode, LoroDoc};
+use paigares_doc::{ensure_peer, page};
+use paigares_model::ast::{Block, BlockStatus, Content, Doc, TypesetGet};
+use paigares_model::ops::*;
+use paigares_model::reading::{
+    Alt, READING_TEXT_MAX, READING_VERSION, ReadBy, ReadingAccept, ReadingCorrect,
+    ReadingCorrectSame, ReadingCorrected, ReadingCorrectedSame, ReadingSetType, ReadingV1,
+    RegionHash,
+};
+use paigares_model::{BlockType, DocId, ErrorCode, Lang, RegionKind, SectionId, SessionId};
+use paigares_sync::{Imported, Source, VersionVector};
+use support::{World, key};
+
+fn typeset(w: &World, course: DocId, section: SectionId) -> Doc {
+    w.core.run(&TypesetGet { course, section }, None).unwrap()
+}
+
+fn reading(text: &str, tok: Vec<u8>, at: u64) -> ReadingV1 {
+    ReadingV1 {
+        v: READING_VERSION,
+        text: text.to_owned(),
+        conf: 90,
+        tok,
+        alts: vec![Alt {
+            text: format!("{text}?"),
+            conf: 30,
+        }],
+        model: "qwen3-vl-2b-q4".to_owned(),
+        prompt: 1,
+        kernel: 1,
+        kind: RegionKind::Line,
+        lang: Lang::De,
+        by: ReadBy::Server,
+        at,
+        ms: 1800,
+    }
+}
+
+/// Stores a reading of `region` on the page as another device would: by sync.
+fn read_by_sync(w: &World, page_id: DocId, region: RegionHash, r: &ReadingV1) {
+    let bytes = w
+        .core
+        .replicas()
+        .export(page_id, &VersionVector::default())
+        .unwrap();
+    let other = LoroDoc::new();
+    other.import(&bytes).unwrap();
+    let base = other.oplog_vv();
+    other.set_peer_id(777).unwrap();
+    ensure_peer(&other, w.core.account().user, w.id()).unwrap();
+    page::put_reading(&other, region, r).unwrap();
+    other.commit();
+    let update = other.export(ExportMode::updates(&base)).unwrap();
+    assert_eq!(
+        w.core.sync_import(page_id, &update),
+        Imported::Applied { changed: true }
+    );
+}
+
+fn events(w: &World, course: DocId) -> Arc<Mutex<Vec<Event>>> {
+    let seen: Arc<Mutex<Vec<Event>>> = Arc::default();
+    let sink = seen.clone();
+    w.core
+        .subscribe(
+            vec![Topic::Course { course }],
+            None,
+            Box::new(move |e| sink.lock().unwrap().push(e.clone())),
+        )
+        .unwrap();
+    seen
+}
+
+fn readings_changed(seen: &Arc<Mutex<Vec<Event>>>) -> Vec<(DocId, Option<SessionId>)> {
+    seen.lock()
+        .unwrap()
+        .drain(..)
+        .filter_map(|e| match e {
+            Event::ReadingsChanged { page, session, .. } => Some((page, session)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn only(doc: &Doc) -> &Block {
+    assert_eq!(doc.blocks.len(), 1, "{:#?}", doc.blocks);
+    &doc.blocks[0]
+}
+
+#[test]
+fn a_page_is_ink_until_a_reading_arrives() {
+    let w = World::new();
+    let s = w.session();
+    let c = w.course(s, "Theoretische Informatik");
+    let empty = typeset(&w, c.course, c.section);
+    assert_eq!(empty.course.title, "Theoretische Informatik");
+    assert_eq!(empty.section.number, 1);
+    assert!(empty.blocks.is_empty(), "Noch nichts zu lesen");
+
+    let a = w.write(s, c.page);
+    let b = w.write(s, c.page);
+    let doc = typeset(&w, c.course, c.section);
+    let block = only(&doc).clone();
+    assert_eq!(block.strokes, [a, b]);
+    assert_eq!(
+        (block.status, &block.content, block.page, block.page_number),
+        (BlockStatus::Unread, &Content::Ink, c.page, 1)
+    );
+    assert_eq!(
+        typeset(&w, c.course, c.section),
+        doc,
+        "the same ink, the same document"
+    );
+
+    let seen = events(&w, c.course);
+    read_by_sync(
+        &w,
+        c.page,
+        block.region.unwrap(),
+        &reading("Sei $x > 0$.", vec![99, 98], 5),
+    );
+    assert_eq!(readings_changed(&seen), [(c.page, None)]);
+    let read = typeset(&w, c.course, c.section);
+    let block = only(&read);
+    assert_eq!(block.status, BlockStatus::Read);
+    assert_eq!(block.content.source(), "Sei $x > 0$.");
+    assert_eq!(block.tok_conf, [99, 98]);
+    assert_eq!(
+        block.origin.as_ref().unwrap().model.as_deref(),
+        Some("qwen3-vl-2b-q4")
+    );
+
+    let e = w
+        .core
+        .run(
+            &TypesetGet {
+                course: c.course,
+                section: SectionId(w.id()),
+            },
+            None,
+        )
+        .unwrap_err();
+    assert_eq!(
+        (e.code, key(&e)),
+        (ErrorCode::NotFound, "error.section_not_found")
+    );
+    let e = w
+        .core
+        .run(
+            &TypesetGet {
+                course: DocId(w.id()),
+                section: c.section,
+            },
+            None,
+        )
+        .unwrap_err();
+    assert_eq!(key(&e), "error.course_not_found");
+}
+
+#[test]
+fn accepting_confirms_what_the_person_saw_with_undo() {
+    let w = World::new();
+    let s = w.session();
+    let c = w.course(s, "Analysis");
+    let a = w.write(s, c.page);
+    let region = only(&typeset(&w, c.course, c.section)).region.unwrap();
+    read_by_sync(&w, c.page, region, &reading("Satz 3", vec![99, 40], 5));
+    let block = only(&typeset(&w, c.course, c.section)).clone();
+    assert_eq!(block.status, BlockStatus::Uncertain);
+
+    let accept = |text: &str| {
+        w.core.run(
+            &ReadingAccept {
+                session: s,
+                page: c.page,
+                anchor: a,
+                text: text.to_owned(),
+            },
+            None,
+        )
+    };
+    let e = accept("Satz 2").unwrap_err();
+    assert_eq!(
+        (e.code, key(&e)),
+        (ErrorCode::Conflict, "error.reading_changed")
+    );
+    let seen = events(&w, c.course);
+    let applied = accept("Satz 3").unwrap();
+    assert!(applied.undo.can_undo);
+    assert_eq!(readings_changed(&seen), [(c.page, Some(s))]);
+    let block = only(&typeset(&w, c.course, c.section)).clone();
+    assert_eq!(block.status, BlockStatus::Confirmed);
+    assert_eq!(block.content.source(), "Satz 3");
+    assert!(block.origin.unwrap().corrected);
+    // Accepting again changes nothing.
+    accept("Satz 3").unwrap();
+    assert_eq!(page_corrections(&w, c.page), 1);
+
+    let undone = w.undo(s);
+    assert!(undone.applied);
+    assert!(matches!(undone.location, Some(Location::Page { page, .. }) if page == c.page));
+    assert_eq!(readings_changed(&seen), [(c.page, Some(s))]);
+    assert_eq!(
+        only(&typeset(&w, c.course, c.section)).status,
+        BlockStatus::Uncertain
+    );
+    w.redo(s);
+    assert_eq!(
+        only(&typeset(&w, c.course, c.section)).status,
+        BlockStatus::Confirmed
+    );
+}
+
+fn page_corrections(w: &World, page_id: DocId) -> usize {
+    let bytes = w
+        .core
+        .replicas()
+        .export(page_id, &VersionVector::default())
+        .unwrap();
+    let doc = LoroDoc::new();
+    doc.import(&bytes).unwrap();
+    page::corrections(&doc).len()
+}
+
+#[test]
+fn commands_name_a_block_by_one_of_its_strokes() {
+    let w = World::new();
+    let s = w.session();
+    let c = w.course(s, "Analysis");
+    let a = w.write(s, c.page);
+    let accept = |anchor, page_id| {
+        w.core
+            .run(
+                &ReadingAccept {
+                    session: s,
+                    page: page_id,
+                    anchor,
+                    text: String::new(),
+                },
+                None,
+            )
+            .unwrap_err()
+    };
+    let e = accept(a, c.page);
+    assert_eq!(
+        (e.code, key(&e)),
+        (ErrorCode::Conflict, "error.reading_missing"),
+        "unread: nothing to confirm"
+    );
+    let e = accept(paigares_model::StrokeId(w.id()), c.page);
+    assert_eq!(
+        (e.code, key(&e)),
+        (ErrorCode::NotFound, "error.block_not_found")
+    );
+    let e = accept(a, DocId(w.id()));
+    assert_eq!(
+        (e.code, key(&e)),
+        (ErrorCode::NotFound, "error.page_not_found")
+    );
+    let e = w
+        .core
+        .run(
+            &ReadingCorrect {
+                session: s,
+                page: c.page,
+                anchor: a,
+                text: "x".repeat(READING_TEXT_MAX + 1),
+            },
+            None,
+        )
+        .unwrap_err();
+    assert_eq!(
+        (e.code, key(&e)),
+        (ErrorCode::BadRequest, "error.reading_too_long")
+    );
+}
+
+#[test]
+fn a_correction_stays_shown_and_goes_stale_when_its_ink_changes() {
+    let w = World::new();
+    let s = w.session();
+    let c = w.course(s, "Analysis");
+    let a = w.write(s, c.page);
+    let b = w.write(s, c.page);
+    let region = only(&typeset(&w, c.course, c.section)).region.unwrap();
+    let fixed: ReadingCorrected = w
+        .core
+        .run(
+            &ReadingCorrect {
+                session: s,
+                page: c.page,
+                anchor: b,
+                text: r"\frac{1}{2}".into(),
+            },
+            None,
+        )
+        .unwrap();
+    assert_eq!(fixed.same_count, 0);
+    let block = only(&typeset(&w, c.course, c.section)).clone();
+    assert_eq!(block.status, BlockStatus::Confirmed);
+    assert_eq!(block.content.source(), r"\frac{1}{2}");
+
+    // A reading made afterwards does not replace it: no machine overwrites a correction.
+    read_by_sync(
+        &w,
+        c.page,
+        region,
+        &reading("1/2", vec![99], 9_999_999_999_999),
+    );
+    assert_eq!(
+        only(&typeset(&w, c.course, c.section)).content.source(),
+        r"\frac{1}{2}"
+    );
+
+    // New ink joins the rest of the page; the corrected block keeps its strokes.
+    let later = w.write(s, c.page);
+    let doc = typeset(&w, c.course, c.section);
+    assert_eq!(doc.blocks.len(), 2);
+    let corrected = doc.blocks.iter().find(|x| x.strokes == [a, b]).unwrap();
+    assert_eq!(corrected.status, BlockStatus::Confirmed);
+    assert!(doc.blocks.iter().any(|x| x.strokes == [later]));
+
+    // A stroke of the block is erased: the correction stays, marked stale.
+    w.erase(s, c.page, vec![a], vec![]).unwrap();
+    let doc = typeset(&w, c.course, c.section);
+    let stale = doc.blocks.iter().find(|x| x.strokes == [b]).unwrap();
+    assert_eq!(stale.status, BlockStatus::Stale);
+    assert_eq!(stale.content.source(), r"\frac{1}{2}");
+    assert_eq!(doc.to_check(), 1);
+    // Accepting settles it for the ink as it is.
+    w.core
+        .run(
+            &ReadingAccept {
+                session: s,
+                page: c.page,
+                anchor: b,
+                text: r"\frac{1}{2}".into(),
+            },
+            None,
+        )
+        .unwrap();
+    let doc = typeset(&w, c.course, c.section);
+    let settled = doc.blocks.iter().find(|x| x.strokes == [b]).unwrap();
+    assert_eq!(settled.status, BlockStatus::Confirmed);
+}
+
+#[test]
+fn reading_as_another_type_changes_the_block_and_its_reading() {
+    let w = World::new();
+    let s = w.session();
+    let c = w.course(s, "Lineare Algebra");
+    let a = w.write(s, c.page);
+    let set = |block_type| {
+        w.core.run(
+            &ReadingSetType {
+                session: s,
+                page: c.page,
+                anchor: a,
+                block_type,
+            },
+            None,
+        )
+    };
+    let line = only(&typeset(&w, c.course, c.section)).region.unwrap();
+    set(BlockType::Math).unwrap();
+    let block = only(&typeset(&w, c.course, c.section)).clone();
+    assert_eq!(block.block_type, BlockType::Math);
+    assert_ne!(block.region.unwrap(), line, "read as a formula now");
+    read_by_sync(
+        &w,
+        c.page,
+        block.region.unwrap(),
+        &reading(r"A^{-1}", vec![99], 7),
+    );
+    assert_eq!(
+        only(&typeset(&w, c.course, c.section)).content,
+        Content::Math {
+            tex: r"A^{-1}".into(),
+            display: true
+        }
+    );
+    let e = set(BlockType::Unknown).unwrap_err();
+    assert_eq!(e.code, ErrorCode::BadRequest);
+    w.undo(s);
+    assert_eq!(
+        only(&typeset(&w, c.course, c.section)).block_type,
+        BlockType::Paragraph
+    );
+}
+
+#[test]
+fn the_same_misreading_is_corrected_across_the_course_in_one_step() {
+    let w = World::new();
+    let s = w.session();
+    let c = w.course(s, "Analysis");
+    let first = w.write(s, c.page);
+    let second: SectionCreated = w
+        .core
+        .run(
+            &SectionCreate {
+                session: s,
+                id: SectionId(w.id()),
+                course: c.course,
+            },
+            None,
+        )
+        .unwrap();
+    w.write(s, second.page);
+    let wrong = reading(r"$\epsilon$-Umgebung", vec![99], 3);
+    for (page_id, section) in [(c.page, c.section), (second.page, second.section.id)] {
+        let region = only(&typeset(&w, c.course, section)).region.unwrap();
+        read_by_sync(&w, page_id, region, &wrong);
+    }
+    let fixed: ReadingCorrected = w
+        .core
+        .run(
+            &ReadingCorrect {
+                session: s,
+                page: c.page,
+                anchor: first,
+                text: r"$\varepsilon$-Umgebung".into(),
+            },
+            None,
+        )
+        .unwrap();
+    assert_eq!(fixed.same_count, 1);
+    let same: ReadingCorrectedSame = w
+        .core
+        .run(
+            &ReadingCorrectSame {
+                session: s,
+                page: c.page,
+                anchor: first,
+            },
+            None,
+        )
+        .unwrap();
+    assert_eq!(same.count, 1);
+    let other = only(&typeset(&w, c.course, second.section.id)).clone();
+    assert_eq!(other.status, BlockStatus::Confirmed);
+    assert_eq!(other.content.source(), r"$\varepsilon$-Umgebung");
+    // Once more: nothing left to fix.
+    let again: ReadingCorrectedSame = w
+        .core
+        .run(
+            &ReadingCorrectSame {
+                session: s,
+                page: c.page,
+                anchor: first,
+            },
+            None,
+        )
+        .unwrap();
+    assert_eq!(again.count, 0);
+    // One undo step takes back every block it fixed.
+    w.undo(s);
+    assert_eq!(
+        only(&typeset(&w, c.course, second.section.id)).status,
+        BlockStatus::Read
+    );
+    assert_eq!(
+        only(&typeset(&w, c.course, c.section)).status,
+        BlockStatus::Confirmed
+    );
+}

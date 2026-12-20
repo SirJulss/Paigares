@@ -280,6 +280,12 @@ impl Engine {
                 return self.page_location(c.slot.doc, DocId(id), changes).map(Some);
             }
         }
+        // A correction: the page of the block it was made on.
+        if let Some(c) = changes.iter().find(|c| c.slot.map == page::CORRECTIONS)
+            && let Some(course) = self.catalogue.get(&c.slot.doc).and_then(|m| m.parent)
+        {
+            return self.page_location(course, c.slot.doc, changes).map(Some);
+        }
         Ok(changes
             .iter()
             .find(|c| c.slot.map == key::META)
