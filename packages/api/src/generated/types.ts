@@ -1394,6 +1394,21 @@ export type PdfImported = {
 };
 
 /**
+ * A line of text on a PDF page, as pdf.js gives it (0.3's `bgIndex`).
+ */
+export type PdfLine = {
+  /**
+   * The text.
+   */
+  text: string;
+  /**
+   * Where it is: x0, y0, x1, y1 in points of the PDF page as shown (rotation applied), from
+   * its top left, rounded.
+   */
+  rect: [number, number, number, number];
+};
+
+/**
  * The size of one PDF page as pdf.js shows it (its view box after rotation), in points.
  */
 export type PdfPageSize = {
@@ -1424,21 +1439,6 @@ export type PdfRead = {
    * How many bytes.
    */
   len: number;
-};
-
-/**
- * A line of text on a PDF page, as pdf.js gives it (0.3's `bgIndex`).
- */
-export type PdfLine = {
-  /**
-   * The text.
-   */
-  text: string;
-  /**
-   * Where it is: x0, y0, x1, y1 in points of the PDF page as shown (rotation applied), from
-   * its top left, rounded.
-   */
-  rect: [number, number, number, number];
 };
 
 /**
