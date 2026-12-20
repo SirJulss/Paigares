@@ -12,8 +12,9 @@ export default defineConfig({
     emptyOutDir: true,
     // WebKitGTK 2.4x (Linux), Android System WebView, WebView2 and Safari 16+ on the iPad.
     target: ['es2022', 'chrome111', 'safari16'],
-    // The CSP allows fonts from 'self' only (font-src 'self'), so fonts are never inlined.
-    assetsInlineLimit: (file) => (file.endsWith('.woff2') ? false : undefined),
+    // The CSP allows fonts from 'self' only (font-src 'self'), so fonts are never inlined (KaTeX
+    // brings woff and ttf next to its woff2).
+    assetsInlineLimit: (file) => (/\.(woff2?|ttf)$/.test(file) ? false : undefined),
     // Every target webview preloads modules itself; the polyfill would be dead weight.
     modulePreload: { polyfill: false },
   },

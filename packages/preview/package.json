@@ -5,9 +5,13 @@
   "description": "The Reinschrift preview of Paigares: KaTeX maths, later diagram SVG and lazy CodeMirror",
   "license": "MIT",
   "type": "module",
-  "sideEffects": false,
+  "sideEffects": [
+    "./src/style.ts",
+    "*.css"
+  ],
   "exports": {
     ".": "./src/index.ts",
+    "./style": "./src/style.ts",
     "./package.json": "./package.json"
   },
   "scripts": {

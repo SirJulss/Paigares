@@ -13,6 +13,7 @@
   import type { ActionContext } from './actions/types';
   import DropHint from './components/DropHint.svelte';
   import PdfImportCard from './components/PdfImportCard.svelte';
+  import ExportCard from './components/ExportCard.svelte';
   import ToastHost from './components/ToastHost.svelte';
   import { browserDrop, inTauri } from './lib/connect';
   import { pdfImports } from './lib/pdf-import.svelte';
@@ -145,4 +146,5 @@
 
 <PdfImportCard {locale} />
 <DropHint />
+<ExportCard {locale} />
 <ToastHost />

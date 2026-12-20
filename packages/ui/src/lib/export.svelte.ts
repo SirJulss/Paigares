@@ -1,0 +1,263 @@
+// The export of a lecture (docs/screens/export.md; docs/api/test3.md §3): where the file goes
+// (`export.choose`, the system save dialog in the app, before anything runs), the job itself
+// (`export.run`, off the core's queue), its progress card, and how it ends: a toast, the
+// browser's download for a file in memory, or an error card with one way out.
+//
+// The job outlives the slide-over (it closes once the file is chosen) and the editor, so it
+// lives here, for the window. The card never repaints while the pen is down: progress that
+// arrives then is shown at the lift, in one write (CLAUDE.md §3).
+
+import type {
+  ApiEvent,
+  DocId,
+  ExportFailure,
+  ExportFormat,
+  ExportTarget,
+  JobId,
+  SectionId,
+} from '@paigares/api';
+import { m } from '@paigares/i18n/messages';
+import { app } from './app.svelte';
+import { errorText } from './errors';
+import { toasts } from './toast.svelte';
+
+/** What the surface asks to export. */
+export interface ExportRequest {
+  course: DocId;
+  section: SectionId;
+  /** The pages, in the section's order. */
+  pages: DocId[];
+  /** Their numbers in the section, for the file name of a single PNG. */
+  numbers: number[];
+  format: ExportFormat;
+  /** "Theoretische Informatik, Vorlesung 8": the stem of every file name. */
+  stem: string;
+  /** "Vorlesung 8": the card's title. */
+  section_name: string;
+}
+
+/** What the progress card shows. */
+export type ExportPhase =
+  | {
+      kind: 'running';
+      request: ExportRequest;
+      job: JobId | undefined;
+      done: number;
+      total: number;
+    }
+  | { kind: 'failed'; request: ExportRequest; reason: Exclude<ExportFailure, 'cancelled'> };
+
+/** How an export started. */
+export type ExportStart = 'cancelled' | 'started' | { error: string };
+
+/** The longest piece `export.read` answers (`BLOB_READ_MAX`). */
+const READ_MAX = 4 * 1024 * 1024;
+
+/** The file name without extension for a format; the core appends the extension. */
+export function fileStem(request: Pick<ExportRequest, 'format' | 'stem' | 'numbers'>): string {
+  const { format, stem, numbers } = request;
+  if (format === 'ink_pdf') return m.export_file_ink({ stem });
+  if (format === 'tex_zip') return m.export_file_latex({ stem });
+  if (format === 'png') {
+    return numbers.length === 1
+      ? m.export_file_page({ stem, number: numbers[0] ?? 1 })
+      : m.export_file_pages({ stem });
+  }
+  return stem;
+}
+
+/** The toast after a file was written. */
+export function savedText(format: ExportFormat, name: string, pages: number): string {
+  if (format === 'png') return m.toast_export_png({ count: pages, name });
+  if (format === 'tex_zip') return m.toast_export_latex({ name });
+  return m.toast_export_pdf({ name });
+}
+
+class Exports {
+  /** The job and its card, or its error card; undefined when nothing shows. */
+  phase: ExportPhase | undefined = $state.raw();
+  /** Progress that arrived while the pen was down, shown at the lift. */
+  #pending: { done: number; total: number } | undefined;
+  #stop: (() => void) | undefined;
+
+  /**
+   * Asks where the file goes and starts the export. Answers `cancelled` when the person closed
+   * the save dialog (nothing was written), `started` once the job runs, or the error to show.
+   */
+  async start(request: ExportRequest): Promise<ExportStart> {
+    if (this.phase?.kind === 'running') return { error: m.error_generic() };
+    let chosen;
+    try {
+      chosen = await app.core.call('export.choose', {
+        format: request.format,
+        pages: request.pages.length,
+        name: fileStem(request),
+      });
+    } catch (error) {
+      return { error: errorText(error) };
+    }
+    if (chosen.choice === 'cancelled') return 'cancelled';
+    return this.#run(request, chosen.target, chosen.name);
+  }
+
+  async #run(request: ExportRequest, target: ExportTarget, name: string): Promise<ExportStart> {
+    this.#listen(request, name, target.kind === 'memory');
+    this.phase = {
+      kind: 'running',
+      request,
+      job: undefined,
+      done: 0,
+      total: request.pages.length,
+    };
+    try {
+      const { job } = await app.core.call('export.run', {
+        course: request.course,
+        section: request.section,
+        pages: request.pages,
+        format: request.format,
+        target,
+      });
+      const phase = this.phase;
+      if (phase?.kind === 'running' && phase.request === request && phase.job === undefined) {
+        this.phase = { ...phase, job };
+      }
+      return 'started';
+    } catch (error) {
+      this.#end();
+      this.phase = undefined;
+      return { error: errorText(error) };
+    }
+  }
+
+  /** Abbrechen: stops the job; the core removes the half-written file. No toast. */
+  async cancel(): Promise<void> {
+    const phase = this.phase;
+    if (phase?.kind !== 'running' || phase.job === undefined) return;
+    await app.core.call('export.cancel', { job: phase.job }).catch(() => {});
+  }
+
+  /** Erneut versuchen after a failed write: the save dialog again, then the same export. */
+  async retry(): Promise<ExportStart> {
+    const phase = this.phase;
+    if (phase?.kind !== 'failed') return 'cancelled';
+    this.phase = undefined;
+    const started = await this.start(phase.request);
+    if (started === 'cancelled') this.phase = phase;
+    return started;
+  }
+
+  /** Als Handschrift-PDF exportieren after the typesetting failed. */
+  async inkInstead(): Promise<ExportStart> {
+    const phase = this.phase;
+    if (phase?.kind !== 'failed') return 'cancelled';
+    this.phase = undefined;
+    const started = await this.start({ ...phase.request, format: 'ink_pdf' });
+    if (started === 'cancelled') this.phase = phase;
+    return started;
+  }
+
+  /** Schließen on the error card. */
+  dismiss(): void {
+    if (this.phase?.kind === 'failed') this.phase = undefined;
+  }
+
+  #listen(request: ExportRequest, name: string, inMemory: boolean): void {
+    this.#end();
+    this.#stop = app.core.events([{ topic: 'exports' }], (event) => {
+      void this.#hear(event, request, name, inMemory);
+    });
+  }
+
+  #end(): void {
+    this.#stop?.();
+    this.#stop = undefined;
+    this.#pending = undefined;
+  }
+
+  /** Whether an event belongs to the job of `request`. */
+  #mine(event: { job: JobId }, request: ExportRequest): boolean {
+    const phase = this.phase;
+    return (
+      phase?.kind === 'running' &&
+      phase.request === request &&
+      (phase.job === undefined || phase.job === event.job)
+    );
+  }
+
+  async #hear(
+    event: ApiEvent,
+    request: ExportRequest,
+    name: string,
+    inMemory: boolean,
+  ): Promise<void> {
+    if (event.type === 'export_progress') {
+      if (!this.#mine(event, request)) return;
+      const waiting = this.#pending !== undefined;
+      this.#pending = { done: event.done, total: event.total };
+      // One write per lift, whatever arrived under the pen.
+      if (waiting) return;
+      await app.pen.up();
+      const progress = this.#pending;
+      this.#pending = undefined;
+      const phase = this.phase;
+      if (progress && phase?.kind === 'running' && phase.request === request) {
+        this.phase = { ...phase, job: event.job, ...progress };
+      }
+      return;
+    }
+    if (event.type === 'export_done') {
+      if (!this.#mine(event, request)) return;
+      this.#end();
+      await app.pen.up();
+      this.phase = undefined;
+      if (event.skipped.length > 0) {
+        toasts.show({
+          message: m.error_export_page({
+            count: event.skipped.length,
+            pages: event.skipped.join(', '),
+          }),
+          error: true,
+        });
+      } else {
+        toasts.show({ message: savedText(event.format, event.name || name, event.pages) });
+      }
+      // A file in memory (no save dialog: the web UI) goes to the browser's download.
+      if (inMemory) await download(event.job, event.name || name, event.size).catch(() => {});
+      return;
+    }
+    if (event.type === 'export_failed') {
+      if (!this.#mine(event, request)) return;
+      this.#end();
+      await app.pen.up();
+      this.phase =
+        event.reason === 'cancelled'
+          ? undefined
+          : { kind: 'failed', request, reason: event.reason };
+    }
+  }
+}
+
+/**
+ * Hands a file the core kept in memory to the browser's download (the web UI and the mock):
+ * read in pieces of at most 4 MiB, then one link with the file's name.
+ */
+async function download(job: JobId, name: string, size: number): Promise<void> {
+  const parts: Uint8Array<ArrayBuffer>[] = [];
+  let offset = 0;
+  while (offset < size) {
+    const bytes = await app.core.call('export.read', { job, offset, len: READ_MAX });
+    if (bytes.length === 0) break;
+    parts.push(new Uint8Array(bytes));
+    offset += bytes.length;
+  }
+  await app.pen.up();
+  const url = URL.createObjectURL(new Blob(parts));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  link.click();
+  // The click has handed the file over; the URL goes in the next task, once.
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+export const exports = new Exports();

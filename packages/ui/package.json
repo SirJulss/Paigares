@@ -20,6 +20,7 @@
     "@paigares/design": "workspace:*",
     "@paigares/i18n": "workspace:*",
     "@paigares/ink": "workspace:*",
+    "@paigares/preview": "workspace:*",
     "svelte": "5.60.2"
   },
   "devDependencies": {
