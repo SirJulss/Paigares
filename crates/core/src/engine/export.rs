@@ -66,14 +66,25 @@ pub(crate) struct Prepared {
     pub bundle: Bundle,
     pub destination: Destination,
     pub cancel: CancelToken,
+    /// The window that asked; only it reads the export kept in memory.
+    pub owner: Option<String>,
 }
 
-/// The exports of this core: the one running, the newest kept in memory, the save grants.
+/// A file the save dialog chose, granted once to the window that asked.
+struct SaveGrant {
+    token: FileToken,
+    path: PathBuf,
+    name: String,
+    owner: Option<String>,
+}
+
+/// The exports of this core: the one running, the newest kept in memory (with the window that
+/// may read it), the save grants.
 #[derive(Default)]
 pub(crate) struct Exports {
     running: Option<(JobId, CancelToken)>,
-    done: Option<(JobId, Arc<Vec<u8>>)>,
-    grants: Vec<(FileToken, PathBuf, String)>,
+    done: Option<(JobId, Arc<Vec<u8>>, Option<String>)>,
+    grants: Vec<SaveGrant>,
 }
 
 /// A file name for the system: characters a file system forbids become hyphens.
@@ -128,20 +139,50 @@ impl Engine {
         })
     }
 
-    /// Grants a file the save dialog chose, once.
-    pub(crate) fn grant_save(&mut self, path: PathBuf, name: String) -> FileToken {
+    /// Grants a file the save dialog chose, once, to the window that asked.
+    pub(crate) fn grant_save(
+        &mut self,
+        path: PathBuf,
+        name: String,
+        owner: Option<String>,
+    ) -> FileToken {
         let mut bytes = [0u8; 16];
         self.env.random(&mut bytes);
         let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-        self.exports.grants.push((token.clone(), path, name));
+        self.exports.grants.push(SaveGrant {
+            token: token.clone(),
+            path,
+            name,
+            owner,
+        });
         if self.exports.grants.len() > SAVE_GRANTS_MAX {
             self.exports.grants.remove(0);
         }
         token
     }
 
-    /// Checks an `export.run`, gathers what the writer needs and marks the job running.
-    pub(crate) fn export_prepare(&mut self, a: ExportRun) -> Result<Prepared, ApiError> {
+    /// Drops the save grants and the kept export of a window that closed.
+    pub(crate) fn release_exports(&mut self, owner: &str) {
+        self.exports
+            .grants
+            .retain(|g| g.owner.as_deref() != Some(owner));
+        if self
+            .exports
+            .done
+            .as_ref()
+            .is_some_and(|(_, _, o)| o.as_deref() == Some(owner))
+        {
+            self.exports.done = None;
+        }
+    }
+
+    /// Checks an `export.run` of the window `owner` and gathers what the writer needs. The
+    /// caller marks it running ([`Engine::export_started`]) once the group is saved.
+    pub(crate) fn export_prepare(
+        &mut self,
+        a: ExportRun,
+        owner: Option<&str>,
+    ) -> Result<Prepared, ApiError> {
         if !writes(a.format) {
             return Err(fail(ErrorCode::NotImplemented, "error.export_format")
                 .with_param("format", format!("{:?}", a.format)));
@@ -169,22 +210,20 @@ impl Engine {
         let (destination, name) = match &a.target {
             ExportTarget::Memory { name } => (Destination::Memory, file_name(name)),
             ExportTarget::File { token } => {
+                // Says nothing about any path or window: granted to the caller or not.
                 let i = self
                     .exports
                     .grants
                     .iter()
-                    .position(|(t, _, _)| t == token)
+                    .position(|g| g.token == *token && g.owner.as_deref() == owner)
                     .ok_or_else(|| fail(ErrorCode::NotFound, "error.file_token"))?;
-                let (_, path, name) = self.exports.grants.remove(i);
-                (Destination::File(path), name)
+                let grant = self.exports.grants.remove(i);
+                (Destination::File(grant.path), grant.name)
             }
         };
         let bundle = self.export_bundle(&a, &chosen)?;
         let job = JobId(self.new_id());
         let cancel = CancelToken::new();
-        self.exports.running = Some((job, cancel.clone()));
-        // The next export replaces the one kept in memory.
-        self.exports.done = None;
         Ok(Prepared {
             job,
             format: a.format,
@@ -193,7 +232,14 @@ impl Engine {
             bundle,
             destination,
             cancel,
+            owner: owner.map(str::to_owned),
         })
+    }
+
+    /// Marks a prepared job running; the next export replaces the one kept in memory.
+    pub(crate) fn export_started(&mut self, job: JobId, cancel: CancelToken) {
+        self.exports.running = Some((job, cancel));
+        self.exports.done = None;
     }
 
     /// The typeset document of the chosen pages, their strokes and the words of the labels.
@@ -246,7 +292,12 @@ impl Engine {
     }
 
     /// Ends the running job: keeps its bytes for `export.read` when they stay in memory.
-    pub(crate) fn export_finished(&mut self, job: JobId, bytes: Option<Arc<Vec<u8>>>) {
+    pub(crate) fn export_finished(
+        &mut self,
+        job: JobId,
+        bytes: Option<Arc<Vec<u8>>>,
+        owner: Option<String>,
+    ) {
         if self
             .exports
             .running
@@ -256,7 +307,7 @@ impl Engine {
             self.exports.running = None;
         }
         if let Some(bytes) = bytes {
-            self.exports.done = Some((job, bytes));
+            self.exports.done = Some((job, bytes, owner));
         }
     }
 
@@ -274,11 +325,15 @@ impl Engine {
         Ok(())
     }
 
-    pub(crate) fn export_read(&mut self, a: ExportRead) -> Result<Binary, ApiError> {
-        let Some((job, bytes)) = &self.exports.done else {
+    pub(crate) fn export_read(
+        &mut self,
+        a: ExportRead,
+        owner: Option<&str>,
+    ) -> Result<Binary, ApiError> {
+        let Some((job, bytes, reader)) = &self.exports.done else {
             return Err(fail(ErrorCode::NotFound, "error.export_not_found"));
         };
-        if *job != a.job {
+        if *job != a.job || reader.as_deref() != owner {
             return Err(fail(ErrorCode::NotFound, "error.export_not_found"));
         }
         let len = u64::from(a.len).min(u64::from(BLOB_READ_MAX));

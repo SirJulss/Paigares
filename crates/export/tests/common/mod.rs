@@ -246,3 +246,24 @@ pub fn confirm_text(bundle: &mut Bundle, t: &str) {
         1260.0,
     ));
 }
+
+/// Adds a confirmed paragraph with an inline formula, and no ink, at the end.
+pub fn confirm_inline_math(bundle: &mut Bundle, before: &str, tex: &str, after: &str) {
+    let doc = bundle.doc.as_mut().unwrap();
+    let n = doc.blocks.len() as u64 + 300;
+    doc.blocks.push(block(
+        n,
+        BlockType::Paragraph,
+        BlockStatus::Confirmed,
+        Content::Text {
+            inlines: vec![
+                Inline::Text {
+                    text: before.into(),
+                },
+                Inline::Math { tex: tex.into() },
+                Inline::Text { text: after.into() },
+            ],
+        },
+        1320.0,
+    ));
+}

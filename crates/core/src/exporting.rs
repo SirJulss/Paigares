@@ -90,19 +90,23 @@ fn run_job(engine: Arc<Mutex<Engine>>, job: Prepared) {
         done: 0,
         total: job.pages,
     });
-    let outcome = write(job.format, &job.bundle, &job.cancel).and_then(|bytes| {
-        if job.cancel.is_cancelled() {
-            return Err(failed(ExportFailure::Cancelled, "error.cancelled"));
-        }
-        deliver(&job.destination, &bytes, &job.cancel)?;
-        Ok(bytes)
-    });
+    // A panic in a writer ends the job like any failure, so the next export can run.
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        write(job.format, &job.bundle, &job.cancel).and_then(|bytes| {
+            if job.cancel.is_cancelled() {
+                return Err(failed(ExportFailure::Cancelled, "error.cancelled"));
+            }
+            deliver(&job.destination, &bytes, &job.cancel)?;
+            Ok(bytes)
+        })
+    }))
+    .unwrap_or_else(|_| Err(failed(ExportFailure::Other, "error.export_panicked")));
     let mut engine = lock();
     match outcome {
         Ok(bytes) => {
             let size = bytes.len() as u64;
             let kept = matches!(job.destination, Destination::Memory).then(|| Arc::new(bytes));
-            engine.export_finished(job.job, kept);
+            engine.export_finished(job.job, kept, job.owner.clone());
             engine.notify(Event::ExportProgress {
                 job: job.job,
                 done: job.pages,
@@ -118,7 +122,7 @@ fn run_job(engine: Arc<Mutex<Engine>>, job: Prepared) {
             });
         }
         Err(Failed(reason, error)) => {
-            engine.export_finished(job.job, None);
+            engine.export_finished(job.job, None, None);
             engine.notify(Event::ExportFailed {
                 job: job.job,
                 format: job.format,
@@ -139,9 +143,13 @@ impl Core {
         let prepared = {
             let mut engine = self.engine.lock().unwrap_or_else(|e| e.into_inner());
             engine.begin();
-            let prepared = engine.exec_with(ExportRun::NAME, |e| e.export_prepare(args));
+            let owner = request.owner.as_deref();
+            let prepared = engine.exec_with(ExportRun::NAME, |e| e.export_prepare(args, owner));
             engine.end()?;
-            prepared?
+            let prepared = prepared?;
+            // Running only once the group is saved: a failed save leaves no job behind.
+            engine.export_started(prepared.job, prepared.cancel.clone());
+            prepared
         };
         let job: JobId = prepared.job;
         let engine = self.engine.clone();
@@ -150,7 +158,7 @@ impl Core {
             .spawn(move || run_job(engine, prepared));
         if spawned.is_err() {
             let mut engine = self.engine.lock().unwrap_or_else(|e| e.into_inner());
-            engine.export_finished(job, None);
+            engine.export_finished(job, None, None);
             return Err(ApiError::new(ErrorCode::Unavailable).with_key("error.unavailable"));
         }
         serde_json::to_value(ExportStarted { job })
@@ -183,7 +191,7 @@ impl Core {
                         .map(|n| n.to_string_lossy().into_owned())
                         .unwrap_or(name);
                     let mut engine = self.engine.lock().unwrap_or_else(|e| e.into_inner());
-                    let token = engine.grant_save(path, shown.clone());
+                    let token = engine.grant_save(path, shown.clone(), request.owner.clone());
                     ExportChosen::Target {
                         target: ExportTarget::File { token },
                         name: shown,

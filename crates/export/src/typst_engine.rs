@@ -8,6 +8,7 @@
 
 use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
@@ -24,6 +25,9 @@ use crate::{EngineId, PdfOptions, TypesetDoc, TypesetError, Typesetter};
 
 /// How long one study PDF may take (plan: "Worker-Thread, 30 s Frist").
 pub const DEADLINE: Duration = Duration::from_secs(30);
+
+/// Whether a compile runs, also one whose caller gave up on it.
+static COMPILING: AtomicBool = AtomicBool::new(false);
 
 /// Stack of the worker: Typst recurses deeply on nested content.
 const STACK: usize = 64 << 20;
@@ -191,6 +195,22 @@ impl Typesetter for TypstEngine {
         _opt: &PdfOptions,
         cancel: CancelToken,
     ) -> Result<Vec<u8>, TypesetError> {
+        // One compile at a time: one that ran past its deadline or was cancelled still runs
+        // (Typst cannot be stopped), and another beside it would only slow both. Waiting for
+        // it counts against the deadline.
+        let started = Instant::now();
+        while COMPILING
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            if cancel.is_cancelled() {
+                return Err(TypesetError::Cancelled);
+            }
+            if started.elapsed() >= self.deadline {
+                return Err(TypesetError::Busy);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
         let (tx, rx) = mpsc::channel();
         let job = Arc::new(doc.clone());
         std::thread::Builder::new()
@@ -202,10 +222,13 @@ impl Typesetter for TypstEngine {
                         .unwrap_or_else(|_| {
                             Err(TypesetError::Rejected("typst panicked".into(), Vec::new()))
                         });
+                COMPILING.store(false, Ordering::SeqCst);
                 let _ = tx.send(result);
             })
-            .map_err(|_| TypesetError::Unavailable)?;
-        let started = Instant::now();
+            .map_err(|_| {
+                COMPILING.store(false, Ordering::SeqCst);
+                TypesetError::Unavailable
+            })?;
         loop {
             match rx.recv_timeout(Duration::from_millis(50)) {
                 Ok(result) => return result,

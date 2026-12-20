@@ -348,3 +348,46 @@ fn the_save_dialog_grants_a_file_once() {
     };
     assert_eq!(reason, ExportFailure::Write);
 }
+
+/// A dialog that stays open until the test closes it.
+struct Open(Mutex<std::sync::mpsc::Receiver<()>>);
+
+impl SaveDialog for Open {
+    fn choose(&self, _name: &str) -> Option<PathBuf> {
+        let _ = self.0.lock().unwrap().recv();
+        None
+    }
+}
+
+/// Review of the first build: `export.choose` ran on the thread that reads slide PDFs, so an
+/// open save dialog held up every `pdf.read`.
+#[test]
+fn an_open_save_dialog_does_not_hold_up_reading_slides() {
+    use paigares_core::{Core, Request};
+    let (close, closed) = std::sync::mpsc::channel();
+    let core = Core::new(paigares_model::CoreRole::Device);
+    core.set_save_dialog(Arc::new(Open(Mutex::new(closed))));
+    let handle = core.spawn();
+    let choosing = handle.call(Request::json(
+        "export.choose",
+        serde_json::json!({"format": "study_pdf", "pages": 1, "name": "Analysis"}),
+    ));
+    // Give the dialog time to open.
+    std::thread::sleep(Duration::from_millis(100));
+    let (tx, rx) = std::sync::mpsc::channel();
+    let reader = handle.clone();
+    std::thread::spawn(move || {
+        let answer = reader.call_blocking(Request::json(
+            "pdf.read",
+            serde_json::json!({"token": "ab".repeat(16), "offset": 0, "len": 1}),
+        ));
+        let _ = tx.send(answer);
+    });
+    let read = rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("pdf.read answers while the dialog is open");
+    assert_eq!(key(&read.unwrap_err()), "error.file_token");
+    close.send(()).unwrap();
+    let chosen = choosing.wait().unwrap().unwrap().into_json();
+    assert_eq!(chosen, serde_json::json!({"choice": "cancelled"}));
+}

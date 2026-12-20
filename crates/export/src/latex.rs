@@ -39,6 +39,8 @@ pub fn escape_text(text: &str) -> String {
             '<' => out.push_str(r"\textless{}"),
             '>' => out.push_str(r"\textgreater{}"),
             '|' => out.push_str(r"\textbar{}"),
+            // A shorthand of babel's ngerman ("a is ä): always the plain quote mark.
+            '"' => out.push_str(r"\textquotedbl{}"),
             c if c.is_control() => out.push(' '),
             c => out.push(c),
         }
@@ -245,6 +247,13 @@ const FORBIDDEN: &[&str] = &[
     "errorstopmode",
     "shipout",
     "output",
+    // KaTeX-only, or meaning something else in LaTeX: the formula goes in as ink.
+    "htmlClass",
+    "htmlId",
+    "htmlStyle",
+    "htmlData",
+    "or",
+    "and",
 ];
 
 /// Environments a formula may open: the ones amsmath has.
@@ -327,7 +336,11 @@ fn control_words(tex: &str) -> (Vec<&str>, Vec<&str>) {
 /// comment, no `\begin` or `\end` of an environment amsmath lacks, and no line break that could
 /// end a paragraph.
 pub fn math_safe(tex: &str) -> bool {
-    if tex.contains("^^") || tex.contains("\n\n") || tex.contains('\r') {
+    if tex.contains("^^") || tex.contains('\r') {
+        return false;
+    }
+    // A line of nothing but spaces ends the paragraph, inside maths too.
+    if tex.trim().split('\n').any(|line| line.trim().is_empty()) && tex.trim().contains('\n') {
         return false;
     }
     // An unescaped `%` would comment out what follows it, the closing delimiter included.
@@ -345,14 +358,93 @@ pub fn math_safe(tex: &str) -> bool {
     if envs.iter().any(|e| !ENVIRONMENTS.contains(e)) {
         return false;
     }
+    // align, equation and the like stand only on their own, as the whole formula.
+    if envs.iter().any(|e| TOP_LEVEL.contains(e)) && !own_environment(tex) {
+        return false;
+    }
     conv::convert(tex, true).is_ok()
 }
 
-/// Packages a formula needs beyond amsmath and amssymb.
-fn math_packages(tex: &str, packages: &mut BTreeSet<&'static str>) {
+/// Commands KaTeX knows and LaTeX with amsmath and amssymb does not, with their definition (the
+/// arguments and body of `\providecommand`). Packages TeX Live installs only in full (braket,
+/// stmaryrd) are replaced by definitions, so the project compiles on a small TeX too.
+const DEFINITIONS: &[(&str, &str)] = &[
+    ("N", r"{\mathbb{N}}"),
+    ("Z", r"{\mathbb{Z}}"),
+    ("Q", r"{\mathbb{Q}}"),
+    ("R", r"{\mathbb{R}}"),
+    ("C", r"{\mathbb{C}}"),
+    ("Reals", r"{\mathbb{R}}"),
+    ("reals", r"{\mathbb{R}}"),
+    ("Complex", r"{\mathbb{C}}"),
+    ("cnums", r"{\mathbb{C}}"),
+    ("natnums", r"{\mathbb{N}}"),
+    ("Bbb", r"{\mathbb}"),
+    ("bold", r"{\mathbf}"),
+    ("argmax", r"{\operatorname*{arg\,max}}"),
+    ("argmin", r"{\operatorname*{arg\,min}}"),
+    ("lang", r"{\langle}"),
+    ("rang", r"{\rangle}"),
+    ("larr", r"{\leftarrow}"),
+    ("rarr", r"{\rightarrow}"),
+    ("uarr", r"{\uparrow}"),
+    ("darr", r"{\downarrow}"),
+    ("harr", r"{\leftrightarrow}"),
+    ("lrarr", r"{\leftrightarrow}"),
+    ("Larr", r"{\Leftarrow}"),
+    ("Rarr", r"{\Rightarrow}"),
+    ("Uarr", r"{\Uparrow}"),
+    ("Darr", r"{\Downarrow}"),
+    ("Harr", r"{\Leftrightarrow}"),
+    ("Lrarr", r"{\Leftrightarrow}"),
+    ("lArr", r"{\Leftarrow}"),
+    ("rArr", r"{\Rightarrow}"),
+    ("hArr", r"{\Leftrightarrow}"),
+    ("infin", r"{\infty}"),
+    ("isin", r"{\in}"),
+    ("exist", r"{\exists}"),
+    ("real", r"{\Re}"),
+    ("image", r"{\Im}"),
+    ("alef", r"{\aleph}"),
+    ("alefsym", r"{\aleph}"),
+    ("plusmn", r"{\pm}"),
+    ("sub", r"{\subset}"),
+    ("sube", r"{\subseteq}"),
+    ("supe", r"{\supseteq}"),
+    ("bull", r"{\bullet}"),
+    ("sdot", r"{\cdot}"),
+    ("weierp", r"{\wp}"),
+    ("braket", r"[1]{\langle #1 \rangle}"),
+    ("Braket", r"[1]{\left\langle #1 \right\rangle}"),
+    ("bra", r"[1]{\langle #1 \rvert}"),
+    ("Bra", r"[1]{\left\langle #1 \right\rvert}"),
+    ("ket", r"[1]{\lvert #1 \rangle}"),
+    ("Ket", r"[1]{\left\lvert #1 \right\rangle}"),
+    ("set", r"[1]{\{ #1 \}}"),
+    ("Set", r"[1]{\left\{ #1 \right\}}"),
+    ("llbracket", r"{[\![}"),
+    ("rrbracket", r"{]\!]}"),
+];
+
+/// Packages and definitions a formula needs beyond amsmath and amssymb.
+fn math_packages(tex: &str, needs: &mut Needs) {
     let (words, _) = control_words(tex);
     for w in words {
+        if let Some((name, _)) = DEFINITIONS.iter().find(|(n, _)| *n == w) {
+            needs.defines.insert(name);
+            continue;
+        }
+        let packages = &mut needs.packages;
         match w {
+            "bm" | "boldsymbol" => {
+                packages.insert("bm");
+            }
+            "coloneqq" | "Coloneqq" | "eqqcolon" | "Eqqcolon" | "coloneq" | "Coloneq"
+            | "eqcolon" | "Eqcolon" | "vcentcolon" | "dblcolon" | "mathclap" | "mathllap"
+            | "mathrlap" | "dcases" | "rcases" => {
+                packages.insert("mathtools");
+            }
+
             "cancel" | "bcancel" | "xcancel" | "cancelto" => {
                 packages.insert("cancel");
             }
@@ -367,14 +459,24 @@ fn math_packages(tex: &str, packages: &mut BTreeSet<&'static str>) {
     }
 }
 
+/// Whether the formula is one environment of [`TOP_LEVEL`] and nothing else.
+fn own_environment(tex: &str) -> bool {
+    let t = tex.trim();
+    let Some(env) = t
+        .strip_prefix(r"\begin{")
+        .and_then(|r| r.split('}').next())
+        .filter(|env| TOP_LEVEL.contains(env))
+    else {
+        return false;
+    };
+    let (open, close) = (format!(r"\begin{{{env}}}"), format!(r"\end{{{env}}}"));
+    t.ends_with(&close) && t.matches(&open).count() == 1 && t.matches(&close).count() == 1
+}
+
 /// A display formula: on its own lines, in `\[ \]` unless it is an environment of its own.
 fn display(tex: &str) -> String {
     let t = tex.trim();
-    let own = t
-        .strip_prefix(r"\begin{")
-        .and_then(|r| r.split('}').next())
-        .is_some_and(|env| TOP_LEVEL.contains(&env) && t.ends_with(&format!(r"\end{{{env}}}")));
-    if own {
+    if own_environment(t) {
         format!("{t}\n")
     } else {
         format!("\\[\n{t}\n\\]\n")
@@ -411,6 +513,7 @@ struct Needs {
     code: bool,
     envs: BTreeSet<&'static str>,
     packages: BTreeSet<&'static str>,
+    defines: BTreeSet<&'static str>,
 }
 
 /// The body of a block, `None` when it goes in as ink.
@@ -422,7 +525,7 @@ fn typeset(block: &Block, content: &Content, needs: &mut Needs) -> Option<String
                 return None;
             }
             needs.math = true;
-            math_packages(tex, &mut needs.packages);
+            math_packages(tex, needs);
             display(tex)
         }
         Content::Text { inlines } => {
@@ -463,8 +566,11 @@ fn typeset(block: &Block, content: &Content, needs: &mut Needs) -> Option<String
                         if !math_safe(tex) || tex.contains('\n') {
                             return None;
                         }
+                        if control_words(tex).1.iter().any(|e| TOP_LEVEL.contains(e)) {
+                            return None;
+                        }
                         needs.math = true;
-                        math_packages(tex, &mut needs.packages);
+                        math_packages(tex, needs);
                         let _ = write!(out, r"\({}\)", tex.trim());
                     }
                 }
@@ -526,10 +632,10 @@ fn main_tex(bundle: &Bundle, needs: &Needs, section_file: &str, title: &str) -> 
              {Ö}{{\\\"O}}1 {Ü}{{\\\"U}}1 {ß}{{\\ss}}1}\n",
         );
     }
-    if needs.math {
-        // Number sets as KaTeX writes them.
-        for (cmd, set) in [("N", "N"), ("Z", "Z"), ("Q", "Q"), ("R", "R"), ("C", "C")] {
-            let _ = writeln!(out, "\\providecommand{{\\{cmd}}}{{\\mathbb{{{set}}}}}");
+    // KaTeX's own commands the formulas use.
+    for name in &needs.defines {
+        if let Some((_, body)) = DEFINITIONS.iter().find(|(n, _)| n == name) {
+            let _ = writeln!(out, "\\providecommand{{\\{name}}}{body}");
         }
     }
     out.push_str("\\setlength{\\parindent}{0pt}\n\\setlength{\\parskip}{0.6em}\n");
@@ -632,6 +738,9 @@ pub fn project(bundle: &Bundle) -> Project {
                         cm(frame.w)
                     );
                     figures.push((file, ink::pdf(&lines, frame)));
+                } else if matches!(content, Content::Math { .. } | Content::Text { .. }) {
+                    // No ink to show: the source as plain text rather than nothing.
+                    let _ = writeln!(body, "\\texttt{{{}}}", text(&content.source()));
                 }
             }
         }
@@ -656,6 +765,7 @@ mod tests {
 
     /// The escape sequences `escape_text` produces, longest first.
     const SEQUENCES: &[&str] = &[
+        r"\textquotedbl{}",
         r"\textasciicircum{}",
         r"\textasciitilde{}",
         r"\textbackslash{}",
@@ -707,6 +817,13 @@ mod tests {
             assert!(!math_safe(bad), "{bad}");
         }
         assert!(math_safe(r"50\% x"), "an escaped percent sign is text");
+        // Review of the first build: a line of spaces ends the paragraph, and align and its kin
+        // stand only on their own.
+        assert!(!math_safe("a\n  \nb"));
+        assert!(math_safe("a \\\\\nb"));
+        assert!(math_safe(r"\begin{align}x &= 1\end{align}"));
+        assert!(!math_safe(r"y = \begin{equation}x\end{equation}"));
+        assert!(!math_safe(r"\htmlClass{a}{x}"));
     }
 
     #[test]
@@ -714,6 +831,8 @@ mod tests {
         assert_eq!(text("x → y"), r"x \(\rightarrow\) y");
         assert_eq!(text("Ä ő"), "Ä ?");
         assert_eq!(text(r"\input"), r"\textbackslash{}input");
+        // Review of the first build: with babel ngerman, "a would print ä.
+        assert_eq!(text("\"ok\""), r"\textquotedbl{}ok\textquotedbl{}");
     }
 
     #[test]

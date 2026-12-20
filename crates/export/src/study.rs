@@ -247,6 +247,13 @@ pub fn study_source(bundle: &Bundle, force_ink: &BTreeSet<usize>) -> StudySource
                         typst_str(&file),
                         mm(frame.w)
                     );
+                } else if matches!(content, Content::Math { .. } | Content::Text { .. }) {
+                    // No ink to show: the source as plain text rather than nothing.
+                    let _ = write!(
+                        src.main,
+                        "#raw({}, block: true)",
+                        typst_str(&content.source())
+                    );
                 }
             }
         }
