@@ -10,6 +10,8 @@ publish.workspace = true
 
 [dependencies]
 paigares-model.workspace = true
+# Crops are drawn with the screen's outline (ADR-0048).
+paigares-geom = { workspace = true, features = ["raster"] }
 thiserror.workspace = true
 serde = { workspace = true, features = ["std"] }
 serde_json.workspace = true
