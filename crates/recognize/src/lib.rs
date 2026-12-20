@@ -11,18 +11,48 @@
 //! 4. **Cleanup** (port of 0.3 `cleanup.rs` without the `py_*` helpers), then a `ReadingV1` goes
 //!    into the page document and syncs.
 //!
-//! One scheduler per machine: visible pages first, aging, round-robin over people, one job on a
-//! CPU and two to four on a GPU, nothing while the pen is down and 300 ms after, two retries and
-//! then "Nicht lesbar". Models come from the compiled-in manifest, pinned by Hugging Face revision
-//! and SHA-256; downloads resume.
+//! One scheduler per machine: visible pages first, aging, one job on a CPU, nothing while the pen
+//! is down and 300 ms after, two retries and then "Nicht lesbar". Models come from the compiled-in
+//! manifest, pinned by Hugging Face revision and SHA-256; downloads resume.
+//!
+//! What is here (Test 3, ADR-0012, ADR-0013, ADR-0046):
+//! - [`Recognizer`]: the one interface readings come through. [`LlamaRecognizer`] asks a
+//!   llama-server it runs as a child process; [`ReplayRecognizer`] answers from recordings.
+//! - [`Scheduler`]: the queue in front of a recognizer, with [`JobEvent`]s for the read loop.
+//! - [`manifest`]: models, prompts and llama-server flags from `models/manifest.toml`.
+//! - [`download`]: fetching model files, checked by SHA-256.
+//! - [`cleanup`], [`chat`], [`http`], [`supervisor`], [`sha256`]: the parts the above are made of.
+//!
+//! Segmentation, crops and writing `ReadingV1` into the page document are not here: `geom` and
+//! the core own them.
 
+pub mod chat;
+pub mod cleanup;
+pub mod download;
+pub mod http;
 mod job;
+mod llama;
+pub mod manifest;
+mod replay;
+mod scheduler;
+pub mod sha256;
+pub mod supervisor;
 
 use std::future::Future;
 use std::pin::Pin;
 
 use paigares_geom::{Lang, RegionHash, RegionKind};
 use paigares_model::{Accel, CancelToken};
+
+pub use chat::{CONFIDENCE_THRESHOLD, MAX_ALTERNATIVES, is_uncertain};
+pub use llama::{LlamaConfig, LlamaRecognizer};
+pub use manifest::{Manifest, ModelSpec, manifest};
+pub use replay::{GOLDEN_RECORDINGS, Recording, ReplayRecognizer, parse_recordings};
+pub use scheduler::{
+    JobEvent, JobKey, PEN_SESSION_IDLE_MS, RETRY_BASE_MS, Scheduler, SchedulerConfig,
+    SchedulerStatus, block_on,
+};
+pub use supervisor::{ServerState, Transport, find_llama_server};
 
 pub use job::{
     CPU_SLOTS, JobPriority, MAX_RETRIES, PEN_SETTLE_MS, QUIET_BEFORE_READING_MS, timeout_ms,
@@ -110,6 +140,9 @@ pub trait Recognizer: Send + Sync {
     fn info(&self) -> RecognizerInfo;
     /// Reads one crop. Cancelling `cancel` ends the job with [`RecError::Cancelled`].
     fn read(&self, job: CropJob, cancel: CancelToken) -> BoxFuture<'_, Result<Reading, RecError>>;
+    /// The pen is in use (`true`) or has rested for a while (`false`): a local backend gives up
+    /// half its threads during a pen session. Must return at once; the default does nothing.
+    fn pen_session(&self, _active: bool) {}
 }
 
 #[cfg(test)]

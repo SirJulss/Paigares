@@ -19,10 +19,17 @@ paigares-core = { workspace = true, features = ["native"] }
 paigares-doc.workspace = true
 paigares-import-v03.workspace = true
 serde_json.workspace = true
+paigares-geom.workspace = true
+paigares-recognize.workspace = true
 paigares-store.workspace = true
 paigares-sync.workspace = true
 proptest.workspace = true
 tempfile.workspace = true
+
+# A stand-in for llama-server (`src/fake_llama.rs`): `tests/llama.rs` runs the reader's supervisor
+# and client against it.
+[[bin]]
+name = "fake-llama-server"
 
 # 100 times `kill -9` while a child process writes through the core (plan, budget row 9;
 # docs/core/crash-safety.md). Its own `main`: the test binary is also the child.

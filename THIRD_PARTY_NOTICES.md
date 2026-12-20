@@ -9,6 +9,7 @@ Paigares is released under the MIT licence (see `LICENSE`).
 | Component | Licence | Ported from | Goes to | Source |
 | --- | --- | --- | --- | --- |
 | Mathboard board geometry: writing size, expression grouping, fraction bar, scripts, scratch-out and lasso tests | MIT | 0.3 `static/js/vendor/mathboard-geom.js` and the rules in `static/js/analysis.js` | `crates/geom` | https://github.com/mrcal17/mathboard |
+| Mathboard cleanup of model output: `clean_latex`, `tidy_spacing` and their helpers | MIT | 0.3 `crates/paigares-server/src/cleanup.rs` (from `server/cleanup.py`) | `crates/recognize/src/cleanup.rs`, licence text in `crates/recognize/LICENSE-mathboard` (ported in Test 3) | https://github.com/mrcal17/mathboard |
 | perfect-freehand stroke outline | MIT | the perfect-freehand algorithm (npm `perfect-freehand` 1.2.3, or the Rust port `perfect_freehand` 0.1.1) | `crates/ink` (outline) | https://www.npmjs.com/package/perfect-freehand |
 | Hershey fonts in JSON form, for the synthetic handwriting generator | hersheytext: MIT; font data: the Hershey distribution terms below | 0.3 `tools/synth.mjs` and `tests/fixtures/hershey.json` | `crates/testkit` and `tools/synth/` (tests only, never shipped) | https://github.com/techninja/hersheytextjs |
 | KaTeX screenshotter formulas, part of the formula corpus | MIT, Copyright (c) 2013-2020 Khan Academy and other contributors | KaTeX `test/screenshotter/ss_data.yaml` at commit 8000fbd4 (through `spikes/sp-pdf/corpus`) | `crates/export/tests/corpus/` with `KATEX-LICENSE` (tests only, never shipped) | https://github.com/KaTeX/KaTeX |
@@ -21,6 +22,17 @@ What a port does:
 ### Hershey fonts
 
 Only if the synthetic handwriting generator is ported. The distribution terms of the Hershey fonts ask for two acknowledgements: who created the fonts at the U.S. National Bureau of Standards, and who created the format of the font data at Cognition, Inc. They also allow converting the data into any format except the format distributed by the U.S. NTIS. Copy both acknowledgements and that condition word for word from the section "Tests only" of `THIRD_PARTY_NOTICES.md` on the branch `v0.3`, together with `tests/fixtures/hersheytext-LICENSE`.
+
+### Synthetic crops in `crates/recognize/tests/fixtures/crops/` (tests only, never shipped)
+
+The 24 PNG files are lines, formulas, code and labels drawn with three of the original Hershey fonts (script, sans and Greek, single stroke) from hersheytext (MIT, `crates/recognize/tests/fixtures/hersheytext-LICENSE`, https://github.com/techninja/hersheytextjs), by the generator of the model spike (a port of 0.3 `tools/synth.mjs`). The font data itself is not in this repository. The distribution terms of the Hershey fonts ask for these acknowledgements:
+
+- The Hershey Fonts were originally created by Dr. A. V. Hershey while working at the
+  U. S. National Bureau of Standards.
+- The format of the font data in this distribution was originally created by James Hurt,
+  Cognition, Inc., 900 Technology Park Drive, Billerica, MA 01821.
+
+The font data may be converted into any format except the format distributed by the U.S. NTIS.
 
 ## Notices carried in Test 1
 

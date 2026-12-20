@@ -8,9 +8,12 @@
 //!   multi-device simulator; the simulator itself drives cores and a hub and lives with the sync
 //!   properties in `tests/sim/` and `tests/sync_properties.rs`, because this library stays on
 //!   `ink` and `model`;
+//! - [`fake_llama`]: a stand-in for llama-server (also the binary `fake-llama-server`), so the
+//!   reader's client and supervisor are tested without a model;
 //! - later: fixture courses for `paigares serve --demo` and the golden harness for exports and
 //!   the handwriting set.
 
+pub mod fake_llama;
 pub mod net;
 pub mod synth;
 
