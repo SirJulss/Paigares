@@ -162,6 +162,8 @@
   "error_pair_unreachable": "Keine Antwort von {address}. Deine Notizen sind auf diesem Gerät sicher. Prüfe die Adresse und den Heimserver.",
   "error_pair_version_app": "Dieser Heimserver braucht ein neueres Paigares. Aktualisiere Paigares.",
   "error_pair_version_server": "Dieser Heimserver ist älter als dieses Paigares. Aktualisiere den Heimserver.",
+  "error_pdf_busy": "Ein anderer Import läuft noch.",
+  "error_pdf_busy_way": "Versuche es gleich noch einmal.",
   "error_pdf_encrypted": "Die PDF ist mit einem Passwort geschützt.",
   "error_pdf_encrypted_way": "Entferne den Schutz und importiere sie erneut.",
   "error_pdf_multiple": "Lege eine PDF nach der anderen ab.",

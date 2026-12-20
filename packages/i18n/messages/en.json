@@ -162,6 +162,8 @@
   "error_pair_unreachable": "No answer from {address}. Your notes are safe on this device. Check the address and the home server.",
   "error_pair_version_app": "This home server needs a newer Paigares. Update Paigares.",
   "error_pair_version_server": "This home server is older than this Paigares. Update the home server.",
+  "error_pdf_busy": "Another import is still running.",
+  "error_pdf_busy_way": "Try again in a moment.",
   "error_pdf_encrypted": "The PDF is protected with a password.",
   "error_pdf_encrypted_way": "Remove the protection and import it again.",
   "error_pdf_multiple": "Drop one PDF at a time.",
