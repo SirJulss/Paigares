@@ -65,7 +65,11 @@ function handle(message: ToRenderer): void {
   switch (message.type) {
     case 'theme':
       rev = message.rev;
-      render.setTheme(message.theme);
+      render.setTheme(message.theme, message.light);
+      break;
+    case 'backdrop':
+      rev = message.rev;
+      render.setBackdrop(message.page, message.image);
       break;
     case 'layout':
       rev = message.rev;

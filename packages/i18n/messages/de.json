@@ -29,6 +29,7 @@
   "action_highlighter_edit": "Textmarker anpassen",
   "action_import_v03": "Notizen aus Paigares 0.3 übernehmen",
   "action_insert": "Hinzufügen",
+  "action_insert_menu": "Hinzufügen…",
   "action_invite": "Einladen",
   "action_lecture_start": "Vorlesung starten",
   "action_lecture_trash": "Vorlesung in den Papierkorb",
@@ -47,6 +48,8 @@
   "action_pair_connect": "Mit {name} verbinden",
   "action_pair_done": "Zu den Kursen",
   "action_pair_link_copy": "Koppel-Link kopieren",
+  "action_pdf_import": "PDF importieren…",
+  "action_pdf_open": "Öffnen",
   "action_pen": "Stift",
   "action_pen_edit": "Stift anpassen",
   "action_photo_another": "Noch ein Foto",
@@ -155,6 +158,20 @@
   "error_pair_unreachable": "Keine Antwort von {address}. Deine Notizen sind auf diesem Gerät sicher. Prüfe die Adresse und den Heimserver.",
   "error_pair_version_app": "Dieser Heimserver braucht ein neueres Paigares. Aktualisiere Paigares.",
   "error_pair_version_server": "Dieser Heimserver ist älter als dieses Paigares. Aktualisiere den Heimserver.",
+  "error_pdf_encrypted": "Die PDF ist mit einem Passwort geschützt.",
+  "error_pdf_encrypted_way": "Entferne den Schutz und importiere sie erneut.",
+  "error_pdf_multiple": "Lege eine PDF nach der anderen ab.",
+  "error_pdf_no_course": "Lege zuerst einen Kurs an.",
+  "error_pdf_not_pdf": "Das ist keine PDF.",
+  "error_pdf_not_pdf_body": "Paigares importiert hier nur PDFs.",
+  "error_pdf_save": "Paigares konnte die Seiten nicht speichern. Es wurde nichts hinzugefügt.",
+  "error_pdf_save_way": "Gib Speicher frei und versuche es erneut.",
+  "error_pdf_too_large": "Die PDF ist zu groß",
+  "error_pdf_too_large_pages": "Die PDF hat {pages} Seiten, erlaubt sind {limit}.",
+  "error_pdf_too_large_size": "Die PDF hat {size}, erlaubt sind {limit}.",
+  "error_pdf_too_large_way": "Teile die PDF in kleinere Dateien.",
+  "error_pdf_unreadable": "Paigares kann diese PDF nicht lesen.",
+  "error_pdf_unreadable_way": "Öffne sie in einem PDF-Programm und speichere sie neu.",
   "error_restore_in_use": "Die Bibliothek ist geöffnet. Schließ Paigares und halte den Heimserver an, bevor du ein Backup wiederherstellst.",
   "error_restore_running": "Gerade wird ein Backup in diese Bibliothek wiederhergestellt. Öffne Paigares wieder, wenn das Wiederherstellen fertig ist.",
   "error_save_retry": "Die letzte Änderung ist noch nicht gespeichert. Paigares versucht es weiter, die Tinte bleibt sichtbar.",
@@ -186,6 +203,7 @@
   "ink_red": "Rot",
   "ink_teal": "Türkis",
   "ink_violet": "Violett",
+  "insert_pdf": "PDF…",
   "kbd_alt": "Alt",
   "kbd_delete": "Entf",
   "kbd_escape": "Esc",
@@ -305,6 +323,24 @@
   "paper_lined": "Liniert",
   "paper_pattern": "Muster",
   "paper_title": "Papier",
+  "pdf_choose_course_file": [
+    {
+      "declarations": ["input pages", "input name", "local pagesPlural = pages: plural"],
+      "selectors": ["pagesPlural"],
+      "match": {
+        "pagesPlural=one": "{name}, {pages} Seite",
+        "pagesPlural=other": "{name}, {pages} Seiten"
+      }
+    }
+  ],
+  "pdf_choose_course_title": "In welchen Kurs?",
+  "pdf_drop_course": "PDF hier ablegen: neue Vorlesung",
+  "pdf_drop_lecture": "PDF hier ablegen: in Vorlesung {number}",
+  "pdf_drop_library": "PDF hier ablegen",
+  "pdf_import_label": "PDF-Import",
+  "pdf_no_text": "Die PDF enthält keinen Text. Die Suche findet darin nichts.",
+  "pdf_opening": "PDF wird geöffnet",
+  "pdf_progress": "Seite {done} von {total}",
   "pen_pressure_note": "Der Füller reagiert auf Druck.",
   "pen_summary": "{tool}, {colour}",
   "pen_type": "Stiftart",
@@ -389,6 +425,16 @@
   "theme_light": "Helles Thema",
   "toast_course_trashed": "„{name}“ liegt im Papierkorb.",
   "toast_lecture_trashed": "Vorlesung {number} liegt im Papierkorb.",
+  "toast_pdf_imported": [
+    {
+      "declarations": ["input count", "input number", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} Seite in Vorlesung {number}",
+        "countPlural=other": "{count} Seiten in Vorlesung {number}"
+      }
+    }
+  ],
   "toast_server_outdated": "Der Heimserver braucht ein neueres Paigares. Bis dahin bleiben neue Notizen auf diesem Gerät.",
   "toast_server_revoked": "Der Heimserver hat dieses Gerät getrennt. Deine Notizen sind auf diesem Gerät.",
   "tool_ballpoint": "Kugelschreiber",

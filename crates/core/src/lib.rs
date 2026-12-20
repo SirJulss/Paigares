@@ -32,6 +32,8 @@ mod backing;
 #[cfg(feature = "native")]
 pub mod backup;
 mod bounds;
+#[cfg(feature = "native")]
+mod choosing;
 mod engine;
 mod env;
 #[cfg(feature = "native")]
@@ -67,6 +69,8 @@ pub use handle::{CoreHandle, Pending};
 #[cfg(feature = "native")]
 pub use native::SqliteBacking;
 
+#[cfg(feature = "native")]
+pub use choosing::OpenDialog;
 use engine::Engine;
 pub use engine::{DroppedFile, open_dropped};
 pub use engine::{FOLDS_PER_SWITCH, SESSIONS_MAX, SLICE_LINES, SUBSCRIPTIONS_MAX, TOPICS_MAX};
@@ -223,6 +227,12 @@ pub struct Core {
     reader: Arc<reader::ReadLoop>,
     /// A `pdf.import` runs (at most one at a time).
     importing: std::sync::atomic::AtomicBool,
+    /// The app's system file dialog for `pdf.choose`; none in a test.
+    #[cfg(feature = "native")]
+    open_dialog: Mutex<Option<Arc<dyn OpenDialog>>>,
+    /// A `pdf.choose` dialog is open (at most one at a time).
+    #[cfg(feature = "native")]
+    opening: std::sync::atomic::AtomicBool,
 }
 
 impl std::fmt::Debug for Core {
@@ -296,6 +306,10 @@ impl Core {
             save_dialog: Mutex::new(None),
             choosing: std::sync::atomic::AtomicBool::new(false),
             importing: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(feature = "native")]
+            open_dialog: Mutex::new(None),
+            #[cfg(feature = "native")]
+            opening: std::sync::atomic::AtomicBool::new(false),
         })
     }
 
@@ -442,11 +456,13 @@ impl Core {
     }
 
     /// Whether a call runs outside any group, because it reads a file and holds the engine only
-    /// for moments (`pdf.read`, `pdf.import`). [`CoreHandle`] runs these off the core's queue.
+    /// for moments (`pdf.read`, `pdf.import`), or waits for the person in a dialog
+    /// (`pdf.choose`). [`CoreHandle`] runs these off the core's queue.
     pub fn runs_alone(request: &Request) -> bool {
         use paigares_model::pdf::{PdfImport, PdfRead};
         request.name == PdfImport::NAME
             || request.name == PdfRead::NAME
+            || Self::waits_for_person(request)
             || Self::waits_for_network(request)
             || (cfg!(feature = "native")
                 && (request.name == "export.run" || request.name == "export.choose"))
@@ -455,6 +471,13 @@ impl Core {
     /// Sets the app's save dialog: from now on `export.choose` asks it where a file goes.
     pub fn set_save_dialog(&self, dialog: Arc<dyn SaveDialog>) {
         *self.save_dialog.lock().unwrap_or_else(|e| e.into_inner()) = Some(dialog);
+    }
+
+    /// Whether a call waits for a dialog the person closes (`pdf.choose`): [`CoreHandle`] gives
+    /// it a thread of its own.
+    pub fn waits_for_person(request: &Request) -> bool {
+        cfg!(feature = "native")
+            && request.name == <paigares_model::pdf::PdfChoose as Operation>::NAME
     }
 
     /// Whether a call talks to the home server (`server.*`): it waits for the network, so
@@ -480,6 +503,10 @@ impl Core {
         #[cfg(feature = "native")]
         if Self::is_server_call(&request.name) {
             return self.server_call(request);
+        }
+        #[cfg(feature = "native")]
+        if Self::waits_for_person(request) {
+            return self.pdf_choose(request);
         }
         match request.name.as_str() {
             #[cfg(feature = "native")]
@@ -583,6 +610,17 @@ impl Core {
         // Nothing to save; `end` delivers the event.
         let _ = engine.end();
         token
+    }
+
+    /// Files are dragged over the window `window` (`over`), or the drag ended there with
+    /// `dropped` files (0 when they left): that window hears `file_hover` (topic `files`) and
+    /// shows or hides its drop hint.
+    pub fn file_hover(&self, window: &str, over: bool, dropped: u32) {
+        let mut engine = self.engine();
+        engine.begin();
+        engine.file_hover(window, over, dropped);
+        // Nothing to save; `end` delivers the event.
+        let _ = engine.end();
     }
 
     /// Checks that the search index, on disk and in memory, is exactly what the documents say

@@ -1,0 +1,301 @@
+// PDFs through pdf.js (ADR-0041: the core never parses a PDF, pdf.js in the webview does). One
+// module for everyone who reads a PDF in the UI: the import (page count, page sizes and the text
+// of every page), the editor's slide backgrounds and the export's slide pictures
+// (`renderPage`, `renderPagePng`).
+//
+// pdf.js parses in its own worker and, where the webview has OffscreenCanvas, draws in a second
+// one; the main thread only shows the result. The bytes come in ranges from a `PdfSource`: the
+// core's `pdf.read` for a granted file or `blob.read` for a stored PDF, so the UI never names a
+// path (ADR-0017) and never holds a whole large file at once.
+
+import type * as PdfJsModule from 'pdfjs-dist';
+import type { PDFDocumentLoadingTask, PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
+
+type PdfJs = typeof PdfJsModule;
+
+let library: Promise<PdfJs> | undefined;
+
+/** pdf.js, loaded the first time a PDF is opened: it stays out of the app's start. */
+function pdfjs(): Promise<PdfJs> {
+  library ??= import('pdfjs-dist').then((lib) => {
+    startWorkers(lib);
+    return lib;
+  });
+  return library;
+}
+
+/** Where pdf.js reads a PDF from, in ranges. */
+export interface PdfSource {
+  /** Bytes of the whole file. */
+  readonly size: number;
+  /** The file's first bytes, where they were read already (pdf.js starts with them). */
+  readonly initial?: Uint8Array;
+  /** The bytes from `offset`, at most `len` of them; fewer at the end of the file. */
+  read(offset: number, len: number): Promise<Uint8Array>;
+}
+
+/** Bytes per range request (plan: 256 KiB pieces, also on Android). */
+export const PDF_CHUNK = 256 * 1024;
+
+/** A page's size as shown (crop box and rotation applied), in points. */
+export interface PdfPageSize {
+  w: number;
+  h: number;
+}
+
+/** One line of text, as `search.set_pdf_text` takes it: points from the page's top left. */
+export interface PdfTextLine {
+  text: string;
+  rect: [number, number, number, number];
+}
+
+/** Why a PDF cannot be opened. */
+export type PdfOpenFailure = 'encrypted' | 'unreadable';
+
+/** A PDF pdf.js could not open: `encrypted` asks for a password, `unreadable` is everything else. */
+export class PdfOpenError extends Error {
+  readonly reason: PdfOpenFailure;
+
+  constructor(reason: PdfOpenFailure, cause?: unknown) {
+    super(reason === 'encrypted' ? 'the PDF needs a password' : 'the PDF cannot be read');
+    this.name = 'PdfOpenError';
+    this.reason = reason;
+    if (cause !== undefined) this.cause = cause;
+  }
+}
+
+let workers: { parse: Worker; render: Worker | undefined } | undefined;
+
+/**
+ * Starts pdf.js's workers once per window. A renderer worker only where OffscreenCanvas can draw;
+ * pdf.js falls back to the main thread by itself when it cannot use it.
+ */
+function startWorkers(lib: PdfJs): void {
+  if (workers) return;
+  const parse = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+  lib.GlobalWorkerOptions.workerPort = parse;
+  let render: Worker | undefined;
+  if (typeof OffscreenCanvas !== 'undefined') {
+    render = new Worker(new URL('./renderer-worker.ts', import.meta.url), { type: 'module' });
+    lib.GlobalWorkerOptions.rendererPorts = [render];
+  }
+  workers = { parse, render };
+}
+
+/** A range transport that feeds pdf.js the ranges it asks for from a `PdfSource`. */
+function transport(lib: PdfJs, source: PdfSource) {
+  class SourceTransport extends lib.PDFDataRangeTransport {
+    #aborted = false;
+
+    override requestDataRange(begin: number, end: number): void {
+      void this.#fill(begin, end);
+    }
+
+    /** Reads the range in pieces (a call answers at most 4 MiB) and hands it over whole:
+     * pdf.js matches the answer to its request by `begin`. */
+    async #fill(begin: number, end: number): Promise<void> {
+      const pieces: Uint8Array[] = [];
+      let at = begin;
+      try {
+        while (at < end && !this.#aborted) {
+          const chunk = await source.read(at, end - at);
+          if (chunk.length === 0) break;
+          pieces.push(chunk);
+          at += chunk.length;
+        }
+      } catch {
+        // A failed read leaves the range missing: pdf.js then fails the page or the document
+        // that needed it, which the caller sees as unreadable.
+        if (!this.#aborted) this.onDataRange(begin, null);
+        return;
+      }
+      if (this.#aborted) return;
+      if (pieces.length === 1 && pieces[0]) {
+        this.onDataRange(begin, pieces[0]);
+        return;
+      }
+      const whole = new Uint8Array(at - begin);
+      let offset = 0;
+      for (const piece of pieces) {
+        whole.set(piece, offset);
+        offset += piece.length;
+      }
+      this.onDataRange(begin, whole);
+    }
+
+    override abort(): void {
+      this.#aborted = true;
+      super.abort();
+    }
+  }
+  return new SourceTransport(source.size, source.initial ?? null);
+}
+
+/** An open PDF. Close it with {@link PdfDocument.close} when it is not needed any more. */
+export class PdfDocument {
+  readonly #task: PDFDocumentLoadingTask;
+  readonly #doc: PDFDocumentProxy;
+  readonly #pages = new Map<number, Promise<PDFPageProxy>>();
+  #closed = false;
+
+  private constructor(task: PDFDocumentLoadingTask, doc: PDFDocumentProxy) {
+    this.#task = task;
+    this.#doc = doc;
+  }
+
+  /**
+   * Opens a PDF. Fails with {@link PdfOpenError}: `encrypted` for a PDF that asks for a
+   * password, `unreadable` for anything pdf.js cannot read (not a PDF, broken, truncated).
+   */
+  static async open(source: PdfSource): Promise<PdfDocument> {
+    const lib = await pdfjs();
+    const task = lib.getDocument({
+      range: transport(lib, source),
+      rangeChunkSize: PDF_CHUNK,
+      disableAutoFetch: true,
+      disableStream: true,
+      // No fetch from the page (CSP `connect-src`): fonts the PDF does not embed come from the
+      // system.
+      useSystemFonts: true,
+      useWorkerFetch: false,
+      stopAtErrors: false,
+    });
+    try {
+      return new PdfDocument(task, await task.promise);
+    } catch (error) {
+      void task.destroy();
+      if (error instanceof lib.PasswordException) throw new PdfOpenError('encrypted', error);
+      throw new PdfOpenError('unreadable', error);
+    }
+  }
+
+  /** Pages of the PDF. */
+  get pages(): number {
+    return this.#doc.numPages;
+  }
+
+  #page(index: number): Promise<PDFPageProxy> {
+    let page = this.#pages.get(index);
+    if (!page) {
+      page = this.#doc.getPage(index);
+      this.#pages.set(index, page);
+    }
+    return page;
+  }
+
+  /** The size of page `index` (from 1) as pdf.js shows it, in points. */
+  async pageSize(index: number): Promise<PdfPageSize> {
+    const viewport = (await this.#page(index)).getViewport({ scale: 1 });
+    return { w: viewport.width, h: viewport.height };
+  }
+
+  /**
+   * The text of page `index` (from 1) as lines: items on one baseline join into one line, and
+   * an empty page gives no line. Points from the page's top left, as shown.
+   */
+  async text(index: number): Promise<PdfTextLine[]> {
+    const page = await this.#page(index);
+    const viewport = page.getViewport({ scale: 1 });
+    const content = await page.getTextContent();
+    const lines: { text: string; x0: number; y0: number; x1: number; y1: number }[] = [];
+    let current: (typeof lines)[number] | undefined;
+    for (const item of content.items) {
+      if (!('str' in item)) continue;
+      const [, , , , e = 0, f = 0] = item.transform as number[];
+      // The item's box in the viewport: its baseline at (e, f), its height above it.
+      const [x, y] = viewport.convertToViewportPoint(e, f) as [number, number];
+      const height = Math.abs(item.height) || 1;
+      const box = { x0: x, y0: y - height, x1: x + Math.abs(item.width), y1: y };
+      const text = item.str;
+      const sameLine =
+        current !== undefined &&
+        Math.abs(current.y1 - box.y1) < height * 0.5 &&
+        box.x0 >= current.x0 - height;
+      if (current && sameLine) {
+        const gap = box.x0 - current.x1;
+        current.text += (gap > height * 0.2 && !current.text.endsWith(' ') ? ' ' : '') + text;
+        current.x1 = Math.max(current.x1, box.x1);
+        current.y0 = Math.min(current.y0, box.y0);
+      } else if (text.trim() !== '') {
+        current = { text, ...box };
+        lines.push(current);
+      }
+      if (item.hasEOL) current = undefined;
+    }
+    return lines
+      .map((l) => ({
+        text: l.text.replace(/\s+/g, ' ').trim(),
+        rect: [Math.round(l.x0), Math.round(l.y0), Math.round(l.x1), Math.round(l.y1)] as [
+          number,
+          number,
+          number,
+          number,
+        ],
+      }))
+      .filter((l) => l.text !== '');
+  }
+
+  /**
+   * Draws page `index` (from 1) `width` device px wide, white under the page as on paper. The
+   * picture keeps the page's aspect ratio. `signal` cancels a render that is no longer wanted.
+   */
+  async render(index: number, width: number, signal?: AbortSignal): Promise<ImageBitmap> {
+    const canvas = await this.#draw(index, width, signal);
+    try {
+      return await createImageBitmap(canvas);
+    } finally {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+  }
+
+  async #draw(index: number, width: number, signal?: AbortSignal): Promise<HTMLCanvasElement> {
+    signal?.throwIfAborted();
+    const page = await this.#page(index);
+    signal?.throwIfAborted();
+    const unscaled = page.getViewport({ scale: 1 });
+    const scale = Math.max(1, Math.round(width)) / unscaled.width;
+    const viewport = page.getViewport({ scale });
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(viewport.width));
+    canvas.height = Math.max(1, Math.round(viewport.height));
+    // pdf.js paints the page white under its content, as on paper.
+    const task = page.render({ canvas, viewport });
+    const cancel = () => task.cancel();
+    signal?.addEventListener('abort', cancel, { once: true });
+    try {
+      await task.promise;
+    } finally {
+      signal?.removeEventListener('abort', cancel);
+    }
+    signal?.throwIfAborted();
+    return canvas;
+  }
+
+  /**
+   * Page `index` (from 1) as a PNG at `dpi` dots per inch (the export's slides: 200 dpi), for
+   * the core to embed. Answers the PNG's bytes.
+   */
+  async renderPagePng(index: number, dpi: number, signal?: AbortSignal): Promise<Uint8Array> {
+    const size = await this.pageSize(index);
+    const canvas = await this.#draw(index, (size.w / 72) * dpi, signal);
+    try {
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob((b) => resolve(b), 'image/png'),
+      );
+      if (!blob) throw new Error('the page could not be encoded as PNG');
+      return new Uint8Array(await blob.arrayBuffer());
+    } finally {
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+  }
+
+  /** Frees pdf.js's memory for this PDF. */
+  async close(): Promise<void> {
+    if (this.#closed) return;
+    this.#closed = true;
+    this.#pages.clear();
+    await this.#task.destroy();
+  }
+}

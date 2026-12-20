@@ -5,10 +5,10 @@
 //! show it; it reports the page count and sizes, and the core only checks them against fixed
 //! limits. So no PDF, whatever it holds, can run a decoder inside the core.
 //!
-//! - A file comes in only through the app's native side: a drop on the window (later also a
-//!   file dialog opened from Rust). The core grants it a single-use [`FileToken`] and tells the
-//!   UI ([`crate::ops::Event::FileDropped`]); the UI never names a path (ADR-0017: "Rust reads
-//!   picked files itself").
+//! - A file comes in only through the app's native side: a drop on the window, or the file
+//!   dialog `pdf.choose` opens from Rust (ADR-0049). The core grants it a single-use
+//!   [`FileToken`] and tells the UI ([`crate::ops::Event::FileDropped`], or the answer of
+//!   `pdf.choose`); the UI never names a path (ADR-0017: "Rust reads picked files itself").
 //! - `pdf.file` and `pdf.read` let pdf.js load the granted file in ranges.
 //! - `pdf.import` copies the file into the blob store off the core's queue and then writes the
 //!   pages in one step.
@@ -60,6 +60,39 @@ pub struct PdfPageSize {
     pub w: f32,
     /// Height.
     pub h: f32,
+}
+
+/// Opens the system file dialog for a PDF ("Datei wählen"; ADR-0049) on the calling window and
+/// grants the chosen file to that window, exactly as a drop does, but tells only the caller: the
+/// answer carries the grant, and no `file_dropped` follows. The page never sees a path
+/// (ADR-0017). The app's native side opens the file once, when it was chosen; a file that is
+/// not a regular file, is a link, is larger than [`PDF_BYTES_MAX`] or has no `%PDF-` header is
+/// still granted, and `pdf.file`, `pdf.read` and `pdf.import` refuse it as for a drop.
+///
+/// - Where there is no system dialog (a browser, a test): `error.not_implemented`
+///   (`not_implemented`).
+/// - One dialog at a time per app: another `pdf.choose` meanwhile gets `error.dialog_open`
+///   (`conflict`) at once.
+/// - It waits while the dialog is open and runs beside the core's queue, so other calls and
+///   every window go on.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct PdfChoose {}
+
+/// What `pdf.choose` gave.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "chosen", rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub enum PdfChosen {
+    /// The person closed the dialog without choosing a file.
+    Cancelled,
+    /// A file was chosen and granted to the calling window.
+    File {
+        /// The single-use grant, as of a drop.
+        token: FileToken,
+        /// The file name, without the folder.
+        name: String,
+    },
 }
 
 /// Describes a granted file: its name and size, after checking that it is a regular file of

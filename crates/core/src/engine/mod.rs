@@ -1235,9 +1235,12 @@ impl Engine {
     fn deliver(&self, events: &[Event]) {
         for event in events {
             let topic = event.topic();
-            // A drop is told only to the window it landed on, which alone may use its token.
+            // A drop is told only to the window it landed on, which alone may use its token, and
+            // so is a file dragged over it.
             let only = match event {
-                Event::FileDropped { window, .. } => Some(window.as_str()),
+                Event::FileDropped { window, .. } | Event::FileHover { window, .. } => {
+                    Some(window.as_str())
+                }
                 _ => None,
             };
             for sub in self.subs.iter().filter(|s| {
@@ -1351,6 +1354,9 @@ impl Engine {
             // The browser build reads no folders.
             #[cfg(not(feature = "native"))]
             Call::ImportV03(_) => Err(fail(ErrorCode::NotImplemented, "error.not_implemented")),
+            // The system file dialog belongs to the app's native side (`Core::pdf_choose`); a
+            // core without one (the web build) has none.
+            Call::PdfChoose(_) => Err(fail(ErrorCode::NotImplemented, "error.not_implemented")),
             Call::PdfFile(a) => json(&self.pdf_file(&a.token, owner)?),
             // Reads a file: `Core::group` runs it without the engine.
             Call::PdfRead(_) => Err(internal("pdf.read runs through Core::pdf_read")),

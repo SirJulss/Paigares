@@ -111,8 +111,22 @@ describe('only M and L at rest', () => {
     expect(checkBudgets(registry, [at('compact'), at('expanded')])).toEqual([]);
   });
 
-  it('knows exactly one exception: the first start of the library', () => {
-    expect(REST_EXCEPTIONS.map((e) => e.id)).toEqual(['course.create']);
+  it('knows exactly two exceptions: the first start of the library and "+" in the editor', () => {
+    expect(REST_EXCEPTIONS.map((e) => e.id)).toEqual(['course.create', 'insert.sheet']);
+    // "+" (owner decision 2 of 19 December 2026): in the editor bar on medium and expanded only.
+    const insert = make('insert.sheet', {
+      frequency: 'W',
+      placement: { c: 'menu', m: 'bar', e: 'bar' },
+    });
+    expect(checkBudgets([insert], [at('medium'), at('expanded'), at('compact')])).toEqual([]);
+    expect(
+      rules(
+        checkBudgets(
+          [{ ...insert, placement: everywhere('bar') }],
+          [{ name: 'course', ctx: { screen: 'course', width: 'medium' } }],
+        ),
+      ),
+    ).toEqual(['frequency']);
     const create = make('course.create', { frequency: 'R', placement: everywhere('content') });
     const library = (empty: boolean): RestState => ({
       name: `library ${empty}`,

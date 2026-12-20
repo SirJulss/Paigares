@@ -14,6 +14,7 @@ export const ICONS = [
   'copy',
   'ellipsis-vertical',
   'eraser',
+  'file-input',
   'file-search',
   'file-symlink',
   'file-x',

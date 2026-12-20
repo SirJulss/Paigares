@@ -22,7 +22,12 @@ export interface ToastAction {
 export interface Toast {
   id: number;
   message: string;
+  /** A second line under the message (the PDF import's "no text" note). */
+  detail?: string;
+  /** The toast's action, last before the close button. */
   action?: ToastAction;
+  /** A second action before it (Öffnen before Rückgängig after a PDF import). */
+  secondary?: ToastAction;
   /** Errors stay until closed or replaced. */
   error?: boolean;
 }
@@ -71,10 +76,10 @@ class Toaster {
    * button does nothing. The action is taken before the toast goes, because closing clears
    * `current` (a click handler reading it afterwards finds nothing).
    */
-  act(id: number): void | Promise<void> {
+  act(id: number, which: 'action' | 'secondary' = 'action'): void | Promise<void> {
     if (this.current?.id !== id || this.#acted === id) return;
     this.#acted = id;
-    const action = this.current.action;
+    const action = which === 'secondary' ? this.current.secondary : this.current.action;
     this.dismiss(id);
     return action?.run();
   }
