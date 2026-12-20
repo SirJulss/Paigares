@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use crate::cleanup::{clean_latex, clean_reading, tidy_spacing};
 use crate::http::{self, Endpoint, HttpError, Request, SseLines};
 use crate::manifest::PromptSet;
-use crate::{Alt, Reading, RecError, token_cap};
+use crate::{Alt, CropJob, Reading, RecError, token_cap};
 
 /// A token below this probability (in percent) is unsure, and so is a reading that has one
 /// (plan "Erkennen und Korrigieren": threshold 0.75, calibrated on the golden set later).
@@ -427,6 +427,20 @@ pub fn interpret(
         alts,
         ms: reply.model_ms.unwrap_or(ms),
     })
+}
+
+/// [`interpret`] for the reply to `job`, followed by the check of the reading against the
+/// crop's size ([`crate::guard`]): every reader goes through here, so no backend can hand out
+/// a reading that was not checked.
+pub fn interpret_crop(
+    reply: &RawReply,
+    job: &CropJob,
+    formula_model: bool,
+    ms: u32,
+) -> Result<Reading, RecError> {
+    let mut reading = interpret(reply, job.kind, formula_model, ms)?;
+    crate::guard::check(&mut reading, job);
+    Ok(reading)
 }
 
 #[cfg(test)]

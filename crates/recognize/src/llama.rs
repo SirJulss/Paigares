@@ -10,7 +10,7 @@ use paigares_model::RegionKind;
 use paigares_model::reading::ReaderStatus;
 use paigares_model::{Accel, CancelToken};
 
-use crate::chat::{ask, interpret, request_body};
+use crate::chat::{RawReply, ask, interpret_crop, request_body};
 use crate::http::HttpError;
 use crate::manifest::{Manifest, PromptSet, Role};
 use crate::supervisor::{ServerConfig, ServerState, Supervisor, Transport};
@@ -109,6 +109,13 @@ impl LlamaRecognizer {
     /// server.
     pub fn with_base_timeout(mut self, base: Duration) -> LlamaRecognizer {
         self.base_timeout = Some(base);
+        self
+    }
+
+    /// Asks with `prompts` instead of the model's own set: for comparing prompt sets on the same
+    /// crops (`examples/record_replies.rs`). Jobs then carry that set's version.
+    pub fn with_prompts(mut self, prompts: PromptSet) -> LlamaRecognizer {
+        self.prompts = prompts;
         self
     }
 
@@ -212,6 +219,17 @@ impl LlamaRecognizer {
     /// Reads one crop on the calling thread. Starts or restarts llama-server first if needed;
     /// loading the model does not count against the crop's timeout.
     pub fn read_blocking(&self, job: &CropJob, cancel: &CancelToken) -> Result<Reading, RecError> {
+        let (raw, ms) = self.ask_blocking(job, cancel)?;
+        interpret_crop(&raw, job, self.formula_model, ms)
+    }
+
+    /// The model's reply to one crop before cleanup, and the wall time in ms: what
+    /// [`LlamaRecognizer::read_blocking`] turns into a reading, and what a recording keeps.
+    pub fn ask_blocking(
+        &self,
+        job: &CropJob,
+        cancel: &CancelToken,
+    ) -> Result<(RawReply, u32), RecError> {
         if cancel.is_cancelled() {
             return Err(RecError::Cancelled);
         }
@@ -283,7 +301,7 @@ impl LlamaRecognizer {
                 d.pop_front();
             }
         }
-        interpret(&raw, job.kind, self.formula_model, ms)
+        Ok((raw, ms))
     }
 }
 
