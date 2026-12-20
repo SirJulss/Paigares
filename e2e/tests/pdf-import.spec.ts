@@ -72,7 +72,7 @@ const card = (page: Page) => page.locator('.card');
 const toast = (page: Page) => page.locator('.toast');
 
 test.describe('"+" in the editor bar', () => {
-  test('reads ‹ Kurs, Stift, Textmarker, Radierer, Lasso, Rückgängig, then +, ⋮ at the end', async ({
+  test('reads ‹ Kurs, Stift, Textmarker, Radierer, Lasso, Rückgängig, then +, Reinschrift, ⋮ at the end', async ({
     page,
   }) => {
     await newCourse(page);
@@ -87,6 +87,7 @@ test.describe('"+" in the editor bar', () => {
       'tool.lasso',
       'edit.undo',
       'insert.sheet',
+      'view.typeset',
       'more.open',
     ]);
     const plus = page.locator('[data-action="insert.sheet"]');
