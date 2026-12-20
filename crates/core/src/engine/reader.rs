@@ -95,6 +95,8 @@ pub(crate) struct Snapshot {
     pub corrections: Vec<(paigares_model::CorrectionId, Correction)>,
     /// The newest kernel any reading of the page was cut with.
     pub newest_kernel: u16,
+    /// Regions read by a newer client in a format this build cannot show: not ours to read.
+    pub taken: Vec<RegionHash>,
     /// A window shows the page.
     pub visible: bool,
 }
@@ -208,6 +210,7 @@ impl Engine {
                 .map(|c| (c.id, c.correction))
                 .collect(),
             newest_kernel: page::newest_kernel(&doc),
+            taken: page::foreign_regions(&doc),
             visible: self.reading.values().any(|p| *p == page_id),
         })
     }
@@ -223,9 +226,14 @@ impl Engine {
         if page::newest_kernel(&doc) > put.reading.kernel {
             return Ok(false);
         }
+        // A newer client read this region in a format this build cannot show. Its reading
+        // stays untouched, whoever asks.
+        if page::foreign_regions(&doc).contains(&put.region) {
+            return Ok(false);
+        }
         // Another device was faster. Its reading stands; two devices never write the same
         // region twice.
-        if !put.replace && !page::readings_of(&doc, put.region).is_empty() {
+        if !put.replace && page::has_reading(&doc, put.region) {
             return Ok(false);
         }
         self.direct(put.page, |d| page::put_reading(d, put.region, &put.reading))
@@ -264,6 +272,20 @@ impl Engine {
 }
 
 impl Engine {
+    /// What the engine shows of the reader: the regions being read and the reported state.
+    #[cfg(feature = "native")]
+    pub(crate) fn reader_shown(&self) -> (ReaderView, Option<ReaderStatus>) {
+        (self.reader.view.clone(), self.reader.status.clone())
+    }
+
+    /// Puts back what [`Engine::reader_shown`] answered, after a group with
+    /// [`Engine::reader_apply`] could not be saved: its events never went out, so what the
+    /// engine shows must not have moved either.
+    #[cfg(feature = "native")]
+    pub(crate) fn reader_show(&mut self, shown: (ReaderView, Option<ReaderStatus>)) {
+        (self.reader.view, self.reader.status) = shown;
+    }
+
     /// The reader's state after the setting and what the loop reported.
     fn reader_status_now(&self) -> ReaderStatus {
         match self.device_prefs.reader {

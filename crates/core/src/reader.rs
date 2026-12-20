@@ -65,9 +65,9 @@ use crate::engine::typeset::{MODEL_RANK, SEGMENTER, ink_stroke};
 const RUN_DIR: &str = "reader";
 /// While jobs wait or llama-server loads, the reader's state is looked at this often.
 const STATUS_POLL: Duration = Duration::from_millis(500);
-/// A pen contact that was never ended counts as over after this long, so a lost "up" cannot
-/// hold the reader for ever.
-const PEN_DOWN_MAX: Duration = Duration::from_secs(30);
+/// Failed saves of finished readings in a row after which their blocks are given up on, as
+/// "Nicht lesbar", instead of being kept for ever.
+const SAVE_TRIES: u32 = 5;
 /// [`ReadLoop::pen_since`] before the pen's first sign of life.
 const NEVER: u64 = u64::MAX;
 
@@ -75,10 +75,7 @@ fn millis(d: Duration) -> u64 {
     u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
 }
 
-/// After a failed save the pages concerned are looked at again after this long.
-const RETRY_SAVE: Duration = Duration::from_secs(30);
-
-/// The rest times of the read loop; the defaults are the plan's.
+/// The rest times and bounds of the read loop; the defaults are the plan's.
 #[derive(Clone, Copy, Debug)]
 pub struct ReaderTiming {
     /// Rest after the last change of a page before it is cut into blocks (plan: 0.3 s).
@@ -91,6 +88,15 @@ pub struct ReaderTiming {
     pub gap_grace: Duration,
     /// The scheduler's timing.
     pub scheduler: SchedulerConfig,
+    /// A pen contact whose end was never reported counts as over after this long, so a lost
+    /// "up" cannot hold the reader for ever.
+    pub pen_down_max: Duration,
+    /// After finished readings could not be saved (a full disk), they are tried again after
+    /// this long.
+    pub save_retry: Duration,
+    /// Most jobs queued at a time for pages nobody looks at; the rest of such pages waits in
+    /// the loop's backlog, without crops.
+    pub background_jobs: usize,
 }
 
 impl Default for ReaderTiming {
@@ -100,6 +106,9 @@ impl Default for ReaderTiming {
             read_rest: Duration::from_millis(QUIET_BEFORE_READING_MS),
             gap_grace: Duration::from_secs(120),
             scheduler: SchedulerConfig::default(),
+            pen_down_max: Duration::from_secs(30),
+            save_retry: Duration::from_secs(30),
+            background_jobs: 32,
         }
     }
 }
@@ -109,7 +118,8 @@ impl Default for ReaderTiming {
 pub struct ReaderLoad {
     /// Jobs queued or running.
     pub jobs: usize,
-    /// Pages that wait for a rest time to pass.
+    /// Pages that wait for a rest time to pass or for room in the queue, and finished
+    /// readings that wait to be saved.
     pub waiting: usize,
     /// Notes and job events not handled yet.
     pub inbox: usize,
@@ -124,7 +134,9 @@ impl ReaderLoad {
 
 enum Msg {
     Note(Note),
-    Job(JobEvent),
+    /// What a scheduler reports, with the number of the backend it belongs to
+    /// ([`Work::backend_no`]): events of a backend that was replaced are not this one's.
+    Job(u64, JobEvent),
     /// The recognizer or the timing was replaced: start over with the new one.
     Reset,
 }
@@ -156,21 +168,17 @@ struct Setup {
 /// What the loop reads with.
 struct Backend {
     scheduler: Arc<Scheduler>,
-    /// The llama-server reader; `None` for a recognizer that was put in.
-    llama: Option<Arc<LlamaRecognizer>>,
+    recognizer: Arc<dyn Recognizer>,
     model: String,
     prompt: u16,
 }
 
 impl Backend {
     fn status(&self) -> ReaderStatus {
-        match &self.llama {
-            Some(llama) => llama.reader_status(),
-            None => ReaderStatus::Ready {
-                model: self.model.clone(),
-                server: false,
-            },
-        }
+        self.recognizer.status().unwrap_or(ReaderStatus::Ready {
+            model: self.model.clone(),
+            server: false,
+        })
     }
 }
 
@@ -180,8 +188,11 @@ struct PageState {
     changed_at: Option<Instant>,
     /// The strokes of that change: the block that holds one of them is still being written.
     fresh: HashSet<StrokeId>,
-    /// Until when ink from another device waits for that device's reading.
-    remote_until: Option<Instant>,
+    /// Strokes that arrived from another device, and until when each waits for that device's
+    /// reading. A stroke leaves the map when its time is over.
+    remote: HashMap<StrokeId, Instant>,
+    /// Ink of the page came from another device in this run.
+    had_remote: bool,
     /// When the page is cut again.
     plan_at: Option<Instant>,
     /// Its ink, corrections or readings changed since it was last cut.
@@ -195,7 +206,8 @@ impl PageState {
         PageState {
             changed_at: None,
             fresh: HashSet::new(),
-            remote_until: None,
+            remote: HashMap::new(),
+            had_remote: false,
             plan_at: None,
             dirty: false,
             force: HashSet::new(),
@@ -223,15 +235,21 @@ struct Work {
     /// Regions the reader gave up on, and their pages.
     unreadable: HashMap<RegionHash, DocId>,
     backend: Option<Backend>,
+    /// Counts the backends made so far; the current one's events carry this number.
+    backend_no: u64,
     /// The loop reads: the setting is on and the backend is there.
     can_read: bool,
     /// The state last handed to the engine.
     status: Option<ReaderStatus>,
     poll_at: Option<Instant>,
-    /// Pages with more background work than [`BACKGROUND_JOBS_MAX`] let in.
+    /// Pages with more background work than [`ReaderTiming::background_jobs`] let in.
     backlog: VecDeque<DocId>,
     /// Finished jobs whose readings are not written yet.
     done: Vec<(Job, Reading)>,
+    /// The last save of finished readings failed: no new try before this.
+    flush_at: Option<Instant>,
+    /// Saves of finished readings that failed in a row.
+    save_failures: u32,
     /// Pages whose blocks changed their standing with the reader.
     touched: BTreeSet<DocId>,
     status_out: Option<ReaderStatus>,
@@ -240,7 +258,13 @@ struct Work {
 impl Work {
     fn view(&self) -> ReaderView {
         ReaderView {
-            reading: self.jobs.keys().copied().collect(),
+            // A reading that waits to be saved is not shown yet: its block is still being read.
+            reading: self
+                .jobs
+                .keys()
+                .copied()
+                .chain(self.done.iter().map(|(job, _)| job.crop.region))
+                .collect(),
             unreadable: self.unreadable.keys().copied().collect(),
         }
     }
@@ -251,7 +275,9 @@ pub(crate) struct ReadLoop {
     engine: Weak<Mutex<Engine>>,
     inbox: Mutex<Inbox>,
     wake: Condvar,
-    /// The scheduler, for the pen path: held only to clone or replace the handle.
+    /// The scheduler, for the pen path. The lock is held only for moments: to replace the
+    /// handle, and around every change of the pen's state, so the flag below and what the
+    /// scheduler was told never disagree.
     scheduler: Mutex<Option<Arc<Scheduler>>>,
     pen_down: AtomicBool,
     /// Milliseconds since `epoch` of the pen's last sign of life: it went down, it lifted, or
@@ -259,8 +285,8 @@ pub(crate) struct ReadLoop {
     pen_since: AtomicU64,
     /// How long after that the engine is left to the pen, in ms (the scheduler's settle time).
     pen_settle_ms: AtomicU64,
-    /// A native pen helper reports the contact; strokes are no longer taken for it.
-    pen_reported: AtomicBool,
+    /// [`ReaderTiming::pen_down_max`] in ms.
+    pen_down_max_ms: AtomicU64,
     epoch: Instant,
     setup: Mutex<Setup>,
     thread: Mutex<Option<JoinHandle<()>>>,
@@ -282,7 +308,7 @@ impl ReadLoop {
             pen_down: AtomicBool::new(false),
             pen_since: AtomicU64::new(NEVER),
             pen_settle_ms: AtomicU64::new(millis(ReaderTiming::default().scheduler.pen_settle)),
-            pen_reported: AtomicBool::new(false),
+            pen_down_max_ms: AtomicU64::new(millis(ReaderTiming::default().pen_down_max)),
             epoch: Instant::now(),
             setup: Mutex::new(Setup {
                 data_dir,
@@ -304,28 +330,74 @@ impl ReadLoop {
     }
 
     /// The pen touched the page (`true`) or lifted (`false`), as a native pen helper sees it.
-    /// Never blocks: two atomics and the scheduler's own short lock.
+    /// Never blocks: two atomics and two locks nobody holds for longer than moments.
     pub(crate) fn pen(&self, down: bool) {
-        self.pen_reported.store(true, Ordering::Relaxed);
+        {
+            // Under the handle's lock, and not on a clone of the handle: the pen's thread must
+            // never be the one that drops the last handle, which waits for the scheduler's
+            // thread.
+            let scheduler = lock(&self.scheduler);
+            self.pen_since.store(self.now_ms(), Ordering::Relaxed);
+            self.pen_down.store(down, Ordering::Release);
+            if let Some(scheduler) = scheduler.as_ref() {
+                if down {
+                    scheduler.pen_down();
+                } else {
+                    scheduler.pen_up();
+                }
+            }
+        }
+        // The loop looks at the pen again: it waits for a lift, or for a contact to time out.
+        self.wake.notify_all();
+    }
+
+    /// A stroke of this device arrived: a sign of life of the pen, and, unless a pen helper
+    /// says the pen is down again already, the pen having just lifted. This is all the
+    /// scheduler hears of the pen where no helper reports the contact (pointer events, touch,
+    /// a helper that was switched off). Called from the command that brought the stroke: like
+    /// [`ReadLoop::pen`] it only takes two locks nobody holds for longer than moments.
+    fn pen_wrote(&self) {
+        let scheduler = lock(&self.scheduler);
         self.pen_since.store(self.now_ms(), Ordering::Relaxed);
-        self.pen_down.store(down, Ordering::Release);
-        // Under the handle's lock, not on a clone: the pen's thread must never be the one that
-        // drops the last handle, which waits for the scheduler's thread.
-        if let Some(scheduler) = lock(&self.scheduler).as_ref() {
-            if down {
-                scheduler.pen_down();
-            } else {
+        if !self.pen_down.load(Ordering::Acquire)
+            && let Some(scheduler) = scheduler.as_ref()
+        {
+            scheduler.pen_down();
+            scheduler.pen_up();
+        }
+    }
+
+    /// Ends a contact whose end was never reported, once it is older than
+    /// [`ReaderTiming::pen_down_max`]: the scheduler hears the lift nobody told it of.
+    fn pen_expire(&self) {
+        if !self.pen_down.load(Ordering::Acquire) {
+            return;
+        }
+        let scheduler = lock(&self.scheduler);
+        if self.pen_down.load(Ordering::Acquire)
+            && self.pen_quiet_for() >= self.pen_down_max_ms.load(Ordering::Relaxed)
+        {
+            self.pen_down.store(false, Ordering::Release);
+            if let Some(scheduler) = scheduler.as_ref() {
                 scheduler.pen_up();
             }
         }
-        if !down {
-            self.wake.notify_all();
+    }
+
+    /// When a contact that is down now times out.
+    fn pen_expires_at(&self) -> Option<Instant> {
+        if !self.pen_down.load(Ordering::Acquire) {
+            return None;
         }
+        let since = self.pen_since.load(Ordering::Relaxed);
+        let max = self.pen_down_max_ms.load(Ordering::Relaxed);
+        (since != NEVER).then(|| self.epoch + Duration::from_millis(since.saturating_add(max)))
     }
 
     /// Whether the pen is on the page right now, as far as anybody told.
     fn pen_is_down(&self) -> bool {
-        self.pen_down.load(Ordering::Acquire) && self.pen_quiet_for() < millis(PEN_DOWN_MAX)
+        self.pen_down.load(Ordering::Acquire)
+            && self.pen_quiet_for() < self.pen_down_max_ms.load(Ordering::Relaxed)
     }
 
     /// Milliseconds since the pen's last sign of life.
@@ -400,19 +472,21 @@ impl ReadLoop {
     fn run(self: &Arc<Self>) {
         lock(&self.inbox).busy = true;
         let timing = lock(&self.setup).timing;
-        self.pen_settle_ms
-            .store(millis(timing.scheduler.pen_settle), Ordering::Relaxed);
+        self.take_timing(&timing);
         let mut w = Work {
             timing,
             pages: HashMap::new(),
             jobs: HashMap::new(),
             unreadable: HashMap::new(),
             backend: None,
+            backend_no: 0,
             can_read: false,
             status: None,
             poll_at: None,
             backlog: VecDeque::new(),
             done: Vec::new(),
+            flush_at: None,
+            save_failures: 0,
             touched: BTreeSet::new(),
             status_out: None,
         };
@@ -424,10 +498,14 @@ impl ReadLoop {
                 .values()
                 .filter_map(|p| p.plan_at)
                 .chain(w.poll_at)
+                .chain(w.flush_at)
+                .chain(self.pen_expires_at())
                 .min();
             self.jobs.store(w.jobs.len(), Ordering::Relaxed);
             self.waiting.store(
-                w.pages.values().filter(|p| p.plan_at.is_some()).count() + w.backlog.len(),
+                w.pages.values().filter(|p| p.plan_at.is_some()).count()
+                    + w.backlog.len()
+                    + w.done.len(),
                 Ordering::Relaxed,
             );
             let msgs: Vec<Msg> = {
@@ -460,6 +538,7 @@ impl ReadLoop {
                 inbox.busy = true;
                 inbox.msgs.drain(..).collect()
             };
+            self.pen_expire();
             for msg in msgs {
                 self.handle(&mut w, msg);
             }
@@ -473,10 +552,12 @@ impl ReadLoop {
             for page in due {
                 self.plan(&mut w, page);
             }
-            // The queue has room again: the next page of the backlog.
-            if w.jobs.len() < BACKGROUND_JOBS_MAX / 2
-                && let Some(page) = w.backlog.pop_front()
-            {
+            // The queue has room again: pages of the backlog, until one of them fills it. A
+            // page that has nothing to read any more must not leave the others waiting.
+            while w.jobs.len() < w.timing.background_jobs.div_ceil(2) {
+                let Some(page) = w.backlog.pop_front() else {
+                    break;
+                };
                 self.plan(&mut w, page);
             }
             if w.poll_at.is_some_and(|t| t <= now) {
@@ -509,8 +590,7 @@ impl ReadLoop {
                 w.backend = None;
                 drop(old);
                 w.timing = lock(&self.setup).timing;
-                self.pen_settle_ms
-                    .store(millis(w.timing.scheduler.pen_settle), Ordering::Relaxed);
+                self.take_timing(&w.timing);
                 w.can_read = false;
                 self.refresh(w);
             }
@@ -528,16 +608,13 @@ impl ReadLoop {
                 if local {
                     state.changed_at = Some(now);
                     state.fresh = strokes.into_iter().collect();
-                    // Without a pen helper, a stroke that arrives is the pen having lifted.
-                    if !self.pen_reported.load(Ordering::Relaxed) {
-                        self.pen_since.store(self.now_ms(), Ordering::Relaxed);
-                        if let Some(backend) = &w.backend {
-                            backend.scheduler.pen_down();
-                            backend.scheduler.pen_up();
-                        }
-                    }
                 } else {
-                    state.remote_until = Some(now + grace);
+                    // Each stroke waits its own time for its writer's reading: a page another
+                    // device keeps writing on is still read line by line.
+                    state.had_remote = true;
+                    state
+                        .remote
+                        .extend(strokes.into_iter().map(|s| (s, now + grace)));
                 }
             }
             Msg::Note(Note::Readings { page }) => {
@@ -551,9 +628,14 @@ impl ReadLoop {
                 // What waits for the page in view goes first.
                 if let Some(backend) = &w.backend {
                     for job in w.jobs.values().filter(|j| j.page == page) {
-                        backend
+                        // `true`: the scheduler did not hold the job any more. It is finished
+                        // and its event is on the way, so the copy queued just now must not run.
+                        if backend
                             .scheduler
-                            .submit(job.crop.clone(), JobPriority::Visible);
+                            .submit(job.crop.clone(), JobPriority::Visible)
+                        {
+                            backend.scheduler.cancel(job.crop.region);
+                        }
                     }
                 }
             }
@@ -567,8 +649,13 @@ impl ReadLoop {
                 state.force.extend(regions);
                 state.plan_by(now);
             }
-            Msg::Job(JobEvent::Started(_)) => {}
-            Msg::Job(JobEvent::Read(key, reading)) => {
+            // Of a backend that was replaced meanwhile: its jobs are gone with it.
+            Msg::Job(no, _) if no != w.backend_no => {}
+            // A job is only ever cancelled by the loop itself, which lets go of it in the same
+            // breath. The event may come late, when the same region is queued again: it says
+            // nothing about that job.
+            Msg::Job(_, JobEvent::Started(_) | JobEvent::Cancelled(_)) => {}
+            Msg::Job(_, JobEvent::Read(key, reading)) => {
                 let Some(page) = w.jobs.get(&key.region).map(|j| j.page) else {
                     return;
                 };
@@ -579,18 +666,21 @@ impl ReadLoop {
                 }
                 if let Some(job) = w.jobs.remove(&key.region) {
                     w.touched.insert(job.page);
-                    w.done.push((job, reading));
+                    // A reading no page would take (it breaks the limits of the stored form)
+                    // is no reading, and the same crop would give it again: given up on.
+                    if stored(&reading, &job.crop, ReadBy::Server, 0)
+                        .check()
+                        .is_ok()
+                    {
+                        w.done.push((job, reading));
+                    } else {
+                        w.unreadable.insert(key.region, job.page);
+                    }
                 }
             }
-            Msg::Job(JobEvent::Unreadable(key, _)) => {
+            Msg::Job(_, JobEvent::Unreadable(key, _)) => {
                 if let Some(job) = w.jobs.remove(&key.region) {
                     w.unreadable.insert(key.region, job.page);
-                    w.touched.insert(job.page);
-                }
-            }
-            Msg::Job(JobEvent::Cancelled(key)) => {
-                // A job the loop cancelled itself is gone from `jobs` already.
-                if let Some(job) = w.jobs.remove(&key.region) {
                     w.touched.insert(job.page);
                 }
             }
@@ -622,7 +712,13 @@ impl ReadLoop {
     }
 
     fn set_status(&self, w: &mut Work, status: ReaderStatus, wanted: bool) {
-        let can = wanted && matches!(status, ReaderStatus::Ready { .. } | ReaderStatus::Starting);
+        // A backend that is there but failing (llama-server did not start, its breaker is
+        // open) keeps its jobs and stays the reader: the scheduler's retries and the breaker
+        // bring it back with the next crop, and a crop that keeps failing ends as "Nicht
+        // lesbar". Dropping the jobs here would leave nobody to ever start it again.
+        let failing = status == ReaderStatus::Off && w.backend.is_some();
+        let can = wanted
+            && (failing || matches!(status, ReaderStatus::Ready { .. } | ReaderStatus::Starting));
         if can && !w.can_read {
             // Reading starts (again): everything the loop knows of and what is in view.
             let now = Instant::now();
@@ -637,9 +733,9 @@ impl ReadLoop {
         if !can && w.can_read {
             self.stop_jobs(w);
         }
-        if !wanted && let Some(llama) = w.backend.as_ref().and_then(|b| b.llama.as_ref()) {
+        if !wanted && let Some(backend) = &w.backend {
             // The setting is off: llama-server goes, with its memory.
-            llama.stop();
+            backend.recognizer.release();
         }
         w.can_read = can;
         w.poll_at = (can && (!w.jobs.is_empty() || status == ReaderStatus::Starting))
@@ -656,9 +752,9 @@ impl ReadLoop {
             return backend.status();
         }
         let setup = lock(&self.setup).clone();
-        let (recognizer, llama, model, prompt): (Arc<dyn Recognizer>, _, _, _) =
+        let (recognizer, model, prompt): (Arc<dyn Recognizer>, _, _) =
             if let Some(injected) = setup.injected {
-                (injected.recognizer, None, injected.model, injected.prompt)
+                (injected.recognizer, injected.model, injected.prompt)
             } else if let Some(dir) = setup.data_dir {
                 let spec = manifest().default_reader();
                 let models = models_dir(&dir);
@@ -682,36 +778,37 @@ impl ReadLoop {
                 let Ok(llama) = LlamaRecognizer::new(manifest(), cfg) else {
                     return ReaderStatus::Off;
                 };
-                let llama = Arc::new(llama);
                 let prompt = llama.prompt_version();
-                (
-                    llama.clone() as Arc<dyn Recognizer>,
-                    Some(llama),
-                    spec.id().to_owned(),
-                    prompt,
-                )
+                (Arc::new(llama), spec.id().to_owned(), prompt)
             } else {
                 // A core in memory without a recognizer has nothing to read with.
                 return ReaderStatus::Off;
             };
         let inbox = Arc::downgrade(self);
+        w.backend_no += 1;
+        let no = w.backend_no;
         let scheduler = Arc::new(Scheduler::with_config(
-            recognizer,
+            recognizer.clone(),
             w.timing.scheduler,
             move |event| {
                 // On the scheduler's thread: queue and return.
                 if let Some(this) = inbox.upgrade() {
-                    this.post(Msg::Job(event));
+                    this.post(Msg::Job(no, event));
                 }
             },
         ));
-        if self.pen_is_down() {
-            scheduler.pen_down();
+        {
+            // Under the lock the pen's changes take, so the new scheduler starts out knowing
+            // where the pen is and hears every change after.
+            let mut handle = lock(&self.scheduler);
+            if self.pen_is_down() {
+                scheduler.pen_down();
+            }
+            *handle = Some(scheduler.clone());
         }
-        *lock(&self.scheduler) = Some(scheduler.clone());
         let backend = Backend {
             scheduler,
-            llama,
+            recognizer,
             model,
             prompt,
         };
@@ -741,11 +838,13 @@ impl ReadLoop {
     /// Cuts a page into blocks, cancels the jobs whose regions are gone and queues the blocks
     /// that are due.
     fn plan(&self, w: &mut Work, page: DocId) {
-        // Readings that are finished but not written yet go into their pages first: the cut
-        // below must see them, or their blocks would be queued a second time.
+        // Readings that are finished but not written yet go into their pages first, so the cut
+        // below sees them. Those that could not be saved wait for their next try, and their
+        // regions are left alone meanwhile, or their blocks would be read a second time.
         if !w.done.is_empty() {
             self.flush(w);
         }
+        let unsaved: HashSet<RegionHash> = w.done.iter().map(|(job, _)| job.crop.region).collect();
         let now = Instant::now();
         let Some(state) = w.pages.get_mut(&page) else {
             return;
@@ -832,6 +931,11 @@ impl ReadLoop {
             if older || region_kind(a.block.block_type).is_none() {
                 continue;
             }
+            // Read by a newer client in a format this build cannot show, or read here and
+            // waiting to be saved: nothing to ask the model.
+            if snap.taken.contains(&region) || unsaved.contains(&region) {
+                continue;
+            }
             // Ink only, or the person's own text for the ink as it is: nothing to read.
             if a.block.status == BlockStatus::Confirmed {
                 continue;
@@ -884,11 +988,19 @@ impl ReadLoop {
             } else if let Some(written) = fresh {
                 // The block the pen wrote in last: after the plan's rest.
                 (written + w.timing.read_rest, JobPriority::Visible)
-            } else if let Some(until) = state.remote_until.filter(|t| now < *t) {
+            } else if let Some(until) = a
+                .block
+                .strokes
+                .iter()
+                .filter_map(|s| state.remote.get(s).copied())
+                .max()
+                .filter(|until| now < *until)
+            {
+                // Ink of another device: its writer's reading has until then to arrive.
                 (until, JobPriority::Gap)
             } else if snap.visible {
                 (now, JobPriority::Visible)
-            } else if state.remote_until.is_some() {
+            } else if state.had_remote {
                 (now, JobPriority::Gap)
             } else {
                 (now, JobPriority::Recent)
@@ -900,7 +1012,7 @@ impl ReadLoop {
             // Work nobody looks at is queued a little at a time: a library that arrives by
             // sync or an import must not turn into thousands of crops in memory.
             if priority != JobPriority::Visible
-                && w.jobs.len() + queued.len() >= BACKGROUND_JOBS_MAX
+                && w.jobs.len() + queued.len() >= w.timing.background_jobs
             {
                 more = true;
                 continue;
@@ -936,6 +1048,7 @@ impl ReadLoop {
             queued.push((region, job, priority, forced));
         }
         state.plan_at = next;
+        state.remote.retain(|_, until| now < *until);
         if more && !w.backlog.contains(&page) {
             w.backlog.push_back(page);
         }
@@ -956,16 +1069,23 @@ impl ReadLoop {
         }
     }
 
-    /// Hands the engine what is finished: readings, the regions being read, the state.
+    /// Hands the engine what is finished: readings, the regions being read, the state. What
+    /// could not be saved (a full disk) is kept and tried again after
+    /// [`ReaderTiming::save_retry`], without asking the model again.
     fn flush(&self, w: &mut Work) {
         if w.done.is_empty() && w.touched.is_empty() && w.status_out.is_none() {
             return;
         }
+        let now = Instant::now();
+        if w.flush_at.is_some_and(|at| now < at) {
+            return;
+        }
+        w.flush_at = None;
         let done = std::mem::take(&mut w.done);
-        let pages: Vec<DocId> = std::mem::take(&mut w.touched).into_iter().collect();
-        let status = w.status_out.take();
+        let pages: Vec<DocId> = w.touched.iter().copied().collect();
+        let status = w.status_out.clone();
+        // Without the readings of this very flush: once they are saved, their blocks are read.
         let view = w.view();
-        let put_pages: Vec<DocId> = done.iter().map(|(job, _)| job.page).collect();
         let saved = self.with_engine(|e| {
             let by = ReadBy::Device(e.reader_device());
             let at = e.reader_now();
@@ -984,21 +1104,46 @@ impl ReadLoop {
                 pages,
                 status,
             };
+            let shown = e.reader_shown();
             e.begin();
             let applied = e.exec_with("reader", |e| e.reader_apply(apply));
-            let ended = e.end();
-            applied.and(ended)
-        });
-        if !matches!(saved, Some(Ok(()))) {
-            // The readings are not on disk (a full disk, say): their pages are looked at
-            // again later and read anew.
-            let later = Instant::now() + RETRY_SAVE;
-            for page in put_pages {
-                if let Some(state) = w.pages.get_mut(&page) {
-                    state.plan_by(later);
-                }
+            let saved = applied.and(e.end());
+            if saved.is_err() {
+                // Nothing of the group happened, its events included: what the engine shows
+                // of the reader goes back, so the next try announces it again.
+                e.reader_show(shown);
             }
+            saved
+        });
+        if matches!(saved, Some(Ok(()))) {
+            w.touched.clear();
+            w.status_out = None;
+            w.save_failures = 0;
+            return;
         }
+        // Not on disk. The readings, the pages to announce and the state stay for the next
+        // try; the model is not asked again.
+        w.save_failures += 1;
+        if w.save_failures >= SAVE_TRIES {
+            // Kept long enough: their blocks are given up on until somebody asks again
+            // (`reading.retry`), rather than held for ever.
+            for (job, _) in done {
+                w.unreadable.insert(job.crop.region, job.page);
+                w.touched.insert(job.page);
+            }
+            w.save_failures = 0;
+        } else {
+            w.done = done;
+        }
+        w.flush_at = Some(now + w.timing.save_retry);
+    }
+
+    /// Takes over what the pen path reads of the timing.
+    fn take_timing(&self, timing: &ReaderTiming) {
+        self.pen_settle_ms
+            .store(millis(timing.scheduler.pen_settle), Ordering::Relaxed);
+        self.pen_down_max_ms
+            .store(millis(timing.pen_down_max), Ordering::Relaxed);
     }
 }
 
@@ -1040,10 +1185,6 @@ fn stored(reading: &Reading, job: &CropJob, by: ReadBy, at: u64) -> ReadingV1 {
     v1
 }
 
-/// Most jobs queued at a time for pages nobody looks at; the rest of such pages waits in the
-/// loop's backlog, without crops.
-const BACKGROUND_JOBS_MAX: usize = 32;
-
 impl Core {
     /// Starts the read loop of a device: from now on ink is read as the setting "Handschrift
     /// lesen" says. [`Core::spawn`] calls it; a core used without its thread (tests, tools)
@@ -1060,6 +1201,11 @@ impl Core {
         let hook = Arc::downgrade(&self.reader);
         self.engine().on_reader_note(Some(Box::new(move |note| {
             if let Some(reader) = hook.upgrade() {
+                // The scheduler hears of a stroke here and now, not when the loop gets to its
+                // note: a job that could start this instant must already see the pen.
+                if matches!(note, Note::Ink { local: true, .. }) {
+                    reader.pen_wrote();
+                }
                 reader.post(Msg::Note(note));
             }
         })));
@@ -1101,6 +1247,13 @@ impl Core {
     /// engine alone meanwhile.
     pub fn pen(&self, down: bool) {
         self.reader.pen(down);
+    }
+
+    /// Ends the read loop for good: its thread, the scheduler's, and llama-server with the
+    /// model in its memory. Dropping the core does the same; an app whose process ends without
+    /// dropping it calls this when it quits.
+    pub fn reader_stop(&self) {
+        self.reader.stop();
     }
 
     /// What the read loop is busy with.

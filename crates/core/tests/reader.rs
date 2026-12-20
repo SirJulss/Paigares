@@ -51,6 +51,9 @@ fn fast() -> ReaderTiming {
             retry_base: Duration::from_millis(10),
             unavailable_pause: Duration::from_millis(50),
         },
+        pen_down_max: Duration::from_secs(30),
+        save_retry: Duration::from_millis(300),
+        background_jobs: 32,
     }
 }
 
@@ -188,6 +191,8 @@ struct Gate {
     opened: Condvar,
     started: AtomicUsize,
     cancelled: AtomicUsize,
+    /// How long a cancelled crop takes to let go, in ms: a backend that is slow to notice.
+    linger_ms: AtomicUsize,
 }
 
 impl Gate {
@@ -198,6 +203,7 @@ impl Gate {
             opened: Condvar::new(),
             started: AtomicUsize::new(0),
             cancelled: AtomicUsize::new(0),
+            linger_ms: AtomicUsize::new(0),
         })
     }
 
@@ -223,6 +229,9 @@ impl Recognizer for Gate {
             while !*open {
                 if cancel.is_cancelled() {
                     self.cancelled.fetch_add(1, Ordering::SeqCst);
+                    drop(open);
+                    let linger = self.linger_ms.load(Ordering::SeqCst) as u64;
+                    std::thread::sleep(Duration::from_millis(linger));
                     return Err(RecError::Cancelled);
                 }
                 open = self
@@ -237,7 +246,9 @@ impl Recognizer for Gate {
     }
 }
 
-/// A recognizer whose backend fails while `failing` is set.
+/// A recognizer whose backend fails while `failing` is set: 1 fails the crop (a crash), 2 says
+/// it cannot read anything right now (the breaker is open). While it fails it reports itself
+/// as `off`, as the llama-server reader does.
 struct Flaky {
     inner: ReplayRecognizer,
     failing: AtomicUsize,
@@ -252,11 +263,17 @@ impl Recognizer for Flaky {
     fn read(&self, job: CropJob, cancel: CancelToken) -> BoxFuture<'_, Result<Reading, RecError>> {
         Box::pin(async move {
             self.tries.fetch_add(1, Ordering::SeqCst);
-            if self.failing.load(Ordering::SeqCst) != 0 {
-                return Err(RecError::Backend("the server crashed".into()));
+            match self.failing.load(Ordering::SeqCst) {
+                0 => self.inner.read_blocking(&job, &cancel),
+                1 => Err(RecError::Backend("the server crashed".into())),
+                _ => Err(RecError::Unavailable("next try in 5 s".into())),
             }
-            self.inner.read_blocking(&job, &cancel)
         })
+    }
+
+    fn status(&self) -> Option<ReaderStatus> {
+        (self.failing.load(Ordering::SeqCst) != 0 && self.tries.load(Ordering::SeqCst) > 0)
+            .then_some(ReaderStatus::Off)
     }
 }
 
@@ -280,6 +297,8 @@ fn the_rest_times_are_the_plans() {
     assert_eq!(t.read_rest, Duration::from_millis(1500));
     assert_eq!(t.gap_grace, Duration::from_secs(120));
     assert_eq!(t.scheduler.pen_settle, Duration::from_millis(300));
+    assert_eq!(t.pen_down_max, Duration::from_secs(30));
+    assert_eq!(t.background_jobs, 32);
 }
 
 /// Ink in, readings written, `typeset.get` shows formulas as math and lines as text, and an
@@ -970,4 +989,527 @@ fn background_pages_are_read_a_little_at_a_time() {
     });
     settle(&b);
     assert_eq!(gate.inner.seen().len(), blocks);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Found in review
+// ---------------------------------------------------------------------------------------------
+
+/// A backend that fails for a while is not the end of reading: its jobs stay, and it reads
+/// again by itself once it is back.
+#[test]
+fn a_failing_backend_keeps_its_jobs_and_comes_back() {
+    let fonts = Fonts::load();
+    let mut pen = Pen::new(&fonts, 21);
+    pen.text("Rekursiv aufzaehlbar", 60.0, 60.0, T);
+    let line = pen.strokes.clone();
+
+    // llama-server does not come up: the breaker is open, nothing can be read right now.
+    let flaky = Arc::new(Flaky {
+        inner: replay(),
+        failing: AtomicUsize::new(2),
+        tries: AtomicUsize::new(0),
+    });
+    let w = reading_world(flaky.clone());
+    let s = w.session();
+    let c = w.course(s, "Kurs");
+    write(&w, s, c.page, &line);
+    wait_for("the backend was tried more than once", || {
+        flaky.tries.load(Ordering::SeqCst) >= 3
+    });
+    // Longer than the status is looked at again: the job must outlive that look.
+    std::thread::sleep(Duration::from_millis(700));
+    assert_eq!(w.core.reader_load().jobs, 1, "the job is kept");
+    assert_eq!(
+        w.core.run(&ReaderStatusGet {}, None).unwrap(),
+        ReaderStatus::Off,
+        "nobody reads right now"
+    );
+    assert_eq!(
+        block_with(&typeset(&w, c.course, c.section), line[0].id()).status,
+        BlockStatus::Reading
+    );
+    // It comes back: the line is read without anybody asking again.
+    flaky.failing.store(0, Ordering::SeqCst);
+    wait_for("the line is read once the backend is back", || {
+        block_with(&typeset(&w, c.course, c.section), line[0].id()).status == BlockStatus::Read
+    });
+    wait_for("the state says so", || {
+        matches!(
+            w.core.run(&ReaderStatusGet {}, None).unwrap(),
+            ReaderStatus::Ready { .. }
+        )
+    });
+}
+
+/// `reader_stop` (the app's exit) ends the running job and lets go of the backend, so
+/// llama-server does not outlive the app.
+#[test]
+fn stopping_the_reader_lets_go_of_the_backend() {
+    let fonts = Fonts::load();
+    let mut pen = Pen::new(&fonts, 23);
+    pen.text("Zustandsmenge", 60.0, 60.0, T);
+    let line = pen.strokes.clone();
+
+    let gate = Gate::closed(replay());
+    let w = reading_world(gate.clone());
+    let s = w.session();
+    let c = w.course(s, "Kurs");
+    write(&w, s, c.page, &line);
+    wait_for("the model works on the line", || gate.started() == 1);
+    w.core.reader_stop();
+    assert_eq!(gate.cancelled.load(Ordering::SeqCst), 1);
+    // Nothing reads any more, and commands go on as before.
+    w.write(s, c.page);
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(gate.started(), 1);
+    assert!(readings(&w, c.page).is_empty());
+    // Only the test and the core's settings still hold the recognizer: the loop and its
+    // scheduler, which would keep llama-server alive, are gone.
+    drop(w);
+    assert_eq!(Arc::strong_count(&gate), 1);
+}
+
+/// Each stroke from another device waits its own time for that device's reading: a page that
+/// is still being written on elsewhere is read line by line, not only once writing stops.
+#[test]
+fn ink_from_another_device_waits_per_line() {
+    let fonts = Fonts::load();
+    let mut pen = Pen::new(&fonts, 25);
+    pen.text("Erste Zeile", 60.0, 60.0, T);
+    let first = pen.strokes.clone();
+    pen.text("Zweite Zeile", 60.0, 240.0, T);
+    let second = pen.strokes[first.len()..].to_vec();
+
+    // The writer has no model; the other device reads for it.
+    let a = World::new();
+    let reader = Arc::new(replay());
+    let b = reading_world(reader.clone());
+    let grace = Duration::from_millis(2500);
+    b.core.set_reader_timing(ReaderTiming {
+        gap_grace: grace,
+        ..fast()
+    });
+    b.core.adopt_account(a.core.account()).unwrap();
+    let s = a.session();
+    let c = a.course(s, "Kurs");
+    write(&a, s, c.page, &first);
+    sync(&a, &b);
+    let arrived = Instant::now();
+    std::thread::sleep(Duration::from_millis(1500));
+    write(&a, s, c.page, &second);
+    sync(&a, &b);
+    wait_for("the first line is read after its own time", || {
+        readings(&b, c.page).len() == 1
+    });
+    // The second line arrived 1.5 s later and still has that long to go.
+    assert!(arrived.elapsed() < grace + Duration::from_millis(1200));
+    let doc = typeset(&b, c.course, c.section);
+    assert_eq!(block_with(&doc, first[0].id()).status, BlockStatus::Read);
+    assert_eq!(block_with(&doc, second[0].id()).status, BlockStatus::Unread);
+    assert_eq!(reader.seen().len(), 1);
+    wait_for("the second line follows", || {
+        readings(&b, c.page).len() == 2
+    });
+}
+
+/// Replacing the reader's settings while jobs wait loses none of them: what the old scheduler
+/// still reports about its jobs says nothing about the new ones.
+#[test]
+fn jobs_survive_a_change_of_the_reader() {
+    let fonts = Fonts::load();
+    let mut pen = Pen::new(&fonts, 27);
+    for n in 0..3 {
+        pen.text(
+            &format!("Zeile {n} hier"),
+            60.0,
+            60.0 + 180.0 * f64::from(n),
+            T,
+        );
+    }
+    let lines = pen.strokes.clone();
+
+    let gate = Gate::closed(replay());
+    let w = reading_world(gate.clone());
+    let s = w.session();
+    let c = w.course(s, "Kurs");
+    write(&w, s, c.page, &lines);
+    wait_for("one line is with the model, two wait", || {
+        gate.started() == 1 && w.core.reader_load().jobs == 3
+    });
+    w.core.set_reader_timing(fast());
+    gate.set(true);
+    wait_for("all three lines are read", || {
+        readings(&w, c.page).len() == 3
+    });
+    settle(&w);
+    assert!(
+        typeset(&w, c.course, c.section)
+            .blocks
+            .iter()
+            .all(|b| b.status == BlockStatus::Read)
+    );
+}
+
+/// A cancelled job that lets go late does not take the job that was queued for the same region
+/// meanwhile with it.
+#[test]
+fn a_late_cancel_does_not_end_the_next_job_of_the_region() {
+    let fonts = Fonts::load();
+    let mut pen = Pen::new(&fonts, 29);
+    pen.text("Berechenbar", 60.0, 60.0, T);
+    let line = pen.strokes.clone();
+
+    let gate = Gate::closed(replay());
+    gate.linger_ms.store(500, Ordering::SeqCst);
+    let w = reading_world(gate.clone());
+    let s = w.session();
+    let c = w.course(s, "Kurs");
+    write(&w, s, c.page, &line);
+    wait_for("the model works on the line", || gate.started() == 1);
+    let region = block_with(&typeset(&w, c.course, c.section), line[0].id()).region;
+    // A stroke goes and comes back: the region is cancelled and then queued again, while the
+    // backend is still letting go of the first job.
+    let last = line[line.len() - 1].id();
+    w.erase(s, c.page, vec![last], Vec::new()).unwrap();
+    wait_for("the job of the region is cancelled", || {
+        gate.cancelled.load(Ordering::SeqCst) == 1
+    });
+    w.undo(s);
+    wait_for("the region is queued again", || {
+        let doc = typeset(&w, c.course, c.section);
+        let b = block_with(&doc, line[0].id());
+        b.region == region && b.status == BlockStatus::Reading
+    });
+    std::thread::sleep(Duration::from_millis(700));
+    gate.set(true);
+    wait_for("the line is read", || {
+        block_with(&typeset(&w, c.course, c.section), line[0].id()).status == BlockStatus::Read
+    });
+    assert_eq!(readings(&w, c.page).len(), 1);
+}
+
+/// A reading a newer client stored in a format this build cannot show is neither read again
+/// nor written over.
+#[test]
+fn a_reading_of_a_newer_format_is_left_alone() {
+    use paigares_doc::loro::LoroValue;
+    use paigares_doc::value::{map_get, map_set};
+
+    let fonts = Fonts::load();
+    let mut pen = Pen::new(&fonts, 31);
+    pen.text("Reduktion", 60.0, 60.0, T);
+    let line = pen.strokes.clone();
+
+    let w = World::new();
+    w.core.set_reader_timing(fast());
+    w.core.reader_start();
+    let s = w.session();
+    let c = w.course(s, "Kurs");
+    write(&w, s, c.page, &line);
+    let block = block_with(&typeset(&w, c.course, c.section), line[0].id()).clone();
+    let region = block.region.unwrap();
+
+    // Another device, on a later version, read the line: format 2, same model, same kernel.
+    let key = page::reading_key(region, &model());
+    let mut newer = serde_json::to_value(foreign_reading(paigares_geom::KERNEL)).unwrap();
+    newer["v"] = 2.into();
+    newer["spans"] = serde_json::json!([[0, 4]]);
+    let newer = LoroValue::from(newer);
+    let bytes = w
+        .core
+        .replicas()
+        .export(c.page, &VersionVector::default())
+        .unwrap();
+    let other = LoroDoc::new();
+    other.import(&bytes).unwrap();
+    let base = other.oplog_vv();
+    other.set_peer_id(778).unwrap();
+    ensure_peer(&other, w.core.account().user, w.id()).unwrap();
+    map_set(&other, page::READINGS, &key, Some(&newer)).unwrap();
+    other.commit();
+    let update = other.export(ExportMode::updates(&base)).unwrap();
+    assert_eq!(
+        w.core.sync_import(c.page, &update),
+        Imported::Applied { changed: true }
+    );
+
+    let reader = Arc::new(replay());
+    w.core.set_reader(reader.clone(), &model(), 1);
+    std::thread::sleep(Duration::from_millis(400));
+    settle(&w);
+    // Asking for it does not change that either.
+    w.core
+        .run(
+            &ReadingRetry {
+                page: c.page,
+                anchor: Some(block.strokes[0]),
+            },
+            None,
+        )
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    settle(&w);
+    assert!(reader.seen().is_empty(), "the region has its reading");
+    let bytes = w
+        .core
+        .replicas()
+        .export(c.page, &VersionVector::default())
+        .unwrap();
+    let now = LoroDoc::new();
+    now.import(&bytes).unwrap();
+    assert_eq!(map_get(&now, page::READINGS, &key), Some(newer));
+}
+
+/// Strokes hold the reader back also after a pen helper reported a contact once and then fell
+/// silent (switched off, or the person writes with a finger): a job that is already queued
+/// does not start right after a stroke.
+#[test]
+fn strokes_count_as_the_pen_after_the_helper_fell_silent() {
+    let fonts = Fonts::load();
+    let mut pen = Pen::new(&fonts, 33);
+    pen.text("Kontextfrei", 60.0, 60.0, T);
+    let first = pen.strokes.clone();
+    pen.text("Regulaer", 60.0, 520.0, T);
+    let second = pen.strokes[first.len()..].to_vec();
+
+    let gate = Gate::closed(replay());
+    let w = World::new();
+    let settle_time = Duration::from_millis(1500);
+    w.core.set_reader_timing(ReaderTiming {
+        read_rest: Duration::from_millis(40),
+        scheduler: SchedulerConfig {
+            pen_settle: settle_time,
+            ..fast().scheduler
+        },
+        ..fast()
+    });
+    w.core.set_reader(gate.clone(), &model(), 1);
+    w.core.reader_start();
+    let s = w.session();
+    let c = w.course(s, "Kurs");
+    // The helper reports one contact, then nothing more.
+    w.core.pen(true);
+    w.core.pen(false);
+    std::thread::sleep(settle_time + Duration::from_millis(200));
+    // Two lines: the model hangs on the first, the second waits in the queue.
+    write(&w, s, c.page, &first);
+    wait_for("the model works on the first line", || gate.started() == 1);
+    write(&w, s, c.page, &second);
+    wait_for("the second line waits behind it", || {
+        w.core.reader_load().jobs == 2
+    });
+    std::thread::sleep(settle_time);
+    // A stroke arrives without the helper, and the model lets go of the first line right
+    // then: the pen has just lifted, so the second job must not start yet.
+    let written = Instant::now();
+    w.write(s, c.page);
+    gate.set(true);
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(
+        written.elapsed() < settle_time,
+        "the machine is too slow for this test"
+    );
+    assert_eq!(gate.started(), 1, "a job started right after a stroke");
+    wait_for("the second line is read after the pen rested", || {
+        gate.started() >= 2
+    });
+    assert!(written.elapsed() >= settle_time);
+}
+
+/// A contact whose end is never reported stops reading only for a while.
+#[test]
+fn a_lost_lift_does_not_stop_reading_for_ever() {
+    let fonts = Fonts::load();
+    let mut pen = Pen::new(&fonts, 35);
+    pen.text("Akzeptierend", 60.0, 60.0, T);
+    let line = pen.strokes.clone();
+
+    let reader = Arc::new(replay());
+    let w = World::new();
+    w.core.set_reader_timing(ReaderTiming {
+        pen_down_max: Duration::from_millis(400),
+        ..fast()
+    });
+    w.core.set_reader(reader.clone(), &model(), 1);
+    w.core.reader_start();
+    let s = w.session();
+    let c = w.course(s, "Kurs");
+    settle(&w);
+    // The pen goes down and its lift is lost (the window closed under it).
+    w.core.pen(true);
+    write(&w, s, c.page, &line);
+    wait_for("the line is read once the contact timed out", || {
+        readings(&w, c.page).len() == 1
+    });
+}
+
+/// Pages that wait for room in the queue are all looked at, also when one of them has nothing
+/// to read any more.
+#[test]
+fn the_backlog_never_stalls() {
+    let fonts = Fonts::load();
+    // Five pages: one with four lines, four with one line each.
+    let mut pages: Vec<Vec<synth::Stroke>> = Vec::new();
+    let mut pen = Pen::new(&fonts, 37);
+    for n in 0..4 {
+        pen.text(
+            &format!("Zeile {n} hier"),
+            60.0,
+            60.0 + 180.0 * f64::from(n),
+            T,
+        );
+    }
+    pages.push(pen.strokes.clone());
+    for n in 0..4 {
+        let from = pen.strokes.len();
+        pen.text(&format!("Seite {n}"), 60.0, 60.0, T);
+        pages.push(pen.strokes[from..].to_vec());
+    }
+
+    let a = World::new();
+    let gate = Gate::closed(replay());
+    let b = reading_world(gate.clone());
+    b.core.set_reader_timing(ReaderTiming {
+        gap_grace: Duration::from_millis(300),
+        background_jobs: 2,
+        ..fast()
+    });
+    b.core.adopt_account(a.core.account()).unwrap();
+    let s = a.session();
+    let c = a.course(s, "Kurs");
+    write(&a, s, c.page, &pages[0]);
+    for strokes in &pages[1..] {
+        let new_page = NewPage {
+            course: c.course,
+            section: c.section,
+        };
+        a.add_to(
+            s,
+            DocId(a.id()),
+            Some(new_page),
+            strokes.iter().map(record).collect(),
+        )
+        .unwrap();
+    }
+    sync(&a, &b);
+    wait_for("two jobs are queued and the other pages wait", || {
+        let load = b.core.reader_load();
+        gate.started() == 1 && load.jobs == 2 && load.waiting >= 3
+    });
+    // The course goes to the trash: none of the waiting pages has anything to read now.
+    let sb = b.session();
+    b.core
+        .run(
+            &CourseTrash {
+                session: sb,
+                course: c.course,
+            },
+            None,
+        )
+        .unwrap();
+    gate.set(true);
+    settle(&b);
+    assert_eq!(b.core.reader_load().waiting, 0);
+}
+
+/// Readings that cannot be saved (a full disk) are kept and saved later: the model is not asked
+/// again, and the windows hear of them when they are in.
+#[test]
+fn readings_wait_for_a_disk_that_is_full() {
+    let fonts = Fonts::load();
+    let mut pen = Pen::new(&fonts, 39);
+    pen.text("Speicherband", 60.0, 60.0, T);
+    let line = pen.strokes.clone();
+
+    let gate = Gate::closed(replay());
+    let w = reading_world(gate.clone());
+    let s = w.session();
+    let c = w.course(s, "Kurs");
+    write(&w, s, c.page, &line);
+    wait_for("the model works on the line", || gate.started() == 1);
+    wait_for("the block shows that it is being read", || {
+        block_with(&typeset(&w, c.course, c.section), line[0].id()).status == BlockStatus::Reading
+    });
+    let seen = course_events(&w, c.course);
+    w.backing
+        .fail_always(Some(paigares_core::BackingError::Other("disk full".into())));
+    gate.set(true);
+    wait_for("the model answered", || gate.inner.seen().len() == 1);
+    std::thread::sleep(Duration::from_millis(450));
+    // Not saved, so not shown: the block still waits, and nothing was announced.
+    assert!(readings(&w, c.page).is_empty());
+    assert_eq!(
+        block_with(&typeset(&w, c.course, c.section), line[0].id()).status,
+        BlockStatus::Reading
+    );
+    assert!(seen.lock().unwrap().is_empty());
+    assert_eq!(
+        w.core.reader_load().waiting,
+        1,
+        "one reading waits to be saved"
+    );
+
+    w.backing.fail_always(None);
+    wait_for("the reading is saved once the disk has room", || {
+        readings(&w, c.page).len() == 1
+    });
+    settle(&w);
+    assert_eq!(
+        block_with(&typeset(&w, c.course, c.section), line[0].id()).status,
+        BlockStatus::Read
+    );
+    assert_eq!(gate.inner.seen().len(), 1, "the model was not asked again");
+    assert!(seen.lock().unwrap().iter().any(
+        |e| matches!(e, Event::ReadingsChanged { page, session: None, .. } if *page == c.page)
+    ));
+}
+
+/// A reading no page would take is given up on, not asked for again and again.
+#[test]
+fn a_reading_that_breaks_the_stored_form_is_given_up_on() {
+    /// Answers every crop with four alternatives; a stored reading holds at most three.
+    struct TooMany(AtomicUsize);
+    impl Recognizer for TooMany {
+        fn info(&self) -> RecognizerInfo {
+            ReplayRecognizer::new(&model()).info()
+        }
+        fn read(&self, _: CropJob, _: CancelToken) -> BoxFuture<'_, Result<Reading, RecError>> {
+            Box::pin(async move {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                let alt = |text: &str| paigares_recognize::Alt {
+                    text: text.into(),
+                    conf: 10,
+                };
+                Ok(Reading {
+                    text: "Wort".into(),
+                    conf: 90,
+                    token_conf: vec![90],
+                    alts: vec![alt("a"), alt("b"), alt("c"), alt("d")],
+                    ms: 1,
+                })
+            })
+        }
+    }
+    let fonts = Fonts::load();
+    let mut pen = Pen::new(&fonts, 41);
+    pen.text("Bandalphabet", 60.0, 60.0, T);
+    let line = pen.strokes.clone();
+
+    let odd = Arc::new(TooMany(AtomicUsize::new(0)));
+    let w = reading_world(odd.clone());
+    let s = w.session();
+    let c = w.course(s, "Kurs");
+    write(&w, s, c.page, &line);
+    wait_for("the block is given up on", || {
+        block_with(&typeset(&w, c.course, c.section), line[0].id()).status
+            == BlockStatus::Unreadable
+    });
+    std::thread::sleep(Duration::from_millis(700));
+    settle(&w);
+    assert_eq!(odd.0.load(Ordering::SeqCst), 1, "asked once");
+    assert!(readings(&w, c.page).is_empty());
+    // Other writes of the same moment are not held up by it.
+    let id = w.write(s, c.page);
+    assert!(w.ids_on(c.page).contains(&id));
 }
