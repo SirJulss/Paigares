@@ -51,7 +51,7 @@ fn requests(w: &World) -> Vec<(&'static str, Value)> {
     let s = w.session();
     let c = w.course(s, "Theoretische Informatik");
     let stroke = w.write(s, c.page);
-    let anchor: Vec<StrokeId> = vec![stroke];
+    let anchor: StrokeId = stroke;
     fn entry<O: Operation>(request: &O) -> (&'static str, Value) {
         (O::NAME, serde_json::to_value(request).unwrap())
     }
@@ -64,28 +64,29 @@ fn requests(w: &World) -> Vec<(&'static str, Value)> {
         entry(&ReadingAccept {
             session: s,
             page: c.page,
-            anchor: anchor.clone(),
+            anchor,
+            text: r"\frac{1}{3}".into(),
         }),
         entry(&ReadingCorrect {
             session: s,
             page: c.page,
-            anchor: anchor.clone(),
+            anchor,
             text: r"\frac{1}{2}".into(),
         }),
         entry(&ReadingCorrectSame {
             session: s,
             page: c.page,
-            anchor: anchor.clone(),
+            anchor,
         }),
         entry(&ReadingSetType {
             session: s,
             page: c.page,
-            anchor: anchor.clone(),
+            anchor,
             block_type: BlockType::Code,
         }),
         entry(&ReadingRetry {
             page: c.page,
-            anchor,
+            anchor: Some(anchor),
         }),
         entry(&ReaderStatusGet {}),
         entry(&ReaderDownload {}),
@@ -216,7 +217,12 @@ fn test3_operations_check_their_arguments_before_they_answer() {
         ),
         (
             "reading.accept",
-            json!({"session": s, "page": c.page, "anchor": ["not-an-id"]}),
+            json!({"session": s, "page": c.page, "anchor": "not-an-id", "text": "x"}),
+        ),
+        // A block is named by one stroke, not by a list (review of PR 49).
+        (
+            "reading.accept",
+            json!({"session": s, "page": c.page, "anchor": [w.id()], "text": "x"}),
         ),
     ] {
         let e = w.core.call(name, &args).unwrap_err();
@@ -227,7 +233,7 @@ fn test3_operations_check_their_arguments_before_they_answer() {
         .core
         .call(
             "reading.set_type",
-            &json!({"session": s, "page": c.page, "anchor": [], "block_type": "karnaugh_map"}),
+            &json!({"session": s, "page": c.page, "anchor": w.id(), "block_type": "karnaugh_map"}),
         )
         .unwrap_err();
     assert_eq!(e.code, ErrorCode::NotImplemented);

@@ -1837,7 +1837,7 @@ mod tests {
 
         let call = Call::decode(
             "reading.correct",
-            json!({"session": sid(), "page": doc(1), "anchor": [StrokeId(Id::from_u128(5))], "text": "x^2"}),
+            json!({"session": sid(), "page": doc(1), "anchor": StrokeId(Id::from_u128(5)), "text": "x^2"}),
         )
         .unwrap();
         assert!(matches!(call, Call::ReadingCorrect(ref c) if c.text == "x^2"));

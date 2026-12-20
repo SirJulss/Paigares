@@ -21,9 +21,9 @@ Readings and corrections are synced data of the page document (ADR-0011), plain 
 | `readings` | `<region hash, 32 lower-case hex>/<model id>` | `ReadingV1 {v: 1, text, conf, tok, alts, model, prompt, kernel, kind, lang, by, at, ms}` |
 | `corrections` | `<op>:<smallest anchor stroke id>:<correction id>` | `{anchor: {strokes, bbox, hash}, payload, by, at}` |
 
-- **`ReadingV1`:** `text` at most 16 KiB; `conf` and every entry of `tok` 0 to 100; `tok` at most 1024 entries; at most 3 `alts {text, conf}`; `model` 1 to 64 of `a-z 0-9 . _ -` and the same as in the key; `kind` line, math, label or code; `lang` de, en or de+en; `by` is `server` or `device:<device id>`. A token below 75 makes the reading uncertain.
-- **Corrections:** ops `reading {text}`, `type {block_type}` and `ink_only {}`; the op's fields are the `payload`. Of several corrections with the same op on the same anchor stroke the newest counts (by `at`, then the greater correction id); the others stay in the page. The anchor's strokes are sorted, 1 to 4096; the key names the smallest.
-- **Forward compatibility:** unknown fields are ignored. A reading with a greater `v` and a correction with an unknown op stay in the page untouched (up to 256 KiB each) and are not shown. A new `kind` or `lang` raises `v`.
+- **`ReadingV1`:** `text` at most 16 KiB; `conf` and every entry of `tok` 0 to 100; `tok` at most 1024 entries; at most 3 `alts {text, conf}`; `model` 1 to 64 of `a-z 0-9 . _ -` and the same as in the key; `kind` line, math, label or code; `lang` de, en or de+en; `by` is `server` or `device:<device id>`; `at` at most 2^53 − 1. A token below 75 makes the reading uncertain.
+- **Corrections:** ops `reading {text}`, `type {block_type}` and `ink_only {}`; the op's fields are the `payload`. Of several corrections with the same op on the same anchor stroke the newest counts (by `at`, then the greater correction id); the others stay in the page. A writer never trusts its clock alone: `at` is the later of now and one more than the newest `at` it supersedes (`page::correction_time`), so a correction made later wins from a device whose clock runs behind. The anchor's strokes are sorted, 1 to 4096 (of a larger block the smallest ones, `Anchor::new`); the key names the smallest.
+- **Forward compatibility:** unknown fields are ignored. A reading with a greater `v` and a correction with an unknown op stay in the page untouched and are not shown. No reading and no correction is larger than 256 KiB, unknown fields included. A new `kind` or `lang` raises `v`.
 - **Which text a block shows:** a `reading` correction beats the reading of the highest-ranked model (`models/manifest.toml`), which beats the newest. A reading counts only while a block has its region hash.
 
 ## 2. The typeset document
@@ -35,14 +35,14 @@ Readings and corrections are synced data of the page document (ADR-0011), plain 
 | Field | Meaning |
 | --- | --- |
 | `key` | Stable while the block's smallest stroke and type stay; unique in the document; opaque |
-| `strokes`, `bbox` | The handwriting behind the block: the UI highlights these strokes, draws the ink crop from them, and passes `strokes` as the `anchor` of a `reading.*` command. Empty for a slide |
+| `strokes`, `bbox` | The handwriting behind the block: the UI highlights these strokes and draws the ink crop from them. The first stroke (the smallest id) is the `anchor` of a `reading.*` command. Empty for a slide |
 | `region` | The region hash of the strokes; absent for a slide |
 | `status` | See below |
 | `content` | `{kind: "text", inlines: [{kind: "text", text} or {kind: "math", tex}]}`, `{kind: "math", tex, display}`, `{kind: "ink"}` or `{kind: "slide", background}` |
 | `tok_conf` | Confidence per token of the shown reading; empty without one or after a correction |
 | `uncertain` | Spans `{start, end}` of the source text in UTF-16 code units, for the dotted underline. Empty when the reading has no positions: underline the whole block while it is `uncertain` |
 | `alts` | Up to 3 alternatives `{text, conf}`, best first |
-| `origin` | `{model?, at, corrected, ink_changed}`: where the shown text comes from; `ink_changed` is the hint "Handschrift seit deiner Korrektur geändert" |
+| `origin` | `{model?, at, corrected}`: where the shown text comes from |
 
 The source text of a block is the LaTeX of a formula, or for text the pieces in order with inline formulas in `$…$`; a correction edits it.
 
@@ -53,21 +53,22 @@ The source text of a block is the LaTeX of a formula, or for text the pieces in 
 | `read` | typeset text; every token is above the threshold | typeset |
 | `uncertain` | typeset text with a dotted underline | ink, until confirmed |
 | `confirmed` | typeset text; also slides and blocks marked ink only | its content |
+| `stale` | the corrected text with the hint "Handschrift seit deiner Korrektur geändert": the ink changed after the correction | ink, until confirmed or corrected again |
 | `parse_error` | ink with a solid underline; `content` holds the reading KaTeX rejects | ink |
 | `unreadable` | ink; the reader gave up after its retries | ink |
 
-`uncertain` and `parse_error` are the readings to check ("7 Lesarten prüfen", and `unchecked` of `export.info`).
+`uncertain`, `parse_error` and `stale` are the readings to check ("7 Lesarten prüfen", and `unchecked` of `export.info`).
 
 ## 3. Operations
 
 | Name | Kind | Request → response | Undo | Errors |
 | --- | --- | --- | --- | --- |
 | `typeset.get` | query | `{course, section}` → `Doc` | – | `not_found`: `error.course_not_found`, `error.section_not_found` |
-| `reading.accept` | command | `{session, page, anchor}` → `Applied` | yes | `not_found`: `error.page_not_found`, `error.block_not_found`; `conflict`: `error.reading_missing` |
-| `reading.correct` | command | `{session, page, anchor, text}` → `{same_count, undo}` | yes | as above; `bad_request`: `error.reading_too_long` |
-| `reading.correct_same` | command | `{session, page, anchor}` → `{count, undo}` | yes, one step | as `reading.accept` |
-| `reading.set_type` | command | `{session, page, anchor, block_type}` → `Applied` | yes | as `reading.accept` |
-| `reading.retry` | command | `{page, anchor}` → `null` | no | `not_found`: `error.page_not_found` |
+| `reading.accept` | command | `{session, page, anchor, text}` → `Applied` | yes | `not_found`: `error.page_not_found`, `error.block_not_found`; `conflict`: `error.reading_missing`, `error.reading_changed` |
+| `reading.correct` | command | `{session, page, anchor, text}` → `{same_count, undo}` | yes | `not_found` as above; `bad_request`: `error.reading_too_long` |
+| `reading.correct_same` | command | `{session, page, anchor}` → `{count, undo}` | yes, one step | `not_found` as above |
+| `reading.set_type` | command | `{session, page, anchor, block_type}` → `Applied` | yes | `not_found` as above |
+| `reading.retry` | command | `{page, anchor?}` → `null` | no | `not_found`: `error.page_not_found`, `error.block_not_found` |
 | `reader.status` | query | `{}` → `ReaderStatus` | – | – |
 | `reader.download` | command | `{}` → `null` | no | – |
 | `export.info` | query | `{course, section}` → `{course_title, section, paper, pages, unchecked}` | – | `not_found` as `typeset.get` |
@@ -76,8 +77,8 @@ The source text of a block is the LaTeX of a formula, or for text the pieces in 
 | `export.cancel` | command | `{job}` → `null` | no | – |
 | `export.read` | query, bytes out | `{job, offset, len}` → bytes | – | `not_found`: `error.export_not_found` |
 
-- **`anchor`** is the list of a block's member strokes as `typeset.get` answered them (1 to 4096). The core builds the stored anchor (box and region hash) itself. For `reading.retry` an empty list means every unreadable block of the page.
-- **`reading.accept`** (Übernehmen) stores the shown text as a `reading` correction, so a confirmed reading is a pair of strokes and LaTeX like a corrected one. **`reading.correct`** is used for an alternative and for "LaTeX bearbeiten"; the UI saves only a source KaTeX parses. Its `same_count` is the number of other blocks of the course that show the replaced reading; **`reading.correct_same`** fixes them all in one undo step. **`reading.set_type`** is "Lesen als…".
+- **`anchor`** is one stroke: the smallest member stroke of the block, the first of `Block.strokes`. The core finds the block that holds it now and builds the stored anchor (strokes, box and region hash) itself, so a block of any size can be named. Without `anchor`, `reading.retry` means every unreadable block of the page.
+- **`reading.accept`** (Übernehmen) stores the shown text as a `reading` correction, so a confirmed reading is a pair of strokes and LaTeX like a corrected one. It carries the source text the person saw; when the block shows another text by now (a reading arrived since), the answer is `error.reading_changed` and the UI reloads, so nothing is confirmed unseen. It also settles a `stale` block for the ink as it is. **`reading.correct`** is used for an alternative and for "LaTeX bearbeiten"; the UI saves only a source KaTeX parses. Its `same_count` is the number of other blocks of the course that show the replaced reading; **`reading.correct_same`** fixes them all in one undo step. **`reading.set_type`** is "Lesen als…".
 - **`ReaderStatus`** is tagged by `state`: `off` (the setting is "Aus", or nobody can read), `no_model {model, size}`, `downloading {model, done, size}`, `starting`, `ready {model, server}`, `offline` (the home server reads and cannot be reached).
 - **Export.** `export.choose` comes first: in the desktop app it opens the system save dialog and answers when the person closed it, with a single-use grant `{kind: "file", token}` (the UI never names a path, ADR-0017); without a dialog it answers `{kind: "memory", name}` at once. `export.run` starts the job and answers at once; one export runs at a time. `pages` are exported in the section's order. For a target in memory the UI reads the file with `export.read` (ranges of at most 4 MiB) and hands it to the browser's download.
 - **`ExportFormat`** on the surface: `study_pdf`, `ink_pdf`, `png` (one page: a PNG; several: a zip) and `tex_zip`.
@@ -89,7 +90,7 @@ The source text of a block is the LaTeX of a formula, or for text the pieces in 
 | Event (`type`) | Topic | Meaning |
 | --- | --- | --- |
 | `readings_changed {course, section, page, session?}` | course | Readings or corrections of the page changed, or the reader started or ended work on it: reload `typeset.get`, never while the pen is down. On the course topic, so one subscription covers every page of the lecture |
-| `reader_changed {status}` | reader | The reader's state changed, also during a download |
+| `reader_changed {status}` | reader | The reader's state changed: a download got on, the reader started or went, or the setting `reader` changed what `reader.status` answers (then `readings_changed` follows for the pages concerned) |
 | `export_progress {job, done, total}` | exports | Pages done |
 | `export_done {job, format, name, pages, skipped, size}` | exports | The file is written; `skipped` lists page numbers that could not be drawn |
 | `export_failed {job, format, reason, error}` | exports | `reason` is `cancelled` (no message), `write`, `typeset` or `other`; nothing is left behind |
@@ -100,7 +101,7 @@ The source text of a block is the LaTeX of a formula, or for text the pieces in 
 
 ## 6. MockBackend
 
-`typeset.get` cuts the ink of a page into blocks by blank bands and gives each a reading from a fixed list (`typeset-demo.ts`); corrections are kept with undo; new ink is "being read" for 1.5 s while somebody listens to the course; an export counts its pages and keeps a small placeholder file. In the demo data the newest lecture of the first course has 7 uncertain readings, 3 of them the same wrong one.
+`typeset.get` cuts the ink of a page into blocks by blank bands and gives each a reading from a fixed list (`typeset-demo.ts`); corrections are kept with undo, and one whose block gets new ink becomes `stale`; new ink is "being read" for 1.5 s while somebody listens to the course; an export counts its pages and keeps a small placeholder file. In the demo data the newest lecture of the first course has 7 uncertain readings, 3 of them the same wrong one.
 
 | `?mock=` | State |
 | --- | --- |
