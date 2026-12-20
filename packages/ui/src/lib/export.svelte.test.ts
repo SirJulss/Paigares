@@ -1,0 +1,178 @@
+// The export job of a window (lib/export.svelte.ts) against a scripted core: the file names by
+// format, the save dialog before the job, Abbrechen before the core named the job, and the
+// end of a job in a toast or an error card, never written while the pen is down.
+
+import type { ApiEvent, Backend, OpName, Req, Res, Topic } from '@paigares/api';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { app } from './app.svelte';
+import { exports, fileStem, savedText, type ExportRequest } from './export.svelte';
+import { toasts } from './toast.svelte';
+
+const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+/** A core whose answers the test writes; it notes every call and can send events. */
+class Scripted implements Backend {
+  calls: { op: string; args: unknown }[] = [];
+  answers: Partial<Record<string, (args: unknown) => unknown>> = {};
+  #listeners: ((event: ApiEvent) => void)[] = [];
+
+  async call<K extends OpName>(name: K, args: Req<K>): Promise<Res<K>> {
+    this.calls.push({ op: name, args });
+    const answer = this.answers[name];
+    if (!answer) throw new Error(`no answer for ${name}`);
+    return (await answer(args)) as Res<K>;
+  }
+
+  events(_topics: Topic[], onEvent: (event: ApiEvent) => void): () => void {
+    this.#listeners.push(onEvent);
+    return () => (this.#listeners = this.#listeners.filter((l) => l !== onEvent));
+  }
+
+  emit(event: ApiEvent) {
+    for (const l of this.#listeners) l(event);
+  }
+}
+
+const request: ExportRequest = {
+  course: 'c',
+  section: 's',
+  pages: ['p1', 'p2'],
+  numbers: [1, 2],
+  format: 'ink_pdf',
+  stem: 'Theoretische Informatik, Vorlesung 8',
+  section_name: 'Vorlesung 8',
+};
+
+describe('file names and the saved toast', () => {
+  // The unit tests run in the base locale, English; the e2e specs check the German names.
+  it('name the format and, for one image, its page', () => {
+    const stem = 'ThI, Lecture 8';
+    expect(fileStem({ format: 'study_pdf', stem, numbers: [1, 2] })).toBe(stem);
+    expect(fileStem({ format: 'ink_pdf', stem, numbers: [1] })).toBe(`${stem}, handwriting`);
+    expect(fileStem({ format: 'png', stem, numbers: [3] })).toBe(`${stem}, page 3`);
+    expect(fileStem({ format: 'png', stem, numbers: [1, 3] })).toBe(`${stem}, pages`);
+    expect(fileStem({ format: 'tex_zip', stem, numbers: [1] })).toBe(`${stem}, LaTeX`);
+    expect(savedText('png', 'x.zip', 3)).toBe('3 images saved: x.zip');
+    expect(savedText('ink_pdf', 'x.pdf', 3)).toBe('PDF saved: x.pdf');
+  });
+});
+
+describe('the job', () => {
+  let core: Scripted;
+
+  beforeEach(() => {
+    core = new Scripted();
+    app.backend = core;
+    exports.phase = undefined;
+  });
+
+  afterEach(() => {
+    app.pen.set(false);
+    toasts.dismiss();
+  });
+
+  it('asks for the file first and runs nothing when the dialog is closed', async () => {
+    core.answers['export.choose'] = () => ({ choice: 'cancelled' });
+    expect(await exports.start(request)).toBe('cancelled');
+    expect(core.calls.map((c) => c.op)).toEqual(['export.choose']);
+    expect(exports.phase).toBeUndefined();
+  });
+
+  it('stops a job whose Abbrechen came before the core named it', async () => {
+    // Regression: Abbrechen while `export.run` was still on its way did nothing, and the file
+    // was written anyway.
+    let answer: (value: unknown) => void = () => {};
+    core.answers['export.choose'] = () => ({
+      choice: 'target',
+      target: { kind: 'file', token: 't' },
+      name: 'x.pdf',
+    });
+    core.answers['export.run'] = () => new Promise((resolve) => (answer = resolve));
+    core.answers['export.cancel'] = () => null;
+    const started = exports.start(request);
+    await tick();
+    expect(exports.phase?.kind).toBe('running');
+    await exports.cancel();
+    answer({ job: 'j1' });
+    expect(await started).toBe('started');
+    expect(core.calls.at(-1)).toEqual({ op: 'export.cancel', args: { job: 'j1' } });
+    core.emit({
+      type: 'export_failed',
+      job: 'j1',
+      format: 'ink_pdf',
+      reason: 'cancelled',
+      error: { code: 'conflict', msg_key: 'error.cancelled', retryable: false },
+    });
+    await tick();
+    expect(exports.phase).toBeUndefined();
+    expect(toasts.current).toBeUndefined();
+  });
+
+  it('holds progress under the pen and shows it at the lift, once', async () => {
+    core.answers['export.choose'] = () => ({
+      choice: 'target',
+      target: { kind: 'file', token: 't' },
+      name: 'x.pdf',
+    });
+    core.answers['export.run'] = () => ({ job: 'j2' });
+    await exports.start(request);
+    app.pen.set(true);
+    core.emit({ type: 'export_progress', job: 'j2', done: 1, total: 2 });
+    core.emit({ type: 'export_progress', job: 'j2', done: 2, total: 2 });
+    await tick();
+    expect(exports.phase).toMatchObject({ done: 0 });
+    app.pen.set(false);
+    await tick();
+    expect(exports.phase).toMatchObject({ kind: 'running', done: 2, total: 2 });
+  });
+
+  it('ends in an error card for a write failure, and Erneut versuchen asks for the file again', async () => {
+    core.answers['export.choose'] = () => ({
+      choice: 'target',
+      target: { kind: 'file', token: 't' },
+      name: 'x.pdf',
+    });
+    core.answers['export.run'] = () => ({ job: 'j3' });
+    await exports.start(request);
+    core.emit({
+      type: 'export_failed',
+      job: 'j3',
+      format: 'ink_pdf',
+      reason: 'write',
+      error: { code: 'internal', msg_key: 'error.internal', retryable: true },
+    });
+    await tick();
+    expect(exports.phase).toMatchObject({ kind: 'failed', reason: 'write' });
+    core.calls = [];
+    core.answers['export.choose'] = () => ({ choice: 'cancelled' });
+    expect(await exports.retry()).toBe('cancelled');
+    // Closing the dialog again keeps the card, so the person can try once more.
+    expect(exports.phase).toMatchObject({ kind: 'failed', reason: 'write' });
+    expect(core.calls.map((c) => c.op)).toEqual(['export.choose']);
+  });
+
+  it('says the file is saved, or which pages could not be drawn', async () => {
+    core.answers['export.choose'] = () => ({
+      choice: 'target',
+      target: { kind: 'file', token: 't' },
+      name: 'x.pdf',
+    });
+    core.answers['export.run'] = () => ({ job: 'j4' });
+    await exports.start(request);
+    core.emit({
+      type: 'export_done',
+      job: 'j4',
+      format: 'ink_pdf',
+      name: 'x.pdf',
+      pages: 2,
+      skipped: [7],
+      size: 10,
+    });
+    await tick();
+    expect(exports.phase).toBeUndefined();
+    expect(toasts.current?.message).toBe(
+      'Page 7 could not be drawn. The other pages were exported.',
+    );
+    expect(toasts.current?.error).toBe(true);
+  });
+});
