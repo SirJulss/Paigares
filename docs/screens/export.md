@@ -5,7 +5,7 @@
 | Id | `export` |
 | Milestone | Test 3 (31 December 2026), which brings the Lern-PDF, the Handschrift-PDF and the LaTeX project (plan, "Releases statt großem Wurf"); the image export and the page selection are the owner's decision of 19 December 2026 |
 | Scope tier | v1 (plan, "Umfang": "Lern-PDF, Handschrift-PDF, LaTeX-Projekt, Abgabe-PDF, Formel kopieren" and the new row "Export als Bild (PNG), Seitenauswahl mit Vorschaubildern") |
-| Spec status | draft |
+| Spec status | built for Test 3 on the MockBackend (`packages/ui/src/components/ExportSheet.svelte`, `ExportCard.svelte`, `lib/export.svelte.ts`); the writers follow with `crates/export` |
 | Beauty tier | rare (bar 8): every action on the surface is W or R (ADR-0036); it never blocks a release, and open findings become issues |
 | Depends on | `editor` (the entry in ⋮); `latex-panel` (confirmed readings decide LaTeX or ink); the export backends (`crates/export`: Typst, krilla, the LaTeX writer); the page thumbnail painter of `course` (`packages/ink/src/thumbs`) |
 
@@ -25,7 +25,7 @@ Skills: `vectorlab-ux-skills:page-patterns`, `vectorlab-ux-skills:surfaces`.
      - Lern-PDF: "Reinschrift mit Gliederung. Ungeprüftes erscheint als Handschrift."
      - Handschrift-PDF: "Deine Tinte auf dem Papier, Folien darunter."
      - Bild (PNG): "Eine Bilddatei pro Seite."
-     - LaTeX-Projekt: "ZIP mit main.tex, kompiliert auf Overleaf."
+     - LaTeX-Projekt: "ZIP mit den LaTeX-Dateien, kompiliert auf Overleaf." (built: the glossary avoids "TeX" as a word, so `main.tex` left the hint)
 
      The last format used is preselected (remembered per device); the first time it is the Lern-PDF. Abgabe-PDF appears only on an Übungsblatt (0.6), LaTeX-PDF only with a home server running `latexd` (mode a; later than Test 3).
   3. **Seiten:** at the top the checkbox "Alles exportieren" (the owner's words; tri-state: checked, mixed, empty) and to its trailing side the count "12 von 12 Seiten". Below it the page thumbnails in a grid (3 columns in the slide-over, 2 on compact), each the page's thumbnail with its number under it and a checkbox in its corner; tapping the thumbnail toggles it; all pages are selected when the surface opens. Shift-click selects a range. The grid scrolls inside the surface; above 50 pages it stays one grid (thumbnails are not list rows, E3 does not apply), painted lazily as they scroll into view.
@@ -113,7 +113,7 @@ Skills: `design:ux-copy`, then `unslop:unslop` on both languages. Proposed keys 
 | `export_study_pdf`, `export_study_pdf_hint` | Lern-PDF; Reinschrift mit Gliederung. Ungeprüftes erscheint als Handschrift. | Study PDF; Typeset with an outline. Unchecked parts appear as handwriting. | |
 | `export_ink_pdf`, `export_ink_pdf_hint` | Handschrift-PDF; Deine Tinte auf dem Papier, Folien darunter. | Handwriting PDF; Your ink on the paper, with slides underneath. | |
 | `export_png`, `export_png_hint` | Bild (PNG); Eine Bilddatei pro Seite. | Image (PNG); One image file per page. | |
-| `export_latex`, `export_latex_hint` | LaTeX-Projekt; ZIP mit main.tex, kompiliert auf Overleaf. | LaTeX project; ZIP with main.tex, compiles on Overleaf. | |
+| `export_latex`, `export_latex_hint` | LaTeX-Projekt; ZIP mit den LaTeX-Dateien, kompiliert auf Overleaf. | LaTeX project; ZIP with the LaTeX files, compiles on Overleaf. | the glossary avoids "TeX" as a word (`main.tex`) |
 | `export_pages` | Seiten | Pages | group label |
 | `export_all` | Alles exportieren | Export everything | the owner's words; tri-state checkbox |
 | `export_empty` | In Vorlesung {number} steht noch nichts. Schreib zuerst etwas, dann kannst du sie exportieren. | Lecture {number} is still empty. Write something first, then you can export it. | `page.empty` |
@@ -154,7 +154,7 @@ Checks: du-form; buttons name the result ("PDF exportieren"); no "OK"; no middle
 | `export.cancel` | Abbrechen / Cancel | x | Esc on the card | W | context | context | context | an export runs |
 | `export.retry` | Erneut versuchen / Try again | rotate-cw | – | R | context | context | context | after a write failure |
 
-Controls on the surface: Schließen, the format group (4 segments count as 4), Alles exportieren, the primary button, and Zuerst prüfen when it shows: 7 to 8; the thumbnails are list content (`data-place="row"`). Budget ≤ 8 compact, ≤ 12 medium and expanded; all W and R, so the rare tier.
+Controls on the surface: Schließen, Alles exportieren, the primary button, and Zuerst prüfen when it shows: 3 to 4; the four formats are content choices of one radio group and the thumbnails list content (both `data-place="row"`), as the Stift popover's options are. A modal surface is a context surface (≤ 6); all its actions are W and R, so the rare tier. Built (20 December 2026): each format row and "Alles exportieren" is one full-width target, its input stretched over the row.
 
 ## States
 
