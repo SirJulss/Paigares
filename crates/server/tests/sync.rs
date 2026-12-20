@@ -506,6 +506,12 @@ async fn two_paired_devices_converge() {
         tablet.strokes(analysis.page).len() == 3
     })
     .await;
+    // The library names the tablet's course before its first page has arrived (CI on pull
+    // request #53: the write below met `error.page_not_found` on a busy runner).
+    eventually("the laptop has the tablet's page", || {
+        laptop.core.ink(&InkPage { page: algebra.page }).is_ok()
+    })
+    .await;
     tablet.write(analysis.page, 2);
     laptop.write(analysis.page, 2);
     laptop.write(algebra.page, 1);
