@@ -2052,7 +2052,18 @@
     color: var(--text);
     font: var(--type-secondary);
     font-variant-numeric: tabular-nums;
-    box-shadow: var(--shadow-2), var(--edge-highlight);
+    box-shadow: var(--shadow-2);
+    pointer-events: none;
+  }
+
+  /* The dark themes' top highlight on its own layer: light themes set --edge-highlight to none,
+     dark themes --shadow-2, and none cannot stand in a shadow list. */
+  .indicator::after {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: var(--edge-highlight);
+    content: '';
     pointer-events: none;
   }
 
