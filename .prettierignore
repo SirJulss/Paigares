@@ -7,7 +7,6 @@
 !/pnpm-workspace.yaml
 !/tsconfig.base.json
 !/eslint.config.js
-!/.prettierrc
 
 /packages/design/
 pnpm-lock.yaml

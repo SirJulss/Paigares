@@ -41,7 +41,7 @@ cargo run -p paigares-app
 - `docs/plan.md`: the plan for 1.0 (German), binding where documents disagree.
 - `docs/design/`: the design documents for architecture, interface, process and product, and two reviews of them.
 - `docs/adr/`: the architecture decision records.
-- `CONTRIBUTING.md` and `CLAUDE.md`: how work on this repository runs.
+- `.github/CONTRIBUTING.md` and `CLAUDE.md`: how work on this repository runs.
 
 ## Licence
 

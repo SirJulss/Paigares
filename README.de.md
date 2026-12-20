@@ -41,7 +41,7 @@ cargo run -p paigares-app
 - `docs/plan.md`: der Plan für 1.0. Wo Dokumente sich widersprechen, gilt er.
 - `docs/design/`: die Entwürfe zu Architektur, Oberfläche, Prozess und Produkt sowie zwei Gegenprüfungen.
 - `docs/adr/`: die Architekturentscheidungen.
-- `CONTRIBUTING.md` und `CLAUDE.md`: wie die Arbeit an diesem Repository abläuft.
+- `.github/CONTRIBUTING.md` und `CLAUDE.md`: wie die Arbeit an diesem Repository abläuft.
 
 ## Lizenz
 
