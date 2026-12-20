@@ -504,3 +504,62 @@ proptest! {
         }
     }
 }
+
+/// Review of the first build: once every stroke of a corrected block was erased, its
+/// correction moved onto the rest of the page by the box fallback.
+#[test]
+fn a_correction_without_strokes_attaches_to_nothing() {
+    let strokes = vec![stroke(1, 100.0), stroke(2, 100.0), stroke(3, 300.0)];
+    let two = vec![sid(1), sid(2)];
+    let hash = region(&strokes, &two, BlockType::Paragraph);
+    let fix = correction(
+        1,
+        CorrectionOp::Type {
+            block_type: BlockType::Math,
+        },
+        &strokes,
+        &two,
+        hash,
+        T0,
+    );
+    let mut covering = fix.clone();
+    covering.1.anchor.bbox = PageRect {
+        x: 0.0,
+        y: 0.0,
+        w: 1000.0,
+        h: 1000.0,
+    };
+    let rest = vec![stroke(3, 300.0)];
+    for c in [fix, covering] {
+        let b = blocks(&rest, &[], std::slice::from_ref(&c));
+        assert_eq!(b.len(), 1);
+        assert_eq!(
+            (b[0].block_type, b[0].status),
+            (BlockType::Paragraph, BlockStatus::Unread)
+        );
+    }
+}
+
+/// Review of the first build: the anchor of a block of more than 4096 strokes keeps the
+/// smallest ones, and the block split in two and went stale at once.
+#[test]
+fn a_block_larger_than_its_anchor_stays_whole() {
+    let strokes: Vec<InkStroke> = (1..=4100).map(|n| stroke(n, 100.0)).collect();
+    let all = ids(&strokes);
+    let hash = region(&strokes, &all, BlockType::Paragraph);
+    let fix = correction(
+        1,
+        CorrectionOp::Reading {
+            text: "lang".into(),
+        },
+        &strokes,
+        &all,
+        hash,
+        T0,
+    );
+    assert_eq!(fix.1.anchor.strokes.len(), 4096);
+    let b = blocks(&strokes, &[], &[fix]);
+    assert_eq!(b.len(), 1);
+    assert_eq!(b[0].strokes.len(), 4100);
+    assert_eq!(b[0].status, BlockStatus::Confirmed);
+}

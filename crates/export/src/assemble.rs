@@ -30,7 +30,8 @@ use paigares_model::ast::{
 };
 use paigares_model::ops::{PageBackground, PageRect};
 use paigares_model::reading::{
-    ALTS_MAX, Alt, Correction, CorrectionOp, READING_VERSION, ReadingV1, RegionHash,
+    ALTS_MAX, ANCHOR_STROKES_MAX, Alt, Correction, CorrectionOp, READING_VERSION, ReadingV1,
+    RegionHash,
 };
 use paigares_model::{BlockType, CorrectionId, DocId, Lang, RegionKind, StrokeId};
 
@@ -75,6 +76,13 @@ pub trait Segmenter {
         strokes: &[InkStroke],
         corrections: &[(CorrectionId, Correction)],
     ) -> Vec<Segment>;
+
+    /// Whether a correction none of whose strokes exist any more attaches to the block whose
+    /// box covers at least half of its box (the ink was written anew in the same place). A
+    /// segmenter whose blocks are not places on the page says no.
+    fn attaches_by_box(&self) -> bool {
+        true
+    }
 }
 
 /// The segmenter until the kernel cuts lines and formulas: the strokes each correction was made
@@ -86,6 +94,12 @@ pub trait Segmenter {
 pub struct AnchorSegmenter;
 
 impl Segmenter for AnchorSegmenter {
+    /// The rest of a page is no place: a correction whose strokes are all gone attaches to
+    /// nothing, rather than to the rest of the page.
+    fn attaches_by_box(&self) -> bool {
+        false
+    }
+
     fn segment(
         &self,
         strokes: &[InkStroke],
@@ -112,13 +126,23 @@ impl Segmenter for AnchorSegmenter {
         let mut claimed: BTreeSet<StrokeId> = BTreeSet::new();
         let mut out = Vec::new();
         for c in anchors.values() {
-            let members: Vec<StrokeId> =
-                c.1.anchor
-                    .strokes
-                    .iter()
-                    .copied()
-                    .filter(|s| present.contains(s) && !claimed.contains(s))
-                    .collect();
+            let anchor = &c.1.anchor.strokes;
+            let mut members: Vec<StrokeId> = anchor
+                .iter()
+                .copied()
+                .filter(|s| present.contains(s) && !claimed.contains(s))
+                .collect();
+            // A full anchor keeps only the smallest strokes of a larger block: the block's
+            // later strokes belong to it as well.
+            if anchor.len() == ANCHOR_STROKES_MAX
+                && let Some(last) = anchor.last()
+            {
+                members.extend(
+                    present
+                        .range((std::ops::Bound::Excluded(*last), std::ops::Bound::Unbounded))
+                        .filter(|s| !claimed.contains(s)),
+                );
+            }
             if members.is_empty() {
                 continue;
             }
@@ -363,7 +387,12 @@ struct Cut {
 /// The cut a correction belongs to: the one holding at least half of the anchor's strokes that
 /// still exist (most strokes, then the smallest first stroke), else the one whose box covers at
 /// least half of the anchor's box (most cover, then the smallest first stroke).
-fn attach(cuts: &[Cut], present: &BTreeSet<StrokeId>, c: &Correction) -> Option<usize> {
+fn attach(
+    cuts: &[Cut],
+    present: &BTreeSet<StrokeId>,
+    c: &Correction,
+    by_box: bool,
+) -> Option<usize> {
     let surviving: Vec<StrokeId> = c
         .anchor
         .strokes
@@ -387,7 +416,7 @@ fn attach(cuts: &[Cut], present: &BTreeSet<StrokeId>, c: &Correction) -> Option<
         }
     }
     let want = area(c.anchor.bbox);
-    if want <= 0.0 {
+    if !by_box || want <= 0.0 {
         return None;
     }
     let mut best: Option<(usize, f64)> = None;
@@ -483,7 +512,7 @@ pub fn assemble_page(
     let mut corrections: Vec<&(CorrectionId, Correction)> = input.corrections.iter().collect();
     corrections.sort_by_key(|c| (c.1.at, c.0));
     for c in corrections {
-        let Some(i) = attach(&cuts, &present, &c.1) else {
+        let Some(i) = attach(&cuts, &present, &c.1, segmenter.attaches_by_box()) else {
             continue;
         };
         let cut = &mut cuts[i];
