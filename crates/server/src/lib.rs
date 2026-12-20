@@ -14,8 +14,9 @@
 //!
 //! Routes so far: `GET /api/v1/hello` (no authentication), `POST /api/v1/pair` (a pairing
 //! code for a device token), `POST /api/v1/pair/code` (a paired device asks for a code to
-//! show), `GET /api/v1/sync` (the WebSocket of a paired device, [`sync`])
-//! and `GET /livez`. The command line reaches the running server through its administration
+//! show), `GET /api/v1/devices` and `POST /api/v1/devices/revoke` (a paired device lists and
+//! removes the account's devices), `GET /api/v1/sync` (the WebSocket of a paired device,
+//! [`sync`]) and `GET /livez`. The command line reaches the running server through its administration
 //! socket ([`admin`]) for `user`, `pair` and `device`; `import-v03`, `backup`, `verify` and
 //! `restore` work on a data directory.
 //!
@@ -46,7 +47,7 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use paigares_core::{Core, HubCore, HubOptions, MemoryBacking, SystemEnv};
-use paigares_model::hub::PairExchange;
+use paigares_model::hub::{DeviceAuth, DeviceRevoke, Devices, PairExchange};
 use paigares_model::{ApiError, AuthMethod, CoreRole, ErrorCode, ErrorParam, Id, ServerHello};
 
 pub use config::{Config, Listen};
@@ -151,6 +152,11 @@ pub fn router(state: Arc<AppState>) -> Router {
             post(pair).layer(DefaultBodyLimit::max(PAIR_BODY_MAX)),
         )
         .route("/api/v1/pair/code", post(pair_code))
+        .route("/api/v1/devices", get(devices))
+        .route(
+            "/api/v1/devices/revoke",
+            post(device_revoke).layer(DefaultBodyLimit::max(PAIR_BODY_MAX)),
+        )
         .route("/api/v1/sync", get(sync::upgrade))
         .route("/livez", get(livez))
         .fallback(not_found)
@@ -280,6 +286,74 @@ async fn pair_code(State(state): State<Arc<AppState>>, headers: axum::http::Head
         .and_then(|r| r);
     match result {
         Ok(code) => Json(code).into_response(),
+        Err(e) => error_response(e),
+    }
+}
+
+/// `GET /api/v1/devices`: the account's devices and which of them asks (Einstellungen ›
+/// Heimserver › Geräte). Needs a device token.
+async fn devices(State(state): State<Arc<AppState>>, headers: axum::http::HeaderMap) -> Response {
+    let Some(token) = sync::bearer(&headers) else {
+        return error_response(
+            ApiError::new(ErrorCode::Unauthorized).with_key("error.token_missing"),
+        );
+    };
+    let result = state
+        .sync
+        .with(move |s| {
+            let who = s.store().device_auth(&DeviceAuth { token })?;
+            Ok(Devices {
+                this: who.device,
+                devices: s.store().devices(),
+            })
+        })
+        .await
+        .and_then(|r| r);
+    match result {
+        Ok(devices) => Json(devices).into_response(),
+        Err(e) => error_response(e),
+    }
+}
+
+/// `POST /api/v1/devices/revoke`: a paired device removes a device of its account, itself
+/// included ("Trennen"). As from the command line, every device paired through the removed
+/// one goes with it and their connections close. Needs a device token; answers the devices it
+/// removed.
+async fn device_revoke(
+    State(state): State<Arc<AppState>>,
+    headers: axum::http::HeaderMap,
+    body: Result<Json<DeviceRevoke>, JsonRejection>,
+) -> Response {
+    let Some(token) = sync::bearer(&headers) else {
+        return error_response(
+            ApiError::new(ErrorCode::Unauthorized).with_key("error.token_missing"),
+        );
+    };
+    let Json(req) = match body {
+        Ok(body) => body,
+        Err(e) => {
+            return error_response(
+                ApiError::new(ErrorCode::BadRequest)
+                    .with_key("error.bad_arguments")
+                    .with_param("reason", e.body_text()),
+            );
+        }
+    };
+    let device = req.device;
+    let result = state
+        .sync
+        .with(move |s| {
+            let who = s.store().device_auth(&DeviceAuth { token })?;
+            let removed = s.revoke(&req)?;
+            Ok((who, removed))
+        })
+        .await
+        .and_then(|r| r);
+    match result {
+        Ok((who, removed)) => {
+            tracing::info!(by = %who.device, %device, count = removed.len(), "a device removed a device");
+            Json(removed).into_response()
+        }
         Err(e) => error_response(e),
     }
 }

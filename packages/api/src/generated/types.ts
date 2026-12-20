@@ -232,6 +232,13 @@ export type ApiEvent =
        * The details, for the log.
        */
       error: ApiError;
+    }
+  | {
+      type: 'server_changed';
+      /**
+       * The new status.
+       */
+      status: ServerStatus;
     };
 
 /**
@@ -1843,6 +1850,64 @@ export type Pages = {
 };
 
 /**
+ * A pairing code to show, with what the other device needs next to it.
+ */
+export type PairCodeShown = {
+  /**
+   * The code in groups of four, as the home server wrote it.
+   */
+  code: string;
+  /**
+   * When it stops working, in ms since the Unix epoch.
+   */
+  expires: number;
+  /**
+   * The home server's address, to type on the other device.
+   */
+  address: string;
+  /**
+   * The pairing link with address, code and, with TLS, the fingerprint.
+   */
+  link: string;
+};
+
+/**
+ * A paired device.
+ */
+export type PairedDevice = {
+  /**
+   * The device.
+   */
+  id: DeviceId;
+  /**
+   * Its name, as it gave it when it paired.
+   */
+  name: string;
+  /**
+   * `linux`, `windows`, `macos`, `android` or `web`.
+   */
+  platform: string;
+  /**
+   * When it paired, in ms since the Unix epoch.
+   */
+  paired: number;
+  /**
+   * This is the device that asks.
+   */
+  this: boolean;
+};
+
+/**
+ * The paired devices.
+ */
+export type PairedDevices = {
+  /**
+   * Oldest first.
+   */
+  devices: Array<PairedDevice>;
+};
+
+/**
  * The paper of a course: every page of the course uses it.
  */
 export type Paper = {
@@ -2891,6 +2956,66 @@ export type SectionTrash = {
 };
 
 /**
+ * Query: asks the home server at an address who it is (`GET /api/v1/hello`), before pairing.
+ * Changes nothing. Errors: `error.pair_address` (not an address), `error.pair_https` (plain
+ * HTTP to an address that is not loopback; no request was made), `error.pair_certificate`
+ * (TLS without a fingerprint), `error.pair_fingerprint` (another certificate),
+ * `error.pair_unreachable`, `error.pair_version_app` and `error.pair_version_server`.
+ */
+export type ServerCheck = {
+  /**
+   * The address as typed, or a whole pairing link.
+   */
+  address: string;
+  /**
+   * The certificate's fingerprint (64 hex digits) from an earlier answer; a pairing link
+   * in `address` brings its own.
+   */
+  fingerprint?: string | null;
+};
+
+/**
+ * Command: pairs this device with the home server at `address` using a code from a device
+ * that is already connected (or from `paigares pair`), adopts the account and starts to sync.
+ * Nothing changes on the device unless the home server accepted the code. Errors: those of
+ * [`ServerCheck`], and the server's `error.pair_code_invalid` (with `tries_left` when few are
+ * left), `error.pair_code_expired`, `error.pair_code_used`, `error.pair_code_malformed`,
+ * `error.pair_rate_limited`; anything else is `error.pair_failed`.
+ */
+export type ServerConnect = {
+  /**
+   * The address, as [`ServerIdentity::address`] answered it.
+   */
+  address: string;
+  /**
+   * The code as typed.
+   */
+  code: string;
+  /**
+   * The fingerprint [`ServerIdentity::fingerprint`] answered; only with TLS.
+   */
+  fingerprint?: string | null;
+};
+
+/**
+ * Command: removes a device from the home server ("Trennen"). Its token stops working and
+ * its connections end; its notes stay on it. Devices that were paired with a code this device
+ * showed go with it. Removing this device itself ends its own pairing. Answers the devices
+ * that remain.
+ */
+export type ServerDeviceRevoke = {
+  /**
+   * The device.
+   */
+  device: DeviceId;
+};
+
+/**
+ * Query: the devices paired with the home server, oldest first, without revoked ones.
+ */
+export type ServerDevices = Record<symbol, never>;
+
+/**
  * The answer of `GET /api/v1/hello` (no authentication). Apps call it before pairing to show
  * `Verbinden mit <Name> (<Host>)` and to check that they are compatible (architecture §7:
  * `{server, version, protocol, min_client, instance, name, auth, time}`, plus `kernel`).
@@ -2934,6 +3059,83 @@ export type ServerHello = {
    */
   time: number;
 };
+
+/**
+ * Who answers at an address.
+ */
+export type ServerIdentity = {
+  /**
+   * The name the owner gave the home server.
+   */
+  name: string;
+  /**
+   * The address with its scheme, as the core will connect to it.
+   */
+  address: string;
+  /**
+   * Host and port, for "Verbinden mit Name (Host)".
+   */
+  host: string;
+  /**
+   * The code of a pairing link, written `XXXX-XXXX`; absent when `address` was no link.
+   */
+  code?: string | null;
+  /**
+   * The pinned certificate's fingerprint in upper-case hex; only with TLS.
+   */
+  fingerprint?: string | null;
+  /**
+   * Courses on this device, which pairing uploads.
+   */
+  courses: number;
+};
+
+/**
+ * Command: asks the home server for a pairing code to show on this device ("Gerät koppeln").
+ * Needs a connection; without one: `error.pair_show_offline`.
+ */
+export type ServerPairCode = Record<symbol, never>;
+
+/**
+ * Command: connects now instead of waiting for the next try (the person asked).
+ */
+export type ServerRetry = Record<symbol, never>;
+
+/**
+ * Where the device stands with its home server.
+ */
+export type ServerState = 'none' | 'connecting' | 'connected' | 'offline' | 'revoked' | 'outdated';
+
+/**
+ * The device's home server and the state of the connection.
+ */
+export type ServerStatus = {
+  /**
+   * Where the device stands.
+   */
+  state: ServerState;
+  /**
+   * The home server's name; absent when not paired.
+   */
+  name?: string | null;
+  /**
+   * Its address with the scheme, as checked: `http://127.0.0.1:8795`.
+   */
+  address?: string | null;
+  /**
+   * This device, as the home server knows it.
+   */
+  device?: DeviceId | null;
+  /**
+   * When everything was last in sync, in ms since the Unix epoch.
+   */
+  last_synced?: number | null;
+};
+
+/**
+ * Query: the device's home server and the state of the connection.
+ */
+export type ServerStatusGet = Record<symbol, never>;
 
 /**
  * Closes a session and drops its undo journal. Nothing that was saved is lost.
@@ -3084,7 +3286,8 @@ export type Topic =
   | { topic: 'status' }
   | { topic: 'files' }
   | { topic: 'reader' }
-  | { topic: 'exports' };
+  | { topic: 'exports' }
+  | { topic: 'server' };
 
 /**
  * The trash, most recently trashed first.

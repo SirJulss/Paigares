@@ -48,6 +48,19 @@ impl Replicas for CoreReplicas<'_> {
     }
 }
 
+/// One import as a group of its own ([`Core::sync_import`]).
+pub(crate) fn import(engine: &mut crate::engine::Engine, doc: DocId, bytes: &[u8]) -> Imported {
+    engine.begin();
+    let result = engine.import_remote(doc, bytes);
+    match engine.end() {
+        Ok(()) => result,
+        Err(e) => match result {
+            Imported::Applied { .. } => Imported::Failed(e.to_string()),
+            other => other,
+        },
+    }
+}
+
 impl Core {
     /// The documents of this core for the sync client.
     pub fn replicas(&self) -> CoreReplicas<'_> {
@@ -57,16 +70,7 @@ impl Core {
     /// Imports an update from another replica: checked on a fork, saved, announced. Answers
     /// after it is durable.
     pub fn sync_import(&self, doc: DocId, bytes: &[u8]) -> Imported {
-        let mut engine = self.engine();
-        engine.begin();
-        let result = engine.import_remote(doc, bytes);
-        match engine.end() {
-            Ok(()) => result,
-            Err(e) => match result {
-                Imported::Applied { .. } => Imported::Failed(e.to_string()),
-                other => other,
-            },
-        }
+        import(&mut self.engine(), doc, bytes)
     }
 
     /// Documents saved since the last call, by commands or imports: the sync client sends

@@ -12,6 +12,8 @@
 // - undo compares fields of rows (a course's title, a stroke's transform) and remembers which
 //   session wrote each of them last, where the core keeps keys of Loro maps and their peers. The
 //   outcome is the same (docs/api/test1.md §5).
+// - the home server is a scenario in memory (./mock-server.ts): pairing, the status and the
+//   device list answer as the scenario says, and nothing syncs;
 // - it reads no files: `dropPdf` stands in for a drop on the window and grants bytes in memory;
 //   their blob hash is a stand-in, not BLAKE3, and new slide pages get fresh ids instead of
 //   derived ones.
@@ -60,6 +62,7 @@ import type {
   UndoState,
   UserId,
 } from './model';
+import { MockHomeServer, type MockServerKind } from './mock-server';
 import { strokeBounds, unionRect } from './stroke';
 import {
   BROKEN_READING,
@@ -125,6 +128,8 @@ export interface MockOptions {
   language?: 'de' | 'en';
   /** A state of the Test 3 screens; none by default. */
   scenario?: MockScenario;
+  /** How the home server behaves (./mock-server.ts); not paired by default. */
+  server?: MockServerKind;
 }
 
 interface CourseRow {
@@ -313,6 +318,8 @@ function eventTopic(event: ApiEvent): string {
     case 'export_done':
     case 'export_failed':
       return 'exports';
+    case 'server_changed':
+      return 'server';
   }
 }
 
@@ -373,12 +380,20 @@ export class MockBackend implements Backend {
   /** The newest finished export, for `export.read`. */
   #exported: { job: JobId; bytes: Uint8Array } | undefined;
 
+  readonly #server: MockHomeServer;
+
   constructor(options: MockOptions = {}) {
     this.#now = options.now ?? Date.now;
     this.#latency = options.latencyMs ?? 0;
     this.#user = options.user ?? '01KCB0JR0000000000000000SR';
     this.#language = options.language ?? 'de';
     this.#scenario = options.scenario;
+    this.#server = new MockHomeServer(
+      options.server ?? 'none',
+      this.#now,
+      (events) => this.#emit(events),
+      () => [...this.#courses.values()].filter((c) => c.trashed_at === null).length,
+    );
   }
 
   /**
@@ -1092,6 +1107,13 @@ export class MockBackend implements Backend {
       const end = Math.min(file.bytes.length, start + Math.min(len, BLOB_READ_MAX));
       return file.bytes.slice(start, end);
     },
+    'server.status': () => this.#server.status(),
+    'server.check': ({ address }) => this.#server.check(address),
+    'server.connect': ({ address, code }) => this.#server.connect(address, code),
+    'server.retry': () => this.#server.status(),
+    'server.pair_code': () => this.#server.pairCode(),
+    'server.devices': () => this.#server.devices(),
+    'server.revoke_device': ({ device }) => this.#server.revoke(device),
   };
 
   // -------------------------------------------------------------------------------------------

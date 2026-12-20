@@ -38,6 +38,8 @@ import type {
   PageList,
   PageTrash,
   Pages,
+  PairCodeShown,
+  PairedDevices,
   PdfFile,
   PdfFileInfo,
   PdfImport,
@@ -69,6 +71,15 @@ import type {
   SectionCreate,
   SectionCreated,
   SectionTrash,
+  ServerCheck,
+  ServerConnect,
+  ServerDeviceRevoke,
+  ServerDevices,
+  ServerIdentity,
+  ServerPairCode,
+  ServerRetry,
+  ServerStatus,
+  ServerStatusGet,
   SessionClose,
   SessionOpen,
   SessionOpened,
@@ -190,6 +201,20 @@ export interface Api {
   'export.cancel': { req: ExportCancel; res: null };
   /** Reads bytes of a finished export kept in memory. */
   'export.read': { req: ExportRead; res: Binary };
+  /** Reads the device's home server and the state of the connection. */
+  'server.status': { req: ServerStatusGet; res: ServerStatus };
+  /** Asks the home server at an address who it is, before pairing. */
+  'server.check': { req: ServerCheck; res: ServerIdentity };
+  /** Pairs this device with a home server and starts to sync. */
+  'server.connect': { req: ServerConnect; res: ServerStatus };
+  /** Connects to the home server now instead of at the next try. */
+  'server.retry': { req: ServerRetry; res: ServerStatus };
+  /** Asks the home server for a pairing code to show. */
+  'server.pair_code': { req: ServerPairCode; res: PairCodeShown };
+  /** Lists the devices paired with the home server. */
+  'server.devices': { req: ServerDevices; res: PairedDevices };
+  /** Removes a device from the home server. */
+  'server.revoke_device': { req: ServerDeviceRevoke; res: PairedDevices };
 }
 
 /** The wire name of an operation. */
@@ -258,6 +283,13 @@ export const OPS: { readonly [K in OpName]: OpInfo } = {
   'export.run': { kind: 'command', bytesIn: false, bytesOut: false, undo: false },
   'export.cancel': { kind: 'command', bytesIn: false, bytesOut: false, undo: false },
   'export.read': { kind: 'query', bytesIn: false, bytesOut: true, undo: false },
+  'server.status': { kind: 'query', bytesIn: false, bytesOut: false, undo: false },
+  'server.check': { kind: 'query', bytesIn: false, bytesOut: false, undo: false },
+  'server.connect': { kind: 'command', bytesIn: false, bytesOut: false, undo: false },
+  'server.retry': { kind: 'command', bytesIn: false, bytesOut: false, undo: false },
+  'server.pair_code': { kind: 'command', bytesIn: false, bytesOut: false, undo: false },
+  'server.devices': { kind: 'query', bytesIn: false, bytesOut: false, undo: false },
+  'server.revoke_device': { kind: 'command', bytesIn: false, bytesOut: false, undo: false },
 };
 
 /** Limits of the contract (crates/model/src/ops.rs). */

@@ -163,6 +163,12 @@ impl CoreHandle {
     /// Starts the core's thread.
     pub fn spawn(core: Arc<Core>) -> CoreHandle {
         let (tx, rx) = mpsc::channel();
+        // A paired device starts to sync. On a thread of its own: the server's name may take
+        // a while to resolve, and no call waits for that.
+        let starting = core.clone();
+        let _ = std::thread::Builder::new()
+            .name("paigares-sync-start".into())
+            .spawn(move || starting.server_start());
         let spawned = std::thread::Builder::new()
             .name("paigares-core".into())
             .spawn(move || run(&core, &rx));
@@ -260,6 +266,18 @@ impl Files {
                 .spawn(move || resolver.resolve(core.request(&request)))
             {
                 eprintln!("paigares-core: no import thread: {e}");
+            }
+            return;
+        }
+        if Core::waits_for_network(&request) {
+            // Rare, and each may wait for a server that does not answer: none of them holds
+            // up another call.
+            let core = self.core.clone();
+            if let Err(e) = std::thread::Builder::new()
+                .name("paigares-server-call".into())
+                .spawn(move || resolver.resolve(core.request(&request)))
+            {
+                eprintln!("paigares-core: no thread for a server call: {e}");
             }
             return;
         }

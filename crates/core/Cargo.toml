@@ -16,6 +16,7 @@ native = [
     "dep:paigares-recognize",
     "dep:paigares-import-v03",
     "dep:getrandom",
+    "paigares-sync/transport",
 ]
 # The later offline web app: the core in a browser worker (wasm32), storage through OPFS.
 web = []

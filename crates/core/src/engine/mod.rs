@@ -210,6 +210,8 @@ pub(crate) struct Engine {
     save_failed: bool,
     /// Documents saved since the sync client last asked (`engine/sync.rs`).
     changed: BTreeSet<DocId>,
+    /// Told after a group saved documents (`engine/sync.rs`).
+    changed_hook: Option<Box<dyn Fn() + Send>>,
     /// The page each session reads, from `position.set`.
     reading: HashMap<SessionId, DocId>,
     /// Files the app's native side granted (`pdf.rs`).
@@ -307,6 +309,7 @@ impl Engine {
             tick: 0,
             save_failed: false,
             changed: BTreeSet::new(),
+            changed_hook: None,
             reading: HashMap::new(),
             grants: pdf::Grants::new(),
         };
@@ -484,7 +487,11 @@ impl Engine {
             self.rollback(batch);
             return Err(storage(e));
         }
+        let news = !saved.is_empty();
         self.changed.extend(saved);
+        if news && let Some(hook) = &self.changed_hook {
+            hook();
+        }
         let compact = std::mem::take(&mut batch.compact);
         let mut events = std::mem::take(&mut batch.events);
         self.compact(compact, &mut events);
@@ -1320,6 +1327,17 @@ impl Engine {
             Call::ExportRun(a) => json(&self.export_run(a)?),
             Call::ExportCancel(a) => json(&self.export_cancel(a)?),
             Call::ExportRead(a) => self.export_read(a).map(|Binary(b)| Reply::Bytes(b)),
+            // The home server's calls wait for the network and run outside the engine
+            // (`Core::server_call`); a core without sockets (the web build) has none.
+            Call::ServerStatusGet(_)
+            | Call::ServerCheck(_)
+            | Call::ServerConnect(_)
+            | Call::ServerRetry(_)
+            | Call::ServerPairCode(_)
+            | Call::ServerDevices(_)
+            | Call::ServerDeviceRevoke(_) => {
+                Err(fail(ErrorCode::NotImplemented, "error.not_implemented"))
+            }
         }
     }
 

@@ -1,0 +1,24 @@
+# The home server's HTTP API (Test 2)
+
+What `paigares serve` answers over HTTP. The apps reach it through `paigares_sync::transport` (ADR-0046); the operations the UI calls are in [`test1.md` §6.13](test1.md). Types: `crates/model/src/api.rs` and `crates/model/src/hub.rs`; routes: `crates/server/src/lib.rs`.
+
+## Rules for every request
+
+- The server listens on a loopback address or a Unix socket only (plan, "Heimserver, Adresse").
+- `Host` must name the server on loopback (an address in 127.0.0.0/8, `[::1]` or `localhost`, with or without a port), else `403 error.host_refused`. An `Origin`, when present, must be the server itself, else `403 error.origin_refused`. Apps send no `Origin`.
+- A device signs in with `Authorization: Bearer <token>`: `pgd_` and 43 characters of base64url, answered once by `POST /api/v1/pair`. The server keeps only its BLAKE3 hash. Without it: `401 error.token_missing`; unknown: `401 error.token_invalid`; of a removed device: `401 error.device_revoked`.
+- Errors are `{"error": {code, msg_key, params?, retryable}}` with the HTTP status of the code; a `429` carries `Retry-After`.
+
+## Routes
+
+| Route | Sign-in | Request → answer | Errors |
+| --- | --- | --- | --- |
+| `GET /api/v1/hello` | none | → `ServerHello {server: "paigares", version, protocol, min_client, instance, name, kernel, auth, time}` | – |
+| `POST /api/v1/pair` | none (the code) | `PairExchange {code, name, platform}` (at most 4 KiB) → `Paired {device, token, account}` | `400 error.pair_code_malformed`, `error.name_*`; `401 error.pair_code_invalid` (`tries_left` below 5), `error.pair_code_expired`, `error.pair_code_used`; `409 error.no_account`, `error.devices_full`; `429 error.pair_rate_limited` |
+| `POST /api/v1/pair/code` | device token | → `PairCode {code, expires}`: a code to show; a device paired with it is recorded as paired by this one | `409 error.no_account` |
+| `GET /api/v1/devices` | device token | → `Devices {this, devices: [DeviceInfo {id, name, platform, created, revoked?, paired_by}]}`: every device of the account, removed ones included, oldest first; `this` is the device that asks | – |
+| `POST /api/v1/devices/revoke` | device token | `DeviceRevoke {device}` (at most 4 KiB) → the `DeviceInfo` of every device removed: the one named and every device paired through it, recursively. Their tokens are refused from then on, their sync connections get `Revoked` and close, and codes they made stop working | `404 error.device_unknown` |
+| `GET /api/v1/sync` | device token | upgrades to the WebSocket of `paigares-sync` (binary frames of at most 256 KiB; ADR-0009, ADR-0043) | `429 error.too_many_connections` with `Retry-After` when the device holds 4 connections; after the upgrade a removed device gets `Revoked` and close code 1008, one over its cap close code 1013 |
+| `GET /livez` | none | `ok` | – |
+
+Any paired device may remove any device of its account, itself included: v1.0 has one account, and all its devices are the owner's (plan, "Heimserver, Geräteliste für die App"). The command line (`paigares device revoke`) does the same over the administration socket.

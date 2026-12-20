@@ -19,6 +19,8 @@
 //!   requests, the manifest and the reports.
 //! - [`pdf`]: PDF slides: the import, blob reads and the text of PDF pages.
 //! - [`search`]: the search query, its hits and the PDF text it indexes.
+//! - [`server`]: a device and its home server: checking an address, pairing, the sync status
+//!   and the paired devices.
 //! - [`hub`]: the home server's account, pairing and device commands (hub role only).
 //! - [`reading`]: readings and corrections as they are stored in a page, the region hash, and the
 //!   operations of the Reinschrift panel and the reader.
@@ -49,6 +51,7 @@ pub mod ops;
 pub mod pdf;
 pub mod reading;
 pub mod search;
+pub mod server;
 pub mod wire;
 
 pub use api::{ApiError, AuthMethod, ErrorCode, ErrorEnvelope, ErrorParam, ServerHello};
