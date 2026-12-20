@@ -164,12 +164,13 @@ export class PdfDocument {
     });
     // Nobody may be waiting when a late read fails.
     failed.catch(() => {});
-    let task: PDFDocumentLoadingTask | undefined;
+    // A read can fail before getDocument returns, so the task is looked up when it does.
+    const loading: { task?: PDFDocumentLoadingTask } = {};
     const fail = (reason: unknown) => {
       reject(new PdfOpenError('unreadable', reason));
-      void task?.destroy();
+      void loading.task?.destroy();
     };
-    task = lib.getDocument({
+    const task = lib.getDocument({
       range: transport(lib, source, fail),
       rangeChunkSize: PDF_CHUNK,
       disableAutoFetch: true,
@@ -180,6 +181,7 @@ export class PdfDocument {
       useWorkerFetch: false,
       stopAtErrors: false,
     });
+    loading.task = task;
     try {
       return new PdfDocument(task, await Promise.race([task.promise, failed]), failed);
     } catch (error) {
