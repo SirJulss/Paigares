@@ -153,14 +153,30 @@
 </div>
 
 <style>
+  /* Elevation (ux-design §8.10): the hairline and a soft shadow on a light theme. A dark theme has
+     no shadow, and its hairline (1.25:1 on the paper) was fainter than the paper's grid (1.31:1),
+     so popovers, sheets and menus sank into the page (bar round 2 of 20 December 2026): there the
+     edge is the strong border, the controls' 3:1 line. The colour scheme of each theme says which.
+     The shadow and the dark themes' top highlight are two declarations: one list of both was
+     invalid wherever either token is `none` (every theme), so neither ever showed. */
   .floating {
     position: fixed;
     z-index: var(--z-menu);
     border: 1px solid var(--border);
+    border-color: light-dark(var(--border), var(--border-strong));
     border-radius: var(--radius-float);
     background: var(--surface-raised);
-    box-shadow: var(--shadow-2), var(--edge-highlight);
+    box-shadow: var(--shadow-2);
     opacity: 0;
+  }
+
+  .floating::after {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: var(--edge-highlight);
+    content: '';
+    pointer-events: none;
   }
 
   .floating:focus {

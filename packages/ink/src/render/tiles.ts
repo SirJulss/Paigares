@@ -8,6 +8,14 @@
 // settle does the stage scale (the tiles of the old zoom stretched to the new one). A stage that
 // scales for good leaves its tiles' edges between device pixels: WebKitGTK, painting on the CPU
 // and compositing on the GPU, then shows the paper through a 1 px seam at every tile edge (#24).
+//
+// The screen shows the tiles of one scale at a time. Tiles of a new zoom are made hidden and
+// shown together, in the request that finds every one of them on screen painted, which is also
+// when the old ones go. Shown one by one as they arrived, they made a patchwork of sharp and
+// stretched tiles with seams and jumping line weights for as long as the renderer painted: on
+// every lecture's first screen, which opens at the zoom the page fits at (editor review of
+// 20 December 2026). The stage says `data-tiles="ready"` once its screen is painted at the
+// current zoom and `painting` before; tools and tests wait for it.
 
 import { PAGE_WIDTH, scaleOf, type ViewState } from '../units';
 import { boxesMeet, type Box } from '../wasm/core';
@@ -77,6 +85,10 @@ export class TileLayer {
   #clock = 0;
   #timer: ReturnType<typeof setTimeout> | undefined;
   #settlePending = false;
+  /** Device px per unit of the tiles that are visible; 0 before the first tile. */
+  #shown = 0;
+  /** What the stage's `data-tiles` says. */
+  #state: 'painting' | 'ready' | undefined;
 
   constructor(stage: HTMLElement, send: (message: ToRenderer) => void, options: TileLayerOptions) {
     this.#stage = stage;
@@ -128,6 +140,7 @@ export class TileLayer {
       this.#settle();
     } else if (Math.abs(this.#target() - this.#scale) > 1e-9) {
       this.#settlePending = true;
+      if (!this.#frozen) this.#mark(false);
       if (this.#timer !== undefined) clearTimeout(this.#timer);
       this.#timer = setTimeout(() => {
         this.#timer = undefined;
@@ -230,20 +243,37 @@ export class TileLayer {
     return `${TILE_KEY}${this.#scale.toFixed(6)}:${ix}:${iy}`;
   }
 
+  /**
+   * Whether two scales are the same for the tiles: equal in the six decimals of the keys. A zoom
+   * there and back can land a rounding error away from where it was (#28).
+   */
+  #same(a: number, b: number): boolean {
+    return a.toFixed(6) === b.toFixed(6);
+  }
+
   #job(t: Tile): PaintJob {
     const size = TILE_PX / t.scale;
     return { key: t.key, x: t.ix * size, y: t.iy * size, scale: t.scale, w: TILE_PX, h: TILE_PX };
   }
 
-  /** Makes sure every tile on screen exists and is being painted; removes what is not needed. */
+  /**
+   * Makes sure every tile on screen exists and is being painted, shows the tiles of the current
+   * scale once the screen is painted at it, and removes what is not needed.
+   */
   #request(): void {
     if (this.#frozen || this.#scale <= 0 || this.#width <= 0) return;
     const vis = this.visible();
     const ahead = AHEAD_PX / this.#scale;
     const range = this.#indices({ ...vis, y0: vis.y0 - ahead, y1: vis.y1 + ahead });
+    const screen = this.#indices(vis);
     this.#clock += 1;
     const jobs: PaintJob[] = [];
-    let complete = true;
+    /** Every tile on screen has had its first paint. */
+    let painted = true;
+    /** Every tile on screen shows the revision it has to. */
+    let current = true;
+    if (this.#shown === 0) this.#shown = this.#scale;
+    const hidden = !this.#same(this.#shown, this.#scale);
     if (range) {
       const doc = this.#stage.ownerDocument;
       for (let iy = range.y0; iy <= range.y1; iy++) {
@@ -258,6 +288,7 @@ export class TileLayer {
             if (!ctx) continue;
             canvas.style.position = 'absolute';
             canvas.style.pointerEvents = 'none';
+            if (hidden) canvas.style.visibility = 'hidden';
             tile = {
               key,
               ix,
@@ -276,23 +307,56 @@ export class TileLayer {
             jobs.push(this.#job(tile));
           }
           tile.seen = this.#clock;
-          if (tile.applied < 0) complete = false;
+          const onScreen =
+            screen !== undefined &&
+            iy >= screen.y0 &&
+            iy <= screen.y1 &&
+            ix >= screen.x0 &&
+            ix <= screen.x1;
+          if (onScreen && tile.applied < 0) painted = false;
+          if (onScreen && tile.applied < tile.wanted) current = false;
         }
       }
     }
     if (jobs.length > 0) this.#send({ type: 'paint', jobs });
-    this.#prune(complete);
+    const switched = hidden && (painted || !this.#anyShown()) ? this.#show() : false;
+    this.#prune(!hidden || switched);
+    this.#mark(current && this.#same(this.#shown, this.#scale) && this.#timer === undefined);
+    if (switched) this.#options.onApplied?.();
+  }
+
+  /** Whether a tile of the visible scale is left. */
+  #anyShown(): boolean {
+    for (const t of this.#tiles.values()) if (this.#same(t.scale, this.#shown)) return true;
+    return false;
+  }
+
+  /** Shows the tiles of the current scale, all at once. */
+  #show(): boolean {
+    this.#shown = this.#scale;
+    for (const t of this.#tiles.values()) {
+      if (this.#same(t.scale, this.#scale)) t.canvas.style.visibility = '';
+    }
+    return true;
+  }
+
+  /** Writes `data-tiles` when it changes. */
+  #mark(ready: boolean): void {
+    const state = ready ? 'ready' : 'painting';
+    if (state === this.#state) return;
+    this.#state = state;
+    this.#stage.dataset['tiles'] = state;
   }
 
   /**
-   * Removes tiles of an older scale once the screen is covered at the new one, and the least
+   * Removes tiles of another scale once the screen shows the current one, and the least
    * recently seen tiles beyond the byte budget.
    */
-  #prune(complete: boolean): void {
+  #prune(current: boolean): void {
     if (this.#frozen) return;
     const gone: Tile[] = [];
     for (const t of this.#tiles.values()) {
-      if (t.scale !== this.#scale && complete) gone.push(t);
+      if (current && !this.#same(t.scale, this.#scale)) gone.push(t);
     }
     const limit = Math.max(1, Math.floor(this.#options.budget / TILE_BYTES));
     const kept = this.#tiles.size - gone.length;
@@ -328,7 +392,9 @@ export class TileLayer {
       t.wanted = rev;
       jobs.push(this.#job(t));
     }
-    if (jobs.length > 0) this.#send({ type: 'paint', jobs });
+    if (jobs.length === 0) return;
+    this.#send({ type: 'paint', jobs });
+    if (!this.#frozen) this.#mark(false);
   }
 
   /**
@@ -337,6 +403,8 @@ export class TileLayer {
    */
   covered(area: Box, rev: number): boolean {
     if (Math.abs(this.#target() - this.#scale) > 1e-9) return false;
+    // Painted but still hidden behind the tiles of the old zoom.
+    if (!this.#same(this.#shown, this.#scale)) return false;
     const vis = this.visible();
     const clipped: Box = {
       x0: Math.max(area.x0, vis.x0),
@@ -381,7 +449,7 @@ export class TileLayer {
     }
     this.#apply(tile, message.image, message.rev);
     this.#options.onApplied?.();
-    if (tile.scale === this.#scale) this.#request();
+    if (this.#same(tile.scale, this.#scale)) this.#request();
   }
 
   #apply(tile: Tile, image: Painted, rev: number): void {

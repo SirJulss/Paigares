@@ -12,8 +12,11 @@
   In a popover the editor keeps one width (`fill`: a phone's popover, the width between the page's
   margins); in Einstellungen (`wide`) it takes the width of its row and, where Farbe and Breite
   each have room for a full row of colours, sets them side by side under Stiftart.
-  The swatches span the column, and the chosen one's ring ends on the edge the labels, the
-  segments and the slider share.
+  The seven inks span the column, and the chosen one's ring ends on the edge the labels, the
+  segments and the slider share. The five highlighter colours keep the inks' pitch from the same
+  left edge (bar round 2 of 20 December 2026: spread over the same width they stood 78 px apart
+  against the inks' 51), so the two popovers and the two rows in Einstellungen share one rhythm.
+  In Einstellungen Stiftart is as wide as its names, like the other segmented controls there.
 -->
 <script lang="ts">
   import type { Highlighter, Pen, PenColour } from '@paigares/api';
@@ -256,6 +259,17 @@
     box-shadow: inset 1px 0 0 var(--border);
   }
 
+  /* Einstellungen: as wide as the names, like Darstellung, Sprache and Schreibhand there (bar
+     round 2 of 20 December 2026), with their 16 px inside each segment. */
+  .wide .kinds {
+    width: fit-content;
+    max-width: 100%;
+  }
+
+  .wide .kind {
+    padding: 0 var(--space-16);
+  }
+
   .kind.checked {
     background: var(--accent-soft);
     color: var(--accent);
@@ -285,22 +299,27 @@
     outline-offset: var(--focus-offset);
   }
 
-  /* The colours span the column. Each 48 px target reaches past the column's edge just so far
-     that the chosen dot's outer ring ends on it, where the labels, the segments and the slider
-     start and end (bar round of 20 December 2026: the ring stood 6 px outside). */
+  /* Seven columns: six that share the row and a last one of one target, so the seven inks span
+     the column, first and last on its edges. Each 48 px target reaches past the column's edge
+     just so far that the chosen dot's outer ring ends on it, where the labels, the segments and
+     the slider start and end (bar round of 20 December 2026: the ring stood 6 px outside). The
+     five highlighter colours take the first five columns: the inks' pitch, from the same edge. */
   .swatches {
-    display: flex;
-    flex-wrap: nowrap;
-    justify-content: space-between;
+    display: grid;
+    grid-template-columns: repeat(6, minmax(var(--size-target), 1fr)) var(--size-target);
     margin-inline: calc(var(--ring) - (var(--size-target) - var(--space-24)) / 2);
   }
 
   /* Narrower than seven full targets (a phone below 390 px, Einstellungen inside its card on a
-     360 px phone): four and three, rather than shrink below 48 px or push past the margins. */
+     360 px phone): the inks four and three, the highlighter colours in one row, both at the
+     pitch of one target, rather than shrink below 48 px or push past the margins. */
   @container (max-width: 323px) {
-    .editor:not(.marker) .swatches {
-      display: grid;
+    .swatches {
       grid-template-columns: repeat(4, var(--size-target));
+    }
+
+    .marker .swatches {
+      grid-template-columns: repeat(5, var(--size-target));
     }
   }
 

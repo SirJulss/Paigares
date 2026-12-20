@@ -4,10 +4,12 @@
   hairlines (scope groups of ⋮). A checkbox item (Mit dem Finger schreiben) keeps its icon and shows
   its state as a box at the trailing edge, on and off. Items next to each other that set `row` sit
   in one row inside their group (the editor's zoom: Verkleinern, Seitenbreite, Vergrößern,
-  ux-design §8.13 "Zoom row"): an `icon` item shows its icon in a small frame of its own, so it
-  reads as a button and not as the row's leading icon, with a tooltip (name and shortcut) on hover
-  and focus; a `label` item shows its label in the text column of the other rows and its shortcut
-  at its end.
+  ux-design §8.13 "Zoom row"): each is a framed button of a full target (48 px on touch, 40 with a
+  mouse), so the row reads as three actions; an `icon` item shows its icon and a `label` item its
+  label, and each shows its shortcut, an icon also its name, as a tooltip on hover and focus. The
+  shortcut column at the end of the other rows stays one straight edge (bar round 2 of
+  20 December 2026: Seitenbreite read as the row's name between two small frames, and its Strg+0
+  stood apart from the column).
 -->
 <script lang="ts" module>
   import type { IconName } from '../actions/icons';
@@ -135,15 +137,16 @@
               onclick={() => choose(item)}
             >
               {#if item.row === 'icon'}
-                <span class="key">
-                  {#if item.icon}<Icon name={item.icon} size="menu" />{/if}
-                </span>
-                <span class="tip" aria-hidden="true">
-                  {item.label}{#if item.shortcut}<Kbd shortcut={item.shortcut} />{/if}
-                </span>
+                {#if item.icon}<Icon name={item.icon} size="menu" />{/if}
               {:else}
                 <span class="text">{item.label}</span>
-                {#if item.shortcut}<span class="kbd"><Kbd shortcut={item.shortcut} /></span>{/if}
+              {/if}
+              {#if item.row === 'icon' || item.shortcut}
+                <span class="tip" aria-hidden="true">
+                  {#if item.row === 'icon'}{item.label}{/if}{#if item.shortcut}<Kbd
+                      shortcut={item.shortcut}
+                    />{/if}
+                </span>
               {/if}
             </button>
           {/each}
@@ -231,59 +234,41 @@
     color: var(--danger);
   }
 
-  /* A row of items: the icons keep a full target each, the label takes the rest. */
+  /* A row of items: three framed buttons of a full target each, 8 px apart, the label taking the
+     rest of the row. */
   .row {
     display: flex;
+    gap: var(--space-8);
+    padding: var(--space-4) var(--space-8);
   }
 
-  /* The icons sit where the list's icons and shortcuts sit, the label in the text column. */
-  .in-row {
+  .row > .in-row {
     position: relative;
+    justify-content: center;
     width: auto;
     min-width: var(--size-target);
-    padding: 0;
-    border-radius: var(--radius-control);
-  }
-
-  /* The label starts in the list's text column (12 + lead + 12) and shows its shortcut at its
-     end, like the other rows; the icons show theirs in their names. */
-  .in-row:not(.icon-only) {
-    flex: 1;
-    gap: var(--space-12);
-    padding-inline: max(0px, calc(var(--space-12) * 2 + var(--menu-lead) - var(--size-target)))
-      var(--space-8);
-  }
-
-  /* The frame (32 px on touch, 28 with a mouse) sits around the icon where the other rows have
-     their leading icon, and ends 8 px before the text column; at the row's end it lines up with
-     the other rows' trailing edge. */
-  .icon-only:first-child {
-    padding-inline-start: var(--space-8);
-  }
-
-  .icon-only:last-child {
-    justify-content: flex-end;
-    padding-inline-end: var(--space-16);
-  }
-
-  .icon-only {
-    color: var(--text-muted);
-  }
-
-  /* The zoom buttons' own frame: Verkleinern and Vergrößern read as two buttons beside the label,
-     not as the label's leading icon (bar round of 20 December 2026). */
-  .key {
-    display: inline-flex;
-    flex: none;
-    align-items: center;
-    justify-content: center;
-    width: calc(var(--size-target) / 2 + var(--space-8));
-    height: calc(var(--size-target) / 2 + var(--space-8));
+    height: var(--size-target);
+    min-height: 0;
     border: 1px solid var(--border-strong);
+    padding: 0 var(--space-12);
     border-radius: var(--radius-control);
   }
 
-  /* The name of an icon in a row: on hover where a pointer can hover, and on keyboard focus. */
+  .row > .in-row:not(.icon-only) {
+    flex: 1;
+  }
+
+  .in-row .text {
+    flex: none;
+  }
+
+  .row > .icon-only {
+    width: var(--size-target);
+    padding: 0;
+  }
+
+  /* The name and shortcut of an item in a row: on hover where a pointer can hover, and on
+     keyboard focus. */
   .tip {
     position: absolute;
     bottom: calc(100% + var(--space-4));
@@ -303,12 +288,12 @@
   }
 
   @media (hover: hover) and (pointer: fine) {
-    .icon-only:hover .tip {
+    .in-row:hover .tip {
       display: inline-flex;
     }
   }
 
-  .icon-only:focus-visible .tip {
+  .in-row:focus-visible .tip {
     display: inline-flex;
   }
 

@@ -5,7 +5,6 @@
 export const ICONS = [
   'arrow-right',
   'book-x',
-  'between-horizontal-start',
   'check',
   'chevron-down',
   'chevron-left',
@@ -16,6 +15,7 @@ export const ICONS = [
   'ellipsis-vertical',
   'eraser',
   'file-search',
+  'file-symlink',
   'file-x',
   'grid-3x3',
   'hand',

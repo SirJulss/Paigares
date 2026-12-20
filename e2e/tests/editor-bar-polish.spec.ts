@@ -54,7 +54,9 @@ async function lassoTop(page: Page) {
 test.describe('800x1280', () => {
   test.use({ viewport: { width: 800, height: 1280 } });
 
-  test('the active Stift and Textmarker show a caret, the others none', async ({ page }) => {
+  test('the active Stift, Textmarker and Radierer show a caret, the others none', async ({
+    page,
+  }) => {
     await openLecture(page);
     const stift = page.locator('.bar [data-action="pen.main"]');
     const marker = page.locator('.bar [data-action="pen.marker"]');
@@ -63,7 +65,11 @@ test.describe('800x1280', () => {
     await marker.click();
     await expect(marker.locator('.caret')).toBeVisible();
     await expect(stift.locator('.caret')).toHaveCount(0);
+    // Bar round 2 of 20 December 2026: the Radierer has options too, and says so the same way.
     await page.keyboard.press('e');
+    await expect(page.locator('.bar .caret')).toHaveCount(1);
+    await expect(page.locator('.bar [data-action="tool.eraser"] .caret')).toBeVisible();
+    await page.keyboard.press('l');
     await expect(page.locator('.bar .caret')).toHaveCount(0);
     // Taking a tool moves nothing in the bar.
     const before = await boxOf(page.locator('.bar [data-action="tool.eraser"]'));
@@ -195,14 +201,18 @@ test.describe('1280x800 with a mouse', () => {
     await openLecture(page);
     await page.locator('[data-action="more.open"]').click();
     const menu = page.getByRole('menu');
-    const label = await boxOf(menu.locator('[data-action="zoom.fit"] .text'));
-    for (const id of ['zoom.out', 'zoom.in']) {
-      const key = menu.locator(`[data-action="${id}"] .key`);
-      await expect(key).toBeVisible();
-      const border = await key.evaluate((el) => getComputedStyle(el).borderTopWidth);
+    // Round 2: the three are framed buttons of their own, the label one of them.
+    const boxes = [];
+    for (const id of ['zoom.out', 'zoom.fit', 'zoom.in']) {
+      const item = menu.locator(`[data-action="${id}"]`);
+      const border = await item.evaluate((el) => getComputedStyle(el).borderTopWidth);
       expect(border).toBe('1px');
+      boxes.push(await boxOf(item));
     }
-    const out = await boxOf(menu.locator('[data-action="zoom.out"] .key'));
-    expect(label.x - (out.x + out.width)).toBeGreaterThanOrEqual(8 - 0.5);
+    const [out, fit, zoomIn] = boxes as [Box, Box, Box];
+    expect(fit.x - (out.x + out.width)).toBeGreaterThanOrEqual(8 - 0.5);
+    expect(zoomIn.x - (fit.x + fit.width)).toBeGreaterThanOrEqual(8 - 0.5);
   });
 });
+
+type Box = { x: number; y: number; width: number; height: number };
