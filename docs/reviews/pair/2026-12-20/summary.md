@@ -1,37 +1,37 @@
-# Beauty round: Koppeln (pair), not rated yet
+# Beauty round: Koppeln (pair)
 
-- Screen: `pair` (spec `docs/screens/pair.md`, section "As built in Test 2"): the form Mit Heimserver verbinden (`#/pair`), the surface Gerät koppeln and the section Heimserver of Einstellungen
+- Screen: `pair` (spec `docs/screens/pair.md`, section "As built in Test 2"): the form Mit Heimserver verbinden, the surface Weiteres Gerät koppeln, the confirmation „…“ trennen and the section Heimserver of Einstellungen
 - Date: 20 December 2026
-- Change note: first build of the Koppeln flow for Test 2, browser build against the MockBackend's home server scenarios (`?mock=demo&server=…`)
+- Change: first build of the Koppeln flow for Test 2, browser build against the MockBackend's home server scenarios (`?mock=demo&server=…`)
 - Tier: rare screen, bar 8 (ADR-0036 names Koppeln; every registry action of the spec has frequency R, and `nav.back` does not decide the tier)
 - Rubric hash: ea3574be2877
 - Anchors: none (uncalibrated)
-- Viewports: 412x915, 800x1280, 1280x800, R1 landscape; light and dark; 18 states (`tools/beauty-shots/states.mjs`, screen `pair`)
-- Screenshots: `/tmp/claude-0/s/148651424614/scratchpad/shots/round1b` (144 shots, not in the repository); `metrics.json` is beside this file
-- Raters: **none yet.** The round needs two `schoenheitsbewerter` agents in fresh contexts. The session that built the screen could not start agents, and whoever builds a screen does not rate it, so no score exists. The steps before the raters are done and recorded here.
+- Viewports: 412x915, 800x1280, 1280x800, R1; light and dark; 18 states; 144 shots per round, not in the repository (round 3: `/tmp/claude-0/s/148651424614/scratchpad/shots/pair-r3b`); `metrics.json` of round 3 is beside this file
+- Loops: three rounds with two raters each in fresh contexts, two polish loops (`polish-1.md`, `polish-2.md`); the six review reports belong to round 1 and were fixed in polish 1
 
-Result: not rated (the two raters and the six review reports of step 6 are still to run; until then the pull request does not merge)
+Result: pass (uncalibrated; rare screen not blocked after three loops, ADR-0036 and the skill's step 9; the lower score is Praktikabilität 7 from one rater, the open findings are issues #80, #81, #82 and #83, see decision.md)
 
-## Caps (from `metrics.json`, 144 shots)
+## Scores
 
-None applies.
+The score that counts is the lower of the two raters. Order: Minimalismus, Gesamtwirkung hell, Gesamtwirkung dunkel, Praktikabilität. "Zu viel auf dem Bildschirm?" was Nein in every round and on every viewport.
 
-| Cap | Measured | Applies |
-| --- | --- | --- |
-| Bedienelemente | 0 to 2 counted controls at rest (‹; the form's fields and its one button are form content, the section's rows are rows); context surfaces at most 2 controls (limit 6) | no |
-| Seitenanteil | not an editor screen | – |
-| Ziele | smallest target 48 px on touch sizes, 40 px with the mouse at 1280x800 | no |
-| Robustheit | overflow 0, smallest text 14 px, no console errors, every state of the spec captured except `sheet.codeUsed`, which is not built (spec, "As built in Test 2") | no |
-| Schritte | `e2e/tests/pair.spec.ts`: pairing from the library in four steps plus typing, by keyboard alone | no |
-| Konsistenz | at most 4 type sizes and 3 weights on a shot | no |
-| axe, Behaves-Audit | `e2e/tests/pair.spec.ts` finds nothing serious or critical, light and dark; the behave audit's counts did not rise | no |
+| Round | 412x915 | 800x1280 | 1280x800 | R1 |
+| --- | --- | --- | --- | --- |
+| 1 (both raters) | 8 / 7 / 7 / 7 | 8 / 7 / 7 / 7 | 8 / 7 / 7 / 7 | 8 / 7 / 7 / 7 |
+| 2 (both raters) | 8 / 8 / 8 / 7 | 8 / 7 / 7 / 7 | 8 / 7 / 7 / 7 | 8 / 7 / 7 / 7 |
+| 3, rater 1 | 8 / 8 / 8 / 7 | 8 / 8 / 8 / 7 | 8 / 8 / 8 / 7 | 8 / 8 / 8 / 7 |
+| 3, rater 2 | 8 / 8 / 8 / 8 | 8 / 8 / 8 / 8 | 8 / 8 / 8 / 8 | 8 / 8 / 8 / 8 |
+| 3, counted | 8 / 8 / 8 / 7 | 8 / 8 / 8 / 7 | 8 / 8 / 8 / 7 | 8 / 8 / 8 / 7 |
 
-## The builder's own look (not a rating)
+Rounds 1 and 2 failed on layout shifts (Gesamtwirkung) and on practicality defects: the copy confirmation hidden behind the sheet, the loopback address offered to other devices, the https dead end, three inline Trennen buttons. Polish 1 and 2 fixed them. In round 3 no cap applies (`metrics.json`, 0 of 144 shots; a 24 px row target found before round 3 was fixed in 1913721).
 
-`ui-review.md` lists what the builder saw in the shots and changed before any rater ran: the phone's bottom sheet now hugs its content instead of filling the screen, and after a failure the form has one button (Erneut versuchen) instead of two that did the same.
+## Caps in round 3
 
-## Open
+None applies: overflow 0, smallest text 14 px, smallest target 48 (40 with the mouse at 1280x800), no console errors, at most 4 type sizes and 3 weights, no layout shift. `pageShare` does not apply (no page on this screen). The control count of `metrics.json` misses the form fields and section rows; both raters counted by hand (issue #83).
 
-- Two raters in fresh contexts, then the combined scores and the result line.
-- The reports `ux-audit.md`, `walkthrough.md`, `copy-check.md`, `accessibility-review.md`, `anti-slop.md`.
-- By the owner's decision of 20 December 2026, a miss on cosmetic findings alone ships with a `decision.md` here and the findings as issues.
+## Open findings (issues)
+
+- #80 the pairing sheet's instruction contradicts its loopback warning; the unreachable error for a loopback address blames the server
+- #81 order Code/Adresse in the sheet against the form, the form intro sentence, uneven gaps and the empty band in the dialog
+- #82 device rows promise a detail page, OS-only device names, two presses to connect, two exits on the done page
+- #83 beauty-shots does not count form fields, buttons and section rows
