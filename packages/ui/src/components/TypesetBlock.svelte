@@ -312,6 +312,8 @@
           bind:value={draft}
           id="{uid}-field"
           class="field"
+          data-action="block.edit"
+          data-place="context"
           rows={Math.min(8, Math.max(2, draft.split('\n').length))}
           spellcheck="false"
           autocapitalize="off"
