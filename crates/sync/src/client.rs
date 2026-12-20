@@ -340,6 +340,8 @@ impl Client {
             && self.to_join.is_empty()
             && self.flying.is_empty()
             && self.waiting.is_empty()
+            // A document the server had no room for waits for the next connection.
+            && self.no_room.is_empty()
     }
 
     /// Whether everything is in sync: welcomed, the change round done, every document held

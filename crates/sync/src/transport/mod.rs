@@ -24,7 +24,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 pub use http::{Response, request};
-pub use session::{Device, Link, LinkStatus, LinkWaker, Timing, spawn};
+pub use session::{Connect, Device, Link, LinkStatus, LinkWaker, Timing, spawn};
 
 /// The port of `http://` without one.
 pub const HTTP_PORT: u16 = 80;
@@ -36,6 +36,8 @@ pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 /// Largest HTTP answer read; the home server's answers are small JSON.
 pub const RESPONSE_MAX: usize = 1024 * 1024;
+/// Most addresses of one name that are kept and tried.
+pub const ADDRESSES_MAX: usize = 8;
 /// Longest address a person may type.
 pub const ADDRESS_MAX: usize = 300;
 
@@ -150,11 +152,11 @@ pub fn is_loopback(ip: IpAddr) -> bool {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Kind {
-    /// Plain TCP to a loopback address.
-    Plain(SocketAddr),
-    /// TLS to this address, for this name, with this certificate.
+    /// Plain TCP to loopback addresses.
+    Plain(Vec<SocketAddr>),
+    /// TLS to these addresses, for this name, with this certificate.
     Tls {
-        addr: SocketAddr,
+        addrs: Vec<SocketAddr>,
         name: String,
         pin: Fingerprint,
     },
@@ -163,8 +165,9 @@ enum Kind {
     Unix(PathBuf),
 }
 
-/// A home server's address, resolved and checked: every connection made from it goes to the
-/// one address the check saw.
+/// A home server's address, resolved and checked: every connection made from it goes to an
+/// address the check saw (a name such as `localhost` has two, `::1` and `127.0.0.1`; they are
+/// tried in the resolver's order), never to one looked up later.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Target {
     kind: Kind,
@@ -259,9 +262,9 @@ impl Target {
                 .resolve(typed.host)
                 .map_err(|e| TransportError::Unreachable(e.kind().to_string()))?,
         };
-        let Some(first) = ips.first().copied() else {
+        if ips.is_empty() {
             return Err(TransportError::Unreachable("no address".into()));
-        };
+        }
         // A name with a loopback address and another one is not loopback: which of them a
         // connection would reach is not ours to guess.
         let loopback = ips.iter().all(|ip| is_loopback(*ip));
@@ -272,7 +275,11 @@ impl Target {
         let port = typed
             .port
             .unwrap_or(if tls { HTTPS_PORT } else { HTTP_PORT });
-        let addr = SocketAddr::new(first, port);
+        let addrs: Vec<SocketAddr> = ips
+            .iter()
+            .take(ADDRESSES_MAX)
+            .map(|ip| SocketAddr::new(*ip, port))
+            .collect();
         let host = if typed.bracketed {
             format!("[{}]", typed.host)
         } else {
@@ -282,12 +289,21 @@ impl Target {
             if !loopback {
                 return Err(TransportError::Insecure);
             }
-            // The server answers only to a `Host` that names it on loopback, and the resolved
-            // address always does.
-            let authority = addr.to_string();
-            let shown = format!("http://{authority}");
+            // The server answers only to a `Host` that names it on loopback: a typed address
+            // does, and for a name `localhost` is the one the server takes.
+            let literal = typed.host.parse::<IpAddr>().is_ok();
+            let authority = if literal {
+                addrs[0].to_string()
+            } else {
+                format!("localhost:{port}")
+            };
+            let shown = if literal {
+                format!("http://{authority}")
+            } else {
+                format!("http://{host}:{port}")
+            };
             return Ok(Target {
-                kind: Kind::Plain(addr),
+                kind: Kind::Plain(addrs),
                 authority,
                 shown,
             });
@@ -301,7 +317,7 @@ impl Target {
         let shown = format!("https://{authority}");
         Ok(Target {
             kind: Kind::Tls {
-                addr,
+                addrs,
                 name: typed.host.to_ascii_lowercase(),
                 pin,
             },
@@ -340,39 +356,46 @@ impl Target {
         }
     }
 
-    /// The one address connections go to; `None` for a Unix socket.
-    pub fn addr(&self) -> Option<SocketAddr> {
+    /// The addresses connections go to, in the order they are tried; empty for a Unix socket.
+    pub fn addrs(&self) -> &[SocketAddr] {
         match &self.kind {
-            Kind::Plain(addr) | Kind::Tls { addr, .. } => Some(*addr),
+            Kind::Plain(addrs) | Kind::Tls { addrs, .. } => addrs,
             #[cfg(unix)]
-            Kind::Unix(_) => None,
+            Kind::Unix(_) => &[],
         }
+    }
+
+    /// The first address connections go to; `None` for a Unix socket.
+    pub fn addr(&self) -> Option<SocketAddr> {
+        self.addrs().first().copied()
     }
 
     /// Opens a byte stream to the server: TCP, TLS with the pinned certificate, or the socket.
     pub(crate) async fn open(&self) -> Result<tls::Stream, TransportError> {
-        let unreachable = |e: std::io::Error| TransportError::Unreachable(e.kind().to_string());
+        // Each checked address in turn: the first that answers. `localhost` is `::1` before
+        // `127.0.0.1` on most systems, and the server listens on one of them.
+        async fn tcp(addrs: &[SocketAddr]) -> Result<tokio::net::TcpStream, TransportError> {
+            let mut last = TransportError::Unreachable("no address".into());
+            for addr in addrs {
+                match tokio::net::TcpStream::connect(addr).await {
+                    Ok(tcp) => {
+                        let _ = tcp.set_nodelay(true);
+                        return Ok(tcp);
+                    }
+                    Err(e) => last = TransportError::Unreachable(e.kind().to_string()),
+                }
+            }
+            Err(last)
+        }
         let opening = async {
             match &self.kind {
-                Kind::Plain(addr) => {
-                    let tcp = tokio::net::TcpStream::connect(addr)
-                        .await
-                        .map_err(unreachable)?;
-                    let _ = tcp.set_nodelay(true);
-                    Ok(tls::Stream::Tcp(tcp))
-                }
-                Kind::Tls { addr, name, pin } => {
-                    let tcp = tokio::net::TcpStream::connect(addr)
-                        .await
-                        .map_err(unreachable)?;
-                    let _ = tcp.set_nodelay(true);
-                    tls::connect(tcp, name, *pin).await
-                }
+                Kind::Plain(addrs) => tcp(addrs).await.map(tls::Stream::Tcp),
+                Kind::Tls { addrs, name, pin } => tls::connect(tcp(addrs).await?, name, *pin).await,
                 #[cfg(unix)]
                 Kind::Unix(path) => tokio::net::UnixStream::connect(path)
                     .await
                     .map(tls::Stream::Unix)
-                    .map_err(unreachable),
+                    .map_err(|e| TransportError::Unreachable(e.kind().to_string())),
             }
         };
         match tokio::time::timeout(CONNECT_TIMEOUT, opening).await {
@@ -462,7 +485,22 @@ mod tests {
         let home = Fixed::one(&["127.0.0.1"]);
         let t = Target::resolve("http://localhost:8795", None, &home).unwrap();
         assert_eq!(t.addr().unwrap(), "127.0.0.1:8795".parse().unwrap());
-        assert_eq!(t.authority(), "127.0.0.1:8795");
+        // The server takes `localhost` as its own name, whatever the typed name was.
+        assert_eq!(t.authority(), "localhost:8795");
+        assert_eq!(t.shown(), "http://localhost:8795");
+        let t = Target::resolve("Mein-Laptop.local:8795", None, &home).unwrap();
+        assert_eq!(t.authority(), "localhost:8795");
+        assert_eq!(t.shown(), "http://mein-laptop.local:8795");
+        // Both loopback addresses of a name are kept, in the resolver's order.
+        let both = Fixed::one(&["::1", "127.0.0.1"]);
+        let t = Target::resolve("http://localhost:8795", None, &both).unwrap();
+        assert_eq!(
+            t.addrs(),
+            [
+                "[::1]:8795".parse().unwrap(),
+                "127.0.0.1:8795".parse().unwrap()
+            ]
+        );
         // A name that calls itself localhost and resolves elsewhere is refused.
         let lie = Fixed::one(&["203.0.113.7"]);
         for name in ["http://localhost:8795", "http://localhost.example:8795"] {

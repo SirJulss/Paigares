@@ -261,6 +261,52 @@ impl App {
         ids
     }
 
+    /// Writes `n` strokes of random points, each about 300 KiB encoded, and answers their
+    /// size together.
+    fn write_large(&self, page: DocId, n: usize) -> usize {
+        let mut bytes = 0;
+        for _ in 0..n {
+            let id = StrokeId(self.id());
+            let record = {
+                let mut g = self.ids.lock().unwrap();
+                let mut s = synth::stroke(&mut g.1, 100.0, 200.0, 12.0, now_ms());
+                let mut next = 0;
+                s.points = (0..40_000)
+                    .map(|_| {
+                        let t = next;
+                        next += 1 + g.1.range(0.0, 1000.0) as u32;
+                        paigares_ink::Point {
+                            x: g.1.range(0.0, 20_000.0) as i32,
+                            y: g.1.range(0.0, 28_000.0) as i32,
+                            pressure: g.1.range(0.0, 1023.0) as u16,
+                            t,
+                            ..paigares_ink::Point::default()
+                        }
+                    })
+                    .collect();
+                s.dur = s.points.last().map_or(0, |p| p.t).div_ceil(2);
+                InkRecord::new(id, paigares_ink::encode(&s).unwrap())
+            };
+            bytes += record.stroke.len();
+            let batch = InkBatch {
+                page,
+                rev: 0,
+                records: vec![record],
+            };
+            self.core
+                .run(
+                    &InkAdd {
+                        session: self.session,
+                        page,
+                        new_page: None,
+                    },
+                    Some(&batch),
+                )
+                .unwrap();
+        }
+        bytes
+    }
+
     fn strokes(&self, page: DocId) -> Vec<StrokeId> {
         let mut ids: Vec<StrokeId> = self
             .core
@@ -483,6 +529,8 @@ async fn two_apps_pair_write_through_an_outage_and_converge() {
     expected.sort_unstable();
     let tablet = App::open(&tablet_dir, 3);
     assert_eq!(tablet.status().device, tablet_device);
+    // What it remembers comes from the disk: also when it was last in sync.
+    assert!(tablet.status().last_synced.is_some());
     eventually("the restarted tablet catches up", || {
         tablet.strokes(analysis.page) == expected
     })
@@ -664,6 +712,14 @@ async fn what_does_not_pair_changes_nothing() {
         started.elapsed() < Duration::from_secs(2),
         "no connection was tried"
     );
+    // By name: `localhost` is `::1` before `127.0.0.1` on most systems, and the server
+    // listens on one of them.
+    let by_name = blocking(|| app.check(&format!("localhost:{}", server.addr.port()))).unwrap();
+    assert_eq!(
+        by_name.address,
+        format!("http://localhost:{}", server.addr.port())
+    );
+    assert_eq!(by_name.name, "Heimserver Test");
     // TLS without a fingerprint to pin.
     assert_eq!(
         blocking(|| app.check("https://192.0.2.7"))
@@ -836,5 +892,153 @@ async fn the_device_routes_need_a_token_that_still_works() {
     let (status, _) = call("GET", "/api/v1/devices", Some(laptop.1), None);
     assert_eq!(status, 200);
 
+    server.stop().await;
+}
+
+/// Review of pull request #53: `server.check` counted the courses outside a group. Listing
+/// the library can clear what is due in a course (a lecture 30 days in the trash); that
+/// change stayed in memory, the next edit was saved on top of it, and after a restart the
+/// course missed updates and did not open.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_check_saves_what_listing_the_library_clears() {
+    use paigares_core::{ManualEnv, MemoryBacking, Options};
+    use paigares_model::ops::{CourseGet, CourseRename, SectionCreate, SectionTrash};
+
+    let (_dir, server, _account) = setup().await;
+    let backing = MemoryBacking::new();
+    let env = Arc::new(ManualEnv::new(7, now_ms()));
+    let open = || {
+        Core::with(
+            CoreRole::Device,
+            Box::new(backing.clone()),
+            env.clone(),
+            Options::default(),
+        )
+        .unwrap()
+    };
+    let ids = Mutex::new((IdGenerator::new(), Rng::new(9)));
+    let id = || {
+        let mut g = ids.lock().unwrap();
+        let random = g.1.id_bytes();
+        g.0.next(now_ms(), random)
+    };
+
+    // A course with a second lecture that goes to the trash.
+    let core = open();
+    let session = core.run(&SessionOpen {}, None).unwrap().session;
+    let course = DocId(id());
+    core.run(
+        &CourseCreate {
+            session,
+            id: course,
+            section: SectionId(id()),
+            title: "Analysis".into(),
+        },
+        None,
+    )
+    .unwrap();
+    let second = SectionId(id());
+    core.run(
+        &SectionCreate {
+            session,
+            id: second,
+            course,
+        },
+        None,
+    )
+    .unwrap();
+    core.run(
+        &SectionTrash {
+            session,
+            course,
+            section: second,
+        },
+        None,
+    )
+    .unwrap();
+    drop(core);
+
+    // 31 days later the app starts, and the first thing it does is check a home server.
+    env.advance(31 * 24 * 3600 * 1000);
+    let core = open();
+    let identity = blocking(|| {
+        core.run(
+            &ServerCheck {
+                address: server.url(),
+                fingerprint: None,
+            },
+            None,
+        )
+    })
+    .unwrap();
+    assert_eq!(identity.courses, 1);
+    let session = core.run(&SessionOpen {}, None).unwrap().session;
+    core.run(
+        &CourseRename {
+            session,
+            course,
+            title: "Analysis I".into(),
+        },
+        None,
+    )
+    .unwrap();
+    drop(core);
+
+    // After the next start the course opens, with the edit.
+    let core = open();
+    let read = core.run(&CourseGet { course }, None).unwrap();
+    assert_eq!(read.title, "Analysis I");
+    server.stop().await;
+}
+
+/// Review of pull request #53: both sides wrote a whole reply before reading again, so two
+/// devices that each had megabytes for the other could wait on each other until both gave
+/// up. Now a device keeps reading while its frames wait for the socket.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_devices_with_megabytes_for_each_other_converge() {
+    let (dir, server, _account) = setup().await;
+    let laptop = App::open(&dir.path().join("laptop"), 1);
+    let tablet = App::open(&dir.path().join("tablet"), 2);
+    let course = laptop.course("Analysis");
+    let code = server.cli_code().await;
+    blocking(|| laptop.connect(&server.url(), &code)).unwrap();
+    let code = server.cli_code().await;
+    blocking(|| tablet.connect(&server.url(), &code)).unwrap();
+    eventually("the tablet has the course", || {
+        tablet.courses() == vec!["Analysis"] && tablet.state() == ServerState::Connected
+    })
+    .await;
+
+    // The server stops; each device fills pages of its own with ink that does not compress.
+    let (addr, data) = (server.addr, server.data.clone());
+    server.stop().await;
+    eventually("both are offline", || {
+        laptop.state() == ServerState::Offline && tablet.state() == ServerState::Offline
+    })
+    .await;
+    let theirs = tablet.course("Algebra");
+    let mine = blocking(|| laptop.write_large(course.page, 12));
+    let other = blocking(|| tablet.write_large(theirs.page, 12));
+    assert!(
+        mine > 3 * 1024 * 1024 && other > 3 * 1024 * 1024,
+        "{mine} {other}"
+    );
+
+    let started = Instant::now();
+    let server = Server::start(&data, &addr.to_string()).await;
+    eventually("each has the other's page", || {
+        laptop.strokes(theirs.page).len() == 12 && tablet.strokes(course.page).len() == 12
+    })
+    .await;
+    assert_eq!(laptop.strokes(theirs.page), tablet.strokes(theirs.page));
+    assert_eq!(laptop.strokes(course.page), tablet.strokes(course.page));
+    // Far below the 30 s after which a socket that takes nothing is given up.
+    assert!(
+        started.elapsed() < Duration::from_secs(25),
+        "{:?}",
+        started.elapsed()
+    );
+
+    drop((laptop, tablet));
     server.stop().await;
 }

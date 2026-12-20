@@ -19,7 +19,9 @@
 //! - **Events:** `server_changed` only when the standing changes (paired, connected, offline,
 //!   removed), never while documents are merely exchanged.
 //!
-//! Locks: the engine is never taken while this module's state is locked.
+//! Locks, in this order: `lifecycle` (one start or stop of the connection at a time), then the
+//! state, then nothing. The engine is never taken while the state is locked, and the
+//! connection's thread never takes `lifecycle`, so stopping it under that lock cannot hang.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
@@ -37,7 +39,7 @@ use paigares_model::{
     ApiError, DeviceId, DocId, ErrorCode, ErrorEnvelope, Id, ReadingRoute, ServerHello,
 };
 use paigares_sync::transport::{
-    self, Device, Fingerprint, Link, LinkStatus, Resolve, SystemResolver, Target, Timing,
+    self, Connect, Device, Fingerprint, Link, LinkStatus, Resolve, SystemResolver, Target, Timing,
     TransportError,
 };
 use paigares_sync::{ClientConfig, Cursor, Imported, Replicas, Source, VersionVector};
@@ -92,12 +94,18 @@ struct Inner {
     loaded: bool,
 }
 
+/// How long the time of the last sync may lag on disk: it is saved with the cursor, and
+/// otherwise at most this often.
+const LAST_SYNCED_SAVE_MS: u64 = 60_000;
+
 /// The device's side of its home server.
 pub(crate) struct ServerLink {
     inner: Mutex<Inner>,
+    /// Held while the connection is started or stopped and while the saved state is read.
+    lifecycle: Mutex<()>,
     /// The data directory; `None` for a core in memory, which keeps the token there too.
     dir: Option<PathBuf>,
-    resolver: Box<dyn Resolve + Send + Sync>,
+    resolver: Arc<dyn Resolve + Send + Sync>,
     timing: Mutex<Timing>,
 }
 
@@ -202,14 +210,19 @@ impl ServerLink {
     pub(crate) fn new(dir: Option<PathBuf>) -> ServerLink {
         ServerLink {
             inner: Mutex::new(Inner::default()),
+            lifecycle: Mutex::new(()),
             dir,
-            resolver: Box::new(SystemResolver),
+            resolver: Arc::new(SystemResolver),
             timing: Mutex::new(Timing::default()),
         }
     }
 
     fn inner(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn lifecycle(&self) -> MutexGuard<'_, ()> {
+        self.lifecycle.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn status(&self) -> ServerStatus {
@@ -251,22 +264,28 @@ impl ServerLink {
     }
 
     fn target(&self, address: &str, fingerprint: Option<&str>) -> Result<Target, ApiError> {
-        if address.len() > SERVER_ADDRESS_MAX {
-            return Err(key(ErrorCode::BadRequest, "error.pair_address"));
-        }
-        let pin = match fingerprint {
-            Some(text) => Some(
-                Fingerprint::parse(text)
-                    .ok_or_else(|| key(ErrorCode::BadRequest, "error.pair_address"))?,
-            ),
-            None => None,
-        };
-        Target::resolve(address, pin, self.resolver.as_ref()).map_err(transport_error)
+        resolve(self.resolver.as_ref(), address, fingerprint).map_err(transport_error)
     }
 
     fn saved_target(&self, saved: &Saved) -> Result<Target, ApiError> {
         self.target(&saved.address, saved.fingerprint.as_deref())
     }
+}
+
+/// Resolves and checks an address with its fingerprint in hex.
+fn resolve(
+    resolver: &dyn Resolve,
+    address: &str,
+    fingerprint: Option<&str>,
+) -> Result<Target, TransportError> {
+    if address.len() > SERVER_ADDRESS_MAX {
+        return Err(TransportError::Address);
+    }
+    let pin = match fingerprint {
+        Some(text) => Some(Fingerprint::parse(text).ok_or(TransportError::Address)?),
+        None => None,
+    };
+    Target::resolve(address, pin, resolver)
 }
 
 /// `GET /api/v1/hello`, checked: a Paigares home server this app can talk to.
@@ -366,7 +385,7 @@ impl Device for CoreDevice {
             return;
         };
         let now = self.now_ms();
-        let (changed, revoked) = {
+        let (changed, revoked, synced) = {
             let mut inner = server.inner();
             if inner.generation != self.generation || inner.saved.is_none() {
                 return;
@@ -378,8 +397,19 @@ impl Device for CoreDevice {
                 LinkStatus::Revoked => ServerState::Revoked,
                 LinkStatus::Upgrade => ServerState::Outdated,
             };
+            let mut synced = None;
             if status == LinkStatus::Synced {
                 inner.last_synced = Some(now);
+                // On disk too, now and then: after a restart without network the person
+                // still reads when the device was last in sync.
+                if let Some(saved) = &mut inner.saved
+                    && saved
+                        .last_synced
+                        .is_none_or(|at| now.saturating_sub(at) >= LAST_SYNCED_SAVE_MS)
+                {
+                    saved.last_synced = Some(now);
+                    synced = Some(saved.clone());
+                }
             }
             let changed = inner.state != Some(state);
             inner.state = Some(state);
@@ -391,8 +421,11 @@ impl Device for CoreDevice {
             } else {
                 None
             };
-            (changed, revoked)
+            (changed, revoked, synced)
         };
+        if let Some(saved) = &synced {
+            let _ = self.with(|e| save(e, Some(saved), None));
+        }
         if let Some(saved) = &revoked {
             // The token is dead: it goes, the server's name stays for the message.
             let _ = server.keep_token(None);
@@ -442,14 +475,12 @@ impl Core {
 
     /// Reads what the device remembers of its home server and, when it is paired, starts the
     /// sync connection. [`Core::spawn`] calls it; a core used without its thread (tests,
-    /// tools) calls it itself. Calling it again changes nothing.
+    /// tools) calls it itself. Calling it again changes nothing; a call that comes while
+    /// another one reads waits for it.
     pub fn server_start(&self) {
-        {
-            let mut inner = self.server.inner();
-            if inner.loaded {
-                return;
-            }
-            inner.loaded = true;
+        let _lifecycle = self.server.lifecycle();
+        if self.server.inner().loaded {
+            return;
         }
         let saved: Option<Saved> = self
             .engine()
@@ -458,16 +489,17 @@ impl Core {
             .flatten()
             .filter(|bytes| !bytes.is_empty())
             .and_then(|bytes| serde_json::from_slice(&bytes).ok());
-        let Some(saved) = saved else {
-            return;
-        };
-        let token = match &self.server.dir {
-            Some(dir) => read_token(dir),
+        let token = match (&saved, &self.server.dir) {
+            (Some(_), Some(dir)) => read_token(dir),
             // A core in memory has nothing saved at its start.
-            None => None,
+            _ => None,
         };
-        {
+        let usable = {
             let mut inner = self.server.inner();
+            inner.loaded = true;
+            let Some(saved) = saved else {
+                return;
+            };
             inner.last_synced = saved.last_synced;
             // Paired by the data, but the token is gone (deleted, or a restored copy of the
             // database): the device has to pair again, as after a removal.
@@ -479,14 +511,15 @@ impl Core {
             });
             inner.token = token;
             inner.saved = Some(saved);
-            if !usable {
-                return;
-            }
+            usable
+        };
+        if usable {
+            self.link_start();
         }
-        self.link_start();
     }
 
-    /// Starts the sync connection for what is saved; an earlier one must be stopped.
+    /// Starts the sync connection for what is saved. The caller holds `lifecycle` and has
+    /// stopped an earlier connection.
     fn link_start(&self) {
         let server = self.server();
         let Ok((saved, token)) = server.paired() else {
@@ -497,45 +530,62 @@ impl Core {
             inner.generation += 1;
             inner.generation
         };
-        // The address was checked when the device paired; it is checked again on every start,
-        // so a name that now resolves elsewhere is not followed.
-        let started = server.saved_target(&saved).and_then(|target| {
-            let (peer, timing) = (
-                self.engine().random_u64(),
-                *server.timing.lock().unwrap_or_else(|e| e.into_inner()),
-            );
-            let config = ClientConfig::new(
-                env!("CARGO_PKG_VERSION"),
-                &platform(),
-                peer,
-                ReadingRoute::Auto,
-            );
-            let device = CoreDevice {
-                engine: Arc::downgrade(&self.engine),
-                server: Arc::downgrade(server),
-                generation,
-            };
-            transport::spawn(target, token, config, saved.cursor, timing, device).map_err(internal)
-        });
-        match started {
+        let (peer, timing) = (
+            self.engine().random_u64(),
+            *server.timing.lock().unwrap_or_else(|e| e.into_inner()),
+        );
+        let config = ClientConfig::new(
+            env!("CARGO_PKG_VERSION"),
+            &platform(),
+            peer,
+            ReadingRoute::Auto,
+        );
+        let device = CoreDevice {
+            engine: Arc::downgrade(&self.engine),
+            server: Arc::downgrade(server),
+            generation,
+        };
+        // The address is resolved and checked again before every connection: a name that
+        // does not resolve now is found later, and one that now points beyond this device
+        // over plain HTTP is not followed.
+        let (resolver, address, fingerprint) = (
+            server.resolver.clone(),
+            saved.address.clone(),
+            saved.fingerprint.clone(),
+        );
+        let connect = Connect {
+            target: Box::new(move || resolve(resolver.as_ref(), &address, fingerprint.as_deref())),
+            token,
+            instance: Some(saved.instance),
+        };
+        match transport::spawn(connect, config, saved.cursor, timing, device) {
             Ok(link) => {
                 let waker = link.waker();
                 self.engine()
                     .on_changed(Some(Box::new(move || waker.changed())));
-                let mut inner = server.inner();
-                if inner.generation == generation {
-                    inner.link = Some(link);
-                }
+                server.inner().link = Some(link);
             }
-            // The name does not resolve right now, or no thread: offline until the next
-            // start or `server.retry`.
+            // No thread to be had: offline until `server.retry` or the next start.
             Err(_) => {
-                server.inner().state = Some(ServerState::Offline);
+                let changed = {
+                    let mut inner = server.inner();
+                    let changed = inner.state != Some(ServerState::Offline);
+                    inner.state = Some(ServerState::Offline);
+                    changed
+                };
+                if changed {
+                    let status = server.status();
+                    let _ = save(
+                        &mut self.engine(),
+                        None,
+                        Some(Event::ServerChanged { status }),
+                    );
+                }
             }
         }
     }
 
-    /// Ends the sync connection and waits for its thread.
+    /// Ends the sync connection and waits for its thread. The caller holds `lifecycle`.
     fn link_stop(&self) {
         let link = {
             let mut inner = self.server.inner();
@@ -604,7 +654,12 @@ impl Core {
         };
         let target = self.server.target(&address, fingerprint.as_deref())?;
         let hello = hello(&target)?;
-        let courses = self.engine().library_list()?.courses.len();
+        // Through a group like any query: listing the library may clear what an earlier run
+        // left behind, and that has to be saved, not just done in memory.
+        let courses = self
+            .run(&paigares_model::ops::LibraryList {}, None)?
+            .courses
+            .len();
         Ok(ServerIdentity {
             name: hello.name,
             address: target.shown().to_owned(),
@@ -651,15 +706,12 @@ impl Core {
             return Err(key(ErrorCode::Unavailable, "error.pair_failed"));
         }
 
-        // The server accepted the code. From here on the device changes: the old connection
-        // ends, the token is kept, the account adopted, the server remembered.
+        // The server accepted the code. From here on the device changes, in an order that
+        // leaves an earlier pairing working if a step fails: the account first (adopting it
+        // again later is harmless), then the token, then what is remembered.
+        let _lifecycle = self.server.lifecycle();
         self.link_stop();
-        self.server.keep_token(Some(&paired.token))?;
-        self.adopt_account(Account {
-            user: paired.account.user,
-            library: paired.account.library,
-            private: paired.account.private,
-        })?;
+        let before = self.server.inner().token.clone();
         let saved = Saved {
             address: target.shown().to_owned(),
             name: hello.name,
@@ -670,43 +722,56 @@ impl Core {
             last_synced: None,
             revoked: false,
         };
+        let kept = self
+            .adopt_account(Account {
+                user: paired.account.user,
+                library: paired.account.library,
+                private: paired.account.private,
+            })
+            .and_then(|_| self.server.keep_token(Some(&paired.token)))
+            .and_then(|()| save(&mut self.engine(), Some(&saved), None));
+        if let Err(e) = kept {
+            // Back to the pairing from before, if there was one.
+            let _ = self.server.keep_token(before.as_deref());
+            self.link_start();
+            return Err(e);
+        }
         {
             let mut inner = self.server.inner();
-            inner.saved = Some(saved.clone());
+            inner.saved = Some(saved);
             inner.state = Some(ServerState::Connecting);
             inner.last_synced = None;
         }
         let status = self.server.status();
-        save(
+        let _ = save(
             &mut self.engine(),
-            Some(&saved),
+            None,
             Some(Event::ServerChanged {
                 status: status.clone(),
             }),
-        )?;
+        );
         self.link_start();
         Ok(status)
     }
 
     fn server_retry(&self) -> ServerStatus {
-        let ended = {
+        let _lifecycle = self.server.lifecycle();
+        let running = {
             let inner = self.server.inner();
             match &inner.link {
                 Some(link) if !link.ended() => {
                     link.retry();
-                    false
+                    true
                 }
-                _ => true,
+                _ => false,
             }
         };
-        // No connection runs (the name did not resolve at the start): start one, unless the
+        // No connection runs (no thread was to be had at the start): start one, unless the
         // device has to pair again or the app is too old.
-        if ended && self.server.paired().is_ok() {
-            let state = self.server.inner().state;
-            if !matches!(state, Some(ServerState::Outdated)) {
-                self.link_stop();
-                self.link_start();
-            }
+        let state = self.server.inner().state;
+        if !running && !matches!(state, Some(ServerState::Outdated)) {
+            self.link_stop();
+            self.link_start();
         }
         self.server.status()
     }
@@ -804,6 +869,7 @@ impl Core {
 
     /// Ends the pairing on this side: connection, token and what was remembered.
     fn server_forget(&self) -> Result<(), ApiError> {
+        let _lifecycle = self.server.lifecycle();
         self.link_stop();
         self.server.keep_token(None)?;
         {
