@@ -47,7 +47,9 @@ jobs:
   pr-fast:
     name: pr-fast
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 12 || 30 }}
+    # 20 minutes on a pull request: with a changed Cargo.lock the cache of main does not hold the
+    # new crates, and Typst alone takes about ten minutes to build for the tests.
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 20 || 30 }}
     outputs:
       ran: ${{ steps.gate.outputs.run }}
     steps:
