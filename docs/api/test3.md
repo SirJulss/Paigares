@@ -9,7 +9,8 @@ This adds to the contract of `docs/api/test1.md` what Test 3 needs (plan, "Relea
 | `crates/model/src/export.rs` | The `export.*` operations |
 | `crates/model/src/enums.rs` | `RegionKind`, `Lang` (moved from `paigares-geom`, which re-exports them), `ExportFormat` (moved from `paigares-export`, with `png`), `TypesetView` |
 | `crates/doc/src/page.rs` | The page maps `readings` and `corrections`: keys, stored form, validation |
-| `crates/core/src/engine/{typeset,reader,export}.rs` | The handlers. Until they are built each answers `not_implemented` (`error.not_implemented`, param `command`) |
+| `crates/core/src/engine/{typeset,reader,export}.rs` | The handlers. Until they are built each answers `not_implemented` (`error.not_implemented`, param `command`): the export operations and `reader.download` |
+| `crates/core/src/reader.rs` | The read loop of a device (§7) |
 | `packages/api/src/mock.ts`, `typeset-demo.ts` | `MockBackend` answers every operation with demo data and has the scenarios of the screen specs |
 
 ## 1. Data in the page
@@ -30,7 +31,7 @@ Readings and corrections are synced data of the page document (ADR-0011), plain 
 
 `typeset.get {course, section}` answers `Doc {course: {id, title}, section: {id, kind, number, date}, blocks}`: the blocks of the section in page order, top to bottom. The Reinschrift panel renders it with KaTeX; the exports walk the same blocks.
 
-`Block {key, page, page_number, block_type, bbox, strokes, region?, status, content, tok_conf, uncertain, alts, origin?}`:
+`Block {key, page, page_number, block_type, bbox, strokes, region?, status, content, tok_conf, uncertain, alts, origin?, continues?}`:
 
 | Field | Meaning |
 | --- | --- |
@@ -43,6 +44,7 @@ Readings and corrections are synced data of the page document (ADR-0011), plain 
 | `uncertain` | Spans `{start, end}` of the source text in UTF-16 code units, for the dotted underline. Empty when the reading has no positions: underline the whole block while it is `uncertain` |
 | `alts` | Up to 3 alternatives `{text, conf}`, best first |
 | `origin` | `{model?, at, corrected}`: where the shown text comes from |
+| `continues` | `true` when this handwritten line goes on with the paragraph of the block before it; absent otherwise. Every handwritten line is a block of its own, so the reader reads line by line; the panel and the writers set a line with `continues` and the block before it as one paragraph, joined by a space, as long as both are text and export as typeset (`paigares_export::assemble::flows_on`). A line that is still ink keeps its place between the text |
 
 The source text of a block is the LaTeX of a formula, or for text the pieces in order with inline formulas in `$…$`; a correction edits it.
 
@@ -79,7 +81,9 @@ The source text of a block is the LaTeX of a formula, or for text the pieces in 
 
 - **`anchor`** is one stroke: the smallest member stroke of the block, the first of `Block.strokes`. The core finds the block that holds it now and builds the stored anchor (strokes, box and region hash) itself, so a block of any size can be named. Without `anchor`, `reading.retry` means every unreadable block of the page.
 - **`reading.accept`** (Übernehmen) stores the shown text as a `reading` correction, so a confirmed reading is a pair of strokes and LaTeX like a corrected one. It carries the source text the person saw; when the block shows another text by now (a reading arrived since), the answer is `error.reading_changed` and the UI reloads, so nothing is confirmed unseen. It also settles a `stale` block for the ink as it is. **`reading.correct`** is used for an alternative and for "LaTeX bearbeiten"; the UI saves only a source KaTeX parses. Its `same_count` is the number of other blocks of the course that show the replaced reading; **`reading.correct_same`** fixes them all in one undo step. **`reading.set_type`** is "Lesen als…".
-- **`ReaderStatus`** is tagged by `state`: `off` (the setting is "Aus", or nobody can read), `no_model {model, size}`, `downloading {model, done, size}`, `starting`, `ready {model, server}`, `offline` (the home server reads and cannot be reached).
+- **`ReaderStatus`** is tagged by `state`: `off` (the setting is "Aus", or nobody can read), `no_model {model, size}`, `downloading {model, done, size}`, `starting`, `ready {model, server}`, `offline` (the home server reads and cannot be reached). In Test 3 only the device reads: with the setting "Heimserver" the answer is `off`, and `downloading` and `offline` do not occur. `reader.status` also makes the core look again whether the model is installed; if that changed, `reader_changed` follows.
+- **`reader.download`** answers `not_implemented` in Test 3, with the param `instead: "paigares models fetch"`: the model is downloaded at the command line (`paigares models fetch --data <data folder>`, ADR-0047). The panel's row for `no_model` names that command instead of offering a button.
+- **`reading.retry`** changes no data and answers at once; the block shows `reading` and then its reading, or `unreadable` again. With an `anchor` it reads a block that is `unreadable` or `unread`; a block that shows a text keeps it.
 - **Export.** `export.choose` comes first: in the desktop app it opens the system save dialog and answers when the person closed it, with a single-use grant `{kind: "file", token}` (the UI never names a path, ADR-0017); without a dialog it answers `{kind: "memory", name}` at once. `export.run` starts the job and answers at once; one export runs at a time. `pages` are exported in the section's order. For a target in memory the UI reads the file with `export.read` (ranges of at most 4 MiB) and hands it to the browser's download.
 - **`ExportFormat`** on the surface: `study_pdf`, `ink_pdf`, `png` (one page: a PNG; several: a zip) and `tex_zip`.
 - **What this build writes** (20 December 2026): `study_pdf` and `tex_zip`; `ink_pdf` and `png` answer `not_implemented` `error.export_format` until they join the same job. A second `export.choose` while the save dialog is open answers `conflict` `error.export_running`. Save grants, `export.read` and `export.cancel` belong to the window that asked (as dropped files do); closing it drops its grants and its kept export. Until the surface hands the core slide images (the export reads no PDF), a slide exports as a labelled frame.
@@ -90,7 +94,7 @@ The source text of a block is the LaTeX of a formula, or for text the pieces in 
 
 | Event (`type`) | Topic | Meaning |
 | --- | --- | --- |
-| `readings_changed {course, section, page, session?}` | course | Readings or corrections of the page changed, or the reader started or ended work on it: reload `typeset.get`, never while the pen is down. On the course topic, so one subscription covers every page of the lecture |
+| `readings_changed {course, section, page, session?}` | course | Readings or corrections of the page changed, or the reader started or ended work on it (a block went to `reading`, got its reading, or was given up on): reload `typeset.get`, never while the pen is down. On the course topic, so one subscription covers every page of the lecture. From the reader it comes without `session` |
 | `reader_changed {status}` | reader | The reader's state changed: a download got on, the reader started or went, or the setting `reader` changed what `reader.status` answers (then `readings_changed` follows for the pages concerned) |
 | `export_progress {job, done, total}` | exports | Pages done |
 | `export_done {job, format, name, pages, skipped, size}` | exports | The file is written; `skipped` lists page numbers that could not be drawn |
@@ -115,3 +119,23 @@ The source text of a block is the LaTeX of a formula, or for text the pieces in 
 | `export` | An export takes at least 250 ms per page, so the progress card shows; with `latency` longer |
 | `export-writefail` | Every export ends with `export_failed`, reason `write` |
 | `export-typesetfail` | Exports of typeset formats end with reason `typeset`; the handwriting PDF and PNG work |
+
+## 7. The read loop
+
+A device reads its own handwriting (`crates/core/src/reader.rs`; plan, "Erkennen und Korrigieren"). Nothing has to be called for it: ink that is written gets read, and the readings arrive as `readings_changed`.
+
+| When | What |
+| --- | --- |
+| 0.3 s after the last change of a page | The page is cut into blocks (the same cut as `typeset.get`). Jobs of regions that are no block's any more are cancelled |
+| At once after that | Every block without a reading that the pen is not writing in goes to the reader: "when a new line starts" |
+| 1.5 s after the last stroke | The block the pen wrote in last goes to the reader |
+| While the pen is down, and 300 ms after | No job starts. The Linux pen helper reports the contact to the core (`CoreHandle::pen`); without a helper, every stroke that arrives counts as the pen having just lifted |
+| 2 min after ink arrived by sync | The block is read here, if the device that wrote it sent no reading by then |
+
+- **Which blocks:** lines, formulas, labels and code that have no reading yet, that are not settled by a correction (`confirmed`) and that the reader did not give up on. A block whose correction went `stale` is read again; its reading becomes an alternative, the correction stays what the block shows. No reading ever replaces a correction.
+- **Status of a block:** `unread` until its job is queued, `reading` while it is queued or the model works on it, then `read`, `uncertain` or `parse_error`, or `unreadable` after two retries. `unreadable` is known to this device until it restarts; `reading.retry` reads the block again.
+- **What is stored:** `ReadingV1` under `<region hash>/<model id>`, `by: device:<id>`, `kernel` the segmentation kernel of the build. The source text of a formula block is the bare LaTeX: a reader's answer that is exactly one formula between `$` loses the `$`.
+- **Two devices:** a region is read once. A device skips a region that has a reading, drops its own job when one arrives, and gives the device that wrote the ink two minutes before it fills the gap.
+- **Kernel:** a page that holds a reading cut by a newer kernel than the build's gets no readings from this build.
+- **The setting `reader`:** `auto` and `device` read on this device when the model of `models/manifest.toml` is in `<data folder>/models` and a llama-server is found (`PAIGARES_LLAMA_SERVER`, the `PATH`); llama-server starts with the first block to read and stops when the setting goes to `off`. `off` and `server` read nothing here.
+- **The pen:** a command only queues a note for the loop. Cutting, crops and the model run on their own threads without the core's lock; the core is taken for a copy of the page's stored values and for writing finished readings, and never while the pen is down (`CoreHandle::pen`).
