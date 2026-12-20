@@ -50,7 +50,6 @@
     type Pages,
     type Pen,
     type PenColour,
-    type Prefs,
     type TypesetView,
     type UndoResult,
   } from '@paigares/api';
@@ -252,9 +251,7 @@
   const rightEnd = $derived(
     bar.find(
       ({ action }) =>
-        action.id === 'insert.sheet' ||
-        action.id === 'view.typeset' ||
-        action.id === 'more.open',
+        action.id === 'insert.sheet' || action.id === 'view.typeset' || action.id === 'more.open',
     )?.action.id,
   );
   /** Phones keep the Lasso in ⋮: while it is the tool or a selection exists, ⋮ shows it. */

@@ -290,7 +290,7 @@ describe('the registry', () => {
     const ctx = { screen: 'editor', width: 'expanded', panel: 'open' } as const;
     expect(shortcutAction(key('e'), ctx)?.id).toBe('tool.eraser');
     expect(shortcutAction(key('e', { target: inPanel }), ctx)?.id).toBe('block.edit');
-    expect(shortcutAction(key('1'), ctx)?.id).toBe('pen.1');
+    expect(shortcutAction(key('1'), ctx)?.id).toBe('pen.main');
     expect(shortcutAction(key('1', { target: inPanel }), ctx)).toBeUndefined();
     expect(shortcutAction(key('j'), ctx)).toBeUndefined();
     expect(shortcutAction(key('j', { target: inPanel }), ctx)?.id).toBe('block.next');
