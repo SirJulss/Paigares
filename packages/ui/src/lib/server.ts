@@ -19,20 +19,33 @@ export function isPairLink(text: string): boolean {
   return text.trim().toLowerCase().startsWith('paigares://pair?');
 }
 
-/** Where a failed pairing call shows: under a field, or as a block with a way out. */
+/**
+ * Where a failed pairing call shows: under the address or the code field. A failure that is
+ * about the home server at that address (no answer, a version, a certificate, a connect that did
+ * not go through) shows in the address field's line too, in place of its hint, so the form never
+ * changes its layout.
+ */
 export interface PairFailure {
-  at: 'address' | 'code' | 'block';
-  /** The heading of a block. */
-  title?: string;
+  at: 'address' | 'code' | 'server';
   text: string;
-  /** A second line under the code field ("Noch 3 Versuche."). */
+  /** A second sentence under the code field ("Noch 3 Versuche."). */
   extra?: string;
   /** Whether Erneut versuchen makes sense. */
   retry: boolean;
 }
 
+/** What the failed call was about: the address as typed and, once known, the home server's name. */
+export interface PairTarget {
+  address: string;
+  name?: string;
+}
+
 /** The message of a failed `server.check` or `server.connect` (docs/screens/pair.md, Behaves). */
-export function pairFailure(error: unknown, during: 'check' | 'connect'): PairFailure {
+export function pairFailure(
+  error: unknown,
+  during: 'check' | 'connect',
+  target: PairTarget,
+): PairFailure {
   const key = error instanceof BackendError ? error.msgKey : '';
   const params = error instanceof BackendError ? error.params : {};
   switch (key) {
@@ -55,25 +68,34 @@ export function pairFailure(error: unknown, during: 'check' | 'connect'): PairFa
     case 'error.pair_rate_limited':
       return { at: 'code', text: m.error_pair_rate(), retry: false };
     case 'error.pair_certificate':
-      return { at: 'block', text: m.error_pair_certificate(), retry: false };
+      return { at: 'server', text: m.error_pair_certificate(), retry: false };
     case 'error.pair_fingerprint':
-      return { at: 'block', text: m.error_pair_fingerprint(), retry: false };
+      return { at: 'server', text: m.error_pair_fingerprint(), retry: false };
     case 'error.pair_version_app':
-      return { at: 'block', text: m.error_pair_version_app(), retry: false };
+      return { at: 'server', text: m.error_pair_version_app(), retry: false };
     case 'error.pair_version_server':
-      return { at: 'block', text: m.error_pair_version_server(), retry: false };
+      return { at: 'server', text: m.error_pair_version_server(), retry: false };
     default:
       // No answer, or anything this UI does not know: nothing was changed, and trying again
-      // is the way out.
-      return during === 'check' || key === 'error.pair_unreachable'
-        ? {
-            at: 'block',
-            title: m.pair_unreachable_title(),
-            text: m.pair_unreachable_body(),
-            retry: true,
-          }
-        : { at: 'block', text: m.error_pair_failed(), retry: true };
+      // is the way out. The message names what was tried.
+      return during === 'check' || key === 'error.pair_unreachable' || target.name === undefined
+        ? { at: 'server', text: m.error_pair_unreachable({ address: target.address }), retry: true }
+        : { at: 'server', text: m.error_pair_failed({ name: target.name }), retry: true };
   }
+}
+
+/**
+ * Whether an address points at this computer (127.0.0.0/8, ::1 or localhost): a home server
+ * there is reachable without https://, but only from this computer.
+ */
+export function isLoopback(address: string): boolean {
+  let host: string;
+  try {
+    host = new URL(address).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  return /^127(?:\.\d{1,3}){3}$/.test(host) || host === '[::1]' || host === 'localhost';
 }
 
 const tag = (locale: Locale) => (locale === 'de' ? 'de-DE' : 'en-GB');
@@ -116,7 +138,9 @@ export async function copyText(text: string): Promise<boolean> {
     area.setAttribute('readonly', '');
     area.style.position = 'fixed';
     area.style.opacity = '0';
-    document.body.append(area);
+    // Inside an open modal dialog the rest of the page is inert, and an inert field cannot be
+    // selected; the field goes into the dialog then.
+    (document.querySelector('dialog[open]') ?? document.body).append(area);
     area.select();
     let copied: boolean;
     try {

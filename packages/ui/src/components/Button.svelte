@@ -67,6 +67,12 @@
 
   /* A text action: the link colour, always underlined. The hit area keeps the target height;
      the text lines up with the text above it. */
+  /* A button whose call runs or whose data is still coming: it stays in its place, says so in
+     its label where it can, keeps its focus, and a press does nothing. */
+  .button[aria-disabled='true'] {
+    cursor: progress;
+  }
+
   .link {
     justify-content: flex-start;
     padding: 0;

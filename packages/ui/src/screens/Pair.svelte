@@ -1,13 +1,15 @@
 <!--
   Mit Heimserver verbinden (docs/screens/pair.md): the new device's side of pairing. A form as a
-  wizard on one page: address and code, then the card that says which home server answered,
+  wizard on one page: address and code, then the line that says which home server answered,
   then "Verbunden". Nothing is saved before the last button, so ‹ is also the way to cancel.
 
-  ui-ux-form: labels above the fields and a helper line under each, never a placeholder;
-  mistakes show under their field when it is left or the form is sent and go with the next
-  keystroke; the button is never disabled, it changes its label with the state, and a second
-  press while a call runs does nothing. A pairing link pasted into the address field only fills
-  the form. The page opens no connection itself: the core checks and connects.
+  ui-ux-form: labels above the fields and a line under each, never a placeholder. Each line
+  holds the hint, a mistake, or (under the address) who answered or why the home server did
+  not; the line keeps the height of its hint, so nothing on the page moves between these
+  states. Mistakes show when a field is left or the form is sent and go with the next
+  keystroke. The one button changes its label with the state and says when a call runs
+  ("Prüft …"); a second press then does nothing. A pairing link pasted into the address field
+  only fills the form. The page opens no connection itself: the core checks and connects.
 -->
 <script lang="ts">
   import type { ServerIdentity } from '@paigares/api';
@@ -44,40 +46,75 @@
   let codeError: string | undefined = $state();
   let codeExtra: string | undefined = $state();
   let identity: ServerIdentity | undefined = $state.raw();
-  let block: (PairFailure & { again: () => void }) | undefined = $state.raw();
+  /** A failure of the home server itself; it shows in the address line. */
+  let failure: (PairFailure & { again: () => void }) | undefined = $state.raw();
   /** A call runs: which one, and whether it has taken long enough to say so. */
   let busy: 'check' | 'connect' | undefined = $state();
   let slow = $state(false);
   let paired: { name: string; courses: number } | undefined = $state.raw();
-  /** The address the card belongs to, so leaving the field unchanged checks nothing again. */
+  /** The one polite live region: a call that runs, who answered, a failure, the result. */
+  let said = $state('');
+  /** The address the identity belongs to, so leaving the field unchanged checks nothing again. */
   let checked = '';
   let run = 0;
 
-  const status = $derived(
-    paired
-      ? m.pair_done_title({ name: paired.name })
-      : busy === 'connect'
-        ? m.pair_connecting()
-        : busy === 'check' && slow
-          ? m.pair_checking()
-          : '',
+  /** Who answered at the address, and what pairing will do with the courses. */
+  const answered = $derived(
+    identity
+      ? {
+          lead: m.pair_identity_title({ name: identity.name }),
+          text:
+            identity.courses > 0
+              ? `${m.pair_done_upload({ count: identity.courses })} ${m.pair_courses_hint()}`
+              : m.pair_courses_from_server(),
+        }
+      : undefined,
+  );
+
+  /** What the address line shows in place of its hint. */
+  const addressLine = $derived(
+    addressError
+      ? { error: true, lead: '', text: addressError }
+      : failure
+        ? { error: true, lead: '', text: failure.text }
+        : answered
+          ? { error: false, ...answered }
+          : undefined,
+  );
+
+  /** The button's label while a call runs, once it has run long enough to say so. */
+  const busyLabel = $derived(
+    !slow
+      ? undefined
+      : busy === 'check'
+        ? m.pair_checking_short()
+        : busy === 'connect'
+          ? m.pair_connecting_short()
+          : undefined,
   );
 
   $effect(() => {
     screen.extras = { identified: identity !== undefined, paired: paired !== undefined };
   });
 
-  function fail(failure: PairFailure, again: () => void) {
-    if (failure.at === 'address') {
-      addressError = failure.text;
-      addressInput?.focus();
-    } else if (failure.at === 'code') {
-      codeError = failure.text;
-      codeExtra = failure.extra;
+  /**
+   * Shows a failure where it belongs. Focus moves to a field only when the user sent the form;
+   * a check that started because the address field was left keeps focus where the user went,
+   * and the live region says what happened.
+   */
+  function fail(found: PairFailure, again: () => void, focus: boolean) {
+    if (found.at === 'address') {
+      addressError = found.text;
+      if (focus) addressInput?.focus();
+      else said = found.text;
+    } else if (found.at === 'code') {
+      codeError = found.text;
+      codeExtra = found.extra;
       codeInput?.focus();
       codeInput?.select();
     } else {
-      block = { ...failure, again };
+      failure = { ...found, again };
+      said = found.text;
     }
   }
 
@@ -93,10 +130,13 @@
     const mine = ++run;
     busy = 'check';
     slow = false;
-    block = undefined;
+    failure = undefined;
     addressError = undefined;
+    said = '';
     const loader = setTimeout(() => {
-      if (mine === run) slow = true;
+      if (mine !== run) return;
+      slow = true;
+      said = m.pair_checking();
     }, LOADER_DELAY_MS);
     try {
       const answer = await app.core.call('server.check', { address: typed });
@@ -110,13 +150,17 @@
         codeError = undefined;
         codeExtra = undefined;
       }
+      said = answered ? `${answered.lead} ${answered.text}` : '';
     } catch (error) {
       if (mine !== run) return;
       identity = undefined;
-      fail(pairFailure(error, 'check'), () => void runCheck(true));
+      fail(pairFailure(error, 'check', { address: typed }), () => void runCheck(true), focus);
     } finally {
       clearTimeout(loader);
-      if (mine === run) busy = undefined;
+      if (mine === run) {
+        busy = undefined;
+        slow = false;
+      }
     }
   }
 
@@ -131,8 +175,13 @@
     }
     const mine = ++run;
     busy = 'connect';
-    block = undefined;
+    slow = false;
+    failure = undefined;
+    said = m.pair_connecting();
     const target = identity;
+    const loader = setTimeout(() => {
+      if (mine === run) slow = true;
+    }, LOADER_DELAY_MS);
     try {
       await app.core.call('server.connect', {
         address: target.address,
@@ -141,13 +190,22 @@
       });
       if (mine !== run) return;
       paired = { name: target.name, courses: target.courses };
+      said = m.pair_done_title({ name: target.name });
       await tick();
       doneTitle?.focus();
     } catch (error) {
       if (mine !== run) return;
-      fail(pairFailure(error, 'connect'), () => void runConnect());
+      fail(
+        pairFailure(error, 'connect', { address: target.address, name: target.name }),
+        () => void runConnect(),
+        true,
+      );
     } finally {
-      if (mine === run) busy = undefined;
+      clearTimeout(loader);
+      if (mine === run) {
+        busy = undefined;
+        slow = false;
+      }
     }
   }
 
@@ -165,7 +223,7 @@
 
   function addressInputChanged() {
     addressError = undefined;
-    block = undefined;
+    failure = undefined;
     if (address.trim() !== checked) {
       identity = undefined;
       checked = '';
@@ -227,6 +285,7 @@
           ? m.pair_done_upload({ count: paired.courses })
           : m.pair_courses_from_server()}
       </p>
+      <p>{m.pair_done_next()}</p>
     </div>
   {:else}
     <form class="form" id="{uid}-form" onsubmit={submit} novalidate>
@@ -244,15 +303,24 @@
           enterkeyhint="go"
           data-place="row"
           readonly={busy === 'connect'}
+          aria-required="true"
           aria-invalid={addressError ? 'true' : undefined}
           aria-describedby="{uid}-address-help"
           oninput={addressInputChanged}
           onblur={addressBlur}
           onpaste={addressPaste}
         />
-        <p id="{uid}-address-help" class={['help', { error: addressError }]}>
-          {addressError ?? m.pair_address_paste_hint()}
-        </p>
+        <!-- The hint keeps its place under whatever covers it, so the line never changes its
+             height. Who answered is text nodes only. -->
+        <div id="{uid}-address-help" class="help">
+          <p class={['hint', { covered: addressLine }]}>{m.pair_address_paste_hint()}</p>
+          {#if addressLine}
+            <p class={['line', { error: addressLine.error }]}>
+              {#if addressLine.lead}<span class="lead">{addressLine.lead}</span>{/if}
+              {addressLine.text}
+            </p>
+          {/if}
+        </div>
       </div>
 
       <div class="field">
@@ -269,6 +337,7 @@
           enterkeyhint="go"
           data-place="row"
           readonly={busy === 'connect'}
+          aria-required="true"
           aria-invalid={codeError ? 'true' : undefined}
           aria-describedby="{uid}-code-help"
           oninput={() => {
@@ -276,46 +345,20 @@
             codeExtra = undefined;
           }}
         />
-        <p id="{uid}-code-help" class={['help', { error: codeError }]}>
-          {codeError ?? m.pair_code_hint()}
-          {#if codeExtra}<span class="extra">{codeExtra}</span>{/if}
-        </p>
-      </div>
-
-      {#if block}
-        <!-- A failure that belongs to no field: what happened, what is safe, one way out. It
-             stays until the next try or the next keystroke in the address. The way out is the
-             page's one button, which then says Erneut versuchen. -->
-        <div class="block" role="alert">
-          {#if block.title}<h2>{block.title}</h2>{/if}
-          <p>{block.text}</p>
-        </div>
-      {:else if identity}
-        <!-- The identity card: which home server answered, before anything connects. Text
-             nodes only. -->
-        <section class="card" aria-labelledby="{uid}-identity">
-          <h2 id="{uid}-identity">{m.pair_identity_title({ name: identity.name })}</h2>
-          <p class="host">{identity.host}</p>
-          {#if identity.courses > 0}
-            <p class="courses">{m.pair_courses_title({ count: identity.courses })}</p>
-            <p class="note">{m.pair_courses_hint()}</p>
-          {:else}
-            <p class="note">{m.pair_courses_from_server()}</p>
+        <div id="{uid}-code-help" class="help">
+          <p class={['hint', { covered: codeError }]}>{m.pair_code_hint()}</p>
+          {#if codeError}
+            <p class="line error">{codeExtra ? `${codeError} ${codeExtra}` : codeError}</p>
           {/if}
-        </section>
-      {/if}
+        </div>
+      </div>
     </form>
   {/if}
 
-  <!-- The foot: one polite live region (checking, connecting, connected), shown while a call
-       runs so the wait is not silent on screen either, and the one button of the state. -->
+  <!-- The foot: the one button of the state, and the polite live region that says what the
+       page does and what came of it. -->
   <div class="foot">
-    <p
-      class={['status', { 'visually-hidden': status === '' || paired !== undefined }]}
-      role="status"
-    >
-      {status}
-    </p>
+    <p class="visually-hidden" role="status">{said}</p>
     {#if paired}
       <Button
         variant="primary"
@@ -325,37 +368,40 @@
       >
         {labelOf(done, locale)}
       </Button>
-    {:else if block?.retry}
+    {:else if failure?.retry}
       <Button
         variant="primary"
+        aria-disabled={busy !== undefined}
         aria-busy={busy !== undefined}
         data-action={retry.id}
         data-place="row"
-        onclick={block.again}
+        onclick={failure.again}
       >
-        {labelOf(retry, locale)}
+        {busyLabel ?? labelOf(retry, locale)}
       </Button>
     {:else if identity}
       <Button
         variant="primary"
         type="submit"
         form="{uid}-form"
+        aria-disabled={busy !== undefined}
         aria-busy={busy === 'connect'}
         data-action={connect.id}
         data-place="row"
       >
-        {m.action_pair_connect({ name: identity.name, host: identity.host })}
+        {busyLabel ?? m.action_pair_connect({ name: identity.name })}
       </Button>
     {:else}
       <Button
         variant="primary"
         type="submit"
         form="{uid}-form"
+        aria-disabled={busy !== undefined}
         aria-busy={busy === 'check'}
         data-action={check.id}
         data-place="row"
       >
-        {labelOf(check, locale)}
+        {busyLabel ?? labelOf(check, locale)}
       </Button>
     {/if}
   </div>
@@ -368,6 +414,10 @@
     gap: var(--space-24);
     max-width: calc(var(--space-64) * 9);
     margin-top: var(--space-24);
+  }
+
+  .done {
+    gap: var(--space-8);
   }
 
   .field {
@@ -393,72 +443,56 @@
     border-color: var(--danger);
   }
 
+  /* One outline on a field with a mistake: while it has focus, the focus ring takes the danger
+   * colour and the border is the plain one, so no red edge sits inside a second ring. */
+  input[aria-invalid='true']:focus-visible {
+    border-color: var(--border-strong);
+    outline-color: var(--danger);
+  }
+
   /* The code is typed in the mono face, so its characters stand apart as on the other device. */
   input.code {
     max-width: calc(var(--space-64) * 5);
     font-family: var(--font-code);
   }
 
+  /* The line under a field: hint, mistake or answer in one grid cell. The hint stays in the
+   * cell, hidden, while something covers it, so the cell keeps the hint's height. */
   .help {
+    display: grid;
     max-width: 65ch;
     color: var(--text-muted);
     font: var(--type-secondary);
   }
 
-  .help.error {
+  .help > p {
+    grid-area: 1 / 1;
+    text-wrap: pretty;
+  }
+
+  .covered {
+    visibility: hidden;
+  }
+
+  .line.error {
     color: var(--danger);
   }
 
-  .extra {
-    display: block;
+  .lead {
+    color: var(--text);
+    font-weight: var(--weight-medium);
   }
 
-  .card,
-  .block {
-    display: grid;
-    gap: var(--space-4);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-control);
-    padding: var(--space-16);
-    background: var(--surface);
-  }
-
-  .card h2,
-  .block h2 {
-    font: var(--type-label);
-  }
-
-  .host {
-    color: var(--text-muted);
-    font: var(--type-code);
-    overflow-wrap: anywhere;
-  }
-
-  .courses {
-    margin-top: var(--space-12);
-  }
-
-  .note,
-  .block p,
   .done p {
     max-width: 65ch;
     color: var(--text-muted);
   }
 
-  .card .note {
-    font: var(--type-secondary);
-  }
-
   .foot {
     display: grid;
     justify-items: start;
-    gap: var(--space-12);
     max-width: calc(var(--space-64) * 9);
     margin-top: var(--space-24);
-  }
-
-  .status {
-    color: var(--text-muted);
   }
 
   /* Phones: the one button full width at the foot, in thumb reach; the form scrolls above. */

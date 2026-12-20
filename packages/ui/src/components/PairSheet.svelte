@@ -1,10 +1,17 @@
 <!--
   Gerät koppeln (docs/screens/pair.md): the connected device shows a code for another one. A
-  surface, not a page (vectorlab surfaces: a code to read plus two actions): a slide-over from
-  medium up, a bottom sheet on phones. A native modal <dialog> traps focus and closes on Esc;
-  focus returns to the row that opened it. The code is text to read and select, set in the mono
-  face in groups of four. One timer runs while a code is on screen, set to the moment it
-  expires (no countdown); it goes with the surface.
+  surface, not a page (vectorlab surfaces: a code to read plus two actions): a centred dialog
+  from 600 px up, like the revoke dialog, and a bottom sheet on phones; both are as tall as their
+  content. A native modal <dialog> traps focus and closes on Esc; focus returns to the row that
+  opened it.
+
+  The surface keeps one frame while the code loads, shows, expires or does not come: the hint,
+  the code's place, the address and the validity line are always there, and only what sits in
+  them changes, so it never jumps. The code is text to read and select, set in the mono face in
+  groups of four. One timer runs while a code is on screen, set to the moment it expires (no
+  countdown); it goes with the surface. What happens here that the eye may miss (copied,
+  expired, no code) is said through one polite live region inside the dialog, because the page
+  behind it is inert.
 -->
 <script lang="ts">
   import type { PairCodeShown } from '@paigares/api';
@@ -15,11 +22,19 @@
   import { app } from '../lib/app.svelte';
   import type { Locale } from '../lib/locale';
   import { LOADER_DELAY_MS } from '../lib/resource.svelte';
-  import { copyText, formatTime, spokenCode } from '../lib/server';
-  import { toasts } from '../lib/toast.svelte';
+  import { copyText, formatTime, isLoopback, spokenCode } from '../lib/server';
   import Button from './Button.svelte';
 
-  let { locale, onclose }: { locale: Locale; onclose: () => void } = $props();
+  let {
+    locale,
+    address: known = '',
+    onclose,
+  }: {
+    locale: Locale;
+    /** The home server's address as this device knows it, shown while the code loads. */
+    address?: string;
+    onclose: () => void;
+  } = $props();
 
   const copy = actionById('pair.link.copy');
   const again = actionById('pair.code.new');
@@ -27,20 +42,33 @@
   const retry = actionById('pair.retry');
   const uid = $props.id();
 
+  /** How long the copy button says the link was copied. */
+  const COPIED_MS = 2000;
+
   let dialog: HTMLDialogElement | undefined = $state();
   let codeText: HTMLElement | undefined = $state();
   let againButton: HTMLButtonElement | undefined = $state();
   let shown: PairCodeShown | undefined = $state.raw();
   let phase: 'loading' | 'ready' | 'expired' | 'error' = $state('loading');
   let slow = $state(false);
+  let copied = $state(false);
+  /** The live region: copied, expired, no code. */
+  let said = $state('');
   let run = 0;
   let expiry: ReturnType<typeof setTimeout> | undefined;
+  let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const address = $derived(shown?.address ?? known);
+  const local = $derived(isLoopback(address));
 
   async function load() {
     const mine = ++run;
     clearTimeout(expiry);
+    clearTimeout(copiedTimer);
+    copied = false;
     phase = 'loading';
     slow = false;
+    said = '';
     const loader = setTimeout(() => {
       if (mine === run) slow = true;
     }, LOADER_DELAY_MS);
@@ -56,6 +84,7 @@
     } catch {
       if (mine !== run) return;
       phase = 'error';
+      said = m.pair_show_error();
     } finally {
       clearTimeout(loader);
     }
@@ -63,14 +92,25 @@
 
   async function expire(mine: number) {
     if (mine !== run) return;
+    clearTimeout(copiedTimer);
+    copied = false;
     phase = 'expired';
+    said = m.pair_show_expired();
     await tick();
     againButton?.focus();
   }
 
   async function copyLink() {
-    if (!shown) return;
-    if (await copyText(shown.link)) toasts.show({ message: m.toast_pair_link_copied() });
+    if (!shown || phase !== 'ready') return;
+    if (!(await copyText(shown.link))) return;
+    // Seen on the button that was pressed, heard through the live region. A second copy says
+    // it again.
+    said = '';
+    await tick();
+    said = m.pair_link_copied();
+    copied = true;
+    clearTimeout(copiedTimer);
+    copiedTimer = setTimeout(() => (copied = false), COPIED_MS);
   }
 
   onMount(() => {
@@ -80,6 +120,7 @@
     return () => {
       run++;
       clearTimeout(expiry);
+      clearTimeout(copiedTimer);
       trigger?.focus();
     };
   });
@@ -95,47 +136,61 @@
   }}
 >
   <h2 id="{uid}-title">{m.pair_show_title()}</h2>
+  <p class="hint">{m.pair_show_paste_hint()}</p>
 
-  {#if phase === 'loading'}
-    <!-- sheet.loading: nothing for 100 ms, then a block where the code goes. -->
-    <div class="body" aria-busy="true">
-      {#if slow}<span class="skeleton" aria-hidden="true"></span>{/if}
+  <dl>
+    <div>
+      <dt>{m.pair_show_code_label()}</dt>
+      {#if phase === 'ready' && shown}
+        <!-- Read out character by character; shown as the home server wrote it. -->
+        <dd class="value" bind:this={codeText} tabindex="-1">
+          <span class="code" aria-hidden="true">{shown.code}</span>
+          <span class="visually-hidden">{spokenCode(shown.code)}</span>
+        </dd>
+      {:else if phase === 'expired'}
+        <dd class="value message">{m.pair_show_expired()}</dd>
+      {:else if phase === 'error'}
+        <dd class="value message">{m.pair_show_error()}</dd>
+      {:else}
+        <!-- sheet.loading: nothing for 100 ms, then a block where the code goes. -->
+        <dd class="value" aria-busy="true">
+          {#if slow}<span class="skeleton" aria-hidden="true"></span>{/if}
+        </dd>
+      {/if}
     </div>
-  {:else if phase === 'ready' && shown}
-    <div class="body">
-      <p class="hint">{m.pair_show_hint()}</p>
-      <dl>
-        <div>
-          <dt>{m.pair_show_code_label()}</dt>
-          <!-- Read out character by character; shown as the home server wrote it. -->
-          <dd bind:this={codeText} tabindex="-1">
-            <span class="code" aria-hidden="true">{shown.code}</span>
-            <span class="visually-hidden">{spokenCode(shown.code)}</span>
-          </dd>
-        </div>
-        <div>
-          <dt>{m.pair_show_address_label()}</dt>
-          <dd class="address">{shown.address}</dd>
-        </div>
-      </dl>
-      <p class="valid">{m.pair_show_valid({ time: formatTime(shown.expires, locale) })}</p>
-    </div>
-  {:else if phase === 'expired'}
-    <div class="body">
-      <p role="status">{m.pair_show_expired()}</p>
-    </div>
-  {:else}
-    <div class="body">
-      <p role="alert">{m.pair_show_error()}</p>
-    </div>
+    {#if address}
+      <div>
+        <dt>{m.pair_show_address_label()}</dt>
+        <dd class="address">{address}</dd>
+      </div>
+    {/if}
+  </dl>
+
+  {#if local}
+    <!-- Test 2 runs the home server on 127.0.0.1: say so instead of offering an address that
+         another device cannot reach. -->
+    <p class="local">{m.pair_show_local()}</p>
   {/if}
 
+  <!-- The validity line keeps its place in every phase. -->
+  <p class={['valid', { quiet: phase !== 'ready' && phase !== 'error' }]}>
+    {#if phase === 'ready' && shown}
+      {m.pair_show_valid({ time: formatTime(shown.expires, locale) })}
+    {:else if phase === 'error'}
+      {m.pair_show_error_safe()}
+    {:else}
+      <!-- Hidden, so the line keeps its height. -->
+      {m.pair_show_valid({ time: formatTime(0, locale) })}
+    {/if}
+  </p>
+
+  <p class="visually-hidden" role="status">{said}</p>
+
   <div class="buttons">
-    {#if phase === 'ready'}
-      <Button variant="primary" data-action={copy.id} onclick={() => void copyLink()}>
-        {labelOf(copy, locale)}
-      </Button>
-    {:else if phase === 'expired'}
+    <Button variant="secondary" data-action={close.id} onclick={() => onclose()}>
+      {labelOf(close, locale)}
+    </Button>
+    {#if phase === 'expired'}
       <Button
         variant="primary"
         bind:ref={againButton}
@@ -153,36 +208,30 @@
       >
         {labelOf(retry, locale)}
       </Button>
+    {:else}
+      <!-- While the code loads the button already holds its place and does nothing yet. -->
+      <Button
+        variant="primary"
+        data-action={copy.id}
+        aria-disabled={phase !== 'ready'}
+        onclick={() => void copyLink()}
+      >
+        {copied ? m.pair_link_copied() : labelOf(copy, locale)}
+      </Button>
     {/if}
-    <Button variant="secondary" data-action={close.id} onclick={() => onclose()}>
-      {labelOf(close, locale)}
-    </Button>
   </div>
 </dialog>
 
 <style>
-  /* From medium up: a slide-over on the right edge, full height. */
+  /* From 600 px up: a centred dialog as tall as its content, like the revoke dialog. */
   dialog {
-    display: flex;
-    flex-direction: column;
-    width: min(100vw, calc(var(--space-64) * 7));
-    max-width: none;
-    height: 100%;
-    max-height: none;
-    margin: 0 0 0 auto;
-    border: 0;
-    border-inline-start: 1px solid var(--border);
+    width: min(calc(100vw - 2 * var(--space-16)), calc(var(--space-64) * 7));
+    border: 1px solid var(--border);
+    border-radius: var(--radius-float);
     padding: var(--space-24);
-    padding-top: max(var(--space-24), env(safe-area-inset-top));
-    padding-bottom: max(var(--space-24), env(safe-area-inset-bottom));
     background: var(--surface-raised);
     color: var(--text);
     box-shadow: var(--shadow-3), var(--edge-highlight);
-    animation: slide var(--motion-200) var(--ease-out);
-  }
-
-  dialog:not([open]) {
-    display: none;
   }
 
   dialog::backdrop {
@@ -193,21 +242,18 @@
     font: var(--type-h3);
   }
 
-  /* The buttons follow what they act on; the rest of the slide-over stays empty. */
-  .body {
-    min-height: calc(var(--space-64) * 2);
-    margin-top: var(--space-16);
-  }
-
-  .body p {
+  .hint,
+  .local {
     max-width: 65ch;
+    margin-top: var(--space-8);
     color: var(--text-muted);
+    text-wrap: pretty;
   }
 
   dl {
     display: grid;
     gap: var(--space-16);
-    margin-top: var(--space-24);
+    margin: var(--space-24) 0 0;
   }
 
   dt {
@@ -217,8 +263,20 @@
 
   dd {
     margin: var(--space-4) 0 0;
-    user-select: all;
     overflow-wrap: anywhere;
+  }
+
+  /* The code's place: as high as the code in every phase. */
+  .value {
+    display: flex;
+    align-items: center;
+    min-height: var(--type-h2-line);
+    user-select: all;
+  }
+
+  .value.message {
+    color: var(--text);
+    user-select: auto;
   }
 
   /* The code: the one large thing on the surface, in the mono face so 0 and O, 1 and I never
@@ -230,21 +288,31 @@
     letter-spacing: 0.04em;
   }
 
+  /* The address in the same face as the address field of the other device. */
   .address {
     color: var(--text);
-    font: var(--type-code);
+    user-select: all;
+  }
+
+  .local {
+    margin-top: var(--space-16);
+    font: var(--type-secondary);
   }
 
   .valid {
-    margin-top: var(--space-24);
+    margin-top: var(--space-16);
+    color: var(--text-muted);
     font: var(--type-secondary);
+  }
+
+  .valid.quiet {
+    visibility: hidden;
   }
 
   .skeleton {
     display: block;
     width: 60%;
-    height: var(--space-32);
-    margin-top: var(--space-24);
+    height: var(--space-24);
     border-radius: var(--space-4);
     background: var(--border);
   }
@@ -252,38 +320,28 @@
   .buttons {
     display: flex;
     flex-wrap: wrap;
+    justify-content: flex-end;
     gap: var(--space-12);
     margin-top: var(--space-24);
   }
 
-  /* Phones: a bottom sheet, the buttons full width one under the other, in thumb reach. */
+  /* Phones: a bottom sheet, the buttons full width one under the other, in thumb reach, the
+   * main action on top and Schließen lowest, nearest the thumb. */
   @media (max-width: 599px) {
     dialog {
-      inset: auto 0 0;
       width: 100%;
-      height: fit-content;
-      margin: 0;
-      border: 0;
-      border-top: 1px solid var(--border);
+      max-width: none;
+      margin: auto 0 0;
+      border-width: 1px 0 0;
       border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
+      padding-bottom: max(var(--space-24), env(safe-area-inset-bottom));
       box-shadow: var(--edge-highlight);
-      animation-name: rise;
-    }
-
-    .body {
-      min-height: 0;
+      animation: rise var(--motion-200) var(--ease-out);
     }
 
     .buttons {
-      flex-direction: column;
+      flex-direction: column-reverse;
       align-items: stretch;
-    }
-  }
-
-  @keyframes slide {
-    from {
-      transform: translateX(var(--space-24));
-      opacity: 0;
     }
   }
 
