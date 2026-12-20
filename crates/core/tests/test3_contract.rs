@@ -1,7 +1,7 @@
 //! The Test 3 contract against the core: the operations of the Reinschrift panel, the reader
 //! and the export. Every operation decodes its arguments; those whose handlers are not built yet
-//! answer `not_implemented` with their name (`tests/typeset.rs` covers the built ones); the
-//! three new preferences work.
+//! answer `not_implemented` with their name (`tests/typeset.rs` and `tests/export.rs` cover the
+//! built ones); the three new preferences work.
 
 mod support;
 
@@ -41,12 +41,17 @@ const TEST3: [&str; 13] = [
 ];
 
 /// The operations whose handlers are built.
-const BUILT: [&str; 5] = [
+const BUILT: [&str; 10] = [
     "typeset.get",
     "reading.accept",
     "reading.correct",
     "reading.correct_same",
     "reading.set_type",
+    "export.info",
+    "export.choose",
+    "export.run",
+    "export.cancel",
+    "export.read",
 ];
 
 fn is_test3(name: &str) -> bool {

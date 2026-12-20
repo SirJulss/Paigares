@@ -15,6 +15,7 @@ native = [
     "dep:paigares-store",
     "dep:paigares-recognize",
     "dep:paigares-import-v03",
+    "paigares-export/pdf",
     "dep:getrandom",
     "paigares-sync/transport",
 ]

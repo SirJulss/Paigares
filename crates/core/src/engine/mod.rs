@@ -15,6 +15,8 @@
 
 mod export;
 #[cfg(feature = "native")]
+pub(crate) use export::{Destination, Prepared};
+#[cfg(feature = "native")]
 mod import;
 mod ink;
 mod pdf;
@@ -216,6 +218,8 @@ pub(crate) struct Engine {
     reading: HashMap<SessionId, DocId>,
     /// Files the app's native side granted (`pdf.rs`).
     grants: pdf::Grants,
+    /// The running export, the one kept in memory, and the save grants (`export.rs`).
+    exports: export::Exports,
 }
 
 /// Most pages one `position.set` folds (SP-LORO: a page of a lecture folds in about 9 ms on
@@ -312,6 +316,7 @@ impl Engine {
             changed_hook: None,
             reading: HashMap::new(),
             grants: pdf::Grants::new(),
+            exports: export::Exports::default(),
         };
         match identity {
             Some(i) => {

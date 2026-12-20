@@ -23,7 +23,14 @@ yanked = "deny"
 # Unmaintained crates are reported for our direct dependencies only. Tauri's Linux backend still
 # depends on the unmaintained GTK3 bindings, which is not ours to change.
 unmaintained = "workspace"
-ignore = []
+ignore = [
+    # quick-xml 0.38.4 comes only through Typst's bibliography support (typst-library ->
+    # hayagriva -> citationberg, which pins 0.38). The study PDF never parses XML: its world
+    # reads no file but the ones the writer made, and no note reaches Typst code that could call
+    # `xml()` or `bibliography()` (crates/export/src/study.rs). Drop these once Typst updates.
+    { id = "RUSTSEC-2026-0194", reason = "quick-xml only through Typst's bibliography, which the study PDF never uses" },
+    { id = "RUSTSEC-2026-0195", reason = "quick-xml only through Typst's bibliography, which the study PDF never uses" },
+]
 
 [licenses]
 # The licence gate of the plan (Architektur, Lizenz-Gate). The app is MIT; every crate must be
@@ -107,6 +114,25 @@ exceptions = [
     # The block below is for exceptions found later that still await a decision (release-gates.sh
     # checks the licences with it cut out). It is empty now; keep both marker lines.
     # BEGIN pending owner decision
+    # Typst 0.15.1 (the study PDF, ADR-0015), found 20.12.2026; all used unmodified:
+    # - Apache-2.0 WITH LLVM-exception alone: ar_archive_writer, build time only (psm -> stacker
+    #   -> typst-eval writes a static archive in a build script; not linked into the app).
+    { allow = ["Apache-2.0 WITH LLVM-exception"], crate = "ar_archive_writer" },
+    # - Unicode-3.0 for ICU4X code and its data (collation, line breaking, locales in Typst's
+    #   text layout), like the ICU4X crates url brings in.
+    { allow = ["Unicode-3.0"], crate = "icu_collator" },
+    { allow = ["Unicode-3.0"], crate = "icu_collator_data" },
+    { allow = ["Unicode-3.0"], crate = "icu_locale" },
+    { allow = ["Unicode-3.0"], crate = "icu_locale_data" },
+    { allow = ["Unicode-3.0"], crate = "icu_locale_fallback" },
+    { allow = ["Unicode-3.0"], crate = "icu_locale_fallback_data" },
+    { allow = ["Unicode-3.0"], crate = "icu_provider_blob" },
+    { allow = ["Unicode-3.0"], crate = "icu_segmenter" },
+    { allow = ["Unicode-3.0"], crate = "icu_segmenter_data" },
+    # - Unicode-3.0 for the property tables of unicode-properties (its code is MIT OR Apache-2.0).
+    { allow = ["Unicode-3.0"], crate = "unicode-properties" },
+    # - 0BSD (or CC0-1.0): roman-numerals-rs, Typst's roman page numbers.
+    { allow = ["0BSD"], crate = "roman-numerals-rs" },
     # END pending owner decision
 ]
 
