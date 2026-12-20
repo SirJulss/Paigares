@@ -12,7 +12,7 @@ Test 3 reads handwriting with a model and exports pages as PNG (plan "Erkennung,
 
 ## Decision
 
-`paigares-geom` gets the module `raster` behind the cargo feature `raster`, on tiny-skia 0.12.0 with the features `std`, `simd` and `png-format` (no default features). It draws each stroke's outline into a `Pixmap` at a given scale and clip, in two palettes: black on white without highlighters for recognition, and the light ink set of the exports with highlighters multiplied under the ink. `paigares-recognize` turns the feature on for its crops; the export enables it for PNG where it builds natively. The wasm32 build of `geom` never enables it, so the browser core has no rasteriser and the segmentation kernel stays free of it.
+`paigares-geom` gets the module `raster` behind the cargo feature `raster`, on tiny-skia 0.12.0 with the features `std`, `simd` and `png-format` (no default features). It draws each stroke's outline into a `Pixmap` at a given scale and clip, in two palettes: black on white without pencil and highlighters for recognition, and the light ink set of the exports with highlighters multiplied under the ink. `paigares-recognize` turns the feature on for its crops; the export enables it for PNG where it builds natively. The wasm32 build of `geom` never enables it, so the browser core has no rasteriser and the segmentation kernel stays free of it.
 
 ## Options considered
 
