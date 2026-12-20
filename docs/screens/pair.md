@@ -262,7 +262,9 @@ Filled in after the round; evidence in `docs/reviews/pair/<date>/`. Tier: rare, 
 
 | Date | Loop | Tier (bar) | Minimalismus | Gesamtwirkung hell | Gesamtwirkung dunkel | Praktikabilität | Zu viel? | Result | Evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| | 1 | rare (8) | | | | | | | |
+| 20 December 2026 | 1 | rare (8) | 8 | 7 | 7 | 7 | Nein | fail | `docs/reviews/pair/2026-12-20/` |
+| 20 December 2026 | 2 | rare (8) | 8 | 7 | 7 | 7 | Nein | fail | `polish-1.md` |
+| 20 December 2026 | 3 | rare (8) | 8 | 8 | 8 | 7 | Nein | pass (rare, not blocked; issues #80 to #83) | `polish-2.md`, `decision.md` |
 
 ## Changes to other specs
 
