@@ -91,7 +91,7 @@
     penSummary,
     toolIcon,
   } from '../lib/pens';
-  import { dockAboveBar, placeNear, selectionSide } from '../lib/position';
+  import { dockAboveBar, placeNear, selectionSide, type Edges } from '../lib/position';
   import { router } from '../lib/router.svelte';
   import { screen } from '../lib/screen.svelte';
   import { toasts } from '../lib/toast.svelte';
@@ -207,7 +207,6 @@
     'edit.redo',
     'more.open',
   ];
-  const GROUP_START = new Set(['pen.main', 'tool.eraser', 'more.open']);
   /** The writing tool of a bar button. */
   const WRITING: Readonly<Record<string, Writing>> = { 'pen.main': 'pen', 'pen.marker': 'marker' };
   const bar = $derived(
@@ -657,10 +656,36 @@
 
   // ----- selection -----
 
+  /** The page's side margins on a phone (the ink engine's fit margin), and a panel's gap to a bar. */
+  const PAGE_MARGIN = 16;
+  const BAR_GAP = 8;
+
   /**
-   * The selection toolbar sits above the selection, on the side of the free hand. On a phone it
-   * docks just above the bottom bar, in thumb reach; where it would cover the selection there, it
-   * takes the thumb's side of the selection (above one in the lower half).
+   * Where a floating panel may go beside the bar. On a phone, popovers, menus and the selection
+   * toolbar stay inside the page's side margins and 8 px above the bottom bar; on medium and
+   * expanded the selection toolbar stays 8 px below the top bar (bar round of 20 December 2026:
+   * it covered the bar's lower edge at 800x1280).
+   */
+  function barEdges(): Partial<Edges> {
+    const bar = toolBar?.getBoundingClientRect();
+    if (compact) {
+      return {
+        left: PAGE_MARGIN,
+        right: PAGE_MARGIN,
+        bottom: bar ? innerHeight - bar.top + BAR_GAP : BAR_GAP,
+      };
+    }
+    return { top: bar ? bar.bottom + BAR_GAP : BAR_GAP };
+  }
+
+  /** The edges of a popover or a menu: only a phone's, where they open over the page. */
+  const popoverEdges = () => (compact ? barEdges() : {});
+
+  /**
+   * The selection toolbar sits above the selection, on the side of the free hand, and below it
+   * where the bar leaves no room above. On a phone it docks just above the bottom bar, in thumb
+   * reach; where it would cover the selection there, it takes the thumb's side of the selection
+   * (above one in the lower half).
    */
   $effect(() => {
     if (!selection || !selectionBar || !host) return;
@@ -681,11 +706,12 @@
         side: selectionSide(anchor, view, compact),
         align: prefs?.handedness === 'left' ? 'end' : 'start',
       },
-      8,
+      BAR_GAP,
+      barEdges(),
     );
     const docked =
       compact && toolBar
-        ? dockAboveBar(anchor, size, toolBar.getBoundingClientRect().top, 8)
+        ? dockAboveBar(anchor, size, toolBar.getBoundingClientRect().top, BAR_GAP)
         : undefined;
     barPos = { x: at.x, y: docked ?? at.y };
   });
@@ -1120,24 +1146,38 @@
           a.id === 'input.finger' ? { checked: prefs?.finger_mode === 'on' } : {},
         ),
       );
-    // The view block, Seitenübersicht and then the zoom row, is the same at every width. On
-    // phones the Lasso (and Einfügen) come first, so ⋮ shows the tool it stands for at its top;
-    // on medium and expanded the Lasso is in the bar and the view block leads.
+    // One list from the ⋮ button outward, with one separator only, before the two trash entries
+    // at the far end (bar round of 20 December 2026: a hairline under every row read as a list of
+    // groups). The view block, Seitenübersicht and then the zoom row, is the same at every width;
+    // on phones the Lasso and Einfügen come before it, on medium and expanded Einfügen follows it.
     const view = [
-      inMenu(['view.pages']),
-      zoomRow(placed(['zoom.out', 'zoom.fit', 'zoom.in'], ctx, 'menu')),
+      ...inMenu(['view.pages']),
+      ...zoomRow(placed(['zoom.out', 'zoom.fit', 'zoom.in'], ctx, 'menu')),
     ];
     const tools = inMenu(['tool.lasso', 'edit.paste']);
-    return [
-      ...(compact ? [tools, ...view] : [...view, tools]),
-      inMenu(['input.finger']),
-      inMenu(['page.trash']),
-      inMenu(['app.settings']),
-      // The lecture goes last, behind its own separator, away from Seite in den Papierkorb: one
-      // mis-tap there would take the whole lecture away (round of 13 December 2026).
-      inMenu(['lecture.trash']),
+    const near = [
+      ...(compact ? [...tools, ...view] : [...view, ...tools]),
+      ...inMenu(['input.finger', 'app.settings']),
     ];
+    // Seite and Vorlesung in den Papierkorb together, the lecture last: away from the frequent
+    // entries, so one mis-tap there does not take the whole lecture (round of 13 December 2026).
+    const trash = inMenu(['page.trash', 'lecture.trash']);
+    // On a phone ⋮ opens upward from the bottom bar: the list runs from the bottom up, so the Lasso
+    // and the frequent entries sit next to the button and the trash entries at the top.
+    if (compact) return [[...trash].reverse(), mirror(near)];
+    return [near, trash];
   });
+
+  /** The list read from its end, with the zoom row kept in its own order (− Seitenbreite +). */
+  function mirror(items: MenuItem[]): MenuItem[] {
+    const runs: MenuItem[][] = [];
+    for (const item of items) {
+      const last = runs.at(-1);
+      if (item.row && last?.[0]?.row) last.push(item);
+      else runs.push([item]);
+    }
+    return runs.reverse().flat();
+  }
 
   const moveTargets = $derived(
     realPages.filter((p) => p.id !== selection?.page).map((p) => ({ id: p.id, number: p.number })),
@@ -1177,7 +1217,6 @@
     bind:this={toolBar}
   >
     {#each bar as { action } (action.id)}
-      {#if GROUP_START.has(action.id)}<span class="group-gap" aria-hidden="true"></span>{/if}
       {#if action.id === 'more.open'}<span class="spacer" aria-hidden="true"></span>{/if}
       {#if action.id === 'edit.redo'}
         <span class="slot">
@@ -1211,6 +1250,8 @@
           pressed={pressed(action)}
           haspopup={pressed(action) ? 'dialog' : undefined}
           expanded={open?.kind === writing}
+          roomy
+          caret={pressed(action) ? (compact ? 'up' : 'down') : undefined}
           tooltip={compact ? 'above' : 'below'}
           onclick={() => void action.run(ctx)}
         >
@@ -1351,24 +1392,35 @@
 
   <!-- Popovers, menus and the page overview stay inside the main landmark (axe region). -->
   {#if open?.kind === 'pen' && prefs}
+    <!-- On a phone the writing tools' popovers span the page's width, between its margins. -->
     <Popover
       anchor={anchors['pen.main']}
       label={m.action_pen_edit()}
       placement={{ side: compact ? 'above' : 'below', align: 'start' }}
+      edges={popoverEdges}
+      fill={compact}
       onclose={() => (open = undefined)}
     >
-      <PenEditor pen={prefs.pen} {locale} onpen={(pen) => void setWriting({ pen })} />
+      <PenEditor
+        pen={prefs.pen}
+        {locale}
+        fill={compact}
+        onpen={(pen) => void setWriting({ pen })}
+      />
     </Popover>
   {:else if open?.kind === 'marker' && prefs}
     <Popover
       anchor={anchors['pen.marker']}
       label={m.action_highlighter_edit()}
       placement={{ side: compact ? 'above' : 'below', align: 'start' }}
+      edges={popoverEdges}
+      fill={compact}
       onclose={() => (open = undefined)}
     >
       <PenEditor
         highlighter={prefs.highlighter}
         {locale}
+        fill={compact}
         onhighlighter={(highlighter) => void setWriting({ highlighter })}
       />
     </Popover>
@@ -1377,6 +1429,7 @@
       anchor={anchors['tool.eraser']}
       label={m.action_eraser_edit()}
       placement={{ side: compact ? 'above' : 'below', align: 'start' }}
+      edges={popoverEdges}
       onclose={() => (open = undefined)}
     >
       <EraserEditor
@@ -1390,12 +1443,14 @@
       label={labelOf(actionById('more.open'), locale)}
       groups={moreGroups}
       placement={{ side: compact ? 'above' : 'below', align: 'end' }}
+      edges={popoverEdges}
       onclose={() => (open = undefined)}
     />
   {:else if open?.kind === 'colour' && selection}
     <Popover
       anchor={anchors['sel.colour']}
       label={m.action_colour()}
+      edges={popoverEdges}
       onclose={() => (open = undefined)}
     >
       <div class="colours">
@@ -1419,6 +1474,7 @@
     <Popover
       anchor={anchors['sel.move']}
       label={m.move_to_page_title()}
+      edges={popoverEdges}
       onclose={() => (open = undefined)}
     >
       {#if moveTargets.length === 0}
@@ -1463,20 +1519,18 @@
     background: var(--desk);
   }
 
+  /* Even gaps between the bar's controls on medium and expanded (bar round of 20 December 2026:
+     they were 0, 8 and 0 px between the tools); a phone's bar spreads its slots evenly instead. */
   .bar {
     z-index: var(--z-sticky);
     display: flex;
     align-items: center;
+    gap: var(--space-group);
     min-width: 0;
     padding-inline: max(var(--space-8), env(safe-area-inset-left))
       max(var(--space-8), env(safe-area-inset-right));
     border-bottom: 1px solid var(--border);
     background: var(--bg);
-  }
-
-  .group-gap {
-    flex: none;
-    width: var(--space-group);
   }
 
   .spacer {
@@ -1503,12 +1557,12 @@
   .compact .bar {
     order: 2;
     justify-content: space-between;
+    gap: 0;
     padding-bottom: env(safe-area-inset-bottom);
     border-top: 1px solid var(--border);
     border-bottom: 0;
   }
 
-  .compact .group-gap,
   .compact .spacer {
     display: none;
   }

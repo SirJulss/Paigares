@@ -148,3 +148,67 @@ test.describe('Einstellungen in a Linux browser', () => {
     await expect(page.getByText('Linux-Stifthelfer')).toHaveCount(0);
   });
 });
+
+// Bar round of 20 December 2026, polish loop 1: the skeleton showed four pen rows, full-width
+// controls and two theme fields, so the page jumped when the preferences came; the Stiftart
+// segments had icons here and none in the editor; the error state offered a plain button where
+// the editor offers a filled one.
+test.describe('Einstellungen, bar round polish 1', () => {
+  test.use({ locale: 'de-DE', viewport: { width: 1280, height: 800 } });
+
+  test('the skeleton takes the ready layout, so nothing moves', async ({ page }) => {
+    await page.goto('/?mock=demo&latency=1500#/settings');
+    await expect(page.locator('.loading[aria-busy="true"]')).toBeVisible({ timeout: 1000 });
+    const boxes = (selector: string) =>
+      page.locator(selector).evaluateAll((els) =>
+        els.map((el) => {
+          const r = el.getBoundingClientRect();
+          return { x: r.x, y: r.y, width: r.width, height: r.height };
+        }),
+      );
+    const sections = await boxes('.loading > .section');
+    const controls = await boxes('.loading .sk-segments');
+    const rows = await boxes('.loading .sk-rows');
+    await expect(page.locator('.pen-row').first()).toBeVisible({ timeout: 10_000 });
+    const ready = (await boxes('main section.section')).slice(0, 3);
+    const tracks = (await boxes('.segmented .track')).slice(0, 2);
+    const card = await boxes('ul.pens');
+    expect(sections).toHaveLength(3);
+    // Darstellung and Sprache whole, Schreiben where it starts (the skeleton stops at its card).
+    for (const [i, s] of sections.entries()) {
+      expect(Math.abs(s.y - (ready[i]?.y ?? 0)), `section ${i}`).toBeLessThanOrEqual(1);
+      if (i < 2) {
+        expect(Math.abs(s.height - (ready[i]?.height ?? 0)), `section ${i}`).toBeLessThanOrEqual(1);
+      }
+    }
+    // The segmented controls at their real width: their hairlines between segments aside.
+    for (const [i, c] of controls.entries()) {
+      expect(Math.abs(c.width - (tracks[i]?.width ?? 0)), `control ${i}`).toBeLessThanOrEqual(3);
+      expect(Math.abs(c.height - (tracks[i]?.height ?? 0)), `control ${i}`).toBeLessThanOrEqual(1);
+    }
+    // Two rows, Stift and Textmarker, in the card's place.
+    expect(Math.abs((rows[0]?.y ?? 0) - (card[0]?.y ?? 0))).toBeLessThanOrEqual(1);
+    expect(Math.abs((rows[0]?.height ?? 0) - (card[0]?.height ?? 0))).toBeLessThanOrEqual(1);
+  });
+
+  test('the Stiftart segments show names only, as in the editor', async ({ page }) => {
+    await page.goto('/?mock=demo#/settings');
+    await page.locator('.pen-row').first().click();
+    const editor = page.locator('.pen-editor');
+    await expect(editor.locator('.kind')).toHaveText(['Füller', 'Kugelschreiber', 'Bleistift']);
+    await expect(editor.locator('.kind svg')).toHaveCount(0);
+    await expect(editor.locator('.colour legend .value')).toHaveText('Tinte');
+  });
+
+  test('the error state names what failed and offers a filled Erneut versuchen', async ({
+    page,
+  }) => {
+    await page.goto('/?mock=fail#/settings');
+    const alert = page.getByRole('alert');
+    await expect(
+      alert.getByRole('heading', { name: 'Die Einstellungen ließen sich nicht laden' }),
+    ).toBeVisible();
+    await expect(alert).toContainText('Deine Notizen sind auf diesem Gerät sicher.');
+    await expect(alert.getByRole('button', { name: 'Erneut versuchen' })).toHaveClass(/primary/);
+  });
+});
