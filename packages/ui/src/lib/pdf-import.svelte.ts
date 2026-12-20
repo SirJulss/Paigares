@@ -22,6 +22,7 @@ import {
 import { m } from '@paigares/i18n/messages';
 import { PdfDocument, PdfOpenError, type PdfSource, type PdfTextLine } from '@paigares/ink';
 import { app } from './app.svelte';
+import { errorText } from './errors';
 import { router } from './router.svelte';
 import { toasts } from './toast.svelte';
 
@@ -50,7 +51,9 @@ export type PdfFailure =
   | { kind: 'unreadable' }
   | { kind: 'encrypted' }
   | { kind: 'save' }
-  | { kind: 'no_course' };
+  | { kind: 'no_course' }
+  /** Another window's import runs (the core imports one PDF at a time). */
+  | { kind: 'busy' };
 
 /** A course the chooser offers (Bibliothek drop). */
 export interface PdfCourseChoice {
@@ -159,7 +162,9 @@ class PdfImports {
     } catch (error) {
       // A second dialog while one is open: that one decides.
       if (error instanceof BackendError && error.msgKey === 'error.dialog_open') return;
-      await this.#fail('', { kind: 'unreadable' }, false);
+      // No file was chosen, so no message about a file: what went wrong with the dialog.
+      await app.pen.up();
+      toasts.show({ message: errorText(error), error: true });
       return;
     }
     if (chosen.chosen === 'cancelled') {
@@ -193,8 +198,9 @@ class PdfImports {
     } catch (error) {
       if (!(error instanceof Cancelled) && !abort.signal.aborted) {
         const failure = failureOf(error);
-        await this.#fail(name, failure, failure.kind === 'save');
-        if (failure.kind === 'save') this.#retry = () => void this.start(token, name, target);
+        const retry = failure.kind === 'save' || failure.kind === 'busy';
+        await this.#fail(name, failure, retry);
+        if (retry) this.#retry = () => void this.start(token, name, target);
       } else {
         await this.#show(undefined);
         this.#returnFocus?.focus();
@@ -288,6 +294,7 @@ class PdfImports {
     if (cancelled && done.created > 0) {
       await app.undoStep(mark, () => this.#takeBack(place, done));
       this.card = undefined;
+      place.imported?.(done);
       return;
     }
     this.card = undefined;
@@ -347,7 +354,17 @@ class PdfImports {
           ? {
               action: {
                 label: m.action_edit_undo(),
-                run: () => app.undoStep(mark, () => this.#takeBack(place, done)),
+                // Where a newer step came since, the pages go to the trash instead of an undo,
+                // and the editor reads its pages again itself (its own change sends it no event).
+                run: () =>
+                  app
+                    .undoStep(mark, async () => {
+                      await this.#takeBack(place, done);
+                      place.imported?.(done);
+                    })
+                    .catch((error: unknown) => {
+                      toasts.show({ message: errorText(error), error: true });
+                    }),
               },
             }
           : {}),
@@ -369,7 +386,8 @@ class PdfImports {
       app.noteUndo(trashed.undo);
       return;
     }
-    for (const page of done.pages.slice(done.pages.length - done.created)) {
+    // Every page that shows the slides: also a blank first page the first slide went onto.
+    for (const page of done.pages) {
       const trashed = await app.core.call('page.trash', { session: app.session, page });
       app.noteUndo(trashed.undo);
     }
@@ -432,6 +450,8 @@ export function failureOf(error: unknown): PdfFailure {
         return { kind: 'too_large_pages', pages: number('pages'), limit: number('max') };
       case 'error.storage_full':
         return { kind: 'save' };
+      case 'error.pdf_import_running':
+        return { kind: 'busy' };
       default:
         if (error.code === 'storage_full' || error.code === 'internal') return { kind: 'save' };
         return { kind: 'unreadable' };

@@ -68,6 +68,8 @@
         return { heading: m.error_pdf_save(), body: [m.error_pdf_save_way()] };
       case 'no_course':
         return { heading: m.error_pdf_no_course(), body: [] };
+      case 'busy':
+        return { heading: m.error_pdf_busy(), body: [m.error_pdf_busy_way()] };
       case 'unreadable':
         return { heading: m.error_pdf_unreadable(), body: [m.error_pdf_unreadable_way()] };
     }

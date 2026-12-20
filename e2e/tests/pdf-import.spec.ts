@@ -15,6 +15,7 @@ import {
   pagesOf,
   path,
   probe,
+  setFaults,
 } from './editor-probe';
 
 test.use({ locale: 'de-DE', viewport: { width: 1280, height: 800 } });
@@ -208,6 +209,56 @@ test.describe('importing into the editor', () => {
     await openDemoLecture(page, 'pdf-notext');
     await choosePdf(page);
     await expect(toast(page)).toContainText('Die PDF enthält keinen Text.', { timeout: 15_000 });
+  });
+});
+
+// Review of 20 December 2026: these four failed before their fix.
+test.describe('after the review', () => {
+  test('a read of the file that fails ends in the unreadable card, not a card that waits', async ({
+    page,
+  }) => {
+    await newCourse(page);
+    await probe(page);
+    await setFaults(page, { refuse: ['pdf.read'] });
+    await choosePdf(page);
+    await expect(card(page)).toContainText('Paigares kann diese PDF nicht lesen.', {
+      timeout: 10_000,
+    });
+    // The import is over: the next one starts.
+    await setFaults(page, {});
+    await card(page).getByRole('button', { name: 'Schließen' }).click();
+    await choosePdf(page);
+    await expect(toast(page)).toContainText('12 Seiten', { timeout: 15_000 });
+  });
+
+  test('Öffnen opens the lecture also after the editor was left', async ({ page }) => {
+    await newCourse(page);
+    await choosePdf(page);
+    await expect(toast(page)).toContainText('12 Seiten', { timeout: 15_000 });
+    await page.locator('[data-action="nav.back"]').click();
+    await expect(page.locator('[data-action="lecture.start"]')).toBeVisible();
+    await toast(page).getByRole('button', { name: 'Öffnen' }).click();
+    await editorReady(page);
+  });
+
+  test('Rückgängig after a stroke on a slide takes every slide page, the first one too', async ({
+    page,
+    browserName,
+  }) => {
+    test.skip(browserName !== 'chromium', 'pen input through CDP');
+    const cdp = await page.context().newCDPSession(page);
+    await newCourse(page);
+    await choosePdf(page);
+    await expect(toast(page)).toContainText('12 Seiten', { timeout: 15_000 });
+    const stage = await page.locator('.stage').boundingBox();
+    if (!stage) throw new Error('no stage');
+    // A newer step: a stroke on the first slide.
+    await path(cdp, dash(stage.x + stage.width * 0.3, stage.y + 300));
+    await expect.poll(async () => (await pagesOf(page))[0]?.strokes).toBe(1);
+    await toast(page).getByRole('button', { name: 'Rückgängig' }).click();
+    await expect.poll(async () => (await pagesOf(page)).length).toBe(0);
+    // The editor follows: no slide page is left on the screen, only the empty page.
+    await expect(page.locator('[data-sheet]')).toHaveCount(1);
   });
 });
 

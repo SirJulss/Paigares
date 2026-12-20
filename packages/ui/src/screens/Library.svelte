@@ -67,7 +67,7 @@
     ];
     // A PDF dropped here asks for its course first (pdf-import.md).
     const target: PdfTarget = { kind: 'library' };
-    pdfImports.target = target;
+    if (!ctx.readOnly) pdfImports.target = target;
     return () => {
       stop();
       handlers.forEach((release) => release());

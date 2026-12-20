@@ -82,8 +82,11 @@ function startWorkers(lib: PdfJs): void {
   workers = { parse, render };
 }
 
-/** A range transport that feeds pdf.js the ranges it asks for from a `PdfSource`. */
-function transport(lib: PdfJs, source: PdfSource) {
+/**
+ * A range transport that feeds pdf.js the ranges it asks for from a `PdfSource`. A read that
+ * fails or comes back short calls `fail`: pdf.js itself would wait for that range for ever.
+ */
+function transport(lib: PdfJs, source: PdfSource, fail: (reason: unknown) => void) {
   class SourceTransport extends lib.PDFDataRangeTransport {
     #aborted = false;
 
@@ -99,14 +102,12 @@ function transport(lib: PdfJs, source: PdfSource) {
       try {
         while (at < end && !this.#aborted) {
           const chunk = await source.read(at, end - at);
-          if (chunk.length === 0) break;
+          if (chunk.length === 0) throw new Error('the file ended before the range');
           pieces.push(chunk);
           at += chunk.length;
         }
-      } catch {
-        // A failed read leaves the range missing: pdf.js then fails the page or the document
-        // that needed it, which the caller sees as unreadable.
-        if (!this.#aborted) this.onDataRange(begin, null);
+      } catch (error) {
+        if (!this.#aborted) fail(error);
         return;
       }
       if (this.#aborted) return;
@@ -135,12 +136,20 @@ function transport(lib: PdfJs, source: PdfSource) {
 export class PdfDocument {
   readonly #task: PDFDocumentLoadingTask;
   readonly #doc: PDFDocumentProxy;
+  /** Rejects once a read of the file failed: every call that waits on pdf.js then fails too. */
+  readonly #failed: Promise<never>;
   readonly #pages = new Map<number, Promise<PDFPageProxy>>();
   #closed = false;
 
-  private constructor(task: PDFDocumentLoadingTask, doc: PDFDocumentProxy) {
+  private constructor(task: PDFDocumentLoadingTask, doc: PDFDocumentProxy, failed: Promise<never>) {
     this.#task = task;
     this.#doc = doc;
+    this.#failed = failed;
+  }
+
+  /** `promise`, or the failure of a read the file needed: as unreadable. */
+  #guard<T>(promise: Promise<T>): Promise<T> {
+    return Promise.race([promise, this.#failed]);
   }
 
   /**
@@ -149,8 +158,19 @@ export class PdfDocument {
    */
   static async open(source: PdfSource): Promise<PdfDocument> {
     const lib = await pdfjs();
-    const task = lib.getDocument({
-      range: transport(lib, source),
+    let reject: (reason: unknown) => void = () => {};
+    const failed = new Promise<never>((_, no) => {
+      reject = no;
+    });
+    // Nobody may be waiting when a late read fails.
+    failed.catch(() => {});
+    let task: PDFDocumentLoadingTask | undefined;
+    const fail = (reason: unknown) => {
+      reject(new PdfOpenError('unreadable', reason));
+      void task?.destroy();
+    };
+    task = lib.getDocument({
+      range: transport(lib, source, fail),
       rangeChunkSize: PDF_CHUNK,
       disableAutoFetch: true,
       disableStream: true,
@@ -161,9 +181,10 @@ export class PdfDocument {
       stopAtErrors: false,
     });
     try {
-      return new PdfDocument(task, await task.promise);
+      return new PdfDocument(task, await Promise.race([task.promise, failed]), failed);
     } catch (error) {
       void task.destroy();
+      if (error instanceof PdfOpenError) throw error;
       if (error instanceof lib.PasswordException) throw new PdfOpenError('encrypted', error);
       throw new PdfOpenError('unreadable', error);
     }
@@ -180,7 +201,7 @@ export class PdfDocument {
       page = this.#doc.getPage(index);
       this.#pages.set(index, page);
     }
-    return page;
+    return this.#guard(page);
   }
 
   /** The size of page `index` (from 1) as pdf.js shows it, in points. */
@@ -196,7 +217,7 @@ export class PdfDocument {
   async text(index: number): Promise<PdfTextLine[]> {
     const page = await this.#page(index);
     const viewport = page.getViewport({ scale: 1 });
-    const content = await page.getTextContent();
+    const content = await this.#guard(page.getTextContent());
     const lines: { text: string; x0: number; y0: number; x1: number; y1: number }[] = [];
     let current: (typeof lines)[number] | undefined;
     for (const item of content.items) {
@@ -264,7 +285,10 @@ export class PdfDocument {
     const cancel = () => task.cancel();
     signal?.addEventListener('abort', cancel, { once: true });
     try {
-      await task.promise;
+      await this.#guard(task.promise);
+    } catch (error) {
+      task.cancel();
+      throw error;
     } finally {
       signal?.removeEventListener('abort', cancel);
     }
