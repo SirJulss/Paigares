@@ -56,7 +56,7 @@ describe('the registry', () => {
   });
 
   // Owner decision 1 of 19 December 2026: one Stift and one Textmarker replace the four pens.
-  it('has the medium and expanded bar: 7 at rest, 8 with Redo', () => {
+  it('has the medium and expanded bar: 8 at rest with "+", 9 with Redo', () => {
     for (const width of ['medium', 'expanded'] as const) {
       const ctx = { screen: 'editor', width } as const;
       expect(resting(ctx)).toEqual([
@@ -66,11 +66,38 @@ describe('the registry', () => {
         'tool.eraser',
         'tool.lasso',
         'edit.undo',
+        'insert.sheet',
         'more.open',
       ]);
-      expect(countControls(REGISTRY, ctx)).toBe(7);
-      expect(countControls(REGISTRY, { ...ctx, canRedo: true })).toBe(8);
+      expect(countControls(REGISTRY, ctx)).toBe(8);
+      expect(countControls(REGISTRY, { ...ctx, canRedo: true })).toBe(9);
     }
+  });
+
+  // Owner decision 2 of 19 December 2026: "+" in the bar on medium and expanded, in ⋮ on phones;
+  // I opens it everywhere, Mod+O picks a PDF; PDF… sits in its popover, not in ⋮.
+  it('puts "+" in the bar, Hinzufügen… in ⋮ on phones, and PDF… in the popover', () => {
+    const compact = { screen: 'editor', width: 'compact' } as const;
+    expect(placeOf(actionById('insert.sheet'), compact)).toBe('palette');
+    expect(placed(compact, 'menu')).toContain('insert.menu');
+    for (const width of ['compact', 'medium', 'expanded'] as const) {
+      const ctx = { screen: 'editor', width } as const;
+      expect(shortcutAction(key('i'), ctx)?.id, width).toBe('insert.sheet');
+      expect(shortcutAction(key('o', { ctrlKey: true }), ctx)?.id, width).toBe('pdf.import');
+      expect(placeOf(actionById('insert.pdf'), ctx), width).toBe('menu');
+      expect(placeOf(actionById('pdf.import'), ctx), width).toBe('palette');
+    }
+    for (const width of ['medium', 'expanded'] as const) {
+      expect(placeOf(actionById('insert.menu'), { screen: 'editor', width })).toBe('none');
+    }
+    // Kurs: PDF importieren… in ⋮ (pdf-import.md).
+    const course = { screen: 'course', width: 'expanded' } as const;
+    expect(placeOf(actionById('pdf.import'), course)).toBe('menu');
+    expect(actionById('pdf.import').label).toEqual({
+      de: 'PDF importieren…',
+      en: 'Import PDF…',
+    });
+    expect(actionById('insert.pdf').label).toEqual({ de: 'PDF…', en: 'PDF…' });
   });
 
   it('switches with 1 and 2 to the Stift and the Textmarker; 3 and 4 do nothing', () => {
@@ -162,7 +189,7 @@ describe('the registry', () => {
   });
 
   it('offers nothing of later releases', () => {
-    for (const id of ['insert.sheet', 'find.open', 'photo.board', 'sel.readas', 'sel.mark']) {
+    for (const id of ['find.open', 'photo.board', 'sel.readas', 'sel.mark', 'insert.image']) {
       expect(() => actionById(id)).toThrow();
     }
   });

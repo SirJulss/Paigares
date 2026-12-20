@@ -38,3 +38,12 @@ export { wasmBytes } from './wasm/bytes';
 export { createThumbnailPainter } from './thumbs/painter';
 export { WIDTH_BUCKETS, bucketOf } from './thumbs/cache';
 export type * from './thumbs/types';
+export {
+  PDF_CHUNK,
+  PdfDocument,
+  PdfOpenError,
+  type PdfOpenFailure,
+  type PdfPageSize,
+  type PdfSource,
+  type PdfTextLine,
+} from './pdf/pdf';

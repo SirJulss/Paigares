@@ -26,7 +26,19 @@
         onfocusin={() => toasts.pause(true)}
         onfocusout={() => toasts.pause(false)}
       >
-        <p>{toast.message}</p>
+        <p>
+          {toast.message}
+          {#if toast.detail}<span class="detail">{toast.detail}</span>{/if}
+        </p>
+        {#if toast.secondary}
+          <button
+            type="button"
+            class="action"
+            onclick={() => void toasts.act(toast.id, 'secondary')}
+          >
+            {toast.secondary.label}
+          </button>
+        {/if}
         {#if toast.action}
           <button type="button" class="action" onclick={() => void toasts.act(toast.id)}>
             {toast.action.label}
@@ -105,6 +117,10 @@
     color: inherit;
     font: var(--type-label);
     cursor: pointer;
+  }
+
+  .detail {
+    display: block;
   }
 
   .action {

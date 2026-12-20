@@ -45,9 +45,10 @@ import { HALO_PX, HANDLE_PX, Overlay } from './render/overlay';
 import type { PageBox } from './render/paper';
 import type { FromRenderer, PaintJob, StrokePut, ToRenderer } from './render/protocol';
 import { canRenderInWorker, mainRenderer, workerRenderer, type Renderer } from './render/renderer';
-import { fillOf, type InkTheme } from './render/theme';
+import { fillOf, themeOf, type InkTheme } from './render/theme';
 import { TILE_KEY, TileLayer } from './render/tiles';
 import type {
+  BackdropSource,
   EngineOptions,
   InkEvents,
   InkOp,
@@ -101,6 +102,16 @@ const SPRITE_MAX_PX = 4096;
 /** Desk around the page column when a page is fitted to the width, in CSS px. */
 const FIT_MARGIN_PX = 16;
 const DEFAULT_TILE_BUDGET = 48 * 1024 * 1024;
+/** Pictures under the ink (PDF slides) the renderer keeps: the pages nearest the view. */
+const BACKDROPS_KEPT = 6;
+/** A picture is drawn this many device px wide at most, and at least. */
+const BACKDROP_MAX_PX = 4096;
+const BACKDROP_MIN_PX = 256;
+
+/** The width in device px to draw a picture `w` units wide at `scale` device px per unit. */
+function backdropWidth(w: number, scale: number): number {
+  return Math.min(BACKDROP_MAX_PX, Math.max(BACKDROP_MIN_PX, Math.round(w * scale)));
+}
 const TOOL_CODE = { fountain: 0, ballpoint: 1, pencil: 2, highlighter: 3 } as const;
 const INPUT_CODE: Record<SampleKind, number> = { pen: 0, eraser: 0, touch: 1, mouse: 2 };
 const IDENTITY: Matrix = [1, 0, 0, 1, 0, 0];
@@ -132,6 +143,12 @@ interface PageState {
   byHandle: Map<number, StrokeState>;
   /** The paper under the tiles: visible at once, before any tile is painted. */
   sheet: HTMLElement | undefined;
+  /** The picture under the ink (a PDF slide), if the page has one. */
+  backdrop: { key: string; rect: PageRect } | undefined;
+  /** How wide in device px the renderer has the picture; 0 while it has none. */
+  backdropShown: number;
+  /** The picture being drawn for this page. */
+  backdropTask: AbortController | undefined;
 }
 
 interface DrawSession {
@@ -258,6 +275,13 @@ export class InkEngine {
   readonly #predictMs: number;
 
   #theme: InkTheme;
+  /** The theme of pages with a picture under the ink in a dark theme. */
+  readonly #lightTheme: InkTheme;
+  readonly #backdrops: BackdropSource | undefined;
+  /** An idle callback for the pictures is asked for. */
+  #backdropIdle = false;
+  /** Pictures that could not be drawn: not asked for again in this editor. */
+  readonly #backdropFailed = new Set<string>();
   #paper: Paper;
   #tool: InkTool;
   #eraser: EraserPrefs;
@@ -324,6 +348,8 @@ export class InkEngine {
     this.#core = core;
     this.#wasm = wasm;
     this.#theme = options.theme;
+    this.#lightTheme = options.lightTheme ?? themeOf('light');
+    this.#backdrops = options.backdrops;
     this.#paper = options.paper ?? { pattern: 'grid', format: 'a4' };
     this.#eraser = options.eraser ?? { mode: 'stroke', size: 'medium' };
     this.#tool = options.tool ?? {
@@ -390,7 +416,7 @@ export class InkEngine {
       this.#actions(),
     );
 
-    this.#send({ type: 'theme', rev: ++this.#rev, theme: this.#theme });
+    this.#send({ type: 'theme', rev: ++this.#rev, theme: this.#theme, light: this.#light() });
     this.#measure();
     this.#applyToolStyle();
 
@@ -453,7 +479,7 @@ export class InkEngine {
     this.#renderer.destroy();
     this.#renderer = mainRenderer(this.#core, this.#host.ownerDocument);
     this.#renderer.onmessage = (message) => this.#fromRenderer(message);
-    this.#send({ type: 'theme', rev: ++this.#rev, theme: this.#theme });
+    this.#send({ type: 'theme', rev: ++this.#rev, theme: this.#theme, light: this.#light() });
     this.#sendLayout();
     for (const page of this.#pages.values()) {
       const put = [...page.strokes.values()].map((s) => this.#put(s, true));
@@ -693,6 +719,106 @@ export class InkEngine {
     this.#tiles.invalidate(this.#columnBox(page, area), this.#rev);
   }
 
+  // ----- pictures under the ink (PDF slides) -----
+
+  /** The light theme pages with a picture use: the theme itself where it is light. */
+  #light(): InkTheme {
+    return this.#theme.tone === 'light' ? this.#theme : this.#lightTheme;
+  }
+
+  /** The theme a page is drawn with: light paper under a picture (pdf-import.md). */
+  #themeOf(page: PageState): InkTheme {
+    return page.backdrop ? this.#light() : this.#theme;
+  }
+
+  /**
+   * Asks for the pictures of the pages near the view, one at a time, in the window's idle time
+   * and never while the pen is down (plan: "PDF-Seiten rendert pdf.js im Leerlauf"). The
+   * renderer keeps the {@link BACKDROPS_KEPT} nearest; a page further away gives its picture
+   * back and asks again when it comes near.
+   */
+  #wantBackdrops(): void {
+    if (!this.#backdrops || this.#destroyed || this.#backdropIdle) return;
+    if (!this.#column.some((p) => p.backdrop)) return;
+    const view = this.#host.ownerDocument.defaultView;
+    const go = () => {
+      this.#backdropIdle = false;
+      this.#nextBackdrop();
+    };
+    this.#backdropIdle = true;
+    if (view && typeof view.requestIdleCallback === 'function') {
+      view.requestIdleCallback(go, { timeout: 500 });
+    } else {
+      setTimeout(go, 50);
+    }
+  }
+
+  #nextBackdrop(): void {
+    const source = this.#backdrops;
+    if (!source || this.#destroyed) return;
+    if (this.#penDown) return; // asked again at the lift
+    const k = scaleOf(this.#view.zoom);
+    const screen = this.#height / k;
+    const middle = this.#view.y + screen / 2;
+    const near = this.#column
+      .filter((p) => p.backdrop)
+      .map((p) => ({ p, d: Math.max(p.top - middle, middle - (p.top + p.height), 0) }))
+      .sort((a, b) => a.d - b.d);
+    // Pages beyond the nearest few give their pictures back.
+    near.slice(BACKDROPS_KEPT).forEach(({ p }) => {
+      p.backdropTask?.abort();
+      p.backdropTask = undefined;
+      if (p.backdropShown > 0) {
+        p.backdropShown = 0;
+        this.#send({ type: 'backdrop', rev: ++this.#rev, page: p.handle, image: null });
+      }
+    });
+    if (near.some(({ p }) => p.backdropTask)) return;
+    const scale = this.#scale();
+    const next = near
+      .slice(0, BACKDROPS_KEPT)
+      .filter(({ d }) => d <= screen)
+      .map(({ p }) => ({ p, width: backdropWidth(p.backdrop?.rect.w ?? 0, scale) }))
+      .find(
+        ({ p, width }) =>
+          p.backdropShown < width * 0.75 && !this.#backdropFailed.has(p.backdrop?.key ?? ''),
+      );
+    const wanted = next?.p.backdrop;
+    if (!next || !wanted) return;
+    const { p, width } = next;
+    const key = wanted.key;
+    const task = new AbortController();
+    p.backdropTask = task;
+    source(key, width, task.signal).then(
+      (image) => {
+        if (p.backdropTask === task) p.backdropTask = undefined;
+        if (task.signal.aborted || this.#destroyed || p.backdrop?.key !== key || !p.placed) {
+          image.close();
+          return;
+        }
+        // Pictures reach the tiles with the pen up, like every other change.
+        this.#later(() => {
+          if (this.#destroyed || p.backdrop?.key !== key) {
+            image.close();
+            return;
+          }
+          p.backdropShown = width;
+          this.#send({ type: 'backdrop', rev: ++this.#rev, page: p.handle, image });
+          const r = wanted.rect;
+          this.#invalidate(p, { x0: r.x, y0: r.y, x1: r.x + r.w, y1: r.y + r.h });
+          this.#wantBackdrops();
+        });
+      },
+      () => {
+        if (p.backdropTask === task) p.backdropTask = undefined;
+        if (task.signal.aborted) return;
+        // A picture that cannot be drawn stays away: the page shows its light paper.
+        this.#backdropFailed.add(key);
+        this.#wantBackdrops();
+      },
+    );
+  }
+
   // ----- theme, paper, layout -----
 
   /** Applies a theme: one message to the renderer and one repaint of the tiles. */
@@ -703,9 +829,9 @@ export class InkEngine {
     }
     this.#theme = theme;
     for (const page of this.#column) {
-      if (page.sheet) page.sheet.style.background = theme.paper;
+      if (page.sheet) page.sheet.style.background = this.#themeOf(page).paper;
     }
-    this.#send({ type: 'theme', rev: ++this.#rev, theme });
+    this.#send({ type: 'theme', rev: ++this.#rev, theme, light: this.#light() });
     this.#tiles.invalidate(undefined, this.#rev);
     this.#applyToolStyle();
     this.#renderSprite();
@@ -739,7 +865,12 @@ export class InkEngine {
       pages.length === this.#column.length &&
       pages.every((p, i) => {
         const now = this.#column[i];
-        return now?.id === p.id && now.top === p.top && now.height === p.height;
+        return (
+          now?.id === p.id &&
+          now.top === p.top &&
+          now.height === p.height &&
+          now.backdrop?.key === p.backdrop?.key
+        );
       });
     if (same && pages.length > 0) return;
     for (const page of this.#pages.values()) page.placed = false;
@@ -748,6 +879,19 @@ export class InkEngine {
       page.top = p.top;
       page.height = p.height;
       page.placed = true;
+      if (page.backdrop?.key !== p.backdrop?.key) {
+        // Another picture, or none any more: the old one goes from the renderer.
+        page.backdropTask?.abort();
+        page.backdropTask = undefined;
+        if (page.backdropShown > 0) {
+          this.#send({ type: 'backdrop', rev: ++this.#rev, page: page.handle, image: null });
+        }
+        page.backdropShown = 0;
+        if (page.sheet) page.sheet.style.background = '';
+      }
+      page.backdrop = p.backdrop
+        ? { key: p.backdrop.key, rect: { ...p.backdrop.rect } }
+        : undefined;
       return page;
     });
     for (const page of [...this.#pages.values()]) {
@@ -764,9 +908,9 @@ export class InkEngine {
         s.position = 'absolute';
         s.left = '0';
         s.width = `${PAGE_WIDTH}px`;
-        s.background = this.#theme.paper;
         this.#tiles.units.prepend(page.sheet);
       }
+      page.sheet.style.background = this.#themeOf(page).paper;
       page.sheet.style.top = `${page.top}px`;
       page.sheet.style.height = `${page.height}px`;
     }
@@ -778,6 +922,7 @@ export class InkEngine {
     this.#live.redraw((page) => this.#matrixOf(page));
     this.#drawSelection();
     this.#emitViewport();
+    this.#wantBackdrops();
   }
 
   #sendLayout(): void {
@@ -785,6 +930,7 @@ export class InkEngine {
       page: p.handle,
       top: p.top,
       height: p.height,
+      ...(p.backdrop ? { backdrop: p.backdrop.rect } : {}),
     }));
     this.#send({ type: 'layout', rev: ++this.#rev, paper: this.#paper, pages });
   }
@@ -802,6 +948,9 @@ export class InkEngine {
         strokes: new Map(),
         byHandle: new Map(),
         sheet: undefined,
+        backdrop: undefined,
+        backdropShown: 0,
+        backdropTask: undefined,
       };
       this.#pages.set(id, page);
     }
@@ -977,12 +1126,15 @@ export class InkEngine {
     return guardTouches(root, this.#controller);
   }
 
-  #penFill(): { colour: string; alpha: number; blend: 'normal' | 'multiply' | 'lighten' } {
-    if (this.#tool.kind !== 'pen')
-      return { colour: this.#theme.inks.ink, alpha: 1, blend: 'normal' };
+  #penFill(theme: InkTheme = this.#theme): {
+    colour: string;
+    alpha: number;
+    blend: 'normal' | 'multiply' | 'lighten';
+  } {
+    if (this.#tool.kind !== 'pen') return { colour: theme.inks.ink, alpha: 1, blend: 'normal' };
     const pen = this.#tool.pen;
     const fill = fillOf(
-      this.#theme,
+      theme,
       TOOL_CODE[pen.tool],
       penColourCode(pen.colour),
       [0, 0, 0, 0],
@@ -1038,6 +1190,7 @@ export class InkEngine {
     this.#live.redraw((page) => this.#matrixOf(page));
     this.#drawSelection();
     this.#emitViewport();
+    this.#wantBackdrops();
   }
 
   /** Sets the zoom (0.25 to 6), keeping the point at (x, y) CSS px of the host in place. */
@@ -1267,6 +1420,7 @@ export class InkEngine {
     this.#tiles.release();
     this.#afterTiles();
     this.#renderer.setPaused(false);
+    this.#wantBackdrops();
     if (this.#resizePending) {
       this.#resizePending = false;
       this.#measure();
@@ -1307,7 +1461,9 @@ export class InkEngine {
       input: INPUT_CODE[kind],
       pressure: batch.pressure,
       tilt: batch.tilt,
-      colour: this.#penFill().colour,
+      // The ink of the page's paper: a slide is light paper also in a dark theme. The live
+      // layer keeps its blend (a DOM write, never at pen-down).
+      colour: this.#penFill(this.#themeOf(page)).colour,
       prev: [0, 0, 0],
       last: [0, 0, 0],
       lastPressure: 0,
@@ -2196,7 +2352,10 @@ export class InkEngine {
     this.#tiles.destroy();
     this.#renderer.destroy();
     this.#core.liveCancel();
-    for (const page of this.#pages.values()) this.#core.sceneDrop(page.handle);
+    for (const page of this.#pages.values()) {
+      page.backdropTask?.abort();
+      this.#core.sceneDrop(page.handle);
+    }
     this.#listeners.clear();
     this.#queue = [];
     this.#heldOps = [];

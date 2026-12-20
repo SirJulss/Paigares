@@ -29,6 +29,7 @@
   "action_highlighter_edit": "Edit highlighter",
   "action_import_v03": "Import notes from Paigares 0.3",
   "action_insert": "Insert",
+  "action_insert_menu": "Insert…",
   "action_invite": "Invite",
   "action_lecture_start": "Start lecture",
   "action_lecture_trash": "Move lecture to trash",
@@ -47,6 +48,8 @@
   "action_pair_connect": "Connect to {name}",
   "action_pair_done": "Go to courses",
   "action_pair_link_copy": "Copy pairing link",
+  "action_pdf_import": "Import PDF…",
+  "action_pdf_open": "Open",
   "action_pen": "Pen",
   "action_pen_edit": "Edit pen",
   "action_photo_another": "Another photo",
@@ -155,6 +158,20 @@
   "error_pair_unreachable": "No answer from {address}. Your notes are safe on this device. Check the address and the home server.",
   "error_pair_version_app": "This home server needs a newer Paigares. Update Paigares.",
   "error_pair_version_server": "This home server is older than this Paigares. Update the home server.",
+  "error_pdf_encrypted": "The PDF is protected with a password.",
+  "error_pdf_encrypted_way": "Remove the protection and import it again.",
+  "error_pdf_multiple": "Drop one PDF at a time.",
+  "error_pdf_no_course": "Create a course first.",
+  "error_pdf_not_pdf": "That is not a PDF.",
+  "error_pdf_not_pdf_body": "Paigares imports only PDFs here.",
+  "error_pdf_save": "Paigares could not save the pages. Nothing was added.",
+  "error_pdf_save_way": "Free up space and try again.",
+  "error_pdf_too_large": "The PDF is too large",
+  "error_pdf_too_large_pages": "The PDF has {pages} pages; the limit is {limit}.",
+  "error_pdf_too_large_size": "The PDF is {size}; the limit is {limit}.",
+  "error_pdf_too_large_way": "Split the PDF into smaller files.",
+  "error_pdf_unreadable": "Paigares can’t read this PDF.",
+  "error_pdf_unreadable_way": "Open it in a PDF program and save it again.",
   "error_restore_in_use": "The library is open. Close Paigares and stop the home server before you restore a backup.",
   "error_restore_running": "A backup is being restored into this library. Open Paigares again when the restore is done.",
   "error_save_retry": "The last change is not saved yet. Paigares keeps trying, and the ink stays visible.",
@@ -186,6 +203,7 @@
   "ink_red": "Red",
   "ink_teal": "Teal",
   "ink_violet": "Violet",
+  "insert_pdf": "PDF…",
   "kbd_alt": "Alt",
   "kbd_delete": "Del",
   "kbd_escape": "Esc",
@@ -305,6 +323,24 @@
   "paper_lined": "Lined",
   "paper_pattern": "Pattern",
   "paper_title": "Paper",
+  "pdf_choose_course_file": [
+    {
+      "declarations": ["input pages", "input name", "local pagesPlural = pages: plural"],
+      "selectors": ["pagesPlural"],
+      "match": {
+        "pagesPlural=one": "{name}, {pages} page",
+        "pagesPlural=other": "{name}, {pages} pages"
+      }
+    }
+  ],
+  "pdf_choose_course_title": "Into which course?",
+  "pdf_drop_course": "Drop the PDF here: new lecture",
+  "pdf_drop_lecture": "Drop the PDF here: into lecture {number}",
+  "pdf_drop_library": "Drop the PDF here",
+  "pdf_import_label": "PDF import",
+  "pdf_no_text": "The PDF has no text. Search finds nothing in it.",
+  "pdf_opening": "Opening PDF",
+  "pdf_progress": "Page {done} of {total}",
   "pen_pressure_note": "The fountain pen responds to pressure.",
   "pen_summary": "{tool}, {colour}",
   "pen_type": "Pen type",
@@ -389,6 +425,16 @@
   "theme_light": "Light theme",
   "toast_course_trashed": "“{name}” moved to trash.",
   "toast_lecture_trashed": "Lecture {number} moved to trash.",
+  "toast_pdf_imported": [
+    {
+      "declarations": ["input count", "input number", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} page in lecture {number}",
+        "countPlural=other": "{count} pages in lecture {number}"
+      }
+    }
+  ],
   "toast_server_outdated": "The home server needs a newer Paigares. Until then new notes stay on this device.",
   "toast_server_revoked": "The home server unpaired this device. Your notes are on this device.",
   "tool_ballpoint": "Ballpoint",

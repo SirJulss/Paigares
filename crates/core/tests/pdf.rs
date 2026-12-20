@@ -855,3 +855,237 @@ proptest! {
         w.pages(c.course, c.section);
     }
 }
+
+/// A stand-in for the app's system file dialog: answers what it was given, after `wait`, and
+/// notes the window it was opened over.
+struct Dialog {
+    answer: Option<PathBuf>,
+    wait: Duration,
+    windows: std::sync::Mutex<Vec<String>>,
+}
+
+impl paigares_core::OpenDialog for Dialog {
+    fn choose_pdf(&self, window: &str) -> Option<PathBuf> {
+        self.windows.lock().unwrap().push(window.to_owned());
+        std::thread::sleep(self.wait);
+        self.answer.clone()
+    }
+}
+
+fn dialog(answer: Option<PathBuf>, wait: Duration) -> Arc<Dialog> {
+    Arc::new(Dialog {
+        answer,
+        wait,
+        windows: std::sync::Mutex::default(),
+    })
+}
+
+fn choose(core: &Core, window: &str) -> Result<paigares_model::pdf::PdfChosen, ApiError> {
+    core.run_as(window, &paigares_model::pdf::PdfChoose {}, None)
+}
+
+/// "Datei wählen" (ADR-0049): the chosen file is granted to the window that asked, as a drop,
+/// and only the answer names it: no `file_dropped`, no path.
+#[test]
+fn a_chosen_pdf_is_granted_to_the_window_that_asked() {
+    use paigares_model::pdf::PdfChosen;
+    let w = World::new();
+    let seen: Arc<std::sync::Mutex<Vec<Event>>> = Arc::default();
+    let sink: paigares_core::EventSink = {
+        let seen = seen.clone();
+        Box::new(move |e| seen.lock().unwrap().push(e.clone()))
+    };
+    w.core
+        .subscribe(vec![Topic::Files], Some("main".into()), sink)
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let pdf = tiny_pdf(&[(960, 540), (960, 540)]);
+    let path = write(dir.path(), "Folien VL3.pdf", &pdf);
+    let open = dialog(Some(path), Duration::ZERO);
+    w.core.set_open_dialog(open.clone());
+
+    let PdfChosen::File { token, name } = choose(&w.core, "main").unwrap() else {
+        panic!("a file was chosen");
+    };
+    assert_eq!(name, "Folien VL3.pdf");
+    assert_eq!(*open.windows.lock().unwrap(), vec!["main".to_owned()]);
+    assert!(
+        seen.lock().unwrap().is_empty(),
+        "no file_dropped for a chosen file"
+    );
+    let answer = serde_json::to_string(&PdfChosen::File {
+        token: token.clone(),
+        name,
+    })
+    .unwrap();
+    assert!(!answer.contains(dir.path().to_str().unwrap()));
+    // Another window cannot use the grant; the window that asked imports it.
+    let elsewhere = w
+        .core
+        .run_as(
+            "editor-2",
+            &PdfFile {
+                token: token.clone(),
+            },
+            None,
+        )
+        .unwrap_err();
+    assert_eq!(key(&elsewhere), "error.file_token");
+    let s = w.session();
+    let c = w.course(s, "Algorithmen");
+    let done = import(&w.core, s, c.course, c.section, &token, &[SLIDE, SLIDE]).unwrap();
+    assert_eq!((done.pdf_pages, done.blob), (2, Hash::of(&pdf)));
+}
+
+#[test]
+fn a_cancelled_dialog_grants_nothing_and_without_a_dialog_there_is_none() {
+    use paigares_model::pdf::PdfChosen;
+    let w = World::new();
+    // No dialog: a browser, a test.
+    let e = choose(&w.core, "main").unwrap_err();
+    assert_eq!(
+        (e.code, key(&e)),
+        (ErrorCode::NotImplemented, "error.not_implemented")
+    );
+    w.core.set_open_dialog(dialog(None, Duration::ZERO));
+    assert_eq!(choose(&w.core, "main").unwrap(), PdfChosen::Cancelled);
+    // A call from no window has nothing to hold a grant.
+    let e = w
+        .core
+        .run(&paigares_model::pdf::PdfChoose {}, None)
+        .unwrap_err();
+    assert_eq!(key(&e), "error.not_implemented");
+}
+
+/// A chosen file that is not a PDF is granted like a dropped one and refused by `pdf.file`.
+#[test]
+fn a_chosen_file_that_is_no_pdf_is_refused_like_a_drop() {
+    use paigares_model::pdf::PdfChosen;
+    let w = World::new();
+    let dir = tempfile::tempdir().unwrap();
+    let path = write(dir.path(), "Notizen.txt", b"just text, no header");
+    w.core.set_open_dialog(dialog(Some(path), Duration::ZERO));
+    let PdfChosen::File { token, .. } = choose(&w.core, "main").unwrap() else {
+        panic!("a file was chosen");
+    };
+    let e = as_window(&w.core, &PdfFile { token }).unwrap_err();
+    assert_eq!(key(&e), "error.pdf_invalid");
+}
+
+/// The dialog stays open as long as the person needs: other calls answer meanwhile, and a
+/// second dialog is refused at once.
+#[test]
+fn an_open_dialog_never_holds_the_queue_and_opens_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write(dir.path(), "Folien.pdf", &tiny_pdf(&[(960, 540)]));
+    let core = Arc::new(Core::new(CoreRole::Device));
+    core.set_open_dialog(dialog(Some(path), Duration::from_millis(1500)));
+    let handle = CoreHandle::spawn(core.clone());
+    let as_main = |name: &str| {
+        let mut request = Request::json(name, serde_json::json!({}));
+        request.owner = Some("main".into());
+        request
+    };
+    let first = handle.call(as_main("pdf.choose"));
+    // Give the dialog a moment to open.
+    std::thread::sleep(Duration::from_millis(200));
+    let t = Instant::now();
+    handle.call_blocking(as_main("library.list")).unwrap();
+    assert!(
+        t.elapsed() < Duration::from_millis(500),
+        "a call waited for the dialog"
+    );
+    let second = handle.call_blocking(as_main("pdf.choose")).unwrap_err();
+    assert_eq!(
+        (second.code, key(&second)),
+        (ErrorCode::Conflict, "error.dialog_open")
+    );
+    let chosen: paigares_model::pdf::PdfChosen =
+        serde_json::from_value(first.wait().unwrap().unwrap().into_json()).unwrap();
+    assert!(matches!(
+        chosen,
+        paigares_model::pdf::PdfChosen::File { .. }
+    ));
+}
+
+/// The drop hint: a file dragged over a window is told to that window alone.
+#[test]
+fn a_file_over_a_window_is_told_to_that_window() {
+    let w = World::new();
+    let heard = |window: &str| {
+        let seen: Arc<std::sync::Mutex<Vec<Event>>> = Arc::default();
+        let sink: paigares_core::EventSink = {
+            let seen = seen.clone();
+            Box::new(move |e| seen.lock().unwrap().push(e.clone()))
+        };
+        w.core
+            .subscribe(vec![Topic::Files], Some(window.into()), sink)
+            .unwrap();
+        seen
+    };
+    let main = heard("main");
+    let other = heard("editor-2");
+    w.core.file_hover("main", true, 0);
+    w.core.file_hover("main", false, 2);
+    assert_eq!(
+        *main.lock().unwrap(),
+        vec![
+            Event::FileHover {
+                window: "main".into(),
+                over: true,
+                dropped: 0,
+            },
+            Event::FileHover {
+                window: "main".into(),
+                over: false,
+                dropped: 2,
+            },
+        ]
+    );
+    assert!(other.lock().unwrap().is_empty());
+}
+
+/// Several files dropped at once: none is granted, and the window hears how many came, so it
+/// can say "one at a time" (pdf-import.md, `drop.rejected`).
+#[test]
+fn a_drop_of_several_files_grants_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = write(dir.path(), "a.pdf", &tiny_pdf(&[(960, 540)]));
+    let b = write(dir.path(), "b.pdf", &tiny_pdf(&[(960, 540)]));
+    let core = Arc::new(Core::new(CoreRole::Device));
+    let handle = CoreHandle::spawn(core.clone());
+    let (tx, rx) = std::sync::mpsc::channel::<Event>();
+    let sink: paigares_core::EventSink = Box::new(move |e| {
+        let _ = tx.send(e.clone());
+    });
+    handle
+        .subscribe(vec![Topic::Files], Some("main".into()), sink)
+        .wait()
+        .unwrap()
+        .unwrap();
+    handle.drop_files(&[a, b], "main");
+    let first = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(
+        first,
+        Event::FileHover {
+            window: "main".into(),
+            over: false,
+            dropped: 2,
+        }
+    );
+    assert!(
+        rx.recv_timeout(Duration::from_millis(500)).is_err(),
+        "nothing was granted"
+    );
+    // One file is granted as before.
+    let one = write(dir.path(), "c.pdf", &tiny_pdf(&[(960, 540)]));
+    handle.drop_files(&[one], "main");
+    assert!(matches!(
+        rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+        Event::FileHover { dropped: 1, .. }
+    ));
+    assert!(matches!(
+        rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+        Event::FileDropped { .. }
+    ));
+}

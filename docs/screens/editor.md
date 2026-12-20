@@ -5,7 +5,7 @@
 | Id | `editor` |
 | Milestone | Test 1 (20 December 2026); bar changes of 19 December 2026: Stift and Textmarker with the next build, "+" and the Reinschrift button with Test 3 (31 December 2026) |
 | Scope tier | v1; Test 1: Handschrift only (no Beides, Reinschrift, Inhalt, +, search, photos) |
-| Spec status | built for Test 1; of the bar of 19 December 2026 (owner decisions 1, 2 and 4 of that day, plan "Entscheidungen beim Bau") the Stift and the Textmarker are built (20 December 2026), "+" and the Reinschrift button are drafts |
+| Spec status | built for Test 1; of the bar of 19 December 2026 (owner decisions 1, 2 and 4 of that day, plan "Entscheidungen beim Bau") the Stift and the Textmarker are built (20 December 2026), and "+" with PDF… and the slides under the ink (20 December 2026; Bild… and the placing of an image follow); the Reinschrift button is a draft |
 | Beauty tier | frequent (bar 9): Stift, Textmarker, Radierer and Rückgängig are M at rest (ADR-0036) |
 | Depends on | `course`; the ink engine `@paigares/ink` (README is the API); from Test 3 `latex-panel` (the Reinschrift beside the page), `export` (from ⋮) and `pdf-import` (its editor entry moves into "+") |
 
@@ -222,9 +222,11 @@ Glossary: "Textmarker" is new. The plan's Werkzeuge list "Marker" as a Stiftart;
 | `tool.lasso` | Lasso / Lasso | lasso-select | L | L | menu | bar | bar | |
 | `edit.undo` | Rückgängig / Undo | undo-2 | Mod+Z | M | bar | bar | bar | |
 | `edit.redo` | Wiederholen / Redo | redo-2 | Mod+Shift+Z | L | slot | slot | slot | after an Undo |
-| `insert.sheet` | Hinzufügen / Insert | plus | I | W in this version (REST_EXCEPTIONS) | menu | bar | bar | from Test 3; not read-only |
+| `insert.sheet` | Hinzufügen / Insert | plus | I | W in this version (REST_EXCEPTIONS) | palette (I) | bar | bar | from Test 3; not read-only |
+| `insert.menu` | Hinzufügen… / Insert… | plus | – | W | menu | – | – | compact ⋮; opens the "+" menu |
+| `insert.pdf` | PDF… / PDF… | file-input | – | W | content (popover) | content (popover) | content (popover) | "+" open; runs the import of `pdf-import.md` (registered as `menu`, the popover is a menu) |
 | `insert.image` | Bild… / Image… | image | – | W | content (popover) | content (popover) | content (popover) | "+" open |
-| `pdf.import` | PDF… / PDF… (`pdf-import.md`: PDF importieren…) | file-input | Mod+O | W | content (popover) | content (popover) | content (popover) | "+" open, from Test 3; until then ⋮ |
+| `pdf.import` | PDF importieren… / Import PDF… | file-input | Mod+O | W | palette | palette | palette | Mod+O in the editor; in Kurs's ⋮ (`pdf-import.md`); the "+" entry is `insert.pdf` |
 | `view.typeset` | Reinschrift / Typeset | sigma | V | L | menu | bar | bar | from Test 3; pressed while the panel is open |
 | `view.menu` | Ansicht / View | file-search | – | – | – | – | – | removed: `view.typeset` replaces it (V moves to it) |
 | `more.open` | Mehr / More | ellipsis-vertical | – | L | bar | bar | bar | |

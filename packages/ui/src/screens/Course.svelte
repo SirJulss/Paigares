@@ -26,6 +26,7 @@
   import { app } from '../lib/app.svelte';
   import { errorText, titleError } from '../lib/errors';
   import type { Locale } from '../lib/locale';
+  import { pdfImports, type PdfTarget } from '../lib/pdf-import.svelte';
   import { Resource } from '../lib/resource.svelte';
   import { router } from '../lib/router.svelte';
   import { screen } from '../lib/screen.svelte';
@@ -286,6 +287,11 @@
         paperOpen = true;
       }),
       provide('course.trash', () => trash()),
+      // ⋮ › PDF importieren… and Mod+O: the slides become the next lecture (pdf-import.md).
+      provide('pdf.import', () => {
+        menuOpen = false;
+        void pdfImports.choose({ kind: 'course', course: id }, moreButton);
+      }),
       ...pager.map((action) =>
         provide(action.id, () => {
           const step = action.id === 'lectures.older' ? PAGE_SIZE : -PAGE_SIZE;
@@ -294,14 +300,19 @@
         }),
       ),
     ];
+    // A PDF dropped here becomes the next lecture.
+    const target: PdfTarget = { kind: 'course', course: id };
+    if (!ctx.readOnly) pdfImports.target = target;
     return () => {
       stop();
       handlers.forEach((release) => release());
       screen.extras = {};
+      if (pdfImports.target === target) pdfImports.target = undefined;
     };
   });
 
   const menuGroups = $derived([
+    [menuItem(actionById('pdf.import'), ctx, locale)],
     ['course.rename', 'course.paper'].map((a) => menuItem(actionById(a), ctx, locale)),
     // E1: the trash is reversible, so the entry keeps the normal text colour.
     [menuItem(actionById('course.trash'), ctx, locale)],
