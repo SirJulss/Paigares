@@ -20,8 +20,8 @@ use std::task::{Context, Poll, Wake, Waker};
 use std::thread::{self, JoinHandle, Thread};
 use std::time::{Duration, Instant};
 
-use paigares_geom::RegionHash;
 use paigares_model::CancelToken;
+use paigares_model::RegionHash;
 
 use crate::{
     BoxFuture, CropJob, JobPriority, MAX_RETRIES, PEN_SETTLE_MS, Reading, RecError, Recognizer,
@@ -31,6 +31,10 @@ use crate::{
 pub const PEN_SESSION_IDLE_MS: u64 = 120_000;
 /// The pause before the first retry; each further retry waits four times as long.
 pub const RETRY_BASE_MS: u64 = 500;
+
+/// While the backend is not available (no model files, breaker open), the queue rests this
+/// long between tries.
+pub const UNAVAILABLE_PAUSE_MS: u64 = 5_000;
 
 /// Drives a future to its end on the calling thread.
 pub fn block_on<T>(mut fut: BoxFuture<'_, T>) -> T {
@@ -96,6 +100,8 @@ pub struct SchedulerConfig {
     pub pen_session_idle: Duration,
     /// The pause before the first retry.
     pub retry_base: Duration,
+    /// How long the queue rests when the backend is not available.
+    pub unavailable_pause: Duration,
 }
 
 impl Default for SchedulerConfig {
@@ -104,6 +110,7 @@ impl Default for SchedulerConfig {
             pen_settle: Duration::from_millis(PEN_SETTLE_MS),
             pen_session_idle: Duration::from_millis(PEN_SESSION_IDLE_MS),
             retry_base: Duration::from_millis(RETRY_BASE_MS),
+            unavailable_pause: Duration::from_millis(UNAVAILABLE_PAUSE_MS),
         }
     }
 }
@@ -139,6 +146,8 @@ struct State {
     session_told: bool,
     shutdown: bool,
     seq: u64,
+    /// The backend was not available: nothing starts before this.
+    paused_until: Option<Instant>,
 }
 
 type Handler = Box<dyn Fn(JobEvent) + Send + Sync>;
@@ -202,7 +211,12 @@ impl Scheduler {
     pub fn submit(&self, job: CropJob, priority: JobPriority) -> bool {
         let key = JobKey::of(&job);
         let mut state = self.shared.lock();
-        if state.shutdown || state.running.as_ref().is_some_and(|(k, _)| *k == key) {
+        // A running job that was cancelled is only winding down: the same key may queue again.
+        let running = state
+            .running
+            .as_ref()
+            .is_some_and(|(k, token)| *k == key && !token.is_cancelled());
+        if state.shutdown || running {
             return false;
         }
         if let Some(entry) = state.queue.iter_mut().find(|e| JobKey::of(&e.job) == key) {
@@ -268,10 +282,9 @@ impl Scheduler {
         let mut state = self.shared.lock();
         state.pen_down = true;
         state.last_pen = Some(Instant::now());
-        let tell = !state.session_told;
-        state.session_told = true;
-        drop(state);
-        if tell {
+        if !state.session_told {
+            state.session_told = true;
+            // under the lock, so "began" and "over" reach the recognizer in order
             self.shared.recognizer.pen_session(true);
         }
     }
@@ -348,6 +361,12 @@ fn next(state: &mut State, cfg: &SchedulerConfig, now: Instant) -> Next {
             sooner(ends - now);
         }
     }
+    let paused = state.paused_until.is_some_and(|t| now < t);
+    if let Some(t) = state.paused_until
+        && now < t
+    {
+        sooner(t - now);
+    }
     let mut best: Option<usize> = None;
     for (i, e) in state.queue.iter().enumerate() {
         if e.not_before > now {
@@ -357,14 +376,19 @@ fn next(state: &mut State, cfg: &SchedulerConfig, now: Instant) -> Next {
         let rank = |e: &Entry| {
             let waited =
                 u64::try_from(now.duration_since(e.enqueued).as_millis()).unwrap_or(u64::MAX);
-            (e.priority.aged(waited), e.seq)
+            // Waiting lifts background work to just below the visible page, never onto it.
+            let level = match e.priority {
+                JobPriority::Visible => JobPriority::Visible,
+                other => other.aged(waited).max(JobPriority::Recent),
+            };
+            (level, e.seq)
         };
         if best.is_none_or(|b| rank(e) < rank(&state.queue[b])) {
             best = Some(i);
         }
     }
     match best {
-        Some(i) if !pen_blocks => Next::Run(state.queue.swap_remove(i)),
+        Some(i) if !pen_blocks && !paused => Next::Run(state.queue.swap_remove(i)),
         _ => Next::Wait(wait),
     }
 }
@@ -384,9 +408,8 @@ fn work(shared: &Shared) {
                 .is_none_or(|t| now.duration_since(t) >= shared.cfg.pen_session_idle)
         {
             state.session_told = false;
-            drop(state);
+            // under the lock, as in `pen_down`
             shared.recognizer.pen_session(false);
-            state = shared.lock();
             continue;
         }
         let mut entry = match next(&mut state, &shared.cfg, now) {
@@ -421,6 +444,12 @@ fn work(shared: &Shared) {
             _ if cancel.is_cancelled() => Some(JobEvent::Cancelled(key)),
             Ok(reading) => Some(JobEvent::Read(key, reading)),
             Err(RecError::Cancelled) => Some(JobEvent::Cancelled(key)),
+            // The crop is not at fault: keep it as it is and rest the whole queue for a while.
+            Err(RecError::Unavailable(_)) if !state.shutdown => {
+                state.paused_until = Some(Instant::now() + shared.cfg.unavailable_pause);
+                state.queue.push(entry);
+                None
+            }
             // the same crop gives the same output: no retry
             Err(RecError::Unusable) => Some(JobEvent::Unreadable(key, RecError::Unusable)),
             Err(e) if entry.failures >= MAX_RETRIES => Some(JobEvent::Unreadable(key, e)),
@@ -447,8 +476,8 @@ mod tests {
     use std::collections::VecDeque;
     use std::sync::mpsc::{Receiver, channel};
 
-    use paigares_geom::{Lang, RegionKind};
     use paigares_model::Accel;
+    use paigares_model::{Lang, RegionKind};
 
     use crate::RecognizerInfo;
 
@@ -558,6 +587,7 @@ mod tests {
             pen_settle: Duration::from_millis(40),
             pen_session_idle: Duration::from_millis(120),
             retry_base: Duration::from_millis(5),
+            unavailable_pause: Duration::from_millis(60),
         }
     }
 
@@ -667,12 +697,13 @@ mod tests {
         let lifted = Instant::now();
         s.pen_up();
         assert_eq!(recv(&rx), JobEvent::Started(key(1)));
+        assert_eq!(outcomes(&rx, 1), [JobEvent::Read(key(1), reading("r1"))]);
+        // looked at after the job ended: `Started` is sent before the recognizer is called
         let (_, started) = rec.started_at.lock().unwrap()[0];
         assert!(
             started.duration_since(lifted) >= Duration::from_millis(300),
             "300 ms after the pen"
         );
-        assert_eq!(outcomes(&rx, 1), [JobEvent::Read(key(1), reading("r1"))]);
     }
 
     #[test]
@@ -736,6 +767,84 @@ mod tests {
             "the second pause is four times as long"
         );
         assert_eq!(s.status().queued, 0);
+    }
+
+    /// No model or an open breaker is not the crop's fault: nothing becomes unreadable, the
+    /// queue rests and reads when the backend is back.
+    #[test]
+    fn an_unavailable_backend_keeps_the_jobs() {
+        let down = || Step::Answer(Err(RecError::Unavailable("the model is missing".into())));
+        let rec = Scripted::with(vec![down(), down(), down(), down(), down()]);
+        let (s, rx) = start(&rec, fast());
+        s.submit(job(1), JobPriority::Visible);
+        s.submit(job(2), JobPriority::Visible);
+        let got = outcomes(&rx, 2);
+        assert!(
+            got.iter().all(|e| matches!(e, JobEvent::Read(..))),
+            "{got:?}"
+        );
+        let starts = rec.started_at.lock().unwrap().clone();
+        assert_eq!(
+            starts.len(),
+            7,
+            "five tries while it was down, then both jobs"
+        );
+        // the queue rested between the tries instead of burning through them
+        assert!(starts[5].1 - starts[0].1 >= Duration::from_millis(5 * 60));
+    }
+
+    /// Background work that has waited for hours ranks below a line on the visible page.
+    #[test]
+    fn aged_background_work_never_passes_the_visible_page() {
+        let mut state = State::default();
+        let now = Instant::now();
+        let long_ago = now
+            .checked_sub(Duration::from_secs(3 * 3600))
+            .unwrap_or(now);
+        let mut push = |n: u8, priority, enqueued| {
+            state.seq += 1;
+            let seq = state.seq;
+            state.queue.push(Entry {
+                job: job(n),
+                priority,
+                enqueued,
+                failures: 0,
+                not_before: enqueued,
+                seq,
+            });
+        };
+        push(1, JobPriority::Reread, long_ago);
+        push(2, JobPriority::Gap, long_ago);
+        push(3, JobPriority::Visible, now);
+        let mut order = Vec::new();
+        while let Next::Run(e) = next(&mut state, &fast(), now) {
+            order.push(e.job.region.0[0]);
+        }
+        assert_eq!(order, [3, 1, 2]);
+    }
+
+    /// Cancel and submit again while the cancelled read is still winding down.
+    #[test]
+    fn a_key_can_be_queued_again_while_its_cancelled_job_winds_down() {
+        let rec = Scripted::with(vec![Step::Hold]);
+        let (s, rx) = start(&rec, fast());
+        s.submit(job(1), JobPriority::Visible);
+        assert_eq!(recv(&rx), JobEvent::Started(key(1)));
+        // hold the worker inside the cancelled read by keeping the state lock
+        let guard = s.shared.lock();
+        guard.running.as_ref().unwrap().1.cancel();
+        drop(guard);
+        assert!(
+            s.submit(job(1), JobPriority::Visible),
+            "queued again, not dropped"
+        );
+        assert_eq!(
+            outcomes(&rx, 2),
+            [
+                JobEvent::Cancelled(key(1)),
+                JobEvent::Read(key(1), reading("r1"))
+            ]
+        );
     }
 
     #[test]

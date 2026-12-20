@@ -5,6 +5,8 @@
 !Cargo.lock
 !.cargo/config.toml
 !crates/
+# compiled into paigares-recognize (include_str!)
+!models/manifest.toml
 !deploy/healthcheck.sh
 crates/app/gen/
 **/target/

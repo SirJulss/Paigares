@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 
-use paigares_geom::RegionKind;
+use paigares_model::RegionKind;
 use paigares_model::{Accel, CancelToken};
 use serde::Deserialize;
 

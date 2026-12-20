@@ -114,7 +114,7 @@ pub fn fetch_file(
     let dest = file_path(models_dir, entry);
     let dir = dest.parent().unwrap_or(models_dir);
     let io_err = |e: io::Error| FetchError::Io(format!("{}: {e}", dest.display()));
-    fs::create_dir_all(dir).map_err(io_err)?;
+    create_private_dirs(dir).map_err(io_err)?;
     let part = dir.join(format!("{}.part", entry.file));
     let report = |done: u64, progress: &mut dyn FnMut(Progress<'_>)| {
         progress(Progress {
@@ -283,26 +283,7 @@ impl Source for CurlSource {
             return Err(io::Error::other("only https addresses are downloaded"));
         }
         let mut child = Command::new("curl")
-            .args(["--fail", "--silent", "--show-error", "--location"])
-            .args([
-                "--proto",
-                "=https",
-                "--proto-redir",
-                "=https",
-                "--max-redirs",
-                "5",
-            ])
-            .args([
-                "--connect-timeout",
-                "30",
-                "--speed-limit",
-                "1024",
-                "--speed-time",
-                "60",
-            ])
-            .args(["--range", &format!("{offset}-")])
-            .arg("--")
-            .arg(url)
+            .args(curl_args(url, offset))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -318,6 +299,49 @@ impl Source for CurlSource {
             child: &mut self.child,
         }))
     }
+}
+
+/// curl's arguments. `-q` comes first: it keeps a `~/.curlrc` out, whose options could add
+/// bytes to the output that is hashed (`-w`, `-i`) or send it elsewhere (`-o`).
+fn curl_args(url: &str, offset: u64) -> Vec<String> {
+    let fixed = [
+        "-q",
+        "--fail",
+        "--silent",
+        "--show-error",
+        "--location",
+        "--proto",
+        "=https",
+        "--proto-redir",
+        "=https",
+        "--max-redirs",
+        "5",
+        "--connect-timeout",
+        "30",
+        "--speed-limit",
+        "1024",
+        "--speed-time",
+        "60",
+        "--range",
+    ];
+    let mut args: Vec<String> = fixed.iter().map(|a| a.to_string()).collect();
+    args.extend([format!("{offset}-"), "--".to_string(), url.to_string()]);
+    args
+}
+
+/// Creates a directory and its missing parents for this user only (unix): a data folder that
+/// the first download creates must not be open to other users.
+fn create_private_dirs(dir: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)
+    }
+    #[cfg(not(unix))]
+    fs::create_dir_all(dir)
 }
 
 impl CurlSource {
@@ -621,6 +645,41 @@ mod tests {
         fs::write(file_path(dir.path(), &projector), [0u8; 20]).unwrap();
         assert!(installed(dir.path(), &spec));
         assert_eq!(models_dir(Path::new("/data")), Path::new("/data/models"));
+    }
+
+    #[test]
+    fn curl_ignores_the_user_s_curlrc() {
+        let args = curl_args("https://huggingface.co/x", 40);
+        assert_eq!(args[0], "-q", "-q only counts as the first argument");
+        assert_eq!(
+            &args[args.len() - 4..],
+            ["--range", "40-", "--", "https://huggingface.co/x"]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_data_folder_created_by_a_download_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("data");
+        let bytes = data();
+        let entry = entry(&bytes);
+        let mut fake = Fake {
+            data: bytes,
+            break_after: 0,
+            ignore_offset: false,
+            opens: vec![],
+        };
+        fetch(&entry, &models_dir(&folder), &mut fake).unwrap();
+        for d in [
+            folder.clone(),
+            folder.join("models"),
+            folder.join("models/tiny"),
+        ] {
+            let mode = fs::metadata(&d).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700, "{}", d.display());
+        }
     }
 
     #[test]

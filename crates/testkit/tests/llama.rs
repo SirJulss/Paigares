@@ -10,8 +10,8 @@ use std::sync::mpsc::channel;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use paigares_geom::{Lang, RegionHash, RegionKind};
 use paigares_model::CancelToken;
+use paigares_model::{Lang, RegionHash, RegionKind};
 use paigares_recognize::supervisor::{ServerConfig, ServerState, Transport};
 use paigares_recognize::{
     CropJob, JobEvent, JobPriority, LlamaRecognizer, RecError, Recognizer, Scheduler,
@@ -267,7 +267,7 @@ fn a_server_that_never_starts_opens_the_breaker() {
     }
     let err = read(&s.reader, 9).unwrap_err();
     assert!(
-        matches!(&err, RecError::Backend(m) if m.contains("keeps failing")),
+        matches!(&err, RecError::Unavailable(m) if m.contains("keeps failing")),
         "{err:?}"
     );
     assert_eq!(
@@ -447,6 +447,85 @@ fn concurrent_reads_take_turns() {
         ["chat 0", "done 0", "chat 1", "done 1", "chat 2", "done 2"],
         "one after the other"
     );
+}
+
+/// A server that is alive but never answers is killed once even the longest timeout passed,
+/// and the next crop gets a new one.
+#[test]
+fn a_stuck_server_is_restarted() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = config(dir.path(), &Script::new(vec![Turn::Hang]));
+    let spec = manifest().default_reader();
+    // nothing measured yet, so the first crop already gets the longest timeout: 8 x 60 ms
+    let reader = LlamaRecognizer::with_server(cfg, spec.id(), spec.prompts.clone(), false)
+        .with_base_timeout(Duration::from_millis(60));
+    assert_eq!(read(&reader, 1), Err(RecError::Timeout));
+    let stuck = reader.supervisor().pid();
+    assert_eq!(stuck, None, "the stuck server was killed");
+    assert_eq!(read(&reader, 2), Err(RecError::Timeout));
+    assert_eq!(
+        reader.supervisor().starts(),
+        2,
+        "a new server for the next crop"
+    );
+}
+
+/// A server that has run longer than the start timeout and misses one health check after a
+/// broken reply is waited for, not killed.
+#[test]
+fn an_old_server_that_misses_one_health_check_is_kept() {
+    let s = setup_with(Script::new(vec![Turn::text("da")]), |cfg| {
+        cfg.start_timeout = Duration::from_secs(4);
+    });
+    read(&s.reader, 1).unwrap();
+    let pid = s.reader.supervisor().pid().unwrap();
+    thread::sleep(Duration::from_millis(4_100));
+    let signal = |name: &str| {
+        let ok = std::process::Command::new("kill")
+            .args([name, &pid.to_string()])
+            .status()
+            .unwrap();
+        assert!(ok.success());
+    };
+    // frozen: the next health check runs into its 2 s limit
+    signal("-STOP");
+    s.reader.supervisor().suspect();
+    let thaw = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(2_500));
+        let _ = std::process::Command::new("kill")
+            .args(["-CONT", &pid.to_string()])
+            .status();
+    });
+    assert_eq!(read(&s.reader, 2).unwrap(), "da");
+    thaw.join().unwrap();
+    assert_eq!(s.reader.supervisor().pid(), Some(pid));
+    assert_eq!(s.reader.supervisor().starts(), 1);
+}
+
+#[test]
+fn the_reader_status_follows_files_and_server() {
+    use paigares_model::reading::ReaderStatus;
+    let s = setup(Script::new(vec![Turn::text("x")]));
+    let model = manifest().default_reader().id().to_string();
+    let ready = ReaderStatus::Ready {
+        model: model.clone(),
+        server: false,
+    };
+    assert_eq!(
+        s.reader.reader_status(),
+        ready,
+        "files there; the server starts with the first crop"
+    );
+    read(&s.reader, 1).unwrap();
+    assert_eq!(s.reader.reader_status(), ready);
+    fs::remove_file(s.dir.path().join("mmproj.gguf")).unwrap();
+    assert_eq!(
+        s.reader.reader_status(),
+        ReaderStatus::NoModel { model, size: 0 }
+    );
+    s.reader.stop();
+    // without its files the reader is not available, and that is not the crop's fault
+    assert!(matches!(read(&s.reader, 2), Err(RecError::Unavailable(_))));
 }
 
 /// A server left behind by a killed app is stopped before a new one starts.

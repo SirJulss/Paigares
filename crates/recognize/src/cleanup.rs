@@ -14,7 +14,7 @@
 
 use std::sync::LazyLock;
 
-use paigares_geom::RegionKind;
+use paigares_model::RegionKind;
 use regex::{Captures, Regex};
 
 /// White space inside a character class.

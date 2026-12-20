@@ -3,21 +3,21 @@
 
 use std::time::Instant;
 
-use paigares_geom::{Lang, RegionKind};
 use paigares_model::CancelToken;
+use paigares_model::{Lang, RegionKind};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::cleanup::{clean_latex, clean_reading, tidy_spacing};
 use crate::http::{self, Endpoint, HttpError, Request, SseLines};
 use crate::manifest::PromptSet;
-use crate::{Alternative, Reading, RecError, token_cap};
+use crate::{Alt, Reading, RecError, token_cap};
 
 /// A token below this probability (in percent) is unsure, and so is a reading that has one
 /// (plan "Erkennen und Korrigieren": threshold 0.75, calibrated on the golden set later).
-pub const CONFIDENCE_THRESHOLD: u8 = 75;
-/// Alternatives per reading.
-pub const MAX_ALTERNATIVES: usize = 3;
+pub const CONFIDENCE_THRESHOLD: u8 = paigares_model::reading::UNCERTAIN_BELOW;
+/// Alts per reading.
+pub const MAX_ALTERNATIVES: usize = paigares_model::reading::ALTS_MAX;
 /// Top tokens asked for per position.
 pub const N_PROBS: u8 = 5;
 /// A runner-up below this probability is noise, not an alternative.
@@ -25,15 +25,21 @@ const MIN_ALTERNATIVE_P: f64 = 0.05;
 /// The largest crop accepted, as in 0.3.
 pub const MAX_PNG: usize = 6 << 20;
 /// Most tokens kept from one reply, whatever the server sends.
-const MAX_TOKENS: usize = 1_024;
+const MAX_TOKENS: usize = paigares_model::reading::TOKENS_MAX;
 /// Most bytes of text kept from one reply: what a stored reading may hold.
-const MAX_TEXT: usize = 16 * 1024;
+const MAX_TEXT: usize = paigares_model::reading::READING_TEXT_MAX;
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 
 /// Whether a reading has an unsure part: it exports as ink until the owner confirms it.
+///
+/// The rule of `ReadingV1::is_uncertain`: a token below the threshold, or the mean when there
+/// are no token confidences.
 pub fn is_uncertain(reading: &Reading) -> bool {
-    reading.conf < CONFIDENCE_THRESHOLD
-        || reading.token_conf.iter().any(|c| *c < CONFIDENCE_THRESHOLD)
+    if reading.token_conf.is_empty() {
+        reading.conf < CONFIDENCE_THRESHOLD
+    } else {
+        reading.token_conf.iter().any(|c| *c < CONFIDENCE_THRESHOLD)
+    }
 }
 
 /// Standard base64 with padding.
@@ -336,7 +342,7 @@ fn swappable(chosen: &[u8], other: &[u8]) -> bool {
 ///
 /// - `conf` is the mean token probability in percent, `token_conf` the probability of each
 ///   token. A reply without probabilities has `conf` 0: no evidence counts as unsure. A reply
-///   cut off by the token cap is capped just below the threshold for the same reason.
+///   cut off by the token cap has its mean and its last token capped just below the threshold.
 /// - An alternative replaces one unsure token by one of its runners-up of the same shape (see
 ///   `swappable`) and keeps the rest of the reply, cleaned the same way. That is a cheap guess,
 ///   not what the model would have written after the other token; it gives the review list
@@ -348,7 +354,7 @@ pub fn interpret(
     ms: u32,
 ) -> Result<Reading, RecError> {
     let text = clean(&reply.text, kind, formula_model);
-    if text.is_empty() {
+    if text.is_empty() || text.len() > MAX_TEXT {
         return Err(RecError::Unusable);
     }
     let token_conf: Vec<u8> = reply.tokens.iter().map(|t| percent(t.logprob)).collect();
@@ -360,9 +366,6 @@ pub fn interpret(
         ((f64::from(sum) / confs.len() as f64).round()) as u8
     };
     let mut conf = mean(&token_conf);
-    if reply.truncated {
-        conf = conf.min(CONFIDENCE_THRESHOLD - 1);
-    }
 
     // (probability of the runner-up, position, its bytes)
     let mut candidates: Vec<(f64, usize, &[u8])> = Vec::new();
@@ -378,7 +381,7 @@ pub fn interpret(
         }
     }
     candidates.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
-    let mut alts: Vec<Alternative> = Vec::new();
+    let mut alts: Vec<Alt> = Vec::new();
     for (p, at, bytes) in candidates {
         if alts.len() == MAX_ALTERNATIVES {
             break;
@@ -395,15 +398,27 @@ pub fn interpret(
             continue;
         }
         let alt = clean(&raw, kind, formula_model);
-        if alt.is_empty() || alt == text || alts.iter().any(|a| a.text == alt) {
+        if alt.is_empty()
+            || alt.len() > MAX_TEXT
+            || alt == text
+            || alts.iter().any(|a| a.text == alt)
+        {
             continue;
         }
         let mut confs = token_conf.clone();
         confs[at] = (p.clamp(0.0, 1.0) * 100.0).round() as u8;
-        alts.push(Alternative {
+        alts.push(Alt {
             text: alt,
             conf: mean(&confs),
         });
+    }
+    let mut token_conf = token_conf;
+    if reply.truncated {
+        // cut off by the token cap: the end of the reading is unsure
+        conf = conf.min(CONFIDENCE_THRESHOLD - 1);
+        if let Some(last) = token_conf.last_mut() {
+            *last = (*last).min(CONFIDENCE_THRESHOLD - 1);
+        }
     }
     Ok(Reading {
         text,
@@ -546,7 +561,7 @@ mod tests {
         // "0" (15 %) instead of the unsure "9"; "go" (4 %) is below the floor
         assert_eq!(
             reading.alts,
-            [Alternative {
+            [Alt {
                 text: "00".into(),
                 conf: 57
             }]

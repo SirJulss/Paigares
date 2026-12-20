@@ -6,7 +6,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use paigares_geom::RegionKind;
+use paigares_model::RegionKind;
+use paigares_model::reading::ReaderStatus;
 use paigares_model::{Accel, CancelToken};
 
 use crate::chat::{ask, interpret, request_body};
@@ -45,6 +46,8 @@ pub struct LlamaRecognizer {
     formula_model: bool,
     /// Doubles with every timeout, so a slow machine is not marked "unreadable" for being slow.
     timeout_scale: AtomicU32,
+    /// Bytes of the weights and the projector (expected sizes; 0 when not from the manifest).
+    sizes: [u64; 2],
     /// One crop at a time: a CPU has one slot, and a second request must not meet a server that
     /// is being restarted for another thread count.
     one_at_a_time: Mutex<()>,
@@ -71,12 +74,14 @@ impl LlamaRecognizer {
             cfg.run_dir.clone(),
         );
         server.transport = cfg.transport;
-        Ok(LlamaRecognizer::with_server(
+        let mut reader = LlamaRecognizer::with_server(
             server,
             spec.id(),
             spec.prompts.clone(),
             spec.model.role == Role::Math,
-        ))
+        );
+        reader.sizes = [spec.model.size, spec.projector.size];
+        Ok(reader)
     }
 
     /// A reader on an explicit server configuration (tests, and models outside the manifest's
@@ -93,6 +98,7 @@ impl LlamaRecognizer {
             prompts,
             formula_model,
             timeout_scale: AtomicU32::new(1),
+            sizes: [0, 0],
             one_at_a_time: Mutex::new(()),
             base_timeout: None,
             durations: Mutex::new(VecDeque::new()),
@@ -114,6 +120,40 @@ impl LlamaRecognizer {
     /// What the llama-server is doing.
     pub fn state(&self) -> ServerState {
         self.supervisor.state()
+    }
+
+    /// Whether the weights and the projector are on disk (with the manifest's sizes, when the
+    /// reader was made from the manifest).
+    pub fn installed(&self) -> bool {
+        let cfg = self.supervisor.config();
+        [&cfg.model, &cfg.mmproj]
+            .iter()
+            .zip(self.sizes)
+            .all(|(path, size)| {
+                std::fs::metadata(path).is_ok_and(|m| m.is_file() && (size == 0 || m.len() == size))
+            })
+    }
+
+    /// The reader's state for `reader.status`: `no_model` while the files are missing,
+    /// `starting` while llama-server loads, otherwise `ready` (the server starts with the first
+    /// crop). A server that keeps failing reads nothing: `off`. `downloading` is reported by
+    /// whoever runs the download.
+    pub fn reader_status(&self) -> ReaderStatus {
+        let model = self.model.clone();
+        if !self.installed() {
+            return ReaderStatus::NoModel {
+                model,
+                size: self.sizes.iter().sum(),
+            };
+        }
+        match self.supervisor.state() {
+            ServerState::Starting => ReaderStatus::Starting,
+            ServerState::Failed(_) => ReaderStatus::Off,
+            ServerState::Stopped | ServerState::Ready => ReaderStatus::Ready {
+                model,
+                server: false,
+            },
+        }
     }
 
     /// Stops the llama-server and frees its memory; the next crop starts it again.
@@ -152,6 +192,15 @@ impl LlamaRecognizer {
                 .min(most),
         };
         Duration::from_millis(ms)
+    }
+
+    /// The longest a crop of this kind may ever take: eight times the table's value.
+    fn longest_timeout(&self, kind: RegionKind) -> Duration {
+        let table = match self.base_timeout {
+            Some(base) => u64::try_from(base.as_millis()).unwrap_or(u64::MAX),
+            None => timeout_ms(kind),
+        };
+        Duration::from_millis(table.saturating_mul(u64::from(MAX_TIMEOUT_SCALE)))
     }
 
     fn lock_durations(&self) -> std::sync::MutexGuard<'_, VecDeque<u32>> {
@@ -193,7 +242,8 @@ impl LlamaRecognizer {
         };
         let access = self.supervisor.ensure_ready(cancel)?;
         let t0 = Instant::now();
-        let deadline = t0 + self.timeout(job.kind);
+        let limit = self.timeout(job.kind);
+        let deadline = t0 + limit;
         let raw = ask(
             &access.endpoint,
             access.key.as_deref(),
@@ -205,6 +255,10 @@ impl LlamaRecognizer {
             Ok(raw) => raw,
             Err(HttpError::Cancelled) => return Err(RecError::Cancelled),
             Err(HttpError::Timeout) => {
+                // Even the longest timeout was not enough: the server is stuck, not slow.
+                if limit >= self.longest_timeout(job.kind) {
+                    self.supervisor.restart_stuck();
+                }
                 let _ =
                     self.timeout_scale
                         .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |s| {

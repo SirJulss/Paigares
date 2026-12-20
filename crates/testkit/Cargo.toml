@@ -19,7 +19,6 @@ paigares-core = { workspace = true, features = ["native"] }
 paigares-doc.workspace = true
 paigares-import-v03.workspace = true
 serde_json.workspace = true
-paigares-geom.workspace = true
 paigares-recognize.workspace = true
 paigares-store.workspace = true
 paigares-sync.workspace = true

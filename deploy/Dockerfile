@@ -33,6 +33,8 @@ RUN set -eux; \
 COPY Cargo.toml Cargo.lock ./
 COPY .cargo ./.cargo
 COPY crates ./crates
+# The model manifest is compiled into paigares-recognize.
+COPY models/manifest.toml ./models/manifest.toml
 
 # The C parts (SQLite through rusqlite, BLAKE3, zstd) build with the target's gcc.
 RUN --mount=type=cache,id=paigares-cargo-registry,target=/usr/local/cargo/registry \
