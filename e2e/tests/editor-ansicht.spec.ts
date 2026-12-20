@@ -2,6 +2,8 @@
 // editor's bar has no Ansicht at any width; Seitenübersicht and the zoom row are the first groups
 // of ⋮ on medium and expanded, as they sit in ⋮ on phones already. Failed on the old code, where
 // the bar on 800x1280 and 1280x800 had Ansicht and ⋮ held neither the zoom nor the overview.
+// Since Test 3 the Reinschrift button stands where Ansicht stood (owner decision 4 of
+// 19 December 2026), and V opens its panel, never a menu.
 
 import { expect, test, type Page } from '@playwright/test';
 
@@ -29,9 +31,13 @@ for (const viewport of [
     }) => {
       await openLecture(page);
       await expect(page.locator('.bar [data-action="view.menu"]')).toHaveCount(0);
-      // ‹ Kurs, Stift, Textmarker, Radierer, Lasso, Rückgängig, +, ⋮ (owner decisions of
-      // 19 December 2026).
-      await expect(page.locator('.bar [data-place="bar"]')).toHaveCount(8);
+      // ‹ Kurs, Stift, Textmarker, Radierer, Lasso, Rückgängig, +, Reinschrift, ⋮ (owner
+      // decisions of 19 December 2026).
+      await expect(page.locator('.bar [data-place="bar"]')).toHaveCount(9);
+      await expect(page.locator('.bar [data-place="bar"]').nth(-2)).toHaveAttribute(
+        'data-action',
+        'view.typeset',
+      );
 
       await page.locator('[data-action="more.open"]').click();
       const menu = page.getByRole('menu');
@@ -58,10 +64,12 @@ for (const viewport of [
       await expect(page.locator('dialog[open] .page').first()).toBeVisible();
     });
 
-    test('V opens no menu; G opens the page overview', async ({ page }) => {
+    test('V opens no menu but the Reinschrift; G opens the page overview', async ({ page }) => {
       await openLecture(page);
       await page.keyboard.press('v');
       await expect(page.getByRole('menu')).toHaveCount(0);
+      await expect(page.getByRole('region', { name: 'Reinschrift' })).toBeVisible();
+      await page.keyboard.press('v');
       await page.keyboard.press('g');
       await expect(page.locator('dialog[open] .page').first()).toBeVisible();
     });
