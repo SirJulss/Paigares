@@ -1,7 +1,7 @@
 // Helpers of the home server screens (docs/screens/pair.md): what a typed code may be, which
 // message a failed call gets, and how times and codes are written.
 
-import { BackendError } from '@paigares/api';
+import { BackendError, type PairedDevice, type ServerStatus } from '@paigares/api';
 import { m } from '@paigares/i18n/messages';
 import type { Locale } from './locale';
 
@@ -32,6 +32,8 @@ export interface PairFailure {
   extra?: string;
   /** Whether Erneut versuchen makes sense. */
   retry: boolean;
+  /** A failure at the address itself (no answer there): the address field is marked too. */
+  invalid?: boolean;
 }
 
 /** What the failed call was about: the address as typed and, once known, the home server's name. */
@@ -79,7 +81,12 @@ export function pairFailure(
       // No answer, or anything this UI does not know: nothing was changed, and trying again
       // is the way out. The message names what was tried.
       return during === 'check' || key === 'error.pair_unreachable' || target.name === undefined
-        ? { at: 'server', text: m.error_pair_unreachable({ address: target.address }), retry: true }
+        ? {
+            at: 'server',
+            text: m.error_pair_unreachable({ address: target.address }),
+            retry: true,
+            invalid: true,
+          }
         : { at: 'server', text: m.error_pair_failed({ name: target.name }), retry: true };
   }
 }
@@ -124,6 +131,73 @@ export function spokenCode(code: string): string {
     .split('-')
     .map((group) => [...group].join(' '))
     .join(', ');
+}
+
+/** Where the UI keeps the device list it last saw, for when the home server cannot answer. */
+export const DEVICES_STORAGE_KEY = 'paigares.server.devices';
+
+interface KnownDevices {
+  address: string;
+  device: string;
+  devices: PairedDevice[];
+}
+
+function storage(): Storage | undefined {
+  try {
+    return localStorage;
+  } catch {
+    return undefined;
+  }
+}
+
+function isDevice(value: unknown): value is PairedDevice {
+  if (typeof value !== 'object' || value === null) return false;
+  const d = value as Record<string, unknown>;
+  return (
+    typeof d['id'] === 'string' &&
+    typeof d['name'] === 'string' &&
+    typeof d['platform'] === 'string' &&
+    typeof d['paired'] === 'number' &&
+    typeof d['this'] === 'boolean'
+  );
+}
+
+/**
+ * Keeps the device list as the home server last sent it, for this pairing (address and this
+ * device). Without a connection the section shows it read-only instead of an empty place.
+ */
+export function rememberDevices(status: ServerStatus | undefined, devices: PairedDevice[]): void {
+  if (!status?.address || !status.device) return;
+  const known: KnownDevices = { address: status.address, device: status.device, devices };
+  try {
+    storage()?.setItem(DEVICES_STORAGE_KEY, JSON.stringify(known));
+  } catch {
+    // A full or blocked storage only costs the list while offline.
+  }
+}
+
+/** The device list last seen for this pairing, or `undefined` when there is none. */
+export function knownDevices(status: ServerStatus | undefined): PairedDevice[] | undefined {
+  if (!status?.address || !status.device) return undefined;
+  let known: unknown;
+  try {
+    known = JSON.parse(storage()?.getItem(DEVICES_STORAGE_KEY) ?? 'null');
+  } catch {
+    return undefined;
+  }
+  if (typeof known !== 'object' || known === null) return undefined;
+  const { address, device, devices } = known as Partial<KnownDevices>;
+  if (address !== status.address || device !== status.device) return undefined;
+  return Array.isArray(devices) && devices.every(isDevice) ? devices : undefined;
+}
+
+/** Forgets the remembered list: the device left its home server or was removed. */
+export function forgetDevices(): void {
+  try {
+    storage()?.removeItem(DEVICES_STORAGE_KEY);
+  } catch {
+    // Nothing to forget.
+  }
 }
 
 /** Copies text to the system clipboard; answers whether it worked. */

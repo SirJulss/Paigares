@@ -478,10 +478,17 @@ export const STATES = [
     setup: (page) => section(page, 'device.revoke'),
   },
   {
+    // Offline after the device listed its devices once: the section keeps the list it last
+    // saw, read-only, so the shot opens the connected section first.
     screen: 'pair',
     name: 'pair-offline',
-    query: '?mock=demo&server=offline#/settings',
-    setup: (page) => section(page, 'pair.retry'),
+    query: '?mock=demo&server=ok#/settings',
+    setup: async (page) => {
+      await section(page, 'device.revoke');
+      await page.goto(new URL('/?mock=demo&server=offline#/settings', page.url()).toString());
+      await section(page, 'pair.retry');
+      await page.locator('.devices .device').first().waitFor();
+    },
   },
   {
     screen: 'pair',

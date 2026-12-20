@@ -1,10 +1,12 @@
 <!--
   The section Heimserver of Einstellungen (docs/screens/pair.md): where the device stands with
-  its home server, the way in (Mit Heimserver verbinden, a page: a chevron) or the way to add
-  another device (Gerät koppeln…, a dialog: the ellipsis), and the paired devices with Trennen at
-  the end of each row. Trennen cannot be
-  undone, so a dialog names the device with Abbrechen focused (ui-ux-dialog); afterwards the row
-  is gone, focus moves to the next row and a live region says so.
+  its home server, the way in (Mit Heimserver verbinden) or the way to add another device
+  (Weiteres Gerät koppeln), both rows with a chevron, and the paired devices. A device row is
+  one target: tapping it asks to unpair that device, and on this device's own row to leave the
+  home server. That cannot be undone, so a dialog names the device with Abbrechen focused
+  (ui-ux-dialog); afterwards the row is gone, focus moves to the next row and a live region says
+  so. Without a connection the list stays as it was last seen, read-only, under the time of the
+  last sync; Paigares retries by itself, so Erneut versuchen is a quiet text action.
 -->
 <script lang="ts">
   import type { PairedDevice, ServerStatus } from '@paigares/api';
@@ -17,7 +19,7 @@
   import type { Locale } from '../lib/locale';
   import { Resource } from '../lib/resource.svelte';
   import { hashOf } from '../lib/router.svelte';
-  import { formatSynced } from '../lib/server';
+  import { forgetDevices, formatSynced, knownDevices, rememberDevices } from '../lib/server';
   import Button from './Button.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
   import Icon from './Icon.svelte';
@@ -33,19 +35,39 @@
 
   const status = new Resource<ServerStatus>(() => app.core.call('server.status', {}));
   const devices = new Resource<PairedDevice[]>(async () => {
-    const answer = await app.core.call('server.devices', {});
-    return answer.devices;
+    try {
+      const answer = await app.core.call('server.devices', {});
+      rememberDevices(status.data, answer.devices);
+      return answer.devices;
+    } catch (error) {
+      // Without a connection: the list as this device last saw it.
+      const known = knownDevices(status.data);
+      if (known) return known;
+      throw error;
+    }
   });
   const standing = $derived(status.data?.state);
   const name = $derived(status.data?.name ?? '');
   const online = $derived(standing === 'connected' || standing === 'connecting');
+  /** The list is shown when connected, and read-only while the home server cannot answer. */
+  const listed = $derived(online || standing === 'offline');
 
   let sheet = $state(false);
   let asking: { device: PairedDevice; index: number } | undefined = $state();
   let said = $state('');
   let list: HTMLUListElement | undefined = $state();
 
+  /** The row's name: this device is "Dieses Gerät", its platform goes to the meta line. */
   const nameOf = (device: PairedDevice) => (device.this ? m.device_this() : device.name);
+  const metaOf = (device: PairedDevice) => {
+    const date = formatDate(device.paired, locale);
+    return device.this
+      ? m.device_this_meta({ name: device.name, date })
+      : m.device_paired({ date });
+  };
+  /** What tapping the row does, as its accessible name: unpair it, or leave for this device. */
+  const actionOf = (device: PairedDevice) =>
+    device.this ? m.device_leave({ server: name }) : m.device_revoke_named({ name: device.name });
 
   const statusLine = $derived.by(() => {
     const s = status.data;
@@ -54,7 +76,9 @@
       case 'none':
         return m.server_none();
       case 'offline':
-        return m.server_status_offline({ name });
+        return s.last_synced == null
+          ? m.server_status_offline({ name })
+          : m.server_status_offline_synced({ name, time: formatSynced(s.last_synced, locale) });
       case 'revoked':
         return m.server_status_revoked({ name });
       case 'outdated':
@@ -68,8 +92,11 @@
 
   async function reload() {
     await status.load();
-    if (status.data?.state === 'connected' || status.data?.state === 'connecting') {
+    const state = status.data?.state;
+    if (state === 'connected' || state === 'connecting' || state === 'offline') {
       await devices.load();
+    } else if (state === 'none' || state === 'revoked') {
+      forgetDevices();
     }
   }
 
@@ -83,10 +110,17 @@
   }
 
   async function revokeDevice(device: PairedDevice) {
+    const server = name;
     const left = await app.core.call('server.revoke_device', { device: device.id });
     devices.data = left.devices;
-    said = m.device_revoked({ name: nameOf(device) });
-    if (device.this) await status.load();
+    if (device.this) {
+      forgetDevices();
+      said = m.device_left({ server });
+      await status.load();
+    } else {
+      rememberDevices(status.data, left.devices);
+      said = m.device_revoked({ name: device.name });
+    }
   }
 
   async function closeDialog() {
@@ -109,7 +143,10 @@
     const stop = app.core.events([{ topic: 'server' }], (event) => {
       if (event.type !== 'server_changed') return;
       status.data = event.status;
-      if (event.status.state === 'connected') void devices.load();
+      const state = event.status.state;
+      // Connected: the list as it is now. Offline: keep what is shown, or the list last seen.
+      if (state === 'connected' || (state === 'offline' && !devices.data)) void devices.load();
+      if (state === 'none' || state === 'revoked') forgetDevices();
     });
     void reload();
     return stop;
@@ -138,14 +175,17 @@
         <span class="chevron"><Icon name="chevron-right" /></span>
       </a>
     {:else if standing === 'offline'}
-      <Button
-        variant="primary"
-        data-action={retry.id}
-        data-place="context"
-        onclick={() => void tryAgain()}
-      >
-        {labelOf(retry, locale)}
-      </Button>
+      <!-- Paigares tries again by itself; this only asks for it now. -->
+      <span class="retry">
+        <Button
+          variant="link"
+          data-action={retry.id}
+          data-place="context"
+          onclick={() => void tryAgain()}
+        >
+          {labelOf(retry, locale)}
+        </Button>
+      </span>
     {:else if online}
       <button
         type="button"
@@ -156,8 +196,11 @@
         onclick={() => (sheet = true)}
       >
         <span class="entry-label">{labelOf(pair, locale)}</span>
+        <span class="chevron"><Icon name="chevron-right" /></span>
       </button>
+    {/if}
 
+    {#if listed}
       <h3 id="{uid}-devices" tabindex="-1">{m.devices_title()}</h3>
       {#if devices.failed}
         <p class="line">{m.devices_offline()}</p>
@@ -165,23 +208,27 @@
         <ul bind:this={list} class="devices" aria-labelledby="{uid}-devices">
           {#each devices.data as device, index (device.id)}
             <li class="device">
-              <span class="device-name">{device.name}</span>
-              <span class="device-meta">
-                {device.this
-                  ? m.device_this_paired({ date: formatDate(device.paired, locale) })
-                  : m.device_paired({ date: formatDate(device.paired, locale) })}
-              </span>
-              <span class="device-action">
-                <Button
-                  variant="ghost"
+              {#if online}
+                <!-- The whole row is the target: the button's area covers it. Its name says
+                     what tapping does; the meta line is its description. -->
+                <button
+                  type="button"
+                  class="device-name"
                   data-action={revoke.id}
                   data-place="row"
-                  aria-label={m.device_revoke_named({ name: nameOf(device) })}
+                  aria-haspopup="dialog"
+                  aria-label={actionOf(device)}
+                  aria-describedby="{uid}-meta-{index}"
                   onclick={() => (asking = { device, index })}
                 >
-                  {labelOf(revoke, locale)}
-                </Button>
-              </span>
+                  {nameOf(device)}
+                </button>
+                <span class="device-meta" id="{uid}-meta-{index}">{metaOf(device)}</span>
+                <span class="chevron"><Icon name="chevron-right" /></span>
+              {:else}
+                <span class="device-name">{nameOf(device)}</span>
+                <span class="device-meta">{metaOf(device)}</span>
+              {/if}
             </li>
           {/each}
         </ul>
@@ -203,9 +250,13 @@
 
 {#if asking}
   <ConfirmDialog
-    title={m.device_revoke_title({ name: nameOf(asking.device) })}
+    title={asking.device.this
+      ? m.device_leave_title({ server: name })
+      : m.device_revoke_title({ name: asking.device.name })}
     body={asking.device.this ? m.device_revoke_this_body() : m.device_revoke_body()}
-    confirm={m.device_revoke_named({ name: nameOf(asking.device) })}
+    confirm={asking.device.this
+      ? m.device_leave_confirm({ server: name })
+      : m.device_revoke_named({ name: asking.device.name })}
     onconfirm={() => (asking ? revokeDevice(asking.device) : Promise.resolve())}
     onclose={() => void closeDialog()}
   />
@@ -286,9 +337,10 @@
     border-top: 1px solid var(--border);
   }
 
-  /* Name over meta on the left, Trennen at the row's end, on phones too: a two-line row of
-   * 72 dp. */
+  /* Name over meta on the left, the chevron at the row's end, on phones too: a two-line row of
+   * 72 dp. The button holds the name and stretches its area over the whole row. */
   .device {
+    position: relative;
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas:
@@ -298,6 +350,62 @@
     align-items: center;
     min-height: var(--row-two-line);
     padding: var(--space-12) var(--space-8) var(--space-12) var(--space-16);
+  }
+
+  button.device-name {
+    margin: 0;
+    border: 0;
+    padding: 0;
+    background: none;
+    color: var(--text);
+    text-align: start;
+    cursor: pointer;
+  }
+
+  button.device-name::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+  }
+
+  .device:first-child {
+    border-start-start-radius: var(--radius-control);
+    border-start-end-radius: var(--radius-control);
+  }
+
+  .device:last-child {
+    border-end-start-radius: var(--radius-control);
+    border-end-end-radius: var(--radius-control);
+  }
+
+  /* The ring goes around the row, the area the button covers. */
+  button.device-name:focus-visible {
+    outline: none;
+  }
+
+  .device:has(> button:focus-visible) {
+    outline: var(--focus-width) solid var(--focus);
+    outline-offset: calc(var(--focus-width) * -1);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .device:has(> button:hover) {
+      background: var(--hover-overlay);
+    }
+  }
+
+  .device:has(> button:active) {
+    background: var(--pressed-overlay);
+  }
+
+  .device .chevron {
+    grid-area: action;
+  }
+
+  /* The quiet retry: a text action, its hit area lined up with the status line's text. */
+  .retry {
+    display: flex;
   }
 
   .device-name {
@@ -311,11 +419,6 @@
     color: var(--text-muted);
     font: var(--type-secondary);
     overflow-wrap: anywhere;
-  }
-
-  .device-action {
-    grid-area: action;
-    display: inline-flex;
   }
 
   .skeleton {

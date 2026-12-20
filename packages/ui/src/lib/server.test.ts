@@ -1,6 +1,17 @@
-import { BackendError } from '@paigares/api';
-import { describe, expect, it } from 'vitest';
-import { formatSynced, isCode, isLoopback, isPairLink, pairFailure, spokenCode } from './server';
+import { BackendError, type PairedDevice, type ServerStatus } from '@paigares/api';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  DEVICES_STORAGE_KEY,
+  forgetDevices,
+  formatSynced,
+  isCode,
+  isLoopback,
+  isPairLink,
+  knownDevices,
+  pairFailure,
+  rememberDevices,
+  spokenCode,
+} from './server';
 
 const failed = (msg_key: string, params: Record<string, number> = {}) =>
   new BackendError({ code: 'bad_request', msg_key, params, retryable: false });
@@ -55,6 +66,13 @@ describe('where a failure shows', () => {
     expect(pairFailure(failed('error.pair_version_app'), 'check', typed).retry).toBe(false);
     expect(pairFailure(failed('error.pair_fingerprint'), 'connect', known).retry).toBe(false);
   });
+
+  it('marks the address when nothing answered there, and only then', () => {
+    expect(pairFailure(failed('error.pair_unreachable'), 'check', typed).invalid).toBe(true);
+    expect(pairFailure(failed('error.pair_unreachable'), 'connect', known).invalid).toBe(true);
+    expect(pairFailure(failed('error.pair_failed'), 'connect', known).invalid).toBeUndefined();
+    expect(pairFailure(failed('error.pair_version_app'), 'check', typed).invalid).toBeUndefined();
+  });
 });
 
 describe('what a failure names', () => {
@@ -88,5 +106,51 @@ describe('the time of the last sync', () => {
     expect(formatSynced(new Date(2026, 11, 19, 14, 2).getTime(), 'en', now)).toContain(
       '19 Dec 2026',
     );
+  });
+});
+
+describe('the device list without a connection', () => {
+  const items = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => items.get(key) ?? null,
+    setItem: (key: string, value: string) => void items.set(key, value),
+    removeItem: (key: string) => void items.delete(key),
+  });
+  afterEach(() => items.clear());
+
+  const status: ServerStatus = {
+    state: 'connected',
+    name: 'Zuhause',
+    address: 'http://127.0.0.1:8795',
+    device: '01KCB0JR0000000000000000D1',
+  };
+  const devices: PairedDevice[] = [
+    { id: '01KCB0JR0000000000000000D1', name: 'Linux', platform: 'linux', paired: 1, this: true },
+    {
+      id: '01KCB0JR0000000000000000D2',
+      name: 'Android',
+      platform: 'android',
+      paired: 2,
+      this: false,
+    },
+  ];
+
+  it('keeps the list last seen for this pairing only', () => {
+    expect(knownDevices(status)).toBeUndefined();
+    rememberDevices(status, devices);
+    expect(knownDevices({ ...status, state: 'offline' })).toEqual(devices);
+    // Another home server, or this device paired anew, does not get the old list.
+    expect(knownDevices({ ...status, address: 'http://127.0.0.1:9000' })).toBeUndefined();
+    expect(knownDevices({ ...status, device: '01KCB0JR0000000000000000D9' })).toBeUndefined();
+    expect(knownDevices({ state: 'none' })).toBeUndefined();
+    forgetDevices();
+    expect(knownDevices(status)).toBeUndefined();
+  });
+
+  it('ignores what is not a list it wrote', () => {
+    for (const junk of ['not json', '{}', '[]', JSON.stringify({ ...status, devices: [{}] })]) {
+      items.set(DEVICES_STORAGE_KEY, junk);
+      expect(knownDevices(status)).toBeUndefined();
+    }
   });
 });
