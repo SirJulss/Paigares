@@ -11,8 +11,8 @@
 //!    or written clearly larger), a formula (a fraction bar, an equals sign or raised and lowered
 //!    parts in a short line, or many of them in a long one), a list item (a bullet before it) or a
 //!    paragraph line. Tables, graphs and drawings are sketch blocks that export as ink until the
-//!    content types arrive in v0.7; a lone line across the page is a rule; a frame drawn around
-//!    writing is a sketch of its own.
+//!    content types arrive in v0.7; a lone line across the page is a rule; a box or ring drawn
+//!    around writing is a sketch of its own, and the writing in it stays lines.
 //!
 //! Only strokes of tools that are typeset take part ([`Tool::is_typeset`]): pencil and
 //! highlighter strokes belong to no block. The result depends only on the input: ids break ties,
@@ -66,15 +66,27 @@ pub fn writing_size(boxes: &[Rect]) -> f64 {
 }
 
 fn even_size(boxes: &[B]) -> f64 {
-    let s = libm::floor(writing_size_of(boxes) / 2.0 + 0.5) * 2.0;
+    let s = libm::floor(writing_size_of(boxes, 30.0) / 2.0 + 0.5) * 2.0;
     if s > 0.0 { s } else { 30.0 }
 }
 
 /// The writing size of a single line or block, as the crops scale by it: the same rules, not
-/// rounded.
+/// rounded. With fewer than three glyphs (a short formula, a word in joined-up writing) it is the
+/// median height of the strokes that are not flat, so a small formula is not scaled as if it were
+/// written at the page's default size.
 pub fn block_size(boxes: &[Rect]) -> f64 {
     let bs: Vec<B> = boxes.iter().map(|r| [r.x0, r.y0, r.x1, r.y1]).collect();
-    writing_size_of(&bs)
+    let heights: Vec<f64> = bs
+        .iter()
+        .filter(|&&b| !board::is_flat(b))
+        .map(|&b| h(b))
+        .collect();
+    let fallback = if heights.is_empty() {
+        bs.iter().map(|&b| h(b)).fold(0.0, f64::max)
+    } else {
+        geo::median(&heights)
+    };
+    writing_size_of(&bs, fallback.max(4.0))
 }
 
 /// Cuts the strokes of a page into blocks with the kernel `kernel`. This build has one kernel,
@@ -258,7 +270,14 @@ fn scripts(glyphs: &[B], s: f64) -> usize {
     let base = geo::median(&bottoms);
     let mut n = 0;
     for (i, &g) in glyphs.iter().enumerate() {
-        if h(g) > 0.8 * s || w(g).max(h(g)) < 0.35 * s {
+        if h(g) > 0.8 * s || w(g).max(h(g)) < 0.35 * s || board::is_flat(g) {
+            continue;
+        }
+        // Crossed by a taller stroke: the bar of a printed t or f, not a script.
+        let crossed = glyphs.iter().enumerate().any(|(j, &k)| {
+            j != i && ov_x(k, g) > 0.0 && k[1] <= g[1] && k[3] >= g[3] && h(k) > h(g)
+        });
+        if crossed {
             continue;
         }
         let raised = g[3] <= base - 0.45 * s;

@@ -73,3 +73,24 @@ fn arrows_a_hook_in_the_stroke_and_a_separate_head() {
     let straight = dense(&[[0.0, 0.0], [20.0, 0.0]], 5);
     assert!(arrowhead_tip(&Feat::new(0, straight), 30.0).is_none());
 }
+
+/// Regression (review of the kernel): the separate crossbar of a printed t sits at x-height right
+/// after a glyph on the baseline and counted as an exponent.
+#[test]
+fn the_crossbar_of_a_t_is_no_exponent() {
+    let s = 20.0;
+    // "st": an s on the baseline, the stem of the t, its crossbar.
+    let st = [
+        [0.0, 10.0, 8.0, 22.0],
+        [14.0, 2.0, 15.0, 22.0],
+        [10.0, 9.0, 19.0, 10.0],
+    ];
+    assert_eq!(super::scripts(&st, s), 0);
+    // A real exponent after an x: x², with a second glyph for the baseline.
+    let x2 = [
+        [0.0, 10.0, 10.0, 22.0],
+        [11.0, 2.0, 17.0, 11.0],
+        [24.0, 10.0, 34.0, 22.0],
+    ];
+    assert_eq!(super::scripts(&x2, s), 1);
+}

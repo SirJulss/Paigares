@@ -758,8 +758,9 @@ fn group_lines(c: &Ctx<'_>, glyphs: &[usize]) -> Vec<Line> {
 
 /// The writing size of strokes, as `analysis.js` takes it: Mathboard's median glyph height, then
 /// again without strokes three times that big (table lines, circles and arrows would pull it up).
-pub fn writing_size_of(boxes: &[B]) -> f64 {
-    let s0 = board::writing_size(boxes, 30.0, 4.0);
+/// `fallback` when there are fewer than three glyphs.
+pub fn writing_size_of(boxes: &[B], fallback: f64) -> f64 {
+    let s0 = board::writing_size(boxes, fallback, 4.0);
     let small: Vec<B> = boxes
         .iter()
         .copied()
@@ -873,17 +874,16 @@ pub fn analyze_band(feats: &mut [Feat], s: f64) -> BandResult {
         }
     }
 
-    // 3. Frames: a rectangle without edges around writing.
+    // 3. Frames: a closed shape without edges around writing: a box, or a ring around a result.
+    //    0.3 took only rectangles around two glyphs or more; then circled writing became part of
+    //    a sketch and was never read.
     let mut frames: Vec<usize> = Vec::new();
     for fi in free(&taken, &shapes) {
-        if c.f[fi].closed.map(|k| k.kind) != Some(ShapeKind::Rect) {
-            continue;
-        }
         let inside = free(&taken, &glyphs)
             .into_iter()
             .filter(|&g| in_box(cen(c.b(g)), c.b(fi)))
             .count();
-        if inside >= 2 {
+        if inside >= 1 {
             frames.push(fi);
             taken.insert(fi);
         }
@@ -1194,7 +1194,8 @@ fn text_lines(
         .iter()
         .map(|l| {
             let boxes: Vec<B> = l.ids.iter().map(|&fi| c.b(fi)).collect();
-            let size = writing_size_of(&boxes);
+            // A line of one or two glyphs (a word in joined-up writing) has the page's size.
+            let size = writing_size_of(&boxes, s);
             let mut sorted = l.ids.clone();
             sorted.sort_by(|&a, &b| c.b(a)[0].total_cmp(&c.b(b)[0]));
             let mut bullet = None;
@@ -1245,7 +1246,13 @@ fn text_lines(
     let typical = median(&sizes);
     let n = ls.len();
     for l in &mut ls {
-        let big = n > 1 && l.size >= 1.4 * typical && l.size >= 1.3 * s;
+        // A line alone in its band (a heading with blank space under it) is compared with the
+        // page.
+        let big = if n > 1 {
+            l.size >= 1.4 * typical && l.size >= 1.3 * s
+        } else {
+            l.size >= 1.4 * s
+        };
         l.line.heading = l.line.heading || big;
     }
     // Paragraphs: a blank line's worth of space, a heading, or a change of frame starts one.

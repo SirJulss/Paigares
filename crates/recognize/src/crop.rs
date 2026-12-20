@@ -327,6 +327,27 @@ mod tests {
         }
     }
 
+    /// Regression (review of the kernel): a block of fewer than three glyphs took the fixed size 30,
+    /// so a small two-glyph formula landed at about 32 px instead of 80.
+    #[test]
+    fn a_short_small_formula_lands_at_80_pixels() {
+        let f = writing(2, 100.0, 100.0, 12.0, Tool::Ballpoint);
+        let boxes: Vec<Rect> = f
+            .iter()
+            .map(|st| {
+                let mut r = Rect::EMPTY;
+                for p in centre_line(st, None) {
+                    r.include(p);
+                }
+                r
+            })
+            .collect();
+        let v = view_of(RegionKind::Math, &boxes).unwrap();
+        let glyph = 12.0 * v.scale;
+        assert!((76.0..=84.0).contains(&glyph), "{glyph}");
+        assert!(crop_of(BlockType::Math, &f).is_some());
+    }
+
     #[test]
     fn never_1024_tokens() {
         // A very long line and a huge formula.
