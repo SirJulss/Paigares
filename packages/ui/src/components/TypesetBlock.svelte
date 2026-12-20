@@ -20,8 +20,15 @@
   import { labelOf } from '../actions/run';
   import type { Locale } from '../lib/locale';
   import type { PenGate } from '../lib/ink-saver';
-  import { renderSource } from '../lib/render-tex';
-  import { editableSource, isMath, showsInk, sourceOf, type Crop } from '../lib/typeset';
+  import { renderPieces, renderSource } from '../lib/render-tex';
+  import {
+    contentPieces,
+    editableSource,
+    isMath,
+    showsInk,
+    sourceOf,
+    type Crop,
+  } from '../lib/typeset';
   import Button from './Button.svelte';
   import Icon from './Icon.svelte';
 
@@ -40,8 +47,8 @@
     notice: string | undefined;
     gate: PenGate;
     crop: Crop | undefined;
-    /** Watches the canvas: `near` once it is close to the view, to paint it lazily. */
-    watch: (node: Element, near: () => void) => () => void;
+    /** Watches the canvas: `near` says whether it is close to the view, to paint it lazily. */
+    watch: (node: Element, near: (near: boolean) => void) => () => void;
     ontoggle: () => void;
     onalt: (text: string) => void;
     onaccept: () => void;
@@ -84,6 +91,8 @@
   const CROP_PAD = 8;
 
   const math = $derived(isMath(block.block_type));
+  /** A formula block is drawn, and so checked, in display mode. */
+  const display = $derived(block.content.kind === 'math' ? block.content.display : math);
   const ink = $derived(showsInk(block));
   const uncertain = $derived(block.status === 'uncertain' || block.status === 'stale');
   const confirmable = $derived(uncertain && sourceOf(block.content) !== '');
@@ -153,7 +162,7 @@
 
   async function save() {
     if (saving) return;
-    const error = checkSource(draft, math);
+    const error = checkSource(draft, math, display);
     if (error) {
       // field.invalid: the message under the field, the field stays open with the text.
       fieldError = errorMessage(error);
@@ -192,17 +201,21 @@
     return { update: draw };
   }
 
-  /** The reading with its uncertain parts. */
+  /**
+   * The reading with its uncertain parts, drawn from the content's pieces. A formula KaTeX
+   * rejects shows its source with the solid line, never an empty row (review of #63).
+   */
   function reading(node: HTMLElement, b: Block) {
     const draw = (next: Block) =>
-      renderSource(node, {
-        source: sourceOf(next.content),
-        math: next.content.kind === 'math',
-        display: next.content.kind === 'math' && next.content.display,
-        spans: next.status === 'uncertain' ? next.uncertain : [],
-        unsure: next.status === 'uncertain',
-        unsureLabel: m.block_uncertain(),
-      });
+      renderPieces(
+        node,
+        contentPieces(next.content, next.status === 'uncertain' ? next.uncertain : []),
+        {
+          display: next.content.kind === 'math' && next.content.display,
+          unsure: next.status === 'uncertain',
+          unsureLabel: m.block_uncertain(),
+        },
+      );
     draw(b);
     return { update: draw };
   }
@@ -216,14 +229,23 @@
     return { update: draw };
   }
 
-  /** Paints the block's handwriting once it is near the view, with the pen up. */
-  function paintCrop(canvas: HTMLCanvasElement, b: Block) {
+  /**
+   * Paints the block's handwriting while it is near the view, with the pen up: once per set of
+   * strokes and box, again when they change, and again after a paint that failed (the page was
+   * not laid out yet). A reload that leaves the block as it was paints nothing (review of #63).
+   */
+  function paintCrop(canvas: HTMLCanvasElement, params: { block: Block; crop: Crop | undefined }) {
+    let { block: b, crop: paintWith } = params;
     let alive = true;
+    let near = false;
     let painted = '';
+    let asked = '';
+    const keyOf = (x: Block) =>
+      `${x.page} ${x.strokes.join()} ${x.bbox.x} ${x.bbox.y} ${x.bbox.w} ${x.bbox.h}`;
     const paint = () => {
-      const key = `${b.page} ${b.strokes.join()} ${b.bbox.x} ${b.bbox.y} ${b.bbox.w} ${b.bbox.h}`;
-      if (!crop || painted === key) return;
-      painted = key;
+      const key = keyOf(b);
+      if (!near || !paintWith || painted === key || asked === key) return;
+      asked = key;
       const rect = {
         x: b.bbox.x - CROP_PAD,
         y: b.bbox.y - CROP_PAD,
@@ -232,22 +254,32 @@
       };
       const room = canvas.parentElement?.clientWidth ?? rect.w;
       const width = Math.max(1, Math.min(room, rect.w * CROP_SCALE));
-      void crop(b.page, rect, width * (devicePixelRatio || 1)).then(
+      void paintWith(b.page, rect, width * (devicePixelRatio || 1)).then(
         async (image) => {
           await gate.up();
-          if (!alive) return;
-          canvas.width = image.width;
-          canvas.height = image.height;
-          canvas.getContext('2d')?.drawImage(image, 0, 0);
+          if (alive && asked === key) {
+            canvas.width = image.width;
+            canvas.height = image.height;
+            canvas.getContext('2d')?.drawImage(image, 0, 0);
+            canvas.dataset['painted'] = '';
+            painted = key;
+            asked = '';
+          }
+          if ('close' in image) image.close();
         },
-        () => {},
+        () => {
+          if (asked === key) asked = '';
+        },
       );
     };
-    const stop = watch(canvas, paint);
+    const stop = watch(canvas, (isNear) => {
+      near = isNear;
+      paint();
+    });
     return {
-      update(next: Block) {
-        b = next;
-        painted = '';
+      update(next: { block: Block; crop: Crop | undefined }) {
+        b = next.block;
+        paintWith = next.crop;
         paint();
       },
       destroy() {
@@ -276,7 +308,7 @@
     {#if ink}
       <span class="ink-wrap" role="img" aria-label={m.block_ink()}>
         <canvas
-          use:paintCrop={block}
+          use:paintCrop={{ block, crop }}
           class={['crop', block.status === 'parse_error' && 'bad']}
           aria-hidden="true"
           style:aspect-ratio="{block.bbox.w + 2 * CROP_PAD} / {block.bbox.h + 2 * CROP_PAD}"
@@ -499,6 +531,12 @@
     width: 100%;
     border-radius: var(--radius-paper);
     background: var(--paper);
+  }
+
+  /* A formula KaTeX rejects inside a reading: its source with the solid line. */
+  .reading :global(.pg-bad) {
+    border-bottom: var(--focus-width) solid var(--confidence-bad);
+    font-family: var(--font-code);
   }
 
   /* A reading KaTeX rejects: its ink with a solid underline (plan, "KaTeX-Fehler"). */

@@ -14,17 +14,17 @@
   /** How close to the panel's view a block's ink is painted, in CSS px. */
   const NEAR_PX = 200;
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never rendered
-  const watched = new Map<Element, () => void>();
+  const watched = new Map<Element, (near: boolean) => void>();
   let observer: IntersectionObserver | undefined;
 
-  /** Calls `near` once `node` comes within 200 px of the view; returns how to stop watching. */
-  function nearby(node: Element, near: () => void): () => void {
+  /**
+   * Tells `near` whether `node` is within 200 px of the view, whenever that changes; returns how
+   * to stop watching.
+   */
+  function nearby(node: Element, near: (near: boolean) => void): () => void {
     observer ??= new IntersectionObserver(
       (entries) => {
-        for (const entry of entries) {
-          if (!entry.isIntersecting) continue;
-          watched.get(entry.target)?.();
-        }
+        for (const entry of entries) watched.get(entry.target)?.(entry.isIntersecting);
       },
       { rootMargin: `${NEAR_PX}px` },
     );
@@ -244,7 +244,10 @@
       provide('block.previous', () => step(-1)),
       provide('block.edit', () => editFocused()),
       provide('typeset.settings', () => router.go({ name: 'settings' })),
-      provide('typeset.download', () => void app.core.call('reader.download', {}).catch(() => {})),
+      provide('typeset.download', async () => {
+        await gate.up();
+        await app.core.call('reader.download', {}).catch(() => {});
+      }),
       provide('typeset.reload', () => {
         failed = false;
         void reload();
@@ -405,6 +408,15 @@
     }
   }
 
+  /**
+   * An alternative, from its chip or keys 1 to 3: a correction whose failure is said under the
+   * block (review of #63: it went unsaid).
+   */
+  async function pick(b: Block, text: string) {
+    const error = await correct(b, text);
+    if (error) notice = { id: idOf(b), text: error };
+  }
+
   async function accept(b: Block) {
     const anchor = anchorOf(b);
     if (!anchor) return;
@@ -472,6 +484,7 @@
 
   async function retry(b: Block) {
     const anchor = anchorOf(b);
+    await gate.up();
     await app.core.call('reading.retry', { page: b.page, anchor: anchor ?? null }).catch(() => {});
     await reload();
   }
@@ -525,7 +538,7 @@
     if (/^[1-3]$/.test(event.key) && !event.ctrlKey && !event.metaKey && !event.altKey) {
       event.preventDefault();
       const alt = open?.alts.filter((a) => a.text !== '')[Number(event.key) - 1];
-      if (open && alt && canWrite) void correct(open, alt.text);
+      if (open && alt && canWrite) void pick(open, alt.text);
       return;
     }
     if (event.key === 'Escape' && open) {
@@ -695,7 +708,7 @@
               offer={offer?.id === id ? offer.count : 0}
               notice={notice?.id === id ? notice.text : undefined}
               ontoggle={() => toggle(block)}
-              onalt={(text) => void correct(block, text)}
+              onalt={(text) => void pick(block, text)}
               onaccept={() => void accept(block)}
               onedit={() => (editingId = id)}
               oncancel={() => (editingId = undefined)}

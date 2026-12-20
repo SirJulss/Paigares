@@ -5,6 +5,7 @@
 // Nodes are built with the DOM (KaTeX builds its own), never from an HTML string.
 
 import { renderMathInto, splitInline, UNSURE_CLASS, type SourceSpan } from '@paigares/preview';
+import type { ContentPiece } from './typeset';
 
 export interface TexSource {
   source: string;
@@ -34,19 +35,29 @@ function hidden(text: string): HTMLElement {
   return span;
 }
 
-/** Plain text with its uncertain parts underlined. */
-function appendText(node: HTMLElement, text: string, spans: readonly SourceSpan[], label: string) {
+/**
+ * Plain text with its uncertain parts underlined. Text cut from a source (`fromSource`) turns
+ * `\$` back into `$`; text of a block's content is shown as it is.
+ */
+function appendText(
+  node: HTMLElement,
+  text: string,
+  spans: readonly SourceSpan[],
+  label: string,
+  fromSource = true,
+) {
+  const plain = (t: string) => (fromSource ? t.replace(/\\\$/g, '$') : t);
   let at = 0;
   for (const { start, end } of [...spans].sort((a, b) => a.start - b.start)) {
     if (start < at) continue;
-    if (start > at) node.append(text.slice(at, start).replace(/\\\$/g, '$'));
+    if (start > at) node.append(plain(text.slice(at, start)));
     const unsure = document.createElement('span');
     unsure.className = UNSURE_CLASS;
-    unsure.textContent = text.slice(start, end).replace(/\\\$/g, '$');
+    unsure.textContent = plain(text.slice(start, end));
     node.append(unsure, hidden(label));
     at = end;
   }
-  if (at < text.length) node.append(text.slice(at).replace(/\\\$/g, '$'));
+  if (at < text.length) node.append(plain(text.slice(at)));
 }
 
 /** One formula; false when KaTeX rejects it. */
@@ -95,4 +106,40 @@ export function renderSource(node: HTMLElement, tex: TexSource): boolean {
   node.append(holder);
   if (all) node.append(hidden(tex.unsureLabel));
   return true;
+}
+
+/**
+ * Replaces the content of `node` with a block's content, piece by piece (`contentPieces` of
+ * lib/typeset.ts): text stays text, whatever characters it holds. A formula KaTeX rejects shows
+ * its source with the solid error underline (class `pg-bad`) instead of nothing. Answers false
+ * when a formula was rejected.
+ */
+export function renderPieces(
+  node: HTMLElement,
+  pieces: readonly ContentPiece[],
+  options: { display: boolean; unsure: boolean; unsureLabel: string },
+): boolean {
+  node.textContent = '';
+  let ok = true;
+  const all = options.unsure && pieces.every((p) => p.spans.length === 0);
+  const holder = document.createElement('span');
+  if (all) holder.classList.add(UNSURE_CLASS);
+  for (const piece of pieces) {
+    if (!piece.math) {
+      appendText(holder, piece.text, all ? [] : piece.spans, options.unsureLabel, false);
+      continue;
+    }
+    const display = options.display && pieces.length === 1;
+    const spans = all ? [] : piece.spans;
+    if (!appendMath(holder, piece.text, display, spans, false, options.unsureLabel)) {
+      ok = false;
+      const raw = document.createElement('span');
+      raw.className = 'pg-bad';
+      raw.textContent = pieces.length === 1 ? piece.text : `$${piece.text}$`;
+      holder.append(raw);
+    }
+  }
+  node.append(holder);
+  if (all) node.append(hidden(options.unsureLabel));
+  return ok;
 }

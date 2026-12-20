@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkSource, markSpans, parses, renderMath, splitInline, trusted } from './math';
+import { boundary, checkSource, markSpans, parses, renderMath, splitInline, trusted } from './math';
 
 describe('renderMath', () => {
   it('renders a reading with MathML for screen readers', () => {
@@ -66,6 +66,18 @@ describe('markSpans', () => {
     expect(markSpans('ab', [{ start: 1, end: 5 }])).toBeUndefined();
   });
 
+  // Review of #63: a mark right after a backslash turned `\\alpha` into a line break and text.
+  it('never marks inside a command or right after an escaping backslash', () => {
+    expect(markSpans('\\alpha + 1', [{ start: 1, end: 6 }])).toBeUndefined();
+    expect(markSpans('\\alpha + 1', [{ start: 0, end: 3 }])).toBeUndefined();
+    expect(markSpans('\\alpha + 1', [{ start: 0, end: 6 }])).toBe(
+      '\\htmlClass{pg-unsure}{\\alpha} + 1',
+    );
+    expect(markSpans('ab + 1', [{ start: 1, end: 2 }])).toBe('a\\htmlClass{pg-unsure}{b} + 1');
+    expect(boundary('\\\\x', 2)).toBe(true);
+    expect(boundary('\\{x', 1)).toBe(false);
+  });
+
   it('keeps every other trusted command out of a marked formula', () => {
     // The trust function allows the panel's class only; a reading cannot add a link with it.
     const marked = markSpans('\\href{javascript:alert(1)}{x} + y', [{ start: 32, end: 33 }]);
@@ -95,6 +107,12 @@ describe('checkSource', () => {
       kind: 'unknown_environment',
       name: 'foo',
     });
+  });
+
+  // Review of #63: the field refused `\\tag`, which the display preview drew.
+  it('checks a formula block in display mode, as it is drawn', () => {
+    expect(checkSource('a^2 + b^2 = c^2 \\tag{1}', true)).toBeUndefined();
+    expect(checkSource('a^2 + b^2 = c^2 \\tag{1}', true, false)).toBeDefined();
   });
 
   it('accepts what KaTeX parses', () => {
