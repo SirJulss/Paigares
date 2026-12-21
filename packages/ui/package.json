@@ -20,7 +20,7 @@
     "@paigares/design": "workspace:*",
     "@paigares/i18n": "workspace:*",
     "@paigares/ink": "workspace:*",
-    "svelte": "5.60.2"
+    "svelte": "5.61.0"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "7.3.3",
