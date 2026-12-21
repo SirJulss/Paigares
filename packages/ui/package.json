@@ -24,7 +24,7 @@
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "7.3.3",
-    "@types/node": "22.20.8",
+    "@types/node": "26.6.12",
     "lucide-static": "1.91.0",
     "svelte-check": "4.8.0",
     "typescript": "6.0.3",
