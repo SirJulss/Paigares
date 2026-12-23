@@ -238,7 +238,15 @@
           {/each}
         </ul>
       {:else if devices.slow}
-        <div class="screen-frame skeleton" aria-hidden="true"></div>
+        <!-- Two rows in the devices' own places, so the list does not move when they arrive. -->
+        <ul class="screen-frame devices" aria-hidden="true">
+          {#each [0, 1] as row (row)}
+            <li class="device">
+              <span class="device-name bar"></span>
+              <span class="device-meta bar"></span>
+            </li>
+          {/each}
+        </ul>
       {/if}
     {/if}
   {:else if status.slow}
@@ -414,10 +422,24 @@
     overflow-wrap: anywhere;
   }
 
-  .skeleton {
-    height: calc(var(--row-two-line) * 2);
-    border-color: transparent;
+  /* A skeleton line: the text's line box with a 12 px bar in its middle, as in the library. */
+  .bar {
+    display: flex;
+    align-items: center;
+    width: 40%;
+    height: 1lh;
+  }
+
+  .device-meta.bar {
+    width: 24%;
+  }
+
+  .bar::before {
+    flex: 1;
+    height: var(--space-12);
+    border-radius: var(--space-4);
     background: var(--skeleton);
+    content: '';
   }
 
   .skeleton-line {

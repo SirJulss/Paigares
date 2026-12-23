@@ -77,6 +77,13 @@
     :global(body:has([data-bottom-bar])) .notices {
       bottom: calc(var(--bar-bottom) + var(--space-8) + env(safe-area-inset-bottom));
     }
+
+    /* A menu or popover opens upwards from that bar, right where the cards stand, and a running
+       import covered most of ⋮. The cards step back while one is open. (A lower layer does not
+       do it: the editor is a layer of its own, and its menus stay below everything outside.) */
+    :global(body:has(.floating)) .cards {
+      visibility: hidden;
+    }
   }
 
   @media (max-width: 599px) {
