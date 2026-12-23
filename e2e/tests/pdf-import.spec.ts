@@ -785,6 +785,15 @@ test.describe('slides under the ink', () => {
       await expect
         .poll(() => pixel(page, stage.x + stage.width / 2, stage.y + 10), { timeout: 10_000 })
         .toBe('rgb(46, 112, 107)');
+      // The page's outline runs around the slide, too: beside the band as beside the paper that
+      // the slide leaves free at the bottom of the page.
+      const half = Math.floor(stage.width / 2);
+      const beside = await pixels(page, stage.x, stage.y + 10, half);
+      const below = await pixels(page, stage.x, stage.y + stage.height - 10, half);
+      const edge = beside.indexOf('rgb(46, 112, 107)') - 1;
+      expect(beside[edge]).toBe(below[edge]);
+      expect(below[edge]).not.toBe(below[edge - 1]);
+      expect(below[edge]).not.toBe(below[edge + 1]);
       if (browserName === 'chromium') {
         const cdp = await page.context().newCDPSession(page);
         // Where the stroke will lie, on the slide: the slide's light body before, with dark
@@ -867,17 +876,25 @@ async function darkest(
 
 /** The colour of one screen pixel, from a screenshot of it. */
 async function pixel(page: Page, x: number, y: number): Promise<string> {
-  const png = await page.screenshot({ clip: { x, y, width: 1, height: 1 } });
+  return (await pixels(page, x, y, 1))[0] ?? '';
+}
+
+/** The colours of `width` screen pixels in a row, from a screenshot of them. */
+async function pixels(page: Page, x: number, y: number, width: number): Promise<string[]> {
+  const png = await page.screenshot({ clip: { x, y, width, height: 1 } });
   return page.evaluate(
     async (bytes) => {
       const blob = new Blob([new Uint8Array(bytes)], { type: 'image/png' });
       const image = await createImageBitmap(blob);
-      const canvas = new OffscreenCanvas(1, 1);
+      const canvas = new OffscreenCanvas(image.width, 1);
       const ctx = canvas.getContext('2d');
-      if (!ctx) return '';
+      if (!ctx) return [];
       ctx.drawImage(image, 0, 0);
-      const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
-      return `rgb(${r}, ${g}, ${b})`;
+      const { data } = ctx.getImageData(0, 0, image.width, 1);
+      return Array.from(
+        { length: image.width },
+        (_, i) => `rgb(${data[4 * i]}, ${data[4 * i + 1]}, ${data[4 * i + 2]})`,
+      );
     },
     [...png],
   );
