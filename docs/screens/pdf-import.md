@@ -140,7 +140,7 @@ Every control comes from the action registry (ADR-0022). Frequency on this scree
 
 | Action id | Label de / en | Icon | Shortcut | Frequency here | Compact | Medium | Expanded | Visible when |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `pdf.import` | PDF importieren… / Import PDF… (in the "+" popover: PDF… / PDF…) | file-input | Mod+O (apps) | W | menu | menu | menu | Kurs and editor, not read-only; in the editor from Test 3 in the "+" popover (content), no longer in ⋮ |
+| `pdf.import` | PDF importieren… / Import PDF… (from "+": PDF hinzufügen… / Insert PDF…; in its popover, once there is a second entry, PDF… / PDF…) | file-input | Mod+O (apps) | W | menu | menu | menu | Kurs and editor, not read-only; in the editor from Test 3 in the "+" popover (content), no longer in ⋮ |
 | `pdf.cancel` | Abbrechen / Cancel | x | Esc | W | context | context | context | an import runs |
 | `pdf.open` | Öffnen / Open | arrow-right | – | W | toast | toast | toast | after an import |
 | `pdf.undo` | Rückgängig / Undo | undo-2 | – (Mod+Z is `edit.undo`) | W | toast | toast | toast | after an import, 10 s; calls `edit.undo` |
@@ -217,7 +217,7 @@ Filled in after the round; evidence in `docs/reviews/pdf-import/<date>/`. Tier: 
 
 Needed in the build pull request, not made here so that this one touches only new files:
 
-- `editor.md` carries `pdf.import` since 19 December 2026: in ⋮ until Test 3, then in the "+" popover of the bar.
+- `editor.md` carries `pdf.import` since 19 December 2026: in ⋮ until Test 3, then in "+" of the bar. While a PDF is the one thing "+" adds, "+" opens the file dialog directly (23 December 2026); "+" › PDF… in this spec means that button.
 - `course.md`: one registry row `pdf.import` in the ⋮ menu and a new state "menu open" shot; the drop hint as a state. Resting controls do not change. Both are frequent screens, so their rounds re-run at bar 9 when their screenshots change.
 - `library.md`: a drop hint and the chooser as states. No resting control changes.
 
