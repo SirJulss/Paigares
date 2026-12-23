@@ -346,6 +346,23 @@ test('code is read and written as code (finding 11)', async ({ page }) => {
   expect(JSON.stringify((await blocksOf(page, lecture))[4]?.content)).toContain('echo $f');
 });
 
+test('a dollar sign written \\$ shows as one, in the preview and once saved (finding 10)', async ({
+  page,
+}) => {
+  await openLectureToCheck(page);
+  await openPanel(page);
+  await block(page, 4).click();
+  await editing(page).click();
+  await field(page).fill('kostet 5 \\$ und $x$');
+  await expect(open(page).getByRole('group', { name: 'Vorschau' })).toContainText('kostet 5 $ und');
+  await field(page).press('Enter');
+  await expect(field(page)).toHaveCount(0);
+  await expect(open(page).locator('.reading')).toContainText('kostet 5 $ und');
+  // The field shows it as it was written.
+  await editing(page).click();
+  await expect(field(page)).toHaveValue('kostet 5 \\$ und $x$');
+});
+
 test('the ink crops follow the theme (finding 16)', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'light' });
   await openLectureToCheck(page, 'mock=no-reader');
