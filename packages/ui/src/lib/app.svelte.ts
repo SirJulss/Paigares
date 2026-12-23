@@ -160,6 +160,10 @@ export class AppState {
   #held: (() => void)[] = [];
   /** The save queues a step of the journal has to pass; see {@link behindSaves}. */
   #queues: SaveQueue[] = [];
+  /** The preferences as the core last answered or announced them; see {@link setPrefs}. */
+  #stored: Prefs | undefined;
+  /** The changes of preferences the core has not answered yet, oldest first. */
+  #unsaved: PrefsSet[] = [];
   /** Ends when the core has answered the last command sent in its turn. Never rejects. */
   #turns: Promise<void> = Promise.resolve();
   /** Ends when the screen has followed that step. Never rejects. */
@@ -255,14 +259,47 @@ export class AppState {
   }
 
   /**
-   * Changes preferences; the answer is the whole new set. It resolves once the new set is the
-   * window's state, which is at the lift when the answer arrives under the pen.
+   * Changes preferences. The change shows at once, so a second one that starts from what is
+   * shown keeps the first: Stiftart and then Farbe, while the core still saved the Stiftart,
+   * lost it (code review of 23 December 2026). The answer is the whole new set and decides; when
+   * the core refuses, the change goes again and every control shows its stored value, and the
+   * promise rejects for the caller to say so. The theme, the caches and the language follow the
+   * answer only. It resolves once the answer is the window's state, which is at the lift when it
+   * arrives under the pen.
    */
   async setPrefs(patch: PrefsSet): Promise<void> {
     if (!this.backend) return;
     await this.pen.up();
-    const prefs = await this.backend.call('prefs.set', patch);
-    await this.#written(() => this.#applyPrefs(prefs, true));
+    this.#unsaved.push(patch);
+    this.#showPrefs();
+    const over = () => this.#unsaved.splice(this.#unsaved.indexOf(patch), 1);
+    let prefs: Prefs;
+    try {
+      prefs = await this.backend.call('prefs.set', patch);
+    } catch (error) {
+      await this.#written(() => {
+        over();
+        this.#showPrefs();
+      });
+      throw error;
+    }
+    await this.#written(() => {
+      over();
+      this.#applyPrefs(prefs, true);
+    });
+  }
+
+  /** The window's preferences: what the core stores, under the changes it has not answered. */
+  #showPrefs() {
+    if (!this.#stored) return;
+    const prefs: Prefs = { ...this.#stored };
+    for (const patch of this.#unsaved) {
+      const set = Object.entries(patch).filter(
+        ([, value]) => value !== undefined && value !== null,
+      );
+      Object.assign(prefs, Object.fromEntries(set));
+    }
+    this.prefs = prefs;
   }
 
   /**
@@ -503,7 +540,8 @@ export class AppState {
   }
 
   #applyPrefs(prefs: Prefs, fromChange: boolean) {
-    this.prefs = prefs;
+    this.#stored = prefs;
+    this.#showPrefs();
     const store = storage();
     // The theme: cached for the next first paint, applied now.
     const cached: ThemePrefs = {
@@ -536,7 +574,7 @@ export class AppState {
       for (const turn of turns) turn.done();
       await Promise.all(turns.map((turn) => turn.ready));
     }
-    const language = this.prefs?.language;
+    const language = this.#stored?.language;
     if (language && resolveLanguage(language) !== this.#locale) location.reload();
   }
 }

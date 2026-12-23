@@ -10,6 +10,7 @@
   "action_close": "Schließen",
   "action_colour": "Farbe",
   "action_contents": "Inhalt",
+  "action_continue_notes": "Weiterschreiben",
   "action_copy": "Kopieren",
   "action_copy_details": "Details kopieren",
   "action_course_create": "Kurs anlegen",
@@ -48,6 +49,7 @@
   "action_insert": "Hinzufügen",
   "action_insert_menu": "Hinzufügen…",
   "action_invite": "Einladen",
+  "action_lecture_new": "Neue Vorlesung",
   "action_lecture_start": "Vorlesung starten",
   "action_lecture_trash": "Vorlesung in den Papierkorb",
   "action_lectures_newer": "Neuere zeigen",
@@ -232,7 +234,7 @@
   "error_pdf_not_pdf_body": "Paigares importiert hier nur PDFs.",
   "error_pdf_save": "Paigares konnte die Seiten nicht speichern. Es wurde nichts hinzugefügt.",
   "error_pdf_save_way": "Gib Speicher frei und versuche es erneut.",
-  "error_pdf_too_large": "Die PDF ist zu groß",
+  "error_pdf_too_large": "Die PDF ist zu groß.",
   "error_pdf_too_large_pages": "Die PDF hat {pages} Seiten, erlaubt sind {limit}.",
   "error_pdf_too_large_size": "Die PDF hat {size}, erlaubt sind {limit}.",
   "error_pdf_too_large_way": "Teile die PDF in kleinere Dateien.",
@@ -247,7 +249,7 @@
   "error_title_empty": "Gib dem Kurs einen Namen.",
   "error_title_invalid": "Der Name enthält Zeichen, die nicht erlaubt sind. Entferne Tabulatoren und Zeilenumbrüche.",
   "error_title_too_long": "Der Name ist zu lang. Erlaubt sind höchstens {max} Zeichen.",
-  "export_all": "Alles exportieren",
+  "export_all": "Alle Seiten",
   "export_count": [
     {
       "declarations": ["input total", "input selected", "local totalPlural = total: plural"],
@@ -268,18 +270,17 @@
   "export_ink_pdf": "Handschrift-PDF",
   "export_ink_pdf_hint": "Deine Tinte auf dem Papier, Folien darunter.",
   "export_latex": "LaTeX-Projekt",
-  "export_latex_hint": "ZIP mit den LaTeX-Dateien, kompiliert auf Overleaf.",
+  "export_latex_hint": "ZIP mit LaTeX-Dateien für Overleaf.",
   "export_none_selected": "Wähle mindestens eine Seite.",
-  "export_page_selected": "Seite {number}, ausgewählt",
   "export_pages": "Seiten",
   "export_png": "Bild (PNG)",
   "export_png_hint": "Eine Bilddatei pro Seite.",
   "export_progress": "Seite {done} von {total}",
   "export_progress_title": "{section} exportieren",
-  "export_starting": "Export startet",
   "export_study_pdf": "Lern-PDF",
-  "export_study_pdf_hint": "Reinschrift mit Gliederung. Ungeprüftes erscheint als Handschrift.",
+  "export_study_pdf_hint": "Reinschrift mit Gliederung.",
   "export_title": "{section} exportieren",
+  "export_title_loading": "Exportieren",
   "export_unchecked": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],
@@ -461,7 +462,7 @@
   "pdf_choose_course_title": "In welchen Kurs?",
   "pdf_drop_course": "PDF hier ablegen: neue Vorlesung",
   "pdf_drop_lecture": "PDF hier ablegen: in Vorlesung {number}",
-  "pdf_drop_library": "PDF hier ablegen",
+  "pdf_drop_library": "PDF hier ablegen, dann Kurs wählen",
   "pdf_import_label": "PDF-Import",
   "pdf_no_text": "Die PDF enthält keinen Text. Die Suche findet darin nichts.",
   "pdf_opening": "PDF wird geöffnet",
@@ -489,6 +490,13 @@
     }
   ],
   "purge_title": "„{name}“ endgültig löschen?",
+  "reader_auto": "Automatisch",
+  "reader_no_model": "Zum Lesen fehlt das Modell {model} ({size}).",
+  "reader_nobody": "Deine Handschrift wird nicht gelesen.",
+  "reader_off": "Aus",
+  "reader_ready": "Dieses Gerät liest mit {model}.",
+  "reader_ready_server": "Der Heimserver liest mit {model}.",
+  "reader_starting": "Das Modell startet.",
   "reading_pending": "Wird gelesen …",
   "reading_unsure": "Lesart unsicher",
   "review_count": [
@@ -534,6 +542,7 @@
   "settings_language": "Sprache",
   "settings_load_error": "Deine Notizen sind auf diesem Gerät sicher.",
   "settings_pen_helper": "Linux-Stifthelfer",
+  "settings_reader": "Handschrift lesen",
   "settings_save_error": "Die Einstellung ließ sich nicht speichern. Versuche es erneut.",
   "settings_title": "Einstellungen",
   "settings_writing": "Schreiben",
@@ -578,8 +587,8 @@
       "declarations": ["input count", "input number", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "{count} Seite in Vorlesung {number}",
-        "countPlural=other": "{count} Seiten in Vorlesung {number}"
+        "countPlural=one": "{count} Seite eingefügt",
+        "countPlural=other": "{count} Seiten eingefügt"
       }
     }
   ],

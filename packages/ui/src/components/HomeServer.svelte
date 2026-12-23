@@ -170,7 +170,12 @@
     <p class="line">{statusLine}</p>
 
     {#if standing === 'none' || standing === 'revoked'}
-      <a class="entry" href={hashOf({ name: 'pair' })} data-action={connect.id} data-place="row">
+      <a
+        class="screen-frame entry"
+        href={hashOf({ name: 'pair' })}
+        data-action={connect.id}
+        data-place="row"
+      >
         <span class="entry-label">{labelOf(connect, locale)}</span>
         <span class="chevron"><Icon name="chevron-right" /></span>
       </a>
@@ -189,7 +194,7 @@
     {:else if online}
       <button
         type="button"
-        class="entry"
+        class="screen-frame entry"
         data-action={pair.id}
         data-place="row"
         aria-haspopup="dialog"
@@ -205,7 +210,7 @@
       {#if devices.failed}
         <p class="line">{m.devices_offline()}</p>
       {:else if devices.data}
-        <ul bind:this={list} class="devices" aria-labelledby="{uid}-devices">
+        <ul bind:this={list} class="screen-frame devices" aria-labelledby="{uid}-devices">
           {#each devices.data as device, index (device.id)}
             <li class="device">
               {#if online}
@@ -233,7 +238,7 @@
           {/each}
         </ul>
       {:else if devices.slow}
-        <div class="devices skeleton" aria-hidden="true"></div>
+        <div class="screen-frame skeleton" aria-hidden="true"></div>
       {/if}
     {/if}
   {:else if status.slow}
@@ -286,17 +291,15 @@
     color: var(--text-muted);
   }
 
-  /* An entry row: the whole row is the target, a chevron says it leads on (as the pen rows). */
+  /* An entry row: the whole row is the target, a chevron says it leads on (as the pen rows). It
+     and the devices stand in the lists' own frame (base.css), as Stift and Textmarker do. */
   .entry {
     display: flex;
     align-items: center;
     gap: var(--space-16);
     width: 100%;
     min-height: var(--row-one-line);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-control);
     padding: 0 var(--space-8) 0 var(--space-16);
-    background: var(--surface);
     color: var(--text);
     font: var(--type-label);
     text-align: start;
@@ -326,11 +329,9 @@
 
   .devices {
     margin-inline: 0;
+    margin-bottom: 0;
     padding: 0;
     list-style: none;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-control);
-    background: var(--surface);
   }
 
   .device + .device {
@@ -369,16 +370,6 @@
     position: absolute;
     inset: 0;
     border-radius: inherit;
-  }
-
-  .device:first-child {
-    border-start-start-radius: var(--radius-control);
-    border-start-end-radius: var(--radius-control);
-  }
-
-  .device:last-child {
-    border-end-start-radius: var(--radius-control);
-    border-end-end-radius: var(--radius-control);
   }
 
   /* The ring goes around the row, the area the button covers. */
@@ -426,8 +417,7 @@
   .skeleton {
     height: calc(var(--row-two-line) * 2);
     border-color: transparent;
-    background: var(--border);
-    opacity: 0.5;
+    background: var(--skeleton);
   }
 
   .skeleton-line {
@@ -435,6 +425,6 @@
     width: 60%;
     height: var(--space-12);
     border-radius: var(--space-4);
-    background: var(--border);
+    background: var(--skeleton);
   }
 </style>

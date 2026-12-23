@@ -12,6 +12,7 @@ import {
   type ApiEvent,
   type Backend,
   type OpName,
+  type Pen,
   type Req,
   type Res,
   type Topic,
@@ -187,6 +188,41 @@ describe('AppState', () => {
   });
 });
 
+// Design round and code review of 23 December 2026: a refused `prefs.set` left the control on the
+// refused choice, and Stiftart then Farbe lost the Stiftart while it was still being saved.
+describe('changes of the preferences', () => {
+  it('keeps the first of two quick changes', async () => {
+    const core = new Staged();
+    const app = new AppState();
+    await app.start(core, 'en', THEMES);
+    core.hold('prefs.set');
+    // What the Stift's editor does: each change starts from the Stift that is shown.
+    const kind = app.setPrefs({ pen: { ...(app.prefs?.pen as Pen), kind: 'pencil' } });
+    await tick();
+    const ink = app.setPrefs({ pen: { ...(app.prefs?.pen as Pen), ink: 'red' } });
+    await tick();
+    expect(app.prefs?.pen).toMatchObject({ kind: 'pencil', ink: 'red' });
+    core.release('prefs.set');
+    await Promise.all([kind, ink]);
+    expect(app.prefs?.pen).toMatchObject({ kind: 'pencil', ink: 'red' });
+    expect((await core.call('prefs.get', {})).pen).toMatchObject({ kind: 'pencil', ink: 'red' });
+  });
+
+  it('shows the stored value again when the core refuses', async () => {
+    const core = new Staged();
+    const app = new AppState();
+    await app.start(core, 'en', THEMES);
+    core.fail('prefs.set', 1);
+    const set = app.setPrefs({ handedness: 'left' });
+    await expect(set).rejects.toBeInstanceOf(BackendError);
+    expect(app.prefs?.handedness).toBe('right');
+    // The next change goes through and does not bring the refused one back.
+    await app.setPrefs({ finger_mode: 'on' });
+    expect(app.prefs?.handedness).toBe('right');
+    expect(app.prefs?.finger_mode).toBe('on');
+  });
+});
+
 describe('AppState and the pen (CLAUDE.md §3: pen down means no state write)', () => {
   it('takes what the core announces during a stroke at the lift, in the order it came', async () => {
     const storage = stubStorage();
@@ -254,22 +290,54 @@ describe('AppState and the pen (CLAUDE.md §3: pen down means no state write)', 
   });
 
   it('holds the answer of setPrefs that arrives under the pen until the lift', async () => {
+    const storage = stubStorage();
     const core = new Staged();
     const app = new AppState();
     await app.start(core, 'en', THEMES);
+    const theme = () => document.documentElement.dataset['theme'];
     core.hold('prefs.set');
     let done = false;
-    const set = app.setPrefs({ handedness: 'left' }).then(() => (done = true));
+    const set = app.setPrefs({ appearance: 'dark' }).then(() => (done = true));
     await tick();
+    const cached = new Map(storage);
     // The person writes on; the answer comes in the middle of the stroke.
     app.pen.set(true);
+    const before = app.prefs;
     core.release('prefs.set');
     await tick();
-    expect(app.prefs?.handedness).toBe('right');
+    expect(app.prefs).toBe(before);
+    expect(theme()).toBe('paigares-light');
+    expect(new Map(storage)).toEqual(cached);
     expect(done).toBe(false);
     app.pen.set(false);
     await set;
+    expect(app.prefs?.appearance).toBe('dark');
+    expect(theme()).toBe('paigares-dark');
+  });
+
+  it('holds a refusal of setPrefs that arrives under the pen until the lift', async () => {
+    const core = new Staged();
+    const app = new AppState();
+    await app.start(core, 'en', THEMES);
+    let refuse = () => {};
+    const inner = core.call.bind(core);
+    core.call = ((name: OpName, args: never) =>
+      name === 'prefs.set'
+        ? new Promise((_, reject) => (refuse = () => reject(new Error('disk'))))
+        : inner(name, args)) as typeof core.call;
+    let refused = false;
+    const set = app.setPrefs({ handedness: 'left' }).catch(() => (refused = true));
+    await tick();
     expect(app.prefs?.handedness).toBe('left');
+    app.pen.set(true);
+    refuse();
+    await tick();
+    expect(app.prefs?.handedness).toBe('left');
+    expect(refused).toBe(false);
+    app.pen.set(false);
+    await set;
+    expect(app.prefs?.handedness).toBe('right');
+    expect(refused).toBe(true);
   });
 
   it('sends no preference to the core while the pen is down', async () => {
