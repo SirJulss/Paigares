@@ -103,7 +103,7 @@ show a parked stroke twice are held back while the pen is down and applied at th
   tiles off the screen that were on it longest ago are removed. Tiles on the screen never are,
   and while the tiles of a new zoom are still hidden, the old tiles that are on screen, or were
   when the zoom began, stay whatever the budget says: they are all the person sees until the
-  switch (review of PR #100, finding 7; `tiles-zoom.test.ts` measures cover and bytes). Hidden
+  switch (review of PR 100, finding 7; `tiles-zoom.test.ts` measures cover and bytes). Hidden
   tiles of a zoom that was left before it was painted go at once.
 - **Paper** is painted into the tiles with one-pixel rules on whole device pixels. Each page also
   has a plain element in the paper colour under the tiles, so paper shows before the first tile.

@@ -106,7 +106,7 @@ let openDocuments = 0;
  * the document about to open. pdf.js draws a document in a worker only when it finds one that
  * no other open document uses (`GlobalWorkerOptions.rendererPorts`: "one document per worker");
  * with a single worker the second PDF of a lecture, and every slide while an import still held
- * its file, was drawn on the main thread (review of PR #100, finding 12). A renderer worker
+ * its file, was drawn on the main thread (review of PR 100, finding 12). A renderer worker
  * only where OffscreenCanvas can draw; pdf.js falls back to the main thread by itself when it
  * cannot use one.
  */
@@ -270,7 +270,7 @@ export class PdfDocument {
   /**
    * Gives back what pdf.js holds for a page once it was used: its operator list and its decoded
    * images, megabytes per slide. Without this they stayed for every slide ever viewed until
-   * the PDF closed (review of PR #100, finding 13). pdf.js refuses while the page is still
+   * the PDF closed (review of PR 100, finding 13). pdf.js refuses while the page is still
    * being drawn for someone else, and cleans up when that one is done here.
    */
   #done(page: PDFPageProxy): void {
