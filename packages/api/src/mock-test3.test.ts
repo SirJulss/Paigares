@@ -705,6 +705,7 @@ describe('scenarios of the panel', () => {
       'export-typesetfail',
       'export-writefail',
       'latex-invalid',
+      'model-fail',
       'no-download',
       'no-model',
       'no-reader',
