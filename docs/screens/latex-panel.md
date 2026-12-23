@@ -59,7 +59,7 @@ The plan's flow: "Lesart korrigieren: Block → Alternative, sonst Bearbeiten �
 
    **What is typed is not lost:** a draft belongs to its block. It survives a reading that changes elsewhere, a line that joins its paragraph, another block opened, the panel closed and the lecture left, until Übernehmen or Abbrechen ends it or the window closes. A closed block with a draft says "Änderung noch nicht gespeichert".
 4. **Saved:** the block shows the corrected reading, no underline, and counts as confirmed. Rückgängig (Mod+Z, the editor's journal) takes the correction back, and the question stands again. An entry with "3×" is decided at once: a correction is the core's step for the first block and its `reading.correct_same` for the others when these are all the course has, else one step per block; a confirmation is one step per block. Rückgängig goes back over these steps one by one.
-5. **Same mistake elsewhere** (plan, v1: "Gleiche Fehllesungen im Kurs korrigiert ein Tipp auf einmal"): if the course has more blocks with the same wrong reading, a row under the saved block offers "Auch die 4 gleichen Lesarten im Kurs korrigieren", one tap, one journal step. The offer goes when the correction is undone.
+5. **Same mistake elsewhere** (plan, v1: "Gleiche Fehllesungen im Kurs korrigiert ein Tipp auf einmal"): if the course has more blocks with the same wrong reading, a row under the saved block offers "Auch die 4 gleichen Lesarten im Kurs korrigieren", one tap, one journal step. The offer comes into view when the panel is too low to show it, and like the readings it takes no tap for 600 ms after the decision. It goes when the correction is undone.
 
 Confirming and correcting change no ink (P2). A correction whose strokes change later stays, with the hint "Handschrift seit deiner Korrektur geändert" in the check list (architecture §4.5).
 
@@ -108,7 +108,7 @@ Skills: `ui-ux-behaves:ui-ux` with `ui-ux-dialog` (`dialog.sidePanel`), `ui-ux-p
 | | `page.ready` | blocks assembled | the document |
 | | `page.error` | assembling failed | "Die Reinschrift lässt sich gerade nicht zeigen. Deine Handschrift ist sicher." with Erneut versuchen |
 | Reader | `status.blocked` | no reader on "Automatisch", or reading is "Aus" | one row at the top: "Kein Gerät liest deine Handschrift gerade. Die Blöcke warten." with Einstellungen öffnen, which leads to the row "Handschrift lesen" there and focuses it; unread blocks show their ink |
-| | `status.hint` | the model is not installed on this device and it would read | "Zum Lesen braucht dieses Gerät ein Modell." with "Modell laden ({size})" (`reader.download`); size from `models/manifest.toml`. A core that cannot do it yet answers `not_implemented` with the command in `instead` (`docs/api/test3.md` §3): only then the row shows the command as the core names it, says that the folder of Paigares goes behind it with `--data`, and offers "Befehl kopieren". Any other failure: "Das Modell ließ sich nicht laden. Versuche es erneut." Back in the window, the panel asks again and the row goes |
+| | `status.hint` | the model is not installed on this device and it would read | "Zum Lesen braucht dieses Gerät ein Modell." with "Modell laden ({size})" (`reader.download`); size from `models/manifest.toml`. When the last download ended early, the row says why (`no_model.error`: no connection, no room with the sizes, a damaged file, not writable) with Erneut versuchen, which goes on where it stopped. A device that cannot load it (no `curl`, a phone) answers `not_implemented` with the command in `instead` (`docs/api/test3.md` §3): only then the row shows the command as the core names it, says that the folder of Paigares goes behind it with `--data`, and offers "Befehl kopieren". Any other failure: "Das Modell ließ sich nicht laden. Versuche es erneut." Back in the window, the panel asks again and the row goes |
 | | `status.offline` | the home server reads and is unreachable | "Der Heimserver ist nicht erreichbar. Die Blöcke werden gelesen, sobald er antwortet." No retry button: reading resumes on its own |
 | Block | `block.reading` | a job runs | the ink crop with a quiet dot; no spinner |
 | | `block.uncertain` | a token below the threshold | dotted underline in the warning colour, also marked for screen readers ("unsicher") |
@@ -160,8 +160,9 @@ Skills: `design:ux-copy`, then `unslop:unslop` on both languages. Proposed keys 
 | `action_open_settings` | Einstellungen öffnen | Open settings | |
 | `typeset_model_needed` | Zum Lesen braucht dieses Gerät ein Modell. | To read, this device needs a model. | with the button |
 | `action_model_download` | Modell laden ({size}) | Download model ({size}) | |
-| `typeset_model_manual` | Das geht hier noch nicht. Lade das Modell im Terminal mit diesem Befehl und gib dahinter mit --data den Ordner von Paigares an: | This can’t be done here yet. Download the model in a terminal with this command, and name the Paigares folder after it with --data: | with the command of the core; the UI knows no path (ADR-0017) |
+| `typeset_model_manual` | Paigares kann das Modell hier nicht selbst laden. Lade es im Terminal mit diesem Befehl und gib dahinter mit --data den Ordner von Paigares an: | Paigares can’t download the model here itself. Download it in a terminal with this command, and name the Paigares folder after it with --data: | with the command of the core; the UI knows no path (ADR-0017) |
 | `action_copy_command`, `command_copied` | Befehl kopieren, Befehl kopiert | Copy command, Command copied | the button, before and after |
+| `error_model_network`, `_space`, `_hash`, `_write` | as in `packages/i18n/messages` | | why the last download ended; with `action_retry` |
 | `typeset_model_failed` | Das Modell ließ sich nicht laden. Versuche es erneut. | The model could not be downloaded. Try again. | |
 | `block_slide` | Folie {number} | Slide {number} | the slide's name for screen readers; the number is the PDF page |
 | `typeset_server_offline` | Der Heimserver ist nicht erreichbar. Die Blöcke werden gelesen, sobald er antwortet. | The home server can’t be reached. The blocks will be read once it answers. | |
@@ -240,6 +241,7 @@ Keyboard scope: 1–3, E, J and K (next and previous block), Enter and Esc act o
 | Loading | `latency=1500` | `latex-panel-loading` |
 | No reader | `?mock=no-reader` | `latex-panel-no-reader` |
 | Model needed | `?mock=no-model` | `latex-panel-model` |
+| The download broke off | `?mock=model-fail`, Modell laden | `latex-panel-model-fail` |
 | Model needed, the core names a command | `?mock=no-download`, Modell laden | `latex-panel-model-command` |
 | Home server offline | `?mock=reader-offline` | `latex-panel-offline` |
 | Error | `?mock=typeset-fail` | `latex-panel-error` |

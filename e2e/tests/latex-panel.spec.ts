@@ -365,6 +365,8 @@ test.describe('correcting (criteria 4, 5, 6, 8)', () => {
     await panelOf(page).locator('li.expanded [data-action="block.alt"]').first().click();
     const offer = panelOf(page).locator('[data-action="block.sameFix"]');
     await expect(offer).toHaveText('Auch die 2 gleichen Lesarten im Kurs korrigieren');
+    // It may come where the finger still is, so for 600 ms after the decision it takes no tap.
+    await page.waitForTimeout(700);
     await offer.click();
     await expect.poll(() => toCheckOf(page, lecture)).toBe(before - 3);
     await expect(panelOf(page).locator('[aria-live="polite"]')).toHaveText(
@@ -736,6 +738,22 @@ test.describe('medium and compact (criterion 11)', () => {
     });
   }
 
+  test('700 × 900: the offer of the same fix comes into view after a correction', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 700, height: 900 });
+    await openLectureToCheck(page);
+    await openPanel(page);
+    const face = panelOf(page).locator('button[data-block]').nth(3);
+    await face.click();
+    // The open block fills the low panel; its end, where the offer stands, is below the edge.
+    await face.evaluate((el) => el.scrollIntoView({ block: 'start' }));
+    await page.keyboard.press('1');
+    const offer = panelOf(page).locator('[data-action="block.sameFix"]');
+    await expect(offer).toHaveText('Auch die 2 gleichen Lesarten im Kurs korrigieren');
+    await expect(offer).toBeInViewport({ ratio: 1 });
+  });
+
   test('800 × 1280: the pen writes above the panel', async ({ page, browserName }) => {
     test.skip(browserName !== 'chromium', 'pen input through CDP');
     await page.setViewportSize({ width: 800, height: 1280 });
@@ -833,7 +851,7 @@ test.describe('the reader and the states (criterion 12)', () => {
     await expect(panelOf(page).locator('li[data-status="unread"]')).toHaveCount(0);
   });
 
-  test('a core that cannot load it yet: the command, with a button that copies it', async ({
+  test('a device that cannot load it: the command, with a button that copies it', async ({
     page,
     context,
     browserName,
@@ -855,7 +873,47 @@ test.describe('the reader and the states (criterion 12)', () => {
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('paigares models fetch');
   });
 
-  test('a download that fails says so and can be tried again', async ({ page }) => {
+  test('a download that breaks off says why, and goes on where it stopped', async ({ page }) => {
+    await openLectureToCheck(page, 'mock=model-fail');
+    await openPanel(page);
+    const row = panelOf(page).locator('[role="status"]');
+    await row.getByRole('button', { name: /^Modell laden/ }).click();
+    await expect(row).toContainText('Das Modell wird geladen');
+    // The button is gone; the keyboard stays in the panel, and only the start is announced.
+    await expect(panelOf(page)).toBeFocused();
+    await expect(row).toHaveAttribute('aria-live', 'off');
+    await expect(row).toContainText('Prüfe deine Internetverbindung');
+    await expect(row).not.toHaveAttribute('aria-live');
+    await row.getByRole('button', { name: 'Erneut versuchen' }).click();
+    await expect(row).toContainText('Das Modell wird geladen: 776 MB von 1,6 GB.');
+    await expect(row).toHaveCount(0, { timeout: 5000 });
+    await expect(panelOf(page).locator('li[data-status="unread"]')).toHaveCount(0);
+  });
+
+  test('no room for the model: how much it needs', async ({ page }) => {
+    await openLectureToCheck(page, 'mock=no-model');
+    await openPanel(page);
+    const row = panelOf(page).locator('[role="status"]');
+    await expect(row).toBeVisible();
+    await answer(page, 'reader.status', {
+      state: 'no_model',
+      model: 'qwen3-vl-2b-q4',
+      size: 1_552_463_168,
+      error: {
+        code: 'storage_full',
+        msg_key: 'error.model_space',
+        params: { needed: 1_820_000_000, free: 640_000_000 },
+        retryable: true,
+      },
+    });
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(row).toContainText(
+      'Das Modell braucht 1,8 GB freien Speicher, auf diesem Gerät sind es 640 MB.',
+    );
+    await expect(row.getByRole('button', { name: 'Erneut versuchen' })).toBeVisible();
+  });
+
+  test('a download that cannot start says so and can be tried again', async ({ page }) => {
     await openLectureToCheck(page, 'mock=no-model');
     await openPanel(page);
     await probe(page, { refuse: ['reader.download'] });
