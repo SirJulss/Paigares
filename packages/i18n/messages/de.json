@@ -1,6 +1,7 @@
 {
   "$schema": "https://inlang.com/schema/inlang-message-format",
   "action_accept_reading": "Übernehmen",
+  "action_confirm_reading": "Stimmt so",
   "action_board_photo": "Tafel fotografieren",
   "action_cancel": "Abbrechen",
   "action_check_reading": "Prüfen",
@@ -269,7 +270,7 @@
   "pair_connecting_short": "Verbindet …",
   "pair_courses_from_server": "Die Kurse deines Heimservers kommen auf dieses Gerät.",
   "pair_courses_hint": "Danach hast du sie auf jedem Gerät.",
-  "pair_done_next": "Das läuft im Hintergrund weiter. Dieses Gerät steht jetzt unter Einstellungen\u00a0›\u00a0Heimserver.",
+  "pair_done_next": "Das läuft im Hintergrund weiter. Dieses Gerät steht jetzt unter Einstellungen › Heimserver.",
   "pair_done_title": "Verbunden mit {name}",
   "pair_done_upload": [
     {
@@ -292,7 +293,7 @@
       }
     }
   ],
-  "pair_intro": "Adresse und Code zeigt ein verbundenes Gerät unter Einstellungen\u00a0›\u00a0Heimserver\u00a0› Weiteres Gerät koppeln, den ersten Code {command} auf dem Heimserver.",
+  "pair_intro": "Adresse und Code zeigt ein verbundenes Gerät unter Einstellungen › Heimserver › Weiteres Gerät koppeln, den ersten Code {command} auf dem Heimserver.",
   "pair_link_copied": "Koppel-Link kopiert",
   "pair_show_address_label": "Adresse",
   "pair_show_code_label": "Code",
@@ -300,7 +301,7 @@
   "pair_show_expired": "Der Code ist abgelaufen.",
   "pair_show_local": "Vorerst kann sich nur Paigares auf diesem Computer verbinden.",
   "pair_show_local_next": "Andere Geräte kommen über Tailscale mit https:// dazu, sobald eine spätere Version von Paigares das annimmt.",
-  "pair_show_paste_hint": "Öffne auf dem neuen Gerät Einstellungen\u00a0›\u00a0Heimserver\u00a0› Mit Heimserver verbinden. Gib dort Adresse und Code ein oder füge den Koppel-Link ein.",
+  "pair_show_paste_hint": "Öffne auf dem neuen Gerät Einstellungen › Heimserver › Mit Heimserver verbinden. Gib dort Adresse und Code ein oder füge den Koppel-Link ein.",
   "pair_show_title": "Weiteres Gerät koppeln",
   "pair_show_valid": "Gilt bis {time}",
   "pair_title": "Mit Heimserver verbinden",
@@ -499,14 +500,39 @@
       }
     }
   ],
+  "typeset_left": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "1 offen",
+        "countPlural=other": "{count} offen"
+      }
+    }
+  ],
+  "typeset_same_readings": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "1 Lesart",
+        "countPlural=other": "{count} gleiche Lesarten"
+      }
+    }
+  ],
+  "typeset_on_pages": "Seiten {pages}",
   "typeset_all_blocks": "Alle Blöcke",
   "typeset_nothing_to_check": "Nichts mehr zu prüfen.",
   "typeset_empty": "Noch nichts zu lesen. Schreib auf die Seite, die Reinschrift folgt.",
   "typeset_error": "Die Reinschrift lässt sich gerade nicht zeigen. Deine Handschrift ist sicher.",
   "typeset_no_reader": "Kein Gerät liest deine Handschrift gerade. Die Blöcke warten.",
   "action_open_settings": "Einstellungen öffnen",
-  "typeset_model_needed": "Zum Lesen braucht dieses Gerät ein Modell ({size}). Lade es im Terminal mit diesem Befehl:",
-  "typeset_model_command": "paigares models fetch --data <Datenordner>",
+  "typeset_model_needed": "Zum Lesen braucht dieses Gerät ein Modell.",
+  "typeset_model_manual": "Das geht hier noch nicht. Lade das Modell im Terminal mit diesem Befehl und gib dahinter mit --data den Ordner von Paigares an:",
+  "action_model_download": "Modell laden ({size})",
+  "action_copy_command": "Befehl kopieren",
+  "command_copied": "Befehl kopiert",
+  "typeset_model_failed": "Das Modell ließ sich nicht laden. Versuche es erneut.",
   "typeset_model_loading": "Das Modell wird geladen: {done} von {size}.",
   "typeset_server_offline": "Der Heimserver ist nicht erreichbar. Die Blöcke werden gelesen, sobald er antwortet.",
   "typeset_blocks_label": "Blöcke",
@@ -517,6 +543,7 @@
   "block_ink": "Handschrift dieses Blocks",
   "block_slide": "Folie {number}",
   "block_alternatives": "Andere Lesarten",
+  "block_draft": "Änderung noch nicht gespeichert",
   "action_edit_latex": "LaTeX bearbeiten",
   "action_read_again": "Erneut lesen",
   "action_block_next": "Nächster Block",
@@ -524,6 +551,7 @@
   "latex_field_label": "LaTeX dieses Blocks",
   "latex_preview_label": "Vorschau",
   "error_correction_save": "Die Korrektur ließ sich nicht speichern. Versuche es erneut.",
+  "error_read_again": "Der Block ließ sich nicht neu lesen. Versuche es erneut.",
   "error_reading_changed": "Die Lesart hat sich inzwischen geändert. Prüfe sie noch einmal.",
   "same_fix_offer": [
     {
@@ -535,8 +563,26 @@
       }
     }
   ],
-  "typeset_corrected": "Lesart korrigiert.",
-  "typeset_accepted": "Lesart übernommen.",
+  "typeset_corrected": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Lesart korrigiert.",
+        "countPlural=other": "{count} Lesarten korrigiert."
+      }
+    }
+  ],
+  "typeset_accepted": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Lesart bestätigt.",
+        "countPlural=other": "{count} Lesarten bestätigt."
+      }
+    }
+  ],
   "typeset_fixed_same": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],
@@ -548,6 +594,7 @@
     }
   ],
   "correction_ink_changed": "Handschrift seit deiner Korrektur geändert",
+  "latex_error_empty": "Das Feld ist leer. Schreib, was hier steht, oder brich ab.",
   "latex_error_unclosed": "In Zeile {line} fehlt eine schließende Klammer.",
   "latex_error_extra_brace": "In Zeile {line} steht eine schließende Klammer zu viel.",
   "latex_error_unknown_command": "In Zeile {line} steht ein unbekannter Befehl: {name}",

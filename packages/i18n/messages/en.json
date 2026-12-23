@@ -1,6 +1,7 @@
 {
   "$schema": "https://inlang.com/schema/inlang-message-format",
   "action_accept_reading": "Accept",
+  "action_confirm_reading": "Looks right",
   "action_board_photo": "Photograph board",
   "action_cancel": "Cancel",
   "action_check_reading": "Check",
@@ -269,7 +270,7 @@
   "pair_connecting_short": "Connecting…",
   "pair_courses_from_server": "The courses on your home server will come to this device.",
   "pair_courses_hint": "After that you have them on every device.",
-  "pair_done_next": "This carries on in the background. This device is now listed under Settings\u00a0›\u00a0Home\u00a0server.",
+  "pair_done_next": "This carries on in the background. This device is now listed under Settings › Home server.",
   "pair_done_title": "Connected to {name}",
   "pair_done_upload": [
     {
@@ -292,7 +293,7 @@
       }
     }
   ],
-  "pair_intro": "A connected device shows the address and the code under Settings\u00a0›\u00a0Home\u00a0server\u00a0› Pair another device; {command} on the home server prints the first code.",
+  "pair_intro": "A connected device shows the address and the code under Settings › Home server › Pair another device; {command} on the home server prints the first code.",
   "pair_link_copied": "Pairing link copied",
   "pair_show_address_label": "Address",
   "pair_show_code_label": "Code",
@@ -300,7 +301,7 @@
   "pair_show_expired": "The code has expired.",
   "pair_show_local": "For now only Paigares on this computer can connect.",
   "pair_show_local_next": "Other devices join through Tailscale with https:// once a later version of Paigares accepts it.",
-  "pair_show_paste_hint": "On the new device, open Settings\u00a0›\u00a0Home\u00a0server\u00a0› Connect to home server. Enter the address and the code there, or paste the pairing link.",
+  "pair_show_paste_hint": "On the new device, open Settings › Home server › Connect to home server. Enter the address and the code there, or paste the pairing link.",
   "pair_show_title": "Pair another device",
   "pair_show_valid": "Valid until {time}",
   "pair_title": "Connect to home server",
@@ -499,14 +500,39 @@
       }
     }
   ],
+  "typeset_left": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "1 left",
+        "countPlural=other": "{count} left"
+      }
+    }
+  ],
+  "typeset_same_readings": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "1 reading",
+        "countPlural=other": "{count} identical readings"
+      }
+    }
+  ],
+  "typeset_on_pages": "Pages {pages}",
   "typeset_all_blocks": "All blocks",
   "typeset_nothing_to_check": "Nothing left to check.",
   "typeset_empty": "Nothing to read yet. Write on the page and the typeset text follows.",
   "typeset_error": "The typeset view can’t be shown right now. Your handwriting is safe.",
   "typeset_no_reader": "No device is reading your handwriting right now. The blocks are waiting.",
   "action_open_settings": "Open settings",
-  "typeset_model_needed": "To read, this device needs a model ({size}). Download it in a terminal with this command:",
-  "typeset_model_command": "paigares models fetch --data <data folder>",
+  "typeset_model_needed": "To read, this device needs a model.",
+  "typeset_model_manual": "This can’t be done here yet. Download the model in a terminal with this command, and name the Paigares folder after it with --data:",
+  "action_model_download": "Download model ({size})",
+  "action_copy_command": "Copy command",
+  "command_copied": "Command copied",
+  "typeset_model_failed": "The model could not be downloaded. Try again.",
   "typeset_model_loading": "Downloading the model: {done} of {size}.",
   "typeset_server_offline": "The home server can’t be reached. The blocks will be read once it answers.",
   "typeset_blocks_label": "Blocks",
@@ -517,6 +543,7 @@
   "block_ink": "Handwriting of this block",
   "block_slide": "Slide {number}",
   "block_alternatives": "Other readings",
+  "block_draft": "Change not saved yet",
   "action_edit_latex": "Edit LaTeX",
   "action_read_again": "Read again",
   "action_block_next": "Next block",
@@ -524,6 +551,7 @@
   "latex_field_label": "LaTeX of this block",
   "latex_preview_label": "Preview",
   "error_correction_save": "The correction could not be saved. Try again.",
+  "error_read_again": "The block could not be read again. Try again.",
   "error_reading_changed": "The reading has changed meanwhile. Check it again.",
   "same_fix_offer": [
     {
@@ -535,8 +563,26 @@
       }
     }
   ],
-  "typeset_corrected": "Reading corrected.",
-  "typeset_accepted": "Reading accepted.",
+  "typeset_corrected": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Reading corrected.",
+        "countPlural=other": "{count} readings corrected."
+      }
+    }
+  ],
+  "typeset_accepted": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Reading confirmed.",
+        "countPlural=other": "{count} readings confirmed."
+      }
+    }
+  ],
   "typeset_fixed_same": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],
@@ -548,6 +594,7 @@
     }
   ],
   "correction_ink_changed": "Handwriting changed since your correction",
+  "latex_error_empty": "The field is empty. Write what is on the page, or cancel.",
   "latex_error_unclosed": "A closing bracket is missing in line {line}.",
   "latex_error_extra_brace": "Line {line} has one closing brace too many.",
   "latex_error_unknown_command": "Line {line} has an unknown command: {name}",

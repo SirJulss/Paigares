@@ -13,6 +13,7 @@ import type {
   PageRect,
   StrokeId,
 } from '@paigares/api';
+import type { SourceKind } from '@paigares/preview';
 
 /**
  * Paints a rectangle of a page with its ink (the ink engine's `crop`); with a `slide`, over the
@@ -58,6 +59,17 @@ export function checkList(blocks: readonly Block[]): Block[] {
 /** Whether blocks of this type hold one formula: their source is LaTeX, not text with `$…$`. */
 export function isMath(blockType: BlockType): boolean {
   return blockType === 'math' || blockType === 'derivation' || blockType === 'matrix';
+}
+
+/** Whether blocks of this type hold program code: no formulas, every line and space as written. */
+export function isCode(blockType: BlockType): boolean {
+  return blockType === 'code' || blockType === 'pseudocode';
+}
+
+/** How the source of a block of this type is written. */
+export function sourceKind(blockType: BlockType): SourceKind {
+  if (isMath(blockType)) return 'math';
+  return isCode(blockType) ? 'code' : 'text';
 }
 
 /**
@@ -110,9 +122,127 @@ export function paragraphsOf(blocks: readonly Block[]): Block[][] {
   return out;
 }
 
-/** Whether a block can be corrected: it has handwriting behind it, and it is no slide. */
-export function correctable(block: Block): boolean {
+/** Whether the person may say what a block is ("Lesen als…"): it is handwriting, no slide. */
+export function typable(block: Block): boolean {
   return block.strokes.length > 0 && block.content.kind !== 'slide';
+}
+
+/**
+ * The types that stay handwriting: nothing reads them, so they have no text to correct
+ * (`region_kind` in crates/geom answers `None` for them).
+ */
+const DRAWN: ReadonlySet<BlockType> = new Set<BlockType>([
+  'automaton',
+  'flowchart',
+  'uml_class',
+  'tree',
+  'graph',
+  'plot',
+  'figure',
+  'sketch',
+  'rule',
+  'unknown',
+]);
+
+/** Whether a block's text can be corrected: handwriting of a type that is read. */
+export function correctable(block: Block): boolean {
+  return typable(block) && !DRAWN.has(block.block_type);
+}
+
+/** Whether the panel asks if the block's reading is right ("Stimmt so"): one is shown. */
+export function confirmable(block: Block): boolean {
+  return (
+    (block.status === 'uncertain' || block.status === 'stale') && sourceOf(block.content) !== ''
+  );
+}
+
+/**
+ * The name of a block across reloads: its page and its smallest stroke, which stay through
+ * "Lesen als…"; a slide has only its key.
+ */
+export function idOf(block: Block): string {
+  return block.strokes[0] ? `${block.page}/${block.strokes[0]}` : block.key;
+}
+
+/**
+ * The block that holds the handwriting `strokes` of `page` now: the block of the first of them
+ * that still exists. Lines that grew together or lost a stroke are found this way.
+ */
+export function blockOf(
+  blocks: readonly Block[],
+  page: DocId,
+  strokes: readonly StrokeId[],
+): Block | undefined {
+  const there = blocks.filter((b) => b.page === page);
+  for (const id of strokes) {
+    const found = there.find((b) => b.strokes.includes(id));
+    if (found) return found;
+  }
+  return undefined;
+}
+
+/** What a reading is, for telling whether two are the same one: type, text and what is open. */
+const sameness = (b: Block) => `${b.block_type}\n${toCheck(b)}\n${sourceOf(b.content)}`;
+
+/** Whether a reading can share an entry: it shows typeset text, and its ink is as it was read. */
+const shares = (b: Block) => !showsInk(b) && b.status !== 'stale' && sourceOf(b.content) !== '';
+
+/**
+ * The readings to check as the check list shows them: identical ones are one entry, at the place
+ * of the first.
+ */
+export function checkEntries(list: readonly Block[]): Block[][] {
+  const entries = new Map<string, Block[]>();
+  for (const block of list) {
+    const key = shares(block) ? sameness(block) : block.key;
+    const entry = entries.get(key);
+    if (entry) entry.push(block);
+    else entries.set(key, [block]);
+  }
+  return [...entries.values()];
+}
+
+/**
+ * The entries of a check list that is open, held by the names of their blocks, so a decided entry
+ * keeps its place. An entry whose readings went different ways falls apart; readings that became
+ * uncertain since come last.
+ */
+export function heldEntries(
+  held: readonly (readonly string[])[],
+  blocks: readonly Block[],
+): Block[][] {
+  const byId = new Map(blocks.map((b) => [idOf(b), b]));
+  const known = new Set(held.flat());
+  const kept = held.flatMap((ids) =>
+    checkEntries(ids.map((id) => byId.get(id)).filter((b): b is Block => b !== undefined)),
+  );
+  return [...kept, ...checkEntries(checkList(blocks).filter((b) => !known.has(idOf(b))))];
+}
+
+/** A reading to choose: its text, and whether the block shows it now. */
+export interface Choice {
+  text: string;
+  chosen: boolean;
+}
+
+/**
+ * The readings an open block offers. Before a choice these are its alternatives. After one the
+ * list keeps its order (`order`, the texts as they stood when the finger chose): the chosen one
+ * stays where it was tapped and is marked, and the reading it replaced joins at the end, so no
+ * second tap can bring it back (review of 23 December 2026).
+ */
+export function choicesOf(
+  alts: readonly string[],
+  shown: string,
+  order: readonly string[] | undefined,
+): Choice[] {
+  if (!order) return alts.map((text) => ({ text, chosen: false }));
+  const now = shown.trim();
+  const kept = order
+    .filter((text) => text.trim() === now || alts.includes(text))
+    .map((text) => ({ text, chosen: text.trim() === now }));
+  const added = alts.filter((text) => !order.includes(text));
+  return [...kept, ...added.map((text) => ({ text, chosen: false }))];
 }
 
 /** The stroke a `reading.*` command names the block by: its smallest member stroke. */
@@ -171,12 +301,6 @@ export const READ_AS: readonly BlockType[] = [
   'remark',
   'code',
 ];
-
-/** The keys of `after` whose block is new or changed against `before`, for one announcement. */
-export function changedKeys(before: readonly Block[], after: readonly Block[]): string[] {
-  const old = new Map(before.map((b) => [b.key, JSON.stringify(b)]));
-  return after.filter((b) => old.get(b.key) !== JSON.stringify(b)).map((b) => b.key);
-}
 
 /** A piece of a block's content for drawing: text or a formula, with its uncertain spans. */
 export interface ContentPiece {

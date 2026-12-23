@@ -27,6 +27,11 @@ describe('the alternatives a block offers', () => {
     expect(texts(block('paragraph', ['$\\frac{a$', 'a $x$', 'costs $5']))).toEqual(['a $x$']);
   });
 
+  it('offers a formula that stands only on its own line, and code as it is', () => {
+    expect(texts(block('math', ['a = b \\tag{1}']))).toEqual(['a = b \\tag{1}']);
+    expect(texts(block('code', ['echo $f', '  ']))).toEqual(['echo $f']);
+  });
+
   it('offers three at most, best first', () => {
     expect(texts(block('math', ['a', 'b', 'c', 'd']))).toEqual(['a', 'b', 'c']);
   });

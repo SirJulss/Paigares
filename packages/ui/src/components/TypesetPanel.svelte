@@ -1,10 +1,10 @@
 <!--
   The Reinschrift panel (docs/screens/latex-panel.md): the typeset document of the open lecture
   beside the handwriting. A Split Pane panel of the canvas exception E2, not a dialog: the page
-  stays usable. The editor places it (beside the page on expanded widths, over its right edge
-  on medium, a full-screen sheet on compact) and owns the link to the page; this component owns
-  the document: its loading, the reader's state, the count row "7 Lesarten prüfen", the blocks
-  and the corrections.
+  stays usable. The editor places it (beside the page on expanded widths, below it on medium, a
+  full-screen sheet on compact) and owns the link to the page; this component owns the document:
+  its loading, the reader's state, the check list behind "7 Lesarten prüfen", the blocks and the
+  corrections. What was typed and not saved lives in lib/drafts.svelte.ts, by block.
 
   Pen rule (CLAUDE.md §3): nothing here calls the core or changes the DOM while the pen is down.
   Readings that arrive meanwhile are applied at the lift in one write, and the block the student
@@ -55,26 +55,35 @@
   import { labelOf } from '../actions/run';
   import { placeOf, type ActionContext } from '../actions/types';
   import { app } from '../lib/app.svelte';
+  import { drafts } from '../lib/drafts.svelte';
   import { errorText } from '../lib/errors';
   import { formatBytes, formatDate, sectionName } from '../lib/format';
   import type { Locale } from '../lib/locale';
   import { offeredAlts } from '../lib/render-tex';
   import { router } from '../lib/router.svelte';
+  import { copyText } from '../lib/server';
   import { typingIn } from '../lib/shortcut';
   import {
     anchorOf,
     blockInView,
+    blockOf,
     blocksOfStrokes,
+    checkEntries,
     checkList,
+    choicesOf,
+    confirmable,
     correctable,
+    heldEntries,
+    idOf,
     paragraphsOf,
     READ_AS,
     slideOf,
     sourceOf,
+    toCheck,
+    type Choice,
     type Crop,
   } from '../lib/typeset';
   import Button from './Button.svelte';
-  import Icon from './Icon.svelte';
   import IconButton from './IconButton.svelte';
   import Menu, { type MenuItem } from './Menu.svelte';
   import TypesetBlock from './TypesetBlock.svelte';
@@ -93,10 +102,13 @@
     lasso: { page: DocId; ids: readonly StrokeId[] } | undefined;
     /** The page part in view after the pen lifted; the panel follows it. */
     follow: { page: DocId | undefined; y: number; at: number } | undefined;
-    /** Show only the readings to check (the count row, or "Zuerst prüfen" of the export). */
+    /** Show only the readings to check (the header's entry, or "Zuerst prüfen" of the export). */
     checking?: boolean;
-    /** A block was tapped: its strokes are marked on the page. Undefined: nothing is. */
-    onselect: (block: Block | undefined) => void;
+    /**
+     * The open block: its strokes are marked on the page, and with `reveal` (it was tapped) the
+     * page goes there. Undefined: no block is open.
+     */
+    onselect: (block: Block | undefined, reveal: boolean) => void;
     onfullscreen: () => void;
     onclose: () => void;
   }
@@ -116,7 +128,6 @@
     onclose,
   }: Props = $props();
 
-  const uid = $props.id();
   const gate = app.pen;
   /** The panel follows the page only when the student has not scrolled it for this long. */
   const OWN_SCROLL_MS = 10_000;
@@ -124,44 +135,89 @@
   let doc: Doc | undefined = $state.raw();
   let failed = $state(false);
   let reader: ReaderStatus | undefined = $state.raw();
-  /** The block expanded in place, by its page and smallest stroke (stable across "Lesen als"). */
+  /** The block expanded in place, by its name (`idOf`). */
   let openId: string | undefined = $state();
-  let editingId: string | undefined = $state();
   let offer: { id: string; count: number; page: DocId; anchor: StrokeId } | undefined = $state();
   let notice: { id: string; text: string } | undefined = $state();
-  let announce = $state('');
+  /** The open block's other readings in the order they stood in when one was chosen. */
+  let order: { id: string; texts: string[] } | undefined = $state.raw();
+  /** What was decided last: said in the block's place, and no second tap decides again. */
+  let decided: { id: string; at: number; said: string | undefined } | undefined = $state.raw();
+  /** The blocks whose correction is on its way to the core. */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never rendered
+  const busy = new Set<string>();
+  /** After a decision a block takes no other for this long: a double tap is one tap. */
+  const DECIDED_MS = 600;
+  /** The last announcement; `n` makes the same words news again for a screen reader. */
+  let said = $state.raw({ text: '', n: 0 });
   let readAsFor: { block: Block; anchor: HTMLElement } | undefined = $state.raw();
-  /** The order of the check list when it was opened, so a corrected block stays in place. */
-  let checkOrder: string[] = $state([]);
+  /** The entries of the check list since it was opened, so a decided one stays in its place. */
+  let held: string[][] = $state.raw([]);
+  let root: HTMLElement | undefined = $state();
   let scroller: HTMLDivElement | undefined = $state();
   let lastOwnScroll = Number.NEGATIVE_INFINITY;
   let alive = true;
 
-  const idOf = (b: Block) => (b.strokes[0] ? `${b.page}/${b.strokes[0]}` : b.key);
   const blocks = $derived(doc?.blocks ?? []);
   const remaining = $derived(checkList(blocks));
-  const shown = $derived.by(() => {
-    if (!checking) return blocks;
-    const byId = new Map(blocks.map((b) => [idOf(b), b]));
-    const kept = checkOrder.map((id) => byId.get(id)).filter((b): b is Block => b !== undefined);
-    const fresh = remaining.filter((b) => !checkOrder.includes(idOf(b)));
-    return [...kept, ...fresh];
-  });
+
+  /** One item of the list: the lines set as one, and in the check list what they stand for. */
+  interface Entry {
+    id: string;
+    lines: readonly Block[];
+    same: readonly Block[];
+  }
   /**
    * What the list shows: handwritten lines of one paragraph as one paragraph, and in the check
-   * list every reading for itself.
+   * list every reading for itself, identical ones as one entry.
    */
-  const paragraphs = $derived(checking ? shown.map((b) => [b]) : paragraphsOf(shown));
+  const entries = $derived.by((): Entry[] => {
+    if (!checking) {
+      return paragraphsOf(blocks).map((lines) => ({
+        id: idOf(lines[0] as Block),
+        lines,
+        same: [],
+      }));
+    }
+    return heldEntries(held, blocks).map((same) => {
+      const first = same[0] as Block;
+      return { id: idOf(first), lines: [same.find((b) => idOf(b) === openId) ?? first], same };
+    });
+  });
+  /** The blocks the list shows, line by line. */
+  const shown = $derived(entries.flatMap((e) => e.lines));
   const highlighted = $derived(
     lasso ? blocksOfStrokes(blocks, lasso.page, lasso.ids) : new Set<string>(),
   );
   const canWrite = $derived(placeOf(actionById('block.edit'), ctx) !== 'none');
   const fullscreenShown = $derived(placeOf(actionById('typeset.fullscreen'), ctx) === 'header');
+  const closeShown = $derived(placeOf(actionById('typeset.close'), ctx) === 'header');
 
   $effect(() => {
-    if (checking && checkOrder.length === 0) checkOrder = remaining.map(idOf);
-    if (!checking && checkOrder.length > 0) checkOrder = [];
+    if (!checking) {
+      if (held.length > 0) held = [];
+      return;
+    }
+    // Readings that became uncertain join the list at its end. With nothing new nothing is
+    // written, or the effect would run for ever (review of 23 December 2026).
+    const known = new Set(held.flat());
+    const fresh = checkEntries(remaining.filter((b) => !known.has(idOf(b))));
+    if (fresh.length > 0) held = [...held, ...fresh.map((e) => e.map(idOf))];
   });
+
+  /** The other readings `b` offers, in the order the open block shows them. */
+  function choicesFor(b: Block): Choice[] {
+    return choicesOf(
+      offeredAlts(b).map((a) => a.text),
+      sourceOf(b.content),
+      order?.id === idOf(b) ? order.texts : undefined,
+    );
+  }
+
+  /** Says `text` once to a screen reader, also when it is what it said last. */
+  function announce(text: string) {
+    said = { text, n: said.n + 1 };
+  }
 
   /** What a slide's picture depends on beside the slide: the ink of its page. */
   const inkOf = (slide: Block) =>
@@ -190,11 +246,16 @@
         again = false;
         await gate.up();
         if (!alive) return;
+        // This read answers every change heard of so far: no timer asks for it again.
+        clearTimeout(pauseTimer);
+        clearTimeout(readingsTimer);
+        pauseTimer = readingsTimer = undefined;
         try {
           const next = await app.core.call('typeset.get', { course, section });
           await gate.up();
           if (!alive) return;
           await anchored(() => {
+            carry(doc?.blocks ?? [], next.blocks);
             doc = next;
             failed = false;
           });
@@ -210,6 +271,49 @@
   }
 
   /**
+   * What belongs to a block goes on with its handwriting into the next document: the open block
+   * and its mark on the page, the draft, a note. What was about a reading that is gone goes.
+   */
+  function carry(before: readonly Block[], next: readonly Block[]) {
+    drafts.follow(next);
+    const now = (id: string | undefined): Block | undefined => {
+      if (id === undefined) return undefined;
+      const same = next.find((b) => idOf(b) === id);
+      if (same) return same;
+      const old = before.find((b) => idOf(b) === id);
+      return old && blockOf(next, old.page, old.strokes);
+    };
+    if (openId !== undefined) {
+      const old = before.find((b) => idOf(b) === openId);
+      const b = now(openId);
+      if (order?.id === openId) order = b && { ...order, id: idOf(b) };
+      const offers = (x: Block) => [sourceOf(x.content), ...x.alts.map((a) => a.text)].join('\n');
+      if (b && old && offers(old) !== offers(b)) {
+        // Other readings stand there now: a tap already on its way meant the ones before.
+        // Without the decision (Rückgängig took it back) the question stands again.
+        const kept = decided?.id === openId && !toCheck(b) ? decided.said : undefined;
+        decided = { id: idOf(b), at: performance.now(), said: kept };
+      } else if (decided?.id === openId) {
+        decided = b && {
+          ...decided,
+          id: idOf(b),
+          said: toCheck(b) ? undefined : decided.said,
+        };
+      }
+      openId = b && idOf(b);
+      onselect(b, false);
+    }
+    if (notice) {
+      const b = now(notice.id);
+      notice = b && { ...notice, id: idOf(b) };
+    }
+    if (offer) {
+      const b = now(offer.id);
+      offer = b?.origin?.corrected ? { ...offer, id: idOf(b) } : undefined;
+    }
+  }
+
+  /**
    * Runs a write that changes the blocks without moving the block at the top of the view. A line
    * that is confirmed joins its paragraph, and a button may go with the question it answered: the
    * focus then goes to the block, so a keyboard keeps its place.
@@ -220,8 +324,8 @@
       focused && scroller?.contains(focused)
         ? focused.closest('li')?.querySelector<HTMLElement>('button[data-block]')
         : undefined;
-    const beside = paragraphs.find((p) => p[0]?.key === face?.dataset['block']);
-    const held = beside?.find((b) => idOf(b) === openId) ?? beside?.[0];
+    const lines = entries.find((e) => e.lines[0]?.key === face?.dataset['block'])?.lines;
+    const mine = lines?.find((b) => idOf(b) === openId) ?? lines?.[0];
     const box = scroller?.getBoundingClientRect();
     const first = box
       ? [...(scroller?.querySelectorAll<HTMLElement>('[data-key]') ?? [])].find(
@@ -232,8 +336,10 @@
     const before = first?.getBoundingClientRect().top;
     write();
     await tick();
-    if (held && !focused?.isConnected) {
-      const now = blocks.find((b) => idOf(b) === idOf(held));
+    // A field that was drawn anew takes the focus itself.
+    const typing = openId !== undefined && drafts.of(openId) !== undefined;
+    if (mine && !typing && !focused?.isConnected) {
+      const now = blockOf(blocks, mine.page, mine.strokes);
       if (now) faceOf(now)?.focus({ preventScroll: true });
     }
     if (!scroller || !key || before === undefined) return;
@@ -274,7 +380,9 @@
       provide('block.next', () => step(1)),
       provide('block.previous', () => step(-1)),
       provide('block.edit', () => editFocused()),
-      provide('typeset.settings', () => router.go({ name: 'settings' })),
+      provide('typeset.settings', () => openReaderSettings()),
+      provide('reader.download', () => downloadModel()),
+      provide('reader.copyCommand', () => copyCommand()),
       provide('typeset.reload', () => {
         failed = false;
         void reload();
@@ -285,7 +393,8 @@
       clearTimeout(pauseTimer);
       clearTimeout(readingsTimer);
       stops.forEach((stop) => stop());
-      onselect(undefined);
+      if (openId !== undefined) drafts.leave(openId);
+      onselect(undefined, false);
     };
   });
 
@@ -348,10 +457,7 @@
   }
 
   /** Whether the student scrolled the panel lately or works on a block: then it stays. */
-  const holding = () =>
-    openId !== undefined ||
-    editingId !== undefined ||
-    performance.now() - lastOwnScroll < OWN_SCROLL_MS;
+  const holding = () => openId !== undefined || performance.now() - lastOwnScroll < OWN_SCROLL_MS;
 
   // The panel follows the page after the pen lifted (the editor sends it 2 s later), once per
   // lift: a reload of the document does not scroll it again.
@@ -384,19 +490,26 @@
 
   // ----- blocks -----
 
+  /** Whether a tap may decide something about the block: not while or right after it did. */
+  const settling = (id: string) =>
+    busy.has(id) || (decided?.id === id && performance.now() - decided.at < DECIDED_MS);
+
   function toggle(b: Block) {
     const id = idOf(b);
+    if (settling(id)) return;
     notice = undefined;
+    order = undefined;
+    decided = undefined;
+    // A field that was only opened closes; one with typed text waits in its block.
+    if (openId !== undefined) drafts.leave(openId);
     if (openId === id) {
       openId = undefined;
-      editingId = undefined;
-      onselect(undefined);
+      onselect(undefined, false);
       return;
     }
     openId = id;
-    editingId = undefined;
     if (offer?.id !== id) offer = undefined;
-    onselect(b);
+    onselect(b, true);
   }
 
   function faces(): HTMLElement[] {
@@ -406,7 +519,7 @@
   /** J and K: the next or previous block, expanded and marked on the page. */
   function step(by: 1 | -1) {
     const focused = (document.activeElement as HTMLElement | null)?.dataset['block'];
-    const lines = paragraphs.find((p) => p[0]?.key === focused);
+    const lines = entries.find((e) => e.lines[0]?.key === focused)?.lines;
     const open = shown.find((b) => idOf(b) === openId);
     // From the block with focus; inside a paragraph from its expanded line.
     const from = lines && !(open && lines.includes(open)) ? lines[0] : open;
@@ -425,15 +538,26 @@
       shown.find((x) => idOf(x) === openId) ?? shown.find((x) => x.key === focused) ?? undefined;
     if (!b || !correctable(b)) return;
     if (idOf(b) !== openId) toggle(b);
-    editingId = idOf(b);
+    drafts.open(b);
   }
 
-  function toggleCheck() {
+  /** Opens the check list on its first entry, or goes back to the whole document. */
+  async function toggleCheck() {
+    const focused = root?.contains(document.activeElement) === true;
     checking = !checking;
+    if (openId !== undefined) drafts.leave(openId);
     openId = undefined;
-    editingId = undefined;
-    onselect(undefined);
+    offer = undefined;
+    notice = undefined;
+    onselect(undefined, false);
     if (scroller) scroller.scrollTop = 0;
+    if (!focused) return;
+    // The control that was pressed is gone: the focus goes on to what it led to.
+    await tick();
+    const next = checking
+      ? faces()[0]
+      : root?.querySelector<HTMLElement>('[data-action="typeset.check"]');
+    (next ?? root)?.focus({ preventScroll: true });
   }
 
   /** A command of the journal, in its turn behind the strokes written so far. */
@@ -441,61 +565,148 @@
     return app.inTurn(call);
   }
 
-  async function correct(b: Block, text: string): Promise<string | undefined> {
+  /** Why a correction failed, in words of its own where there are any, else that it did. */
+  function correctionError(error: unknown): string {
+    const text = errorText(error);
+    return text === m.error_generic() ? m.error_correction_save() : text;
+  }
+
+  /** The block was decided: said in its place where a question stood, and to a screen reader. */
+  function settle(b: Block, text: string) {
+    const id = idOf(b);
+    if (notice?.id === id) notice = undefined;
+    if (openId === id) {
+      const asked = confirmable(b) || (decided?.id === id && decided.said !== undefined);
+      decided = { id, at: performance.now(), said: asked ? text : undefined };
+      // "Stimmt so" goes with its question: the focus goes on to the block it was about.
+      const pressed = document.activeElement;
+      if (pressed && root?.contains(pressed)) {
+        void tick().then(() => {
+          if (!pressed.isConnected) faceOf(b)?.focus({ preventScroll: true });
+        });
+      }
+    }
+    announce(text);
+  }
+
+  /**
+   * Saves `text` as the reading of `b`, and of the identical readings its entry stands for:
+   * with the core's one step for the same mistake when these are all the course has, else one by
+   * one, so nothing changes that the entry did not show. Answers what to say when it failed,
+   * with the pen up.
+   */
+  async function correct(
+    b: Block,
+    same: readonly Block[],
+    text: string,
+  ): Promise<string | undefined> {
     const anchor = anchorOf(b);
-    if (!anchor) return undefined;
-    try {
+    const id = idOf(b);
+    if (!anchor || busy.has(id)) return undefined;
+    busy.add(id);
+    const rest = same.filter((x) => x !== b);
+    const save = async (of: Block, at: StrokeId) => {
       const done = await command(() =>
-        app.core.call('reading.correct', { session: app.session, page: b.page, anchor, text }),
+        app.core.call('reading.correct', { session: app.session, page: of.page, anchor: at, text }),
       );
       await gate.up();
       app.noteUndo(done.undo);
-      editingId = undefined;
-      notice = undefined;
-      offer =
-        done.same_count > 0
-          ? { id: idOf(b), count: done.same_count, page: b.page, anchor }
-          : undefined;
-      announce = m.typeset_corrected();
+      return done.same_count;
+    };
+    let saved = 0;
+    try {
+      let others = await save(b, anchor);
+      saved = 1;
+      if (rest.length > 0 && others === rest.length) {
+        const done = await command(() =>
+          app.core.call('reading.correct_same', { session: app.session, page: b.page, anchor }),
+        );
+        await gate.up();
+        app.noteUndo(done.undo);
+        saved += done.count;
+        others = 0;
+      } else {
+        for (const of of rest) {
+          const at = anchorOf(of);
+          if (!at) continue;
+          others = await save(of, at);
+          saved += 1;
+        }
+      }
+      drafts.drop(id);
+      settle(b, m.typeset_corrected({ count: saved }));
+      // Another block may be open by now: the offer belongs to this one.
+      if (openId === id) {
+        offer = others > 0 ? { id, count: others, page: b.page, anchor } : undefined;
+      }
       await reload();
       return undefined;
     } catch (error) {
-      return error instanceof BackendError && error.msgKey !== 'error.internal'
-        ? errorText(error)
-        : m.error_correction_save();
+      if (saved > 0) await reload();
+      await gate.up();
+      return correctionError(error);
+    } finally {
+      busy.delete(id);
     }
   }
 
   /**
-   * An alternative, from its chip or keys 1 to 3: a correction whose failure is said under the
+   * Another reading, from its row or keys 1 to 3: a correction whose failure is said under the
    * block (review of #63: it went unsaid).
    */
-  async function pick(b: Block, text: string) {
-    const error = await correct(b, text);
-    if (error) notice = { id: idOf(b), text: error };
+  async function pick(b: Block, same: readonly Block[], text: string) {
+    const id = idOf(b);
+    const now = choicesFor(b);
+    if (settling(id) || now.some((c) => c.chosen && c.text === text)) return;
+    const before = order;
+    order = { id, texts: now.map((c) => c.text) };
+    const error = await correct(b, same, text);
+    if (!error) return;
+    order = before;
+    notice = { id, text: error };
   }
 
-  async function accept(b: Block) {
-    const anchor = anchorOf(b);
-    if (!anchor) return;
+  /** The field: what went wrong stands under it, and the text stays. */
+  async function saveField(b: Block, same: readonly Block[], text: string) {
+    const error = await correct(b, same, text);
+    const draft = drafts.of(idOf(b));
+    if (error && draft) draft.error = error;
+  }
+
+  /** "Stimmt so": the shown reading is right, for every handwriting the entry stands for. */
+  async function accept(b: Block, same: readonly Block[]) {
+    const id = idOf(b);
+    if (settling(id)) return;
+    busy.add(id);
+    let failure: string | undefined;
+    let count = 0;
     try {
-      const done = await command(() =>
-        app.core.call('reading.accept', {
-          session: app.session,
-          page: b.page,
-          anchor,
-          text: sourceOf(b.content),
-        }),
-      );
-      await gate.up();
-      app.noteUndo(done.undo);
-      notice = undefined;
-      announce = m.typeset_accepted();
+      for (const of of same.length > 0 ? same : [b]) {
+        const anchor = anchorOf(of);
+        if (!anchor) continue;
+        const done = await command(() =>
+          app.core.call('reading.accept', {
+            session: app.session,
+            page: of.page,
+            anchor,
+            text: sourceOf(of.content),
+          }),
+        );
+        await gate.up();
+        app.noteUndo(done.undo);
+        count += 1;
+      }
+      settle(b, m.typeset_accepted({ count }));
     } catch (error) {
       // A reading that arrived since is never confirmed unseen: show it, say so.
-      notice = { id: idOf(b), text: errorText(error) };
+      failure = correctionError(error);
+    } finally {
+      busy.delete(id);
     }
     await reload();
+    if (!failure) return;
+    await gate.up();
+    notice = { id, text: failure };
   }
 
   async function sameFix() {
@@ -512,9 +723,10 @@
       );
       await gate.up();
       app.noteUndo(done.undo);
-      announce = m.typeset_fixed_same({ count: done.count });
+      if (done.count > 0) announce(m.typeset_fixed_same({ count: done.count }));
     } catch (error) {
-      notice = { id: o.id, text: errorText(error) };
+      await gate.up();
+      notice = { id: o.id, text: correctionError(error) };
     }
     await reload();
   }
@@ -535,15 +747,23 @@
       await gate.up();
       app.noteUndo(done.undo);
     } catch (error) {
-      notice = { id: idOf(b), text: errorText(error) };
+      await gate.up();
+      notice = { id: idOf(b), text: correctionError(error) };
     }
     await reload();
   }
 
   async function retry(b: Block) {
     const anchor = anchorOf(b);
-    await gate.up();
-    await app.core.call('reading.retry', { page: b.page, anchor: anchor ?? null }).catch(() => {});
+    notice = undefined;
+    try {
+      await gate.up();
+      await app.core.call('reading.retry', { page: b.page, anchor: anchor ?? null });
+    } catch {
+      await gate.up();
+      notice = { id: idOf(b), text: m.error_read_again() };
+      return;
+    }
     await reload();
   }
 
@@ -591,12 +811,14 @@
   function keydown(event: Event) {
     if (!(event instanceof KeyboardEvent)) return;
     if (event.defaultPrevented || typingIn(event.target)) return;
-    const open = shown.find((b) => idOf(b) === openId);
-    // 1 to 3 pick an alternative of the open block, only here (never the Stift).
+    const entry = entries.find((e) => e.lines.some((b) => idOf(b) === openId));
+    const open = entry?.lines.find((b) => idOf(b) === openId);
+    // 1 to 3 pick another reading of the open block, only here (never the Stift). A key held
+    // down is one press.
     if (/^[1-3]$/.test(event.key) && !event.ctrlKey && !event.metaKey && !event.altKey) {
       event.preventDefault();
-      const alt = open && offeredAlts(open)[Number(event.key) - 1];
-      if (open && alt && canWrite) void pick(open, alt.text);
+      const choice = open && choicesFor(open)[Number(event.key) - 1];
+      if (entry && choice && canWrite && !event.repeat) void pick(open, entry.same, choice.text);
       return;
     }
     if (event.key === 'Escape' && open) {
@@ -620,11 +842,16 @@
 
   // ----- the reader's row -----
 
+  /** The model cannot be loaded from here: the command that does it (`instead` of the core). */
+  let manual: string | undefined = $state();
+  let copied = $state(false);
+  let modelFailed = $state(false);
+
+  /** One way out of a state of the reader, with the size of what it loads. */
   interface ReaderRow {
     text: string;
-    /** What to type in a terminal: the app does not download the model itself yet. */
-    command?: string;
     action?: string;
+    label?: string;
   }
 
   const readerRow = $derived.by((): ReaderRow | undefined => {
@@ -632,9 +859,11 @@
       case 'off':
         return { text: m.typeset_no_reader(), action: 'typeset.settings' };
       case 'no_model':
+        if (manual) return { text: m.typeset_model_manual(), action: 'reader.copyCommand' };
         return {
-          text: m.typeset_model_needed({ size: formatBytes(reader.size, locale) }),
-          command: m.typeset_model_command(),
+          text: m.typeset_model_needed(),
+          action: 'reader.download',
+          label: m.action_model_download({ size: formatBytes(reader.size, locale) }),
         };
       case 'downloading':
         return {
@@ -649,19 +878,92 @@
         return undefined;
     }
   });
+
+  /**
+   * Loads the model. A core that cannot do it yet names the command that does; only then the row
+   * shows it, and the focus goes to the button that copies it.
+   */
+  async function downloadModel() {
+    modelFailed = false;
+    try {
+      await app.core.call('reader.download', {});
+    } catch (error) {
+      await gate.up();
+      if (!alive) return;
+      const instead = error instanceof BackendError ? error.params['instead'] : undefined;
+      if (typeof instead !== 'string') {
+        modelFailed = true;
+        return;
+      }
+      manual = instead;
+      await tick();
+      root?.querySelector<HTMLElement>('[data-action="reader.copyCommand"]')?.focus();
+    }
+  }
+
+  async function copyCommand() {
+    if (manual && (await copyText(manual))) copied = true;
+  }
+
+  /** Einstellungen, at the row that says who reads. */
+  async function openReaderSettings() {
+    router.go({ name: 'settings' });
+    await tick();
+    document.getElementById('reading')?.focus();
+  }
+
+  // ----- the sheet and Vollbild -----
+
+  // Over the whole window the panel is where the person is: the focus goes in, and the editor
+  // keeps it out of the page behind and gives it back at the end.
+  $effect(() => {
+    if (mode === 'open' || !root) return;
+    const box = root;
+    untrack(() => {
+      if (!box.contains(document.activeElement)) box.focus({ preventScroll: true });
+    });
+  });
 </script>
 
 <svelte:window onfocus={windowFocused} />
 
 <section
+  bind:this={root}
   class={['panel', mode]}
-  aria-labelledby="{uid}-title"
+  aria-label={m.typeset_title()}
+  tabindex="-1"
   data-key-scope="panel"
   use:listen={{ keydown }}
 >
   <header class="head">
-    <h2 id="{uid}-title">{m.typeset_title()}</h2>
+    {#if checking}
+      <IconButton
+        label={m.typeset_all_blocks()}
+        icon="chevron-left"
+        action="typeset.check"
+        place="header"
+        tooltip="below"
+        onclick={() => void toggleCheck()}
+      />
+      <h2>{m.action_typeset_check()}</h2>
+      {#if remaining.length > 0}
+        <span class="left">{m.typeset_left({ count: remaining.length })}</span>
+      {/if}
+    {:else}
+      <h2>{m.typeset_title()}</h2>
+    {/if}
     <span class="tools">
+      {#if !checking && remaining.length > 0}
+        <button
+          type="button"
+          class="check"
+          data-action="typeset.check"
+          data-place="header"
+          onclick={() => void toggleCheck()}
+        >
+          {m.typeset_to_check({ count: remaining.length })}
+        </button>
+      {/if}
       {#if fullscreenShown}
         {@const full = mode === 'full'}
         <IconButton
@@ -671,25 +973,27 @@
           action="typeset.fullscreen"
           place="header"
           pressed={full}
-          tooltip="below"
+          tooltip="below-end"
           onclick={onfullscreen}
         />
       {/if}
-      <IconButton
-        label={labelOf(actionById('typeset.close'), locale)}
-        icon="x"
-        action="typeset.close"
-        place="header"
-        tooltip="below-end"
-        onclick={onclose}
-      />
+      {#if closeShown}
+        <IconButton
+          label={labelOf(actionById('typeset.close'), locale)}
+          icon="x"
+          action="typeset.close"
+          place="header"
+          tooltip="below-end"
+          onclick={onclose}
+        />
+      {/if}
     </span>
   </header>
 
   {#if readerRow}
     <div class="status" role="status">
       <p>{readerRow.text}</p>
-      {#if readerRow.command}<code>{readerRow.command}</code>{/if}
+      {#if manual && readerRow.action === 'reader.copyCommand'}<code>{manual}</code>{/if}
       {#if readerRow.action}
         {@const action = actionById(readerRow.action)}
         <Button
@@ -698,29 +1002,15 @@
           data-place="context"
           onclick={() => void action.run(ctx)}
         >
-          {labelOf(action, locale)}
+          {copied && action.id === 'reader.copyCommand'
+            ? m.command_copied()
+            : (readerRow.label ?? labelOf(action, locale))}
         </Button>
       {/if}
-    </div>
-  {/if}
-
-  {#if doc && (remaining.length > 0 || checking)}
-    <button
-      type="button"
-      class="count"
-      data-action="typeset.check"
-      data-place="row"
-      aria-pressed={checking}
-      onclick={toggleCheck}
-    >
-      {#if checking}
-        <Icon name="chevron-left" size="menu" />
-        <span>{m.typeset_all_blocks()}</span>
-      {:else}
-        <span>{m.typeset_to_check({ count: remaining.length })}</span>
-        <Icon name="chevron-right" size="menu" />
+      {#if modelFailed && reader?.state === 'no_model'}
+        <p class="error">{m.typeset_model_failed()}</p>
       {/if}
-    </button>
+    </div>
   {/if}
 
   <div
@@ -760,29 +1050,32 @@
           <p class="message done">{m.typeset_nothing_to_check()}</p>
         {/if}
         <ul class="blocks" aria-label={m.typeset_blocks_label()}>
-          {#each paragraphs as lines (lines[0]?.key)}
+          {#each entries as { id: entry, lines, same } (entry)}
             {@const open = lines.find((b) => idOf(b) === openId)}
             {@const block = open ?? (lines[0] as Block)}
             {@const id = idOf(block)}
             <TypesetBlock
               {lines}
               {open}
+              {same}
               {locale}
               {gate}
               {crop}
               watch={nearby}
               ink={slideOf(block) ? inkOf(block) : ''}
               selected={highlighted}
-              editing={open !== undefined && editingId === id}
-              canWrite={canWrite && correctable(block)}
+              alone={mode !== 'open'}
+              {canWrite}
+              choices={open ? choicesFor(open) : []}
+              settled={decided?.id === id ? decided.said : undefined}
               offer={offer?.id === id ? offer.count : 0}
               notice={notice?.id === id ? notice.text : undefined}
               ontoggle={toggle}
-              onalt={(text) => void pick(block, text)}
-              onaccept={() => void accept(block)}
-              onedit={() => (editingId = id)}
-              oncancel={() => (editingId = undefined)}
-              onsave={(text) => correct(block, text)}
+              onalt={(text) => void pick(block, same, text)}
+              onaccept={() => void accept(block, same)}
+              onedit={() => drafts.open(block)}
+              oncancel={() => drafts.drop(id)}
+              onsave={(text) => saveField(block, same, text)}
               onreadas={(anchor) => (readAsFor = { block, anchor })}
               onsamefix={() => void sameFix()}
               onretry={() => void retry(block)}
@@ -792,7 +1085,9 @@
       </article>
     {/if}
   </div>
-  <p class="visually-hidden" aria-live="polite">{announce}</p>
+  <p class="visually-hidden" aria-live="polite">
+    {#key said.n}<span>{said.text}</span>{/key}
+  </p>
 
   {#if readAsFor}
     <Menu
@@ -807,8 +1102,11 @@
 
 <style>
   .panel {
-    display: grid;
-    grid-template-rows: auto auto auto 1fr;
+    /* The document's column: 70 characters of its type, whose digits are half as wide as high. */
+    --measure: calc(var(--type-document-size) * 35);
+
+    display: flex;
+    flex-direction: column;
     min-width: 0;
     min-height: 0;
     border-inline-start: 1px solid var(--border);
@@ -816,31 +1114,73 @@
     color: var(--pv-text);
   }
 
+  .panel:focus {
+    outline: none;
+  }
+
   .head {
     display: flex;
+    flex: none;
     align-items: center;
-    justify-content: space-between;
+    gap: var(--space-8);
     min-height: var(--bar-top);
-    padding: 0 var(--space-8) 0 var(--space-16);
+    padding-inline: var(--space-24) var(--space-8);
     border-bottom: 1px solid var(--border);
     background: var(--bg);
     color: var(--text);
+  }
+
+  /* The back arrow stands where the text starts without it. */
+  .head > :global(.wrap:first-child) {
+    margin-inline-start: calc(var(--space-16) * -1);
   }
 
   h2 {
     font: var(--type-h3);
   }
 
+  .left {
+    color: var(--text-muted);
+    font: var(--type-secondary);
+    font-variant-numeric: tabular-nums;
+  }
+
   .tools {
     display: inline-flex;
+    align-items: center;
     gap: var(--space-4);
+    margin-inline-start: auto;
+  }
+
+  .check {
+    min-height: var(--size-target);
+    margin: 0;
+    border: 0;
+    border-radius: var(--radius-control);
+    padding: 0 var(--space-12);
+    background: none;
+    color: var(--link);
+    font: var(--type-label);
+    white-space: nowrap;
+    cursor: pointer;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .check:hover {
+      background: var(--hover-overlay);
+    }
+  }
+
+  .check:active {
+    background: var(--pressed-overlay);
   }
 
   .status {
     display: grid;
+    flex: none;
     gap: var(--space-8);
     justify-items: start;
-    padding: var(--space-12) var(--space-16);
+    padding: var(--space-12) var(--space-24);
     border-bottom: 1px solid var(--border);
     background: var(--bg);
     color: var(--text);
@@ -858,46 +1198,33 @@
     user-select: text;
   }
 
-  .count {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-8);
-    min-height: var(--row-one-line);
-    margin: 0;
-    border: 0;
-    border-bottom: 1px solid var(--border);
-    padding: 0 var(--space-16);
-    background: var(--bg);
-    color: var(--text);
-    font: var(--type-label);
-    text-align: start;
-    cursor: pointer;
-  }
-
-  .count[aria-pressed='true'] {
-    justify-content: start;
-  }
-
-  @media (hover: hover) and (pointer: fine) {
-    .count:hover {
-      background: var(--hover-overlay);
-    }
+  .status .error {
+    color: var(--danger);
   }
 
   .scroll {
+    flex: 1;
     min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
   }
 
   .doc {
-    max-width: var(--type-document-measure);
-    margin-inline: auto;
+    max-width: calc(var(--measure) + 2 * var(--space-24));
     padding: var(--space-16) var(--space-12) var(--space-48);
     font-family: var(--font-document);
     font-size: var(--type-document-size);
     line-height: 1.5;
+  }
+
+  /* Vollbild: the column stands in the middle, and the header's text over its edge. */
+  .full .doc {
+    margin-inline: auto;
+  }
+
+  .full .head,
+  .full .status {
+    padding-inline-start: max(var(--space-24), calc((100% - var(--measure)) / 2));
   }
 
   .course {
@@ -983,6 +1310,13 @@
   /* Uncertain tokens: a dotted underline in the warning colour; KaTeX output is not scoped. */
   .panel :global(.pg-unsure) {
     border-bottom: var(--focus-width) dotted var(--confidence-low);
+  }
+
+  /* A formula on its own line, uncertain as a whole: the line runs under the formula alone. */
+  .panel :global(.pg-unsure:has(.katex-display)) {
+    display: block;
+    width: fit-content;
+    margin-inline: auto;
   }
 
   .panel :global(.katex-display) {
