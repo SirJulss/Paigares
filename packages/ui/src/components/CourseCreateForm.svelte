@@ -3,9 +3,7 @@
   dialog). The name is checked when the field is left and when the form is sent; an error clears
   with the next keystroke (vectorlab forms). Enter creates, Esc cancels. The button is never
   disabled; a second press while the call runs does nothing (ui-ux-form: form.submitting).
-  The field part (the label, the field and its help) and the buttons are two blocks, so a screen
-  can lay them out apart: the Bibliothek on a phone puts the field in a surface under the title
-  and the buttons in the thumb zone.
+  Kurs anlegen and Abbrechen stand directly under the field on every size.
 -->
 <script lang="ts">
   import { LIMITS } from '@paigares/api';
@@ -16,7 +14,13 @@
   import { router } from '../lib/router.svelte';
   import Button from './Button.svelte';
 
-  let { oncancel }: { oncancel: () => void } = $props();
+  interface Props {
+    /** There is no course yet: the help line gives an example. Later the list shows them. */
+    first?: boolean;
+    oncancel: () => void;
+  }
+
+  let { first = false, oncancel }: Props = $props();
 
   const uid = $props.id();
   let input: HTMLInputElement | undefined = $state();
@@ -78,7 +82,7 @@
       enterkeyhint="done"
       data-action="course.create"
       aria-invalid={error ? 'true' : undefined}
-      aria-describedby="{uid}-help"
+      aria-describedby={error || first ? `${uid}-help` : undefined}
       oninput={() => (error = undefined)}
       onblur={blur}
       onkeydown={(event) => {
@@ -88,11 +92,15 @@
         }
       }}
     />
+    <!-- The live region is there from the start, so the error is read out when it comes. -->
     <p id="{uid}-help" class={['help', { error }]} aria-live="polite">
-      {error ?? m.course_name_hint()}
+      {error ?? (first ? m.course_name_hint() : '')}
     </p>
   </div>
-  <div class="buttons" data-bottom-bar>
+  <!-- A press on a button keeps the field's focus: the check on leaving the field would put its
+       error above the buttons and move them away from under the pointer. -->
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="buttons" onmousedown={(event) => event.preventDefault()}>
     <Button variant="primary" type="submit" aria-busy={busy} data-action="course.create">
       {m.action_course_create()}
     </Button>
@@ -134,6 +142,11 @@
     font: var(--type-secondary);
   }
 
+  /* Empty it takes no room, and it stays in the accessibility tree as the live region it is. */
+  .help:empty {
+    margin-top: calc(var(--space-8) * -1);
+  }
+
   .help.error {
     color: var(--danger);
   }
@@ -142,14 +155,5 @@
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-12);
-  }
-
-  /* Phones held upright: Kurs anlegen keeps the full width the button had before the tap, and
-     Abbrechen sits under it as a text button, both in reach of the thumb. */
-  @media (max-width: 599px) {
-    .buttons {
-      display: grid;
-      gap: var(--space-8);
-    }
   }
 </style>

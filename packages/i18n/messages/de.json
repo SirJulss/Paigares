@@ -50,7 +50,6 @@
   "action_insert_menu": "Hinzufügen…",
   "action_invite": "Einladen",
   "action_lecture_new": "Neue Vorlesung",
-  "action_lecture_start": "Vorlesung starten",
   "action_lecture_trash": "Vorlesung in den Papierkorb",
   "action_lectures_newer": "Neuere zeigen",
   "action_lectures_older": "Ältere zeigen",
@@ -325,7 +324,6 @@
   "kbd_shift": "Umschalt",
   "language_de": "Deutsch",
   "language_en": "English",
-  "language_hint": "Paigares lädt neu, sobald du die Sprache wechselst.",
   "language_system": "System",
   "latex_error_extra_brace": "In Zeile {line} steht eine schließende Klammer zu viel.",
   "latex_error_extra_right": "In Zeile {line} steht \\right ohne \\left.",
@@ -351,16 +349,6 @@
     }
   ],
   "lecture_page_open": "Seite {page} von Vorlesung {lecture}",
-  "library_count": [
-    {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
-      "match": {
-        "countPlural=one": "{count} Kurs",
-        "countPlural=other": "{count} Kurse"
-      }
-    }
-  ],
   "library_empty_body": "Lege für jede Vorlesungsreihe einen Kurs an.",
   "library_empty_local": "Deine Notizen werden auf diesem Gerät gespeichert.",
   "library_empty_title": "Noch keine Kurse",
@@ -467,7 +455,6 @@
   "pdf_no_text": "Die PDF enthält keinen Text. Die Suche findet darin nichts.",
   "pdf_opening": "PDF wird geöffnet",
   "pdf_progress": "Seite {done} von {total}",
-  "pen_pressure_note": "Der Füller reagiert auf Druck.",
   "pen_summary": "{tool}, {colour}",
   "pen_type": "Stiftart",
   "pen_width": "Breite",

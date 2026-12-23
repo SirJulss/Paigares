@@ -50,7 +50,6 @@
   "action_insert_menu": "Insert…",
   "action_invite": "Invite",
   "action_lecture_new": "New lecture",
-  "action_lecture_start": "Start lecture",
   "action_lecture_trash": "Move lecture to trash",
   "action_lectures_newer": "Show newer",
   "action_lectures_older": "Show older",
@@ -325,7 +324,6 @@
   "kbd_shift": "Shift",
   "language_de": "Deutsch",
   "language_en": "English",
-  "language_hint": "Paigares reloads when you switch the language.",
   "language_system": "System",
   "latex_error_extra_brace": "Line {line} has one closing brace too many.",
   "latex_error_extra_right": "Line {line} has \\right without \\left.",
@@ -351,16 +349,6 @@
     }
   ],
   "lecture_page_open": "Page {page} of lecture {lecture}",
-  "library_count": [
-    {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
-      "match": {
-        "countPlural=one": "{count} course",
-        "countPlural=other": "{count} courses"
-      }
-    }
-  ],
   "library_empty_body": "Create a course for each lecture series.",
   "library_empty_local": "Your notes are saved on this device.",
   "library_empty_title": "No courses yet",
@@ -467,7 +455,6 @@
   "pdf_no_text": "The PDF has no text. Search finds nothing in it.",
   "pdf_opening": "Opening PDF",
   "pdf_progress": "Page {done} of {total}",
-  "pen_pressure_note": "The fountain pen responds to pressure.",
   "pen_summary": "{tool}, {colour}",
   "pen_type": "Pen type",
   "pen_width": "Width",
