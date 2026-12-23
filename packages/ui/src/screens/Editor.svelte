@@ -1884,6 +1884,12 @@
     animation: slide-in var(--motion-200) var(--ease-out);
   }
 
+  /* The bar's tooltips hang over the panel, whose top edge is the bar's lower edge. */
+  .panel-open .bar,
+  .panel-full .bar {
+    z-index: calc(var(--z-sticky) + 1);
+  }
+
   .panel-open.expanded {
     grid-template-columns: 1fr max(var(--pane-tex-min), 40%);
   }

@@ -4,8 +4,27 @@
 // where KaTeX allows it, else over the whole formula; screen readers hear "unsicher" after each.
 // Nodes are built with the DOM (KaTeX builds its own), never from an HTML string.
 
-import { renderMathInto, splitInline, UNSURE_CLASS, type SourceSpan } from '@paigares/preview';
-import type { ContentPiece } from './typeset';
+import type { Alt, Block } from '@paigares/api';
+import {
+  checkSource,
+  renderMathInto,
+  splitInline,
+  UNSURE_CLASS,
+  type SourceSpan,
+} from '@paigares/preview';
+import { isMath, type ContentPiece } from './typeset';
+
+/**
+ * The alternatives a block offers, best first, at most 3: only those that can be set. A tap
+ * saves an alternative at once, and nothing is saved that KaTeX rejects (docs/api/test3.md §3);
+ * a rejected reading comes as an alternative once its block is corrected.
+ */
+export function offeredAlts(block: Block): Alt[] {
+  const math = isMath(block.block_type);
+  return block.alts
+    .filter((a) => a.text !== '' && checkSource(a.text, math, false) === undefined)
+    .slice(0, 3);
+}
 
 export interface TexSource {
   source: string;
