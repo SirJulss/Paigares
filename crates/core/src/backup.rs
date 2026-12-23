@@ -710,6 +710,19 @@ fn check_database(
             return;
         }
     };
+    // The versions noted for the sync connection (schema 4): only those that still count, a
+    // row left behind by a later update is not read by anyone.
+    let noted: std::collections::BTreeMap<paigares_model::DocId, Vec<u8>> = if version >= 4 {
+        match db.versions() {
+            Ok(rows) => rows.into_iter().collect(),
+            Err(_) => {
+                report.defects.push(defect(DefectKind::DatabaseCorrupt));
+                return;
+            }
+        }
+    } else {
+        Default::default()
+    };
     for row in rows {
         report.docs += 1;
         let at = |kind| Defect {
@@ -727,6 +740,11 @@ fn check_database(
         if check_doc(&doc, Some(kind)).is_err() {
             report.defects.push(at(DefectKind::DocInvalid));
             continue;
+        }
+        if let Some(vv) = noted.get(&row.id)
+            && paigares_sync::link::decode_vv(vv).as_ref() != Some(&doc.oplog_vv())
+        {
+            report.defects.push(at(DefectKind::VersionWrong));
         }
         if kind == DocKind::Page
             && let Some(bg) = page::background(&doc)
