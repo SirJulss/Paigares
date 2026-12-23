@@ -81,11 +81,18 @@ export interface Gesture {
   action: string;
 }
 
-/** The actions visible at rest in a context, with their place. */
+/** The editor's bar. The sheet of the Reinschrift on phones covers it and makes it inert. */
+const COVERED_BY_SHEET: ReadonlySet<Place> = new Set<Place>(['bar', 'slot']);
+
+/**
+ * The actions visible at rest in a context, with their place. Under a full-screen sheet the bar
+ * is neither to be seen nor to be reached, so it is not at rest there.
+ */
 export function restingActions(registry: readonly Action[], ctx: ActionContext) {
   return registry
     .map((action) => ({ action, place: placeOf(action, ctx) }))
-    .filter(({ place }) => AT_REST.has(place));
+    .filter(({ place }) => AT_REST.has(place))
+    .filter(({ place }) => ctx.panel !== 'sheet' || !COVERED_BY_SHEET.has(place));
 }
 
 /** The number of controls in a context by the plan's counting rule (list rows do not count). */

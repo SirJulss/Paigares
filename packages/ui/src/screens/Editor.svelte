@@ -5,10 +5,10 @@
   scrolling, the selection toolbar next to a lasso selection (at most 6 controls, on the side of
   the free hand), popovers for the active pen and the eraser, ⋮, the page overview, the export
   slide-over and the toast. The Reinschrift button left of ⋮ (in ⋮ on phones) slides in the
-  Reinschrift panel (docs/screens/latex-panel.md): beside the page on expanded widths, over its
-  right edge on medium, a full-screen sheet on phones and narrow windows. Panel closed is
-  Handschrift, open is Beides, its Vollbild is Reinschrift. Zoom and the page overview are the
-  first groups of ⋮ at every width.
+  Reinschrift panel (docs/screens/latex-panel.md): beside the page on expanded widths, below it
+  on medium, a full-screen sheet on phones. Panel closed is Handschrift, open is Beides, its
+  Vollbild is Reinschrift, without the tools that write on the page. Zoom and the page overview
+  are the first groups of ⋮ at every width.
 
   Pen down means no DOM write and no core call: the engine holds its events until the pen is up,
   and this screen passes the pen gate (lib/ink-saver.ts) before every call to the core and before
@@ -277,8 +277,6 @@
 
   // ----- the Reinschrift panel -----
 
-  /** Below this window width a medium window shows the panel as a full-screen sheet. */
-  const OVERLAY_MIN = 720;
   /** The panel follows the page this long after the pen lifted. */
   const FOLLOW_MS = 2000;
 
@@ -297,10 +295,11 @@
   /** The panel as the width class shows it; undefined while it is closed. */
   const panelMode = $derived.by((): 'open' | 'full' | 'sheet' | undefined => {
     if (panelState === 'closed' || failed) return undefined;
-    if (compact || (ctx.width === 'medium' && innerWidth < OVERLAY_MIN)) return 'sheet';
-    return panelState;
+    return compact ? 'sheet' : panelState;
   });
-  /** Show only the readings to check: the count row, or "Zuerst prüfen" of the export. */
+  /** The panel covers the page: Vollbild, and the sheet on phones, which covers the bar too. */
+  const pageCovered = $derived(panelMode === 'full' || panelMode === 'sheet');
+  /** Show only the readings to check: the header's entry, or "Zuerst prüfen" of the export. */
   let checking = $state(false);
   /** The block tapped in the panel: its strokes are marked on the page. */
   let marked: Block | undefined = $state.raw();
@@ -311,6 +310,8 @@
   /** Set while the editor itself changes the view (the panel's fit): the indicator stays away. */
   let quietView = false;
   let panelModule: Promise<{ default: typeof TypesetPanel }> | undefined;
+  /** The theme the engine paints in, so the crops follow a change of it. */
+  let paintTheme = $state(document.documentElement.dataset['theme']);
 
   /** The ink crop of a block, painted by the engine; a slide's with its PDF page under it. */
   const cropOf =
@@ -326,6 +327,12 @@
       return live.crop(page, rect, width, picture);
     };
 
+  /** Another function after a change of the theme: the panel then paints its crops again. */
+  const crop = $derived.by(() => {
+    void paintTheme;
+    return engine && inkLoaded ? cropOf(engine) : undefined;
+  });
+
   function loadPanel() {
     panelModule ??= import('../components/TypesetPanel.svelte');
     return panelModule;
@@ -338,6 +345,10 @@
     if (next === 'closed') {
       marked = undefined;
       checking = false;
+      // The focus leaves with the panel: back to the control that opens it.
+      if (document.activeElement?.closest('[data-key-scope="panel"]')) {
+        void tick().then(() => (anchors['view.typeset'] ?? anchors['more.open'])?.focus());
+      }
     }
     void app.setPrefs({ typeset_view: next satisfies TypesetView }).catch(() => {});
     // Beside the page the page column changes its width: it zooms to fit it again.
@@ -365,10 +376,13 @@
       r && box ? { x: box.x + r.x, y: box.y + r.y, width: r.width, height: r.height } : undefined;
   }
 
-  /** A block was tapped in the panel: its strokes are marked and brought into view (P2). */
-  function selectBlock(b: Block | undefined) {
+  /**
+   * The block open in the panel: its strokes are marked, and brought into view when it was
+   * tapped (P2); a reading that only changed never moves the page.
+   */
+  function selectBlock(b: Block | undefined, reveal: boolean) {
     marked = b;
-    if (b && engine) engine.reveal(b.page, b.bbox);
+    if (b && reveal && engine) engine.reveal(b.page, b.bbox);
     placeMark();
   }
 
@@ -714,9 +728,6 @@
   // ----- tools -----
 
   function choose(next: ToolState) {
-    // A writing tool in the bar leaves Vollbild for Beides, so the bar never holds a control
-    // that does nothing (latex-panel.md).
-    if (panelState === 'full' && panelMode === 'full') setPanel('open');
     // Tapping the active tool opens its popover (the Stift, the Textmarker, the eraser).
     if (next.kind === tool.kind && next.kind !== 'lasso') {
       open = open?.kind === next.kind ? undefined : { kind: next.kind };
@@ -1178,6 +1189,7 @@
         (v) => v.id === document.documentElement.dataset['theme'],
       );
       engine.setTheme(themeFromCss(host, variant?.highlighterAlpha ?? {}));
+      paintTheme = document.documentElement.dataset['theme'];
     });
     observer.observe(document.documentElement, {
       attributes: true,
@@ -1368,15 +1380,16 @@
   // Esc: close what is open, else end the selection (ux-design §10: Esc never navigates).
   function keydown(event: KeyboardEvent) {
     if (event.key !== 'Escape' || event.defaultPrevented) return;
-    if (selection) {
+    if (selection && !pageCovered) {
       event.preventDefault();
       engine?.clearSelection();
       return;
     }
-    // With the panel in Vollbild, Esc returns to Beides; it never closes the panel.
-    if (panelMode === 'full' && !open) {
+    // With the panel in Vollbild, Esc returns to Beides; it closes only the sheet on phones,
+    // which covers the page like a dialog.
+    if (pageCovered && !open) {
       event.preventDefault();
-      setPanel('open');
+      setPanel(panelMode === 'sheet' ? 'closed' : 'open');
     }
   }
 
@@ -1478,6 +1491,7 @@
     role="toolbar"
     aria-label={m.editor_tools_label()}
     data-bottom-bar={compact || undefined}
+    inert={panelMode === 'sheet'}
     bind:this={toolBar}
   >
     {#each bar as { action } (action.id)}
@@ -1598,9 +1612,10 @@
       : m.editor_title_fallback()}
     aria-hidden={failed || undefined}
     aria-busy={!ready}
+    inert={pageCovered}
   ></div>
 
-  {#if marked && markRect && panelMode !== 'full' && panelMode !== 'sheet'}
+  {#if marked && markRect && !pageCovered}
     <!-- The strokes of the block tapped in the panel (latex-panel.md, "Linking the two panes"). -->
     <span
       class="mark"
@@ -1620,7 +1635,7 @@
         course={courseId}
         {section}
         mode={panelMode}
-        crop={engine && inkLoaded ? cropOf(engine) : undefined}
+        {crop}
         lasso={selection ? { page: selection.page, ids: selection.ids } : undefined}
         {follow}
         bind:checking
@@ -1640,7 +1655,7 @@
     </div>
   {/if}
 
-  {#if indicator && ready && panelMode !== 'full' && panelMode !== 'sheet'}
+  {#if indicator && ready && !pageCovered}
     <p
       class="indicator"
       aria-hidden="true"
@@ -1662,7 +1677,7 @@
     </p>
   {/if}
 
-  {#if selection}
+  {#if selection && !pageCovered}
     <div
       bind:this={selectionBar}
       class="selection"
@@ -1922,23 +1937,27 @@
     grid-column: 2;
   }
 
-  /* Medium from 720 dp: over the right 360 dp of the page, no scrim; the page keeps its zoom. */
-  .panel-open.medium > :global(.panel) {
-    position: fixed;
-    top: var(--bar-top);
-    right: 0;
-    bottom: 0;
-    width: var(--pane-tex-min);
+  /* Medium, a tablet in portrait: below the page over the whole width, 40 % of the window and at
+     least four bars high. The page keeps its width and is never covered. */
+  .panel-open.medium {
+    grid-template-rows: var(--bar-top) minmax(0, 1fr) max(40%, calc(var(--bar-top) * 4));
   }
 
-  /* Vollbild: the whole area under the bar; the bar stays as it is. */
+  .panel-open.medium > :global(.panel) {
+    grid-row: 3;
+    border-inline-start: 0;
+    border-top: 1px solid var(--border);
+    animation-name: slide-up;
+  }
+
+  /* Vollbild: the whole area under the bar, which keeps the way back, Rückgängig and Σ. */
   .panel-full > :global(.panel) {
     position: fixed;
     inset: var(--bar-top) 0 0;
     border-inline-start: 0;
   }
 
-  /* Phones and narrow windows: a full-screen sheet over the editor, its bar included. */
+  /* Phones: a full-screen sheet over the editor, its bar included. */
   .panel-sheet > :global(.panel) {
     position: fixed;
     inset: 0;
@@ -1950,6 +1969,13 @@
   @keyframes slide-in {
     from {
       transform: translateX(var(--space-48));
+      opacity: 0;
+    }
+  }
+
+  @keyframes slide-up {
+    from {
+      transform: translateY(var(--space-48));
       opacity: 0;
     }
   }

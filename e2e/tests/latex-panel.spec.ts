@@ -29,7 +29,8 @@ function answer(page: Page, op: string, value: unknown): Promise<void> {
 }
 
 const typesetButton = (page: Page) => page.locator('[data-action="view.typeset"]');
-const countRow = (page: Page) => panelOf(page).locator('[data-action="typeset.check"]');
+/** "7 Lesarten prüfen" in the panel's header; while checking, the way back. */
+const checkEntry = (page: Page) => panelOf(page).locator('[data-action="typeset.check"]');
 const firstBlock = (page: Page) => panelOf(page).locator('button[data-block]').first();
 
 /** The panel's box once it has slid in. */
@@ -40,15 +41,37 @@ async function settledBox(page: Page) {
   return panelOf(page).boundingBox();
 }
 
-/** Opens the check list and expands its first block: the lowest confidence. */
-async function firstToCheck(page: Page) {
-  await countRow(page).click();
-  await firstBlock(page).click();
+/**
+ * Opens the check list and expands an entry: the first is the lowest confidence, the misreading
+ * three blocks share; the others stand for one block each.
+ */
+async function toCheckAt(page: Page, n: number) {
+  await checkEntry(page).click();
+  await panelOf(page).locator('button[data-block]').nth(n).click();
   return panelOf(page).locator('li.expanded');
 }
+const firstToCheck = (page: Page) => toCheckAt(page, 0);
+
+/** Counts what the panel's live region says from now on, one by one. */
+function listenTo(page: Page): Promise<void> {
+  return panelOf(page)
+    .locator('[aria-live="polite"]')
+    .evaluate((region) => {
+      const said: string[] = [];
+      (globalThis as unknown as { said: string[] }).said = said;
+      new MutationObserver((records) => {
+        for (const node of records.flatMap((x) => [...x.addedNodes])) {
+          const text = node.textContent?.trim();
+          if (text) said.push(text);
+        }
+      }).observe(region, { childList: true, subtree: true, characterData: true });
+    });
+}
+const heard = (page: Page) =>
+  page.evaluate(() => (globalThis as unknown as { said: string[] }).said);
 
 test.describe('opening and closing (criteria 1, 2)', () => {
-  test('V slides the panel in beside the page, 40 % wide; Vollbild, Esc, F, Stift and V', async ({
+  test('V slides the panel in beside the page, 40 % wide; Vollbild, Esc, F and Σ', async ({
     page,
   }) => {
     const errors: string[] = [];
@@ -71,19 +94,24 @@ test.describe('opening and closing (criteria 1, 2)', () => {
     // Focus stays where it was; the panel is no dialog.
     await expect(page.getByRole('dialog')).toHaveCount(0);
 
-    // Vollbild covers the page column; the bar stays.
+    // Vollbild covers the page column. The bar keeps the way back, Rückgängig, Σ and ⋮; what
+    // writes on the page is gone with the page, its keys too.
     await page.keyboard.press('f');
     const full = await panelOf(page).boundingBox();
     expect(full?.x).toBe(0);
     expect(full?.width).toBe(1280);
-    await expect(page.locator('[data-action="pen.main"]')).toBeVisible();
-    // A writing tool in the bar leaves Vollbild for Beides with that tool.
-    await page.locator('[data-action="pen.marker"]').click();
-    await expect(page.locator('[data-action="pen.marker"]')).toHaveAttribute(
-      'aria-pressed',
-      'true',
-    );
-    expect((await panelOf(page).boundingBox())?.x).toBeGreaterThan(600);
+    for (const id of ['nav.back', 'edit.undo', 'view.typeset', 'more.open']) {
+      await expect(page.locator(`.bar [data-action="${id}"]`)).toBeVisible();
+    }
+    for (const id of ['pen.main', 'pen.marker', 'tool.eraser', 'tool.lasso', 'insert.sheet']) {
+      await expect(page.locator(`[data-action="${id}"]`)).toHaveCount(0);
+    }
+    await expect(page.locator('.stage')).toHaveJSProperty('inert', true);
+    // The focus is in the panel and stays there on the way back to Beides.
+    await expect(panelOf(page)).toBeFocused();
+    await page.keyboard.press('f');
+    await expect(page.locator('[data-action="pen.main"]')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('.stage')).toHaveJSProperty('inert', false);
     // Esc and F leave Vollbild; Esc never closes the panel.
     await page.locator('[data-action="typeset.fullscreen"]').click();
     expect((await panelOf(page).boundingBox())?.x).toBe(0);
@@ -94,13 +122,15 @@ test.describe('opening and closing (criteria 1, 2)', () => {
     await page.keyboard.press('f');
     await page.keyboard.press('f');
     expect((await panelOf(page).boundingBox())?.x).toBeGreaterThan(600);
-    // Schließen and V close it.
-    await panelOf(page).locator('[data-action="typeset.close"]').click();
+    // Σ and V close it, no second button in the header does; the focus goes to Σ.
+    await expect(panelOf(page).getByRole('button', { name: 'Schließen' })).toHaveCount(0);
+    await typesetButton(page).click();
     await expect(panelOf(page)).toHaveCount(0);
     await typesetButton(page).click();
-    await expect(panelOf(page)).toBeVisible();
+    await firstBlock(page).focus();
     await page.keyboard.press('v');
     await expect(panelOf(page)).toHaveCount(0);
+    await expect(typesetButton(page)).toBeFocused();
     // The device remembers the state.
     const prefs = await core<{ typeset_view: string }>(page, 'prefs.get');
     expect(prefs.typeset_view).toBe('closed');
@@ -221,23 +251,59 @@ test.describe('correcting (criteria 4, 5, 6, 8)', () => {
     const lecture = await openLectureToCheck(page);
     await openPanel(page);
     const before = await toCheckOf(page, lecture);
-    await expect(countRow(page)).toHaveText(`${before} Lesarten prüfen`);
-    await countRow(page).click();
+    await expect(checkEntry(page)).toHaveText(`${before} Lesarten prüfen`);
     // Tap 1: the block; tap 2: its first alternative.
-    await firstBlock(page).click();
-    const open = panelOf(page).locator('li.expanded');
+    const open = await toCheckAt(page, 1);
     await open.locator('[data-action="block.alt"]').first().click();
     await expect.poll(() => toCheckOf(page, lecture)).toBe(before - 1);
+    // The count goes down with it.
+    await expect(panelOf(page).locator('header')).toContainText(`${before - 1} offen`);
     // Saved: no underline, confirmed, the person's own text.
     await expect(open.locator('.pg-unsure')).toHaveCount(0);
     const corrected = (await blocksOf(page, lecture)).filter((b) => b.origin?.corrected);
     expect(corrected).toHaveLength(1);
     expect(corrected[0]?.status).toBe('confirmed');
-    // A saved correction is announced once.
-    await expect(panelOf(page).locator('[aria-live="polite"]')).toHaveText('Lesart korrigiert.');
+    // Said in the place of the question, and to a screen reader.
+    await expect(open.locator('.settled')).toHaveText('Lesart korrigiert.');
+    await expect(open.locator('[data-action="block.confirm"]')).toHaveCount(0);
     // Rückgängig takes the correction back.
     await page.keyboard.press('Control+z');
     await expect.poll(() => toCheckOf(page, lecture)).toBe(before);
+    await expect(open.locator('[data-action="block.confirm"]')).toBeVisible();
+  });
+
+  test('identical readings are one entry, and one decision corrects them all', async ({ page }) => {
+    const lecture = await openLectureToCheck(page);
+    await openPanel(page);
+    const before = await toCheckOf(page, lecture);
+    const open = await firstToCheck(page);
+    // Seven readings, three of them the same: five entries.
+    await expect(panelOf(page).locator('button[data-block]')).toHaveCount(before - 2);
+    await expect(open.locator('.where')).toContainText('3×');
+    await expect(open.locator('.where')).toContainText('3 gleiche Lesarten');
+    await listenTo(page);
+    await open.locator('[data-action="block.alt"]').first().click();
+    await expect.poll(() => toCheckOf(page, lecture)).toBe(before - 3);
+    await expect(open.locator('.settled')).toHaveText('3 Lesarten korrigiert.');
+    expect(await heard(page)).toEqual(['3 Lesarten korrigiert.']);
+    // Nothing is left in the course to offer the same correction for.
+    await expect(panelOf(page).locator('[data-action="block.sameFix"]')).toHaveCount(0);
+  });
+
+  test('an entry of the check list names its page and marks what is uncertain', async ({
+    page,
+  }) => {
+    await openLectureToCheck(page);
+    await openPanel(page);
+    await checkEntry(page).click();
+    const entries = panelOf(page).locator('ul.blocks > li');
+    for (const entry of await entries.all()) {
+      await expect(entry.locator('.where')).toContainText(/^\s*Seiten? \d/);
+      await expect(entry.locator('.pg-unsure').first()).toBeAttached();
+    }
+    // Also under a superscript: L(M) = { w ∈ Σ* | … }.
+    const language = entries.filter({ hasText: 'Σ' }).filter({ hasText: 'L' }).first();
+    await expect(language.locator('.pg-unsure').first()).toBeVisible();
   });
 
   test('LaTeX bearbeiten: Enter saves a source that parses, never one that does not', async ({
@@ -251,9 +317,20 @@ test.describe('correcting (criteria 4, 5, 6, 8)', () => {
     await expect(field).toBeFocused();
     // The reading becomes the field in the same box.
     await expect(open.locator('button[data-block]')).toBeHidden();
+    const preview = open.getByRole('group', { name: 'Vorschau' });
     await field.fill('\\delta(q_0, \\varepsilon) = \\frac{1}{');
-    await field.press('Enter');
-    await expect(open.getByText('In Zeile 1 fehlt eine schließende Klammer.')).toBeVisible();
+    // While typing the last formula that could be set stays, and the message waits for a pause.
+    await expect(preview.locator('.katex')).toBeVisible();
+    const message = open.getByText('In Zeile 1 fehlt eine schließende Klammer.');
+    await expect(message).toHaveCount(0);
+    await expect(message).toHaveCount(1);
+    await expect(open.getByRole('alert')).toHaveCount(1);
+    // Übernehmen can always be pressed: it leads to the message, with the caret in the field.
+    await open.getByRole('button', { name: 'Übernehmen' }).click();
+    await expect(field).toBeFocused();
+    await expect(field).toHaveAttribute('aria-invalid', 'true');
+    await expect(field).toHaveAccessibleDescription('In Zeile 1 fehlt eine schließende Klammer.');
+    await expect(message).toBeVisible();
     await expect(field).toHaveValue('\\delta(q_0, \\varepsilon) = \\frac{1}{');
     expect((await blocksOf(page, lecture)).filter((b) => b.origin?.corrected)).toHaveLength(0);
     // Shift+Enter adds a line; the message goes once the source parses.
@@ -263,7 +340,7 @@ test.describe('correcting (criteria 4, 5, 6, 8)', () => {
     await field.pressSequentially(' = q_0');
     await expect(field).toHaveValue('\\delta(q_0, \\varepsilon)\n = q_0');
     // The live preview shows the formula.
-    await expect(open.getByRole('group', { name: 'Vorschau' }).locator('.katex')).toBeVisible();
+    await expect(preview.locator('.katex')).toBeVisible();
     await field.press('Enter');
     await expect(field).toHaveCount(0);
     const saved = (await blocksOf(page, lecture)).find((b) => b.origin?.corrected);
@@ -281,12 +358,11 @@ test.describe('correcting (criteria 4, 5, 6, 8)', () => {
   test('the same fix in the course is one tap and one undo step', async ({ page }) => {
     const lecture = await openLectureToCheck(page);
     await openPanel(page);
-    await countRow(page).click();
-    // The shared misreading reads an epsilon as a three.
-    const same = panelOf(page).locator('li', { hasText: '3' }).first();
+    // The shared misreading reads an epsilon as a three. In the document each stands alone.
+    const same = panelOf(page).locator('li[data-status="uncertain"]', { hasText: '3)' }).first();
     await same.locator('button[data-block]').click();
     const before = await toCheckOf(page, lecture);
-    await same.locator('[data-action="block.alt"]').first().click();
+    await panelOf(page).locator('li.expanded [data-action="block.alt"]').first().click();
     const offer = panelOf(page).locator('[data-action="block.sameFix"]');
     await expect(offer).toHaveText('Auch die 2 gleichen Lesarten im Kurs korrigieren');
     await offer.click();
@@ -298,7 +374,7 @@ test.describe('correcting (criteria 4, 5, 6, 8)', () => {
     await expect.poll(() => toCheckOf(page, lecture)).toBe(before - 1);
   });
 
-  test('Übernehmen confirms an uncertain reading, so the export counts it no more', async ({
+  test('"Stimmt so" confirms an uncertain reading, so the export counts it no more', async ({
     page,
   }) => {
     const lecture = await openLectureToCheck(page);
@@ -306,10 +382,18 @@ test.describe('correcting (criteria 4, 5, 6, 8)', () => {
       (await core<{ unchecked: number }>(page, 'export.info', lecture)).unchecked;
     const before = await unchecked();
     await openPanel(page);
-    const open = await firstToCheck(page);
-    // The lowest confidence first: the shared misreading.
-    await open.locator('[data-action="block.accept"]').click();
+    const open = await toCheckAt(page, 1);
+    // Übernehmen belongs to the LaTeX field alone.
+    await expect(open.getByRole('button', { name: 'Übernehmen' })).toHaveCount(0);
+    await listenTo(page);
+    await open.getByRole('button', { name: 'Stimmt so' }).click();
     await expect.poll(unchecked).toBe(before - 1);
+    await expect(open.locator('.settled')).toHaveText('Lesart bestätigt.');
+    // The same words again are news again for a screen reader.
+    await panelOf(page).locator('button[data-block]').nth(2).click();
+    await panelOf(page).getByRole('button', { name: 'Stimmt so' }).click();
+    await expect.poll(unchecked).toBe(before - 2);
+    await expect.poll(() => heard(page)).toEqual(['Lesart bestätigt.', 'Lesart bestätigt.']);
   });
 
   test('a reading KaTeX rejects shows its ink with the solid line and the message', async ({
@@ -321,7 +405,7 @@ test.describe('correcting (criteria 4, 5, 6, 8)', () => {
     await expect(open).toHaveAttribute('data-status', 'parse_error');
     await expect(open.locator('canvas.crop.bad')).toBeVisible();
     await expect(open.getByText('Diese Lesart lässt sich nicht setzen.')).toBeVisible();
-    await expect(open.locator('[data-action="block.accept"]')).toHaveCount(0);
+    await expect(open.locator('[data-action="block.confirm"]')).toHaveCount(0);
     await open.locator('[data-action="block.edit"]').click();
     const field = open.getByRole('textbox');
     await expect(field).toHaveValue('\\frac{n(n+1)}{2');
@@ -339,8 +423,11 @@ test.describe('correcting (criteria 4, 5, 6, 8)', () => {
   }) => {
     const lecture = await openLectureToCheck(page);
     await openPanel(page);
-    await countRow(page).click();
-    await expect(countRow(page)).toHaveText('Alle Blöcke');
+    await checkEntry(page).click();
+    const header = panelOf(page).locator('header');
+    await expect(header.getByRole('heading', { name: 'Lesarten prüfen' })).toBeVisible();
+    await expect(header).toContainText('7 offen');
+    await expect(header.getByRole('button', { name: 'Alle Blöcke' })).toBeVisible();
     const pending = panelOf(page).locator(
       'li[data-status="uncertain"], li[data-status="parse_error"], li[data-status="stale"]',
     );
@@ -353,8 +440,9 @@ test.describe('correcting (criteria 4, 5, 6, 8)', () => {
       await expect.poll(() => toCheckOf(page, lecture)).toBeLessThan(left);
     }
     await expect(panelOf(page).getByText('Nichts mehr zu prüfen.')).toBeVisible();
-    await countRow(page).click();
-    await expect(countRow(page)).toHaveCount(0);
+    await expect(header).not.toContainText('offen');
+    await checkEntry(page).click();
+    await expect(checkEntry(page)).toHaveCount(0);
     await expect(panelOf(page).getByText('Nichts mehr zu prüfen.')).toHaveCount(0);
   });
 });
@@ -414,7 +502,7 @@ test.describe('the read loop (docs/api/test3.md §2, §4, §7)', () => {
     await openPanel(page);
     const before = await toCheckOf(page, lecture);
     const todo = (await blocksOf(page, lecture)).filter((b) => b.status === 'uncertain');
-    await expect(countRow(page)).toHaveText(`${before} Lesarten prüfen`);
+    await expect(checkEntry(page)).toHaveText(`${before} Lesarten prüfen`);
     await probe(page);
     // Four readings change at once, as when the reader finishes a page. Each tells the course.
     await page.evaluate(
@@ -431,8 +519,10 @@ test.describe('the read loop (docs/api/test3.md §2, §4, §7)', () => {
         blocks: todo.slice(0, 4).map((b) => ({ page: b.page, anchor: b.strokes[0] ?? '' })),
       },
     );
-    await expect(countRow(page)).toHaveText(`${before - 4} Lesarten prüfen`);
-    await page.waitForTimeout(400);
+    await expect(checkEntry(page)).toHaveText(`${before - 4} Lesarten prüfen`);
+    // Longer than the writing pause (0.8 s) after which a change of the course is read: each
+    // correction told of both, and one answer is enough for them all.
+    await page.waitForTimeout(1300);
     const reloads = (await calls(page)).filter((c) => c.op === 'typeset.get');
     expect(reloads).toHaveLength(1);
   });
@@ -510,7 +600,7 @@ test.describe('the read loop (docs/api/test3.md §2, §4, §7)', () => {
     await expect(alone).not.toContainText('Die Potenzmengenkonstruktion');
     await alone.locator('button[data-block]').focus();
     await page.keyboard.press('Enter');
-    await alone.getByRole('button', { name: 'Übernehmen' }).focus();
+    await alone.getByRole('button', { name: 'Stimmt so' }).focus();
     await page.keyboard.press('Enter');
     const paragraph = panelOf(page).locator('li', {
       hasText: 'Die Potenzmengenkonstruktion macht aus jedem NEA einen DEA',
@@ -564,9 +654,9 @@ test.describe('keyboard (criteria 9, 13)', () => {
     const lecture = await openLectureToCheck(page);
     await page.keyboard.press('v');
     await expect(panelOf(page)).toBeVisible();
-    await countRow(page).focus();
+    await checkEntry(page).focus();
     await page.keyboard.press('Enter');
-    await page.keyboard.press('Tab');
+    // The entry is gone from the header: the focus is on the first reading to check.
     await expect(firstBlock(page)).toBeFocused();
     await page.keyboard.press('Enter');
     const open = panelOf(page).locator('li.expanded');
@@ -586,7 +676,7 @@ test.describe('keyboard (criteria 9, 13)', () => {
     // 1 in the panel picks the first alternative.
     const before = await toCheckOf(page, lecture);
     await page.keyboard.press('1');
-    await expect.poll(() => toCheckOf(page, lecture)).toBe(before - 1);
+    await expect.poll(() => toCheckOf(page, lecture)).toBe(before - 3);
     // 2 on the page is the Textmarker, 1 the Stift: the page's keys stay the page's.
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await page.keyboard.press('2');
@@ -618,48 +708,104 @@ test.describe('screen readers (criterion 10)', () => {
 });
 
 test.describe('medium and compact (criterion 11)', () => {
-  test('800 × 1280: over the right 360 dp without a scrim; the page keeps its zoom', async ({
-    page,
-  }) => {
+  for (const [width, height] of [
+    [800, 1280],
+    [700, 1000],
+  ] as const) {
+    test(`${width} × ${height}: below the page over the whole width, which stays whole`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height });
+      await openLectureToCheck(page);
+      const before = await page.locator('.stage').boundingBox();
+      await openPanel(page);
+      const panel = await settledBox(page);
+      expect(panel).toMatchObject({ x: 0, width });
+      expect(Math.abs((panel?.height ?? 0) - height * 0.4)).toBeLessThan(2);
+      expect((panel?.y ?? 0) + (panel?.height ?? 0)).toBe(height);
+      // The page keeps its width and ends where the panel begins.
+      const stage = await page.locator('.stage').boundingBox();
+      expect(stage).toMatchObject({ x: 0, width, y: before?.y });
+      expect((stage?.y ?? 0) + (stage?.height ?? 0)).toBeLessThanOrEqual((panel?.y ?? 0) + 1);
+      await expect(panelOf(page).locator('[data-action="typeset.fullscreen"]')).toBeVisible();
+      // The page indicator belongs to the page.
+      await page.mouse.move(width / 2, 300);
+      await page.mouse.wheel(0, 400);
+      const indicator = await page.locator('.indicator').boundingBox();
+      expect((indicator?.y ?? 0) + (indicator?.height ?? 0)).toBeLessThan(panel?.y ?? 0);
+    });
+  }
+
+  test('800 × 1280: the pen writes above the panel', async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'pen input through CDP');
     await page.setViewportSize({ width: 800, height: 1280 });
-    await openLectureToCheck(page);
-    const before = await page.locator('.stage').boundingBox();
+    const lecture = await openLectureToCheck(page);
     await openPanel(page);
-    const panel = await settledBox(page);
-    expect(panel?.width).toBe(360);
-    expect((panel?.x ?? 0) + (panel?.width ?? 0)).toBe(800);
-    expect(await page.locator('.stage').boundingBox()).toEqual(before);
-    expect(panel?.x).toBe(440);
-    await expect(panelOf(page).locator('[data-action="typeset.fullscreen"]')).toBeVisible();
+    const cdp = await page.context().newCDPSession(page);
+    const stage = await page.locator('.stage').boundingBox();
+    if (!stage) throw new Error('no stage');
+    const strokes = async () =>
+      (await blocksOf(page, lecture)).reduce((n, b) => n + b.strokes.length, 0);
+    const before = await strokes();
+    await path(cdp, dash(stage.x + stage.width - 160, stage.y + stage.height - 60));
+    await expect.poll(strokes).toBe(before + 1);
   });
 
-  test('700 × 1000: the full-screen sheet', async ({ page }) => {
-    await page.setViewportSize({ width: 700, height: 1000 });
-    await openLectureToCheck(page);
-    await openPanel(page);
-    expect(await settledBox(page)).toEqual({ x: 0, y: 0, width: 700, height: 1000 });
-    await expect(panelOf(page).locator('[data-action="typeset.fullscreen"]')).toHaveCount(0);
-  });
-
-  test('412 × 915: ⋮ › Reinschrift opens a full-screen sheet with Schließen only', async ({
+  test('412 × 915: a full-screen sheet: the focus goes in, the page behind is inert, Esc closes', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 412, height: 915 });
     await openLectureToCheck(page);
     await expect(typesetButton(page)).toHaveCount(0);
-    await page.locator('[data-action="more.open"]').click();
-    await page.getByRole('menuitem', { name: 'Reinschrift' }).click();
-    await expect(panelOf(page)).toBeVisible();
-    expect(await settledBox(page)).toEqual({ x: 0, y: 0, width: 412, height: 915 });
-    const header = panelOf(page).locator('header');
-    await expect(header.getByRole('button')).toHaveCount(1);
-    await header.getByRole('button', { name: 'Schließen' }).click();
-    await expect(panelOf(page)).toHaveCount(0);
+    const more = page.locator('[data-action="more.open"]');
+    for (const close of ['Schließen', 'Escape']) {
+      await more.click();
+      await page.getByRole('menuitem', { name: 'Reinschrift' }).click();
+      await expect(panelOf(page)).toBeFocused();
+      expect(await settledBox(page)).toEqual({ x: 0, y: 0, width: 412, height: 915 });
+      await expect(page.locator('.stage')).toHaveJSProperty('inert', true);
+      await expect(page.locator('.editor > .bar')).toHaveJSProperty('inert', true);
+      const header = panelOf(page).locator('header');
+      await expect(header.locator('[data-action="typeset.fullscreen"]')).toHaveCount(0);
+      if (close === 'Escape') {
+        // Esc closes the open block first, then the sheet.
+        await firstBlock(page).click();
+        await page.keyboard.press('Escape');
+        await expect(panelOf(page).locator('li.expanded')).toHaveCount(0);
+        await page.keyboard.press('Escape');
+      } else await header.getByRole('button', { name: close }).click();
+      await expect(panelOf(page)).toHaveCount(0);
+      await expect(page.locator('.editor > .bar')).toHaveJSProperty('inert', false);
+      await expect(more).toBeFocused();
+    }
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     );
     expect(overflow).toBe(0);
   });
+});
+
+test.describe('an open block where the page is not beside it', () => {
+  for (const [what, size, key] of [
+    ['the sheet', { width: 412, height: 915 }, undefined],
+    ['Vollbild', { width: 1280, height: 800 }, 'f'],
+  ] as const) {
+    test(`${what} shows its handwriting over the reading`, async ({ page }) => {
+      await page.setViewportSize(size);
+      await openLectureToCheck(page);
+      await openPanel(page);
+      const open = await toCheckAt(page, 1);
+      if (key) {
+        // Beside the page the page itself shows it.
+        await expect(open.locator('.source')).toHaveCount(0);
+        await page.keyboard.press(key);
+      }
+      await expect(open.locator('.source canvas.crop')).toHaveAttribute('data-painted', '');
+      const crop = await open.locator('.source').boundingBox();
+      const reading = await open.locator('.typeset').boundingBox();
+      expect((crop?.y ?? 0) + (crop?.height ?? 0)).toBeLessThanOrEqual((reading?.y ?? 0) + 1);
+    });
+  }
 });
 
 test.describe('the reader and the states (criterion 12)', () => {
@@ -670,28 +816,55 @@ test.describe('the reader and the states (criterion 12)', () => {
       panelOf(page).getByText('Kein Gerät liest deine Handschrift gerade. Die Blöcke warten.'),
     ).toBeVisible();
     await expect(panelOf(page).locator('li[data-status="unread"] canvas').first()).toBeVisible();
-    await expect(countRow(page)).toHaveCount(0);
+    await expect(checkEntry(page)).toHaveCount(0);
     await panelOf(page).getByRole('button', { name: 'Einstellungen öffnen' }).click();
     await expect(page).toHaveURL(/#\/settings/);
   });
 
-  test('a missing model: its size and the command, no button; the blocks are read once it is there', async ({
-    page,
-  }) => {
+  test('a missing model: one button loads it, and the blocks are read', async ({ page }) => {
     await openLectureToCheck(page, 'mock=no-model');
     await openPanel(page);
     const row = panelOf(page).locator('[role="status"]');
-    await expect(row).toContainText(
-      'Zum Lesen braucht dieses Gerät ein Modell (1,6 GB). Lade es im Terminal mit diesem Befehl:',
-    );
-    await expect(row.locator('code')).toHaveText('paigares models fetch --data <Datenordner>');
-    // `reader.download` is not built in the core (docs/api/test3.md §3): no button that fails.
-    await expect(row.getByRole('button')).toHaveCount(0);
-    // The mock's download stands in for the command: the row follows the reader's events.
-    await core(page, 'reader.download');
+    await expect(row).toContainText('Zum Lesen braucht dieses Gerät ein Modell.');
+    await expect(row.locator('code')).toHaveCount(0);
+    await row.getByRole('button', { name: 'Modell laden (1,6 GB)' }).click();
     await expect(row).toContainText('Das Modell wird geladen');
     await expect(row).toHaveCount(0, { timeout: 5000 });
     await expect(panelOf(page).locator('li[data-status="unread"]')).toHaveCount(0);
+  });
+
+  test('a core that cannot load it yet: the command, with a button that copies it', async ({
+    page,
+    context,
+    browserName,
+  }) => {
+    await openLectureToCheck(page, 'mock=no-download');
+    await openPanel(page);
+    const row = panelOf(page).locator('[role="status"]');
+    await expect(row.locator('code')).toHaveCount(0);
+    await row.getByRole('button', { name: /^Modell laden/ }).click();
+    // Exactly what the core names: nothing in it is left to fill in.
+    await expect(row.locator('code')).toHaveText('paigares models fetch');
+    await expect(row).toContainText('--data');
+    const copy = row.getByRole('button', { name: 'Befehl kopieren' });
+    await expect(copy).toBeFocused();
+    if (browserName !== 'chromium') return;
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await copy.click();
+    await expect(row.getByRole('button', { name: 'Befehl kopiert' })).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('paigares models fetch');
+  });
+
+  test('a download that fails says so and can be tried again', async ({ page }) => {
+    await openLectureToCheck(page, 'mock=no-model');
+    await openPanel(page);
+    await probe(page, { refuse: ['reader.download'] });
+    const row = panelOf(page).locator('[role="status"]');
+    await row.getByRole('button', { name: /^Modell laden/ }).click();
+    await expect(
+      row.getByText('Das Modell ließ sich nicht laden. Versuche es erneut.'),
+    ).toBeVisible();
+    await expect(row.getByRole('button', { name: /^Modell laden/ })).toBeEnabled();
   });
 
   test('back in the window, the panel asks again whether the model is there', async ({ page }) => {

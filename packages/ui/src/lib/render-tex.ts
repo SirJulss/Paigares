@@ -1,8 +1,8 @@
 // Draws a block's source text as typeset text into an element, for the Reinschrift panel: a
-// formula with KaTeX, text with its inline formulas in `$…$`. The uncertain spans of a reading
-// (`Block.uncertain`, UTF-16 offsets into the source) get the dotted underline, token by token
-// where KaTeX allows it, else over the whole formula; screen readers hear "unsicher" after each.
-// Nodes are built with the DOM (KaTeX builds its own), never from an HTML string.
+// formula with KaTeX, text with its inline formulas in `$…$`, code as it is. The uncertain spans
+// of a reading (`Block.uncertain`, UTF-16 offsets into the source) get the dotted underline, token
+// by token where KaTeX allows it, else over the whole formula; screen readers hear "unsicher"
+// after each. Nodes are built with the DOM (KaTeX builds its own), never from an HTML string.
 
 import type { Alt, Block } from '@paigares/api';
 import {
@@ -10,9 +10,10 @@ import {
   renderMathInto,
   splitInline,
   UNSURE_CLASS,
+  type SourceKind,
   type SourceSpan,
 } from '@paigares/preview';
-import { isMath, type ContentPiece } from './typeset';
+import { sourceKind, type ContentPiece } from './typeset';
 
 /**
  * The alternatives a block offers, best first, at most 3: only those that can be set. A tap
@@ -20,16 +21,15 @@ import { isMath, type ContentPiece } from './typeset';
  * a rejected reading comes as an alternative once its block is corrected.
  */
 export function offeredAlts(block: Block): Alt[] {
-  const math = isMath(block.block_type);
-  return block.alts
-    .filter((a) => a.text !== '' && checkSource(a.text, math, false) === undefined)
-    .slice(0, 3);
+  const kind = sourceKind(block.block_type);
+  // A formula is checked as the block would draw it: `\tag` stands only in a display formula.
+  return block.alts.filter((a) => checkSource(a.text, kind) === undefined).slice(0, 3);
 }
 
 export interface TexSource {
   source: string;
-  /** A formula block: the source is LaTeX. Else text with inline formulas. */
-  math: boolean;
+  /** One formula, text with inline formulas, or code. */
+  kind: SourceKind;
   /** Display style for a formula block (its own line). */
   display?: boolean;
   /** The uncertain spans; an empty list with `unsure` underlines everything. */
@@ -55,17 +55,17 @@ function hidden(text: string): HTMLElement {
 }
 
 /**
- * Plain text with its uncertain parts underlined. Text cut from a source (`fromSource`) turns
- * `\$` back into `$`; text of a block's content is shown as it is.
+ * Plain text with its uncertain parts underlined. In text a dollar sign is written `\$`, in the
+ * field and in a block's content alike, and shows as `$`; code shows every character.
  */
 function appendText(
   node: HTMLElement,
   text: string,
   spans: readonly SourceSpan[],
   label: string,
-  fromSource = true,
+  code: boolean,
 ) {
-  const plain = (t: string) => (fromSource ? t.replace(/\\\$/g, '$') : t);
+  const plain = (t: string) => (code ? t : t.replace(/\\\$/g, '$'));
   let at = 0;
   for (const { start, end } of [...spans].sort((a, b) => a.start - b.start)) {
     if (start < at) continue;
@@ -106,8 +106,12 @@ export function renderSource(node: HTMLElement, tex: TexSource): boolean {
   node.textContent = '';
   const spans = tex.spans ?? [];
   const all = tex.unsure === true && spans.length === 0;
-  if (tex.math) {
+  if (tex.kind === 'math') {
     return appendMath(node, tex.source, tex.display ?? true, spans, all, tex.unsureLabel);
+  }
+  if (tex.kind === 'code') {
+    appendText(node, tex.source, spans, tex.unsureLabel, true);
+    return true;
   }
   const pieces = splitInline(tex.source);
   if (!pieces) return false;
@@ -120,7 +124,7 @@ export function renderSource(node: HTMLElement, tex: TexSource): boolean {
         node.textContent = '';
         return false;
       }
-    } else appendText(holder, piece.text, local, tex.unsureLabel);
+    } else appendText(holder, piece.text, local, tex.unsureLabel, false);
   }
   node.append(holder);
   if (all) node.append(hidden(tex.unsureLabel));
@@ -129,14 +133,14 @@ export function renderSource(node: HTMLElement, tex: TexSource): boolean {
 
 /**
  * Replaces the content of `node` with a block's content, piece by piece (`contentPieces` of
- * lib/typeset.ts): text stays text, whatever characters it holds. A formula KaTeX rejects shows
- * its source with the solid error underline (class `pg-bad`) instead of nothing. Answers false
- * when a formula was rejected.
+ * lib/typeset.ts): an open `$` or a backslash stays text. A formula KaTeX rejects shows its source
+ * with the solid error underline (class `pg-bad`) instead of nothing. Answers false when a formula
+ * was rejected.
  */
 export function renderPieces(
   node: HTMLElement,
   pieces: readonly ContentPiece[],
-  options: { display: boolean; unsure: boolean; unsureLabel: string },
+  options: { display: boolean; code: boolean; unsure: boolean; unsureLabel: string },
 ): boolean {
   node.textContent = '';
   let ok = true;
@@ -145,7 +149,7 @@ export function renderPieces(
   if (all) holder.classList.add(UNSURE_CLASS);
   for (const piece of pieces) {
     if (!piece.math) {
-      appendText(holder, piece.text, all ? [] : piece.spans, options.unsureLabel, false);
+      appendText(holder, piece.text, all ? [] : piece.spans, options.unsureLabel, options.code);
       continue;
     }
     const display = options.display && pieces.length === 1;

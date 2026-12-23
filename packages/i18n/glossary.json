@@ -121,6 +121,12 @@
       "note": "The machine's reading of a block; search hits are Treffer."
     },
     {
+      "id": "confirm-reading",
+      "de": "Stimmt so",
+      "en": "Looks right",
+      "note": "Confirms the reading that is shown. Übernehmen / Accept only saves the LaTeX field."
+    },
+    {
       "id": "to-check",
       "de": "Zu prüfen",
       "en": "To check",

@@ -9,9 +9,11 @@
   "action_check_reading": "Check",
   "action_close": "Close",
   "action_colour": "Colour",
+  "action_confirm_reading": "Looks right",
   "action_contents": "Contents",
   "action_continue_notes": "Continue notes",
   "action_copy": "Copy",
+  "action_copy_command": "Copy command",
   "action_copy_details": "Copy details",
   "action_course_create": "Create course",
   "action_course_paper": "Paper…",
@@ -54,6 +56,7 @@
   "action_lectures_newer": "Show newer",
   "action_lectures_older": "Show older",
   "action_mark": "Mark",
+  "action_model_download": "Download model ({size})",
   "action_more": "More",
   "action_move_to_page": "Move to page…",
   "action_nav_back": "Back",
@@ -106,6 +109,7 @@
   "appearance_mode": "Light or dark",
   "appearance_system": "System",
   "block_alternatives": "Other readings",
+  "block_draft": "Change not saved yet",
   "block_ink": "Handwriting of this block",
   "block_parse_error": "This reading can’t be typeset.",
   "block_reading": "being read",
@@ -122,6 +126,7 @@
   "block_uncertain": "uncertain",
   "block_unreadable": "This handwriting could not be read.",
   "board_photo_label": "Board photo {time}",
+  "command_copied": "Command copied",
   "correction_ink_changed": "Handwriting changed since your correction",
   "course_count_lectures": [
     {
@@ -239,6 +244,7 @@
   "error_pdf_too_large_way": "Split the PDF into smaller files.",
   "error_pdf_unreadable": "Paigares can’t read this PDF.",
   "error_pdf_unreadable_way": "Open it in a PDF program and save it again.",
+  "error_read_again": "The block could not be read again. Try again.",
   "error_reading_changed": "The reading has changed meanwhile. Check it again.",
   "error_reading_empty": "The text is empty. Write what your handwriting says.",
   "error_reading_no_text": "A drawing or a line has no text. Choose “Read as…” first.",
@@ -325,6 +331,7 @@
   "language_de": "Deutsch",
   "language_en": "English",
   "language_system": "System",
+  "latex_error_empty": "The field is empty. Write what is on the page, or cancel.",
   "latex_error_extra_brace": "Line {line} has one closing brace too many.",
   "latex_error_extra_right": "Line {line} has \\right without \\left.",
   "latex_error_missing_end": "In line {line}, \\begin and \\end do not match.",
@@ -621,10 +628,28 @@
   "trash_restore_named": "Restore “{name}”",
   "trash_restored_toast": "“{name}” is restored.",
   "trash_title": "Trash",
-  "typeset_accepted": "Reading accepted.",
+  "typeset_accepted": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Reading confirmed.",
+        "countPlural=other": "{count} readings confirmed."
+      }
+    }
+  ],
   "typeset_all_blocks": "All blocks",
   "typeset_blocks_label": "Blocks",
-  "typeset_corrected": "Reading corrected.",
+  "typeset_corrected": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Reading corrected.",
+        "countPlural=other": "{count} readings corrected."
+      }
+    }
+  ],
   "typeset_description": "LaTeX from your handwriting",
   "typeset_empty": "Nothing to read yet. Write on the page and the typeset text follows.",
   "typeset_error": "The typeset view can’t be shown right now. Your handwriting is safe.",
@@ -638,11 +663,33 @@
       }
     }
   ],
-  "typeset_model_command": "paigares models fetch --data <data folder>",
+  "typeset_left": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "1 left",
+        "countPlural=other": "{count} left"
+      }
+    }
+  ],
+  "typeset_model_failed": "The model could not be downloaded. Try again.",
   "typeset_model_loading": "Downloading the model: {done} of {size}.",
-  "typeset_model_needed": "To read, this device needs a model ({size}). Download it in a terminal with this command:",
+  "typeset_model_manual": "This can’t be done here yet. Download the model in a terminal with this command, and name the Paigares folder after it with --data:",
+  "typeset_model_needed": "To read, this device needs a model.",
   "typeset_no_reader": "No device is reading your handwriting right now. The blocks are waiting.",
   "typeset_nothing_to_check": "Nothing left to check.",
+  "typeset_on_pages": "Pages {pages}",
+  "typeset_same_readings": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "1 reading",
+        "countPlural=other": "{count} identical readings"
+      }
+    }
+  ],
   "typeset_server_offline": "The home server can’t be reached. The blocks will be read once it answers.",
   "typeset_title": "Typeset",
   "typeset_to_check": [

@@ -3,16 +3,24 @@ import { describe, expect, it } from 'vitest';
 import {
   anchorOf,
   blockInView,
+  blockOf,
   blocksOfStrokes,
-  changedKeys,
+  checkEntries,
   checkList,
+  choicesOf,
+  confirmable,
   contentPieces,
+  correctable,
   editableSource,
   flowsOn,
+  heldEntries,
+  idOf,
   paragraphsOf,
   showsInk,
+  sourceKind,
   sourceOf,
   toCheck,
+  typable,
 } from './typeset';
 
 function block(over: Partial<Block> & { key: string }): Block {
@@ -45,6 +53,117 @@ describe('the check list', () => {
     ];
     expect(blocks.filter(toCheck).map((b) => b.key)).toEqual(['b', 'c', 'd', 'e', 'f']);
     expect(checkList(blocks).map((b) => b.key)).toEqual(['d', 'e', 'c', 'b', 'f']);
+  });
+});
+
+describe('the entries of the check list', () => {
+  const math = (tex: string) => ({ kind: 'math' as const, tex, display: true });
+  const open = (key: string, tex: string, over: Partial<Block> = {}) =>
+    block({ key, strokes: [key], status: 'uncertain', content: math(tex), ...over });
+  const keys = (entries: Block[][]) => entries.map((e) => e.map((b) => b.key).join());
+
+  it('are one for identical readings, at the place of the first', () => {
+    expect(
+      keys(checkEntries([open('a', 'x'), open('b', 'y'), open('c', 'x'), open('d', 'x')])),
+    ).toEqual(['a,c,d', 'b']);
+  });
+
+  it('keep apart what is not the same thing to decide', () => {
+    expect(
+      keys(
+        checkEntries([
+          open('a', 'x'),
+          open('b', 'x', { block_type: 'matrix' }),
+          // Shown as handwriting: two rejected readings are two things to look at.
+          open('c', 'x', { status: 'parse_error' }),
+          open('d', 'x', { status: 'parse_error' }),
+          // The ink changed under a correction: each one is its own question.
+          open('e', 'x', { status: 'stale' }),
+          open('f', 'x', { status: 'stale' }),
+        ]),
+      ),
+    ).toEqual(['a', 'b', 'c', 'd', 'e', 'f']);
+  });
+
+  it('stay where they are once decided, and new ones come last', () => {
+    const first = [open('a', 'x'), open('b', 'y'), open('c', 'x')];
+    const held = checkEntries(first).map((e) => e.map(idOf));
+    const decided = first.map((b) =>
+      b.key === 'b' ? b : { ...b, status: 'confirmed' as const, content: math('z') },
+    );
+    expect(keys(heldEntries(held, [...decided, open('d', 'w')]))).toEqual(['a,c', 'b', 'd']);
+    // One of the two went another way: they are no longer one entry.
+    const apart = [decided[0], first[1], first[2]] as Block[];
+    expect(keys(heldEntries(held, apart))).toEqual(['a', 'c', 'b']);
+    // A block that is gone leaves its entry.
+    expect(keys(heldEntries(held, [decided[2], first[1]] as Block[]))).toEqual(['c', 'b']);
+  });
+});
+
+describe('the other readings of a block', () => {
+  it('are the alternatives until one is chosen', () => {
+    expect(choicesOf(['a', 'b'], 'x', undefined)).toEqual([
+      { text: 'a', chosen: false },
+      { text: 'b', chosen: false },
+    ]);
+  });
+
+  it('keep their places after a choice; the replaced reading comes last', () => {
+    // The core puts the replaced reading first (review of 23 December 2026, finding 1).
+    expect(choicesOf(['x', 'b'], 'a', ['a', 'b'])).toEqual([
+      { text: 'a', chosen: true },
+      { text: 'b', chosen: false },
+      { text: 'x', chosen: false },
+    ]);
+    // And after a second choice.
+    expect(choicesOf(['a', 'x'], 'b', ['a', 'b', 'x'])).toEqual([
+      { text: 'a', chosen: false },
+      { text: 'b', chosen: true },
+      { text: 'x', chosen: false },
+    ]);
+  });
+});
+
+describe('what may be done with a block', () => {
+  it('corrects what is read, and only says what a drawing is', () => {
+    const drawing = block({ key: 'a', block_type: 'sketch', content: { kind: 'ink' } });
+    expect([typable(drawing), correctable(drawing)]).toEqual([true, false]);
+    expect(correctable(block({ key: 'b', block_type: 'rule' }))).toBe(false);
+    expect(correctable(block({ key: 'c' }))).toBe(true);
+    const slide = block({
+      key: 'd',
+      strokes: [],
+      content: { kind: 'slide', background: {} as never },
+    });
+    expect([typable(slide), correctable(slide)]).toEqual([false, false]);
+  });
+
+  it('asks whether a shown reading is right, never about handwriting', () => {
+    expect(confirmable(block({ key: 'a', status: 'uncertain' }))).toBe(true);
+    expect(confirmable(block({ key: 'b', status: 'stale' }))).toBe(true);
+    expect(confirmable(block({ key: 'c', status: 'stale', content: { kind: 'ink' } }))).toBe(false);
+    expect(confirmable(block({ key: 'd', status: 'parse_error' }))).toBe(false);
+    expect(confirmable(block({ key: 'e', status: 'read' }))).toBe(false);
+  });
+
+  it('writes formulas, text and code each in its own way', () => {
+    expect((['math', 'matrix', 'paragraph', 'code'] as const).map(sourceKind)).toEqual([
+      'math',
+      'math',
+      'text',
+      'code',
+    ]);
+  });
+
+  it('finds the block that holds its handwriting now', () => {
+    const blocks = [
+      block({ key: 'a', strokes: ['1', '2'] }),
+      block({ key: 'b', strokes: ['3'] }),
+      block({ key: 'c', page: 'p2', strokes: ['4'] }),
+    ];
+    expect(blockOf(blocks, 'p1', ['0', '3'])?.key).toBe('b');
+    expect(blockOf(blocks, 'p1', ['4'])).toBeUndefined();
+    expect(idOf(blocks[0] as Block)).toBe('p1/1');
   });
 });
 
@@ -144,11 +263,6 @@ describe('linking the page and the panel', () => {
     expect(blockInView(blocks, 'p1', 60)?.key).toBe('b');
     expect(blockInView(blocks, 'p1', 500)?.key).toBe('b');
     expect(blockInView(blocks, 'p3', 0)).toBeUndefined();
-  });
-
-  it('names the blocks a reload changed', () => {
-    const next = [blocks[0], { ...blocks[1], status: 'confirmed' as const }, blocks[2]] as Block[];
-    expect(changedKeys(blocks, next)).toEqual(['b']);
   });
 });
 
