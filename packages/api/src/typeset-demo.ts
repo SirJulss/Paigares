@@ -110,13 +110,19 @@ type Language = 'de' | 'en';
 const READINGS: Readonly<Record<Language, readonly CannedReading[]>> = {
   de: [
     text('heading', ['Endliche Automaten']),
-    text('definition', [
-      'Ein DEA ist ein Tupel ',
-      { tex: 'M = (Q, \\Sigma, \\delta, q_0, F)' },
-      ' mit endlicher Zustandsmenge ',
-      { tex: 'Q' },
-      '.',
-    ]),
+    text(
+      'definition',
+      [
+        'Ein DEA ist ein Tupel ',
+        { tex: 'M = (Q, \\Sigma, \\delta, q_0, F)' },
+        ' mit endlicher Zustandsmenge ',
+        { tex: 'Q' },
+        '.',
+      ],
+      [
+        'Ein NEA ist ein Tupel $M = (Q, \\Sigma, \\delta, q_0, F)$ mit endlicher Zustandsmenge $Q$.',
+      ],
+    ),
     math('\\delta : Q \\times \\Sigma \\to Q', ['\\delta : Q \\times \\Sigma \\to 2^Q']),
     text('paragraph', [
       'Die Sprache von ',
@@ -128,7 +134,11 @@ const READINGS: Readonly<Record<Language, readonly CannedReading[]>> = {
     ]),
     text('theorem', ['Jede reguläre Sprache wird von einem DEA erkannt.']),
     math('\\hat{\\delta}(q, wa) = \\delta(\\hat{\\delta}(q, w), a)'),
-    text('proof', ['Induktion über die Länge von ', { tex: 'w' }, '.']),
+    text(
+      'proof',
+      ['Induktion über die Länge von ', { tex: 'w' }, '.'],
+      ['Induktion über die Menge von $w$.'],
+    ),
     math('|w| = n + 1 \\Rightarrow w = va,\\ |v| = n'),
     text('example', [
       'Für ',
@@ -136,19 +146,23 @@ const READINGS: Readonly<Record<Language, readonly CannedReading[]>> = {
       ' genügen zwei Zustände.',
     ]),
     math('\\sum_{i=1}^{n} i = \\frac{n(n+1)}{2}', ['\\sum_{i=1}^{m} i = \\frac{n(n+1)}{2}']),
-    text('remark', ['NEA und DEA erkennen dieselben Sprachen.']),
     text('paragraph', ['Die Potenzmengenkonstruktion macht aus jedem NEA']),
     more(['einen DEA, dessen Zustände Teilmengen von ', { tex: 'Q' }, ' sind.']),
+    text('remark', ['NEA und DEA erkennen dieselben Sprachen.']),
   ],
   en: [
     text('heading', ['Finite automata']),
-    text('definition', [
-      'A DFA is a tuple ',
-      { tex: 'M = (Q, \\Sigma, \\delta, q_0, F)' },
-      ' with a finite set of states ',
-      { tex: 'Q' },
-      '.',
-    ]),
+    text(
+      'definition',
+      [
+        'A DFA is a tuple ',
+        { tex: 'M = (Q, \\Sigma, \\delta, q_0, F)' },
+        ' with a finite set of states ',
+        { tex: 'Q' },
+        '.',
+      ],
+      ['A NFA is a tuple $M = (Q, \\Sigma, \\delta, q_0, F)$ with a finite set of states $Q$.'],
+    ),
     math('\\delta : Q \\times \\Sigma \\to Q', ['\\delta : Q \\times \\Sigma \\to 2^Q']),
     text('paragraph', ['The language of ', { tex: 'M' }, ' is the set of all accepted words.']),
     math('L(M) = \\{ w \\in \\Sigma^* \\mid \\hat{\\delta}(q_0, w) \\in F \\}', [
@@ -156,7 +170,11 @@ const READINGS: Readonly<Record<Language, readonly CannedReading[]>> = {
     ]),
     text('theorem', ['Every regular language is recognised by a DFA.']),
     math('\\hat{\\delta}(q, wa) = \\delta(\\hat{\\delta}(q, w), a)'),
-    text('proof', ['Induction on the length of ', { tex: 'w' }, '.']),
+    text(
+      'proof',
+      ['Induction on the length of ', { tex: 'w' }, '.'],
+      ['Induction on the depth of $w$.'],
+    ),
     math('|w| = n + 1 \\Rightarrow w = va,\\ |v| = n'),
     text('example', [
       'For ',
@@ -164,9 +182,9 @@ const READINGS: Readonly<Record<Language, readonly CannedReading[]>> = {
       ' two states are enough.',
     ]),
     math('\\sum_{i=1}^{n} i = \\frac{n(n+1)}{2}', ['\\sum_{i=1}^{m} i = \\frac{n(n+1)}{2}']),
-    text('remark', ['NFAs and DFAs recognise the same languages.']),
     text('paragraph', ['The powerset construction turns every NFA into']),
     more(['a DFA whose states are subsets of ', { tex: 'Q' }, '.']),
+    text('remark', ['NFAs and DFAs recognise the same languages.']),
   ],
 };
 
@@ -193,8 +211,22 @@ export const BROKEN_READING: CannedReading = {
 };
 
 /**
- * Where in a lecture marked "to check" the uncertain readings sit, by block position: seven of
- * them (`docs/screens/latex-panel.md`, state "Uncertain blocks and the count row"), three of
+ * A drawing, as the segmentation finds one: nothing reads it, it stays handwriting. Its one
+ * alternative is what a reader makes of it once the person says it is text or a formula.
+ */
+export const DRAWING: CannedReading = {
+  block_type: 'sketch',
+  content: { kind: 'ink' },
+  tok_conf: [],
+  alts: [{ text: 'q_0 \\to q_1 \\to q_2', conf: 80 }],
+};
+
+/** Which block of a lecture marked "to check" is the {@link DRAWING}: the automaton. */
+export const DRAWING_AT = 1;
+
+/**
+ * Where in a lecture marked "to check" the uncertain readings sit, by their position among the
+ * blocks that are read: seven of them (`docs/screens/latex-panel.md`, state "Uncertain blocks and the count row"), three of
  * which share {@link SAME_MISREADING}.
  */
 export const UNCERTAIN_AT: readonly number[] = [1, 2, 4, 6, 7, 9, 10];
@@ -212,11 +244,32 @@ export function cannedReading(language: Language, index: number): CannedReading 
 export function uncertain(reading: CannedReading): CannedReading {
   const r = structuredClone(reading);
   r.tok_conf = r.tok_conf.map((c, i) => (i === 1 ? 58 : c));
-  if (r.alts.length === 0) {
-    const source = sourceOf(r.content);
-    r.alts = [{ text: source.replace(/n/g, 'm') || source, conf: 31 }];
-  }
   return r;
+}
+
+/**
+ * The token of `source` an alternative reads differently: the span between their common start
+ * and their common end, widened to whole words, numbers and commands, as a model hesitates over
+ * a token and never over half a word.
+ */
+export function differingSpan(
+  source: string,
+  other: string,
+): { start: number; end: number } | undefined {
+  if (source === other || source === '') return undefined;
+  let start = 0;
+  while (start < source.length - 1 && source[start] === other[start]) start++;
+  let end = source.length;
+  let o = other.length;
+  while (end > start + 1 && o > start && source[end - 1] === other[o - 1]) {
+    end--;
+    o--;
+  }
+  const word = (at: number) => /[\p{L}\p{N}]/u.test(source[at] ?? '');
+  while (start > 0 && word(start - 1) && word(start)) start--;
+  while (end < source.length && word(end - 1) && word(end)) end++;
+  if (word(start) && source[start - 1] === '\\') start--;
+  return { start, end };
 }
 
 /** The source text of a block's content, as `Content::source` in crates/model. */
@@ -226,14 +279,32 @@ export function sourceOf(content: Content): string {
   return content.inlines.map((p) => (p.kind === 'text' ? p.text : `$${p.tex}$`)).join('');
 }
 
-/** A corrected source as content: a formula stays one; text is split at `$…$`. */
+/**
+ * A corrected source as content, as `corrected_content` in crates/export: a formula stays one,
+ * code is one text, and other text is split at `$…$`. `\$` is a dollar sign and stays as it is
+ * written; text with an open `$` is one piece.
+ */
 export function contentOf(blockType: BlockType, source: string): Content {
-  if (isMath(blockType)) return { kind: 'math', tex: source, display: true };
+  if (isMath(blockType)) return { kind: 'math', tex: source.trim(), display: true };
+  const plain: Content = { kind: 'text', inlines: [{ kind: 'text', text: source }] };
+  if (blockType === 'code' || blockType === 'pseudocode') return plain;
   const inlines: Extract<Content, { kind: 'text' }>['inlines'] = [];
-  source.split(/\$([^$]*)\$/).forEach((piece, i) => {
-    if (piece === '') return;
-    inlines.push(i % 2 === 1 ? { kind: 'math', tex: piece } : { kind: 'text', text: piece });
-  });
+  let math = false;
+  let piece = '';
+  for (let i = 0; i < source.length; i++) {
+    const c = source[i] ?? '';
+    if (c === '\\') {
+      piece += c + (source[i + 1] ?? '');
+      i++;
+    } else if (c === '$') {
+      if (math) inlines.push({ kind: 'math', tex: piece });
+      else if (piece !== '') inlines.push({ kind: 'text', text: piece });
+      piece = '';
+      math = !math;
+    } else piece += c;
+  }
+  if (math) return plain;
+  if (piece !== '') inlines.push({ kind: 'text', text: piece });
   return { kind: 'text', inlines };
 }
 

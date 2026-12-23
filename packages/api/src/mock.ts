@@ -72,8 +72,9 @@ import {
   UNCERTAIN_AT,
   cannedReading,
   contentOf,
-  isBlank,
-  isRead,
+  differingSpan,
+  DRAWING,
+  DRAWING_AT,
   segment,
   sourceOf,
   uncertain,
@@ -99,8 +100,8 @@ const DAY_MS = 86_400_000;
  *   rejects (status `parse_error`);
  * - `no-reader`: nobody reads (`reader.status` is `off`), every block waits as ink;
  * - `no-model`: this device would read but has no model; `reader.download` loads it;
- * - `model-fail`: as `no-model`, but the connection breaks half way: `no_model` with the reason
- *   (`error.model_network`). Asked again, the download goes on from there and ends well;
+ * - `no-download`: the same, and `reader.download` answers as the core of Test 3 does: not built,
+ *   with the command to use instead;
  * - `reader-offline`: the home server reads and cannot be reached;
  * - `typeset-fail`: `typeset.get` fails;
  * - `export`: exports take long enough to show the progress card;
@@ -124,7 +125,7 @@ export const MOCK_SCENARIOS = [
   'latex-invalid',
   'no-reader',
   'no-model',
-  'model-fail',
+  'no-download',
   'reader-offline',
   'typeset-fail',
   'export',
@@ -1114,9 +1115,11 @@ export class MockBackend implements Backend {
       if (new TextEncoder().encode(text).length > READING_TEXT_MAX) {
         throw fail('bad_request', 'error.reading_too_long');
       }
+      // Saved, it would leave an empty row and take the handwriting out of the exports.
+      if (text.trim() === '') throw fail('bad_request', 'error.reading_empty');
       const block = this.#blockAt(page, anchor);
-      if (!isRead(block.block_type)) throw fail('conflict', 'error.reading_no_text');
-      if (isBlank(block.block_type, text)) throw fail('bad_request', 'error.reading_empty');
+      // A drawing is not read, so it has no text to correct.
+      if (block.block_type === DRAWING.block_type) throw fail('conflict', 'error.reading_missing');
       const replaced = this.#replacedBy(block);
       const key = correctionKey(block);
       const before = this.#corrections.get(key);
@@ -1174,6 +1177,12 @@ export class MockBackend implements Backend {
     'reader.status': () => this.#readerStatus(),
     'reader.download': () => {
       if (this.#readerStatus().state !== 'no_model') return null;
+      if (this.#scenario === 'no-download') {
+        throw fail('not_implemented', 'error.not_implemented', {
+          command: 'reader.download',
+          instead: 'paigares models fetch',
+        });
+      }
       const total = MODEL_SIZE;
       // What was loaded before stays, and with it the one break of `model-fail`.
       const breaks = this.#scenario === 'model-fail' && this.#download.done === 0;
@@ -1337,12 +1346,11 @@ export class MockBackend implements Backend {
   #readerStatus(): ReaderStatus {
     if (this.#prefs.reader === 'off' || this.#scenario === 'no-reader') return { state: 'off' };
     if (this.#scenario === 'reader-offline') return { state: 'offline' };
-    const { done, state, error } = this.#download;
-    const missing = this.#scenario === 'no-model' || this.#scenario === 'model-fail';
-    if (missing && state !== 'over') {
-      return state === 'runs'
-        ? { state: 'downloading', model: MODEL, done, size: MODEL_SIZE }
-        : { state: 'no_model', model: MODEL, size: MODEL_SIZE, ...(error ? { error } : {}) };
+    const missing = this.#scenario === 'no-model' || this.#scenario === 'no-download';
+    if (missing && !this.#download?.over) {
+      return this.#download
+        ? { state: 'downloading', model: MODEL, done: this.#download.done, size: MODEL_SIZE }
+        : { state: 'no_model', model: MODEL, size: MODEL_SIZE };
     }
     return { state: 'ready', model: MODEL, server: false };
   }
@@ -1379,6 +1387,7 @@ export class MockBackend implements Backend {
     const toCheck = this.#toCheck.has(sec.id);
     const out: Block[] = [];
     let index = 0;
+    let drawing = toCheck ? DRAWING_AT : -1;
     this.#livePages(sec.id).forEach((p, i) => {
       if (p.background) {
         const background = { ...p.background, rect: { ...p.background.rect } };
@@ -1399,6 +1408,11 @@ export class MockBackend implements Backend {
       const fresh = this.#fresh.get(p.id);
       const beingRead = fresh !== undefined && this.#now() - fresh.at < READ_MS;
       for (const seg of this.#segmentsOf(p.id)) {
+        if (index === drawing) {
+          drawing = -1;
+          out.push(this.#block(p, i + 1, seg, structuredClone(DRAWING), reads ? 'read' : 'unread'));
+          continue;
+        }
         const at = index++;
         let reading = cannedReading(this.#language, at);
         let status: Block['status'] = 'read';
@@ -1454,16 +1468,26 @@ export class MockBackend implements Backend {
         row.region === undefined || row.region === block.region ? 'confirmed' : 'stale';
       block.content = contentOf(blockType, row.text);
       block.origin = { model: MODEL, at: row.at, corrected: true };
-      if (row.replaced !== undefined && row.replaced !== row.text) {
-        block.alts = [{ text: row.replaced, conf: 0 }];
+      // What the machine read and its alternatives stay to choose from, without the text that is
+      // shown now (`alternatives` in crates/export).
+      if (status !== 'unread' && status !== 'reading') {
+        block.alts = [{ text: sourceOf(reading.content), conf: 0 }, ...reading.alts]
+          .filter((a, i, all) => all.findIndex((x) => x.text === a.text) === i)
+          .filter((a) => a.text !== '' && a.text !== row.text)
+          .slice(0, 3);
       }
       return block;
     }
+    if (blockType === DRAWING.block_type) {
+      block.status = 'confirmed';
+      return block;
+    }
     if (status === 'unread' || status === 'reading') return block;
-    const source = sourceOf(reading.content);
+    const drawn = reading.content.kind === 'ink';
+    const source = drawn ? (reading.alts[0]?.text ?? '') : sourceOf(reading.content);
     block.content = row?.block_type === undefined ? reading.content : contentOf(blockType, source);
     block.tok_conf = reading.tok_conf;
-    block.alts = reading.alts;
+    block.alts = drawn ? [] : reading.alts;
     block.origin = { model: MODEL, at: p.created_at, corrected: false };
     if (status === 'uncertain') {
       const span = differingSpan(source, reading.alts[0]?.text ?? source);
@@ -1818,6 +1842,14 @@ export class MockBackend implements Backend {
       if (c.table === 'correction') {
         const p = this.#pages.get((row as CorrectionRow).page);
         if (p) {
+          // A correction is written into the page's document, so the course changed too, as with
+          // every other write (`engine/mod.rs` in crates/core).
+          events.set('library', { type: 'library_changed' });
+          events.set(`course/${p.course}`, {
+            type: 'course_changed',
+            course: p.course,
+            ...(session ? { session } : {}),
+          });
           events.set(`readings/${p.id}`, {
             type: 'readings_changed',
             course: p.course,
@@ -2342,20 +2374,6 @@ function fileExtension(format: ExportFormat, pages: number): string {
     default:
       return 'pdf';
   }
-}
-
-/** Where `source` differs from `other`: the span between their common start and common end. */
-function differingSpan(source: string, other: string): { start: number; end: number } | undefined {
-  if (source === other) return undefined;
-  let start = 0;
-  while (start < source.length && source[start] === other[start]) start++;
-  let end = source.length;
-  let o = other.length;
-  while (end > start && o > start && source[end - 1] === other[o - 1]) {
-    end--;
-    o--;
-  }
-  return end > start ? { start, end } : { start: Math.max(0, start - 1), end: Math.max(1, start) };
 }
 
 function inkKey(page: DocId, stroke: StrokeId): string {

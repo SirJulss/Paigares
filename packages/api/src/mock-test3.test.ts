@@ -8,7 +8,7 @@ import { IdGenerator } from './id';
 import { MOCK_SCENARIOS, MockBackend, type MockScenario } from './mock';
 import type { ApiEvent, Block, DocId, SectionId } from './model';
 import { encodeSyntheticStroke } from './stroke';
-import { segment, sourceOf } from './typeset-demo';
+import { contentOf, differingSpan, segment, sourceOf } from './typeset-demo';
 import { encodeInkBatch } from './wire';
 
 const NOW = 1_765_584_000_000;
@@ -70,9 +70,14 @@ describe('typeset.get', () => {
         seen.add(id);
       }
     }
-    // Every status of a lecture someone reads is "read" or "uncertain" here.
-    expect(new Set(d.blocks.map((b) => b.status))).toEqual(new Set(['read', 'uncertain']));
-    for (const b of d.blocks) {
+    // The automaton is a drawing: nothing reads it, it stays handwriting.
+    const [drawing, ...others] = d.blocks.filter((b) => b.block_type === 'sketch');
+    expect(others).toEqual([]);
+    expect(drawing).toMatchObject({ status: 'confirmed', content: { kind: 'ink' }, alts: [] });
+    // Every other status of a lecture someone reads is "read" or "uncertain" here.
+    const read = d.blocks.filter((b) => b !== drawing);
+    expect(new Set(read.map((b) => b.status))).toEqual(new Set(['read', 'uncertain']));
+    for (const b of read) {
       expect(b.content.kind === 'math' || b.content.kind === 'text').toBe(true);
       expect(b.origin).toMatchObject({ model: 'qwen3-vl-2b-q4', corrected: false });
     }
@@ -98,6 +103,66 @@ describe('typeset.get', () => {
     expect(same).toHaveLength(3);
     expect(sourceOf(must(same[0]).content).slice(12, 13)).toBe('3');
     expect(must(same[0]).uncertain).toEqual([{ start: 12, end: 13 }]);
+  });
+
+  it('marks whole tokens, never half a word', async () => {
+    for (const language of ['de', 'en'] as const) {
+      const { doc } = await demo(undefined, language);
+      const marked = toCheck((await doc()).blocks).map((b) => {
+        const span = must(b.uncertain[0]);
+        return sourceOf(b.content).slice(span.start, span.end);
+      });
+      expect(new Set(marked)).toEqual(
+        new Set(['3', '*', 'n', ...(language === 'de' ? ['DEA', 'Länge'] : ['DFA', 'length'])]),
+      );
+    }
+    expect(differingSpan('a + \\alpha', 'a + \\beta')).toEqual({ start: 4, end: 10 });
+    expect(differingSpan('x', 'x')).toBeUndefined();
+  });
+
+  it('reads a drawing once the person says it is a formula, and refuses a text for it', async () => {
+    const { api, session, doc } = await demo();
+    const drawing = must((await doc()).blocks.find((b) => b.block_type === 'sketch'));
+    const at = { session, page: drawing.page, anchor: must(drawing.strokes[0]) };
+    expect((await rejects(api.call('reading.correct', { ...at, text: 'x' }))).code).toBe(
+      'conflict',
+    );
+    await api.call('reading.set_type', { ...at, block_type: 'math' });
+    const now = must((await doc()).blocks.find((b) => b.strokes[0] === at.anchor));
+    expect(now).toMatchObject({ block_type: 'math', status: 'read', content: { kind: 'math' } });
+    await api.call('reading.correct', { ...at, text: 'x' });
+  });
+
+  it('refuses an empty correction', async () => {
+    const { api, session, doc } = await demo();
+    const b = must(toCheck((await doc()).blocks)[0]);
+    const error = await rejects(
+      api.call('reading.correct', {
+        session,
+        page: b.page,
+        anchor: must(b.strokes[0]),
+        text: ' \n',
+      }),
+    );
+    expect(error.msgKey).toBe('error.reading_empty');
+  });
+
+  it('takes code as it is, and an escaped dollar as text', () => {
+    expect(contentOf('code', 'echo $f and $g')).toEqual({
+      kind: 'text',
+      inlines: [{ kind: 'text', text: 'echo $f and $g' }],
+    });
+    expect(contentOf('paragraph', '5 \\$ and $x$')).toEqual({
+      kind: 'text',
+      inlines: [
+        { kind: 'text', text: '5 \\$ and ' },
+        { kind: 'math', tex: 'x' },
+      ],
+    });
+    expect(contentOf('paragraph', 'costs 5$')).toEqual({
+      kind: 'text',
+      inlines: [{ kind: 'text', text: 'costs 5$' }],
+    });
   });
 
   it('reads in the language of the demo and marks nothing in other lectures', async () => {
@@ -207,9 +272,10 @@ describe('corrections', () => {
     expect(after).toMatchObject({
       status: 'confirmed',
       content: { kind: 'math', tex: right, display: true },
-      alts: [{ text: wrong, conf: 0 }],
       tok_conf: [],
     });
+    // The machine's reading comes first, and its other alternatives stay (as the core answers).
+    expect(after.alts.map((a) => a.text)).toEqual([wrong, must(block.alts[1]).text]);
 
     // One tap, one undo step for all of them.
     const all = await api.call('reading.correct_same', {
@@ -460,7 +526,10 @@ describe('the reader', () => {
     await flush();
     expect(events).toEqual([]);
     expect(await api.call('reader.status', {})).toEqual({ state: 'off' });
-    expect(new Set((await doc()).blocks.map((b) => b.status))).toEqual(new Set(['unread']));
+    // The drawing waits for nobody: it is no block to read.
+    expect(new Set((await doc()).blocks.map((b) => b.status))).toEqual(
+      new Set(['unread', 'confirmed']),
+    );
   });
 
   it.each([
@@ -473,7 +542,7 @@ describe('the reader', () => {
     const blocks = (await doc()).blocks;
     expect(blocks.length).toBeGreaterThan(0);
     for (const b of blocks) {
-      expect(b.status).toBe('unread');
+      expect(b.status).toBe(b.block_type === 'sketch' ? 'confirmed' : 'unread');
       expect(b.content).toEqual({ kind: 'ink' });
       expect(b.origin).toBeUndefined();
     }
@@ -636,7 +705,7 @@ describe('scenarios of the panel', () => {
       'export-typesetfail',
       'export-writefail',
       'latex-invalid',
-      'model-fail',
+      'no-download',
       'no-model',
       'no-reader',
       'pdf',
