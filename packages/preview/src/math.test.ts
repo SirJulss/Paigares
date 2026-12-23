@@ -55,6 +55,16 @@ describe('markSpans', () => {
     );
   });
 
+  it('marks a superscript and a subscript', () => {
+    // KaTeX takes no command with arguments as a bare superscript, so the mark went missing.
+    const star = markSpans('\\Sigma^* \\mid x_3', [
+      { start: 7, end: 8 },
+      { start: 16, end: 17 },
+    ]);
+    expect(star).toBe('\\Sigma^{\\htmlClass{pg-unsure}{*}} \\mid x_{\\htmlClass{pg-unsure}{3}}');
+    expect(markSpans('a\\_b', [{ start: 3, end: 4 }])).toBe('a\\_\\htmlClass{pg-unsure}{b}');
+  });
+
   it('refuses spans that overlap, are empty or run past the text', () => {
     expect(markSpans('abc', [{ start: 1, end: 1 }])).toBeUndefined();
     expect(
@@ -91,19 +101,22 @@ describe('markSpans', () => {
 
 describe('checkSource', () => {
   it('names a missing closing brace with its line', () => {
-    expect(checkSource('\\frac{n(n+1)}{2', true)).toMatchObject({ kind: 'unclosed', line: 1 });
-    expect(checkSource('a = b \\\\\n\\frac{1}{2', true)).toMatchObject({
+    expect(checkSource('\\frac{n(n+1)}{2', 'math')).toMatchObject({ kind: 'unclosed', line: 1 });
+    expect(checkSource('a = b \\\\\n\\frac{1}{2', 'math')).toMatchObject({
       kind: 'unclosed',
       line: 2,
     });
   });
 
   it('tells an extra brace, an unknown command and a missing \\right apart', () => {
-    expect(checkSource('x}', true)?.kind).toBe('extra_brace');
-    expect(checkSource('\\foo x', true)).toMatchObject({ kind: 'unknown_command', name: '\\foo' });
-    expect(checkSource('\\left( x', true)?.kind).toBe('missing_right');
-    expect(checkSource('x_', true)?.kind).toBe('missing_group');
-    expect(checkSource('\\begin{foo}x\\end{foo}', true)).toMatchObject({
+    expect(checkSource('x}', 'math')?.kind).toBe('extra_brace');
+    expect(checkSource('\\foo x', 'math')).toMatchObject({
+      kind: 'unknown_command',
+      name: '\\foo',
+    });
+    expect(checkSource('\\left( x', 'math')?.kind).toBe('missing_right');
+    expect(checkSource('x_', 'math')?.kind).toBe('missing_group');
+    expect(checkSource('\\begin{foo}x\\end{foo}', 'math')).toMatchObject({
       kind: 'unknown_environment',
       name: 'foo',
     });
@@ -111,21 +124,52 @@ describe('checkSource', () => {
 
   // Review of #63: the field refused `\\tag`, which the display preview drew.
   it('checks a formula block in display mode, as it is drawn', () => {
-    expect(checkSource('a^2 + b^2 = c^2 \\tag{1}', true)).toBeUndefined();
-    expect(checkSource('a^2 + b^2 = c^2 \\tag{1}', true, false)).toBeDefined();
+    expect(checkSource('a^2 + b^2 = c^2 \\tag{1}', 'math')).toBeUndefined();
+    expect(checkSource('a^2 + b^2 = c^2 \\tag{1}', 'math', false)).toBeDefined();
   });
 
   it('accepts what KaTeX parses', () => {
-    expect(checkSource('\\delta(q_0, \\varepsilon) = q_0', true)).toBeUndefined();
-    expect(checkSource('Ein DEA ist ein Tupel $M = (Q, \\Sigma)$.', false)).toBeUndefined();
+    expect(checkSource('\\delta(q_0, \\varepsilon) = q_0', 'math')).toBeUndefined();
+    expect(checkSource('Ein DEA ist ein Tupel $M = (Q, \\Sigma)$.', 'text')).toBeUndefined();
   });
 
   it('checks the inline formulas of a text block and counts lines in the whole text', () => {
-    expect(checkSource('Erste Zeile\nmit $\\frac{1}{$ Rest', false)).toMatchObject({
+    expect(checkSource('Erste Zeile\nmit $\\frac{1}{$ Rest', 'text')).toMatchObject({
       kind: 'unclosed',
       line: 2,
     });
-    expect(checkSource('Ein $x offenes Dollar', false)?.kind).toBe('unclosed_dollar');
+    expect(checkSource('Ein $x offenes Dollar', 'text')?.kind).toBe('unclosed_dollar');
+  });
+});
+
+describe('what no reading may do (review of 23 December 2026)', () => {
+  it('refuses a source that shows nothing', () => {
+    for (const source of ['', '  \n']) {
+      for (const kind of ['math', 'text', 'code'] as const) {
+        expect(checkSource(source, kind)?.kind, `${kind} ${JSON.stringify(source)}`).toBe('empty');
+      }
+    }
+    expect(checkSource('$$', 'text')?.kind).toBe('empty');
+    expect(checkSource(' $ $ ', 'text')?.kind).toBe('empty');
+  });
+
+  it('takes a dollar sign in code as it is', () => {
+    expect(checkSource('for f in *; do\n  echo $f\ndone', 'code')).toBeUndefined();
+    expect(checkSource('for f in *; do\n  echo $f\ndone', 'text')?.kind).toBe('unclosed_dollar');
+  });
+
+  it('reports a nesting KaTeX cannot take instead of throwing', () => {
+    const deep = '{'.repeat(20_000) + 'x' + '}'.repeat(20_000);
+    expect(renderMath(deep).ok).toBe(false);
+    expect(checkSource(deep, 'math')?.kind).toBe('other');
+  });
+
+  it('says where the source breaks, for the caret', () => {
+    expect(checkSource('Text $\\foo$', 'text')).toMatchObject({
+      kind: 'unknown_command',
+      position: 6,
+    });
+    expect(checkSource('Ein $x offen', 'text')).toMatchObject({ position: 4 });
   });
 });
 

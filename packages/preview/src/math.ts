@@ -40,11 +40,19 @@ export function renderMath(tex: string, display = false): MathRender {
     const html = katex.renderToString(tex, { ...BASE, displayMode: display, trust: false });
     return { ok: true, html };
   } catch (e) {
-    if (e instanceof katex.ParseError) {
-      return { ok: false, error: e.rawMessage, position: e.position };
-    }
-    throw e;
+    const { rawMessage, position } = failure(e);
+    return { ok: false, error: rawMessage, position };
   }
+}
+
+/**
+ * What a throw of KaTeX says. A source that KaTeX cannot take in another way than a parse error
+ * (very deep nesting overflows its stack) is a source that cannot be typeset, never a crash of
+ * the panel (review of 23 December 2026).
+ */
+function failure(e: unknown): { rawMessage: string; position: number | undefined } {
+  if (e instanceof katex.ParseError) return { rawMessage: e.rawMessage, position: e.position };
+  return { rawMessage: e instanceof Error ? e.message : String(e), position: undefined };
 }
 
 /** Whether KaTeX accepts `tex`; the plan's gate is 99 % of readings. */
@@ -87,8 +95,7 @@ export function renderMathInto(
     return { ok: true, marked: spans.length === 0 };
   } catch (e) {
     element.textContent = '';
-    if (e instanceof katex.ParseError) return { ok: false, error: classify(tex, e) };
-    throw e;
+    return { ok: false, error: classify(tex, failure(e)) };
   }
 }
 
@@ -103,7 +110,10 @@ export function markSpans(tex: string, spans: readonly SourceSpan[]): string | u
   for (const { start, end } of sorted) {
     if (start < at || end <= start || end > tex.length) return undefined;
     if (!boundary(tex, start) || !boundary(tex, end)) return undefined;
-    out += `${tex.slice(at, start)}\\htmlClass{${UNSURE_CLASS}}{${tex.slice(start, end)}}`;
+    const mark = `\\htmlClass{${UNSURE_CLASS}}{${tex.slice(start, end)}}`;
+    // A command with arguments may not be a bare superscript: `x^*` becomes `x^{…}`.
+    const script = /(^|[^\\])(\\\\)*[\^_]\s*$/.test(tex.slice(0, start));
+    out += tex.slice(at, start) + (script ? `{${mark}}` : mark);
     at = end;
   }
   return out + tex.slice(at);
@@ -135,6 +145,8 @@ export function boundary(tex: string, at: number): boolean {
  */
 export interface MathError {
   kind:
+    /** Nothing but white space: saved, the block would vanish from the typeset text. */
+    | 'empty'
     | 'unclosed'
     | 'extra_brace'
     | 'unknown_command'
@@ -147,6 +159,8 @@ export interface MathError {
     | 'unclosed_dollar'
     | 'other';
   line: number;
+  /** Where in the source KaTeX stopped, in UTF-16 code units, when it says so. */
+  position?: number;
   name?: string;
   raw: string;
 }
@@ -161,10 +175,14 @@ export function lineAt(source: string, position: number | undefined): number {
 
 function classify(tex: string, e: { rawMessage: string; position: number | undefined }): MathError {
   const raw = e.rawMessage;
-  const line = lineAt(tex, e.position);
+  const at = {
+    line: lineAt(tex, e.position),
+    raw,
+    ...(e.position === undefined ? {} : { position: e.position }),
+  };
   const named = (kind: MathError['kind'], re: RegExp): MathError | undefined => {
     const m = re.exec(raw);
-    return m ? { kind, line, raw, ...(m[1] ? { name: m[1] } : {}) } : undefined;
+    return m ? { kind, ...at, ...(m[1] ? { name: m[1] } : {}) } : undefined;
   };
   return (
     named('unknown_command', /^Undefined control sequence: (\S+)/) ??
@@ -177,24 +195,40 @@ function classify(tex: string, e: { rawMessage: string; position: number | undef
     named('missing_group', /^Expected group after/) ??
     named('unclosed', /expected '[}\]]'|Expected '\}', got 'EOF'/i) ?? {
       kind: 'other',
-      line,
-      raw,
+      ...at,
     }
   );
 }
 
+/** How a block's source is written: one formula, text with formulas in `$…$`, or program code. */
+export type SourceKind = 'math' | 'text' | 'code';
+
 /**
  * Checks a block's source text as the panel edits it: a formula for a math block, else text
- * with inline formulas in `$…$`. Answers the first error, with its line in the whole source.
+ * with inline formulas in `$…$`; in code a `$` is a character like any other. Answers the first
+ * error, with its line in the whole source. A source that would show nothing is an error too.
  */
-export function checkSource(source: string, math: boolean, display = math): MathError | undefined {
+export function checkSource(
+  source: string,
+  kind: SourceKind,
+  display = kind === 'math',
+): MathError | undefined {
+  const empty: MathError = { kind: 'empty', line: 1, raw: 'empty source' };
+  if (source.trim() === '') return empty;
+  if (kind === 'code') return undefined;
   // A formula block is checked in the mode it is drawn in: `\tag` works only in display mode.
-  if (math) return checkTex(source, 0, source, display);
+  if (kind === 'math') return checkTex(source, 0, source, display);
   const pieces = splitInline(source);
   if (pieces === undefined) {
     const last = source.lastIndexOf('$');
-    return { kind: 'unclosed_dollar', line: lineAt(source, last), raw: 'unclosed $' };
+    return {
+      kind: 'unclosed_dollar',
+      line: lineAt(source, last),
+      position: last,
+      raw: 'unclosed $',
+    };
   }
+  if (pieces.every((piece) => piece.text.trim() === '')) return empty;
   for (const piece of pieces) {
     if (piece.math) {
       const error = checkTex(piece.text, piece.at, source, false);
@@ -214,9 +248,9 @@ function checkTex(
     katex.renderToString(tex, { ...BASE, displayMode: display, trust: false });
     return undefined;
   } catch (e) {
-    if (!(e instanceof katex.ParseError)) throw e;
-    const error = classify(tex, e);
-    return { ...error, line: lineAt(whole, offset + (e.position ?? 0)) };
+    const error = classify(tex, failure(e));
+    const position = offset + (error.position ?? 0);
+    return { ...error, line: lineAt(whole, position), position };
   }
 }
 
