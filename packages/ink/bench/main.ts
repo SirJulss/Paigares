@@ -4,13 +4,17 @@
 // until the test calls `bench.listen()` (an editor that is still loading), `?penSeen=0`
 // starts as on a device that has not seen a pen yet, and `?source=gtk` gives the engine the
 // Linux pen helper's source over a bridge the test drives (`bench.helper`); with `&bar=1` a
-// 56 px bar like the editor's lies over the top of the page.
+// 56 px bar like the editor's lies over the top of the page. `?slides=N` lays out N pages with a
+// picture under the ink (a 4:3 slide), drawn by a source the test steers (`bench.slides`);
+// `&budget=MiB` sets the bytes those pictures may hold, and `?theme=dark` gives the engine a dark
+// theme, with the light one for the slides.
 
 import { IdGenerator, type InkRecord } from '@paigares/api';
 import {
   A4_HEIGHT,
   InkEngine,
   createLinuxHelperSource,
+  type BackdropSource,
   type HelperState,
   type InkOp,
   type InkTheme,
@@ -48,6 +52,67 @@ const theme: InkTheme = {
   lassoFill: 'rgba(47, 111, 106, 0.08)',
 };
 
+/** The same on dark paper: light inks, as the app's dark themes have them. */
+const dark: InkTheme = {
+  ...theme,
+  tone: 'dark',
+  paper: '#1c1d21',
+  paperEdge: '#3a3c42',
+  ruleMinor: '#2a2c31',
+  ruleMajor: '#34363c',
+  ruleMargin: '#3d4047',
+  ruleDot: '#44474e',
+  inks: { ...theme.inks, ink: '#ecebe7', blue: '#8fb4ff' },
+  highlighterMode: 'opaque',
+  lasso: '#7fd1c9',
+  lassoFill: 'rgba(127, 209, 201, 0.12)',
+};
+
+/** The colour of the bench's slides. */
+export const SLIDE_RGB = [48, 96, 192] as const;
+
+/** The source of the slides' pictures, as the test steers and reads it. */
+export interface FakeSlides {
+  /** Every picture asked for: its key, its width, and whether the pen was down then. */
+  calls: { key: string; width: number; penDown: boolean }[];
+  /** Pictures being drawn now, and the most at once so far. */
+  running: number;
+  peak: number;
+  /** Milliseconds a picture takes. */
+  delay: number;
+  /**
+   * Keys that fail: `once` and `always` for a passing reason (the core was busy), `permanent`
+   * for good (the file is broken).
+   */
+  fail: Map<string, 'once' | 'always' | 'permanent'>;
+}
+
+function fakeSlides(isDown: () => boolean): { slides: FakeSlides; source: BackdropSource } {
+  const slides: FakeSlides = { calls: [], running: 0, peak: 0, delay: 0, fail: new Map() };
+  const source: BackdropSource = async (key, width, signal) => {
+    slides.calls.push({ key, width, penDown: isDown() });
+    slides.running += 1;
+    slides.peak = Math.max(slides.peak, slides.running);
+    try {
+      if (slides.delay > 0) await new Promise((resolve) => setTimeout(resolve, slides.delay));
+      signal.throwIfAborted();
+      const mode = slides.fail.get(key);
+      if (mode === 'once') slides.fail.delete(key);
+      if (mode === 'once' || mode === 'always') throw new Error('the core is busy');
+      if (mode === 'permanent') throw Object.assign(new Error('broken'), { permanent: true });
+      const canvas = new OffscreenCanvas(width, Math.max(1, Math.round(width * 0.75)));
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('no context');
+      ctx.fillStyle = `rgb(${SLIDE_RGB.join(',')})`;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      return canvas.transferToImageBitmap();
+    } finally {
+      slides.running -= 1;
+    }
+  };
+  return { slides, source };
+}
+
 export interface Bench {
   engine: InkEngine;
   pages: string[];
@@ -57,6 +122,8 @@ export interface Bench {
   listen: () => void;
   /** The pen helper the test plays (`?source=gtk`). */
   helper?: FakeHelper;
+  /** The slides' picture source (`?slides=N`). */
+  slides?: FakeSlides;
 }
 
 /** The native pen helper, played by the test: what it would send over its Channel. */
@@ -130,16 +197,36 @@ async function start(): Promise<void> {
     bar.style.cssText = 'position: fixed; left: 0; right: 0; top: 0; height: 56px; z-index: 1';
     document.body.appendChild(bar);
   }
+  const slideCount = Number(params.get('slides') ?? 0);
+  let penDown = false;
+  const fake = slideCount > 0 ? fakeSlides(() => penDown) : undefined;
+  const budget = Number(params.get('budget') ?? 0);
   const engine = await InkEngine.mount(host, {
-    theme,
+    theme: params.get('theme') === 'dark' ? dark : theme,
+    lightTheme: theme,
+    ...(fake ? { backdrops: fake.source } : {}),
+    ...(budget > 0 ? { backdropBudget: budget * 1024 * 1024 } : {}),
     ids,
     ...(gtk ? { source: gtk.source } : {}),
     renderer: params.get('renderer') === 'main' ? 'main' : 'worker',
     penSeen: params.get('penSeen') !== '0',
   });
-  const pages = [ids.next(), ids.next(), ids.next()];
+  // The pen as the slides' source sees it: listened to from the start, also with `listen=late`.
+  engine.on('pen', (pen) => {
+    penDown = pen.down;
+  });
+  const pages = Array.from({ length: Math.max(3, slideCount) }, () => ids.next());
   const gap = 24;
-  engine.setLayout(pages.map((id, i) => ({ id, top: i * (A4_HEIGHT + gap), height: A4_HEIGHT })));
+  engine.setLayout(
+    pages.map((id, i) => ({
+      id,
+      top: i * (A4_HEIGHT + gap),
+      height: A4_HEIGHT,
+      ...(i < slideCount
+        ? { backdrop: { key: `deck#${i + 1}`, rect: { x: 0, y: 0, w: 1000, h: 750 } } }
+        : {}),
+    })),
+  );
   engine.fitWidth();
 
   const ops: InkOp[] = [];
@@ -160,7 +247,15 @@ async function start(): Promise<void> {
     // The source subscribes after a few round trips to its plugin.
     while (!gtk.source.state().subscribed) await new Promise((resolve) => setTimeout(resolve, 0));
   }
-  window.bench = { engine, pages, ops, events, listen, ...(gtk ? { helper: gtk.helper } : {}) };
+  window.bench = {
+    engine,
+    pages,
+    ops,
+    events,
+    listen,
+    ...(gtk ? { helper: gtk.helper } : {}),
+    ...(fake ? { slides: fake.slides } : {}),
+  };
 
   // A page of handwriting: N strokes written through the engine itself, then handed back as
   // if they came from the core.

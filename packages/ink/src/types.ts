@@ -38,8 +38,15 @@ export interface PageLayout {
 
 /**
  * Draws the picture `key` of a page `width` device px wide (a PDF slide through pdf.js). The
- * engine asks only while the pen is up and the window is idle, for the pages near the view, and
- * aborts what it no longer needs.
+ * engine starts a picture only while the pen is up and the window is idle, for the pages near
+ * the view, and aborts what it no longer needs. A picture on its way when the pen comes down is
+ * not aborted (short strokes would starve it): the source itself must not call the core while
+ * the pen is down.
+ *
+ * A failure is taken as passing, and the engine asks again after a second, then two, up to
+ * thirty: the core was busy, a read failed once. Reject with an error whose `permanent` is
+ * `true` when the picture can never be drawn (the file is broken); the engine then leaves the
+ * page's paper and does not ask again.
  */
 export type BackdropSource = (
   key: string,
@@ -168,6 +175,12 @@ export interface EngineOptions {
   predictMs?: number;
   /** Draws the pictures under the ink of pages with a {@link PageLayout.backdrop}. */
   backdrops?: BackdropSource;
+  /**
+   * Bytes the pictures under the ink may hold. Default 128 MiB: the slide in view and the one
+   * on either side, as sharp as a screen 3840 device px wide shows 4:3 slides. The page in view
+   * always has its picture at full width; with less, the pages around it get narrower ones.
+   */
+  backdropBudget?: number;
   /**
    * The light paper and inks of pages with a picture under the ink. Default: the house light
    * set of themes.json.

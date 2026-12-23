@@ -26,7 +26,9 @@ export interface Parked {
   page: number;
   /** The stroke's outline in page units. */
   path: Path2D;
-  /** The box around its ink in column units, to find the tiles it waits for. */
+  /** The box around its ink in page units. */
+  box: Box;
+  /** The same box in column units, to find the tiles it waits for. */
   column: Box;
   colour: string;
   /** The revision from which tiles contain the stroke. */
@@ -190,6 +192,19 @@ export class LiveLayer {
     this.#parked = rest;
     this.redraw(matrixOf);
     return true;
+  }
+
+  /**
+   * The pages were laid out again: `columnOf` answers each parked stroke's box in the new
+   * column, or `undefined` for a stroke whose page is gone, which leaves the layer. The caller
+   * draws the layer again.
+   */
+  move(columnOf: (stroke: Parked) => Box | undefined): void {
+    this.#parked = this.#parked.filter((p) => {
+      const column = columnOf(p);
+      if (column) p.column = column;
+      return column !== undefined;
+    });
   }
 
   /** Clears both canvases and draws the parked strokes for the current view. */
