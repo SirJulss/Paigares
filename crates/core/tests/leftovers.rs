@@ -634,3 +634,52 @@ fn a_creation_undone_redone_and_undone_again_comes_back_with_the_ink() {
     assert!(lists(&a, c.course));
     assert_eq!(a.ink(page).records.len(), 1);
 }
+
+/// Taking a lecture back from the trash removes the same key as deleting it for good.
+#[test]
+fn a_page_taken_back_before_its_lecture_was_trashed_and_restored_comes_back_with_the_ink() {
+    for by_undo in [false, true] {
+        let (a, mut b, a_session, c) = two_devices();
+        let page = DocId(a.id());
+        let new_page = Some(NewPage {
+            course: c.course,
+            section: c.section,
+        });
+        a.add_to(a_session, page, new_page, vec![a.stroke(40.0, 60.0)])
+            .unwrap();
+        send(&a, &b);
+        // The second device writes more on that page.
+        let session = b.session();
+        b.add_to(session, page, None, vec![b.stroke(40.0, 90.0)])
+            .unwrap();
+
+        // The first one takes its stroke back, and the page with it; then, in the same sitting,
+        // the lecture goes to the trash and comes out again.
+        a.undo(a_session);
+        assert!(!has_page(&a, c.course, c.section, page));
+        let trash = SectionTrash {
+            session: a_session,
+            course: c.course,
+            section: c.section,
+        };
+        a.core.run(&trash, None).unwrap();
+        if by_undo {
+            a.undo(a_session);
+        } else {
+            restore(
+                &a,
+                TrashRef::Section {
+                    course: c.course,
+                    section: c.section,
+                },
+            );
+        }
+
+        send(&a, &b);
+        assert!(has_section(&b, c.course, c.section));
+        assert!(has_page(&b, c.course, c.section, page), "by_undo {by_undo}");
+        b.restart();
+        assert!(has_page(&b, c.course, c.section, page));
+        assert!(!b.ink(page).records.is_empty());
+    }
+}
