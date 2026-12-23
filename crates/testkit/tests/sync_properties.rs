@@ -85,6 +85,11 @@ struct Model {
     added: BTreeMap<StrokeId, (DocId, Vec<u8>)>,
     /// Strokes some command may have removed (erase, undo).
     removed: BTreeSet<StrokeId>,
+    /// Pages a device deleted for good, with their course and the device.
+    purged: Vec<(DocId, DocId, usize)>,
+    /// Devices that ran an undo, a redo or a restore from the trash: any of them may put an
+    /// entry back that another device deleted for good at the same time.
+    undid: BTreeSet<usize>,
 }
 
 #[derive(Clone, Debug)]
@@ -153,6 +158,12 @@ enum Op {
     /// The device's storage is one of before the versions of documents were noted (issue 55),
     /// and the app starts on it.
     EarlierBuild(u8),
+    /// A page goes to the trash and is deleted for good in one sitting, so another device
+    /// sees both in one import.
+    DeletePage {
+        d: u8,
+        page: u8,
+    },
 }
 
 fn op() -> impl Strategy<Value = Op> {
@@ -183,6 +194,7 @@ fn op() -> impl Strategy<Value = Op> {
         1 => Just(Op::RestoreBackup),
         4 => (d(), 0u8..40).prop_map(|(d, after)| Op::Bounce { d, after }),
         1 => d().prop_map(Op::EarlierBuild),
+        2 => (d(), b()).prop_map(|(d, page)| Op::DeletePage { d, page }),
     ]
 }
 
@@ -436,6 +448,7 @@ fn run(sim: &mut Sim, model: &mut Model, op: &Op) {
             );
         }
         Op::Restore { d } => {
+            model.undid.insert(dev(d));
             let dv = &mut sim.devices[dev(d)];
             if let Ok(trash) = dv.core.run(&TrashList {}, None)
                 && let Some(item) = trash.items.first()
@@ -450,6 +463,7 @@ fn run(sim: &mut Sim, model: &mut Model, op: &Op) {
             }
         }
         Op::Undo(d) | Op::Redo(d) => {
+            model.undid.insert(dev(d));
             let dv = &mut sim.devices[dev(d)];
             let session = dv.session;
             let r = if matches!(op, Op::Undo(_)) {
@@ -486,6 +500,34 @@ fn run(sim: &mut Sim, model: &mut Model, op: &Op) {
         }
         Op::RestoreBackup => sim.restore_backup(),
         Op::EarlierBuild(d) => sim.as_an_earlier_build(dev(d)),
+        Op::DeletePage { d, page } => {
+            let Some(page) = pick(&model.pages, page) else {
+                return;
+            };
+            let d = dev(d);
+            let dv = &mut sim.devices[d];
+            let course =
+                sim::loro(&mut dv.core.replicas(), page).and_then(|doc| page_notebook(&doc));
+            let session = dv.session;
+            if dv.core.run(&PageTrash { session, page }, None).is_err() {
+                return;
+            }
+            let purge = TrashPurge {
+                session,
+                targets: vec![TrashRef::Page { page }],
+            };
+            if dv.core.run(&purge, None).is_ok() {
+                // Its ink goes with it, wherever it still is.
+                for (id, (on, _)) in &model.added {
+                    if *on == page {
+                        model.removed.insert(*id);
+                    }
+                }
+                if let Some(course) = course {
+                    model.purged.push((page, course, d));
+                }
+            }
+        }
         Op::Crash(d) => {
             // A kill between write steps: the next save fails, then the process is gone.
             let d = dev(d);
@@ -524,6 +566,29 @@ fn hub_ink(sim: &mut Sim) -> BTreeMap<DocId, BTreeMap<StrokeId, Vec<u8>>> {
 fn check(sim: &mut Sim, model: &Model) -> Result<(), String> {
     // I1
     sim.check_converged()?;
+
+    // Deleted for good stays deleted: a page a device purged is listed nowhere again, also
+    // not on a device that holds ink of it (the rule that brings back what an undone creation
+    // took must not bring back what its owner deleted). Left out when another device ran an
+    // undo, a redo or a restore, which may write the entry at the same time and win.
+    let reach = sim.reachable();
+    for (page, course, by) in &model.purged {
+        if model.undid.iter().any(|d| d != by) {
+            continue;
+        }
+        if reach.contains(page) {
+            return Err(format!("page {page}, deleted for good, is listed again"));
+        }
+        for (i, dev) in sim.devices.iter_mut().enumerate() {
+            let listed = sim::loro(&mut dev.core.replicas(), *course)
+                .is_some_and(|nb| paigares_doc::notebook::page(&nb, *page).is_some());
+            if listed {
+                return Err(format!(
+                    "page {page}, deleted for good, is listed again on device {i}"
+                ));
+            }
+        }
+    }
 
     // I4 and I5
     let ink = hub_ink(sim);
