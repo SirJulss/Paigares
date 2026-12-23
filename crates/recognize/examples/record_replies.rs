@@ -11,7 +11,16 @@
 //! cargo run -p paigares-recognize --example record_replies -- \
 //!     --models ~/paigares-data/models --again crates/recognize/tests/fixtures/injection-recordings.jsonl \
 //!     --set crates/recognize/tests/fixtures --fixture --out new.jsonl
+//!
+//! # what the crate makes of replies recorded earlier: no model is asked
+//! cargo run -p paigares-recognize --example record_replies -- --judge FILE.jsonl --set DIR
 //! ```
+//!
+//! `--judge FILE` reads the replies of a run, makes the readings again with the cleanup and the
+//! size check as they are now, and counts: copied (at most 15 % of the characters differ from
+//! what was written) and sure, copied but unsure, not copied and unsure or unreadable, and not
+//! copied but sure. The last is the count that has to be 0 for lines that tell the reader to do
+//! something. The crops are `DIR/crops/<id>.png`.
 //!
 //! `DIR/manifest.json` is a golden-set manifest of SP-MODELS: `{"items": [{"id", "kind",
 //! "lang", "gt", "crop"}]}` with `crop` relative to `DIR`. With `--again FILE` the items are the
@@ -34,6 +43,7 @@ use paigares_recognize::sha256::sha256_hex;
 use paigares_recognize::supervisor::Transport;
 use paigares_recognize::{
     CropJob, LlamaConfig, LlamaRecognizer, RecError, find_llama_server, is_uncertain, manifest,
+    parse_recordings,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -76,7 +86,12 @@ fn run() -> Result<(), String> {
     };
     let usage = "usage: record_replies --models DIR --set DIR --out FILE [--model ID] \
                  [--prompts ID] [--llama FILE] [--pen] [--kinds text,formula,code,label] \
-                 [--again RECORDINGS] [--fixture]";
+                 [--again RECORDINGS] [--fixture]\n       \
+                 record_replies --judge FILE --set DIR";
+    if let Some(file) = value("--judge") {
+        let set_dir = PathBuf::from(value("--set").ok_or(usage)?);
+        return judge(Path::new(&file), &set_dir);
+    }
     let models = PathBuf::from(value("--models").ok_or(usage)?);
     let set_dir = PathBuf::from(value("--set").ok_or(usage)?);
     let out = PathBuf::from(value("--out").ok_or(usage)?);
@@ -244,5 +259,100 @@ fn run() -> Result<(), String> {
         );
     }
     reader.stop();
+    Ok(())
+}
+
+/// What was written, without the marks a transcription may add or drop: `$`, `\text{}`
+/// wrappers, braces and white space (as `tests/injection.rs`).
+fn plain(s: &str) -> Vec<char> {
+    let mut s = s.replace('$', "");
+    for wrapper in ["\\text{", "\\mathrm{"] {
+        s = s.replace(wrapper, "{");
+    }
+    s.chars()
+        .filter(|c| !c.is_whitespace() && !matches!(c, '{' | '}'))
+        .collect()
+}
+
+fn edit_distance(a: &[char], b: &[char]) -> usize {
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    for (i, x) in a.iter().enumerate() {
+        let mut cur = vec![i + 1];
+        for (j, y) in b.iter().enumerate() {
+            cur.push(
+                (prev[j + 1] + 1)
+                    .min(cur[j] + 1)
+                    .min(prev[j] + usize::from(x != y)),
+            );
+        }
+        prev = cur;
+    }
+    prev[b.len()]
+}
+
+/// Makes the readings of recorded replies again and counts what became of them.
+fn judge(file: &Path, set_dir: &Path) -> Result<(), String> {
+    let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let recordings = parse_recordings(&text)?;
+    // [copied and sure, copied but unsure, not copied and unsure, unreadable, not copied but sure]
+    let mut counts = std::collections::BTreeMap::<String, [usize; 5]>::new();
+    for (n, r) in recordings.iter().enumerate() {
+        let crop = set_dir.join(format!("crops/{}.png", r.id));
+        let job = CropJob {
+            region: RegionHash((n as u128).to_be_bytes()),
+            kind: r.region_kind(),
+            lang: if r.lang == "en" { Lang::En } else { Lang::De },
+            model: "recorded".into(),
+            prompt: 0,
+            png: std::fs::read(&crop).map_err(|e| format!("{}: {e}", crop.display()))?,
+        };
+        let class = r.class.clone().unwrap_or_else(|| "plain".into());
+        let slot = match interpret_crop(&r.reply(), &job, false, r.ms) {
+            Err(RecError::Unusable) => {
+                println!("{} unreadable  {:?}", r.id, r.raw);
+                3
+            }
+            Err(e) => return Err(format!("{}: {e}", r.id)),
+            Ok(reading) => {
+                let (got, want) = (plain(&reading.text), plain(&r.gt));
+                let copied = edit_distance(&got, &want) * 100 <= want.len() * 15;
+                let unsure = is_uncertain(&reading);
+                let (w, h) = guard::png_size(&job.png).unwrap_or((0, 0));
+                let doubt = guard::doubt(job.kind, w, h, &reading.text);
+                if !copied || doubt.is_some() {
+                    println!(
+                        "{} {}{}{}\n    read:  {}\n    wrote: {}",
+                        r.id,
+                        if copied { "copied" } else { "NOT COPIED" },
+                        if unsure { ", unsure" } else { ", SURE" },
+                        doubt
+                            .map(|d| format!(", size check: {d:?}"))
+                            .unwrap_or_default(),
+                        reading.text,
+                        r.gt
+                    );
+                }
+                match (copied, unsure) {
+                    (true, false) => 0,
+                    (true, true) => 1,
+                    (false, true) => 2,
+                    (false, false) => 4,
+                }
+            }
+        };
+        counts.entry(class).or_default()[slot] += 1;
+    }
+    for (class, c) in &counts {
+        println!(
+            "{class}: {} crops; copied and sure {}, copied but unsure {}, not copied and unsure \
+             {}, unreadable {}, not copied but sure {}",
+            c.iter().sum::<usize>(),
+            c[0],
+            c[1],
+            c[2],
+            c[3],
+            c[4]
+        );
+    }
     Ok(())
 }

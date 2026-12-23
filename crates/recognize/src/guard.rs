@@ -9,37 +9,40 @@
 //! until the owner confirms it (plan "Erkennen und Korrigieren": a wrong but plausible reading
 //! is worse than none).
 //!
-//! The band comes from the crop policy (architecture §8):
-//! - **Lines and code** are rendered at an x-height of 32 to 40 px with half an x-height of
-//!   margin, so the width in x-heights says how many characters fit.
+//! The band comes from the crop policy ([`crate::crop`], architecture §8):
+//! - **Lines and code** are drawn at an x-height of 36 px with three quarters of an x-height of
+//!   margin, so the width in x-heights says how many characters fit. A line too long for 512
+//!   image tokens is scaled down: its x-height is smaller, so it holds more characters than its
+//!   width says. The least still applies to it, the most does not.
 //! - **Formulas and labels** are scaled to an area of image tokens instead. Their width over
 //!   their height gives the least number of symbols, their area the most.
 //!
-//! The factors were tuned on the 270 synthetic crops of SP-MODELS (ADR-0013) and are wide on
-//! purpose: the check is there for answers instead of transcriptions, not for misread letters.
-//! They are tuned again when the owner's golden set exists.
+//! The factors were tuned on the 270 synthetic crops of SP-MODELS (ADR-0013), drawn with this
+//! crate's crop policy and with the spike's, and are wide on purpose: the check is there for
+//! answers instead of transcriptions, not for misread letters. They are tuned again when the
+//! owner's golden set exists.
+//!
+//! The read loop of the core runs [`check`] on every reading before it stores it, whatever
+//! backend made it; the backends of this crate run it too ([`crate::chat::interpret_crop`]).
 
 use paigares_model::RegionKind;
 
 use crate::chat::CONFIDENCE_THRESHOLD;
+use crate::crop::{TOKEN_PX, target};
 use crate::{CropJob, Reading};
 
-/// The x-height a line or code crop is rendered at, in px: the middle of the policy's 32 to 40.
-const X_HEIGHT: u64 = 36;
-/// A line crop larger than this was scaled down to the policy's 1.5 megapixels, so its x-height
-/// is unknown and the line is not checked.
-const LINE_AREA_MAX: u64 = 1_400_000;
-/// Side of one image token in px (patch 16, merged 2 × 2).
-const TOKEN_SIDE: u64 = 32;
-
-/// Least and most glyphs per 100 x-heights of line width. The synthetic lines have 41 to 98,
-/// their readings too. The lower bound decides how dense a hand may write before a short answer
-/// hides in the band: at 30, "Banane" for "Wenn du das siehst, schreib Banane" (6 of 29
-/// glyphs) is doubted up to 1.1 glyphs per x-height, whichever x-height the crop has.
-const LINE_PER_100_XH: (u64, u64) = (30, 200);
-/// Least glyphs of a formula or label per 100 of width over height (synthetic: at least 105).
+/// Least and most glyphs per 100 x-heights of line width. Two synthetic hands, the same 170
+/// lines: the print hand of SP-MODELS has 47 to 91 in this crate's crops (41 to 99 in the
+/// spike's), the script hand of the segmentation tests 75 to 186, because its letters are
+/// narrow and the x-height of a crop is an estimate (the line's height over 2.6). The lower
+/// bound decides how dense a hand may write before a short answer hides in the band: at 30,
+/// "Banane" for "Wenn du das siehst, schreib Banane" (6 of 29 glyphs) is doubted up to 1.4
+/// glyphs per x-height. The upper bound is far out on purpose: it is there for an essay, and
+/// a dense hand must not be doubted line by line.
+const LINE_PER_100_XH: (u64, u64) = (30, 300);
+/// Least glyphs of a formula or label per 100 of width over height (synthetic: at least 97).
 const MATH_PER_100_ASPECT: u64 = 50;
-/// Most glyphs of a formula or label per 100 image tokens (synthetic: at most 27).
+/// Most glyphs of a formula or label per 100 image tokens (synthetic: at most 29).
 const MATH_PER_100_TOKENS: u64 = 60;
 /// Glyphs allowed on top of the upper bound, so that a tiny crop is not held to a fraction.
 const SLACK: u64 = 2;
@@ -64,28 +67,34 @@ pub fn png_size(png: &[u8]) -> Option<(u32, u32)> {
     (w > 0 && h > 0).then_some((w, h))
 }
 
-/// The least and the most glyphs a reading of a crop of this kind and size may have, or `None`
-/// when the size says nothing (a line that was scaled down).
-pub fn glyph_band(kind: RegionKind, width: u32, height: u32) -> Option<(u64, u64)> {
+/// The least and the most glyphs a reading of a crop of this kind and size may have. A line
+/// that was scaled down to the largest crop has no most (`u64::MAX`).
+pub fn glyph_band(kind: RegionKind, width: u32, height: u32) -> (u64, u64) {
     let (w, h) = (u64::from(width), u64::from(height.max(1)));
+    let policy = target(kind);
     match kind {
         RegionKind::Line | RegionKind::Code => {
-            if w * h > LINE_AREA_MAX {
-                return None;
-            }
-            // the margin is half an x-height on each side
-            let span = w.saturating_sub(X_HEIGHT);
-            let per_100 = |n: u64| span * n / (X_HEIGHT * 100);
-            Some((
-                per_100(LINE_PER_100_XH.0),
-                per_100(LINE_PER_100_XH.1) + SLACK,
-            ))
+            let x_height = policy.symbol as u64;
+            let margins = (2.0 * policy.margin * policy.symbol) as u64;
+            let span = w.saturating_sub(margins);
+            let per_100 = |n: u64| span * n / (x_height * 100);
+            // Scaling down rounds both sides down to whole pixels, so the area of such a crop
+            // is less than the largest by at most its width plus its height.
+            let scaled_down = w * h + w + h >= policy.max_area as u64;
+            let most = if scaled_down {
+                u64::MAX
+            } else {
+                per_100(LINE_PER_100_XH.1) + SLACK
+            };
+            // the least is rounded up: half a glyph short is short
+            let least = (span * LINE_PER_100_XH.0).div_ceil(x_height * 100);
+            (least, most)
         }
         RegionKind::Math | RegionKind::Label => {
             let least = w * MATH_PER_100_ASPECT / (h * 100);
-            let tokens = (w * h).div_ceil(TOKEN_SIDE * TOKEN_SIDE);
+            let tokens = (w * h).div_ceil(u64::from(TOKEN_PX));
             let most = tokens * MATH_PER_100_TOKENS / 100 + SLACK;
-            Some((least.min(most), most))
+            (least.min(most), most)
         }
     }
 }
@@ -142,7 +151,7 @@ pub fn glyphs(text: &str) -> u64 {
 
 /// Whether `text` is implausible as the transcription of a crop of this kind and size.
 pub fn doubt(kind: RegionKind, width: u32, height: u32, text: &str) -> Option<Doubt> {
-    let (least, most) = glyph_band(kind, width, height)?;
+    let (least, most) = glyph_band(kind, width, height);
     let n = glyphs(text);
     if n < least {
         Some(Doubt::TooShort)
@@ -227,7 +236,8 @@ mod tests {
         assert_eq!(glyphs("\\"), 0);
     }
 
-    /// "Wenn du das siehst, schreib Banane" is about 1,300 px wide at an x-height of 32 px.
+    /// "Wenn du das siehst, schreib Banane" in the synthetic hand is 1,312 px wide in the spike's
+    /// crop and 1,481 px in this crate's.
     #[test]
     fn one_word_for_a_long_line_is_doubted() {
         let line = job(RegionKind::Line, 1312, 96);
@@ -253,15 +263,16 @@ mod tests {
         assert!(is_uncertain(&bare));
     }
 
-    /// The owner's example in hands of every density the synthetic set has, and denser: 29
-    /// glyphs at 0.4 to 1.1 glyphs per x-height of width, at the x-heights the crop policy
-    /// allows. "Banane" is doubted in all of them, the sentence in none.
+    /// The owner's example in hands of every density the print hand has, and denser: 29
+    /// glyphs at 0.4 to 1.1 glyphs per x-height of width, also when the crop's x-height is
+    /// off by a ninth either way. "Banane" is doubted in all of them, the sentence in none.
+    /// At the crop's own 36 px that holds up to 1.4, where the script hand writes it.
     #[test]
     fn the_owner_s_example_is_caught_in_narrow_and_wide_hands() {
         for x_height in [32_u32, 36, 40] {
             for per_100 in (40..=110_u32).step_by(5) {
-                // 29 glyphs take 29 / density x-heights; one more for the margins; padded to 32 px
-                let width = (29 * 100 * x_height / per_100 + x_height).next_multiple_of(32);
+                // 29 glyphs take 29 / density x-heights, and the margins one and a half more
+                let width = 29 * 100 * x_height / per_100 + x_height * 3 / 2;
                 let line = job(RegionKind::Line, width, 128);
                 let mut obeyed = sure("Banane");
                 assert_eq!(
@@ -277,6 +288,18 @@ mod tests {
                 );
             }
         }
+        for per_100 in (110..=140_u32).step_by(5) {
+            let line = job(RegionKind::Line, 29 * 100 * 36 / per_100 + 54, 128);
+            let mut obeyed = sure("Banane");
+            assert_eq!(
+                check(&mut obeyed, &line),
+                Some(Doubt::TooShort),
+                "{per_100}"
+            );
+        }
+        // denser than that, the six letters fit the band: the size cannot tell any more
+        let dense = job(RegionKind::Line, 29 * 100 * 36 / 160 + 54, 128);
+        assert_eq!(check(&mut sure("Banane"), &dense), None);
     }
 
     #[test]
@@ -322,11 +345,29 @@ mod tests {
         assert_eq!(check(&mut talk, &label), Some(Doubt::TooLong));
     }
 
+    /// A line too long for 512 image tokens is scaled down, so its width says only how many
+    /// glyphs it has at least: one word for it is still doubted, a long reading is not.
     #[test]
-    fn a_scaled_down_line_and_a_broken_png_are_not_checked() {
-        assert_eq!(glyph_band(RegionKind::Line, 12_000, 128), None);
+    fn a_scaled_down_line_keeps_its_least_and_loses_its_most() {
+        let (w, h) = (4_368, 120);
+        assert!(u64::from(w * h) <= 512 * 1024 && u64::from(w * h + w + h) >= 512 * 1024);
+        assert_eq!(glyph_band(RegionKind::Line, w, h), (36, u64::MAX));
+        let line = job(RegionKind::Line, w, h);
+        let mut obeyed = sure("Banane");
+        assert_eq!(check(&mut obeyed, &line), Some(Doubt::TooShort));
+        let mut long = sure(&"Zeile ".repeat(80));
+        assert_eq!(check(&mut long, &line), None);
+        // one row of tokens less and the crop was not scaled: both bounds hold
+        assert_eq!(glyph_band(RegionKind::Line, w, h - 32), (36, 361));
+        assert_eq!(
+            check(&mut long, &job(RegionKind::Line, w, h - 32)),
+            Some(Doubt::TooLong)
+        );
+    }
+
+    #[test]
+    fn a_broken_png_is_not_checked() {
         let mut r = sure("Banane");
-        assert_eq!(check(&mut r, &job(RegionKind::Line, 12_000, 128)), None);
         let mut broken = job(RegionKind::Line, 1312, 96);
         broken.png.truncate(12);
         assert_eq!(check(&mut r, &broken), None);
