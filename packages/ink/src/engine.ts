@@ -512,8 +512,10 @@ export class InkEngine {
       this.#tiles.receive(message);
       return;
     }
-    const resolve = this.#thumbs.get(message.key)?.resolve;
+    const thumb = this.#thumbs.get(message.key);
+    const resolve = thumb?.resolve;
     this.#thumbs.delete(message.key);
+    thumb?.job.picture?.close();
     if (!resolve) {
       if ('close' in message.image) message.image.close();
       return;
@@ -2338,10 +2340,18 @@ export class InkEngine {
   /**
    * Paints a rectangle of a page with its paper and ink, `width` device px wide: the ink crop of
    * a block in the Reinschrift panel. The page has to be in the layout and its ink loaded.
+   * `picture` is the page's slide, for a page that may be far from the view: the engine keeps
+   * the pictures near the view only. The engine closes it.
    */
-  crop(page: DocId, rect: PageRect, width: number): Promise<ImageBitmap | HTMLCanvasElement> {
+  crop(
+    page: DocId,
+    rect: PageRect,
+    width: number,
+    picture?: ImageBitmap,
+  ): Promise<ImageBitmap | HTMLCanvasElement> {
     const state = this.#pages.get(page);
     if (!state?.placed || !(rect.w > 0) || !(rect.h > 0)) {
+      picture?.close();
       return Promise.reject(new Error('the page is not in the layout'));
     }
     const scale = width / rect.w;
@@ -2354,6 +2364,7 @@ export class InkEngine {
       w: Math.max(1, Math.round(width)),
       h: Math.max(1, Math.round(rect.h * scale)),
       page: state.handle,
+      ...(picture && { picture }),
     };
     return new Promise((resolve) => {
       this.#thumbs.set(key, { job, resolve });

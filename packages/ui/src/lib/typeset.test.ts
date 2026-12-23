@@ -8,6 +8,8 @@ import {
   checkList,
   contentPieces,
   editableSource,
+  flowsOn,
+  paragraphsOf,
   showsInk,
   sourceOf,
   toCheck,
@@ -43,6 +45,43 @@ describe('the check list', () => {
     ];
     expect(blocks.filter(toCheck).map((b) => b.key)).toEqual(['b', 'c', 'd', 'e', 'f']);
     expect(checkList(blocks).map((b) => b.key)).toEqual(['d', 'e', 'c', 'b', 'f']);
+  });
+});
+
+describe('lines of one paragraph', () => {
+  const line = (key: string, over: Partial<Block> = {}) =>
+    block({
+      key,
+      block_type: 'paragraph',
+      content: { kind: 'text', inlines: [{ kind: 'text', text: key }] },
+      ...over,
+    });
+  const next = (key: string, over: Partial<Block> = {}) => line(key, { continues: true, ...over });
+  const keys = (blocks: Block[]) => paragraphsOf(blocks).map((p) => p.map((b) => b.key).join());
+
+  it('a line that continues joins the paragraph before it, read or confirmed', () => {
+    expect(keys([line('a'), next('b'), next('c', { status: 'confirmed' }), line('d')])).toEqual([
+      'a,b,c',
+      'd',
+    ]);
+  });
+
+  it('a line that is still ink or to check keeps its place between the text', () => {
+    // As `flows_on` of the exports: only two lines that both export as typeset are one paragraph.
+    for (const status of ['unread', 'reading', 'uncertain', 'stale', 'parse_error'] as const) {
+      expect(keys([line('a'), next('b', { status }), next('c')]), status).toEqual(['a', 'b', 'c']);
+    }
+    expect(keys([line('a'), next('b', { content: { kind: 'ink' } }), next('c')])).toEqual([
+      'a',
+      'b',
+      'c',
+    ]);
+  });
+
+  it('nothing joins a formula, or a line of another page', () => {
+    expect(flowsOn(block({ key: 'f' }), next('b'))).toBe(false);
+    expect(flowsOn(line('a'), next('b', { page: 'p2' }))).toBe(false);
+    expect(flowsOn(line('a'), line('b'))).toBe(false);
   });
 });
 

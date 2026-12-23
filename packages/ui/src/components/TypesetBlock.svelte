@@ -8,6 +8,12 @@
   preview under it: Enter saves, Shift+Enter adds a line, Esc leaves without saving. Nothing is
   saved until the source parses.
 
+  Every handwritten line is a block of its own (docs/api/test3.md §2). Lines that go on with one
+  paragraph (`paragraphsOf`) are set as one paragraph here: the tap opens the line under the pen,
+  which is then marked inside the paragraph, with its tools below.
+
+  A slide is a figure: the PDF page with the page's ink over it, and nothing to correct.
+
   The ink crop is painted by the ink engine when the block comes near the view, and drawn only
   with the pen up (CLAUDE.md §3).
 -->
@@ -26,6 +32,7 @@
     editableSource,
     isMath,
     showsInk,
+    slideOf,
     sourceOf,
     type Crop,
   } from '../lib/typeset';
@@ -33,12 +40,16 @@
   import Icon from './Icon.svelte';
 
   interface Props {
-    block: Block;
+    /** The lines set as one paragraph; every other block comes alone. */
+    lines: readonly Block[];
+    /** The line of them that is expanded. */
+    open: Block | undefined;
     locale: Locale;
-    expanded: boolean;
-    /** A lasso selection on the page holds strokes of this block. */
-    selected: boolean;
+    /** The keys of the blocks a lasso selection on the page holds strokes of. */
+    selected: ReadonlySet<string>;
     editing: boolean;
+    /** Changes with the ink of the page: a slide is painted again with it. */
+    ink: string;
     /** The student may correct (not a viewer). */
     canWrite: boolean;
     /** Blocks of the course with the same wrong reading, after a correction here. */
@@ -49,7 +60,7 @@
     crop: Crop | undefined;
     /** Watches the canvas: `near` says whether it is close to the view, to paint it lazily. */
     watch: (node: Element, near: (near: boolean) => void) => () => void;
-    ontoggle: () => void;
+    ontoggle: (line: Block) => void;
     onalt: (text: string) => void;
     onaccept: () => void;
     onedit: () => void;
@@ -62,11 +73,12 @@
   }
 
   let {
-    block,
+    lines,
+    open,
     locale,
-    expanded,
     selected,
     editing,
+    ink: pageInk,
     canWrite,
     offer,
     notice,
@@ -85,11 +97,30 @@
   }: Props = $props();
 
   const uid = $props.id();
+
+  /** The part of the page a crop shows: the strokes with some room, or exactly the slide. */
+  function cropRect(b: Block) {
+    const pad = slideOf(b) ? 0 : CROP_PAD;
+    return {
+      x: b.bbox.x - pad,
+      y: b.bbox.y - pad,
+      w: b.bbox.w + 2 * pad,
+      h: b.bbox.h + 2 * pad,
+    };
+  }
   /** Page units to CSS px of the ink crop: about the size of the typeset text. */
   const CROP_SCALE = 0.6;
   /** Room around the strokes in the crop, page units. */
   const CROP_PAD = 8;
 
+  /** What the tools work on: the expanded line, else the block itself. */
+  const block = $derived(open ?? (lines[0] as Block));
+  const expanded = $derived(open !== undefined);
+  /** The first line says what the paragraph is: a heading, a definition, … */
+  const head = $derived((lines[0] ?? block).block_type);
+  const flows = $derived(lines.length > 1);
+  const slide = $derived(slideOf(block));
+  const crops = $derived(cropRect(block));
   const math = $derived(isMath(block.block_type));
   /** A formula block is drawn, and so checked, in display mode. */
   const display = $derived(block.content.kind === 'math' ? block.content.display : math);
@@ -105,7 +136,7 @@
     remark: m.block_type_remark,
   };
   /** A run-in label in the manner of LaTeX environments: "Definition", "Satz", … */
-  const runIn = $derived(RUN_IN[block.block_type]?.());
+  const runIn = $derived(RUN_IN[head]?.());
 
   let draft = $state('');
   let fieldError: string | undefined = $state();
@@ -130,6 +161,22 @@
     if (!editing && wasEditing) void tick().then(() => face?.focus());
     wasEditing = editing;
   });
+
+  /**
+   * The line a tap means: the one under the pen, or on the row beside it. A key has no place, so
+   * it means the expanded line, else the first; J and K go through the others.
+   */
+  function lineOf(event: MouseEvent): Block {
+    if (!flows || event.detail === 0) return block;
+    const key = (event.target as Element).closest<HTMLElement>('[data-line]')?.dataset['line'];
+    const hit = lines.find((l) => l.key === key);
+    if (hit) return hit;
+    const drawn = [...(face?.querySelectorAll<HTMLElement>('[data-line]') ?? [])];
+    const at = drawn.findIndex((el) =>
+      [...el.getClientRects()].some((r) => event.clientY <= r.bottom),
+    );
+    return lines[at] ?? lines.at(-1) ?? block;
+  }
 
   function errorMessage(error: MathError): string {
     const { line } = error;
@@ -233,28 +280,28 @@
    * Paints the block's handwriting while it is near the view, with the pen up: once per set of
    * strokes and box, again when they change, and again after a paint that failed (the page was
    * not laid out yet). A reload that leaves the block as it was paints nothing (review of #63).
+   * A slide is painted with its PDF page under the ink, and again when the page's ink changed.
    */
-  function paintCrop(canvas: HTMLCanvasElement, params: { block: Block; crop: Crop | undefined }) {
-    let { block: b, crop: paintWith } = params;
+  function paintCrop(
+    canvas: HTMLCanvasElement,
+    params: { block: Block; crop: Crop | undefined; ink: string },
+  ) {
+    let { block: b, crop: paintWith, ink: stamp } = params;
     let alive = true;
     let near = false;
     let painted = '';
     let asked = '';
     const keyOf = (x: Block) =>
-      `${x.page} ${x.strokes.join()} ${x.bbox.x} ${x.bbox.y} ${x.bbox.w} ${x.bbox.h}`;
+      `${x.page} ${x.strokes.join()} ${x.bbox.x} ${x.bbox.y} ${x.bbox.w} ${x.bbox.h} ${stamp}`;
     const paint = () => {
       const key = keyOf(b);
       if (!near || !paintWith || painted === key || asked === key) return;
       asked = key;
-      const rect = {
-        x: b.bbox.x - CROP_PAD,
-        y: b.bbox.y - CROP_PAD,
-        w: b.bbox.w + 2 * CROP_PAD,
-        h: b.bbox.h + 2 * CROP_PAD,
-      };
+      const background = slideOf(b);
+      const rect = cropRect(b);
       const room = canvas.parentElement?.clientWidth ?? rect.w;
       const width = Math.max(1, Math.min(room, rect.w * CROP_SCALE));
-      void paintWith(b.page, rect, width * (devicePixelRatio || 1)).then(
+      void paintWith(b.page, rect, width * (devicePixelRatio || 1), background).then(
         async (image) => {
           await gate.up();
           if (alive && asked === key) {
@@ -277,9 +324,10 @@
       paint();
     });
     return {
-      update(next: { block: Block; crop: Crop | undefined }) {
+      update(next: { block: Block; crop: Crop | undefined; ink: string }) {
         b = next.block;
         paintWith = next.crop;
+        stamp = next.ink;
         paint();
       },
       destroy() {
@@ -290,44 +338,62 @@
   }
 </script>
 
+{#snippet picture(label: string)}
+  <span class="ink-wrap" role="img" aria-label={label}>
+    <canvas
+      use:paintCrop={{ block, crop, ink: slide ? pageInk : '' }}
+      class={['crop', block.status === 'parse_error' && 'bad', slide && 'slide']}
+      aria-hidden="true"
+      style:aspect-ratio="{crops.w} / {crops.h}"
+      style:max-width="{crops.w * CROP_SCALE}px"
+    ></canvas>
+    {#if block.status === 'reading'}
+      <span class="dot" aria-hidden="true"></span>
+      <span class="visually-hidden">{m.block_reading()}</span>
+    {/if}
+  </span>
+{/snippet}
+
 <li
-  class={['block', block.block_type, { expanded, selected, ink }]}
-  data-key={block.key}
+  class={['block', head, { expanded, selected: !flows && selected.has(block.key), ink }]}
+  data-key={flows ? undefined : block.key}
   data-status={block.status}
 >
+  <!-- The field takes the place of the reading it edits; the lines beside one stay in view. -->
   <button
     bind:this={face}
     type="button"
-    class={['face', { hidden: editing }]}
-    aria-expanded={expanded}
-    aria-controls={expanded ? `${uid}-tools` : undefined}
-    data-block={block.key}
+    class={['face', { hidden: editing && !flows }]}
+    aria-expanded={slide ? undefined : expanded}
+    aria-pressed={slide ? expanded : undefined}
+    aria-controls={expanded && !slide ? `${uid}-tools` : undefined}
+    data-block={lines[0]?.key}
     data-place="row"
-    onclick={ontoggle}
+    onclick={(event) => ontoggle(lineOf(event))}
   >
-    {#if ink}
-      <span class="ink-wrap" role="img" aria-label={m.block_ink()}>
-        <canvas
-          use:paintCrop={{ block, crop }}
-          class={['crop', block.status === 'parse_error' && 'bad']}
-          aria-hidden="true"
-          style:aspect-ratio="{block.bbox.w + 2 * CROP_PAD} / {block.bbox.h + 2 * CROP_PAD}"
-          style:max-width="{(block.bbox.w + 2 * CROP_PAD) * CROP_SCALE}px"
-        ></canvas>
-        {#if block.status === 'reading'}
-          <span class="dot" aria-hidden="true"></span>
-          <span class="visually-hidden">{m.block_reading()}</span>
-        {/if}
-      </span>
+    {#if slide}
+      {@render picture(m.block_slide({ number: slide.page }))}
+    {:else if ink}
+      {@render picture(m.block_ink())}
     {:else}
-      <span class={['typeset', block.block_type === 'heading' && 'heading']}>
+      <span class={['typeset', head === 'heading' && 'heading']}>
         {#if runIn}<strong class="run-in">{runIn}.</strong>{/if}
-        <span class="reading" use:reading={block}></span>
+        {#each lines as line, i (line.key)}
+          {i > 0 ? ' ' : ''}<span
+            class={[
+              'reading',
+              flows && { active: line.key === open?.key, picked: selected.has(line.key) },
+            ]}
+            data-key={flows ? line.key : undefined}
+            data-line={line.key}
+            use:reading={line}
+          ></span>
+        {/each}
       </span>
     {/if}
   </button>
 
-  {#if expanded}
+  {#if expanded && !slide}
     <div class="tools" id="{uid}-tools">
       {#if block.status === 'parse_error'}
         <p class="note">{m.block_parse_error()}</p>
@@ -505,6 +571,16 @@
     outline-offset: 0;
   }
 
+  /* The expanded line of a paragraph, and the lines a lasso selection touches: marked in the text,
+     on every row they run over. */
+  .active,
+  .picked {
+    border-radius: var(--radius-paper);
+    background: var(--accent-soft);
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+  }
+
   .typeset {
     display: block;
     overflow-x: auto;
@@ -537,6 +613,11 @@
   .reading :global(.pg-bad) {
     border-bottom: var(--focus-width) solid var(--confidence-bad);
     font-family: var(--font-code);
+  }
+
+  /* A slide as a figure: the hairline a page has, because its paper is as light as the panel's. */
+  .crop.slide {
+    border: 1px solid var(--border);
   }
 
   /* A reading KaTeX rejects: its ink with a solid underline (plan, "KaTeX-Fehler"). */

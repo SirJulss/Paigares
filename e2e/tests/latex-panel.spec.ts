@@ -4,10 +4,29 @@
 
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { calls, core, dash, hold, mutations, path, probe } from './editor-probe';
+import { calls, core, dash, hold, mockOf, mutations, path, probe } from './editor-probe';
 import { blocksOf, openLectureToCheck, openPanel, panelOf, toCheckOf } from './typeset-probe';
 
 test.use({ locale: 'de-DE', viewport: { width: 1280, height: 800 } });
+
+interface Mock {
+  call(op: string, args: object): Promise<unknown>;
+  dropPdf(name: string, bytes: Uint8Array): string;
+  demoPdf(pages: number): Uint8Array;
+}
+
+/** From now on the core answers `op` with `value`. */
+function answer(page: Page, op: string, value: unknown): Promise<void> {
+  return page.evaluate(
+    ({ mock, op, value }) => {
+      const api = (globalThis as unknown as Record<string, Mock | undefined>)[mock];
+      if (!api) throw new Error('no mock');
+      const call = api.call.bind(api);
+      api.call = (name, args) => (name === op ? Promise.resolve(value) : call(name, args));
+    },
+    { mock: mockOf, op, value },
+  );
+}
 
 const typesetButton = (page: Page) => page.locator('[data-action="view.typeset"]');
 const countRow = (page: Page) => panelOf(page).locator('[data-action="typeset.check"]');
@@ -365,6 +384,155 @@ test.describe('findings of the review of #63', () => {
   });
 });
 
+test.describe('the read loop (docs/api/test3.md §2, §4, §7)', () => {
+  test('a burst of readings is one reload of the document', async ({ page }) => {
+    const lecture = await openLectureToCheck(page);
+    await openPanel(page);
+    const before = await toCheckOf(page, lecture);
+    const todo = (await blocksOf(page, lecture)).filter((b) => b.status === 'uncertain');
+    await expect(countRow(page)).toHaveText(`${before} Lesarten prüfen`);
+    await probe(page);
+    // Four readings change at once, as when the reader finishes a page. Each tells the course.
+    await page.evaluate(
+      async ({ mock, blocks }) => {
+        const api = (globalThis as unknown as Record<string, Mock | undefined>)[mock];
+        if (!api) throw new Error('no mock');
+        const { session } = (await api.call('session.open', {})) as { session: string };
+        for (const { page, anchor } of blocks) {
+          await api.call('reading.correct', { session, page, anchor, text: 'x' });
+        }
+      },
+      {
+        mock: mockOf,
+        blocks: todo.slice(0, 4).map((b) => ({ page: b.page, anchor: b.strokes[0] ?? '' })),
+      },
+    );
+    await expect(countRow(page)).toHaveText(`${before - 4} Lesarten prüfen`);
+    await page.waitForTimeout(400);
+    const reloads = (await calls(page)).filter((c) => c.op === 'typeset.get');
+    expect(reloads).toHaveLength(1);
+  });
+
+  test('a line that continues is set in the paragraph of the line before it', async ({ page }) => {
+    const lecture = await openLectureToCheck(page);
+    await openPanel(page);
+    const all = await blocksOf(page, lecture);
+    const at = all.findIndex((b) => b.continues);
+    const [above, line] = [all[at - 1], all[at]];
+    if (!above || !line) throw new Error('the demo has a paragraph of two lines');
+    const paragraph = panelOf(page).locator('li', {
+      hasText: 'Die Potenzmengenkonstruktion macht aus jedem NEA einen DEA',
+    });
+    await expect(paragraph).toHaveCount(1);
+    await expect(paragraph.locator('button[data-block]')).toHaveCount(1);
+
+    // The tap opens the line under the pen: only it is marked, and its strokes on the page.
+    const second = paragraph.locator('[data-line]').nth(1);
+    await second.click({ position: { x: 4, y: 4 } });
+    await expect(paragraph).toHaveClass(/expanded/);
+    await expect(second).toHaveClass(/active/);
+    await expect(paragraph.locator('[data-line]').first()).not.toHaveClass(/active/);
+    await expect(page.locator('.mark')).toBeVisible();
+
+    // LaTeX bearbeiten edits this line; the paragraph stays in view above the field.
+    await paragraph.locator('[data-action="block.edit"]').click();
+    const field = paragraph.getByRole('textbox');
+    await expect(field).toHaveValue('einen DEA, dessen Zustände Teilmengen von $Q$ sind.');
+    await expect(paragraph.locator('button[data-block]')).toBeVisible();
+    await field.fill('einen DEA mit $2^Q$ als Zustandsmenge.');
+    await field.press('Enter');
+    await expect(paragraph).toContainText('einen DEA mit');
+    const saved = (await blocksOf(page, lecture)).filter((b) => b.origin?.corrected);
+    expect(saved.map((b) => b.strokes)).toEqual([line.strokes]);
+    // The line stays in its paragraph, and the focus on it.
+    await expect(paragraph.locator('[data-line]')).toHaveCount(2);
+    await expect(paragraph.locator('button[data-block]')).toBeFocused();
+
+    // K and J go line by line, also inside a paragraph.
+    await page.keyboard.press('k');
+    await expect(paragraph.locator('[data-line]').first()).toHaveClass(/active/);
+    await page.keyboard.press('j');
+    await expect(second).toHaveClass(/active/);
+    // Esc closes it, on the paragraph.
+    await page.keyboard.press('Escape');
+    await expect(paragraph).not.toHaveClass(/expanded/);
+    await expect(paragraph.locator('button[data-block]')).toBeFocused();
+  });
+
+  test('a line to check stands alone until it is confirmed, then joins with the focus', async ({
+    page,
+  }) => {
+    await openLectureToCheck(page);
+    // The second line of the paragraph is uncertain until somebody confirms it.
+    await page.evaluate((name) => {
+      const api = (globalThis as unknown as Record<string, Mock | undefined>)[name];
+      if (!api) throw new Error('no mock');
+      const call = api.call.bind(api);
+      let confirmed = false;
+      api.call = async (op, args) => {
+        if (op === 'reading.accept') confirmed = true;
+        const answer = await call(op, args);
+        if (op !== 'typeset.get' || confirmed) return answer;
+        const doc = answer as { blocks: { continues?: boolean; status: string }[] };
+        for (const b of doc.blocks) if (b.continues) b.status = 'uncertain';
+        return doc;
+      };
+    }, mockOf);
+    await openPanel(page);
+    const alone = panelOf(page).locator('li[data-status="uncertain"]', {
+      hasText: 'einen DEA, dessen Zustände',
+    });
+    await expect(alone).toHaveCount(1);
+    await expect(alone).not.toContainText('Die Potenzmengenkonstruktion');
+    await alone.locator('button[data-block]').focus();
+    await page.keyboard.press('Enter');
+    await alone.getByRole('button', { name: 'Übernehmen' }).focus();
+    await page.keyboard.press('Enter');
+    const paragraph = panelOf(page).locator('li', {
+      hasText: 'Die Potenzmengenkonstruktion macht aus jedem NEA einen DEA',
+    });
+    await expect(paragraph).toHaveCount(1);
+    await expect(paragraph.locator('[data-line]').nth(1)).toHaveClass(/active/);
+    await expect(paragraph.locator('button[data-block]')).toBeFocused();
+  });
+
+  test('a slide is a figure with its picture, also far from the page in view', async ({ page }) => {
+    await openLectureToCheck(page);
+    await page.evaluate((name) => {
+      const api = (globalThis as unknown as Record<string, Mock | undefined>)[name];
+      api?.dropPdf('Folien.pdf', api.demoPdf(12));
+    }, mockOf);
+    await expect(page.locator('.toast')).toContainText('12 Seiten in Vorlesung 8', {
+      timeout: 15_000,
+    });
+    await openPanel(page);
+    const figure = panelOf(page).getByRole('img', { name: 'Folie 12' });
+    await figure.scrollIntoViewIfNeeded();
+    const canvas = figure.locator('canvas');
+    await expect(canvas).toHaveAttribute('data-painted', '');
+    // The slide itself, not the bare paper the engine paints for a page it is not near.
+    const dark = await canvas.evaluate((el: HTMLCanvasElement) => {
+      const data = el.getContext('2d')?.getImageData(0, 0, el.width, el.height).data ?? [];
+      let n = 0;
+      for (let i = 0; i < data.length; i += 4) if ((data[i] ?? 255) < 120) n++;
+      return n;
+    });
+    expect(dark).toBeGreaterThan(50);
+    // It covers the ruling of the page, as in the editor: the empty strip at its foot is even.
+    const shades = await canvas.evaluate((el: HTMLCanvasElement) => {
+      const { width: w, height: h } = el;
+      const foot = el.getContext('2d')?.getImageData(w * 0.1, h * 0.9, w * 0.3, h * 0.05).data;
+      const seen = new Set<string>();
+      for (let i = 0; i < (foot?.length ?? 0); i += 4) seen.add(String(foot?.slice(i, i + 3)));
+      return seen.size;
+    });
+    expect(shades).toBe(1);
+    // Nothing to correct on a slide.
+    await figure.click();
+    await expect(panelOf(page).locator('li.expanded [data-action]')).toHaveCount(0);
+  });
+});
+
 test.describe('keyboard (criteria 9, 13)', () => {
   test('V, Tab, Enter, E, Enter, Esc; 1 picks an alternative only in the panel', async ({
     page,
@@ -483,18 +651,34 @@ test.describe('the reader and the states (criterion 12)', () => {
     await expect(page).toHaveURL(/#\/settings/);
   });
 
-  test('a missing model: its size, Modell laden, and the blocks are read once it is there', async ({
+  test('a missing model: its size and the command, no button; the blocks are read once it is there', async ({
     page,
   }) => {
     await openLectureToCheck(page, 'mock=no-model');
     await openPanel(page);
-    await expect(
-      panelOf(page).getByText('Zum Lesen braucht dieses Gerät ein Modell (2,7 GB).'),
-    ).toBeVisible();
-    await panelOf(page).getByRole('button', { name: 'Modell laden' }).click();
-    await expect(panelOf(page).getByText(/Das Modell wird geladen/)).toBeVisible();
-    await expect(panelOf(page).locator('[role="status"]')).toHaveCount(0, { timeout: 5000 });
+    const row = panelOf(page).locator('[role="status"]');
+    await expect(row).toContainText(
+      'Zum Lesen braucht dieses Gerät ein Modell (1,6 GB). Lade es im Terminal mit diesem Befehl:',
+    );
+    await expect(row.locator('code')).toHaveText('paigares models fetch --data <Datenordner>');
+    // `reader.download` is not built in the core (docs/api/test3.md §3): no button that fails.
+    await expect(row.getByRole('button')).toHaveCount(0);
+    // The mock's download stands in for the command: the row follows the reader's events.
+    await core(page, 'reader.download');
+    await expect(row).toContainText('Das Modell wird geladen');
+    await expect(row).toHaveCount(0, { timeout: 5000 });
     await expect(panelOf(page).locator('li[data-status="unread"]')).toHaveCount(0);
+  });
+
+  test('back in the window, the panel asks again whether the model is there', async ({ page }) => {
+    await openLectureToCheck(page, 'mock=no-model');
+    await openPanel(page);
+    const row = panelOf(page).locator('[role="status"]');
+    await expect(row).toBeVisible();
+    // The command ran in a terminal: the core finds the model when it is asked (§3).
+    await answer(page, 'reader.status', { state: 'ready', model: 'qwen3-vl-2b-q4', server: false });
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(row).toHaveCount(0);
   });
 
   test('the home server offline: a row without a button', async ({ page }) => {

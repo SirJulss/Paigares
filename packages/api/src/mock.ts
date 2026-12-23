@@ -1348,6 +1348,8 @@ export class MockBackend implements Backend {
       uncertain: [],
       alts: [],
     };
+    // Which paragraph a line belongs to is in the handwriting, so a correction keeps it.
+    if (reading.continues && blockType === reading.block_type) block.continues = true;
     if (row?.text !== undefined) {
       // A correction shows whoever reads or not: it is the person's own text. When the ink of
       // the block changed since, it stays and is to check again.
@@ -1392,7 +1394,7 @@ export class MockBackend implements Backend {
 
   /**
    * Other blocks of the course that still show the machine reading `source`. The stand-in
-   * readings repeat every dozen blocks, so the mock counts only uncertain ones; the core counts
+   * readings repeat after a while, so the mock counts only uncertain ones; the core counts
    * every block that shows the replaced reading.
    */
   #sameReadings(block: Block, source: string): Block[] {
@@ -2194,8 +2196,8 @@ interface MockExport {
 }
 
 /** The model the mock pretends to read with, and the size of its download. */
-const MODEL = 'qwen3.5-2b-q8_0';
-const MODEL_SIZE = 2_680_000_000;
+const MODEL = 'qwen3-vl-2b-q4';
+const MODEL_SIZE = 1_552_463_168;
 /** How long the mock "reads" new strokes, and one step of its model download, in ms. */
 const READ_MS = 1500;
 const DOWNLOAD_STEP_MS = 400;

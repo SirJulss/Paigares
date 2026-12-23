@@ -106,7 +106,7 @@ The source text of a block is the LaTeX of a formula, or for text the pieces in 
 
 ## 6. MockBackend
 
-`typeset.get` cuts the ink of a page into blocks by blank bands and gives each a reading from a fixed list (`typeset-demo.ts`); corrections are kept with undo, and one whose block gets new ink becomes `stale`; new ink is "being read" for 1.5 s while somebody listens to the course; an export counts its pages and keeps a small placeholder file. In the demo data the newest lecture of the first course has 7 uncertain readings, 3 of them the same wrong one.
+`typeset.get` cuts the ink of a page into blocks by blank bands and gives each a reading from a fixed list (`typeset-demo.ts`); corrections are kept with undo, and one whose block gets new ink becomes `stale`; new ink is "being read" for 1.5 s while somebody listens to the course; an export counts its pages and keeps a small placeholder file. In the demo data the newest lecture of the first course has 7 uncertain readings, 3 of them the same wrong one, and one paragraph of two handwritten lines (`continues`).
 
 | `?mock=` | State |
 | --- | --- |

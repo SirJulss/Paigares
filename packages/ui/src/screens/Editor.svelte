@@ -312,11 +312,19 @@
   let quietView = false;
   let panelModule: Promise<{ default: typeof TypesetPanel }> | undefined;
 
-  /** The ink crop of a block, painted by the engine. */
+  /** The ink crop of a block, painted by the engine; a slide's with its PDF page under it. */
   const cropOf =
     (live: InkEngine): Crop =>
-    (page, rect, width) =>
-      live.crop(page, rect, width);
+    async (page, rect, width, slide) => {
+      if (!slide) return live.crop(page, rect, width);
+      // pdf.js draws with the pen up only (CLAUDE.md §3).
+      await gate.up();
+      // A page pdf.js cannot draw stays light paper, as on the page itself.
+      const picture = await slides
+        .source(backdropKey(slide), width, new AbortController().signal)
+        .catch(() => undefined);
+      return live.crop(page, rect, width, picture);
+    };
 
   function loadPanel() {
     panelModule ??= import('../components/TypesetPanel.svelte');
@@ -360,7 +368,7 @@
   /** A block was tapped in the panel: its strokes are marked and brought into view (P2). */
   function selectBlock(b: Block | undefined) {
     marked = b;
-    if (b && engine && b.strokes.length > 0) engine.reveal(b.page, b.bbox);
+    if (b && engine) engine.reveal(b.page, b.bbox);
     placeMark();
   }
 

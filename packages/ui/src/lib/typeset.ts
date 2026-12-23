@@ -9,15 +9,20 @@ import type {
   BlockType,
   Content,
   DocId,
+  PageBackground,
   PageRect,
   StrokeId,
 } from '@paigares/api';
 
-/** Paints a rectangle of a page with its ink (the ink engine's `crop`). */
+/**
+ * Paints a rectangle of a page with its ink (the ink engine's `crop`); with a `slide`, over the
+ * picture of that PDF page.
+ */
 export type Crop = (
   page: DocId,
   rect: PageRect,
   width: number,
+  slide?: PageBackground,
 ) => Promise<ImageBitmap | HTMLCanvasElement>;
 
 /** The statuses of the readings to check ("7 Lesarten prüfen"; `unchecked` of `export.info`). */
@@ -74,6 +79,35 @@ export function showsInk(block: Block): boolean {
     block.status === 'unreadable' ||
     block.content.kind === 'ink'
   );
+}
+
+/** The PDF page a slide block shows; undefined for every other block. */
+export function slideOf(block: Block): PageBackground | undefined {
+  return block.content.kind === 'slide' ? block.content.background : undefined;
+}
+
+/**
+ * Whether `block` goes on with the paragraph of the block `above` it, as the exports decide
+ * (`flows_on` in crates/export; docs/api/test3.md §2, `continues`): the line continues, both are
+ * on one page, and both show text that exports as typeset. A line that is still ink, or that is
+ * to check, keeps its own place between the text.
+ */
+export function flowsOn(above: Block, block: Block): boolean {
+  const typeset = (b: Block) =>
+    (b.status === 'read' || b.status === 'confirmed') && b.content.kind === 'text';
+  return block.continues === true && above.page === block.page && typeset(above) && typeset(block);
+}
+
+/** The blocks in order, each line that goes on with a paragraph beside the lines before it. */
+export function paragraphsOf(blocks: readonly Block[]): Block[][] {
+  const out: Block[][] = [];
+  for (const block of blocks) {
+    const lines = out.at(-1);
+    const above = lines?.at(-1);
+    if (lines && above && flowsOn(above, block)) lines.push(block);
+    else out.push([block]);
+  }
+  return out;
 }
 
 /** Whether a block can be corrected: it has handwriting behind it, and it is no slide. */
