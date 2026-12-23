@@ -45,7 +45,8 @@ button {
 
 /* The list and detail screens share one frame (vectorlab page-patterns, colour-palette): the
  * main column, centred and capped on wide screens, the header row, the count line, and the L1
- * list frame with hairlines between 72 dp rows. */
+ * list frame with hairlines between 72 dp rows. The frame lies on the page, it does not float, so
+ * it carries neither a shadow nor the dark themes' highlight. */
 
 .screen-page {
   max-width: var(--page-max);
@@ -87,7 +88,6 @@ button {
   border: 1px solid var(--border);
   border-radius: var(--radius-float);
   background: var(--surface);
-  box-shadow: var(--edge-highlight);
   overflow: hidden;
 }
 
@@ -188,7 +188,7 @@ a.screen-row:active {
   display: block;
   height: var(--space-12);
   border-radius: var(--space-4);
-  background: var(--border);
+  background: var(--skeleton);
 }
 
 .screen-skeleton span:first-child {

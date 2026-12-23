@@ -85,7 +85,7 @@ Controls at rest: 2 (rows exempt). The dialog has 2 controls.
 1. Restoring a lecture removes its row, shows the toast, and the lecture is back in its course.
 2. Endgültig löschen opens a dialog that names the item, with Abbrechen focused; Esc closes it without deleting.
 3. Papierkorb leeren names the count and empties the list.
-4. Keyboard alone: every row's Wiederherstellen and ⋮ are reachable with Tab; the row ⋮ shows its tooltip on focus, inside the screen.
+4. Keyboard alone: every row's Wiederherstellen and ⋮ are reachable with Tab; the row ⋮ shows its tooltip on focus, inside the screen, and the tooltip goes when the button opens its menu.
 5. On a phone (412 x 915) Wiederherstellen and the row ⋮ sit on their own line under the meta; the header ⋮ and the row ⋮ are never in one column; skeleton rows are as tall as ready rows (`e2e/tests/trash.spec.ts`).
 
 ## Performance

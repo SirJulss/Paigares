@@ -52,6 +52,18 @@ for (const viewport of [
       expect(t.x + t.width).toBeLessThanOrEqual(viewport.width);
     });
 
+    // Round of 23 December 2026: a sliver of the tooltip showed behind the open menu.
+    test('the tooltip goes when the row ⋮ opens its menu', async ({ page }) => {
+      await page.goto('/?mock=demo#/trash');
+      const tooltip = page.locator('.screen-row .tooltip').first();
+      await rowMore(page).hover();
+      if (!viewport.touch) await expect(tooltip).toBeVisible();
+      await rowMore(page).click();
+      await expect(page.getByRole('menu')).toBeVisible();
+      await expect(tooltip).toBeHidden();
+      await expect(rowMore(page)).toHaveAttribute('aria-expanded', 'true');
+    });
+
     test('skeleton rows are as tall as the ready rows', async ({ page }) => {
       await page.goto('/?mock=demo&latency=1500#/trash');
       const skeleton = page.locator('section[aria-busy="true"] .screen-row').first();
