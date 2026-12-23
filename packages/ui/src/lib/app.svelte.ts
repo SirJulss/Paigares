@@ -32,6 +32,7 @@ import {
 } from '@paigares/api';
 import { PenGate, type SaveQueue } from './ink-saver';
 import { LOCALE_STORAGE_KEY, type Locale } from './locale';
+import { penHelper } from './pen-source';
 import { router } from './router.svelte';
 import { pageTarget, type PageTarget } from './undo-target';
 import {
@@ -299,6 +300,7 @@ export class AppState {
       );
       Object.assign(prefs, Object.fromEntries(set));
     }
+    if (prefs.pen_helper !== this.prefs?.pen_helper) void penHelper.follow(prefs.pen_helper);
     this.prefs = prefs;
   }
 

@@ -318,6 +318,17 @@ export function createClockSync(): ClockSync {
 /** The setting "Linux-Stifthelfer": `auto` (Automatisch) or `off` (Aus). */
 export type PenHelperMode = 'auto' | 'off';
 
+/**
+ * Switches the native helper itself on or off, also while no source is attached. Off, it lets
+ * the barrel buttons through to the page, where the right button erases.
+ */
+export function switchPenHelper(
+  bridge: PenHelperBridge,
+  mode: PenHelperMode,
+): Promise<HelperStatus> {
+  return bridge.invoke<HelperStatus>(CMD.setEnabled, { enabled: mode === 'auto' });
+}
+
 export interface LinuxHelperOptions {
   bridge: PenHelperBridge;
   /** Default `auto`. */
@@ -897,7 +908,7 @@ class GtkSource implements LinuxHelperSource {
       if (!live()) return;
       this.#status = status;
       if (status.forcedOff) return;
-      this.#status = await this.#bridge.invoke<HelperStatus>(CMD.setEnabled, { enabled: true });
+      this.#status = await switchPenHelper(this.#bridge, 'auto');
       if (!live()) return;
       // The offset of a sync younger than 30 s still holds, whichever source measured it: an
       // editor that mounts again subscribes without the 8 round trips.
@@ -954,8 +965,7 @@ class GtkSource implements LinuxHelperSource {
     this.#lastOut = Number.NEGATIVE_INFINITY;
     if (was) void this.#bridge.invoke(CMD.unsubscribe).catch(() => undefined);
     if (disable) {
-      void this.#bridge
-        .invoke<HelperStatus>(CMD.setEnabled, { enabled: false })
+      void switchPenHelper(this.#bridge, 'off')
         .then((s) => (this.#status = s))
         .catch(() => undefined);
     }
