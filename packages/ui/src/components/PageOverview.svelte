@@ -117,7 +117,7 @@
     .sheet {
       width: clamp(var(--slideover-min), 40vw, var(--slideover-max));
       margin-inline-start: auto;
-      border-inline-start: 1px solid var(--border);
+      border-inline-start: 1px solid var(--float-edge);
       box-shadow: var(--shadow-3);
     }
 

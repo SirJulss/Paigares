@@ -78,6 +78,19 @@ group = "lines"
 kind = "colour"
 help = "Inputs, toggles, checkboxes; at least 3:1"
 
+[token.float-edge]
+group = "lines"
+kind = "colour"
+help = "1 px edge of everything that floats: menus, popovers, cards, dialogs, sheets, the drop label. Light themes have the shadow too; dark ones only this edge and the top highlight"
+light = "@border"
+dark = "toward(@surface-raised, @text, 1.6)"
+
+[token.skeleton]
+group = "lines"
+kind = "colour"
+help = "Skeleton blocks and the empty part of a progress bar: seen on every surface, quieter than an icon"
+default = "toward(@surface-raised, @text, 1.4)"
+
 [token.rule-minor]
 group = "lines"
 kind = "colour"

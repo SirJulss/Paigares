@@ -39,7 +39,8 @@
   let moreButton: HTMLButtonElement | undefined = $state();
   let rowMenu:
     { item: TrashItem; anchor: HTMLElement; label: string; groups: MenuItem[][] } | undefined =
-    $state();
+    // Raw: `item` stays the list's own object, so the row knows that its menu is open.
+    $state.raw();
 
   /** The row's ⋮: built when it opens, so its action keeps its item after the menu closes. */
   function openRowMenu(item: TrashItem, index: number, anchor: HTMLElement) {
@@ -385,7 +386,7 @@
     display: inline-block;
     height: var(--space-12);
     border-radius: var(--space-4);
-    background: var(--border);
+    background: var(--skeleton);
     vertical-align: middle;
   }
 
