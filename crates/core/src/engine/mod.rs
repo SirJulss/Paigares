@@ -703,6 +703,7 @@ impl Engine {
             }
         }
         check_doc(&doc, Some(kind)).map_err(|e| internal(format!("document {id}: {e}")))?;
+        self.check_version(id, &doc);
         Ok(doc)
     }
 

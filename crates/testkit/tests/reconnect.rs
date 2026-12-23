@@ -264,11 +264,15 @@ fn a_save_that_fails_leaves_no_version_ahead_of_the_page() {
     let dv = &mut sim.devices[1];
     let records = vec![dv.stroke()];
     assert!(dv.add(page, None, records).is_err(), "the save failed");
+    // Before the restart too: what the running app believes must not be ahead of the storage.
+    sim.check_versions()
+        .expect("after the failed save, still running");
     sim.restart_device(1);
     sim.check_versions().expect("after the failed save");
     // The same again with a save that succeeds, without a connection: the next one sends it.
     stroke(&mut sim, 1, page);
     let wrote = ink_len(&sim, 1, page);
+    sim.check_versions().expect("after the save, still running");
     sim.restart_device(1);
     sim.check_versions().expect("after the save");
     sim.heal(1);

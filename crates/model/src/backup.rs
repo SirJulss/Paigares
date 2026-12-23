@@ -206,6 +206,9 @@ pub enum DefectKind {
     DocInvalid,
     /// A document refers to a blob the backup does not hold.
     BlobMissing,
+    /// The version the database notes for a document (for the sync connection) is not that of
+    /// the document it stores: the device would not ask for, or send, what the note leaves out.
+    VersionWrong,
 }
 
 impl DefectKind {
@@ -227,6 +230,7 @@ impl DefectKind {
             DefectKind::DocUnreadable => "doc_unreadable",
             DefectKind::DocInvalid => "doc_invalid",
             DefectKind::BlobMissing => "blob_missing",
+            DefectKind::VersionWrong => "version_wrong",
         }
     }
 }
