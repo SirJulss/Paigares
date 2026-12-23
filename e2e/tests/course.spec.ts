@@ -4,7 +4,7 @@
 // (AC8), the keyboard grid (AC6), the way back (AC9), ink written elsewhere (AC11), more than 50
 // lectures (AC12) and the accessible names (AC13).
 
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 const FIRST = 'Theoretische Informatik';
 
@@ -63,19 +63,21 @@ test.describe('Kurs: undo', () => {
 
   test('AC4: Ctrl+Z inside the paper popover undoes the paper change', async ({ page }) => {
     await openCourse(page);
-    const meta = page.locator('p.meta');
-    await expect(meta).toContainText('Kariert 5 mm');
     await page.locator('[data-action="more.open"]').click();
     await page.getByRole('menuitem', { name: 'Papier…' }).click();
     const dialog = page.getByRole('dialog');
-    await dialog.getByRole('radio', { name: 'Liniert' }).click();
-    await expect(meta).toContainText('Liniert');
+    const [grid, lined] = ['Kariert 5 mm', 'Liniert'].map((name) =>
+      dialog.getByRole('radio', { name }),
+    ) as [Locator, Locator];
+    await expect(grid).toBeChecked();
+    await lined.click();
+    await expect(lined).toBeChecked();
     // The focus is still inside the popover.
-    await expect(dialog.getByRole('radio', { name: 'Liniert' })).toBeFocused();
+    await expect(lined).toBeFocused();
     await page.keyboard.press('Control+z');
-    await expect(meta).toContainText('Kariert 5 mm');
+    await expect(grid).toBeChecked();
     await page.keyboard.press('Control+Shift+z');
-    await expect(meta).toContainText('Liniert');
+    await expect(lined).toBeChecked();
   });
 });
 
@@ -158,7 +160,7 @@ test.describe('Kurs: page previews', () => {
     await expect(tile(page, 3).locator('[data-thumb="ready"]')).toBeVisible();
     const blank = await tile(page, 3).locator('.sheet').screenshot();
     expect(blank.equals(pending)).toBe(false);
-    // Loading: surface without paper.
+    // Loading: a skeleton without paper.
     await page.goto('/?mock=demo&latency=1500');
     await page.getByRole('link', { name: new RegExp(`^${FIRST}`) }).click({ timeout: 10_000 });
     const loading = page.locator('[data-thumb="loading"]').nth(4);
@@ -383,7 +385,10 @@ test.describe('Kurs: undo across screens', () => {
     await page.locator('[data-action="more.open"]').click();
     await page.getByRole('menuitem', { name: 'Papier…' }).click();
     await page.getByRole('dialog').getByRole('radio', { name: 'Liniert' }).click();
-    await expect(page.locator('p.meta')).toContainText('Liniert');
+    const pattern = async () =>
+      (await core<{ paper: { pattern: string } }>(page, 'course.get', { course: first })).paper
+        .pattern;
+    await expect.poll(pattern).toBe('lined');
     await page.keyboard.press('Escape');
     await page.keyboard.press('Alt+ArrowLeft');
     await page.getByRole('link', { name: /^Programmieren/ }).click();
@@ -396,7 +401,7 @@ test.describe('Kurs: undo across screens', () => {
     await page.keyboard.press('Control+z');
     await expect.poll(() => courseIdOf(page)).toBe(first);
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(FIRST);
-    await expect(page.locator('p.meta')).toContainText('Kariert 5 mm');
+    await expect.poll(pattern).toBe('grid');
     // Mitschreiben writes into the course the screen names.
     await page.locator('[data-action="lecture.start"]').click();
     await editorReady(page);

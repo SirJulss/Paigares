@@ -247,7 +247,7 @@ test.describe('with a pen', () => {
     // The person picks a pen colour, and the core refuses that: the error takes the notice's
     // place. Errors stay until they are closed.
     await page.locator('[data-action="pen.main"]').click();
-    await page.getByRole('dialog').getByRole('radio', { name: 'Rot' }).check({ force: true });
+    await page.getByRole('dialog').getByRole('radio', { name: 'Rot' }).click({ force: true });
     await expect(toast).toContainText('Das hat nicht geklappt.');
     await page.keyboard.press('Escape');
 
@@ -754,10 +754,9 @@ test.describe('review of 14 December 2026', () => {
     await path(cdp, dash(stage.left, stage.y + 250));
     await expect.poll(() => saved(page)).toEqual([1]);
     await page.locator('[data-action="nav.back"]').click();
-    await page
-      .getByRole('button', { name: /Mitschreiben/ })
-      .first()
-      .click();
+    // Vorlesung 1 is from today, so a second one starts from ⋮.
+    await page.locator('[data-action="more.open"]').click();
+    await page.getByRole('menuitem', { name: 'Neue Vorlesung' }).click();
     await editorReady(page);
     const place = placeOf(page);
     stage = await stageOf(page);

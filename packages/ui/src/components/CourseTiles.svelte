@@ -35,6 +35,7 @@
   import { app } from '../lib/app.svelte';
   import { formatDate } from '../lib/format';
   import type { Locale } from '../lib/locale';
+  import { lastPlace } from '../lib/last-place';
   import { hashOf } from '../lib/router.svelte';
   import type { ThemeIndex } from '../lib/theme';
   import LectureTile from './LectureTile.svelte';
@@ -128,16 +129,8 @@
   const inkOf = (page: DocId | undefined) => () =>
     page ? app.core.call('ink.page', { page }) : Promise.reject(new Error('no page'));
 
-  /**
-   * Where a tile opens its lecture (spec, Interaction): the page `position.last` names when it is
-   * in this lecture, else the last page with ink, else the first page.
-   */
-  function tileTarget(lecture: SectionSummary): DocId | undefined {
-    const pages = pageLists[lecture.id];
-    if (position?.section === lecture.id) return position.page;
-    const written = pages?.filter((p) => p.strokes > 0).at(-1);
-    return written?.id ?? lecture.first_page ?? undefined;
-  }
+  const tileTarget = (lecture: SectionSummary) =>
+    lastPlace(lecture, pageLists[lecture.id], position);
 
   function hrefOf(section: SectionId, page: DocId | undefined) {
     return hashOf({ name: 'editor', course: courseId, section, ...(page ? { page } : {}) });
@@ -380,21 +373,19 @@
   >
     <li class="newest" aria-hidden="true">
       <span class="label caption">
-        <span class="bar title-bar"></span><span class="bar meta-bar"></span>
+        <span class="title bar"></span><span class="meta bar"></span>
       </span>
       {#each { length: columns } as _, i (i)}
         <span class="cell">
           <PageThumb loading />
-          <span class="page-label"><span class="bar page-bar"></span></span>
+          <span class="page-label bar"></span>
         </span>
       {/each}
     </li>
     {#each { length: columns * 2 } as _, i (i)}
       <li aria-hidden="true">
         <PageThumb loading />
-        <span class="label">
-          <span class="bar title-bar"></span><span class="bar meta-bar"></span>
-        </span>
+        <span class="label"><span class="title bar"></span><span class="meta bar"></span></span>
       </li>
     {/each}
   </ul>
@@ -496,14 +487,9 @@
     grid-column: 1 / -1;
     grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
     column-gap: var(--space-16);
-  }
-
-  /* A hairline closes the newest row across the whole grid, so a row with fewer pages than
-     columns still ends on the grid's right edge, and its page labels never read as the titles of
-     the tiles below (fresh round, loop 2, both raters). The loading row has none. */
-  .newest:not([aria-hidden]) {
-    border-bottom: 1px solid var(--border);
-    padding-bottom: var(--space-24);
+    /* More room under it than between the tiles: its page labels belong to its sheets, not to the
+       tiles below. */
+    margin-bottom: var(--space-16);
   }
 
   .cell {
@@ -524,7 +510,7 @@
 
   @media (hover: hover) {
     .sheet-link:hover :global(.sheet) {
-      border-color: var(--border-strong);
+      --sheet-edge: var(--border-strong);
     }
   }
 
@@ -569,37 +555,36 @@
     overflow-wrap: anywhere;
   }
 
-  /* Loading: two static bars in place of title and meta. */
+  /* Loading: a static bar in the middle of each line of text. The lines have the text's own
+     height, so nothing moves when it arrives. */
   .bar {
-    display: block;
-    border-radius: var(--space-4);
-    background: var(--border);
+    display: flex;
+    align-items: center;
+    height: 1lh;
   }
 
-  .title-bar {
+  .bar::before {
     width: 50%;
     height: var(--space-12);
-    margin-block: var(--space-4) var(--space-8);
+    border-radius: var(--space-4);
+    background: var(--skeleton);
+    content: '';
   }
 
-  .meta-bar {
+  .meta.bar::before {
     width: 70%;
-    height: var(--space-8);
-    margin-block: var(--space-4);
   }
 
-  .page-bar {
+  .page-label.bar::before {
     width: 40%;
-    height: var(--space-8);
-    margin-block: var(--space-8) var(--space-4);
   }
 
   /* The caption spans the row: its bars are as long as the text they stand for. */
-  .caption .title-bar {
+  .caption .title.bar::before {
     width: 20%;
   }
 
-  .caption .meta-bar {
+  .caption .meta.bar::before {
     width: 28%;
   }
 
