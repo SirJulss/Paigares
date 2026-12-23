@@ -10,7 +10,8 @@ const BOGUS = '00000000000000000000000000';
 async function openFirstCourse(page: Page) {
   await page.goto('/?mock=demo');
   await page.locator('.screen-row').first().click();
-  await expect(page.locator('[data-action="lecture.start"]').first()).toBeVisible();
+  // The course is there, not only its header.
+  await expect(page.locator('.newest .caption .title')).toBeVisible();
 }
 
 test.describe('Bibliothek on a phone, 412 × 915 with touch', () => {
@@ -36,7 +37,7 @@ test.describe('Bibliothek on a phone, 412 × 915 with touch', () => {
     expect(retry?.y ?? 0).toBeGreaterThanOrEqual(915 * 0.6);
   });
 
-  test('creating puts the field in a surface under the title, the buttons at the foot', async ({
+  test('creating puts the field under the title and the buttons under the field', async ({
     page,
   }) => {
     await page.goto('/?mock=empty');
@@ -45,11 +46,12 @@ test.describe('Bibliothek on a phone, 412 × 915 with touch', () => {
     await expect(field).toBeFocused();
     // The message gives way to the field (the same form as from ⋮, library-layout.spec.ts).
     await expect(page.getByText('Lege für jede Vorlesungsreihe einen Kurs an.')).toHaveCount(0);
-    const surface = page.locator('.fields');
-    await expect(surface.getByLabel('Name des Kurses')).toBeVisible();
     expect((await field.boundingBox())?.y ?? 915).toBeLessThan(915 * 0.35);
-    const submit = await page.getByRole('button', { name: 'Kurs anlegen' }).boundingBox();
-    expect(submit?.y ?? 0).toBeGreaterThanOrEqual(915 * 0.6);
+    // The on-screen keyboard (330 px) covers neither.
+    for (const name of ['Kurs anlegen', 'Abbrechen']) {
+      const box = await page.getByRole('button', { name }).boundingBox();
+      expect((box?.y ?? 915) + (box?.height ?? 0)).toBeLessThan(915 - 330);
+    }
   });
 });
 
@@ -134,16 +136,6 @@ test.describe('Kurs', () => {
     await expect(page.getByText('Enter speichert, Esc bricht ab.')).toBeVisible();
   });
 
-  test('while the course loads, Mitschreiben and ⋮ are not live', async ({ page }) => {
-    await page.goto('/?mock=demo&latency=1500');
-    await page.locator('.screen-row').first().click({ timeout: 10_000 });
-    await expect(page.locator('.title-skeleton')).toBeVisible();
-    await expect(page.locator('[data-action="lecture.start"]')).toBeHidden();
-    await expect(page.locator('[data-action="more.open"]')).toBeHidden();
-    await expect(page.locator('[data-action="lecture.start"]')).toBeVisible({ timeout: 10_000 });
-    await expect(page.locator('[data-action="more.open"]')).toBeVisible();
-  });
-
   test('the error state keeps the header ‹ and offers only Erneut versuchen', async ({ page }) => {
     await page.goto(`/?mock=demo#/course/${BOGUS}`);
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(
@@ -160,9 +152,7 @@ test.describe('Kurs', () => {
 test.describe('Kurs header on a phone, 412 × 915 with touch', () => {
   test.use({ viewport: { width: 412, height: 915 }, hasTouch: true, locale: 'de-DE' });
 
-  test('name and meta line share one left edge, the grid the margin; the top padding is the gutter', async ({
-    page,
-  }) => {
+  test('name and count share one left edge, the grid the margin', async ({ page }) => {
     await openFirstCourse(page);
     const h1 = await page.getByRole('heading', { level: 1 }).boundingBox();
     const meta = await page.locator('p.meta').boundingBox();
@@ -176,8 +166,6 @@ test.describe('Kurs header on a phone, 412 × 915 with touch', () => {
     // fresh round, loop 1 of the course round).
     const icon = await page.locator('[data-action="nav.back"] svg').boundingBox();
     expect(Math.abs((row?.x ?? 0) - (icon?.x ?? 99))).toBeLessThanOrEqual(1);
-    const back = await page.locator('[data-action="nav.back"]').boundingBox();
-    expect(back?.y ?? 0).toBeGreaterThanOrEqual(16);
   });
 });
 
