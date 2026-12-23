@@ -6,7 +6,7 @@ import type * as Ink from '@paigares/ink';
 import { PdfOpenError } from '@paigares/ink';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { drawGuard } from './draw-guard';
-import { slidePictures } from './slides';
+import { exportSlides, slidePictures } from './slides';
 
 const pdf = vi.hoisted(() => ({
   /** What the next `PdfDocument.open` fails with. */
@@ -15,18 +15,40 @@ const pdf = vi.hoisted(() => ({
   renderFails: [] as unknown[],
   opened: 0,
   closed: 0,
+  /** Opened and not closed yet, and the most of them at once. */
+  open: 0,
+  openMost: 0,
+  /** What `renderPagePng` was asked: page, dpi. */
+  pngs: [] as { page: number; dpi: number }[],
+  prepared: 0,
 }));
 
 vi.mock('@paigares/ink', async (original) => {
   const real = await original<typeof Ink>();
   const PdfDocument = {
+    prepare() {
+      pdf.prepared += 1;
+      return Promise.resolve();
+    },
     async open(source: { read(offset: number, len: number): Promise<Uint8Array> }) {
       // pdf.js reads the file while it opens it.
       await source.read(0, 16);
       const failure = pdf.openFails.shift();
       if (failure !== undefined) throw failure;
       pdf.opened += 1;
+      pdf.open += 1;
+      pdf.openMost = Math.max(pdf.openMost, pdf.open);
       return {
+        // A 4:3 slide.
+        pageSize: () => Promise.resolve({ w: 720, h: 540 }),
+        async renderPagePng(page: number, dpi: number, signal?: AbortSignal) {
+          await source.read(1024, 16);
+          signal?.throwIfAborted();
+          pdf.pngs.push({ page, dpi });
+          const failure = pdf.renderFails.shift();
+          if (failure !== undefined) throw failure;
+          return new Uint8Array([page]);
+        },
         async render(page: number, width: number) {
           await source.read(1024, 16);
           const failure = pdf.renderFails.shift();
@@ -35,6 +57,7 @@ vi.mock('@paigares/ink', async (original) => {
         },
         close() {
           pdf.closed += 1;
+          pdf.open -= 1;
           return Promise.resolve();
         },
       };
@@ -85,6 +108,10 @@ beforeEach(() => {
   pdf.renderFails = [];
   pdf.opened = 0;
   pdf.closed = 0;
+  pdf.open = 0;
+  pdf.openMost = 0;
+  pdf.pngs = [];
+  pdf.prepared = 0;
 });
 
 describe('the slides of a screen', () => {
@@ -198,5 +225,109 @@ describe('a slide that fails', () => {
       expect(permanent(await asked)).toBe(false);
     }
     await expect(slides.source('blob#6', 800, signal())).resolves.toBeDefined();
+  });
+});
+
+describe('the slides of an export', () => {
+  const up = () => Promise.resolve();
+
+  it('are drawn at the width asked for, from one open PDF at a time', async () => {
+    const { core } = fakeCore();
+    const slides = exportSlides(up, core);
+    await slides.ready();
+    expect(pdf.prepared).toBe(1);
+    expect(await slides.render('a', 1, 1654, signal())).toEqual(new Uint8Array([1]));
+    expect(await slides.render('a', 2, 827, signal())).toEqual(new Uint8Array([2]));
+    // 720 points are 10 inches.
+    expect(pdf.pngs.map((p) => [p.page, Math.round(p.dpi * 10) / 10])).toEqual([
+      [1, 165.4],
+      [2, 82.7],
+    ]);
+    expect(pdf.opened).toBe(1);
+    await slides.render('b', 1, 1654, signal());
+    expect(pdf.opened).toBe(2);
+    expect(pdf.openMost).toBe(1);
+    await slides.close();
+    expect(pdf.open).toBe(0);
+  });
+
+  it('read nothing from the core while the pen is down', async () => {
+    const { core, state } = fakeCore();
+    const pen = gate();
+    const slides = exportSlides(pen.up, core);
+    pen.set(true);
+    const picture = slides.render('a', 1, 1654, signal());
+    await tick();
+    expect(state.reads).toBe(0);
+    pen.set(false);
+    await expect(picture).resolves.toBeDefined();
+  });
+
+  it('leave out a slide whose drawing ended the window, as the editor does', async () => {
+    const { core } = fakeCore();
+    const slides = exportSlides(up, core);
+    const began = vi.spyOn(drawGuard, 'begin').mockReturnValueOnce(false);
+    const ended = vi.spyOn(drawGuard, 'end');
+    expect(await slides.render('a', 3, 1654, signal())).toBeUndefined();
+    // The editor's key, so what one of them learned the other knows.
+    expect(began).toHaveBeenCalledWith('a#3');
+    expect(pdf.pngs).toEqual([]);
+    expect(ended).not.toHaveBeenCalled();
+    // The next slide goes on, marked while it is drawn.
+    expect(await slides.render('a', 4, 1654, signal())).toBeDefined();
+    expect(ended).toHaveBeenCalledWith('a#4');
+    began.mockRestore();
+    ended.mockRestore();
+  });
+
+  it('take the mark away when a slide fails, and go on with the next', async () => {
+    const { core } = fakeCore();
+    const slides = exportSlides(up, core);
+    const ended = vi.spyOn(drawGuard, 'end');
+    pdf.renderFails = [new Error('a broken page')];
+    await expect(slides.render('a', 1, 1654, signal())).rejects.toThrow('a broken page');
+    expect(ended).toHaveBeenCalledWith('a#1');
+    ended.mockRestore();
+    expect(await slides.render('a', 2, 1654, signal())).toBeDefined();
+    expect(pdf.opened).toBe(1);
+  });
+
+  it('open the PDF afresh after a read failed, and a broken PDF only once', async () => {
+    const { core } = fakeCore();
+    const slides = exportSlides(up, core);
+    // A read failed while the page was drawn: this document answers nothing any more.
+    pdf.renderFails = [new PdfOpenError('unreadable', new Error('busy'), 'read')];
+    await expect(slides.render('a', 1, 1654, signal())).rejects.toThrow();
+    expect(pdf.open).toBe(0);
+    expect(await slides.render('a', 2, 1654, signal())).toBeDefined();
+    expect(pdf.opened).toBe(2);
+    await slides.close();
+
+    const { core: other, state } = fakeCore();
+    const broken = exportSlides(up, other);
+    pdf.openFails = [new PdfOpenError('unreadable')];
+    await expect(broken.render('b', 1, 1654, signal())).rejects.toThrow();
+    const reads = state.reads;
+    await expect(broken.render('b', 2, 1654, signal())).rejects.toThrow();
+    expect(state.reads).toBe(reads);
+    await broken.close();
+  });
+
+  it('close a PDF that was still opening when the export was given up', async () => {
+    const { core } = fakeCore();
+    const pen = gate();
+    const slides = exportSlides(pen.up, core);
+    const stop = new AbortController();
+    pen.set(true);
+    const picture = slides.render('a', 1, 1654, stop.signal);
+    picture.catch(() => {});
+    await tick();
+    stop.abort();
+    const closing = slides.close();
+    pen.set(false);
+    await closing;
+    await expect(picture).rejects.toThrow();
+    expect(pdf.open).toBe(0);
+    expect(pdf.pngs).toEqual([]);
   });
 });

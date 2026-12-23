@@ -218,6 +218,7 @@
       format,
       stem: m.export_file_lecture({ course: info.course_title, section: name }),
       section_name: name,
+      slides: chosen.some((p) => p.background),
     };
     try {
       const started = await exports.start(request);

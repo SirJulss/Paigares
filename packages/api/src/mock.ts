@@ -19,9 +19,10 @@
 //   derived ones.
 // - Test 3 (the Reinschrift panel, the reader, the export): it has no segmentation kernel, no
 //   model and no writers. Blocks come from a stand-in segmentation and readings from a fixed
-//   list (typeset-demo.ts); corrections are kept per block, with undo; an export only counts
-//   its pages and keeps a small placeholder file. `MockOptions.scenario` puts it into the
-//   states the screen specs name (`?mock=no-reader` and so on).
+//   list (typeset-demo.ts); corrections are kept per block, with undo; an export asks for the
+//   pictures of its slides and waits for them as the core does, but only counts its pages and
+//   keeps a small placeholder file. `MockOptions.scenario` puts it into the states the screen
+//   specs name (`?mock=no-reader` and so on).
 
 import { BackendError, type Backend, type Req, type Res } from './backend';
 import { LIMITS, OPS, type OpName } from './generated/api';
@@ -54,6 +55,7 @@ import type {
   SectionRef,
   SectionSummary,
   SessionId,
+  SlideWanted,
   StrokeId,
   Topic,
   TrashItem,
@@ -354,6 +356,7 @@ function eventTopic(event: ApiEvent): string {
     case 'reader_changed':
       return 'reader';
     case 'export_progress':
+    case 'export_slides':
     case 'export_done':
     case 'export_failed':
       return 'exports';
@@ -1254,6 +1257,10 @@ export class MockBackend implements Backend {
       const total = pages.length;
       const run: MockExport = { job, format, timer: undefined };
       this.#export = run;
+      const chosen = this.#livePages(section)
+        .map((p, i) => ({ number: i + 1, background: p.background, id: p.id }))
+        .filter((p) => pages.includes(p.id));
+      const drawn = new Set<string>();
       // In its own scenario a page takes as long as an answer: long enough to look at, or to
       // start a second export meanwhile.
       const tick = this.#scenario === 'export' ? this.#exportPage : 20;
@@ -1282,7 +1289,9 @@ export class MockBackend implements Backend {
               format,
               name: target.name,
               pages: total,
-              skipped: [],
+              skipped: chosen
+                .filter((p) => p.background && !drawn.has(slideKey(p.background)))
+                .map((p) => p.number),
               size: bytes.length,
             },
           ]);
@@ -1292,7 +1301,25 @@ export class MockBackend implements Backend {
         this.#emit([{ type: 'export_progress', job, done, total }]);
         run.timer = setTimeout(step, tick);
       };
-      run.timer = setTimeout(step, tick);
+      // The slides first, as in the core: they are asked for once each, and the job goes on when
+      // all are answered or none came for 10 s. Without a window that listens it does not wait.
+      const wanted = slidesWanted(chosen.flatMap((p) => p.background ?? []));
+      const listening = [...this.#subs].some((s) => s.topics.has('exports'));
+      const begin = (): void => {
+        if (wanted.length === 0 || !listening) return step();
+        run.slides = {
+          wanted: new Map(wanted.map((w) => [slideKey(w), w])),
+          drawn,
+          go: () => {
+            clearTimeout(run.timer);
+            delete run.slides;
+            run.timer = setTimeout(step, tick);
+          },
+        };
+        run.timer = setTimeout(run.slides.go, SLIDE_WAIT_MS);
+        this.#emit([{ type: 'export_slides', job, slides: wanted }]);
+      };
+      run.timer = setTimeout(begin, tick);
       return { job };
     },
     'export.cancel': ({ job }) => {
@@ -1311,9 +1338,23 @@ export class MockBackend implements Backend {
       const end = Math.min(file.bytes.length, start + Math.min(len, BLOB_READ_MAX));
       return file.bytes.slice(start, end);
     },
-    // The mock's exports draw no slides and never ask for pictures, so an answer names no job.
-    'export.slide': () => {
-      throw fail('not_found', 'error.export_not_found');
+    'export.slide': ({ job, blob, page, payload }) => {
+      const run = this.#export;
+      if (!run?.slides || run.job !== job) throw fail('not_found', 'error.export_not_found');
+      const { wanted, drawn, go } = run.slides;
+      const key = slideKey({ blob, page });
+      const want = wanted.get(key);
+      if (!want) throw fail('bad_request', 'error.export_slide', { reason: 'not_wanted' });
+      // Answered once, also with nothing or with a picture that does not fit.
+      wanted.delete(key);
+      clearTimeout(run.timer);
+      if (wanted.size === 0) go();
+      else run.timer = setTimeout(go, SLIDE_WAIT_MS);
+      if (payload.length === 0) return null;
+      const reason = pictureFault(payload, want);
+      if (reason) throw fail('bad_request', 'error.export_slide', { reason });
+      drawn.add(key);
+      return null;
     },
     'server.status': () => this.#server.status(),
     'server.check': ({ address }) => this.#server.check(address),
@@ -2331,6 +2372,8 @@ interface MockExport {
   job: JobId;
   format: ExportFormat;
   timer: ReturnType<typeof setTimeout> | undefined;
+  /** While it waits for pictures of its slides: those still to come, and those that came. */
+  slides?: { wanted: Map<string, SlideWanted>; drawn: Set<string>; go: () => void };
 }
 
 /** The model the mock pretends to read with, and the size of its download. */
@@ -2345,6 +2388,8 @@ const DOWNLOAD_STEP_MS = 500;
 /** Limits as in crates/model/src/reading.rs and export.rs. */
 const READING_TEXT_MAX = 16 * 1024;
 const EXPORT_NAME_MAX = 200;
+const SLIDE_WIDTH_MAX = 1654;
+const SLIDE_WAIT_MS = 10_000;
 /** The formats that show readings (`ExportFormat::is_typeset`), as far as the surface offers them. */
 const TYPESET_FORMATS: readonly ExportFormat[] = [
   'study_pdf',
@@ -2353,6 +2398,35 @@ const TYPESET_FORMATS: readonly ExportFormat[] = [
   'typst',
   'markdown',
 ];
+
+/** A slide by PDF and page. */
+const slideKey = (slide: { blob: string; page: number }): string => `${slide.blob}#${slide.page}`;
+
+/**
+ * The pictures an export needs (`Bundle::slides_wanted` in crates/export): each slide once, as
+ * wide as it lies on the page (1000 units) at 200 dpi.
+ */
+function slidesWanted(backgrounds: PageBackground[]): SlideWanted[] {
+  const wanted = new Map<string, SlideWanted>();
+  for (const { blob, page, rect } of backgrounds) {
+    const width = Math.min(SLIDE_WIDTH_MAX, Math.round((rect.w / 1000) * SLIDE_WIDTH_MAX));
+    const height = Math.max(1, Math.round((width * rect.h) / rect.w));
+    const key = slideKey({ blob, page });
+    if ((wanted.get(key)?.width ?? 0) < width) wanted.set(key, { blob, page, width, height });
+  }
+  return [...wanted.values()];
+}
+
+/** Why the core refuses a slide's picture, from the PNG's header (`SlideInbox::put`). */
+function pictureFault(bytes: Uint8Array, want: SlideWanted): 'not_png' | 'size' | undefined {
+  const head = [137, 80, 78, 71, 13, 10, 26, 10];
+  if (bytes.length < 33 || head.some((b, i) => bytes[i] !== b)) return 'not_png';
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const [w, h] = [view.getUint32(16), view.getUint32(20)];
+  const expected = (w * want.height) / want.width;
+  const fits = w > 0 && w <= want.width && Math.abs(h - expected) <= expected * 0.02 + 1.5;
+  return fits ? undefined : 'size';
+}
 
 /** The key of a block's correction: its page and its smallest stroke. */
 function correctionKey(block: Block): string {
