@@ -27,12 +27,12 @@
   import type { DocId as Id } from '@paigares/api';
 
   /**
-   * The editor that is open hears what the save queue of an editor that has closed saved since.
-   * A stroke that waited for another try when the person left reaches the core after the
-   * lecture was read again; without this it stayed off the screen until the next opening
-   * (review finding ui-save-4 of 14 December 2026).
+   * The editor that is open hears what became of an operation in the save queue of an editor
+   * that has closed: the core saved it, or refused it for good. A stroke that waited for
+   * another try when the person left reaches the core after the lecture was read again (review
+   * finding ui-save-4 of 14 December 2026).
    */
-  let savedLate: ((section: Id, pages: readonly Id[]) => void) | undefined;
+  let answeredLate: ((section: Id, pages: readonly Id[]) => void) | undefined;
 </script>
 
 <script lang="ts">
@@ -86,6 +86,7 @@
   import { app } from '../lib/app.svelte';
   import { errorText } from '../lib/errors';
   import { InkSaver } from '../lib/ink-saver';
+  import { leaveInk, leftInk } from '../lib/left-ink';
   import type { ThemeIndex } from '../lib/theme';
   import type { Locale } from '../lib/locale';
   import { penHelper } from '../lib/pen-source';
@@ -124,6 +125,8 @@
    * lecture any more, and the stroke of a contact that was still open then is sent after that.
    */
   const home = untrack(() => ({ course: courseId, section }));
+  /** What an editor of this lecture that closed still has to save. */
+  const left = leftInk(home.section);
 
   const themes: ThemeIndex = themeIndex;
 
@@ -149,7 +152,7 @@
   /** The pictures of this editor's slides; their PDFs close with the editor. */
   const slides = slidePictures();
   /** The empty page after the last one on A4 paper; it becomes real with its first stroke. */
-  let extraPage: DocId = app.ids.next();
+  let extraPage: DocId = left?.extraPage ?? app.ids.next();
   let failed = $state(false);
   let ready = $state(false);
   /** Every page's ink is in the engine: the panel's ink crops paint from then on. */
@@ -510,6 +513,33 @@
     return run;
   }
 
+  /** The strokes the core does not have yet, for the engine that mounts next (lib/left-ink.ts). */
+  let unsaved: ReadonlyMap<DocId, readonly InkRecord[]> = left?.ink ?? new Map();
+
+  /** Before the engine goes: the strokes the open operations touched, as it shows them now. */
+  function keepUnsaved() {
+    const live = engine;
+    if (!live) return;
+    unsaved = new Map([
+      ...unsaved,
+      ...laidOut.map(({ id }) => [id, live.strokes(id, saver.waiting(id))] as const),
+    ]);
+  }
+
+  /**
+   * Puts those strokes on their pages before any ink is read. The loads leave them as they are
+   * until the core has answered their operations ({@link InkSaver.watch}); what it answered
+   * meanwhile, the loads read.
+   */
+  function showUnsaved(live: InkEngine) {
+    for (const { id } of laidOut) {
+      const waiting = saver.waiting(id);
+      const upsert = unsaved.get(id)?.filter((stroke) => waiting.has(stroke.id)) ?? [];
+      if (upsert.length > 0) live.applyInk(id, { upsert });
+    }
+    grow();
+  }
+
   /**
    * Shows a page's ink as the core has it. The answer never changes a stroke whose operation
    * the core had not answered when the call started, nor one written since: such a stroke
@@ -650,12 +680,13 @@
    * failure that may pass is tried again with the same ids, never under the pen.
    */
   const saver = new InkSaver(gate, {
+    behind: left?.saver,
     send: async (op) => {
       const follow = await send(op);
       return async () => {
         await follow();
         // Saved after this editor closed: the editor that is open now shows it.
-        if (!alive) savedLate?.(home.section, opPages(op));
+        if (!alive) answeredLate?.(home.section, opPages(op));
       };
     },
     retryable: (error) => error instanceof BackendError && error.retryable,
@@ -679,22 +710,26 @@
       // (review finding ui-save-6 of 14 December 2026).
       toasts.show({ message: m.error_change_refused(), error: true });
       // The engine shows a change the core refused: show the core's ink again, and none on a
-      // page the core does not have.
-      for (const page of opPages(op)) void loadInk(page, 'empty').catch(() => {});
+      // page the core does not have. Once this editor closed, the one that is open shows it.
+      if (!alive) answeredLate?.(home.section, opPages(op));
+      else for (const page of opPages(op)) void loadInk(page, 'empty').catch(() => {});
     },
   });
 
   /**
-   * Shows what the save queue of an editor that closed has saved on these pages of this lecture
-   * since this one read them. A page such a stroke made is new in the list, and the list reads
-   * its ink itself.
+   * Shows these pages of this lecture as the core has them, since it answered an operation of
+   * an editor that closed. A page that is new in the list is read with the list, all but the
+   * empty page after the last one, which a stroke that waited has made. When the core refused
+   * that stroke, it still has no such page.
    */
-  async function showSavedLate(changed: readonly DocId[]) {
+  async function showAnsweredLate(changed: readonly DocId[]) {
     if (!alive || !pages) return;
-    const had = new Set(pages.pages.map((p) => p.id));
+    const had = new Set([...pages.pages.map((p) => p.id), extraPage]);
     const next = await loadPages();
     for (const page of changed) {
-      if (had.has(page) && next.pages.some((p) => p.id === page)) await loadInk(page);
+      if (!had.has(page)) continue;
+      if (next.pages.some((p) => p.id === page)) await loadInk(page);
+      else if (page === extraPage) await loadInk(page, 'empty');
     }
     await gate.up();
     grow();
@@ -1106,6 +1141,8 @@
         if (!alive || !host) return;
         course = loadedCourse;
         pages = loadedPages;
+        // The stroke that waited on the empty page after the last one has made it meanwhile.
+        if (loadedPages.pages.some((pg) => pg.id === extraPage)) extraPage = app.ids.next();
         const variant = themes.variants.find(
           (v) => v.id === document.documentElement.dataset['theme'],
         );
@@ -1170,6 +1207,7 @@
         // first zoom would paint a screen of tiles that nobody sees.
         live.fitWidth();
         applyLayout();
+        showUnsaved(live);
         stops.push(live.guardTouches(document.body));
 
         // The page to open first: an undo target, the route's page, or the first page.
@@ -1228,14 +1266,15 @@
     };
     // Ends when the lecture is read, or failed to open.
     let opening = start();
-    // What an editor that closed saves from now on is shown once this one has read the lecture.
+    // What the core answers an editor that closed is shown once this one has read the lecture.
     const late = (lateSection: DocId, changed: readonly DocId[]) => {
       if (lateSection !== home.section) return;
-      void opening.then(() => showSavedLate(changed)).catch(() => {});
+      void opening.then(() => showAnsweredLate(changed)).catch(() => {});
     };
-    savedLate = late;
+    answeredLate = late;
     reload = () => {
       engine?.finishStroke();
+      keepUnsaved();
       stops.splice(0).forEach((stop) => stop());
       engine?.destroy();
       engine = undefined;
@@ -1404,7 +1443,7 @@
     return () => {
       alive = false;
       reload = undefined;
-      if (savedLate === late) savedLate = undefined;
+      if (answeredLate === late) answeredLate = undefined;
       observer.disconnect();
       clearTimeout(indicatorTimer);
       clearTimeout(positionTimer);
@@ -1412,6 +1451,12 @@
       // A contact that is still open (its lift never came, or the person leaves mid-stroke)
       // ends here: its stroke goes to the save queue while the queue still listens.
       engine?.finishStroke();
+      keepUnsaved();
+      leaveInk(home.section, {
+        saver,
+        ink: unsaved,
+        extraPage: saver.waiting(extraPage).size > 0 ? extraPage : undefined,
+      });
       stops.forEach((stop) => stop());
       handlers.forEach((release) => release());
       engine?.destroy();

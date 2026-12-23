@@ -46,7 +46,7 @@ function world() {
     refused: (op) => note(`refused ${op.type === 'add' ? op.records[0]?.id : op.type}`),
     wait: (ms) => new Promise((done) => waits.push({ ms, done })),
   };
-  return { gate, sent, log, waits, saver: new InkSaver(gate, host) };
+  return { gate, host, sent, log, waits, saver: new InkSaver(gate, host) };
 }
 
 describe('PenGate', () => {
@@ -387,6 +387,99 @@ describe('InkSaver', () => {
       await tick();
       // The reload after the refusal: `a` is the core's to decide, `b` is still on its way.
       expect([...saver.watch('p').keep]).toEqual(['b']);
+    });
+  });
+
+  // #18: the lecture is opened again while the queue of the editor that closed still tries.
+  describe('behind the queue of an editor that closed', () => {
+    const names = (sent: Sent[]) =>
+      sent.map((s) => (s.op.type === 'add' ? s.op.records[0]?.id : s.op.type));
+
+    it('sends its operations after those of the older queue, through all of its tries', async () => {
+      const { gate, host, sent, waits, saver } = world();
+      saver.enqueue(add('p', 'a'));
+      await tick();
+      sent[0]?.fail('later');
+      await tick();
+      const next = new InkSaver(gate, { ...host, behind: saver });
+      // The new editor erases the stroke that waits: the core does not know it yet.
+      next.enqueue({ type: 'erase', page: 'p', remove: ['a'], pieces: [], parents: [] });
+      await tick();
+      expect(names(sent)).toEqual(['a']);
+      expect([saver.open, next.open]).toEqual([1, 1]);
+      waits[0]?.done();
+      await tick();
+      expect(names(sent)).toEqual(['a', 'a']);
+      sent[1]?.answer();
+      await tick();
+      expect(names(sent)).toEqual(['a', 'a', 'erase']);
+      sent[2]?.answer();
+      await next.settled();
+      expect(next.open).toBe(0);
+    });
+
+    it('names the strokes of the older queue as waiting until the core has answered them', async () => {
+      const { gate, host, sent, saver } = world();
+      saver.enqueue(add('p', 'a'));
+      saver.enqueue(add('p', 'b'));
+      saver.enqueue(add('q', 'c'));
+      await tick();
+      const next = new InkSaver(gate, { ...host, behind: saver });
+      next.enqueue(add('p', 'd'));
+      expect([...next.watch('p').keep].sort()).toEqual(['a', 'b', 'd']);
+      // A third editor, and a fourth: the first one's strokes are named still.
+      const third = new InkSaver(gate, { ...host, behind: next });
+      expect([...third.waiting('p')].sort()).toEqual(['a', 'b', 'd']);
+      expect([...third.waiting('q')]).toEqual(['c']);
+      sent[0]?.answer();
+      await tick();
+      expect([...third.waiting('p')].sort()).toEqual(['b', 'd']);
+    });
+
+    it('says again that saving fails when the new editor writes on, through the queue that tries', async () => {
+      const { gate, host, sent, log, waits, saver } = world();
+      saver.enqueue(add('p', 'a'));
+      await tick();
+      sent[0]?.fail('later');
+      await tick();
+      const next = new InkSaver(gate, {
+        ...host,
+        failing: () => log.push('the new editor’s own notice'),
+        behind: saver,
+      });
+      next.enqueue(add('p', 'b'));
+      await tick();
+      expect(log).toEqual(['failing', 'failing']);
+      waits[0]?.done();
+      await tick();
+      sent[1]?.answer();
+      await tick();
+      // The queue that showed the notice takes it back.
+      expect(log).toEqual(['failing', 'failing', 'follow a', 'works again']);
+    });
+
+    it('lets a step of the journal wait for both, and never for itself', async () => {
+      const { gate, host, sent, saver } = world();
+      saver.enqueue(add('p', 'a'));
+      // A step from before the new editor opened, and one that passes both queues.
+      const early = saver.turn();
+      const next = new InkSaver(gate, { ...host, behind: saver });
+      next.enqueue(add('p', 'b'));
+      const turns = [saver.turn(), next.turn()];
+      next.enqueue(add('p', 'c'));
+      await tick();
+      sent[0]?.answer();
+      expect(await early.ready).toBe(true);
+      expect(names(sent)).toEqual(['a']);
+      early.done();
+      await tick();
+      expect(names(sent)).toEqual(['a', 'b']);
+      sent[1]?.answer();
+      expect(await Promise.all(turns.map((turn) => turn.ready))).toEqual([true, true]);
+      expect(names(sent)).toEqual(['a', 'b']);
+      for (const turn of turns) turn.done();
+      await tick();
+      expect(names(sent)).toEqual(['a', 'b', 'c']);
     });
   });
 });
