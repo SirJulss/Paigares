@@ -10,7 +10,7 @@ use paigares_model::export::SLIDE_WIDTH_MAX;
 use paigares_model::ops::{PageBackground, PageRect};
 use paigares_model::{DocId, PaperFormat, PaperPattern};
 
-use crate::ink::InkLine;
+use crate::ink::{self, InkLine};
 
 /// Width of every page in units (210 mm).
 pub const PAGE_WIDTH: f32 = 1000.0;
@@ -31,10 +31,6 @@ pub const DOT_RADIUS: f32 = 0.2 / MM_PER_UNIT;
 /// Width of a rule: 0.126 mm, as 0.3 printed it (0.35 pt), one pixel at 200 dpi. The screen
 /// draws one device pixel at every zoom, which has no size on paper.
 pub const RULE_WIDTH: f32 = 0.6;
-/// Room below the lowest ink of an endless page before another sheet starts, so the pen's
-/// width is not cut off.
-const ENDLESS_ROOM: f32 = 6.0;
-
 /// How far a slide may reach over the edge of a sheet of an endless page, or over an A4 page,
 /// without more paper for it: 1 % of A4, 3 mm. A PDF page of 595 × 842 pt is 0.06 % taller than
 /// A4 as `slide_backgrounds` rounds it, and every such slide got a second, empty sheet.
@@ -87,16 +83,35 @@ impl InkPage {
     pub fn height(&self, format: PaperFormat) -> f32 {
         let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
         let slide = finite(self.background.map_or(0.0, |b| b.rect.y + b.rect.h));
-        let ink = finite(self.ink_bottom);
+        let ink = self.painted_bottom();
         let max = SHEETS_MAX as f32 * A4_HEIGHT;
         match format {
             PaperFormat::A4 if slide <= A4_HEIGHT + SLIDE_OVERRUN && ink <= A4_HEIGHT => A4_HEIGHT,
             PaperFormat::A4 => slide.clamp(A4_HEIGHT, max),
             PaperFormat::Endless => {
-                let bottom = (ink + ENDLESS_ROOM).max(slide - SLIDE_OVERRUN);
+                let bottom = ink.max(slide - SLIDE_OVERRUN);
                 ((bottom / A4_HEIGHT).ceil() * A4_HEIGHT).clamp(A4_HEIGHT, max)
             }
         }
+    }
+
+    /// The lowest point the ink reaches with the width of the pen, in units. `ink_bottom` knows
+    /// only the centre lines, and a highlighter is 24 units wide: just above the edge of a sheet
+    /// it lost its lowest strip. Only strokes that may reach over the next edge are outlined.
+    fn painted_bottom(&self) -> f32 {
+        let centre = if self.ink_bottom.is_finite() {
+            self.ink_bottom
+        } else {
+            0.0
+        };
+        let edge = ((centre / A4_HEIGHT).floor() + 1.0) * A4_HEIGHT;
+        self.lines
+            .iter()
+            .filter(|l| ink::bounds(l).y1 > f64::from(edge))
+            .flat_map(ink::polygon)
+            .map(|(_, y)| y as f32)
+            .filter(|y| y.is_finite())
+            .fold(centre, f32::max)
     }
 }
 

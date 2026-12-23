@@ -150,6 +150,18 @@ pub fn text(s: &str) -> String {
     out
 }
 
+/// Whether a command of [`math_char`] comes from amssymb. All its others are in the LaTeX kernel
+/// (`the_symbols_of_text_need_no_more_than_the_project_loads` holds them to that).
+fn needs_amssymb(cmd: &str) -> bool {
+    cmd.starts_with(r"\mathbb")
+}
+
+/// [`text`] for the project: notes when a symbol in it needs a package.
+fn set_text(s: &str, needs: &mut Needs) -> String {
+    needs.math |= s.chars().filter_map(math_char).any(needs_amssymb);
+    text(s)
+}
+
 /// Control words a formula never holds in the project: they read or write files, define or
 /// change macros, catcodes or the job. KaTeX accepts some of them; LaTeX would run them.
 const FORBIDDEN: &[&str] = &[
@@ -941,7 +953,7 @@ fn typeset(block: &Block, content: &Content, needs: &mut Needs) -> Option<String
             let mut out = String::new();
             for piece in inlines {
                 match piece {
-                    Inline::Text { text: t } => out.push_str(&text(&plain(t))),
+                    Inline::Text { text: t } => out.push_str(&set_text(&plain(t), needs)),
                     Inline::Math { tex } => {
                         if !math_safe(tex) || tex.contains('\n') {
                             return None;
@@ -981,7 +993,7 @@ fn cm(w: f32, h: f32) -> f32 {
     ((width * 100.0).floor() / 100.0).max(0.01)
 }
 
-/// The preamble and `main.tex`.
+/// The preamble and `main.tex`; `title` is LaTeX already.
 fn main_tex(bundle: &Bundle, needs: &Needs, section_file: &str, title: &str) -> String {
     let words = bundle.words;
     let mut out = String::new();
@@ -1053,7 +1065,7 @@ fn main_tex(bundle: &Bundle, needs: &Needs, section_file: &str, title: &str) -> 
     let _ = write!(
         out,
         "\n\\title{{{}}}\n\\date{{}}\n\n\\begin{{document}}\n\\maketitle\n\n\\input{{{section_file}}}\n\n\\end{{document}}\n",
-        text(title)
+        title
     );
     out
 }
@@ -1133,13 +1145,15 @@ pub fn project(bundle: &Bundle) -> Project {
                     figures.push((file, ink::pdf(&lines, frame)));
                 } else if matches!(content, Content::Math { .. } | Content::Text { .. }) {
                     // No ink to show: the source as plain text rather than nothing.
-                    let _ = writeln!(body, "\\texttt{{{}}}", text(&content.source()));
+                    let source = set_text(&content.source(), &mut needs);
+                    let _ = writeln!(body, "\\texttt{{{source}}}");
                 }
             }
         }
         body.push('\n');
     }
-    let title = doc.course.title.clone();
+    // Before the preamble, which says what the title needs too.
+    let title = set_text(&doc.course.title, &mut needs);
     project.files.push((
         "main.tex".to_owned(),
         main_tex(bundle, &needs, &section_file, &title).into_bytes(),
@@ -1242,6 +1256,25 @@ mod tests {
         assert_eq!(text(r"\input"), r"\textbackslash{}input");
         // Review of the first build: with babel ngerman, "a would print ä.
         assert_eq!(text("\"ok\""), r"\textquotedbl{}ok\textquotedbl{}");
+    }
+
+    /// A symbol added to the table is either in the LaTeX kernel (listed here from
+    /// `fontmath.ltx`) or known to need amssymb.
+    #[test]
+    fn the_symbols_of_text_need_no_more_than_the_project_loads() {
+        const KERNEL: &str = "rightarrow Rightarrow Leftrightarrow leftarrow leftrightarrow \
+            Longrightarrow Longleftrightarrow mapsto leq geq neq approx equiv in notin subset \
+            subseteq supset supseteq cup cap emptyset forall exists infty sum prod int surd \
+            partial nabla neg land lor oplus otimes circ pm mp cdot alpha beta gamma delta \
+            varepsilon zeta eta theta lambda mu nu xi pi rho sigma tau varphi chi psi omega \
+            Gamma Delta Theta Lambda Sigma Pi Phi Psi Omega bot top langle rangle";
+        let mut symbols = 0;
+        for (c, cmd) in ('\0'..=char::MAX).filter_map(|c| Some((c, math_char(c)?))) {
+            symbols += 1;
+            let kernel = KERNEL.split_whitespace().any(|k| cmd[1..] == *k);
+            assert!(kernel != needs_amssymb(cmd), "{c} is {cmd}");
+        }
+        assert!(symbols > 70, "{symbols}");
     }
 
     #[test]

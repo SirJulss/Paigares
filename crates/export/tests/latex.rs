@@ -7,9 +7,10 @@ mod common;
 use std::path::Path;
 use std::process::Command;
 
-use paigares_export::latex::project;
+use paigares_export::latex::{project, text};
 use paigares_export::study::study_source;
 use paigares_export::zip;
+use paigares_model::BlockType;
 use paigares_model::ast::BlockStatus;
 
 fn file<'a>(files: &'a [(String, Vec<u8>)], name: &str) -> &'a str {
@@ -69,6 +70,27 @@ fn compile(engine: &str, dir: &Path) -> Option<std::process::Output> {
         .ok()
 }
 
+/// The project compiles with `engine`; says so and passes where it is not installed.
+fn compiles(engine: &str, files: &[(String, Vec<u8>)]) {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, bytes) in files {
+        let path = dir.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+    let Some(out) = compile(engine, dir.path()) else {
+        eprintln!("{engine} is not installed: skipped");
+        return;
+    };
+    let log = std::fs::read_to_string(dir.path().join("main.log")).unwrap_or_default();
+    assert!(
+        out.status.success(),
+        "{engine} failed:\n{}",
+        log.lines().rev().take(40).collect::<Vec<_>>().join("\n")
+    );
+    assert!(dir.path().join("main.pdf").exists());
+}
+
 #[test]
 fn the_project_compiles_with_pdflatex_and_lualatex() {
     let mut bundle = common::bundle();
@@ -95,12 +117,6 @@ fn the_project_compiles_with_pdflatex_and_lualatex() {
     );
     let p = project(&bundle);
     for engine in ["pdflatex", "lualatex"] {
-        let dir = tempfile::tempdir().unwrap();
-        for (name, bytes) in &p.files {
-            let path = dir.path().join(name);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, bytes).unwrap();
-        }
         if let Ok(keep) = std::env::var("PAIGARES_KEEP_TEX") {
             for (name, bytes) in &p.files {
                 let path = std::path::Path::new(&keep).join(name);
@@ -108,17 +124,81 @@ fn the_project_compiles_with_pdflatex_and_lualatex() {
                 std::fs::write(path, bytes).unwrap();
             }
         }
-        let Some(out) = compile(engine, dir.path()) else {
-            eprintln!("{engine} is not installed: skipped");
-            continue;
-        };
-        let log = std::fs::read_to_string(dir.path().join("main.log")).unwrap_or_default();
-        assert!(
-            out.status.success(),
-            "{engine} failed:\n{}",
-            log.lines().rev().take(40).collect::<Vec<_>>().join("\n")
-        );
-        assert!(dir.path().join("main.pdf").exists());
+        compiles(engine, &p.files);
+    }
+}
+
+/// The project of a lecture with nothing but this text: the course's title and the text of one
+/// block.
+fn only_text(title: &str, block: BlockType, text: &str) -> Vec<(String, Vec<u8>)> {
+    let mut bundle = common::bundle();
+    let doc = bundle.doc.as_mut().unwrap();
+    doc.course.title = title.into();
+    doc.blocks.clear();
+    common::confirm_text(&mut bundle, text);
+    bundle.doc.as_mut().unwrap().blocks[0].block_type = block;
+    project(&bundle).files
+}
+
+/// Every symbol text sets as maths, whatever its table holds.
+fn symbols() -> Vec<char> {
+    ('\u{80}'..=char::MAX)
+        .filter(|c| text(&c.to_string()).starts_with(r"\("))
+        .collect()
+}
+
+/// `text` turns ℝ into `\mathbb{R}`, which amssymb defines, but only formulas loaded it: a lecture
+/// with the symbol in its text or title alone did not compile. Needs no TeX.
+#[test]
+fn a_symbol_in_text_loads_the_package_it_needs() {
+    const LOADS: &str = r"\usepackage{amsmath,amssymb}";
+    let places = [
+        BlockType::Paragraph,
+        BlockType::Heading,
+        BlockType::List,
+        BlockType::Definition,
+        BlockType::Proof,
+    ];
+    let all = symbols();
+    assert!(all.len() > 70 && all.contains(&'ℝ') && all.contains(&'≤'));
+    for c in all {
+        let needed = text(&c.to_string()).contains(r"\mathbb");
+        let s = format!("Sei x {c} y");
+        for block in places {
+            let files = only_text("Analysis", block, &s);
+            let main = file(&files, "main.tex");
+            assert_eq!(main.contains(LOADS), needed, "{c} in {block:?}");
+        }
+        let files = only_text(&s, BlockType::Paragraph, "Text");
+        let main = file(&files, "main.tex");
+        assert_eq!(main.contains(LOADS), needed, "{c} in the title");
+        assert!(main.contains(&format!(r"\title{{Sei x {} y}}", text(&c.to_string()))));
+    }
+    // Only the packages in use: text without a symbol loads none of them, and neither does code,
+    // where a listing shows a question mark.
+    for (block, s) in [(BlockType::Paragraph, "Text"), (BlockType::Code, "x ∈ ℝ")] {
+        let files = only_text("Analysis", block, s);
+        assert!(!file(&files, "main.tex").contains(LOADS), "{s}");
+    }
+}
+
+/// Every symbol of the table compiles from text alone, with what the project loads for it: first
+/// those that load no package, then all.
+#[test]
+fn text_with_every_symbol_compiles() {
+    let all: String = symbols().iter().map(|c| format!("{c} ")).collect();
+    let plain: String = symbols()
+        .iter()
+        .filter(|c| !text(&c.to_string()).contains(r"\mathbb"))
+        .map(|c| format!("{c} "))
+        .collect();
+    for s in [plain, all] {
+        for block in [BlockType::Heading, BlockType::List, BlockType::Theorem] {
+            let files = only_text(&s, block, &s);
+            for engine in ["pdflatex", "lualatex"] {
+                compiles(engine, &files);
+            }
+        }
     }
 }
 
