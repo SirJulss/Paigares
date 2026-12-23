@@ -394,6 +394,35 @@ test.describe('the notices at the bottom edge', () => {
     });
   }
 
+  // Both stand above the editor's bar: the card covered most of ⋮, also "Hinzufügen…".
+  test('on a phone the card of a running import steps back while a menu is open', async ({
+    page,
+  }) => {
+    await openDemoLecture(page, 'demo');
+    await slow(page, 'pdf.import', 6000);
+    await choosePdf(page);
+    await expect(card(page)).toContainText('Seite 12 von 12', { timeout: 10_000 });
+    await page.setViewportSize({ width: 412, height: 915 });
+    await page.locator('[data-action="more.open"]').click();
+    const menu = page.getByRole('menu');
+    await expect(menu).toBeVisible();
+    const covered = await menu.getByRole('menuitem').evaluateAll((items) =>
+      items
+        .filter((item) => {
+          const r = item.getBoundingClientRect();
+          return !item.contains(
+            document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2),
+          );
+        })
+        .map((item) => item.textContent.trim()),
+    );
+    expect(covered).toEqual([]);
+    await page.getByRole('menuitem', { name: /^Hinzufügen…/ }).click();
+    await page.getByRole('menuitem', { name: /^PDF…/ }).click();
+    await expect(toast(page)).toContainText('Ein anderer Import läuft noch.');
+    await expect(card(page)).toBeVisible();
+  });
+
   test('a toast with actions gives its text the whole width on a phone', async ({ page }) => {
     await page.setViewportSize({ width: 412, height: 915 });
     await page.goto('/?mock=demo');

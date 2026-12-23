@@ -116,6 +116,7 @@
   @media (max-width: 599px) {
     .toast:has(.action) {
       flex-wrap: wrap;
+      width: 100%;
       row-gap: 0;
     }
 
