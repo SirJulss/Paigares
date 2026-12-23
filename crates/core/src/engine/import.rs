@@ -278,17 +278,14 @@ impl Engine {
                 if have.contains(&ids::identity(s.id)) {
                     continue;
                 }
-                let k = id_key(s.id.0);
-                self.set(
-                    txn,
-                    slot(p.id, page::INK, k.clone()),
-                    Some(LoroValue::from(s.bytes.clone())),
-                )?;
-                self.set(
-                    txn,
-                    slot(p.id, page::INK_AUTHOR, k),
-                    Some(page::encode_author(self.user)),
-                )?;
+                // As 0.3 drew it: a transform or style left under this id goes.
+                let stroke = page::StoredStroke {
+                    stroke: s.bytes.clone(),
+                    xf: None,
+                    style: None,
+                    author: None,
+                };
+                self.put_stroke(txn, p.id, s.id, stroke)?;
                 created.created_strokes += 1;
                 wrote = true;
             }
