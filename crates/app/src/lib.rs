@@ -50,6 +50,12 @@ use tauri::{Manager, Runtime, State, Webview, WindowEvent};
 /// the real-app tests give every run its own, and support can look at a copy of a library.
 pub const DATA_DIR_ENV: &str = "PAIGARES_DATA_DIR";
 
+/// In a debug build only: the file "Datei wählen" answers with, instead of opening the system
+/// file dialog (`PAIGARES_TEST_PDF=/path/slides.pdf`). The real-app tests import a PDF with it
+/// (`e2e/app`); the file is opened and checked by the core as any chosen file. A release build
+/// never reads it.
+pub const PICK_PDF_ENV: &str = "PAIGARES_TEST_PDF";
+
 /// WebKitGTK's switch to paint with Skia on the CPU while the GPU still composites: any value but
 /// `0` turns it on (`WebProcessGLib.cpp`, WebKitGTK 2.54). On R1 (Intel Iris Xe with i915 and
 /// Mesa 26.3, WebKitGTK 2.54.4, niri) painting on the GPU drew the editor's page in shifted and
@@ -266,6 +272,12 @@ struct OpenPdf<R: Runtime>(tauri::AppHandle<R>);
 impl<R: Runtime> paigares_core::OpenDialog for OpenPdf<R> {
     fn choose_pdf(&self, window: &str) -> Option<PathBuf> {
         use tauri_plugin_dialog::DialogExt;
+        // The real-app tests cannot press a button of the system dialog.
+        if cfg!(debug_assertions)
+            && let Some(path) = std::env::var_os(PICK_PDF_ENV)
+        {
+            return Some(PathBuf::from(path));
+        }
         let dialog = self.0.dialog().file().add_filter("PDF", &["pdf", "PDF"]);
         // Over the window that asked; a phone's picker has no parent window.
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
