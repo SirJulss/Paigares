@@ -33,13 +33,14 @@
 # Excluded on purpose: HunyuanOCR (its licence excludes the EU), LFM3-VL (not permissive),
 # DeTikZify (8B, no licence for the weights).
 
-# The llama.cpp build the readers run on. Runtime binaries for devices (CPU, Vulkan, Metal, OpenCL)
-# are built in CI from this commit and get their own entries in M3. `llama_args` are the flags
-# every model gets: one slot, the context of 0.3, no web UI, idle threads sleep (`--poll 0`), low
-# priority (`--prio -1`), no thinking, no prompt cache in host memory (every crop is new; the slot
-# still reuses the system prompt), no downloads by llama-server itself (`--offline`) and no
-# `/slots` endpoint, which would show the last prompt. Model, projector, address and thread count
-# are added by the supervisor.
+# The llama.cpp build the readers run on. The Linux packages bring it for the CPU, built in CI from
+# this commit (.github/scripts/llama-server/build.sh reads it here); builds for other devices
+# (Vulkan, Metal, OpenCL) get their own entries in M3. `llama_args` are the flags every model gets:
+# one slot, the context of 0.3, no web UI, idle threads sleep (`--poll 0`), low priority
+# (`--prio -1`), no thinking, no prompt cache in host memory (every crop is new; the slot still
+# reuses the system prompt), no downloads by llama-server itself (`--offline`) and no `/slots`
+# endpoint, which would show the last prompt. Model, projector, address and thread count are added
+# by the supervisor.
 [runtime]
 llama_cpp_commit = "e73bdeb3436c60a96ed02f8649078298ee5deea1"
 llama_args = [
