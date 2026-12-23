@@ -369,7 +369,8 @@ test.describe('the job (criteria 7, 8)', () => {
 test.describe('one export at a time', () => {
   // Code review of 23 December 2026: the second one said "Das hat nicht geklappt."
   test('a second export while one runs says so and keeps the surface', async ({ page }) => {
-    await openLectureToCheck(page, 'mock=export');
+    // Slow enough that the first export still runs when the second one is started.
+    await openLectureToCheck(page, 'mock=export&latency=300');
     await openExport(page);
     await run(page).click();
     await expect(card(page)).toBeVisible();

@@ -319,6 +319,7 @@ test.describe('Mit Heimserver verbinden, wide', () => {
       const button = page.locator('main .foot button');
       const widths = new Set<number>();
       const measure = async () => widths.add(Math.round((await button.boundingBox())?.width ?? 0));
+      await expect(button).toBeVisible();
       await measure();
       await address(page).fill('http://127.0.0.1:8795');
       await button.click();

@@ -209,7 +209,7 @@ Filled in after the round; evidence in `docs/reviews/export/<date>/`. Tier: rare
 
 ## Skills run
 
-Before a screen (CLAUDE.md §4): `vectorlab-ux-skills:page-patterns` and `vectorlab-ux-skills:surfaces` (slide-over by the plan, although `surfaces` would route a longer task to a page; one modal, nothing stacked), `ui-ux-behaves:ui-ux` with `ui-ux-dialog`, `ui-ux-form`, `ui-ux-passive` and `ui-ux-active`, `ui-design-review:ui-compare` (UXKIN not connected: conventions only), `design:ux-copy` and `unslop:unslop` on both languages (cut: a summary line above the button, "Fertig" in the toast; kept the owner's "Alles exportieren", until the design round of 23 December 2026 made it "Alles exportieren").
+Before a screen (CLAUDE.md §4): `vectorlab-ux-skills:page-patterns` and `vectorlab-ux-skills:surfaces` (slide-over by the plan, although `surfaces` would route a longer task to a page; one modal, nothing stacked), `ui-ux-behaves:ui-ux` with `ui-ux-dialog`, `ui-ux-form`, `ui-ux-passive` and `ui-ux-active`, `ui-design-review:ui-compare` (UXKIN not connected: conventions only), `design:ux-copy` and `unslop:unslop` on both languages (cut: a summary line above the button, "Fertig" in the toast; kept the owner's "Alles exportieren").
 
 ## Open questions
 

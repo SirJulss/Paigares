@@ -16,6 +16,7 @@ interface FakeDoc {
   /** The renderer worker pdf.js took for this document; undefined: it draws on the main thread. */
   port: object | undefined;
   range: { requestDataRange(begin: number, end: number): void };
+  maxImageSize: number | undefined;
   pages: Map<number, FakePage>;
   destroyed: boolean;
 }
@@ -34,10 +35,16 @@ vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => {
     abort(): void {}
   }
   class PasswordException extends Error {}
-  const getDocument = (params: { range: FakeDoc['range'] }) => {
+  const getDocument = (params: { range: FakeDoc['range']; maxImageSize?: number }) => {
     const port = fake.options.rendererPorts.find((p) => !fake.used.has(p));
     if (port) fake.used.add(port);
-    const doc: FakeDoc = { port, range: params.range, pages: new Map(), destroyed: false };
+    const doc: FakeDoc = {
+      port,
+      range: params.range,
+      maxImageSize: params.maxImageSize,
+      pages: new Map(),
+      destroyed: false,
+    };
     fake.docs.push(doc);
     const failure = fake.failWith;
     fake.failWith = undefined;
@@ -265,5 +272,17 @@ describe('why a PDF did not open (finding 10)', () => {
     const failed = await doc.pageSize(1).catch((e: unknown) => e);
     expect(failed).toBeInstanceOf(PdfOpenError);
     expect((failed as InstanceType<typeof PdfOpenError>).permanent).toBe(false);
+  });
+});
+
+describe('images without a limit (security review of 23 December 2026)', () => {
+  it('has pdf.js leave out an image that would take gigabytes', async () => {
+    const { PdfDocument, PDF_IMAGE_MAX } = await load();
+    const doc = await PdfDocument.open(source());
+    expect(fake.docs.at(-1)?.maxImageSize).toBe(PDF_IMAGE_MAX);
+    // An A3 scan at 600 dpi still shows; as RGBA the largest image stays below 300 MB.
+    expect(PDF_IMAGE_MAX).toBeGreaterThan(9921 * 7016);
+    expect(PDF_IMAGE_MAX * 4).toBeLessThan(300_000_000);
+    await doc.close();
   });
 });

@@ -5,6 +5,7 @@ import type { Backend } from '@paigares/api';
 import type * as Ink from '@paigares/ink';
 import { PdfOpenError } from '@paigares/ink';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { drawGuard } from './draw-guard';
 import { slidePictures } from './slides';
 
 const pdf = vi.hoisted(() => ({
@@ -168,6 +169,22 @@ describe('a slide that fails', () => {
     expect(permanent(await slides.source('blob#5', 800, signal()).catch((e: unknown) => e))).toBe(
       false,
     );
+  });
+
+  it('is left out when drawing it ended the window twice', async () => {
+    const { core } = fakeCore();
+    const slides = slidePictures(() => Promise.resolve(), core);
+    const began = vi.spyOn(drawGuard, 'begin').mockReturnValueOnce(false);
+    const ended = vi.spyOn(drawGuard, 'end');
+    const error = await slides.source('blob#7', 800, signal()).catch((e: unknown) => e);
+    expect(permanent(error)).toBe(true);
+    // A slide that fails to draw came to an end all the same, and so did one that was drawn.
+    pdf.renderFails.push(new Error('draw'));
+    await slides.source('blob#8', 800, signal()).catch(() => {});
+    await slides.source('blob#8', 800, signal());
+    expect(began.mock.calls.flat()).toEqual(['blob#7', 'blob#8', 'blob#8']);
+    expect(ended.mock.calls.flat()).toEqual(['blob#8', 'blob#8']);
+    vi.restoreAllMocks();
   });
 
   it('does not judge a picture that was aborted', async () => {
