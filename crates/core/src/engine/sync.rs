@@ -414,7 +414,9 @@ impl Engine {
         let mut fresh: Vec<(DocId, DocKind, Option<DocId>, LoroDoc)> = Vec::new();
 
         let lib = library::new_library(account.user, now).map_err(internal)?;
-        for map in [library::COURSES, library::TRASH] {
+        // `IMPORTED` with them: the 0.3 import skips what it lists, and without it a second run
+        // after pairing brought every notebook again (issue 47).
+        for map in [library::COURSES, library::TRASH, library::IMPORTED] {
             for (k, v) in map_entries(&old_lib, map) {
                 map_set(&lib, map, &k, Some(&v)).map_err(internal)?;
             }
@@ -498,6 +500,21 @@ impl Engine {
                 doc: *id,
                 vv: encode_vv(&doc.oplog_vv()),
             });
+            // The same course or page under the account: its summary stays what the lists
+            // showed, or `page.list` would call every written page empty until its next
+            // stroke (issue 47).
+            if let Some(m) = self.catalogue.get(id)
+                && m.kind == *kind
+                && matches!(kind, DocKind::Notebook | DocKind::Page)
+            {
+                writes.push(Write::Summary {
+                    doc: *id,
+                    rev: m.rev,
+                    strokes: m.strokes,
+                    ink_bottom: m.ink_bottom,
+                    updated: m.updated,
+                });
+            }
             writes.push(Engine::index_write(*id, *kind, *parent, doc));
             checked.insert(*id);
         }
