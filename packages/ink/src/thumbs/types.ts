@@ -19,8 +19,9 @@
 //   Events: `ink_changed` for a visible page marks it stale (see `invalidate`); the repaint waits
 //   until that writing session ends, so a preview never shows live strokes.
 
-import type { DocId, Paper } from '@paigares/api';
+import type { DocId, PageRect, Paper } from '@paigares/api';
 import type { InkTheme } from '../render/theme';
+import type { BackdropSource } from '../types';
 
 /** The paper tone a thumbnail is painted for: it decides the paper colour and the highlighter mode. */
 export type PaperTone = InkTheme['tone'];
@@ -40,6 +41,13 @@ export interface ThumbPage {
    * the editor continues the strip's pattern, which can sit up to one grid step differently.
    */
   paper: Paper;
+  /**
+   * The picture under the page's ink (`PageSummary.background`, a PDF slide): `key` names it
+   * for the painter's `pictures`, `rect` is where it lies on the page. Such a page is light
+   * paper with the light inks in every theme, as in the editor. The key is part of the cache
+   * key.
+   */
+  background?: { key: string; rect: PageRect };
 }
 
 /**
@@ -73,6 +81,8 @@ export interface ThumbKey {
   pattern: Paper['pattern'];
   /** A4 and endless paper draw different edges and start ruled lines differently (paper.ts). */
   format: Paper['format'];
+  /** The key of the picture under the ink, for a page that has one. */
+  background?: string;
 }
 
 /** Options for {@link CreateThumbnailPainter}. */
@@ -85,6 +95,20 @@ export interface ThumbnailPainterOptions {
   themes: Record<PaperTone, InkTheme>;
   /** The compiled WASM core, shared with the editor (`wasmBytes()`); compiled once per worker. */
   wasm: Uint8Array<ArrayBuffer>;
+  /**
+   * Draws the picture of a page with a `background` (a PDF slide through pdf.js), as wide as
+   * the thumbnail shows it. The painter asks for one picture at a time, for the page it paints,
+   * and closes it when the page is painted: it never holds more than one. Without this, and
+   * when a picture can never be drawn (an error with `permanent`), such a page is painted as
+   * light paper with its ink. Any other failure fails the paint, so the sheet stays pending
+   * and the next visit asks again.
+   */
+  pictures?: BackdropSource;
+  /**
+   * The light paper and inks of pages with a picture, where the theme of the tone asked for is
+   * dark. Default: the house light set of themes.json.
+   */
+  lightTheme?: InkTheme;
   /**
    * Starts the renderer. Default: a worker from render/worker.ts, the editor's renderer module;
    * where workers cannot draw (no OffscreenCanvas) the main-thread renderer of render/renderer.ts

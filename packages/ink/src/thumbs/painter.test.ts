@@ -762,3 +762,149 @@ describe('createThumbnailPainter', () => {
     }
   });
 });
+
+// Review of PR #100, finding 5: the lecture tiles showed a slide as blank paper.
+describe('a page with a slide under its ink', () => {
+  const rect = { x: 0, y: 0, w: 1000, h: 750 };
+
+  /** A picture source that notes what it was asked for and what it handed out. */
+  function slides(fail: Map<string, 'once' | 'permanent'> = new Map()) {
+    const calls: { key: string; width: number }[] = [];
+    const pictures: { key: string; closed: number; close(): void }[] = [];
+    let running = 0;
+    let peak = 0;
+    const source: NonNullable<ThumbnailPainterOptions['pictures']> = async (key, width) => {
+      calls.push({ key, width });
+      running += 1;
+      peak = Math.max(peak, running);
+      try {
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        const mode = fail.get(key);
+        if (mode === 'once') {
+          fail.delete(key);
+          throw new Error('the core is busy');
+        }
+        if (mode === 'permanent') throw Object.assign(new Error('broken'), { permanent: true });
+        const picture = {
+          key,
+          closed: 0,
+          close() {
+            this.closed += 1;
+          },
+        };
+        pictures.push(picture);
+        return picture as unknown as ImageBitmap;
+      } finally {
+        running -= 1;
+      }
+    };
+    return {
+      source,
+      calls,
+      pictures,
+      peak: () => peak,
+      open: () => pictures.filter((p) => p.closed === 0).length,
+    };
+  }
+
+  const slidePage = (key: string, strokes = 0): ThumbPage => ({
+    ...pageOf(strokes),
+    background: { key, rect },
+  });
+
+  it('paints the slide under the ink, on light paper also in a dark theme', async () => {
+    const s = slides();
+    const { painter, worker } = setup({ pictures: s.source });
+    const page = slidePage('deck#3', 2);
+    const bitmap = (await painter.paint(page, batchOf(page), 160, 'dark', {
+      dpr: 2,
+    })) as unknown as FakeBitmap;
+    // The picture as wide as the thumbnail shows the slide, sent with the job.
+    expect(s.calls).toEqual([{ key: 'deck#3', width: 320 }]);
+    expect(bitmap.job.picture).toBe(s.pictures[0]);
+    expect(bitmap.strokes).toBe(2);
+    // The page box says where the slide lies, and the renderer has a light theme for it.
+    expect(worker.of('layout').at(-1)?.pages[0]?.backdrop).toEqual(rect);
+    const theme = worker.of('theme').at(-1);
+    expect(theme?.theme.tone).toBe('dark');
+    expect(theme?.light.tone).toBe('light');
+    // Given back once the page is painted.
+    expect(s.pictures[0]?.closed).toBe(1);
+  });
+
+  it('holds one picture at a time for a lecture of a hundred slides', async () => {
+    const s = slides();
+    const { painter } = setup({ pictures: s.source });
+    const pages = Array.from({ length: 100 }, (_, i) => slidePage(`deck#${i + 1}`));
+    let most = 0;
+    const done = pages.map((page) =>
+      painter.paint(page, batchOf(page), 160, 'light', { dpr: 1 }).then((bitmap) => {
+        most = Math.max(most, s.open());
+        return bitmap;
+      }),
+    );
+    await Promise.all(done);
+    expect(s.calls).toHaveLength(100);
+    expect(s.peak()).toBe(1);
+    expect(most).toBeLessThanOrEqual(1);
+    expect(s.open()).toBe(0);
+    // The thumbnails themselves stay inside the cache's limits (64 bitmaps, 32 MiB).
+    expect(painter.stats().entries).toBeLessThanOrEqual(64);
+    expect(painter.stats().bytes).toBeLessThanOrEqual(32 * 1024 * 1024);
+  });
+
+  it('keeps a page with a slide apart from the same page without one', async () => {
+    const s = slides();
+    const { painter } = setup({ pictures: s.source });
+    const plain = pageOf(0);
+    const first = await painter.paint(plain, batchOf(plain), 160, 'light', { dpr: 1 });
+    // An import put a slide under the page: the cached blank sheet is not its picture.
+    const withSlide: ThumbPage = { ...plain, background: { key: 'deck#1', rect } };
+    expect(painter.peek(withSlide, 160, 'light', 1)).toBeUndefined();
+    const second = await painter.paint(withSlide, batchOf(withSlide), 160, 'light', { dpr: 1 });
+    expect(second).not.toBe(first);
+    expect((second as unknown as FakeBitmap).job.picture).toBeDefined();
+    expect(painter.peek(withSlide, 160, 'light', 1)).toBe(second);
+  });
+
+  it('fails the paint when the picture fails for a passing reason, and asks again next time', async () => {
+    const s = slides(new Map([['deck#1', 'once']]));
+    const { painter, worker } = setup({ pictures: s.source });
+    const page = slidePage('deck#1');
+    await expect(painter.paint(page, batchOf(page), 160, 'light', { dpr: 1 })).rejects.toThrow(
+      'busy',
+    );
+    // Nothing was painted or cached: a blank sheet would have stayed for good.
+    expect(worker.of('paint')).toHaveLength(0);
+    expect(painter.peek(page, 160, 'light', 1)).toBeUndefined();
+    const bitmap = await painter.paint(page, batchOf(page), 160, 'light', { dpr: 1 });
+    expect((bitmap as unknown as FakeBitmap).job.picture).toBeDefined();
+    expect(s.calls).toHaveLength(2);
+  });
+
+  it('paints light paper with the ink where the slide can never be drawn, and keeps that', async () => {
+    const s = slides(new Map([['deck#1', 'permanent']]));
+    const { painter, worker } = setup({ pictures: s.source });
+    const page = slidePage('deck#1', 1);
+    const bitmap = (await painter.paint(page, batchOf(page), 160, 'light', {
+      dpr: 1,
+    })) as unknown as FakeBitmap;
+    expect(bitmap.job.picture).toBeUndefined();
+    expect(bitmap.strokes).toBe(1);
+    expect(worker.of('layout').at(-1)?.pages[0]?.backdrop).toEqual(rect);
+    expect(painter.peek(page, 160, 'light', 1)).toBe(bitmap);
+    expect(s.calls).toHaveLength(1);
+  });
+
+  it('asks for no picture when the page has none or the painter has no source', async () => {
+    const s = slides();
+    const withSource = setup({ pictures: s.source });
+    const plain = pageOf(0);
+    await withSource.painter.paint(plain, batchOf(plain), 160, 'light', { dpr: 1 });
+    expect(s.calls).toHaveLength(0);
+    const without = setup();
+    const page = slidePage('deck#1');
+    const bitmap = await without.painter.paint(page, batchOf(page), 160, 'light', { dpr: 1 });
+    expect((bitmap as unknown as FakeBitmap).job.picture).toBeUndefined();
+  });
+});

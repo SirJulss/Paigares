@@ -29,7 +29,9 @@ export function bucketOf(devicePx: number): WidthBucket {
  * for it; an older picture of a page is never needed once a newer one exists.
  */
 export function slotOf(key: Omit<ThumbKey, 'rev'>): string {
-  return `${key.page}|${key.width}|${key.tone}|${key.pattern}|${key.format}`;
+  const slot = `${key.page}|${key.width}|${key.tone}|${key.pattern}|${key.format}`;
+  // A page with a picture under its ink is another picture than the same page without.
+  return key.background === undefined ? slot : `${slot}|${key.background}`;
 }
 
 /** The whole key as a string: equal strings, equal bitmaps. */
