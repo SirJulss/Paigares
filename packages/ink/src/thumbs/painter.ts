@@ -18,7 +18,9 @@ import {
   workerRenderer,
   type Renderer,
 } from '../render/renderer';
-import type { InkTheme } from '../render/theme';
+import { isPermanentFailure } from '../pictures';
+import { themeOf, type InkTheme } from '../render/theme';
+import type { BackdropSource } from '../types';
 import { A4_HEIGHT, PAGE_WIDTH } from '../units';
 import { InkCore } from '../wasm/core';
 import { bucketOf, ThumbCache } from './cache';
@@ -111,6 +113,10 @@ class Painter implements ThumbnailPainter {
   readonly #wasm: Uint8Array<ArrayBuffer>;
   readonly #workerFactory: (() => Worker) | undefined;
   readonly #cache: ThumbCache;
+  readonly #pictures: BackdropSource | undefined;
+  readonly #lightTheme: InkTheme | undefined;
+  /** Aborts the picture on its way when the painter goes. */
+  readonly #closing = new AbortController();
   #themes: Record<PaperTone, InkTheme>;
   /** Counts `setThemes`: a paint that started under an older count is painted again. */
   #themeGen = 0;
@@ -149,6 +155,8 @@ class Painter implements ThumbnailPainter {
     this.#workerFactory = options.renderer;
     this.#themes = options.themes;
     this.#cache = new ThumbCache(options.cache);
+    this.#pictures = options.pictures;
+    this.#lightTheme = options.lightTheme;
     this.#held = options.hold === true;
   }
 
@@ -191,6 +199,7 @@ class Painter implements ThumbnailPainter {
       active.staleBelow === undefined &&
       active.page.rev >= page.rev &&
       active.tone === tone &&
+      active.page.background?.key === page.background?.key &&
       active.page.paper.pattern === page.paper.pattern &&
       active.page.paper.format === page.paper.format
     ) {
@@ -272,6 +281,7 @@ class Painter implements ThumbnailPainter {
   dispose(): void {
     if (this.#disposed) return;
     this.#disposed = true;
+    this.#closing.abort();
     for (const job of this.#waiting.values()) {
       this.#settle(job, (waiter) => waiter.reject(abortError()));
     }
@@ -509,18 +519,52 @@ class Painter implements ThumbnailPainter {
     }
   }
 
+  /**
+   * The picture under the ink of the job's page, as wide as the thumbnail shows it; undefined
+   * for a page without one and for a picture that can never be drawn. The caller closes it.
+   */
+  async #pictureOf(job: Job): Promise<ImageBitmap | undefined> {
+    const slide = job.page.background;
+    if (!slide || !this.#pictures) return undefined;
+    const width = Math.max(1, Math.ceil((job.bucket * slide.rect.w) / PAGE_WIDTH));
+    try {
+      return await this.#pictures(slide.key, width, this.#closing.signal);
+    } catch (error) {
+      if (this.#disposed) throw abortError();
+      if (isPermanentFailure(error)) return undefined;
+      throw error;
+    }
+  }
+
   /** Sends one page to the renderer and waits for its picture. */
   async #render(job: Job, prepared: Prepared): Promise<Painted> {
+    const picture = await this.#pictureOf(job);
+    try {
+      return await this.#renderWith(job, prepared, picture);
+    } finally {
+      // The renderer drew from its own copy, or from this one before it answered.
+      picture?.close();
+    }
+  }
+
+  async #renderWith(
+    job: Job,
+    prepared: Prepared,
+    picture: ImageBitmap | undefined,
+  ): Promise<Painted> {
     const renderer = await this.#ensureRenderer();
     if (this.#sent?.gen !== this.#themeGen || this.#sent.tone !== job.tone) {
+      const theme = this.#themes[job.tone];
       renderer.send({
         type: 'theme',
         rev: ++this.#rev,
-        theme: this.#themes[job.tone],
-        light: this.#themes.light,
+        theme,
+        // A page with a picture is light paper also where the tone asked for is dark.
+        light: theme.tone === 'light' ? theme : (this.#lightTheme ?? themeOf('light')),
       });
       this.#sent = { gen: this.#themeGen, tone: job.tone };
     }
+    const slide = job.page.background;
     const handle = ++this.#nextPage;
     // Every page is painted as one A4 sheet at the top of the column. An endless page shows its
     // top in A4 proportions: the renderer leaves out what lies below the picture.
@@ -528,7 +572,9 @@ class Painter implements ThumbnailPainter {
       type: 'layout',
       rev: ++this.#rev,
       paper: job.page.paper,
-      pages: [{ page: handle, top: 0, height: A4_HEIGHT }],
+      pages: [
+        { page: handle, top: 0, height: A4_HEIGHT, ...(slide ? { backdrop: slide.rect } : {}) },
+      ],
     });
     if (prepared.put.length > 0) {
       renderer.send({
@@ -548,6 +594,7 @@ class Painter implements ThumbnailPainter {
       w: job.bucket,
       h: Math.max(1, Math.round(A4_HEIGHT * scale)),
       page: handle,
+      ...(picture ? { picture } : {}),
     };
     const done = new Promise<Painted>((resolve, reject) => {
       this.#inflight = { key: paint.key, resolve, reject };
@@ -578,6 +625,7 @@ function keyOf(page: ThumbPage, rev: number, width: WidthBucket, tone: PaperTone
     tone,
     pattern: page.paper.pattern,
     format: page.paper.format,
+    ...(page.background ? { background: page.background.key } : {}),
   };
 }
 
