@@ -2099,8 +2099,12 @@
     border: var(--focus-width) solid var(--accent);
     border-radius: var(--radius-control);
     pointer-events: none;
-    transform: translate(calc(var(--space-4) * -1), calc(var(--space-4) * -1));
-    padding: var(--space-4);
+    /* Room all around, so the frame touches no stroke, not even the dot of a list. */
+    transform: translate(
+      calc((var(--space-8) + var(--focus-width)) * -1),
+      calc((var(--space-8) + var(--focus-width)) * -1)
+    );
+    padding: var(--space-8);
     box-sizing: content-box;
   }
 

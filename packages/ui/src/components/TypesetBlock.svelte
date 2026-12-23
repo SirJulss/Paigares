@@ -131,6 +131,15 @@
   const CROP_SCALE = 0.6;
   /** How wide a crop may be, in CSS px: a slide is a figure as wide as the text. */
   const widest = (b: Block) => (slideOf(b) ? undefined : cropRect(b).w * CROP_SCALE);
+  /**
+   * The width of a crop among several, in CSS: their answers belong in view with them, so the
+   * tallest is as high as the style allows, and all have its scale.
+   */
+  const amongSeveral = (b: Block) => {
+    const tallest = Math.max(...beside.map((x) => cropRect(x).h));
+    const { w } = cropRect(b);
+    return `min(${w * CROP_SCALE}px, calc(var(--several-height) * ${w / tallest}))`;
+  };
   /** Room around the strokes in the crop, page units. */
   const CROP_PAD = 8;
 
@@ -148,12 +157,12 @@
   const editing = $derived(draft !== undefined && canWrite);
   const waiting = $derived(!expanded && lines.some((l) => drafts.changed(idOf(l))));
   /**
-   * The handwriting an open block shows over its reading: every place of an entry that stands for
-   * several, because the page marks only one; else its own where the page is not beside it.
+   * The handwriting an open block shows over its reading: the places of an entry that stands for
+   * several, without the one the page beside it marks; else its own where no page is beside it.
    */
   const beside = $derived.by((): readonly Block[] => {
     if (!expanded || slide) return [];
-    if (same.length > 1) return same;
+    if (same.length > 1) return alone ? same : same.filter((b) => b.key !== block.key);
     return alone && (!ink || editing) ? [block] : [];
   });
   /** A decided entry of the check list, closed: one line. */
@@ -424,20 +433,41 @@
   }
 </script>
 
-{#snippet picture(of: Block, label: string, rejected = false)}
+{#snippet picture(of: Block, label: string, rejected = false, width = '')}
   {@const rect = cropRect(of)}
-  {@const limit = widest(of)}
-  <span class="ink-wrap" role="img" aria-label={label}>
+  <span
+    class="ink-wrap"
+    role="img"
+    aria-label={label}
+    style:width={width || (widest(of) === undefined ? undefined : `${widest(of)}px`)}
+  >
     <canvas
       use:paintCrop={{ block: of, crop, ink: slide ? pageInk : '' }}
       class={['crop', rejected && 'bad', slide && 'slide']}
       aria-hidden="true"
       style:aspect-ratio="{rect.w} / {rect.h}"
-      style:max-width={limit === undefined ? undefined : `${limit}px`}
     ></canvas>
     {#if of.status === 'reading'}
       <span class="dot" aria-hidden="true"></span>
       <span class="visually-hidden">{m.block_reading()}</span>
+    {/if}
+  </span>
+{/snippet}
+
+<!-- Where an entry of the check list stands, and for how many identical readings, or what was
+     decided about them. -->
+{#snippet where()}
+  <span class="where">
+    <span>
+      {pages.length > 1
+        ? m.typeset_on_pages({ pages: pages.join(', ') })
+        : m.page_number({ number: pages[0] ?? 1 })}
+    </span>
+    {#if said}
+      <span class="verdict-said"><Icon name="check" size="menu" />{said}</span>
+    {:else if same.length > 1}
+      <span aria-hidden="true">{same.length}×</span>
+      <span class="visually-hidden">{m.typeset_same_readings({ count: same.length })}</span>
     {/if}
   </span>
 {/snippet}
@@ -465,7 +495,9 @@
 >
   {#if beside.length > 0}
     <div class="source">
-      {#each beside as b (b.key)}{@render picture(b, m.block_ink())}{/each}
+      {#each beside as b (b.key)}
+        {@render picture(b, m.block_ink(), false, same.length > 1 ? amongSeveral(b) : undefined)}
+      {/each}
     </div>
   {/if}
   <!-- The field takes the place of the reading it edits; the lines beside one stay in view. -->
@@ -480,23 +512,7 @@
     data-place="row"
     onclick={(event) => ontoggle(lineOf(event))}
   >
-    {#if same.length > 0}
-      <!-- Where an entry of the check list stands, and for how many identical readings, or what
-           was decided about them. -->
-      <span class="where">
-        <span>
-          {pages.length > 1
-            ? m.typeset_on_pages({ pages: pages.join(', ') })
-            : m.page_number({ number: pages[0] ?? 1 })}
-        </span>
-        {#if said}
-          <span class="verdict-said"><Icon name="check" size="menu" />{said}</span>
-        {:else if same.length > 1}
-          <span aria-hidden="true">{same.length}×</span>
-          <span class="visually-hidden">{m.typeset_same_readings({ count: same.length })}</span>
-        {/if}
-      </span>
-    {/if}
+    {#if same.length > 0}{@render where()}{/if}
     {#if slide}
       {@render picture(block, m.block_slide({ number: slide.page }))}
     {:else if ink && !said}
@@ -536,6 +552,8 @@
       {#if editing && draft}
         {@const mine = draft}
         <div class="edit">
+          <!-- The save counts for every place, so they stay named while the reading is hidden. -->
+          {#if same.length > 0 && !flows}{@render where()}{/if}
           <label class="visually-hidden" for="{uid}-field">{m.latex_field_label()}</label>
           <textarea
             bind:this={field}
@@ -748,11 +766,21 @@
   }
 
   /* The handwriting over an open reading: where the page is not beside it, or marks one place of
-     several. */
+     several. Those stand in one row as long as there is room. */
   .source {
-    display: grid;
-    gap: var(--space-8);
+    /* How high the tallest of several may be: the panel below the page is low, the others not. */
+    --several-height: calc(var(--space-48) * 2);
+
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-8) var(--space-16);
     padding: var(--space-12) var(--space-12) 0;
+  }
+
+  @media (min-width: 600px) and (max-width: 839px) {
+    .source {
+      --several-height: var(--space-64);
+    }
   }
 
   /* The expanded line of a paragraph, and the lines a lasso selection touches: marked in the text,
@@ -793,6 +821,7 @@
   .ink-wrap {
     position: relative;
     display: block;
+    max-width: 100%;
   }
 
   .crop {

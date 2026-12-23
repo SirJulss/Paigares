@@ -392,7 +392,7 @@ const inPanel = (el: ReturnType<typeof open>) =>
   });
 
 test.describe('the second rating of 23 December 2026', () => {
-  test('beside the page an entry for three places shows the handwriting of all three', async ({
+  test('beside the page an entry for three places shows the two the page does not mark', async ({
     page,
   }) => {
     await openLectureToCheck(page);
@@ -400,17 +400,39 @@ test.describe('the second rating of 23 December 2026', () => {
     await firstToCheck(page);
     await expect(open(page).locator('.where')).toContainText('3×');
     const crops = open(page).locator('.source canvas.crop');
-    await expect(crops).toHaveCount(3);
+    await expect(crops).toHaveCount(2);
     for (const crop of await crops.all()) await expect(crop).toHaveAttribute('data-painted', '');
-    // Also while the source is edited: it is saved for all three.
+    // Also while the source is edited: it is saved for all three, and says so.
     await editing(page).click();
-    await expect(crops).toHaveCount(3);
+    await expect(crops).toHaveCount(2);
+    await expect(open(page).locator('.where')).toHaveCount(2);
+    await expect(open(page).locator('.edit .where')).toContainText('Seiten 1, 2');
+    await expect(open(page).locator('.edit .where')).toContainText('3×');
     await field(page).press('Escape');
     // An entry with one place has it marked on the page and shows no second picture of it.
     await block(page, 1).click();
     await expect(open(page).locator('.where')).not.toContainText('×');
     await expect(open(page).locator('.source')).toHaveCount(0);
   });
+
+  for (const [width, height, places] of [
+    [412, 915, 3],
+    [800, 1280, 2],
+    [1280, 800, 2],
+  ] as const) {
+    test(`${width} × ${height}: the handwriting of several places leaves "Stimmt so" and the other readings in view`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height });
+      await openLectureToCheck(page);
+      await openPanel(page);
+      await firstToCheck(page);
+      await expect(open(page).locator('.source canvas.crop')).toHaveCount(places);
+      await expect.poll(() => inPanel(open(page).locator('.face'))).toBe(true);
+      expect(await inPanel(open(page).locator('[data-action="block.confirm"]'))).toBe(true);
+      expect(await inPanel(open(page).locator('[data-action="block.alt"]').first())).toBe(true);
+    });
+  }
 
   test('a decision goes on to the next open entry, with the focus, until none is left', async ({
     page,
@@ -682,7 +704,7 @@ test.describe('the second rating of 23 December 2026', () => {
         };
         api.dropPdf('Folien.pdf', api.demoPdf(2));
       }, mockOf);
-      await expect(page.locator('.toast')).toContainText('2 Seiten eingefügt', {
+      await expect(page.locator('.toast')).toContainText('2 Seiten zu Vorlesung', {
         timeout: 15_000,
       });
       await openPanel(page);

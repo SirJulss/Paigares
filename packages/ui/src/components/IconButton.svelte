@@ -13,6 +13,8 @@
   (`aside`), so both have a column of their own. Its tint stays while its options are open.
   On touch, where nothing hovers, a long press shows the tooltip and the lift does not run the
   action; a tap runs at once (lib/long-press.ts).
+  A press puts the tooltip away until the pointer or the focus comes back: who pressed the button
+  knows its name, and what the press opened belongs in view.
 -->
 <script lang="ts">
   import type { Snippet } from 'svelte';
@@ -75,6 +77,8 @@
 
   const uid = $props.id();
   let held = $state(false);
+  /** Pressed, and neither the pointer nor the focus has left since. */
+  let used = $state(false);
   const press = longPress({
     penDown: () => toasts.penDown,
     show: () => (held = true),
@@ -82,7 +86,7 @@
   });
 </script>
 
-<span class={['wrap', { held }]}>
+<span class={['wrap', { held, used }]} onpointerleave={() => (used = false)}>
   <button
     bind:this={ref}
     type="button"
@@ -107,8 +111,10 @@
         event.preventDefault();
       }
     }}
+    onblur={() => (used = false)}
     onclick={(event) => {
       if (press.swallowClick()) return;
+      used = true;
       onclick?.(event);
     }}
   >
@@ -284,7 +290,8 @@
     display: inline-flex;
   }
 
-  /* An open menu or popover replaces the tooltip. */
+  /* A press ends it, and an open menu or popover replaces it. */
+  .wrap.used .tooltip,
   .wrap:has(.icon-button[aria-expanded='true']) .tooltip {
     display: none;
   }
