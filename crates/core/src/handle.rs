@@ -5,7 +5,8 @@
 //! and saves it with one durable write. So a call never blocks its caller's thread, concurrent
 //! calls share a commit, and no call is answered before its change is on disk. A group is cut
 //! off after [`GROUP_MAX`] calls or [`GROUP_WINDOW`], so nothing waits longer than the plan's
-//! 50 ms for its commit to start.
+//! 50 ms for its commit to start. A search among them saves the changes before it first
+//! ([`Core::group`]).
 
 use std::future::Future;
 use std::pin::Pin;
