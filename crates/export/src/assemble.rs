@@ -14,7 +14,8 @@
 //!    read as ([`region_kind`]) and with it the block's region hash.
 //! 4. **Text**: a `reading` correction beats the reading of the highest-ranked model, which beats
 //!    the newest. A reading counts only for the region hash it was made for; a correction whose
-//!    hash is not the block's any more is `stale` (the ink changed since).
+//!    hash is not the block's any more is `stale` (the ink changed since). A correction that
+//!    shows nothing ([`blank`]) counts as "stays ink": it never hides the handwriting.
 //! 5. **Status**: see [`BlockStatus`]. Only `read` and `confirmed` blocks export as typeset text
 //!    ([`exported`]); an unchecked reading exports as ink.
 //!
@@ -366,6 +367,21 @@ fn corrected_content(block_type: BlockType, source: &str) -> Content {
     }
 }
 
+/// Whether `source` shows nothing as the text of a block of this type: only white space, or only
+/// formulas with nothing in them. No correction may say that: it would stand for the handwriting
+/// and leave a gap where it was. `reading.correct` refuses such a text, and a stored one (an
+/// older version, another client) leaves the block as ink.
+pub fn blank(block_type: BlockType, source: &str) -> bool {
+    match corrected_content(block_type, source) {
+        Content::Text { inlines } => inlines.iter().all(|piece| match piece {
+            Inline::Text { text } => text.trim().is_empty(),
+            Inline::Math { tex } => tex.trim().is_empty(),
+        }),
+        Content::Math { tex, .. } => tex.trim().is_empty(),
+        Content::Ink | Content::Slide { .. } => true,
+    }
+}
+
 fn union(a: PageRect, b: PageRect) -> PageRect {
     let x0 = a.x.min(b.x);
     let y0 = a.y.min(b.y);
@@ -692,12 +708,17 @@ fn block_of(
         },
     )) = &cut.reading
     {
-        block.content = corrected_content(block_type, text);
-        block.status = if anchor.hash == region {
-            BlockStatus::Confirmed
+        if blank(block_type, text) {
+            // Nothing to show or to check: the block stays its ink, whatever the ink is now.
+            block.status = BlockStatus::Confirmed;
         } else {
-            BlockStatus::Stale
-        };
+            block.content = corrected_content(block_type, text);
+            block.status = if anchor.hash == region {
+                BlockStatus::Confirmed
+            } else {
+                BlockStatus::Stale
+            };
+        }
         block.origin = Some(Origin {
             model: reading.map(|r| r.model.clone()),
             at: *at,

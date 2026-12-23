@@ -153,6 +153,8 @@
   "error_pair_unreachable": "No answer from {address}. Your notes are safe on this device. Check the address and the home server.",
   "error_pair_version_app": "This home server needs a newer Paigares. Update Paigares.",
   "error_pair_version_server": "This home server is older than this Paigares. Update the home server.",
+  "error_reading_empty": "The text is empty. Write what your handwriting says.",
+  "error_reading_no_text": "A drawing or a line has no text. Choose “Read as…” first.",
   "error_restore_in_use": "The library is open. Close Paigares and stop the home server before you restore a backup.",
   "error_restore_running": "A backup is being restored into this library. Open Paigares again when the restore is done.",
   "error_save_retry": "The last change is not saved yet. Paigares keeps trying, and the ink stays visible.",

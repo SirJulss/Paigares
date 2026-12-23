@@ -3,7 +3,8 @@
 
 use paigares_export::assemble::{
     AnchorSegmenter, CROP_POLICY, DEFAULT_LANG, InkStroke, PageInput, ReaderView, Segment,
-    Segmenter, Settings, assemble, assemble_page, exported, flows_on, parse_text, region_kind,
+    Segmenter, Settings, assemble, assemble_page, blank, exported, flows_on, parse_text,
+    region_kind,
 };
 use paigares_geom::{RegionMember, region_hash};
 use paigares_ink::Tool;
@@ -243,6 +244,29 @@ fn the_newest_correction_of_an_op_wins_and_ink_only_stays_ink() {
     let b = blocks(&strokes, &[], &[old, ink]);
     assert_eq!(b[0].status, BlockStatus::Confirmed);
     assert_eq!(b[0].content, Content::Ink);
+}
+
+/// A text that shows nothing never stands for the handwriting, whatever the ink is now.
+#[test]
+fn a_blank_correction_leaves_the_block_as_ink() {
+    let strokes = vec![stroke(1, 100.0)];
+    let all = ids(&strokes);
+    let hash = region(&strokes, &all, BlockType::Paragraph);
+    let read = (hash, reading("eins", "a", T0, vec![99]));
+    for text in ["", " \n", "$$", "$ $ "] {
+        for made_on in [hash, RegionHash([7; 16])] {
+            let op = CorrectionOp::Reading { text: text.into() };
+            let c = correction(1, op, &strokes, &all, made_on, T0 + 1);
+            let b = blocks(&strokes, std::slice::from_ref(&read), &[c]);
+            assert_eq!(b[0].status, BlockStatus::Confirmed, "{text:?}");
+            assert_eq!(exported(&b[0]), Content::Ink, "{text:?}");
+            assert_eq!(b[0].alts[0].text, "eins", "the reading stays on offer");
+        }
+    }
+    assert!(!blank(BlockType::Paragraph, "$x$"));
+    assert!(!blank(BlockType::Math, r"\frac{1}{"), "shown as it is");
+    assert!(blank(BlockType::Math, "\t"));
+    assert!(blank(BlockType::Code, "\n\n"));
 }
 
 #[test]

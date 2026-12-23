@@ -2454,9 +2454,10 @@ export type ReaderStatusGet = Record<symbol, never>;
  * the last `typeset.get` and the tap (another model, another device) is never confirmed unseen.
  *
  * Errors: `not_found` `error.block_not_found` when the stroke is not on the page or belongs
- * to no block; `conflict` `error.reading_missing` when the block shows no reading to confirm;
- * `conflict` `error.reading_changed` when it shows another text than `text` (the UI reloads
- * `typeset.get`).
+ * to no block; `conflict` `error.reading_no_text` when the block is of a type that has no
+ * reading (a drawing, a rule); `conflict` `error.reading_missing` when it shows no reading to
+ * confirm; `conflict` `error.reading_changed` when it shows another text than `text` (the UI
+ * reloads `typeset.get`).
  */
 export type ReadingAccept = {
   /**
@@ -2484,7 +2485,8 @@ export type ReadingAccept = {
  * UI saves only a source KaTeX parses. One undo step; the block counts as confirmed.
  *
  * Errors: `not_found` `error.block_not_found` as for [`ReadingAccept`]; `bad_request`
- * `error.reading_too_long` above [`READING_TEXT_MAX`] bytes.
+ * `error.reading_too_long` above [`READING_TEXT_MAX`] bytes, `error.reading_empty` for a text
+ * that shows nothing; `conflict` `error.reading_no_text` as for [`ReadingAccept`].
  */
 export type ReadingCorrect = {
   /**

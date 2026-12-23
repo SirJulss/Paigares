@@ -71,6 +71,8 @@ import {
   UNCERTAIN_AT,
   cannedReading,
   contentOf,
+  isBlank,
+  isRead,
   segment,
   sourceOf,
   uncertain,
@@ -920,6 +922,7 @@ export class MockBackend implements Backend {
     },
     'reading.accept': ({ session, page, anchor, text }) => {
       const block = this.#blockAt(page, anchor);
+      if (!isRead(block.block_type)) throw fail('conflict', 'error.reading_no_text');
       const shown = sourceOf(block.content);
       if (shown === '') throw fail('conflict', 'error.reading_missing');
       // The person confirms what they saw, not what arrived since.
@@ -943,6 +946,8 @@ export class MockBackend implements Backend {
         throw fail('bad_request', 'error.reading_too_long');
       }
       const block = this.#blockAt(page, anchor);
+      if (!isRead(block.block_type)) throw fail('conflict', 'error.reading_no_text');
+      if (isBlank(block.block_type, text)) throw fail('bad_request', 'error.reading_empty');
       const replaced = this.#replacedBy(block);
       const key = correctionKey(block);
       const before = this.#corrections.get(key);
@@ -1255,6 +1260,8 @@ export class MockBackend implements Backend {
       uncertain: [],
       alts: [],
     };
+    // A drawing or a rule is not read: it stays its ink.
+    if (!isRead(blockType)) return { ...block, status: 'confirmed' };
     if (row?.text !== undefined) {
       // A correction shows whoever reads or not: it is the person's own text. When the ink of
       // the block changed since, it stays and is to check again.

@@ -15,7 +15,9 @@ use paigares_model::reading::{
     ReadingCorrectSame, ReadingCorrected, ReadingCorrectedSame, ReadingSetType, ReadingV1,
     RegionHash,
 };
-use paigares_model::{BlockType, DocId, ErrorCode, Lang, RegionKind, SectionId, SessionId};
+use paigares_model::{
+    BlockType, DocId, ErrorCode, Lang, RegionKind, SectionId, SessionId, StrokeId,
+};
 use paigares_sync::{Imported, Source, VersionVector};
 use support::{World, key};
 
@@ -649,5 +651,171 @@ fn accepting_settles_a_stale_block_whatever_the_other_clock_said() {
     assert_eq!(
         only(&typeset(&w, c.course, c.section)).status,
         BlockStatus::Confirmed
+    );
+}
+
+fn correct(w: &World, s: SessionId, c: &CourseCreated, anchor: StrokeId, text: &str) -> Refused {
+    w.core
+        .run(
+            &ReadingCorrect {
+                session: s,
+                page: c.page,
+                anchor,
+                text: text.into(),
+            },
+            None,
+        )
+        .map(|_| ())
+        .map_err(|e| (e.code, key(&e).to_owned()))
+}
+
+type Refused = Result<(), (ErrorCode, String)>;
+
+fn refused(code: ErrorCode, key: &str) -> Refused {
+    Err((code, key.to_owned()))
+}
+
+/// Review of the panel, finding 4: an empty source was saved as a confirmed correction. The
+/// block showed nothing and its handwriting was missing from both exports.
+#[test]
+fn a_correction_without_a_text_is_refused() {
+    let w = World::new();
+    let s = w.session();
+    let c = w.course(s, "Analysis");
+    let a = w.write(s, c.page);
+    for text in ["", " ", "\t\n \u{a0}", "$$", " $ $ "] {
+        assert_eq!(
+            correct(&w, s, &c, a, text),
+            refused(ErrorCode::BadRequest, "error.reading_empty"),
+            "{text:?}"
+        );
+    }
+    assert_eq!(page_corrections(&w, c.page), 0);
+    assert_eq!(
+        only(&typeset(&w, c.course, c.section)).status,
+        BlockStatus::Unread
+    );
+    // The text that was there stays.
+    correct(&w, s, &c, a, "x").unwrap();
+    correct(&w, s, &c, a, " ").unwrap_err();
+    let block = only(&typeset(&w, c.course, c.section)).clone();
+    assert_eq!(
+        (block.status, block.content.source().as_str()),
+        (BlockStatus::Confirmed, "x")
+    );
+}
+
+/// Review of the panel, finding 5: a correction of a drawing or a rule was stored, answered as
+/// done and never shown.
+#[test]
+fn a_drawing_takes_no_text_until_it_is_read_as_something_else() {
+    let w = World::new();
+    let s = w.session();
+    let c = w.course(s, "Analysis");
+    let a = w.write(s, c.page);
+    let read_as = |block_type| {
+        w.core
+            .run(
+                &ReadingSetType {
+                    session: s,
+                    page: c.page,
+                    anchor: a,
+                    block_type,
+                },
+                None,
+            )
+            .unwrap();
+    };
+    for block_type in [BlockType::Sketch, BlockType::Rule, BlockType::Graph] {
+        read_as(block_type);
+        let before = page_corrections(&w, c.page);
+        let no_text = refused(ErrorCode::Conflict, "error.reading_no_text");
+        assert_eq!(correct(&w, s, &c, a, "x"), no_text, "{block_type:?}");
+        for text in ["", "x"] {
+            let accepted = w.core.run(
+                &ReadingAccept {
+                    session: s,
+                    page: c.page,
+                    anchor: a,
+                    text: text.into(),
+                },
+                None,
+            );
+            let accepted = accepted
+                .map(|_| ())
+                .map_err(|e| (e.code, key(&e).to_owned()));
+            assert_eq!(accepted, no_text, "{block_type:?}");
+        }
+        assert_eq!(page_corrections(&w, c.page), before);
+        assert_eq!(
+            only(&typeset(&w, c.course, c.section)).content,
+            Content::Ink
+        );
+    }
+    read_as(BlockType::Paragraph);
+    correct(&w, s, &c, a, "x").unwrap();
+    assert_eq!(
+        only(&typeset(&w, c.course, c.section)).content.source(),
+        "x"
+    );
+}
+
+/// Finding 4 again, for a correction that is stored already: the block shows its handwriting,
+/// offers what the reader read, and gives its emptiness to no other block of the course.
+#[test]
+fn a_stored_correction_without_a_text_leaves_the_block_as_ink() {
+    use paigares_model::reading::CorrectionOp;
+
+    let w = World::new();
+    let s = w.session();
+    let c = w.course(s, "Analysis");
+    let a = w.write(s, c.page);
+    let region = only(&typeset(&w, c.course, c.section)).region.unwrap();
+    read_by_sync(&w, c.page, region, &reading("Beweis", vec![99], 5));
+    let blank = CorrectionOp::Reading { text: "\n".into() };
+    support::correct_elsewhere(&w, c.course, c.section, blank);
+    let block = only(&typeset(&w, c.course, c.section)).clone();
+    assert_eq!(
+        (block.status, &block.content),
+        (BlockStatus::Confirmed, &Content::Ink)
+    );
+    assert_eq!(block.alts[0].text, "Beweis");
+
+    // Another page with the same reading.
+    let second: SectionCreated = w
+        .core
+        .run(
+            &SectionCreate {
+                session: s,
+                id: SectionId(w.id()),
+                course: c.course,
+            },
+            None,
+        )
+        .unwrap();
+    w.write(s, second.page);
+    let region = only(&typeset(&w, c.course, second.section.id))
+        .region
+        .unwrap();
+    read_by_sync(&w, second.page, region, &reading("Beweis", vec![99], 5));
+    let same: ReadingCorrectedSame = w
+        .core
+        .run(
+            &ReadingCorrectSame {
+                session: s,
+                page: c.page,
+                anchor: a,
+            },
+            None,
+        )
+        .unwrap();
+    assert_eq!(same.count, 0);
+
+    // The person takes the reader's text after all.
+    correct(&w, s, &c, a, "Beweis").unwrap();
+    let block = only(&typeset(&w, c.course, c.section)).clone();
+    assert_eq!(
+        (block.status, block.content.source().as_str()),
+        (BlockStatus::Confirmed, "Beweis")
     );
 }

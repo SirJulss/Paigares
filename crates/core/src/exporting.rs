@@ -242,10 +242,7 @@ impl Drop for Choosing<'_> {
 
 impl Core {
     /// Runs the save dialog; while one is open another is refused at once.
-    fn choosing(
-        &self,
-        dialog: impl FnOnce() -> Option<std::path::PathBuf>,
-    ) -> Result<Option<std::path::PathBuf>, ApiError> {
+    fn choosing<T>(&self, dialog: impl FnOnce() -> T) -> Result<T, ApiError> {
         use std::sync::atomic::Ordering;
         if self
             .choosing
@@ -313,22 +310,31 @@ impl Core {
             },
             // The dialog may stay open a long while: the lock is not held meanwhile, and one
             // dialog at a time is open.
-            Some(dialog) => match self.choosing(|| dialog.choose(&name))? {
-                None => ExportChosen::Cancelled,
-                Some(path) => {
-                    let shown = path
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or(name);
-                    let mut engine = self.engine.lock().unwrap_or_else(|e| e.into_inner());
-                    let token =
-                        engine.grant_save(path, shown.clone(), request.owner.clone(), &args);
-                    ExportChosen::Target {
-                        target: ExportTarget::File { token },
-                        name: shown,
+            Some(dialog) => {
+                let owner = request.owner.as_deref();
+                let (path, waits) = self.choosing(|| {
+                    let waits = owner.map(|o| self.engine().dialog_opened(o));
+                    (dialog.choose(&name), waits)
+                })?;
+                let mut engine = self.engine();
+                // A window that closed or reloaded while the dialog was open gets no grant.
+                let there = waits.is_none_or(|w| engine.dialog_closed(w));
+                match path.filter(|_| there) {
+                    None => ExportChosen::Cancelled,
+                    Some(path) => {
+                        let shown = path
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or(name);
+                        let token =
+                            engine.grant_save(path, shown.clone(), request.owner.clone(), &args);
+                        ExportChosen::Target {
+                            target: ExportTarget::File { token },
+                            name: shown,
+                        }
                     }
                 }
-            },
+            }
         };
         serde_json::to_value(chosen)
             .map(Reply::Json)
