@@ -521,7 +521,11 @@ fn the_reader_status_follows_files_and_server() {
     fs::remove_file(s.dir.path().join("mmproj.gguf")).unwrap();
     assert_eq!(
         s.reader.reader_status(),
-        ReaderStatus::NoModel { model, size: 0 }
+        ReaderStatus::NoModel {
+            model,
+            size: 0,
+            error: None
+        }
     );
     s.reader.stop();
     // without its files the reader is not available, and that is not the crop's fault

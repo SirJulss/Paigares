@@ -41,6 +41,8 @@ mod handle;
 pub mod hub;
 mod journal;
 #[cfg(feature = "native")]
+mod model_download;
+#[cfg(feature = "native")]
 mod native;
 #[cfg(feature = "native")]
 mod reader;
@@ -71,6 +73,8 @@ use engine::Engine;
 pub use engine::{DroppedFile, open_dropped};
 pub use engine::{FOLDS_PER_SWITCH, SESSIONS_MAX, SLICE_LINES, SUBSCRIPTIONS_MAX, TOPICS_MAX};
 pub use hub::{HubCore, HubOptions};
+#[cfg(feature = "native")]
+pub use model_download::{FreeSpace, ModelSource};
 #[cfg(feature = "native")]
 pub use paigares_recognize::{Recognizer, SchedulerConfig};
 #[cfg(feature = "native")]

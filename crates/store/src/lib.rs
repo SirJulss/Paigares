@@ -40,6 +40,12 @@ pub use search::{
     RankKey, SearchHit, SearchPage, SearchQuery, SearchState,
 };
 
+/// The bytes this user may still write to the disk `dir` is on; `None` when the system does not
+/// say.
+pub fn free_space(dir: &std::path::Path) -> Option<u64> {
+    fs4::available_space(dir).ok()
+}
+
 /// Position of an update in a document's local log.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct Seq(pub u64);

@@ -29,6 +29,7 @@ use core::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
+use crate::api::ApiError;
 use crate::enums::{BlockType, Lang, RegionKind};
 use crate::id::{DeviceId, DocId, Id, SessionId, StrokeId, UserId};
 use crate::ops::{PageRect, UndoState};
@@ -554,14 +555,20 @@ pub enum ReaderStatus {
         model: String,
         /// The size of the download in bytes.
         size: u64,
+        /// Why the last download ended without the model, until the next one starts:
+        /// `error.model_network`, `error.model_space` (params `needed` and `free`, in bytes),
+        /// `error.model_hash` or `error.model_write`. What was loaded so far stays, except
+        /// after `error.model_hash`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<ApiError>,
     },
     /// The model is being downloaded (`reader.download`).
     Downloading {
         /// The model id.
         model: String,
-        /// Bytes loaded so far.
+        /// Bytes loaded so far, of all files of the model.
         done: u64,
-        /// Bytes in total.
+        /// Bytes in total, of all files of the model.
         size: u64,
     },
     /// The reader on this device is starting; blocks are read as soon as it is up.
@@ -577,9 +584,14 @@ pub enum ReaderStatus {
     Offline,
 }
 
-/// Downloads the model this device reads with (Modell laden). Answers once the download has
-/// started; progress and the end arrive as `reader_changed` events. Calling it again while it
-/// runs changes nothing.
+/// Downloads the model this device reads with (Modell laden), only ever because the person
+/// asked. Answers at once; the start, the progress (at most twice a second) and the end arrive
+/// as `reader_changed` events, and the reader starts by itself when the model is there. While it
+/// runs, or while the state is any other than `no_model`, calling it changes nothing. A download
+/// that ended early goes on where it stopped the next time it is asked for.
+///
+/// Errors: `not_implemented` `error.not_implemented` with the param `instead` (the command to
+/// type) where nothing here can download: a device without `curl`, a phone, the web.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ReaderDownload {}
@@ -781,10 +793,21 @@ mod tests {
             serde_json::to_value(ReaderStatus::NoModel {
                 model: "qwen3.5-2b-q8_0".to_owned(),
                 size: 2_680_000_000,
+                error: None,
             })
             .unwrap(),
             json!({"state": "no_model", "model": "qwen3.5-2b-q8_0", "size": 2_680_000_000u64})
         );
+        // Why the last download ended, in the form of any other error.
+        let failed = json!({"state": "no_model", "model": "m", "size": 9, "error": {
+            "code": "unavailable", "msg_key": "error.model_network", "retryable": true
+        }});
+        let status: ReaderStatus = serde_json::from_value(failed.clone()).unwrap();
+        assert!(
+            matches!(&status, ReaderStatus::NoModel { error: Some(e), .. }
+            if e.msg_key == "error.model_network")
+        );
+        assert_eq!(serde_json::to_value(&status).unwrap(), failed);
         let retry: ReadingRetry =
             serde_json::from_value(json!({"page": DocId(Id::from_u128(3))})).unwrap();
         assert_eq!(retry.anchor, None);

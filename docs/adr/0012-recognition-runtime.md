@@ -29,7 +29,7 @@ Recognition must not slow down the pen, must survive model crashes, and has to r
 - **Requests:** `POST /v1/chat/completions`, streamed, `n_probs: 5`, temperature 0, no thinking, the kind's token cap. Cancel and timeout close the socket. A timeout doubles the timeout of the following crops (at most 8 times the table's value), so a slow machine reads slowly instead of reporting "Nicht lesbar".
 - **Scheduler:** one worker; priority with ageing, then age; no start while the pen is down and for 300 ms after; 2 retries after 0.5 s and 2 s (other jobs run in between), then unreadable; unusable output ("NONE") is not retried. While the model files are missing or the breaker is open, jobs stay queued and the queue rests 5 s between tries; nothing becomes unreadable for that. Waiting lifts background work to just below the visible page, never onto it. Round robin across people and GPU slots wait for the home server's reader.
 - **Confidence:** a token below 75 % makes a reading unsure. Up to 3 alternatives replace one unsure token by a runner-up with at least 5 %.
-- **Downloads** run through the system's `curl` ([ADR-0047](0047-recognizer-dependencies.md)); `paigares models fetch --data <DIR>` is the only entry point in Test 3.
+- **Downloads** run through the system's `curl` ([ADR-0047](0047-recognizer-dependencies.md)); `paigares models fetch --data <DIR>` and, since 23 December 2026, `reader.download` in the desktop app start one.
 
 ## Spike
 

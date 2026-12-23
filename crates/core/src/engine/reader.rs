@@ -20,8 +20,8 @@
 //! than this build's. Corrections live in a map of their own; no reading replaces one.
 //!
 //! `reader.status` answers the setting `Prefs::reader` and what the loop last reported;
-//! `reading.retry` hands the block back to the loop; `reader.download` is not built in Test 3
-//! (ADR-0047: `paigares models fetch` downloads the model).
+//! `reading.retry` hands the block back to the loop; `reader.download` asks it for the model
+//! (`crate::model_download`), or answers `not_implemented` where nothing can download.
 
 #[cfg(feature = "native")]
 use paigares_doc::loro::LoroValue;
@@ -62,6 +62,8 @@ pub(crate) enum Note {
     /// The setting `reader` changed, or somebody asked for the reader's state: look again
     /// whether the model is there.
     Refresh,
+    /// `reader.download`: load the model, if it is not there and nothing loads it yet.
+    Download,
 }
 
 /// A stroke as its page stores it; nothing is decoded.
@@ -133,6 +135,9 @@ pub(crate) struct ReaderState {
     /// What the read loop last reported; `None` while no loop runs.
     status: Option<ReaderStatus>,
     hook: Option<Box<dyn Fn(Note) + Send>>,
+    /// Whether the loop can load the model: it runs, on a device with a data directory and a
+    /// `curl`. Like the hook it is called while the engine is busy.
+    downloads: Option<Box<dyn Fn() -> bool + Send>>,
 }
 
 impl ReaderState {
@@ -155,6 +160,11 @@ impl Engine {
     /// must only queue the note.
     pub(crate) fn on_reader_note(&mut self, hook: Option<Box<dyn Fn(Note) + Send>>) {
         self.reader.hook = hook;
+    }
+
+    /// `downloads` says from now on whether `reader.download` can load the model here.
+    pub(crate) fn on_reader_download(&mut self, downloads: Option<Box<dyn Fn() -> bool + Send>>) {
+        self.reader.downloads = downloads;
     }
 
     /// The setting "Handschrift lesen" of this device.
@@ -322,10 +332,19 @@ impl Engine {
     }
 
     pub(crate) fn reader_download(&mut self) -> Result<(), ApiError> {
-        // Test 3 downloads the model with `paigares models fetch --data <folder>` only
-        // (ADR-0047): the app does not check public certificates itself yet. The answer names
-        // the way that works.
-        Err(super::not_built("reader.download").with_param("instead", "paigares models fetch"))
+        // Where nothing can download (no curl, a phone, the web) the answer names the command
+        // that works on the computer the files are for (ADR-0047).
+        if !self.reader.downloads.as_ref().is_some_and(|can| can()) {
+            return Err(
+                super::not_built("reader.download").with_param("instead", "paigares models fetch")
+            );
+        }
+        // Decided now, by the state the caller sees: the loop may come to the note only after
+        // the setting changed, and must not load then what nobody could ask for before.
+        if matches!(self.reader_status_now(), ReaderStatus::NoModel { .. }) {
+            self.reader.note(Note::Download);
+        }
+        Ok(())
     }
 
     pub(crate) fn reading_retry(&mut self, a: ReadingRetry) -> Result<(), ApiError> {
