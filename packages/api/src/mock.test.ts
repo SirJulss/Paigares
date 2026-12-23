@@ -65,7 +65,7 @@ describe('MockBackend', () => {
     expect(typeof api.call).toBe('function');
     // The handler map is typed against OPS, so a missing handler fails `tsc`; this checks the
     // names at runtime as well.
-    expect(Object.keys(OPS).length).toBe(58);
+    expect(Object.keys(OPS).length).toBe(60);
   });
 
   it('creates a course with Vorlesung 1 and its first page', async () => {
@@ -800,6 +800,79 @@ describe('MockBackend', () => {
         3,
       );
       expect((await api.call('trash.list', {})).items).toHaveLength(1);
+    }
+  });
+
+  it("stores a PDF ahead of its import and takes slides back without the person's pages", async () => {
+    const { api, session, course, section, page } = await setup();
+    const bytes = new TextEncoder().encode('%PDF-1.4 four slides');
+    const pages = [1, 2, 3, 4].map(() => ({ w: 960, h: 540 }));
+    const token = api.dropPdf('slides.pdf', bytes);
+    // The copy changes nothing in the lecture; the grant stays for the import.
+    const stored = await api.call('pdf.store', { token });
+    expect((await api.call('page.list', { course, section })).pages).toHaveLength(1);
+    const done = await api.call('pdf.import', {
+      session,
+      course,
+      section,
+      new_lecture: false,
+      token,
+      pages,
+    });
+    expect(done.blob).toBe(stored.blob);
+    expect(done.already).toBe(false);
+    expect(done.pages[0]).toBe(page);
+    const third = must(done.pages[2]);
+    const add = (on: string) =>
+      api.call('ink.add', {
+        session,
+        page: on,
+        payload: batch(on, [{ id: ids.next(), stroke: stroke() }]),
+      });
+    await add(page);
+    await add(third);
+    const gone = await api.call('pdf.remove', {
+      session,
+      course,
+      section,
+      blob: done.blob,
+      lecture: false,
+    });
+    // The page that was there before and the page with ink stay, without the slide.
+    expect(gone.kept).toEqual([page, third]);
+    expect(gone.trashed).toEqual([done.pages[1], done.pages[3]]);
+    const list = await api.call('page.list', { course, section });
+    expect(list.pages.map((p) => [p.id, p.strokes, p.background])).toEqual([
+      [page, 1, undefined],
+      [third, 1, undefined],
+    ]);
+    // One step: an undo brings the slides back behind the ink.
+    await api.call('edit.undo', { session });
+    const back = await api.call('page.list', { course, section });
+    expect(back.pages.map((p) => p.id)).toEqual(done.pages);
+    expect(back.pages.every((p) => p.background?.blob === done.blob)).toBe(true);
+
+    // A lecture the import made goes as a whole while it is empty, and stays once written in.
+    for (const written of [false, true]) {
+      const lecture = ids.next();
+      const fresh = await api.call('pdf.import', {
+        session,
+        course,
+        section: lecture,
+        new_lecture: true,
+        token: api.dropPdf('slides.pdf', bytes),
+        pages,
+      });
+      if (written) await add(must(fresh.pages[1]));
+      const removed = await api.call('pdf.remove', {
+        session,
+        course,
+        section: lecture,
+        blob: fresh.blob,
+        lecture: true,
+      });
+      expect(removed.lecture_trashed).toBe(!written);
+      expect(removed.kept).toEqual(written ? [fresh.pages[0], fresh.pages[1]] : []);
     }
   });
 

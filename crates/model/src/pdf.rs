@@ -10,8 +10,10 @@
 //!   [`FileToken`] and tells the UI ([`crate::ops::Event::FileDropped`], or the answer of
 //!   `pdf.choose`); the UI never names a path (ADR-0017: "Rust reads picked files itself").
 //! - `pdf.file` and `pdf.read` let pdf.js load the granted file in ranges.
-//! - `pdf.import` copies the file into the blob store off the core's queue and then writes the
-//!   pages in one step.
+//! - `pdf.store` copies the file into the blob store off the core's queue; `pdf.import` then
+//!   writes the pages in one short step (and copies the file itself when it was not stored).
+//! - `pdf.remove` takes the slides of a PDF out of a lecture again without taking the
+//!   person's own pages or ink with them.
 //! - `blob.read` gives the UI a stored PDF in ranges.
 //!
 //! Text of PDF pages: pdf.js extracts it in the UI (architecture §5.3); the search defines the
@@ -127,6 +129,72 @@ pub struct PdfRead {
     pub len: u32,
 }
 
+/// Copies a granted PDF into the blob store (BLAKE3), before `pdf.import`: the slow part of an
+/// import, on a worker and without anything a stroke waits for. The grant stays and remembers
+/// the blob, so the `pdf.import` that follows only writes the pages. Nothing in the library
+/// changes: a caller that never imports leaves an unused blob, as a crash between the copy and
+/// the write does.
+///
+/// - Counts as an import under way: another `pdf.store` or `pdf.import` meanwhile gets
+///   `error.pdf_import_running`, one of the same file `error.file_busy` (both `conflict`).
+/// - Errors as `pdf.file`, and `error.storage_full` when the copy cannot be written.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct PdfStore {
+    /// The grant.
+    pub token: FileToken,
+}
+
+/// What `pdf.store` stored.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct PdfStored {
+    /// The PDF's blob.
+    pub blob: Hash,
+}
+
+/// Takes the slides of the PDF `blob` out of a lecture again, where `edit.undo` cannot (newer
+/// steps joined the journal since the import). In one undo step:
+///
+/// - a page the import made (its id is derived from the lecture, the PDF and the PDF page)
+///   that holds no ink goes to the trash;
+/// - every other page that shows the PDF only loses the slide behind it: a page that was there
+///   before the import, and any page with ink on it. No ink changes.
+/// - With `lecture` (the import made the lecture too): when every page of the lecture is an
+///   empty page or an empty slide page, the lecture goes to the trash instead, as one entry.
+///
+/// Pages in the trash are left alone. A lecture that shows nothing of the PDF answers with two
+/// empty lists and changes nothing. Errors as `section.trash`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct PdfRemove {
+    /// The session whose journal takes the step.
+    pub session: SessionId,
+    /// The course.
+    pub course: DocId,
+    /// The lecture.
+    pub section: SectionId,
+    /// The PDF whose slides go.
+    pub blob: Hash,
+    /// The import made the lecture: it goes to the trash when nothing else is in it.
+    #[serde(default)]
+    pub lecture: bool,
+}
+
+/// What `pdf.remove` did.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct PdfRemoved {
+    /// Pages that went to the trash (with `lecture_trashed`: none, the lecture holds them).
+    pub trashed: Vec<DocId>,
+    /// Pages that stay and lost the slide behind them.
+    pub kept: Vec<DocId>,
+    /// The lecture went to the trash as a whole.
+    pub lecture_trashed: bool,
+    /// The session's undo state after the command.
+    pub undo: UndoState,
+}
+
 /// Imports a granted PDF as slides: page after page at the end of a lecture, each with its PDF
 /// page as the background over the full page width, in the page's aspect ratio.
 ///
@@ -136,9 +204,12 @@ pub struct PdfRead {
 ///   `error.pdf_empty`, `error.pdf_pages` or `error.pdf_page_size`, and nothing is stored.
 /// - One import runs at a time: another one meanwhile gets `error.pdf_import_running`, and one
 ///   of a file whose import runs `error.file_busy` (both `conflict`), at once.
-/// - The core copies the file into the blob store (BLAKE3) on a worker, not on its queue, and
-///   only after the arguments passed; the write of the pages is one step. The grant is used up
-///   when the pages are written.
+/// - A file `pdf.store` stored is not copied again: the call only writes the pages, in one
+///   step. Otherwise the core copies the file into the blob store (BLAKE3) first, on a worker,
+///   not on its queue, and only after the arguments passed. The grant is used up when the
+///   pages are written.
+/// - Which page is the blank first page is decided when the pages are written, not before
+///   the copy: a stroke that reached the core meanwhile keeps its page without a slide.
 /// - When the lecture has only its first page and nothing is on it, the first slide goes onto
 ///   that page; every other slide gets a new page.
 /// - Importing a PDF into a lecture that already shows it (any of its pages, in the trash or
@@ -188,8 +259,12 @@ pub struct PdfImported {
     pub pdf_pages: u32,
     /// The lecture's pages that show the PDF, in the PDF's page order.
     pub pages: Vec<DocId>,
-    /// Pages this call created; 0 when the lecture already showed the PDF.
+    /// Pages this call created; 0 when the lecture already showed the PDF, and for a PDF of
+    /// one page that went onto the lecture's blank first page.
     pub created: u32,
+    /// The lecture already showed the PDF: this call changed nothing and made no undo step.
+    #[serde(default)]
+    pub already: bool,
     /// The session's undo state after the command.
     pub undo: UndoState,
 }

@@ -277,8 +277,8 @@ impl CoreHandle {
 }
 
 /// Runs the calls that read a file ([`Core::runs_alone`]) off the core's queue, so it goes on
-/// meanwhile: `pdf.read` on one reader thread, in order; `pdf.import` on a thread of its own,
-/// one at a time (another one meanwhile is refused at once, without a thread).
+/// meanwhile: `pdf.read` on one reader thread, in order; `pdf.store` and `pdf.import` on a
+/// thread of their own, one at a time (another one meanwhile is refused at once, without a thread).
 struct Files {
     core: Arc<Core>,
     reads: Option<std::sync::mpsc::Sender<FileCall>>,
@@ -301,8 +301,7 @@ impl Files {
             }
             return;
         }
-        if request.name == <paigares_model::pdf::PdfImport as paigares_model::ops::Operation>::NAME
-        {
+        if Core::copies_a_file(&request) {
             if self.core.import_running() {
                 resolver.resolve(Err(ApiError::new(paigares_model::ErrorCode::Conflict)
                     .with_key("error.pdf_import_running")));

@@ -1362,6 +1362,8 @@ impl Engine {
             Call::PdfRead(_) => Err(internal("pdf.read runs through Core::pdf_read")),
             // The copy runs without the engine: `Core::group` sends `pdf.import` there.
             Call::PdfImport(_) => Err(internal("pdf.import runs through Core::pdf_import")),
+            Call::PdfStore(_) => Err(internal("pdf.store runs through Core::pdf_store")),
+            Call::PdfRemove(a) => json(&self.pdf_remove(a)?),
             Call::BlobRead(a) => self.blob_read(a).map(|Binary(b)| Reply::Bytes(b)),
             Call::SearchFind(a) => json(&self.search_find(a)?),
             Call::SearchSetPdfText(a) => {
