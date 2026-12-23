@@ -47,6 +47,9 @@ export type ExportPhase =
     }
   | { kind: 'failed'; request: ExportRequest; reason: Exclude<ExportFailure, 'cancelled'> };
 
+/** The events of the topic `exports`. */
+type ExportEvent = Extract<ApiEvent, { type: 'export_progress' | 'export_done' | 'export_failed' }>;
+
 /** How an export started. */
 export type ExportStart = 'cancelled' | 'started' | { error: string };
 
@@ -81,13 +84,17 @@ class Exports {
   #stop: (() => void) | undefined;
   /** Abbrechen came before `export.run` named the job: it stops once the job is known. */
   #cancelWanted = false;
+  /** What the topic said before `export.run` named the job: it may be another window's export. */
+  #early: ExportEvent[] = [];
+  /** The core is done and the browser is getting the file: Abbrechen ends that. */
+  #downloading = false;
 
   /**
    * Asks where the file goes and starts the export. Answers `cancelled` when the person closed
    * the save dialog (nothing was written), `started` once the job runs, or the error to show.
    */
   async start(request: ExportRequest): Promise<ExportStart> {
-    if (this.phase?.kind === 'running') return { error: m.error_generic() };
+    if (this.phase?.kind === 'running') return { error: m.error_export_running() };
     let chosen;
     try {
       chosen = await app.core.call('export.choose', {
@@ -103,7 +110,7 @@ class Exports {
   }
 
   async #run(request: ExportRequest, target: ExportTarget, name: string): Promise<ExportStart> {
-    this.#listen(request, name, target.kind === 'memory');
+    const hear = this.#listen(request, name, target.kind === 'memory');
     this.#cancelWanted = false;
     this.phase = {
       kind: 'running',
@@ -123,6 +130,7 @@ class Exports {
       const phase = this.phase;
       if (phase?.kind === 'running' && phase.request === request && phase.job === undefined) {
         this.phase = { ...phase, job };
+        for (const event of this.#early.splice(0)) hear(event);
       }
       if (this.#cancelWanted) {
         this.#cancelWanted = false;
@@ -143,6 +151,10 @@ class Exports {
     if (phase.job === undefined) {
       // The core has not named the job yet: it is stopped as soon as it has.
       this.#cancelWanted = true;
+      return;
+    }
+    if (this.#downloading) {
+      this.phase = undefined;
       return;
     }
     await app.core.call('export.cancel', { job: phase.job }).catch(() => {});
@@ -179,37 +191,52 @@ class Exports {
     if (this.phase?.kind === 'failed') this.phase = undefined;
   }
 
-  #listen(request: ExportRequest, name: string, inMemory: boolean): void {
+  /**
+   * Follows the job of `request`. The topic carries the exports of every window, so nothing is
+   * taken for this one until the core has named its job; what came before is heard then (code
+   * review of 23 December 2026: another window's export ended this card). Answers the function
+   * that hears one event.
+   */
+  #listen(request: ExportRequest, name: string, inMemory: boolean): (event: ExportEvent) => void {
     this.#end();
+    const hear = (event: ExportEvent) => {
+      if (this.#runs(request)?.job === event.job) void this.#hear(event, request, name, inMemory);
+    };
     this.#stop = app.core.events([{ topic: 'exports' }], (event) => {
-      void this.#hear(event, request, name, inMemory);
+      if (
+        event.type !== 'export_progress' &&
+        event.type !== 'export_done' &&
+        event.type !== 'export_failed'
+      ) {
+        return;
+      }
+      const phase = this.#runs(request);
+      if (phase && phase.job === undefined) this.#early.push(event);
+      else hear(event);
     });
+    return hear;
   }
 
   #end(): void {
     this.#stop?.();
     this.#stop = undefined;
     this.#pending = undefined;
+    this.#early = [];
   }
 
-  /** Whether an event belongs to the job of `request`. */
-  #mine(event: { job: JobId }, request: ExportRequest): boolean {
+  /** The card's phase while the export of `request` runs. */
+  #runs(request: ExportRequest): (ExportPhase & { kind: 'running' }) | undefined {
     const phase = this.phase;
-    return (
-      phase?.kind === 'running' &&
-      phase.request === request &&
-      (phase.job === undefined || phase.job === event.job)
-    );
+    return phase?.kind === 'running' && phase.request === request ? phase : undefined;
   }
 
   async #hear(
-    event: ApiEvent,
+    event: ExportEvent,
     request: ExportRequest,
     name: string,
     inMemory: boolean,
   ): Promise<void> {
     if (event.type === 'export_progress') {
-      if (!this.#mine(event, request)) return;
       const waiting = this.#pending !== undefined;
       this.#pending = { done: event.done, total: event.total };
       // One write per lift, whatever arrived under the pen.
@@ -217,60 +244,80 @@ class Exports {
       await app.pen.up();
       const progress = this.#pending;
       this.#pending = undefined;
-      const phase = this.phase;
-      if (progress && phase?.kind === 'running' && phase.request === request) {
-        this.phase = { ...phase, job: event.job, ...progress };
-      }
+      const phase = this.#runs(request);
+      if (progress && phase) this.phase = { ...phase, ...progress };
       return;
     }
-    if (event.type === 'export_done') {
-      if (!this.#mine(event, request)) return;
-      this.#end();
-      await app.pen.up();
-      this.phase = undefined;
-      if (event.skipped.length > 0) {
-        toasts.show({
-          message: m.error_export_page({
-            count: event.skipped.length,
-            pages: event.skipped.join(', '),
-          }),
-          error: true,
-        });
-      } else {
-        toasts.show({ message: savedText(event.format, event.name || name, event.pages) });
-      }
-      // A file in memory (no save dialog: the web UI) goes to the browser's download.
-      if (inMemory) await download(event.job, event.name || name, event.size).catch(() => {});
-      return;
-    }
+    this.#end();
     if (event.type === 'export_failed') {
-      if (!this.#mine(event, request)) return;
-      this.#end();
       await app.pen.up();
       this.phase =
         event.reason === 'cancelled'
           ? undefined
           : { kind: 'failed', request, reason: event.reason };
+      return;
+    }
+    const file = event.name || name;
+    if (inMemory) {
+      // No save dialog (the web UI): the file is saved once the browser has it, not before
+      // (code review of 23 December 2026: "PDF gespeichert" also stood over a failed download).
+      this.#downloading = true;
+      const got = await download(
+        event.job,
+        file,
+        event.size,
+        () => this.#runs(request) !== undefined,
+      )
+        .catch(() => 'failed' as const)
+        .finally(() => (this.#downloading = false));
+      if (got === 'stopped') return;
+      if (got === 'failed') {
+        await app.pen.up();
+        if (this.#runs(request)) this.phase = { kind: 'failed', request, reason: 'other' };
+        return;
+      }
+    }
+    await app.pen.up();
+    this.phase = undefined;
+    if (event.skipped.length > 0) {
+      toasts.show({
+        message: m.error_export_page({
+          count: event.skipped.length,
+          pages: event.skipped.join(', '),
+        }),
+        error: true,
+      });
+    } else {
+      toasts.show({ message: savedText(event.format, file, event.pages) });
     }
   }
 }
 
 /**
  * Hands a file the core kept in memory to the browser's download (the web UI and the mock):
- * read in pieces of at most 4 MiB, then one link with the file's name.
+ * read in pieces of at most 4 MiB, then one link with the file's name. It stops between two
+ * pieces once `wanted` says no (Abbrechen).
  */
-async function download(job: JobId, name: string, size: number): Promise<void> {
+async function download(
+  job: JobId,
+  name: string,
+  size: number,
+  wanted: () => boolean,
+): Promise<'saved' | 'stopped'> {
   const parts: Uint8Array<ArrayBuffer>[] = [];
   let offset = 0;
   while (offset < size) {
     // Never a call while the pen is down (CLAUDE.md §3), also between two pieces.
     await app.pen.up();
+    if (!wanted()) return 'stopped';
     const bytes = await app.core.call('export.read', { job, offset, len: READ_MAX });
-    if (bytes.length === 0) break;
+    // Fewer bytes than the core announced: half a file is not a saved one.
+    if (bytes.length === 0) throw new Error('export.read ended early');
     parts.push(new Uint8Array(bytes));
     offset += bytes.length;
   }
   await app.pen.up();
+  if (!wanted()) return 'stopped';
   const url = URL.createObjectURL(new Blob(parts));
   const link = document.createElement('a');
   link.href = url;
@@ -278,6 +325,7 @@ async function download(job: JobId, name: string, size: number): Promise<void> {
   link.click();
   // The click has handed the file over; the URL goes in the next task, once.
   setTimeout(() => URL.revokeObjectURL(url), 0);
+  return 'saved';
 }
 
 export const exports = new Exports();

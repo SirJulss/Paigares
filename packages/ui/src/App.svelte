@@ -12,9 +12,7 @@
   import { shortcutAction } from './actions/run';
   import type { ActionContext } from './actions/types';
   import DropHint from './components/DropHint.svelte';
-  import PdfImportCard from './components/PdfImportCard.svelte';
-  import ExportCard from './components/ExportCard.svelte';
-  import ToastHost from './components/ToastHost.svelte';
+  import Notices from './components/Notices.svelte';
   import { browserDrop, inTauri } from './lib/connect';
   import { pdfImports } from './lib/pdf-import.svelte';
   import type { Locale } from './lib/locale';
@@ -144,7 +142,5 @@
   {/if}
 {/key}
 
-<PdfImportCard {locale} />
 <DropHint />
-<ExportCard {locale} />
-<ToastHost />
+<Notices {locale} />

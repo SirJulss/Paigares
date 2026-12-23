@@ -6,13 +6,13 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { calls, core, hold, mutations, probe } from './editor-probe';
-import { openLectureToCheck, panelOf } from './typeset-probe';
+import { blocksOf, openLectureToCheck, panelOf } from './typeset-probe';
 
 test.use({ locale: 'de-DE', viewport: { width: 1280, height: 800 } });
 
 const sheet = (page: Page) => page.getByRole('dialog', { name: /exportieren/ });
 const thumbs = (page: Page) => sheet(page).getByRole('checkbox', { name: /^Seite / });
-const all = (page: Page) => sheet(page).getByRole('checkbox', { name: 'Alles exportieren' });
+const all = (page: Page) => sheet(page).getByRole('checkbox', { name: 'Alle Seiten' });
 const run = (page: Page) => sheet(page).locator('[data-action="export.run"]');
 const card = (page: Page) => page.locator('.card');
 
@@ -37,7 +37,7 @@ test.describe('the surface (criteria 1, 2, 5)', () => {
     await expect(sheet(page).getByText('3 von 3 Seiten')).toBeVisible();
     await expect(all(page)).toBeChecked();
 
-    // One page off: Alles exportieren is mixed.
+    // One page off: Alle Seiten is mixed.
     await thumbs(page).nth(1).click();
     await expect(sheet(page).getByText('2 von 3 Seiten')).toBeVisible();
     expect(await all(page).evaluate((el) => (el as HTMLInputElement).indeterminate)).toBe(true);
@@ -70,6 +70,7 @@ test.describe('the surface (criteria 1, 2, 5)', () => {
       .getByRole('radio', { name: /LaTeX-Projekt/ })
       .check();
     await expect(run(page)).toHaveText('LaTeX-Projekt exportieren');
+    await all(page).check();
     await expect(sheet(page).getByText(/Lesarten sind ungeprüft/)).toBeVisible();
   });
 
@@ -82,6 +83,124 @@ test.describe('the surface (criteria 1, 2, 5)', () => {
     await expect(sheet(page)).toHaveCount(0);
     await expect(panelOf(page)).toBeVisible();
     await expect(panelOf(page).locator('[data-action="typeset.check"]')).toHaveText('Alle Blöcke');
+  });
+
+  // Round of 23 December 2026: the note counted the readings of the whole lecture, also when the
+  // pages they stand on were left out.
+  test('the note counts the readings of the chosen pages only', async ({ page }) => {
+    const lecture = await openLectureToCheck(page);
+    const blocks = (await blocksOf(page, lecture)).filter((b) =>
+      ['uncertain', 'parse_error', 'stale'].includes(b.status),
+    );
+    await openExport(page);
+    const note = sheet(page).getByText(/ungeprüft/);
+    await expect(note).toHaveText(new RegExp(`^${blocks.length} Lesarten`));
+    const { pages } = await core<{ pages: { id: string }[] }>(page, 'page.list', lecture);
+    let left = blocks.length;
+    for (const [i, p] of pages.entries()) {
+      if (i === pages.length - 1) break;
+      await thumbs(page).nth(i).click();
+      left -= blocks.filter((b) => b.page === p.id).length;
+      if (left === 0) await expect(note).toHaveCount(0);
+      else await expect(note).toHaveText(new RegExp(`^${left === 1 ? '1 Lesart' : left} `));
+    }
+    // Zuerst prüfen stands in the note's line, its label flush with the button under it.
+    await all(page).check();
+    const line = await sheet(page).locator('.note').boundingBox();
+    const check = await sheet(page).getByRole('button', { name: 'Zuerst prüfen' }).boundingBox();
+    const button = await run(page).boundingBox();
+    expect(check?.y ?? 0).toBeLessThan((line?.y ?? 0) + (line?.height ?? 0));
+    expect((check?.x ?? 0) + (check?.width ?? 0)).toBeCloseTo(
+      (button?.x ?? 0) + (button?.width ?? 0),
+      0,
+    );
+  });
+
+  test('one page has no “Alle Seiten” and no count', async ({ page }) => {
+    await page.goto('/?mock=demo');
+    await page.locator('.screen-row').first().click();
+    await page.getByRole('link', { name: /^Vorlesung 2, / }).click();
+    await expect(page.locator('.stage')).toHaveAttribute('aria-busy', 'false');
+    await openExport(page);
+    await expect(thumbs(page)).toHaveCount(1);
+    await expect(all(page)).toHaveCount(0);
+    await expect(sheet(page).getByText(/von 1 Seite/)).toHaveCount(0);
+  });
+
+  /** Opens the surface while the answer about the pages comes late, everything else at once. */
+  async function openWhileLoading(page: Page) {
+    await openLectureToCheck(page);
+    await page.evaluate(() => {
+      const mock = (
+        globalThis as unknown as {
+          paigaresMock: { call: (op: string, args: object) => Promise<unknown> };
+        }
+      ).paigaresMock;
+      const call = mock.call.bind(mock);
+      mock.call = async (op, args) => {
+        if (op === 'export.info') await new Promise((resolve) => setTimeout(resolve, 2500));
+        return call(op, args);
+      };
+    });
+    await page.locator('[data-action="more.open"]').click();
+    await page.getByRole('menuitem', { name: 'Exportieren…' }).click();
+    return page.locator('dialog[open]');
+  }
+
+  test('PDF exportieren, pressed while the pages load, exports once they are there', async ({
+    page,
+  }) => {
+    const open = await openWhileLoading(page);
+    await expect(open.locator('.pending')).toBeVisible();
+    const file = page.waitForEvent('download');
+    await open.locator('[data-action="export.run"]').click();
+    expect((await file).suggestedFilename()).toBe('Theoretische Informatik, Vorlesung 8.pdf');
+  });
+
+  test('while the pages load, the surface has the shape it has afterwards', async ({ page }) => {
+    const open = await openWhileLoading(page);
+    await expect(open.getByRole('heading', { level: 2 })).toHaveText('Exportieren');
+    await expect(open.locator('.pending')).toBeVisible();
+    await open.evaluate((el) =>
+      Promise.all(
+        el.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => undefined)),
+      ),
+    );
+    const places = () =>
+      open.evaluate((el) => {
+        const at = (selector: string) => {
+          const r = el.querySelector(selector)?.getBoundingClientRect();
+          return r ? [r.left, r.top, r.right, r.bottom].map(Math.round) : null;
+        };
+        return {
+          formats: at('.formats'),
+          row: at('.all-row'),
+          first: at('.grid > li'),
+          button: at('[data-action="export.run"]'),
+        };
+      });
+    const before = await places();
+    expect(before.first).not.toBeNull();
+    await expect(thumbs(page).first()).toBeVisible({ timeout: 10_000 });
+    expect(await places()).toEqual(before);
+  });
+
+  test('page numbers stand over their sheets, so the footer never cuts them off', async ({
+    page,
+  }) => {
+    for (const [width, height] of [
+      [412, 915],
+      [1280, 800],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await openLectureToCheck(page);
+      await openExport(page);
+      const foot = await sheet(page).locator('.foot').boundingBox();
+      for (const thumb of (await thumbs(page).all()).slice(0, width < 600 ? 2 : 3)) {
+        const number = await thumb.locator('.number').boundingBox();
+        expect((number?.y ?? 9999) + (number?.height ?? 0)).toBeLessThanOrEqual(foot?.y ?? 0);
+      }
+    }
   });
 
   test('an empty lecture says so and offers nothing to export', async ({ page }) => {
@@ -224,6 +343,22 @@ test.describe('the job (criteria 7, 8)', () => {
       'Theoretische Informatik, Vorlesung 8, Handschrift.pdf',
     );
     await expect(page.locator('.toast')).toContainText('PDF gespeichert');
+  });
+});
+
+test.describe('one export at a time', () => {
+  // Code review of 23 December 2026: the second one said "Das hat nicht geklappt."
+  test('a second export while one runs says so and keeps the surface', async ({ page }) => {
+    await openLectureToCheck(page, 'mock=export');
+    await openExport(page);
+    await run(page).click();
+    await expect(card(page)).toBeVisible();
+    await openExport(page);
+    await run(page).click();
+    await expect(sheet(page).getByRole('alert')).toHaveText(
+      'Es läuft schon ein Export. Warte, bis er fertig ist.',
+    );
+    await expect(sheet(page)).toBeVisible();
   });
 });
 
