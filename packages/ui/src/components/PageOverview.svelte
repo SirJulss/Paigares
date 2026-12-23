@@ -43,6 +43,9 @@
         canvas.width = image.width;
         canvas.height = image.height;
         canvas.getContext('2d')?.drawImage(image, 0, 0);
+        // The canvas has the picture now: the bitmap's memory goes at once, not with the
+        // next garbage collection (a lecture of a hundred slides).
+        if ('close' in image) image.close();
       },
       () => {},
     );

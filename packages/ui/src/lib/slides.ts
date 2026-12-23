@@ -4,7 +4,7 @@
 // PDFs stay open while the editor shows their pages.
 
 import { LIMITS, type Backend, type Hash, type PageBackground } from '@paigares/api';
-import { PdfDocument, type BackdropSource, type PdfSource } from '@paigares/ink';
+import { PdfDocument, PdfOpenError, type BackdropSource, type PdfSource } from '@paigares/ink';
 import { app } from './app.svelte';
 
 /** PDFs kept open at once: a lecture usually shows one deck, rarely two. */
@@ -15,10 +15,19 @@ export function backdropKey(bg: PageBackground): string {
   return `${bg.blob}#${bg.page}`;
 }
 
-/** A stored PDF as pdf.js reads it: its size, its first bytes, and ranges on demand. */
-export async function blobSource(blob: Hash, core: Backend = app.core): Promise<PdfSource> {
-  const read = (offset: number, len: number) =>
-    core.call('blob.read', { blob, offset, len: Math.min(len, LIMITS.blobReadMax) });
+/**
+ * A stored PDF as pdf.js reads it: its size, its first bytes, and ranges on demand. `ready` is
+ * awaited before every call to the core (the editor's pen gate).
+ */
+export async function blobSource(
+  blob: Hash,
+  core: Backend = app.core,
+  ready?: () => Promise<void>,
+): Promise<PdfSource> {
+  const read = async (offset: number, len: number) => {
+    await ready?.();
+    return core.call('blob.read', { blob, offset, len: Math.min(len, LIMITS.blobReadMax) });
+  };
   const head = await read(0, LIMITS.blobReadMax);
   if (head.length < LIMITS.blobReadMax) return { size: head.length, initial: head, read };
   // A larger file: its end, from one-byte reads (doubling, then halving). Byte `lo - 1`
@@ -37,9 +46,38 @@ export async function blobSource(blob: Hash, core: Backend = app.core): Promise<
   return { size: lo, initial: head, read };
 }
 
-/** The pictures of one editor; `close` frees every PDF it opened. */
-export function slidePictures(): { source: BackdropSource; close(): void } {
+/** A slide pdf.js fails to draw this often in a row is taken as one it cannot draw. */
+const DRAW_TRIES = 3;
+
+/** A slide that can never be drawn: the engine leaves the page's paper and does not ask again. */
+class SlideGone extends Error {
+  readonly permanent = true;
+
+  constructor(cause: unknown) {
+    super('the slide cannot be drawn');
+    this.name = 'SlideGone';
+    this.cause = cause;
+  }
+}
+
+/**
+ * The pictures of one screen; `close` frees every PDF it opened.
+ *
+ * `penUp` resolves while no pen is down, at once or at the lift (the window's pen gate). Every
+ * read of a PDF's bytes waits for it, and so does pdf.js where it draws on the main thread: a
+ * slide that began to draw before the pen came down calls the core again only after the lift
+ * (review of PR #100, finding 8: ten `blob.read` calls during one stroke), and then arrives.
+ */
+export function slidePictures(
+  penUp: () => Promise<void> = () => app.pen.up(),
+  core: Backend = app.core,
+): {
+  source: BackdropSource;
+  close(): void;
+} {
   const open = new Map<string, Promise<PdfDocument>>();
+  /** How often in a row pdf.js failed to draw a slide. */
+  const drawFailed = new Map<string, number>();
   let closed = false;
 
   const documentOf = (blob: string): Promise<PdfDocument> => {
@@ -50,7 +88,9 @@ export function slidePictures(): { source: BackdropSource; close(): void } {
       open.set(blob, doc);
       return doc;
     }
-    doc = blobSource(blob).then((source) => PdfDocument.open(source));
+    doc = blobSource(blob, core, penUp).then((source) =>
+      PdfDocument.open(source, { ready: penUp }),
+    );
     open.set(blob, doc);
     doc.catch(() => open.delete(blob));
     while (open.size > OPEN_MAX) {
@@ -67,8 +107,39 @@ export function slidePictures(): { source: BackdropSource; close(): void } {
     const at = key.lastIndexOf('#');
     const blob = key.slice(0, at);
     const page = Number(key.slice(at + 1));
-    const doc = await documentOf(blob);
-    return doc.render(page, width, signal);
+    const opening = documentOf(blob);
+    /** The document saw a failed read and is of no use any more: the next try opens it afresh. */
+    const forget = () => {
+      if (open.get(blob) === opening) open.delete(blob);
+      void opening.then((d) => d.close()).catch(() => {});
+    };
+    let doc: PdfDocument;
+    try {
+      doc = await opening;
+    } catch (error) {
+      // The file itself is at fault: asking again cannot help. Anything else may pass (the
+      // core was busy): the engine asks again.
+      if (error instanceof PdfOpenError && error.permanent) throw new SlideGone(error);
+      throw error;
+    }
+    try {
+      const picture = await doc.render(page, width, signal);
+      drawFailed.delete(key);
+      return picture;
+    } catch (error) {
+      if (signal.aborted || closed) throw error;
+      if (error instanceof PdfOpenError) {
+        // A read of the file failed while the page was drawn.
+        forget();
+        throw error;
+      }
+      // pdf.js could not draw the page. That may be the page, for good, or something that
+      // passes (its worker went away with another PDF): a few tries tell.
+      const failures = (drawFailed.get(key) ?? 0) + 1;
+      drawFailed.set(key, failures);
+      if (failures >= DRAW_TRIES) throw new SlideGone(error);
+      throw error;
+    }
   };
 
   return {
