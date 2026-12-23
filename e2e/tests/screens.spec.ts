@@ -304,6 +304,7 @@ test.describe('Einstellungen at 800 × 1280', () => {
     // sub-heading over Stift and Textmarker went in bar round 2 of 20 December 2026; Gesten keeps
     // its label as close as a field label to its control.
     await page.goto('/?mock=demo#/settings');
+    await expect(page.getByRole('heading', { name: 'Gesten' })).toBeVisible();
     const gap = await page.evaluate(() => {
       const gestures = document.querySelector('.settings h3');
       const label = document.querySelector('.rows .text');
