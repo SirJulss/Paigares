@@ -56,18 +56,18 @@ test.describe('an alternative (finding 1)', () => {
     const lecture = await openLectureToCheck(page);
     await openPanel(page);
     const before = await toCheckOf(page, lecture);
-    await firstToCheck(page);
+    // In the document; in the check list the next entry opens (the second rating, below).
+    const shared = panelOf(page).locator('li[data-status="uncertain"]', { hasText: '3)' }).first();
+    await shared.locator('button[data-block]').click();
     const box = await open(page).locator('[data-action="block.alt"]').first().boundingBox();
     if (!box) throw new Error('no alternative');
     const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
     await page.mouse.click(x, y);
     await expect.poll(() => toCheckOf(page, lecture)).toBeLessThan(before);
     await page.waitForTimeout(150);
+    // The replaced reading can stand under the finger now: it takes no tap yet.
     await page.mouse.click(x, y);
     await page.waitForTimeout(900);
-    // A third tap much later finds the reading it chose there, never the one it replaced.
-    await page.mouse.click(x, y);
-    await page.waitForTimeout(300);
     const saved = await corrected(page, lecture);
     expect(saved.length).toBeGreaterThan(0);
     expect([...new Set(saved)]).toEqual(['\\delta(q_0, \\varepsilon) = q_0']);
@@ -213,7 +213,7 @@ test('a drawing offers only "Lesen als…" (finding 5)', async ({ page }) => {
   await expect(drawing.getByRole('textbox')).toHaveCount(0);
   // Read as a formula it is a block like any other.
   await drawing.locator('[data-action="block.readAs"]').click();
-  await page.getByRole('menuitemcheckbox', { name: 'Formel' }).click();
+  await page.getByRole('menuitemradio', { name: 'Formel' }).click();
   await expect(open(page).locator('[data-action="block.edit"]')).toBeVisible();
 });
 
@@ -281,7 +281,7 @@ test('the offer of the same fix goes with the correction it belongs to (finding 
   const lecture = await openLectureToCheck(page);
   await openPanel(page);
   const before = await toCheckOf(page, lecture);
-  const shared = panelOf(page).locator('li[data-status="uncertain"]', { hasText: '3' }).first();
+  const shared = panelOf(page).locator('li[data-status="uncertain"]', { hasText: '3)' }).first();
   await shared.locator('button[data-block]').click();
   await open(page).locator('[data-action="block.alt"]').first().click();
   const offer = panelOf(page).locator('[data-action="block.sameFix"]');
@@ -328,7 +328,7 @@ test('code is read and written as code (finding 11)', async ({ page }) => {
   await openPanel(page);
   await block(page, 4).click();
   await open(page).locator('[data-action="block.readAs"]').click();
-  await page.getByRole('menuitemcheckbox', { name: 'Code' }).click();
+  await page.getByRole('menuitemradio', { name: 'Code' }).click();
   await editing(page).click();
   await field(page).fill('for f in *; do\n  echo $f\ndone');
   await field(page).press('Enter');
@@ -377,4 +377,336 @@ test('the ink crops follow the theme (finding 16)', async ({ page }) => {
   expect(await paper()).toBeGreaterThan(200);
   await page.emulateMedia({ colorScheme: 'dark' });
   await expect.poll(paper).toBeLessThan(100);
+});
+
+/** What a closed entry of the check list says about its decision. */
+const saidBy = (page: Page, text: string) =>
+  panelOf(page).locator('ul.blocks > li:not(.expanded)', { hasText: text });
+
+/** Whether the whole of `el` is inside the part of the panel that scrolls. */
+const inPanel = (el: ReturnType<typeof open>) =>
+  el.evaluate((node) => {
+    const box = node.getBoundingClientRect();
+    const view = node.closest('.scroll')?.getBoundingClientRect();
+    return view !== undefined && box.top >= view.top - 1 && box.bottom <= view.bottom + 1;
+  });
+
+test.describe('the second rating of 23 December 2026', () => {
+  test('beside the page an entry for three places shows the handwriting of all three', async ({
+    page,
+  }) => {
+    await openLectureToCheck(page);
+    await openPanel(page);
+    await firstToCheck(page);
+    await expect(open(page).locator('.where')).toContainText('3×');
+    const crops = open(page).locator('.source canvas.crop');
+    await expect(crops).toHaveCount(3);
+    for (const crop of await crops.all()) await expect(crop).toHaveAttribute('data-painted', '');
+    // Also while the source is edited: it is saved for all three.
+    await editing(page).click();
+    await expect(crops).toHaveCount(3);
+    await field(page).press('Escape');
+    // An entry with one place has it marked on the page and shows no second picture of it.
+    await block(page, 1).click();
+    await expect(open(page).locator('.where')).not.toContainText('×');
+    await expect(open(page).locator('.source')).toHaveCount(0);
+  });
+
+  test('a decision goes on to the next open entry, with the focus, until none is left', async ({
+    page,
+  }) => {
+    const lecture = await openLectureToCheck(page);
+    await openPanel(page);
+    await firstToCheck(page);
+    const entries = panelOf(page).locator('ul.blocks > li');
+    const count = await entries.count();
+    // Beside it the next one waits: it opens, and the decided one is one line.
+    await page.keyboard.press('1');
+    const decided = saidBy(page, '3 Lesarten korrigiert.');
+    await expect(decided).toHaveCount(1);
+    await expect(decided.locator('.katex')).toHaveCount(0);
+    expect((await decided.boundingBox())?.height).toBeLessThanOrEqual(48);
+    await expect(entries.nth(1)).toHaveClass(/expanded/);
+    await expect(entries.nth(1).locator('button[data-block]')).toBeFocused();
+    await expect(page.locator('.mark')).toBeVisible();
+    // The rest one by one, with the keyboard alone.
+    for (let n = 1; n < count; n++) {
+      await expect(open(page)).toHaveCount(1);
+      await expect(entries.nth(n)).toHaveClass(/expanded/);
+      await expect(entries.nth(n).locator('button[data-block]')).toBeFocused();
+      await expect.poll(() => inPanel(open(page))).toBe(true);
+      await page.waitForTimeout(650);
+      const left = await toCheckOf(page, lecture);
+      await open(page).locator('[data-action="block.confirm"]').focus();
+      await page.keyboard.press('Enter');
+      await expect.poll(() => toCheckOf(page, lecture)).toBe(left - 1);
+    }
+    await expect(open(page)).toHaveCount(0);
+    await expect(page.locator('.mark')).toHaveCount(0);
+    await expect(saidBy(page, 'Lesart bestätigt.')).toHaveCount(count - 1);
+    await expect(panelOf(page).getByText('Nichts mehr zu prüfen.')).toBeInViewport();
+    await expect(entries.nth(count - 1).locator('button[data-block]')).toBeFocused();
+  });
+
+  test('Rückgängig brings the decided entry back open', async ({ page }) => {
+    const lecture = await openLectureToCheck(page);
+    await openPanel(page);
+    const before = await toCheckOf(page, lecture);
+    await panelOf(page).locator('[data-action="typeset.check"]').click();
+    const entries = panelOf(page).locator('ul.blocks > li');
+    await block(page, 1).click();
+    await open(page).locator('[data-action="block.confirm"]').click();
+    await expect(entries.nth(2)).toHaveClass(/expanded/);
+    await expect(saidBy(page, 'Lesart bestätigt.')).toHaveCount(1);
+    await page.keyboard.press('Control+z');
+    await expect.poll(() => toCheckOf(page, lecture)).toBe(before);
+    await expect(saidBy(page, 'Lesart bestätigt.')).toHaveCount(0);
+    await expect(open(page)).toHaveCount(1);
+    await expect(entries.nth(1)).toHaveClass(/expanded/);
+    await expect(open(page).locator('[data-action="block.confirm"]')).toBeVisible();
+    await expect(open(page).locator('button[data-block]')).toBeFocused();
+  });
+
+  test('a decision for three places comes back step by step, open each time', async ({ page }) => {
+    const lecture = await openLectureToCheck(page);
+    await openPanel(page);
+    const before = await toCheckOf(page, lecture);
+    await firstToCheck(page);
+    await page.keyboard.press('1');
+    await expect(saidBy(page, '3 Lesarten korrigiert.')).toHaveCount(1);
+    // The core's step for the two others, then the one that was tapped.
+    await page.keyboard.press('Control+z');
+    await expect(open(page).locator('.where')).toContainText('2×');
+    await expect(saidBy(page, 'Lesart korrigiert.')).toHaveCount(1);
+    await page.keyboard.press('Control+z');
+    await expect(open(page).locator('.where')).toContainText('3×');
+    await expect(open(page)).toHaveCount(1);
+    await expect(panelOf(page).locator('ul.blocks')).not.toContainText('korrigiert');
+    expect(await toCheckOf(page, lecture)).toBe(before);
+  });
+
+  test('in the check list the same fix is offered under the decided entry', async ({ page }) => {
+    await openLectureToCheck(page);
+    await openPanel(page);
+    await firstToCheck(page);
+    // Another lecture of the course has the same wrong reading once more.
+    await page.evaluate((name) => {
+      const api = (globalThis as unknown as Record<string, Mock>)[name];
+      if (!api) throw new Error('no mock');
+      const call = api.call.bind(api);
+      api.call = async (op, args) => {
+        const answer = await call(op, args);
+        if (op !== 'reading.correct') return answer;
+        const done = answer as { same_count: number };
+        return { ...done, same_count: done.same_count + 1 };
+      };
+    }, mockOf);
+    await open(page).locator('[data-action="block.alt"]').first().click();
+    const decided = saidBy(page, '3 Lesarten korrigiert.');
+    const offer = decided.locator('[data-action="block.sameFix"]');
+    await expect(offer).toHaveText('Auch die gleiche im Kurs korrigieren');
+    await expect(offer).toBeInViewport({ ratio: 1 });
+    await expect(panelOf(page).locator('ul.blocks > li').nth(1)).toHaveClass(/expanded/);
+    await page.waitForTimeout(700);
+    await probe(page);
+    await offer.click();
+    await expect(offer).toHaveCount(0);
+    expect((await calls(page)).map((c) => c.op)).toContain('reading.correct_same');
+  });
+
+  test('a double tap decides one entry of the check list, not two', async ({ page }) => {
+    const lecture = await openLectureToCheck(page);
+    await openPanel(page);
+    const before = await toCheckOf(page, lecture);
+    await panelOf(page).locator('[data-action="typeset.check"]').click();
+    await block(page, 1).click();
+    const box = await open(page).locator('[data-action="block.confirm"]').boundingBox();
+    if (!box) throw new Error('no "Stimmt so"');
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    await page.mouse.click(x, y);
+    await expect(saidBy(page, 'Lesart bestätigt.')).toHaveCount(1);
+    const next = await open(page).getAttribute('data-key');
+    // The second tap anywhere in the list that moved on: on the entry that opened, too.
+    await page.mouse.click(x, y);
+    await open(page).evaluate((el) => {
+      for (const id of ['block.confirm', 'block.edit']) {
+        el.querySelector<HTMLElement>(`[data-action="${id}"]`)?.click();
+      }
+    });
+    await page.waitForTimeout(300);
+    expect(await toCheckOf(page, lecture)).toBe(before - 1);
+    await expect(open(page)).toHaveAttribute('data-key', next ?? '');
+    await expect(field(page)).toHaveCount(0);
+  });
+
+  test('the check list goes on only once the pen is up', async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'pen input through CDP');
+    await openLectureToCheck(page);
+    await openPanel(page);
+    await firstToCheck(page);
+    const cdp = await page.context().newCDPSession(page);
+    const stage = await page.locator('.stage').boundingBox();
+    if (!stage) throw new Error('no stage');
+    await probe(page, { slow: { 'reading.correct': 300 } });
+    await open(page).locator('[data-action="block.alt"]').first().click();
+    await hold(page, cdp, stage.x + 60, stage.y + stage.height - 80, 900);
+    expect(await mutations(page)).toEqual([]);
+    await expect(saidBy(page, '3 Lesarten korrigiert.')).toHaveCount(1);
+    await expect(panelOf(page).locator('ul.blocks > li').nth(1)).toHaveClass(/expanded/);
+  });
+
+  test('outside the check list the decided block stays open', async ({ page }) => {
+    await openLectureToCheck(page);
+    await openPanel(page);
+    const shared = panelOf(page).locator('li[data-status="uncertain"]', { hasText: '3)' }).first();
+    const key = await shared.getAttribute('data-key');
+    await shared.locator('button[data-block]').click();
+    await open(page).locator('[data-action="block.confirm"]').click();
+    await expect(open(page).locator('.settled')).toHaveText('Lesart bestätigt.');
+    await page.waitForTimeout(700);
+    await expect(open(page)).toHaveAttribute('data-key', key ?? '');
+  });
+
+  test('"Andere Lesarten" holds the others alone, the replaced one at its end', async ({
+    page,
+  }) => {
+    await openLectureToCheck(page);
+    await openPanel(page);
+    const shared = panelOf(page).locator('li[data-status="uncertain"]', { hasText: '3)' }).first();
+    await shared.locator('button[data-block]').click();
+    const rows = open(page).locator('[data-action="block.alt"]');
+    const tex = (within: ReturnType<typeof open>) =>
+      within.locator('annotation').evaluateAll((all) =>
+        // The formula alone, without the class of its uncertain part.
+        all.map((a) => (a.textContent ?? '').trim().replace(/\\htmlClass\{[\w-]+\}\{(.)\}/g, '$1')),
+      );
+    const reading = open(page).locator('.reading');
+    const [replaced] = await tex(reading);
+    const offered = await tex(rows);
+    await rows.first().click();
+    await expect.poll(() => tex(reading)).toEqual([offered[0]]);
+    expect(await tex(rows)).toEqual([...offered.slice(1), replaced]);
+    await expect(open(page).getByText('Andere Lesarten')).toBeVisible();
+  });
+
+  test('the offer of the same fix stands under what was done, on one line on a phone', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 412, height: 915 });
+    await openLectureToCheck(page);
+    await openPanel(page);
+    const shared = panelOf(page).locator('li[data-status="uncertain"]', { hasText: '3)' }).first();
+    await shared.locator('button[data-block]').click();
+    await open(page).locator('[data-action="block.alt"]').first().click();
+    const offer = open(page).locator('[data-action="block.sameFix"]');
+    await expect(offer).toHaveText('Auch 2 gleiche im Kurs korrigieren');
+    const box = await offer.boundingBox();
+    const said = await open(page).locator('.settled').boundingBox();
+    const others = await open(page).locator('.alts').boundingBox();
+    expect(box?.height).toBeLessThanOrEqual(48);
+    expect(box?.y).toBeGreaterThanOrEqual((said?.y ?? 0) + (said?.height ?? 0));
+    expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(others?.y ?? 0);
+  });
+
+  test('editing a reading that cannot be set: no line under the ink, no gap, one frame', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 412, height: 915 });
+    await openLectureToCheck(page, 'mock=latex-invalid');
+    await openPanel(page);
+    await firstToCheck(page);
+    const frame = () =>
+      open(page).evaluate((el) => {
+        const { outlineStyle, outlineWidth, outlineColor } = getComputedStyle(el);
+        return [outlineStyle, outlineWidth, outlineColor].join(' ');
+      });
+    const opened = await frame();
+    await editing(page).click();
+    await field(page).press('Enter');
+    const message = open(page).locator('.edit [role="alert"]');
+    await expect(message).toBeVisible();
+    const lines = await open(page)
+      .locator('.source canvas')
+      .evaluateAll((all) => all.map((c) => getComputedStyle(c).borderBottomWidth));
+    expect(lines).toEqual(['0px']);
+    const [said, save] = [
+      await message.boundingBox(),
+      await open(page).locator('[data-action="block.accept"]').boundingBox(),
+    ];
+    expect((save?.y ?? 0) - ((said?.y ?? 0) + (said?.height ?? 0))).toBeLessThanOrEqual(12);
+    expect(await frame()).toBe(opened);
+  });
+
+  test('"Lesen als…" is one choice: one tick, and the words start at the edge', async ({
+    page,
+  }) => {
+    await openLectureToCheck(page);
+    await openPanel(page);
+    await block(page, 4).click();
+    await open(page).locator('[data-action="block.readAs"]').click();
+    const menu = page.getByRole('menu', { name: 'Lesen als…' });
+    await expect(menu.getByRole('menuitemcheckbox')).toHaveCount(0);
+    const kinds = menu.getByRole('menuitemradio');
+    await expect(kinds).toHaveCount(9);
+    await expect(menu.getByRole('menuitemradio', { checked: true })).toHaveCount(1);
+    await expect(menu.locator('svg')).toHaveCount(1);
+    const chosen = menu.getByRole('menuitemradio', { checked: true });
+    await expect(chosen.locator('svg')).toHaveCount(1);
+    const inset = await kinds.first().evaluate((el) => {
+      const text = el.querySelector('.text')?.getBoundingClientRect();
+      return (text?.left ?? 0) - el.getBoundingClientRect().left;
+    });
+    expect(inset).toBeLessThanOrEqual(16);
+  });
+
+  for (const [width, height, touch] of [
+    [800, 1280, true],
+    [1920, 1080, true],
+    [1280, 800, false],
+  ] as const) {
+    test(`${width} × ${height}: text, slides, field and the open block share one right edge`, async ({
+      browser,
+    }) => {
+      const context = await browser.newContext({
+        locale: 'de-DE',
+        viewport: { width, height },
+        hasTouch: touch,
+        baseURL: test.info().project.use.baseURL ?? '',
+      });
+      const page = await context.newPage();
+      await openLectureToCheck(page);
+      await page.evaluate((name) => {
+        const api = (globalThis as unknown as Record<string, unknown>)[name] as {
+          dropPdf(name: string, bytes: Uint8Array): string;
+          demoPdf(pages: number): Uint8Array;
+        };
+        api.dropPdf('Folien.pdf', api.demoPdf(2));
+      }, mockOf);
+      await expect(page.locator('.toast')).toContainText('2 Seiten eingefügt', {
+        timeout: 15_000,
+      });
+      await openPanel(page);
+      await panelOf(page).locator('li[data-status="uncertain"] button').first().click();
+      await editing(page).click();
+      const edges = (selector: string) =>
+        panelOf(page)
+          .locator(selector)
+          .first()
+          .evaluate((el) => {
+            const { left, right } = el.getBoundingClientRect();
+            return { left: Math.round(left), right: Math.round(right) };
+          });
+      const text = await edges('li:not(.expanded) .typeset');
+      expect(await edges('canvas.slide')).toEqual(text);
+      expect(await edges('textarea')).toEqual(text);
+      // The open block grows into the margin on both sides alike.
+      const card = await edges('li.expanded');
+      expect(card.right - text.right).toBe(text.left - card.left);
+      // And the column has the same room on both sides of the panel (its line is on the left).
+      const panel = await panelOf(page).boundingBox();
+      const room = (panel?.x ?? 0) + (panel?.width ?? 0) - text.right;
+      expect(Math.abs(room - (text.left - (panel?.x ?? 0)))).toBeLessThanOrEqual(2);
+      await context.close();
+    });
+  }
 });

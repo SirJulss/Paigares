@@ -521,8 +521,8 @@
       "declarations": ["input count", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "Also fix the identical reading in this course",
-        "countPlural=other": "Also fix the {count} identical readings in this course"
+        "countPlural=one": "Also fix the identical one in this course",
+        "countPlural=other": "Also fix {count} identical ones in this course"
       }
     }
   ],

@@ -219,30 +219,20 @@ export function heldEntries(
   return [...kept, ...checkEntries(checkList(blocks).filter((b) => !known.has(idOf(b))))];
 }
 
-/** A reading to choose: its text, and whether the block shows it now. */
-export interface Choice {
-  text: string;
-  chosen: boolean;
-}
-
 /**
- * The readings an open block offers. Before a choice these are its alternatives. After one the
- * list keeps its order (`order`, the texts as they stood when the finger chose): the chosen one
- * stays where it was tapped and is marked, and the reading it replaced joins at the end, so no
- * second tap can bring it back (review of 23 December 2026).
+ * The other readings an open block offers, never the one it shows. Before a choice these are its
+ * alternatives. After one the rest keep their order (`order`, the texts as they stood when the
+ * finger chose) and the reading that was replaced joins them at the end.
  */
 export function choicesOf(
   alts: readonly string[],
   shown: string,
   order: readonly string[] | undefined,
-): Choice[] {
-  if (!order) return alts.map((text) => ({ text, chosen: false }));
-  const now = shown.trim();
-  const kept = order
-    .filter((text) => text.trim() === now || alts.includes(text))
-    .map((text) => ({ text, chosen: text.trim() === now }));
-  const added = alts.filter((text) => !order.includes(text));
-  return [...kept, ...added.map((text) => ({ text, chosen: false }))];
+): string[] {
+  const others = alts.filter((text) => text.trim() !== shown.trim());
+  if (!order) return others;
+  const kept = order.filter((text) => others.includes(text));
+  return [...kept, ...others.filter((text) => !kept.includes(text))];
 }
 
 /** The stroke a `reading.*` command names the block by: its smallest member stroke. */

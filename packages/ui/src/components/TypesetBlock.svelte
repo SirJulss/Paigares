@@ -11,7 +11,8 @@
   Every handwritten line is a block of its own (docs/api/test3.md §2). Lines that go on with one
   paragraph (`paragraphsOf`) are set as one paragraph here: the tap opens the line under the pen,
   which is then marked inside the paragraph, with its tools below. In the check list one entry can
-  stand for several identical readings (`same`).
+  stand for several identical readings (`same`): open, it shows the handwriting of each. A decided
+  entry closes to one line that says what was done (`done`).
 
   A slide is a figure: the PDF page with the page's ink over it, and nothing to correct.
 
@@ -39,7 +40,6 @@
     slideOf,
     sourceKind,
     typable,
-    type Choice,
     type Crop,
   } from '../lib/typeset';
   import Button from './Button.svelte';
@@ -57,14 +57,16 @@
     selected: ReadonlySet<string>;
     /** Changes with the ink of the page: a slide is painted again with it. */
     ink: string;
-    /** The page is not beside the panel: an open block shows its handwriting itself. */
+    /** The page is not beside the panel: an open block always shows its handwriting itself. */
     alone: boolean;
     /** The student may correct (not a viewer). */
     canWrite: boolean;
     /** The other readings of the open block, in the order they stand in. */
-    choices: readonly Choice[];
+    choices: readonly string[];
     /** What was just decided about this block, said where "Stimmt so" stood. */
     settled: string | undefined;
+    /** In the check list: what was decided about this entry, all that is left of it once closed. */
+    done: string | undefined;
     /** Blocks of the course with the same wrong reading, after a correction here. */
     offer: number;
     /** A short note under the actions, such as a reading that changed meanwhile. */
@@ -96,6 +98,7 @@
     canWrite,
     choices,
     settled,
+    done,
     offer,
     notice,
     gate,
@@ -126,6 +129,8 @@
   }
   /** Page units to CSS px of the ink crop: about the size of the typeset text. */
   const CROP_SCALE = 0.6;
+  /** How wide a crop may be, in CSS px: a slide is a figure as wide as the text. */
+  const widest = (b: Block) => (slideOf(b) ? undefined : cropRect(b).w * CROP_SCALE);
   /** Room around the strokes in the crop, page units. */
   const CROP_PAD = 8;
 
@@ -142,10 +147,17 @@
   const draft = $derived(open && drafts.of(idOf(open)));
   const editing = $derived(draft !== undefined && canWrite);
   const waiting = $derived(!expanded && lines.some((l) => drafts.changed(idOf(l))));
-  /** The handwriting an open block shows over its reading, when the page is not beside it. */
-  const beside = $derived(
-    alone && expanded && !slide && (!ink || editing) ? (same.length > 1 ? same : [block]) : [],
-  );
+  /**
+   * The handwriting an open block shows over its reading: every place of an entry that stands for
+   * several, because the page marks only one; else its own where the page is not beside it.
+   */
+  const beside = $derived.by((): readonly Block[] => {
+    if (!expanded || slide) return [];
+    if (same.length > 1) return same;
+    return alone && (!ink || editing) ? [block] : [];
+  });
+  /** A decided entry of the check list, closed: one line. */
+  const said = $derived(expanded ? undefined : done);
   const pages = $derived([...new Set(same.map((b) => b.page_number))]);
   const RUN_IN: Partial<Record<BlockType, () => string>> = {
     definition: m.block_type_definition,
@@ -371,7 +383,7 @@
       const background = slideOf(b);
       const rect = cropRect(b);
       const room = canvas.parentElement?.clientWidth ?? rect.w;
-      const width = Math.max(1, Math.min(room, rect.w * CROP_SCALE));
+      const width = Math.max(1, Math.min(room, widest(b) ?? room));
       void painter(b.page, rect, width * (devicePixelRatio || 1), background).then(
         async (image) => {
           await gate.up();
@@ -412,21 +424,34 @@
   }
 </script>
 
-{#snippet picture(of: Block, label: string)}
+{#snippet picture(of: Block, label: string, rejected = false)}
   {@const rect = cropRect(of)}
+  {@const limit = widest(of)}
   <span class="ink-wrap" role="img" aria-label={label}>
     <canvas
       use:paintCrop={{ block: of, crop, ink: slide ? pageInk : '' }}
-      class={['crop', of.status === 'parse_error' && 'bad', slide && 'slide']}
+      class={['crop', rejected && 'bad', slide && 'slide']}
       aria-hidden="true"
       style:aspect-ratio="{rect.w} / {rect.h}"
-      style:max-width="{rect.w * CROP_SCALE}px"
+      style:max-width={limit === undefined ? undefined : `${limit}px`}
     ></canvas>
     {#if of.status === 'reading'}
       <span class="dot" aria-hidden="true"></span>
       <span class="visually-hidden">{m.block_reading()}</span>
     {/if}
   </span>
+{/snippet}
+
+{#snippet sameFix()}
+  <Button
+    variant="secondary"
+    data-action="block.sameFix"
+    data-place="context"
+    data-answer
+    onclick={onsamefix}
+  >
+    {m.same_fix_offer({ count: offer })}
+  </Button>
 {/snippet}
 
 <li
@@ -447,7 +472,7 @@
   <button
     bind:this={face}
     type="button"
-    class={['face', { hidden: editing && !flows }]}
+    class={['face', { hidden: editing && !flows, said }]}
     aria-expanded={slide ? undefined : expanded}
     aria-pressed={slide ? expanded : undefined}
     aria-controls={expanded && !slide ? `${uid}-tools` : undefined}
@@ -456,14 +481,17 @@
     onclick={(event) => ontoggle(lineOf(event))}
   >
     {#if same.length > 0}
-      <!-- Where an entry of the check list stands, and for how many identical readings. -->
+      <!-- Where an entry of the check list stands, and for how many identical readings, or what
+           was decided about them. -->
       <span class="where">
         <span>
           {pages.length > 1
             ? m.typeset_on_pages({ pages: pages.join(', ') })
             : m.page_number({ number: pages[0] ?? 1 })}
         </span>
-        {#if same.length > 1}
+        {#if said}
+          <span class="verdict-said"><Icon name="check" size="menu" />{said}</span>
+        {:else if same.length > 1}
           <span aria-hidden="true">{same.length}×</span>
           <span class="visually-hidden">{m.typeset_same_readings({ count: same.length })}</span>
         {/if}
@@ -471,9 +499,9 @@
     {/if}
     {#if slide}
       {@render picture(block, m.block_slide({ number: slide.page }))}
-    {:else if ink}
-      {@render picture(block, m.block_ink())}
-    {:else}
+    {:else if ink && !said}
+      {@render picture(block, m.block_ink(), block.status === 'parse_error')}
+    {:else if !said}
       <span class={['typeset', head === 'heading' && 'heading']}>
         {#if runIn}<strong class="run-in">{runIn}.</strong>{/if}
         {#each lines as line, i (line.key)}
@@ -491,6 +519,9 @@
     {/if}
     {#if waiting}<span class="waiting">{m.block_draft()}</span>{/if}
   </button>
+  {#if !expanded && offer > 0}
+    <div class="after">{@render sameFix()}</div>
+  {/if}
 
   {#if expanded && !slide}
     <div class="tools" id="{uid}-tools">
@@ -556,7 +587,8 @@
         </div>
       {:else if canWrite && typable(block)}
         <!-- "Stimmt so" belongs to the reading above it. Its row stays when it has been pressed,
-             or another reading chosen, so nothing below moves under the finger. -->
+             or another reading chosen, and says what was done; the offer to do the same elsewhere
+             belongs to it. -->
         {#if settled}
           <p class="settled"><Icon name="check" size="menu" />{settled}</p>
         {:else if confirmable(block)}
@@ -572,27 +604,28 @@
             </Button>
           </div>
         {/if}
+        {#if offer > 0}
+          <div>{@render sameFix()}</div>
+        {/if}
         {#if choices.length > 0}
           <div class="alts" role="group" aria-labelledby="{uid}-alts">
             <p class="alts-label" id="{uid}-alts">{m.block_alternatives()}</p>
             <div class="list">
-              {#each choices as choice, i (choice.text)}
+              {#each choices as choice, i (choice)}
                 <button
                   type="button"
-                  class={['choice', { chosen: choice.chosen }]}
+                  class="choice"
                   data-action="block.alt"
                   data-place="context"
-                  aria-pressed={choice.chosen}
                   aria-keyshortcuts={i < 3 ? String(i + 1) : undefined}
-                  onclick={() => onalt(choice.text)}
+                  onclick={() => onalt(choice)}
                 >
                   <!-- Its number, as the keys count: a name also where MathML is not read out. -->
                   <span class="visually-hidden">{i + 1}.</span>
                   <span
                     class={['choice-text', { code: kind === 'code' }]}
-                    use:typeset={{ source: choice.text, kind }}
+                    use:typeset={{ source: choice, kind }}
                   ></span>
-                  {#if choice.chosen}<Icon name="check" size="menu" />{/if}
                 </button>
               {/each}
             </div>
@@ -634,18 +667,6 @@
       {/if}
       {#if notice}
         <p class="error" role="alert" data-answer>{notice}</p>
-      {/if}
-      {#if offer > 0 && !editing}
-        <button
-          type="button"
-          class="offer"
-          data-action="block.sameFix"
-          data-place="context"
-          data-answer
-          onclick={onsamefix}
-        >
-          {m.same_fix_offer({ count: offer })}
-        </button>
       {/if}
     </div>
   {/if}
@@ -694,11 +715,6 @@
     outline-offset: 0;
   }
 
-  /* While the field is open its own frame is the only one. */
-  .editing {
-    outline: none;
-  }
-
   /* An entry of the check list: its page, and how often the same reading stands. */
   .where {
     display: flex;
@@ -707,13 +723,32 @@
     font: var(--type-secondary);
   }
 
+  /* A decided entry: this line is all of it, in the middle of its target. */
+  .face.said {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    column-gap: var(--space-12);
+  }
+
+  .verdict-said {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-4);
+  }
+
+  .after {
+    padding: 0 var(--space-12) var(--space-8);
+  }
+
   .waiting {
     display: block;
     color: var(--text-muted);
     font: var(--type-secondary);
   }
 
-  /* The handwriting over an open reading, where the page is not beside it. */
+  /* The handwriting over an open reading: where the page is not beside it, or marks one place of
+     several. */
   .source {
     display: grid;
     gap: var(--space-8);
@@ -819,7 +854,6 @@
     gap: var(--space-4);
   }
 
-  /* One frame: the field's border, which turns into the accent frame of an open block. */
   .field {
     width: 100%;
     max-height: calc(var(--type-code-line) * 12);
@@ -833,21 +867,24 @@
     resize: none;
   }
 
+  /* The open block keeps its frame around it, so the field's own turns into one accent line. */
   .field:focus {
     border-color: var(--accent);
-    outline: 1px solid var(--accent);
-    outline-offset: 0;
+    outline: none;
   }
 
   .field[aria-invalid='true'] {
     border-color: var(--danger);
-    outline-color: var(--danger);
   }
 
   .preview {
-    min-height: var(--space-24);
     overflow-x: auto;
     color: var(--pv-text);
+  }
+
+  /* Nothing could be set yet: no gap between the message and the buttons. */
+  .preview:has(> span:empty) {
+    display: none;
   }
 
   .verdict,
@@ -873,18 +910,18 @@
     font: var(--type-secondary);
   }
 
-  /* The other readings are a list to choose from: one surface, a row per reading in the type of
-     the document, no frames, so they never look like the action buttons below. */
+  /* The other readings are a list to choose from: one framed box with a row per reading in the
+     type of the document. The frame says on touch, too, that the rows can be pressed, and the
+     full width that they are not the action buttons below. */
   .list {
     overflow: hidden;
+    border: 1px solid var(--border-strong);
     border-radius: var(--radius-control);
-    background: var(--surface);
   }
 
   .choice {
     display: flex;
     align-items: center;
-    justify-content: space-between;
     gap: var(--space-12);
     width: 100%;
     min-height: var(--size-target);
@@ -899,7 +936,7 @@
   }
 
   .choice + .choice {
-    border-top: 1px solid var(--border);
+    border-top: 1px solid var(--border-strong);
   }
 
   .choice-text {
@@ -908,23 +945,17 @@
     overflow-y: hidden;
   }
 
-  .choice.chosen {
-    background: var(--accent-soft);
-    color: var(--accent);
-    cursor: default;
-  }
-
   .choice:focus-visible {
     outline-offset: calc(var(--focus-width) * -1);
   }
 
   @media (hover: hover) and (pointer: fine) {
-    .choice:not(.chosen):hover {
+    .choice:hover {
       background: var(--hover-overlay);
     }
   }
 
-  .choice:not(.chosen):active {
+  .choice:active {
     background: var(--pressed-overlay);
   }
 
@@ -932,18 +963,5 @@
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-8);
-  }
-
-  .offer {
-    min-height: var(--size-target);
-    margin: 0;
-    border: 0;
-    border-radius: var(--radius-control);
-    padding: 0 var(--space-12);
-    background: var(--accent-soft);
-    color: var(--accent);
-    font: var(--type-label);
-    text-align: start;
-    cursor: pointer;
   }
 </style>

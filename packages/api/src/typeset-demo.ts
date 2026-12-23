@@ -189,8 +189,8 @@ const READINGS: Readonly<Record<Language, readonly CannedReading[]>> = {
 };
 
 /**
- * The wrong reading several blocks of the demo share, so "Auch die gleichen Lesarten im Kurs
- * korrigieren" has something to offer: the model read an epsilon as a three.
+ * The wrong reading several blocks of the demo share, so "Auch 2 gleiche im Kurs korrigieren"
+ * has something to offer: the model read an epsilon as a three.
  */
 export const SAME_MISREADING: CannedReading = {
   block_type: 'math',
