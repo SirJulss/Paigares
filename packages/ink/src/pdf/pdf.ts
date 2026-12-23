@@ -41,6 +41,13 @@ export interface PdfSource {
 /** Bytes per range request (plan: 256 KiB pieces, also on Android). */
 export const PDF_CHUNK = 256 * 1024;
 
+/**
+ * The largest image of a PDF that is drawn, in pixels; pdf.js leaves out a larger one and draws
+ * the rest of the page. An A3 scan at 600 dpi has 70 million. Without a limit a small file could
+ * ask for gigabytes and end the window (security review of 23 December 2026).
+ */
+export const PDF_IMAGE_MAX = 72_000_000;
+
 /** A page's size as shown (crop box and rotation applied), in points. */
 export interface PdfPageSize {
   w: number;
@@ -242,6 +249,7 @@ export class PdfDocument {
       useSystemFonts: true,
       useWorkerFetch: false,
       stopAtErrors: false,
+      maxImageSize: PDF_IMAGE_MAX,
     });
     loading.task = task;
     signal?.addEventListener('abort', () => fail(signal.reason), { once: true });

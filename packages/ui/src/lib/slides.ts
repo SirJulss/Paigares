@@ -6,6 +6,7 @@
 import { LIMITS, type Backend, type Hash, type PageBackground } from '@paigares/api';
 import { PdfDocument, PdfOpenError, type BackdropSource, type PdfSource } from '@paigares/ink';
 import { app } from './app.svelte';
+import { drawGuard } from './draw-guard';
 
 /** PDFs kept open at once: a lecture usually shows one deck, rarely two. */
 const OPEN_MAX = 3;
@@ -123,6 +124,7 @@ export function slidePictures(
       if (error instanceof PdfOpenError && error.permanent) throw new SlideGone(error);
       throw error;
     }
+    if (!drawGuard.begin(key)) throw new SlideGone(new Error('drawing it ended the window'));
     try {
       const picture = await doc.render(page, width, signal);
       drawFailed.delete(key);
@@ -140,6 +142,8 @@ export function slidePictures(
       drawFailed.set(key, failures);
       if (failures >= DRAW_TRIES) throw new SlideGone(error);
       throw error;
+    } finally {
+      drawGuard.end(key);
     }
   };
 

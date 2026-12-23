@@ -4,6 +4,7 @@
 // and the lecture tiles, and a second deck that still draws in a worker. Chromium only where
 // the pen comes through CDP.
 
+import { deflateSync } from 'node:zlib';
 import { expect, test, type Page } from '@playwright/test';
 import { calls, count, dash, hold, newCourse, pagesOf, path, probe } from './editor-probe';
 
@@ -19,7 +20,6 @@ const toast = (page: Page) => page.locator('.toast');
 
 async function choosePdf(page: Page): Promise<void> {
   await page.locator('[data-action="insert.sheet"]').click();
-  await page.getByRole('menu').getByRole('menuitem', { name: /PDF…/ }).click();
 }
 
 async function stageOf(page: Page) {
@@ -37,6 +37,33 @@ function nextDeck(page: Page, pages: number, pad = 0, name = 'Folien.pdf'): Prom
     },
     [pages, pad, name] as const,
   );
+}
+
+/**
+ * One slide whose picture has `side` × `side` pixels, drawn before the teal band of the demo
+ * slides. Packed twice, 50 MB of picture are a file of a few hundred bytes.
+ */
+function hugeImagePdf(side: number): Uint8Array {
+  const packed = deflateSync(deflateSync(Buffer.alloc((side / 8) * side, 0xff)));
+  const content = `q 960 0 0 480 0 0 cm /Im1 Do Q q 0.18 0.44 0.42 rg 0 504 960 36 re f Q`;
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 960 540] /Resources << /XObject << /Im1 5 0 R >> >> /Contents 4 0 R >>',
+    `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
+    `<< /Type /XObject /Subtype /Image /Width ${side} /Height ${side} /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter [/FlateDecode /FlateDecode] /Length ${packed.length} >>\nstream\n${packed.toString('latin1')}\nendstream`,
+  ];
+  let body = '%PDF-1.7\n';
+  const offsets = objects.map((object, i) => {
+    const at = body.length;
+    body += `${i + 1} 0 obj\n${object}\nendobj\n`;
+    return at;
+  });
+  const xref = body.length;
+  body += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const at of offsets) body += `${String(at).padStart(10, '0')} 00000 n \n`;
+  body += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(body, 'latin1');
 }
 
 /** How many pixels of a part of the screen are dark: ink, on paper or on a slide's light part. */
@@ -204,6 +231,37 @@ test.describe('slides and the pen', () => {
     // main thread instead.
     expect(warnings).toEqual([]);
   });
+
+  // Security review of 23 December 2026: without a limit such a slide ended the window, and the
+  // app opened it again at the next start.
+  test('a slide with a picture too large for memory is drawn without the picture', async ({
+    page,
+  }) => {
+    const left: string[] = [];
+    page.on('console', (message) => {
+      if (/exceeded maximum allowed size/.test(message.text())) left.push(message.text());
+    });
+    await newCourse(page);
+    await page.evaluate(
+      (bytes) => {
+        const mock = (globalThis as unknown as { paigaresMock: Mock }).paigaresMock;
+        mock.chooseNext({ name: 'Riesig.pdf', bytes: new Uint8Array(bytes) });
+      },
+      [...hugeImagePdf(20_000)],
+    );
+    await choosePdf(page);
+    await expect(toast(page)).toContainText('1 Seite eingefügt', { timeout: 15_000 });
+    await toast(page).getByRole('button', { name: 'Öffnen' }).click();
+    const stage = await stageOf(page);
+    await expect
+      .poll(() => pixelAt(page, stage.x + stage.width / 2, stage.y + 10), { timeout: 15_000 })
+      .toEqual(BAND);
+    expect(left.length).toBeGreaterThan(0);
+    // Nothing of the guard against slides that end the window is left behind.
+    expect(await page.evaluate(() => Object.keys(localStorage))).not.toContainEqual(
+      expect.stringContaining('paigares-drawing:'),
+    );
+  });
 });
 
 test.describe('slides in the previews', () => {
@@ -258,7 +316,7 @@ test.describe('slides in the previews', () => {
     await choosePdf(page);
     await expect(toast(page)).toContainText('12 Seiten', { timeout: 15_000 });
     await page.locator('[data-action="nav.back"]').click();
-    await expect(page.locator('[data-action="lecture.start"]')).toBeVisible();
+    await expect(page.locator('[data-action="lecture.continue"]')).toBeVisible();
     await expect(page.locator('[data-thumb="ready"]').first()).toBeVisible({ timeout: 15_000 });
     await expect
       .poll(async () => (await topsOf(page, '[data-thumb="ready"] canvas')).some(isBand), {

@@ -290,7 +290,7 @@ test.describe('after the review', () => {
   }) => {
     await newCourse(page);
     await choosePdf(page);
-    await expect(toast(page)).toContainText('12 Seiten in Vorlesung 1', { timeout: 15_000 });
+    await expect(toast(page)).toContainText('12 Seiten eingefügt', { timeout: 15_000 });
     await choosePdf(page);
     await expect(toast(page)).toContainText('Diese PDF ist schon in Vorlesung 1.', {
       timeout: 15_000,
@@ -386,7 +386,7 @@ test.describe('writing while a PDF is saved', () => {
     await expect(card(page)).toHaveCount(0);
     await setFaults(page, {});
     await choosePdf(page);
-    await expect(toast(page)).toContainText('12 Seiten in Vorlesung 1', { timeout: 15_000 });
+    await expect(toast(page)).toContainText('12 Seiten eingefügt', { timeout: 15_000 });
     expect(await pagesOf(page)).toHaveLength(12);
   });
 
@@ -408,10 +408,10 @@ test.describe('writing while a PDF is saved', () => {
     await called(page, 'pdf.store');
     // Leave for the course and come back while the file is copied.
     await page.locator('[data-action="nav.back"]').click();
-    await expect(page.locator('[data-action="lecture.start"]')).toBeVisible();
+    await expect(page.locator('[data-action="lecture.continue"]')).toBeVisible();
     await page.goto(`/#/course/${course}/lecture/${section}`);
     await editorReady(page);
-    await expect(toast(page)).toContainText('12 Seiten in Vorlesung 1', { timeout: 15_000 });
+    await expect(toast(page)).toContainText('12 Seiten eingefügt', { timeout: 15_000 });
     // The editor that shows the lecture now has the slides: the paper grew by twelve pages
     // (the page written on, the twelve slides, and the empty page after the last one).
     await expect(page.locator('[data-sheet]')).toHaveCount(14, { timeout: 10_000 });
@@ -593,8 +593,7 @@ test.describe('the notices at the bottom edge', () => {
         .map((item) => item.textContent.trim()),
     );
     expect(covered).toEqual([]);
-    await page.getByRole('menuitem', { name: /^Hinzufügen…/ }).click();
-    await page.getByRole('menuitem', { name: /^PDF…/ }).click();
+    await page.getByRole('menuitem', { name: /^PDF hinzufügen…/ }).click();
     await expect(toast(page)).toContainText('Ein anderer Import läuft noch.');
     await expect(card(page)).toBeVisible();
   });
@@ -834,7 +833,7 @@ test.describe('a webview without the newest JavaScript', () => {
     await newCourse(page);
     expect(await page.evaluate(() => 'getOrInsertComputed' in Map.prototype)).toBe(false);
     await choosePdf(page);
-    await expect(toast(page)).toContainText('12 Seiten in Vorlesung 1', { timeout: 15_000 });
+    await expect(toast(page)).toContainText('12 Seiten eingefügt', { timeout: 15_000 });
     const stage = await page.locator('.stage').boundingBox();
     if (!stage) throw new Error('no stage');
     await expect
