@@ -4,7 +4,7 @@
 
 import type { Paper } from '@paigares/api';
 import { boxesMeet, replayPath, type Box, type InkCore } from '../wasm/core';
-import { drawPaper, type Ctx2D, type PageBox } from './paper';
+import { drawEdge, drawPaper, type Ctx2D, type PageBox } from './paper';
 import type { PaintJob, StrokePut } from './protocol';
 import { fillOf, type InkTheme } from './theme';
 
@@ -164,6 +164,7 @@ export class RenderCore {
           ctx.drawImage(image, x0, y0, x1 - x0, y1 - y0);
         }
       }
+      drawEdge(ctx, themeOf(page), this.#paper, page, job.x, job.y, job.scale, job.w, job.h);
     }
     // Highlighters go under all ink of the page, so they are painted first.
     for (const under of [true, false]) {
