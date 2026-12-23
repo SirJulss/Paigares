@@ -124,11 +124,24 @@
     gap: var(--space-12);
     width: min(calc(100vw - 2 * var(--space-16)), calc(var(--space-64) * 6));
     border: 1px solid var(--border);
+    /* On a dark theme the edge is the strong border, as on every floating surface (Floating). */
+    border-color: light-dark(var(--border), var(--border-strong));
     border-radius: var(--radius-float);
     padding: var(--space-12) var(--space-12) var(--space-12) var(--space-16);
     background: var(--surface-raised);
     color: var(--text);
-    box-shadow: var(--shadow-2), var(--edge-highlight);
+    box-shadow: var(--shadow-2);
+  }
+
+  /* The dark themes' top highlight on its own layer: light themes set --edge-highlight to none,
+     dark themes --shadow-2, and none cannot stand in a shadow list (elevation.test.ts). */
+  .card::after {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: var(--edge-highlight);
+    content: '';
+    pointer-events: none;
   }
 
   /* Phones: full width above the bottom bar, clear of the editor's tools. */

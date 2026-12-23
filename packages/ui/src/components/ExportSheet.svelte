@@ -427,7 +427,18 @@
       width: clamp(var(--slideover-min), 40vw, var(--slideover-max));
       margin-inline-start: auto;
       border-inline-start: 1px solid var(--border);
-      box-shadow: var(--shadow-3), var(--edge-highlight);
+      box-shadow: var(--shadow-3);
+    }
+
+    /* The dark themes' top highlight on its own layer: light themes set --edge-highlight to none,
+     * dark themes --shadow-3, and none cannot stand in a shadow list (elevation.test.ts). The
+     * dialog does not scroll (its body does), and showModal() makes it position: fixed. */
+    .sheet::after {
+      position: absolute;
+      inset: 0;
+      box-shadow: var(--edge-highlight);
+      content: '';
+      pointer-events: none;
     }
   }
 

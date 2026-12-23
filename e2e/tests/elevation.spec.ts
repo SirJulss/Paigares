@@ -9,8 +9,8 @@ import { expect, test, type Page } from '@playwright/test';
 
 test.use({ locale: 'de-DE', viewport: { width: 1280, height: 800 } });
 
-async function openLecture(page: Page) {
-  await page.goto('/?mock=demo');
+async function openLecture(page: Page, scenario = 'demo') {
+  await page.goto(`/?mock=${scenario}`);
   await page.locator('.screen-row').first().click();
   await page
     .getByRole('link', { name: /^Seite \d+ von Vorlesung \d+$/ })
@@ -75,6 +75,49 @@ const surfaces: Surface[] = [
     },
     surface: '.indicator',
     highlight: '.indicator',
+    pseudo: '::after',
+  },
+  {
+    name: 'the export slide-over',
+    open: async (page) => {
+      await openLecture(page);
+      await page.keyboard.press('Control+Shift+E');
+      await page.locator('dialog[open] [data-thumb]').first().waitFor();
+    },
+    surface: 'dialog[open]',
+    highlight: 'dialog[open]',
+    pseudo: '::after',
+  },
+  {
+    // The error card stays, the progress card goes with its job; both are the same surface.
+    name: 'the export card',
+    open: async (page) => {
+      await openLecture(page, 'export-writefail');
+      await page.keyboard.press('Control+Shift+E');
+      await page.locator('dialog[open] [data-thumb]').first().waitFor();
+      await page.locator('dialog[open] [data-action="export.run"]').click();
+      await page.locator('.card').waitFor();
+    },
+    surface: '.card',
+    highlight: '.card',
+    pseudo: '::after',
+  },
+  {
+    name: 'the PDF import card',
+    open: async (page) => {
+      await openLecture(page);
+      await page.evaluate(() => {
+        const mock = (
+          globalThis as unknown as {
+            paigaresMock: { dropPdf(name: string, bytes: Uint8Array): string };
+          }
+        ).paigaresMock;
+        mock.dropPdf('Notizen.txt', new TextEncoder().encode('no PDF'));
+      });
+      await page.locator('.card').waitFor();
+    },
+    surface: '.card',
+    highlight: '.card',
     pseudo: '::after',
   },
 ];
