@@ -1,9 +1,13 @@
 // Toasts at the bottom (plan, "Hinweise unten", 13 December 2026) and the ⋮ points of the short
 // editor round of that day (docs/reviews/editor/2026-12-13-3/). Each test failed on the old
 // code: the trash toast opened at the top centre over the first lines of handwriting on 800x1280,
-// 1280x800 and R1; the zoom row showed no shortcut; on the phone the Seitenbreite label started
-// 4 px right of the other rows' text; and Vorlesung in den Papierkorb sat directly under Seite in
-// den Papierkorb.
+// 1280x800 and R1; the zoom row showed no shortcut; and Vorlesung in den Papierkorb sat directly
+// under Seite in den Papierkorb.
+//
+// The zoom row changed with polish loop 2 of the editor bar (docs/reviews/editor/2026-12-20/
+// polish-2.md, finding 4): both raters read a Seitenbreite set flush with the other rows' text as
+// the row's name, and its Strg+0 stood apart from the shortcut column. It is now a framed button
+// between − and +, its label centred in its frame, its shortcut in its tooltip like theirs.
 
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
@@ -23,6 +27,31 @@ async function boxOf(locator: Locator) {
   const box = await locator.boundingBox();
   if (!box) throw new Error('no box');
   return box;
+}
+
+/**
+ * − Seitenbreite + reads as one even row: the same room at both ends of the menu and between the
+ * buttons, one height, and the label in the middle of its button and so of the row.
+ */
+async function expectEvenZoomRow(menu: Locator) {
+  const [frame, out, fit, plus, label] = await Promise.all([
+    boxOf(menu),
+    boxOf(menu.locator('[data-action="zoom.out"]')),
+    boxOf(menu.locator('[data-action="zoom.fit"]')),
+    boxOf(menu.locator('[data-action="zoom.in"]')),
+    boxOf(menu.locator('[data-action="zoom.fit"] .text')),
+  ]);
+  const near = (a: number, b: number, what: string) =>
+    expect(Math.abs(a - b), what).toBeLessThanOrEqual(0.5);
+  near(out.x - frame.x, frame.x + frame.width - (plus.x + plus.width), 'the room at both ends');
+  near(fit.x - (out.x + out.width), plus.x - (fit.x + fit.width), 'the gaps');
+  near(out.width, plus.width, 'the icon buttons');
+  for (const b of [fit, plus]) {
+    near(b.y, out.y, 'one line');
+    near(b.height, out.height, 'one height');
+  }
+  near(label.x + label.width / 2, fit.x + fit.width / 2, 'the label in its button');
+  near(label.x + label.width / 2, frame.x + frame.width / 2, 'the label in the row');
 }
 
 /** Where the bar's controls and the page stack are: nothing of it may move for a toast. */
@@ -85,15 +114,19 @@ test.describe('412x915 with touch, bottom bar', () => {
     expect(await layout(page)).toEqual(before);
   });
 
-  test('the Seitenbreite label starts where the other rows’ text starts', async ({ page }) => {
+  test('the zoom row is one even row of three buttons, Seitenbreite centred in its own', async ({
+    page,
+  }) => {
     await openLecture(page);
     await page.locator('[data-action="more.open"]').click();
     const menu = page.getByRole('menu');
+    await expectEvenZoomRow(menu);
+    // The rows without a frame keep one text edge.
     const textX = async (id: string) =>
       (await boxOf(menu.locator(`[data-action="${id}"] .text`))).x;
-    const fit = await textX('zoom.fit');
-    for (const id of ['view.pages', 'input.finger', 'page.trash', 'app.settings']) {
-      expect(Math.abs((await textX(id)) - fit), id).toBeLessThanOrEqual(0.5);
+    const edge = await textX('view.pages');
+    for (const id of ['input.finger', 'page.trash', 'app.settings']) {
+      expect(Math.abs((await textX(id)) - edge), id).toBeLessThanOrEqual(0.5);
     }
   });
 });
@@ -101,22 +134,36 @@ test.describe('412x915 with touch, bottom bar', () => {
 test.describe('1280x800 with a mouse', () => {
   test.use({ viewport: { width: 1280, height: 800 } });
 
-  test('the zoom row shows its shortcuts, and its label lines up', async ({ page }) => {
+  test('the zoom row tells its three shortcuts on hover and focus, never in the column', async ({
+    page,
+  }) => {
     await openLecture(page);
     await page.locator('[data-action="more.open"]').click();
     const menu = page.getByRole('menu');
-    // The label shows its shortcut at its end, like Seitenübersicht (G) and Einstellungen.
-    await expect(menu.locator('[data-action="zoom.fit"] kbd')).toHaveText('Strg+0');
-    await expect(menu.locator('[data-action="zoom.fit"] kbd')).toBeVisible();
+    await expectEvenZoomRow(menu);
+    // Seitenübersicht (G) keeps its shortcut in the column at the end of the rows; the zoom row
+    // shows none there at rest.
     await expect(menu.locator('[data-action="view.pages"] kbd')).toBeVisible();
-    // The icons name theirs on hover and focus.
-    await menu.locator('[data-action="zoom.out"]').hover();
-    await expect(menu.locator('[data-action="zoom.out"] .tip')).toBeVisible();
-    await expect(menu.locator('[data-action="zoom.out"] .tip')).toContainText('Strg+-');
-    await expect(menu.locator('[data-action="zoom.in"] .tip')).toContainText('Strg+=');
-    const fit = await boxOf(menu.locator('[data-action="zoom.fit"] .text'));
-    const pages = await boxOf(menu.locator('[data-action="view.pages"] .text'));
-    expect(Math.abs(fit.x - pages.x)).toBeLessThanOrEqual(0.5);
+    const shortcuts = { 'zoom.out': 'Strg+-', 'zoom.fit': 'Strg+0', 'zoom.in': 'Strg+=' };
+    for (const [id, shortcut] of Object.entries(shortcuts)) {
+      const button = menu.locator(`[data-action="${id}"]`);
+      const tip = button.locator('.tip');
+      await expect(tip).toBeHidden();
+      await button.hover();
+      await expect(tip.locator('kbd')).toBeVisible();
+      await expect(tip.locator('kbd')).toHaveText(shortcut);
+      await expect(button).toHaveAttribute(
+        'aria-keyshortcuts',
+        shortcut.replace('Strg', 'Control'),
+      );
+    }
+    // The keyboard gets them too: arrow keys go through the row.
+    await page.mouse.move(0, 0);
+    await menu.locator('[data-action="view.pages"]').focus();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowRight');
+    await expect(menu.locator('[data-action="zoom.fit"]')).toBeFocused();
+    await expect(menu.locator('[data-action="zoom.fit"] .tip kbd')).toBeVisible();
   });
 
   // Bar round of 20 December 2026: one separator only, before the two trash entries together at
