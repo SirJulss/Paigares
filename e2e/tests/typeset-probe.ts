@@ -47,8 +47,10 @@ export async function blocksOf(
 ): Promise<
   {
     key: string;
+    page: string;
     status: string;
     strokes: string[];
+    continues?: boolean;
     content: { kind: string; tex?: string };
     origin?: { corrected: boolean };
   }[]

@@ -35,7 +35,7 @@ Skills: `vectorlab-ux-skills:page-patterns`, `vectorlab-ux-skills:surfaces`.
 - **Anatomy, expanded (from 840 dp):** the panel takes the right side under the bar, 40 % of the window and at least 360 dp; the page column keeps the rest and zooms to fit its width (the plan's "Tinte max(60 %, Breite − 360 dp)", "Reinschrift ≥ 360 dp"). A 1 px `--border` line separates them; no shadow. From top to bottom:
   1. **Header**, 56 dp, the same height as the editor's bar below which it sits: the heading "Reinschrift" (`type-h3`), then at the trailing edge Vollbild (`maximize-2`; in Vollbild Vollbild beenden, `minimize-2`) and Schließen (`x`).
   2. **Count row**, only when something is uncertain: "7 Lesarten prüfen" as a list row with a chevron; it filters the panel to the uncertain blocks, lowest confidence first (product spec §6.4), with "Alle Blöcke" as the way back in the same row. Absent when nothing is uncertain (P7).
-  3. **The document**, typeset as the PDF will be (E4): course and lecture heading with the date, then the blocks in page order, KaTeX in the panel. Uncertain tokens carry a dotted underline in the warning colour; a reading KaTeX cannot parse shows its ink crop with a solid underline; unread blocks show their ink crop and a quiet "wird gelesen" dot; slides appear as figures with their ink over them (plan, "Seiten").
+  3. **The document**, typeset as the PDF will be (E4): course and lecture heading with the date, then the blocks in page order, KaTeX in the panel. Uncertain tokens carry a dotted underline in the warning colour; a reading KaTeX cannot parse shows its ink crop with a solid underline; unread blocks show their ink crop and a quiet "wird gelesen" dot; slides appear as figures with their ink over them (plan, "Seiten"). Handwritten lines that go on with one paragraph (`continues`, `docs/api/test3.md` §2) are set as one paragraph, as in the export; a line that is still ink or to check keeps its own place until it is read or confirmed, and the check list shows every line for itself.
 - **Vollbild:** the panel covers the whole area under the bar; the page column is hidden, the bar stays as it is. Tapping a writing tool or "+" in the bar (Stift, Textmarker, Radierer, Lasso, +) leaves Vollbild for Beides with that tool, so the bar never holds a control that does nothing. Esc or F leaves Vollbild.
 - **Medium (720–839 dp):** see "Three concepts for medium" below; the panel slides over the right 360 dp of the page without a scrim (default, owner may change), the page keeps its zoom and stays writable to the left of it: 360 to 479 dp of the page stay visible. **Below 720 dp** (narrow medium windows) the panel is the full-screen sheet of compact, because less than 360 dp of visible page is too little to write beside.
 - **Compact:** the panel is a full-screen sheet over the editor; its header holds the heading and Schließen (no Vollbild). The phone's reading mode of the plan is a separate screen (`editor.md`, open question 2).
@@ -47,7 +47,7 @@ Skills: `vectorlab-ux-skills:page-patterns`, `vectorlab-ux-skills:surfaces`.
 
 The plan's flow: "Lesart korrigieren: Block → Alternative, sonst Bearbeiten → Enter: 2, sonst 3 + Tippen".
 
-1. **Tap a block:** it expands in place (no sheet, no dialog), with a 2 px accent outline. Inside, under the rendered reading: up to 3 alternatives as rendered 48 dp chips (product spec §6.4: model top 5 at uncertain positions and the confusion table), then the actions Übernehmen (only for an uncertain reading: confirms it as it is), LaTeX bearbeiten, Lesen als… (the block type: Text, Formel, Code and so on). At most 3 actions plus content choices (budget 6 per surface).
+1. **Tap a block:** it expands in place (no sheet, no dialog), with a 2 px accent outline. Inside, under the rendered reading: up to 3 alternatives as rendered 48 dp chips (product spec §6.4: model top 5 at uncertain positions and the confusion table), then the actions Übernehmen (only for an uncertain reading: confirms it as it is), LaTeX bearbeiten, Lesen als… (the block type: Text, Formel, Code and so on). At most 3 actions plus content choices (budget 6 per surface). In a paragraph of several lines the tap means the line under the pen: that line is marked in the text and on the page, and the actions below work on it. A slide only marks its place on the page; it has nothing to correct.
 2. **Pick an alternative:** it replaces the reading at once and counts as a correction (2 taps in total).
 3. **LaTeX bearbeiten:** the rendered reading becomes a monospace field with the LaTeX source in the same box (no layout shift of the blocks above; the block grows below the field), with the live KaTeX preview under it as the student types. Enter or Übernehmen saves; Shift+Enter adds a line (for `align*`); Esc or Abbrechen leaves without saving. A source KaTeX cannot parse keeps the field open and shows the parser's message under it in the student's language ("In Zeile 2 fehlt eine schließende Klammer."); nothing is saved until it parses.
 4. **Saved:** the block shows the corrected reading, no underline, and counts as confirmed. Rückgängig (Mod+Z, the editor's journal) takes the correction back.
@@ -100,7 +100,7 @@ Skills: `ui-ux-behaves:ui-ux` with `ui-ux-dialog` (`dialog.sidePanel`), `ui-ux-p
 | | `page.ready` | blocks assembled | the document |
 | | `page.error` | assembling failed | "Die Reinschrift lässt sich gerade nicht zeigen. Deine Handschrift ist sicher." with Erneut versuchen |
 | Reader | `status.blocked` | no reader on "Automatisch", or reading is "Aus" | one row at the top: "Kein Gerät liest deine Handschrift gerade. Die Blöcke warten." with Einstellungen öffnen (Einstellungen › Handschrift lesen); unread blocks show their ink |
-| | `status.hint` | the model is not installed on this device and it would read | the plan's download hint: "Zum Lesen braucht dieses Gerät ein Modell ({size})." with Modell laden; size from `models/manifest.toml` |
+| | `status.hint` | the model is not installed on this device and it would read | "Zum Lesen braucht dieses Gerät ein Modell ({size}). Lade es im Terminal mit diesem Befehl:" and the command, which can be selected; no button, because the core does not download the model itself in Test 3 (`docs/api/test3.md` §3). Back in the window, the panel asks again and the row goes; size from `models/manifest.toml` |
 | | `status.offline` | the home server reads and is unreachable | "Der Heimserver ist nicht erreichbar. Die Blöcke werden gelesen, sobald er antwortet." No retry button: reading resumes on its own |
 | Block | `block.reading` | a job runs | the ink crop with a quiet dot; no spinner |
 | | `block.uncertain` | a token below the threshold | dotted underline in the warning colour, also marked for screen readers ("unsicher") |
@@ -143,8 +143,9 @@ Skills: `design:ux-copy`, then `unslop:unslop` on both languages. Proposed keys 
 | `typeset_error` | Die Reinschrift lässt sich gerade nicht zeigen. Deine Handschrift ist sicher. | The typeset view can’t be shown right now. Your handwriting is safe. | with Erneut versuchen |
 | `typeset_no_reader` | Kein Gerät liest deine Handschrift gerade. Die Blöcke warten. | No device is reading your handwriting right now. The blocks are waiting. | with Einstellungen öffnen |
 | `action_open_settings` | Einstellungen öffnen | Open settings | |
-| `typeset_model_needed` | Zum Lesen braucht dieses Gerät ein Modell ({size}). | To read, this device needs a model ({size}). | with Modell laden |
-| `action_model_download` | Modell laden | Download model | |
+| `typeset_model_needed` | Zum Lesen braucht dieses Gerät ein Modell ({size}). Lade es im Terminal mit diesem Befehl: | To read, this device needs a model ({size}). Download it in a terminal with this command: | with the command |
+| `typeset_model_command` | paigares models fetch --data <Datenordner> | paigares models fetch --data <data folder> | the UI knows no path (ADR-0017), so the folder is a placeholder |
+| `block_slide` | Folie {number} | Slide {number} | the slide's name for screen readers; the number is the PDF page |
 | `typeset_server_offline` | Der Heimserver ist nicht erreichbar. Die Blöcke werden gelesen, sobald er antwortet. | The home server can’t be reached. The blocks will be read once it answers. | |
 | `block_reading` | wird gelesen | being read | accessible name of the dot |
 | `block_uncertain` | unsicher | uncertain | screen reader text of the underline |
@@ -178,9 +179,9 @@ Checks: du-form; buttons name the action; no "OK"; no middle dots; "Lesart", nev
 | `block.sameFix` | Auch die {count} gleichen Lesarten… | – | – | W | context | context | context | after a correction with identical readings |
 | `block.next`, `block.previous` | Nächster Block, Vorheriger Block / Next block, Previous block | – | J, K | L | palette | palette | palette | panel open; focus in the panel |
 | `block.retry` | Erneut lesen / Read again | rotate-cw | – | R | context | context | context | an unreadable block expanded |
-| `typeset.settings`, `typeset.download`, `typeset.reload` | Einstellungen öffnen, Modell laden, Erneut versuchen | – | – | R | context | context | context | the reader's row or the panel's error |
+| `typeset.settings`, `typeset.reload` | Einstellungen öffnen, Erneut versuchen | – | – | R | context | context | context | the reader's row or the panel's error |
 
-Built (20 December 2026): the expanded block's actions, its alternatives and the offer of the same fix are `context` (like a toast's action, they show after a tap and are not part of the resting panel); the reader's row and the error carry one way out each, also `context`. Keys without a modifier carry their scope in the registry (`keys: ['page']`, `['panel']` or both on `Action`; `scope` already names what an action works on): 1 to 3, E, J and K act in the panel, 1, 2 and E on the page, V and F in both; `checkShortcuts` reports a key twice only where both scopes could fire.
+Built (20 December 2026): the expanded block's actions, its alternatives and the offer of the same fix are `context` (like a toast's action, they show after a tap and are not part of the resting panel); the reader's row and the error carry one way out each, also `context` (a missing model names a command instead of a button). Keys without a modifier carry their scope in the registry (`keys: ['page']`, `['panel']` or both on `Action`; `scope` already names what an action works on): 1 to 3, E, J and K act in the panel, 1, 2 and E on the page, V and F in both; `checkShortcuts` reports a key twice only where both scopes could fire.
 
 Keyboard scope: 1–3, E, J and K (next and previous block), Enter and Esc act only while focus is in the panel outside a text field (scope `panel`, `editor.md`); inside the LaTeX field no single-letter or digit key acts as a shortcut, only Enter (save), Shift+Enter (new line) and Esc (cancel); with focus on the page, 1, 2 and E are the editor's Stift, Textmarker and Radierer (`editor.md`, "Keyboard map"). Tab moves between header controls, the count row and the blocks; inside the block list the arrow keys move the selection (E2).
 
@@ -198,6 +199,8 @@ Keyboard scope: 1–3, E, J and K (next and previous block), Enter and Esc act o
 | Uncertain blocks and the count row | demo with 7 uncertain readings | `latex-panel-uncertain` |
 | Filtered to uncertain | the count row | `latex-panel-check` |
 | Block expanded | tap an uncertain block | `latex-panel-block` |
+| Paragraph of two lines, one expanded | tap the second line | `latex-panel-paragraph` |
+| Slides as figures | drop a PDF on the lecture, Reinschrift | `latex-panel-slides` |
 | Editing LaTeX | LaTeX bearbeiten | `latex-panel-edit` |
 | Parse error in the field | `?mock=latex-invalid` | `latex-panel-edit-error` |
 | Same fix offered | demo with identical misreadings | `latex-panel-same-fix` |
@@ -227,6 +230,10 @@ Keyboard scope: 1–3, E, J and K (next and previous block), Enter and Esc act o
 11. On 800 × 1280 the panel overlays the right 360 dp without a scrim, the page keeps its zoom and 440 dp of it stay visible; at 700 × 1000 the panel is the full-screen sheet; on 412 × 915 it is a full-screen sheet with Schließen only.
 12. With no reader, the panel shows unread blocks as ink and the row with Einstellungen öffnen; nothing is lost and the blocks are read once a reader is there.
 13. With focus in the LaTeX field, typing "1", "E", "J" or "V" enters the character; no alternative is picked, no block changes, the pen does not switch and the panel does not close; only Enter, Shift+Enter and Esc act.
+14. Given a line that goes on with the paragraph above it, both are one paragraph; a tap opens the line under the pen, J and K go line by line, and a line that is confirmed joins its paragraph with the focus on it.
+15. A burst of `readings_changed` is one reload of the document, 0.2 s after the first event and never while the pen is down.
+16. Without a model the row names the size and the command and has no button; the blocks are read once the model is there, without a restart.
+17. A slide shows as a figure with the PDF page and the ink over it, also when its page is far from the view.
 
 ## Performance
 

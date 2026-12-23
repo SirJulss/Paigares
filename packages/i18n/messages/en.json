@@ -53,7 +53,6 @@
   "action_lectures_newer": "Show newer",
   "action_lectures_older": "Show older",
   "action_mark": "Mark",
-  "action_model_download": "Download model",
   "action_more": "More",
   "action_move_to_page": "Move to page…",
   "action_nav_back": "Back",
@@ -109,6 +108,7 @@
   "block_ink": "Handwriting of this block",
   "block_parse_error": "This reading can’t be typeset.",
   "block_reading": "being read",
+  "block_slide": "Slide {number}",
   "block_type_code": "Code",
   "block_type_definition": "Definition",
   "block_type_example": "Example",
@@ -639,8 +639,9 @@
       }
     }
   ],
+  "typeset_model_command": "paigares models fetch --data <data folder>",
   "typeset_model_loading": "Downloading the model: {done} of {size}.",
-  "typeset_model_needed": "To read, this device needs a model ({size}).",
+  "typeset_model_needed": "To read, this device needs a model ({size}). Download it in a terminal with this command:",
   "typeset_no_reader": "No device is reading your handwriting right now. The blocks are waiting.",
   "typeset_nothing_to_check": "Nothing left to check.",
   "typeset_server_offline": "The home server can’t be reached. The blocks will be read once it answers.",
