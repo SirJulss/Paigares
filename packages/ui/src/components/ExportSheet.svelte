@@ -239,6 +239,8 @@
   }
 
   function close() {
+    // Closed while the pages were still loading: the export that waited for them goes too.
+    wanted = false;
     dialog?.close();
     onclose();
   }

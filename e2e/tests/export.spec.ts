@@ -157,6 +157,18 @@ test.describe('the surface (criteria 1, 2, 5)', () => {
     expect((await file).suggestedFilename()).toBe('Theoretische Informatik, Vorlesung 8.pdf');
   });
 
+  test('closed while it waits for the pages, it exports nothing', async ({ page }) => {
+    const open = await openWhileLoading(page);
+    await probe(page);
+    await open.locator('[data-action="export.run"]').click();
+    await page.keyboard.press('Escape');
+    await expect(open).toHaveCount(0);
+    // The pages have arrived by now.
+    await page.waitForTimeout(3000);
+    expect((await calls(page)).map((c) => c.op)).not.toContain('export.choose');
+    await expect(card(page)).toHaveCount(0);
+  });
+
   test('while the pages load, the surface has the shape it has afterwards', async ({ page }) => {
     const open = await openWhileLoading(page);
     await expect(open.getByRole('heading', { level: 2 })).toHaveText('Exportieren');
