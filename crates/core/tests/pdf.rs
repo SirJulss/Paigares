@@ -1597,3 +1597,61 @@ fn one_slide_on_the_blank_first_page_is_an_import_and_again_is_none() {
     assert!(w.undo(s).applied);
     assert!(w.pages(c.course, c.section).pages[0].background.is_none());
 }
+
+/// A page the course lists whose document has not arrived on this device may hold ink from
+/// another one. Taking slides back never counts it as empty: it stays as it is, and the lecture
+/// the import made does not go to the trash with it. The import, too, lays no slide behind a
+/// first page it does not know.
+#[test]
+fn a_page_whose_document_is_not_here_is_never_taken_for_empty() {
+    let mut w = World::new();
+    let dir = tempfile::tempdir().unwrap();
+    let path = write(dir.path(), "s.pdf", &tiny_pdf(&[(960, 540); 3]));
+    let s = w.session();
+    let c = w.course(s, "Analysis");
+    let lecture = SectionId(w.id());
+    let mut args = import_args(s, c.course, lecture, &grant(&w.core, &path), &[SLIDE; 3]);
+    args.new_lecture = true;
+    let done = as_window(&w.core, &args).unwrap();
+    // As after a sync that brought the course before the page: the second slide page is
+    // listed, its document is not there.
+    let away = done.pages[1];
+    w.backing.drop_doc(away);
+    w.restart();
+    let s = w.session();
+    let gone = remove(&w, s, c.course, lecture, done.blob, true);
+    assert!(
+        !gone.lecture_trashed,
+        "the lecture went with an unknown page"
+    );
+    assert_eq!(gone.kept, vec![done.pages[0]]);
+    assert_eq!(gone.trashed, vec![done.pages[2]]);
+    let list = w.pages(c.course, lecture);
+    assert_eq!(
+        list.pages.iter().map(|p| p.id).collect::<Vec<_>>(),
+        vec![done.pages[0], away]
+    );
+    // The unknown page keeps its slide: nothing was written to a document that is not here.
+    assert!(list.pages[0].background.is_none());
+    assert_eq!(list.pages[1].background.unwrap().blob, done.blob);
+
+    // The import: a lecture whose only page is unknown takes no slide on that page.
+    let other = w.course(s, "Algebra");
+    w.backing.drop_doc(other.page);
+    w.restart();
+    let s = w.session();
+    let done = import(
+        &w.core,
+        s,
+        other.course,
+        other.section,
+        &grant(&w.core, &path),
+        &[SLIDE; 3],
+    )
+    .unwrap();
+    assert_eq!(done.created, 3);
+    assert!(!done.pages.contains(&other.page));
+    let list = w.pages(other.course, other.section);
+    assert_eq!(list.pages[0].id, other.page);
+    assert!(list.pages[0].background.is_none());
+}

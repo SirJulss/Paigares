@@ -2182,7 +2182,9 @@ export type PdfRead = {
  * - With `lecture` (the import made the lecture too): when every page of the lecture is an
  *   empty page or an empty slide page, the lecture goes to the trash instead, as one entry.
  *
- * Pages in the trash are left alone. A lecture that shows nothing of the PDF answers with two
+ * Pages in the trash are left alone, and so is a page whose document this device does not
+ * have yet (it may hold ink from another device): it keeps its slide, and a lecture with such
+ * a page never goes as a whole. A lecture that shows nothing of the PDF answers with two
  * empty lists and changes nothing. Errors as `section.trash`.
  */
 export type PdfRemove = {
