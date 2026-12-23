@@ -17,10 +17,7 @@ let library: Promise<PdfJs> | undefined;
 
 /** pdf.js, loaded the first time a PDF is opened: it stays out of the app's start. */
 function pdfjs(): Promise<PdfJs> {
-  library ??= import('pdfjs-dist').then((lib) => {
-    startWorkers(lib);
-    return lib;
-  });
+  library ??= import('pdfjs-dist');
   return library;
 }
 
@@ -55,31 +52,62 @@ export type PdfOpenFailure = 'encrypted' | 'unreadable';
 /** A PDF pdf.js could not open: `encrypted` asks for a password, `unreadable` is everything else. */
 export class PdfOpenError extends Error {
   readonly reason: PdfOpenFailure;
+  /**
+   * Whether the file itself is at fault, so that trying again cannot help. False when a read
+   * of its bytes failed (the core was busy, the grant ran out): the same file may open the
+   * next time.
+   */
+  readonly permanent: boolean;
 
-  constructor(reason: PdfOpenFailure, cause?: unknown) {
+  constructor(reason: PdfOpenFailure, cause?: unknown, origin: 'file' | 'read' = 'file') {
     super(reason === 'encrypted' ? 'the PDF needs a password' : 'the PDF cannot be read');
     this.name = 'PdfOpenError';
     this.reason = reason;
+    this.permanent = origin === 'file';
     if (cause !== undefined) this.cause = cause;
   }
 }
 
-let workers: { parse: Worker; render: Worker | undefined } | undefined;
+/** What {@link PdfDocument.open} may be told. */
+export interface PdfOpenOptions {
+  /**
+   * Awaited before every read of the source and before every further piece of a page that
+   * pdf.js draws on the main thread. The editor passes the pen gate: while the pen is down
+   * nothing calls the core (CLAUDE.md, module rules), also not a page that began to draw
+   * before, and nothing draws against the pen. Once it resolves the work goes on, so the
+   * page still arrives.
+   */
+  ready?: () => Promise<void>;
+}
+
+/** Renderer workers at most: the editor keeps three PDFs open, the import one more. */
+const RENDERERS_MAX = 4;
+
+let parser: Worker | undefined;
+/** pdf.js's renderer workers: it gives one to each open document and takes none twice. */
+const renderers: Worker[] = [];
+/** PDFs open or opening now: each holds a renderer worker while there are enough. */
+let openDocuments = 0;
 
 /**
- * Starts pdf.js's workers once per window. A renderer worker only where OffscreenCanvas can draw;
- * pdf.js falls back to the main thread by itself when it cannot use it.
+ * Starts pdf.js's parser worker once per window, and makes sure a renderer worker is free for
+ * the document about to open. pdf.js draws a document in a worker only when it finds one that
+ * no other open document uses (`GlobalWorkerOptions.rendererPorts`: "one document per worker");
+ * with a single worker the second PDF of a lecture, and every slide while an import still held
+ * its file, was drawn on the main thread (review of PR #100, finding 12). A renderer worker
+ * only where OffscreenCanvas can draw; pdf.js falls back to the main thread by itself when it
+ * cannot use one.
  */
 function startWorkers(lib: PdfJs): void {
-  if (workers) return;
-  const parse = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
-  lib.GlobalWorkerOptions.workerPort = parse;
-  let render: Worker | undefined;
-  if (typeof OffscreenCanvas !== 'undefined') {
-    render = new Worker(new URL('./renderer-worker.ts', import.meta.url), { type: 'module' });
-    lib.GlobalWorkerOptions.rendererPorts = [render];
+  if (!parser) {
+    parser = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+    lib.GlobalWorkerOptions.workerPort = parser;
   }
-  workers = { parse, render };
+  if (typeof OffscreenCanvas === 'undefined') return;
+  if (renderers.length > openDocuments || renderers.length >= RENDERERS_MAX) return;
+  renderers.push(new Worker(new URL('./renderer-worker.ts', import.meta.url), { type: 'module' }));
+  // A new array: pdf.js reads the list when a document opens.
+  lib.GlobalWorkerOptions.rendererPorts = [...renderers];
 }
 
 /**
@@ -138,13 +166,19 @@ export class PdfDocument {
   readonly #doc: PDFDocumentProxy;
   /** Rejects once a read of the file failed: every call that waits on pdf.js then fails too. */
   readonly #failed: Promise<never>;
-  readonly #pages = new Map<number, Promise<PDFPageProxy>>();
+  readonly #ready: (() => Promise<void>) | undefined;
   #closed = false;
 
-  private constructor(task: PDFDocumentLoadingTask, doc: PDFDocumentProxy, failed: Promise<never>) {
+  private constructor(
+    task: PDFDocumentLoadingTask,
+    doc: PDFDocumentProxy,
+    failed: Promise<never>,
+    ready: (() => Promise<void>) | undefined,
+  ) {
     this.#task = task;
     this.#doc = doc;
     this.#failed = failed;
+    this.#ready = ready;
   }
 
   /** `promise`, or the failure of a read the file needed: as unreadable. */
@@ -156,8 +190,19 @@ export class PdfDocument {
    * Opens a PDF. Fails with {@link PdfOpenError}: `encrypted` for a PDF that asks for a
    * password, `unreadable` for anything pdf.js cannot read (not a PDF, broken, truncated).
    */
-  static async open(source: PdfSource): Promise<PdfDocument> {
+  static async open(source: PdfSource, options: PdfOpenOptions = {}): Promise<PdfDocument> {
     const lib = await pdfjs();
+    const ready = options.ready;
+    const gated: PdfSource = ready
+      ? {
+          size: source.size,
+          ...(source.initial ? { initial: source.initial } : {}),
+          read: async (offset, len) => {
+            await ready();
+            return source.read(offset, len);
+          },
+        }
+      : source;
     let reject: (reason: unknown) => void = () => {};
     const failed = new Promise<never>((_, no) => {
       reject = no;
@@ -167,11 +212,15 @@ export class PdfDocument {
     // A read can fail before getDocument returns, so the task is looked up when it does.
     const loading: { task?: PDFDocumentLoadingTask } = {};
     const fail = (reason: unknown) => {
-      reject(new PdfOpenError('unreadable', reason));
+      reject(new PdfOpenError('unreadable', reason, 'read'));
       void loading.task?.destroy();
     };
+    // From here to the end of `close` this document counts as open: pdf.js takes a renderer
+    // worker for it inside `getDocument` and gives it back when its task is destroyed.
+    startWorkers(lib);
+    openDocuments += 1;
     const task = lib.getDocument({
-      range: transport(lib, source, fail),
+      range: transport(lib, gated, fail),
       rangeChunkSize: PDF_CHUNK,
       disableAutoFetch: true,
       disableStream: true,
@@ -183,9 +232,11 @@ export class PdfDocument {
     });
     loading.task = task;
     try {
-      return new PdfDocument(task, await Promise.race([task.promise, failed]), failed);
+      return new PdfDocument(task, await Promise.race([task.promise, failed]), failed, ready);
     } catch (error) {
-      void task.destroy();
+      void task.destroy().finally(() => {
+        openDocuments -= 1;
+      });
       if (error instanceof PdfOpenError) throw error;
       if (error instanceof lib.PasswordException) throw new PdfOpenError('encrypted', error);
       throw new PdfOpenError('unreadable', error);
@@ -197,19 +248,34 @@ export class PdfDocument {
     return this.#doc.numPages;
   }
 
+  /** Page `index` (from 1). pdf.js keeps its proxies itself; what a page loaded goes in {@link #done}. */
   #page(index: number): Promise<PDFPageProxy> {
-    let page = this.#pages.get(index);
-    if (!page) {
-      page = this.#doc.getPage(index);
-      this.#pages.set(index, page);
+    return this.#guard(this.#doc.getPage(index));
+  }
+
+  /**
+   * Gives back what pdf.js holds for a page once it was used: its operator list and its decoded
+   * images, megabytes per slide. Without this they stayed for every slide ever viewed until
+   * the PDF closed (review of PR #100, finding 13). pdf.js refuses while the page is still
+   * being drawn for someone else, and cleans up when that one is done here.
+   */
+  #done(page: PDFPageProxy): void {
+    try {
+      page.cleanup();
+    } catch {
+      // A page that is being torn down with its document needs no cleaning.
     }
-    return this.#guard(page);
   }
 
   /** The size of page `index` (from 1) as pdf.js shows it, in points. */
   async pageSize(index: number): Promise<PdfPageSize> {
     const viewport = (await this.#page(index)).getViewport({ scale: 1 });
     return { w: viewport.width, h: viewport.height };
+  }
+
+  /** PDFs open or opening in this window, and the renderer workers started for them. */
+  static stats(): { open: number; renderers: number } {
+    return { open: openDocuments, renderers: renderers.length };
   }
 
   /**
@@ -219,7 +285,12 @@ export class PdfDocument {
   async text(index: number): Promise<PdfTextLine[]> {
     const page = await this.#page(index);
     const viewport = page.getViewport({ scale: 1 });
-    const content = await this.#guard(page.getTextContent());
+    let content;
+    try {
+      content = await this.#guard(page.getTextContent());
+    } finally {
+      this.#done(page);
+    }
     const lines: { text: string; x0: number; y0: number; x1: number; y1: number }[] = [];
     let current: (typeof lines)[number] | undefined;
     for (const item of content.items) {
@@ -274,6 +345,8 @@ export class PdfDocument {
 
   async #draw(index: number, width: number, signal?: AbortSignal): Promise<HTMLCanvasElement> {
     signal?.throwIfAborted();
+    await this.#ready?.();
+    signal?.throwIfAborted();
     const page = await this.#page(index);
     signal?.throwIfAborted();
     const unscaled = page.getViewport({ scale: 1 });
@@ -284,6 +357,14 @@ export class PdfDocument {
     canvas.height = Math.max(1, Math.round(viewport.height));
     // pdf.js paints the page white under its content, as on paper.
     const task = page.render({ canvas, viewport });
+    const ready = this.#ready;
+    if (ready) {
+      // Where pdf.js draws on the main thread it does so in pieces: the next one waits for the
+      // pen to lift.
+      task.onContinue = (next: () => void) => {
+        void ready().then(next);
+      };
+    }
     const cancel = () => task.cancel();
     signal?.addEventListener('abort', cancel, { once: true });
     try {
@@ -293,6 +374,7 @@ export class PdfDocument {
       throw error;
     } finally {
       signal?.removeEventListener('abort', cancel);
+      this.#done(page);
     }
     signal?.throwIfAborted();
     return canvas;
@@ -321,7 +403,10 @@ export class PdfDocument {
   async close(): Promise<void> {
     if (this.#closed) return;
     this.#closed = true;
-    this.#pages.clear();
-    await this.#task.destroy();
+    try {
+      await this.#task.destroy();
+    } finally {
+      openDocuments -= 1;
+    }
   }
 }
