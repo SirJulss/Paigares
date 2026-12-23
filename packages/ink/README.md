@@ -136,6 +136,7 @@ The engine calls `getComputedStyle` only inside `themeFromCss`, never on its own
 | `applyInk(page, { upsert?, remove? })` | After `ink_changed` from another session and after undo or redo: `upsert` are the records of `ink.strokes`, `remove` the ids of the `InkDelta` |
 | `dropPage(page)`                       | The page is gone for good                                                                                                                      |
 | `inkBounds(page)`                      | Box around a page's ink (`PageRect`), for endless paper                                                                                        |
+| `strokes(page, ids)`                   | The strokes `ids` of a page as they are now (`InkRecord`), without those it does not have                                                      |
 | `strokeCount(page)`                    | Strokes the engine holds                                                                                                                       |
 
 Records are `InkRecord` of `@paigares/api` (`decodeInkBatch`). A stroke that does not decode is

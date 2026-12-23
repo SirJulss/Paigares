@@ -17,6 +17,10 @@
 //   `ink.page` call started, or that came while it ran. Its answer may be older than they are:
 //   `InkEngine.setPageInk` keeps those strokes as the screen shows them, so ink a person just
 //   wrote never leaves the screen because of a load.
+// - An editor can close while its queue still holds operations (a save that fails is tried
+//   again). The queue of the next editor of the same lecture goes on behind it: its operations
+//   wait, so an eraser never reaches the core before the stroke it erases, and its watches name
+//   the strokes of the older queue as well (#18).
 //
 // No Svelte and no DOM in here: the editor screen wires it to the engine, the core and the
 // toasts, and lib/ink-saver.test.ts runs it alone.
@@ -63,6 +67,11 @@ export class PenGate {
 
 /** What the saver needs from the editor. */
 export interface SaverHost {
+  /**
+   * The queue of an editor of the same lecture that closed and may still hold operations
+   * (lib/left-ink.ts): everything taken here comes after what it holds.
+   */
+  behind?: InkSaver | undefined;
   /**
    * Sends one operation to the core. Called with the pen up. It resolves, once the core has
    * answered, with what follows from the answer (the undo state, a new page list); the saver
@@ -124,10 +133,16 @@ export class InkSaver implements SaveQueue {
   #failing = false;
   /** How many operations the core has refused for good. */
   #refused = 0;
+  /** See {@link SaverHost.behind}; forgotten once it is empty. */
+  #behind: InkSaver | undefined;
 
   constructor(gate: PenGate, host: SaverHost) {
     this.#gate = gate;
     this.#host = host;
+    this.#behind = host.behind;
+    if (host.behind) {
+      this.#chain = host.behind.settled().then(() => void (this.#behind = undefined));
+    }
   }
 
   /** Takes an operation of the engine (`engine.on('op', …)`). Never calls the core itself. */
@@ -137,13 +152,31 @@ export class InkSaver implements SaveQueue {
       for (const id of opStrokes(op, watch.page)) watch.keep.add(id);
     }
     this.#chain = this.#chain.then(() => this.#save(op));
-    // Saving fails and the person goes on: this change queues unsaved too. Say so again, the
-    // first notice may be closed or replaced (review finding ui-save-5 of 14 December 2026).
-    if (this.#failing) {
-      void this.#gate.up().then(() => {
-        if (this.#failing) this.#host.failing(true);
-      });
+    this.#sayAgain();
+  }
+
+  /**
+   * Saving fails and the person goes on: this change queues unsaved too. Say so again, the
+   * first notice may be closed or replaced (review finding ui-save-5 of 14 December 2026).
+   */
+  #sayAgain(): void {
+    if (this.#behind) this.#behind.#sayAgain();
+    if (!this.#failing) return;
+    void this.#gate.up().then(() => {
+      if (this.#failing) this.#host.failing(true);
+    });
+  }
+
+  /**
+   * The strokes of `page` that operations add, remove or change which the core has not
+   * answered yet, in this queue and in the one it goes on behind.
+   */
+  waiting(page: DocId): Set<StrokeId> {
+    const ids = this.#behind?.waiting(page) ?? new Set<StrokeId>();
+    for (const op of this.#open) {
+      for (const id of opStrokes(op, page)) ids.add(id);
     }
+    return ids;
   }
 
   /**
@@ -153,10 +186,7 @@ export class InkSaver implements SaveQueue {
    * operations that are open now and of those that come until it is closed.
    */
   watch(page: DocId): InkWatch {
-    const keep = new Set<StrokeId>();
-    for (const op of this.#open) {
-      for (const id of opStrokes(op, page)) keep.add(id);
-    }
+    const keep = this.waiting(page);
     const watch = { page, keep };
     this.#watches.add(watch);
     return { keep, close: () => void this.#watches.delete(watch) };
