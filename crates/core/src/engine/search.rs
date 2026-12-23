@@ -161,7 +161,9 @@ impl Engine {
                 || effect.set.iter().any(|(d, _)| *d == id)
                 || writes.iter().any(|w| matches!(w, Write::PdfText { .. }))
         });
+        let versions = super::sync::version_effect(&writes);
         self.backing.apply(writes)?;
+        self.versions_saved(versions);
         if restart {
             self.index_part = None;
         }
@@ -245,6 +247,7 @@ impl Engine {
                 }
                 Write::Summary { .. }
                 | Write::HubSeq { .. }
+                | Write::Version { .. }
                 | Write::KvPut { .. }
                 | Write::PdfGc { .. } => {}
             }

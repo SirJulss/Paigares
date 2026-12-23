@@ -90,6 +90,15 @@ pub enum Write {
         /// The counter after its last change.
         seq: u64,
     },
+    /// Notes the version vector of a document as it is after every update appended so far,
+    /// this group's included: it comes after them. An update appended later without a new
+    /// version makes the storage forget it ([`Backing::versions`]).
+    Version {
+        /// The document.
+        doc: DocId,
+        /// Its encoded version vector.
+        vv: Vec<u8>,
+    },
     /// Deletes a document for good.
     Delete {
         /// The document.
@@ -287,6 +296,12 @@ impl std::error::Error for BackingError {}
 pub trait Backing: Send {
     /// Every document without its content.
     fn catalogue(&mut self) -> Result<Vec<DocMeta>, BackingError>;
+    /// The encoded version vector of every document whose noted version ([`Write::Version`])
+    /// still describes what is stored: no update was appended after it. For the others the
+    /// caller loads the document. Storage that notes none answers an empty list.
+    fn versions(&mut self) -> Result<Vec<(DocId, Vec<u8>)>, BackingError> {
+        Ok(Vec::new())
+    }
     /// A document's snapshot and updates; `None` when it is not in the catalogue.
     fn load(&mut self, doc: DocId) -> Result<Option<StoredDoc>, BackingError>;
     /// Runs a group of writes atomically and durably: when this returns `Ok` they survive a
@@ -363,6 +378,8 @@ pub trait BlobSink: Send + Sync {
 struct MemDoc {
     meta: Option<DocMeta>,
     stored: StoredDoc,
+    /// The noted version, until the next update.
+    vv: Option<Vec<u8>>,
 }
 
 #[derive(Debug, Default)]
@@ -415,6 +432,14 @@ impl MemoryBacking {
         self.state().applies
     }
 
+    /// Forgets every noted version ([`Write::Version`]): the storage as a build before the
+    /// versions were noted left it.
+    pub fn forget_versions(&self) {
+        for d in self.state().docs.values_mut() {
+            d.vv = None;
+        }
+    }
+
     /// The number of stored updates of a document after its snapshot.
     pub fn tail_len(&self, doc: DocId) -> usize {
         self.state()
@@ -427,6 +452,14 @@ impl MemoryBacking {
 impl Backing for MemoryBacking {
     fn catalogue(&mut self) -> Result<Vec<DocMeta>, BackingError> {
         Ok(self.state().docs.values().filter_map(|d| d.meta).collect())
+    }
+
+    fn versions(&mut self) -> Result<Vec<(DocId, Vec<u8>)>, BackingError> {
+        let s = self.state();
+        Ok(s.docs
+            .iter()
+            .filter_map(|(id, d)| Some((*id, d.vv.clone()?)))
+            .collect())
     }
 
     fn load(&mut self, doc: DocId) -> Result<Option<StoredDoc>, BackingError> {
@@ -459,6 +492,7 @@ impl Backing for MemoryBacking {
                 }
                 Write::Append { doc, .. }
                 | Write::Summary { doc, .. }
+                | Write::Version { doc, .. }
                 | Write::HubSeq { doc, .. } => {
                     if !known.contains(doc) {
                         return Err(BackingError::Other(format!("unknown document {doc}")));
@@ -495,6 +529,7 @@ impl Backing for MemoryBacking {
                             hub_seq: 0,
                         }),
                         stored: StoredDoc::default(),
+                        vv: None,
                     });
                 }
                 Write::Append { doc, data, .. } => {
@@ -504,6 +539,12 @@ impl Backing for MemoryBacking {
                             m.tail_bytes += data.len() as u64;
                         }
                         d.stored.updates.push(data);
+                        d.vv = None;
+                    }
+                }
+                Write::Version { doc, vv } => {
+                    if let Some(d) = s.docs.get_mut(&doc) {
+                        d.vv = Some(vv);
                     }
                 }
                 Write::Summary {

@@ -64,6 +64,13 @@ const MIGRATIONS: &[&str] = &[
      CREATE TABLE pdf_gone(pdf BLOB PRIMARY KEY) WITHOUT ROWID;
      INSERT INTO search_dirty(owner, reload) SELECT id, 1 FROM docs;
      INSERT INTO meta(k, v) VALUES ('search.version', 1);",
+    // 4: the version vector of each document as of its update `seq`, so a sync connection
+    // answers what a document holds without loading it. A row counts only while its `seq` is
+    // the document's (`docs.seq`): an update appended without a new version leaves it stale,
+    // and the caller works the version out again. A table of its own, because a column behind
+    // `docs.snapshot` would make every read of it walk the snapshot.
+    "CREATE TABLE doc_vv(doc BLOB PRIMARY KEY, seq INT NOT NULL, vv BLOB NOT NULL)
+       WITHOUT ROWID;",
 ];
 
 /// The newest schema version this build knows.

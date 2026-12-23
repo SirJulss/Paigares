@@ -46,5 +46,10 @@ name = "budgets"
 [[example]]
 name = "search_budget"
 
+# Measures budget rows 9 and 7 while a device with a few hundred pages reconnects (issue 55):
+# `cargo run --release -p paigares-testkit --example reconnect_budget -- --check`.
+[[example]]
+name = "reconnect_budget"
+
 [lints]
 workspace = true
