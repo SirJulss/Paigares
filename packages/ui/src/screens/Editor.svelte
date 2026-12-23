@@ -791,6 +791,25 @@
     };
   });
 
+  // The route can name another page of the lecture this editor already shows: Öffnen of an
+  // import's toast pressed after the person left and came back. The editor stays (the app
+  // mounts one per lecture), so it goes to that page itself; before, Öffnen did nothing.
+  let routePage = untrack(() => startPage);
+  $effect(() => {
+    const page = startPage;
+    if (page === routePage) return;
+    routePage = page;
+    if (!page) return;
+    void (async () => {
+      await gate.up();
+      if (!alive || !ready) return;
+      // A page the list does not have yet: the import that made it ended a moment ago.
+      if (!pages?.pages.some((p) => p.id === page)) await loadPages().catch(() => {});
+      await gate.up();
+      if (alive && pages?.pages.some((p) => p.id === page)) engine?.scrollTo(page);
+    })();
+  });
+
   /** "+" › PDF… and Mod+O: the file dialog, then the slides after the last page. */
   function choosePdf() {
     open = undefined;

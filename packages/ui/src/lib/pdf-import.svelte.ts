@@ -5,10 +5,15 @@
 // course first. Einstellungen and the trash take no file.
 //
 // pdf.js reads the file through the core (`pdf.read`, never a path) and reports the page sizes;
-// the core copies the file and writes the pages in one step (ADR-0041). The progress card, the
-// error card and the course chooser are this controller's state; the result is a toast with
-// Öffnen and Rückgängig. While the pen is down nothing here changes on screen (P5): every write
-// of the state waits for the lift.
+// the core copies the file (`pdf.store`) and then writes the pages in one step (`pdf.import`,
+// ADR-0041). The progress card, the error card and the course chooser are this controller's
+// state; the result is a toast with Öffnen and Rückgängig. While the pen is down nothing here
+// changes on screen (P5): every write of the state waits for the lift.
+//
+// Writing goes on during an import, and every stroke is saved as always (a lost stroke is a
+// P0): the copy of the file, however large, runs outside the save queue. Only the short write
+// of the pages takes a turn in it (`app.inTurn`), behind the strokes written so far, so the
+// core decides with those strokes saved which page is still blank.
 
 import {
   BackendError,
@@ -34,12 +39,15 @@ export type PdfTarget =
       section: SectionId;
       /** "Vorlesung 9": for the drop hint and the result. */
       number: number;
-      /** The editor reads its page list again; called with the pen up, on that screen only. */
-      imported?: (done: PdfImported) => void;
+      /**
+       * The editor reads its page list again; called with the pen up. The editor that shows the
+       * lecture when the import ends is told, which need not be the one it started in.
+       */
+      imported?: () => void;
       /** Öffnen of the result toast: the editor shows the first new page itself. */
       open?: (page: DocId) => void;
     }
-  | { kind: 'course'; course: DocId; imported?: (done: PdfImported) => void }
+  | { kind: 'course'; course: DocId; imported?: () => void }
   | { kind: 'library' };
 
 /** Why an import did not happen (the error card). */
@@ -51,6 +59,10 @@ export type PdfFailure =
   | { kind: 'unreadable' }
   | { kind: 'encrypted' }
   | { kind: 'save' }
+  /** The granted file is gone: the grant expired or the file cannot be read any more. */
+  | { kind: 'expired' }
+  /** Something else went wrong; nothing was added. */
+  | { kind: 'failed' }
   | { kind: 'no_course' }
   /** Another window's import runs (the core imports one PDF at a time). */
   | { kind: 'busy' };
@@ -72,13 +84,39 @@ export type PdfCard =
 /** Thrown to end an import that was cancelled. */
 class Cancelled extends Error {}
 
+/**
+ * `promise`, or the end of the import when Abbrechen comes first: no step of an import waits
+ * for an answer that may never come (a read of a file on a drive that went away).
+ */
+function until<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => reject(new Cancelled());
+    if (signal.aborted) stop();
+    else signal.addEventListener('abort', stop, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', stop);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener('abort', stop);
+        reject(error instanceof Error ? error : new Error(String(error)));
+      },
+    );
+  });
+}
+
 /** Where the pages of one import go. */
 interface Place {
   course: DocId;
   section: SectionId;
   newLecture: boolean;
-  imported?: (done: PdfImported) => void;
-  open?: (page: DocId) => void;
+}
+
+/** Whether the screen behind `target` shows what an import into `place` changed. */
+function shows(target: PdfTarget, place: Place): target is Exclude<PdfTarget, { kind: 'library' }> {
+  if (target.kind === 'library' || target.course !== place.course) return false;
+  return target.kind === 'course' || target.section === place.section;
 }
 
 /** What a finished reading gave: the sizes and the text of every page. */
@@ -93,13 +131,33 @@ class PdfImports {
   card: PdfCard | undefined = $state();
   /** Files are dragged over the window: the drop hint shows. */
   hover = $state(false);
-  /** The drop target of the screen in front; none where a drop is not taken. */
-  target: PdfTarget | undefined = $state.raw();
+  #target: PdfTarget | undefined = $state.raw();
+  /** An import ended while no screen showed its lecture or course; see {@link target}. */
+  #unseen: Place | undefined;
   /** Where focus goes when the card closes (the control the import started from). */
   #returnFocus: HTMLElement | undefined;
   #abort: AbortController | undefined;
   #retry: (() => void) | undefined;
   #choose: ((course: DocId | undefined) => void) | undefined;
+
+  /** The drop target of the screen in front; none where a drop is not taken. */
+  get target(): PdfTarget | undefined {
+    return this.#target;
+  }
+
+  /**
+   * A screen that comes to the front right after an import ended there is told of it: it may
+   * have read its pages a moment before the slides were written, and no event tells a window
+   * of its own changes.
+   */
+  set target(next: PdfTarget | undefined) {
+    this.#target = next;
+    const unseen = this.#unseen;
+    if (next && unseen && shows(next, unseen)) {
+      this.#unseen = undefined;
+      next.imported?.();
+    }
+  }
 
   /** Whether an import runs now (reading, choosing or saving). */
   get running(): boolean {
@@ -180,11 +238,18 @@ class PdfImports {
     const abort = new AbortController();
     this.#abort = abort;
     this.#retry = undefined;
+    const signal = abort.signal;
     let doc: PdfDocument | undefined;
     try {
       await this.#show({ kind: 'reading', name, done: 0, total: undefined });
-      const info = await app.core.call('pdf.file', { token });
-      doc = await PdfDocument.open(this.#source(token, info.size));
+      const info = await until(app.core.call('pdf.file', { token }), signal);
+      // Abbrechen ends pdf.js's work on the file too, also while it waits for a read.
+      const opening = PdfDocument.open(this.#source(token, info.size), signal);
+      opening.then(
+        (opened) => (signal.aborted ? void opened.close() : undefined),
+        () => {},
+      );
+      doc = await until(opening, signal);
       if (doc.pages > LIMITS.pdfPagesMax) {
         throw new Failure({
           kind: 'too_large_pages',
@@ -192,13 +257,16 @@ class PdfImports {
           limit: LIMITS.pdfPagesMax,
         });
       }
-      const read = await this.#read(doc, name, abort.signal);
-      const place = await this.#place(target, name, read.sizes.length, abort.signal);
-      await this.#save(token, place, read);
+      const read = await this.#read(doc, name, signal);
+      const place = await this.#place(target, name, read.sizes.length, signal);
+      await this.#save(token, place, read, signal);
     } catch (error) {
-      if (!(error instanceof Cancelled) && !abort.signal.aborted) {
+      // The import is over, whatever follows: the next one may start.
+      if (this.#abort === abort) this.#abort = undefined;
+      if (!(error instanceof Cancelled) && !signal.aborted) {
         const failure = failureOf(error);
-        const retry = failure.kind === 'save' || failure.kind === 'busy';
+        const retry =
+          failure.kind === 'save' || failure.kind === 'busy' || failure.kind === 'failed';
         await this.#fail(name, failure, retry);
         if (retry) this.#retry = () => void this.start(token, name, target);
       } else {
@@ -207,7 +275,7 @@ class PdfImports {
       }
     } finally {
       if (this.#abort === abort) this.#abort = undefined;
-      void doc?.close();
+      void doc?.close().catch(() => {});
     }
   }
 
@@ -227,11 +295,14 @@ class PdfImports {
     const text: PdfTextLine[][] = [];
     await this.#show({ kind: 'reading', name, done: 0, total });
     for (let page = 1; page <= total; page++) {
-      if (signal.aborted) throw new Cancelled();
-      sizes.push(await doc.pageSize(page));
-      text.push(await doc.text(page).catch(() => []));
-      if (signal.aborted) throw new Cancelled();
-      await this.#show({ kind: 'reading', name, done: page, total });
+      sizes.push(await until(doc.pageSize(page), signal));
+      text.push(
+        await until(
+          doc.text(page).catch(() => []),
+          signal,
+        ),
+      );
+      await until(this.#show({ kind: 'reading', name, done: page, total }), signal);
     }
     return { sizes, text };
   }
@@ -244,23 +315,12 @@ class PdfImports {
     signal: AbortSignal,
   ): Promise<Place> {
     if (target.kind === 'lecture') {
-      return {
-        course: target.course,
-        section: target.section,
-        newLecture: false,
-        ...(target.imported ? { imported: target.imported } : {}),
-        ...(target.open ? { open: target.open } : {}),
-      };
+      return { course: target.course, section: target.section, newLecture: false };
     }
     if (target.kind === 'course') {
-      return {
-        course: target.course,
-        section: app.ids.next() as SectionId,
-        newLecture: true,
-        ...(target.imported ? { imported: target.imported } : {}),
-      };
+      return { course: target.course, section: app.ids.next() as SectionId, newLecture: true };
     }
-    const list = await app.core.call('library.list', {});
+    const list = await until(app.core.call('library.list', {}), signal);
     const courses = list.courses.map((c) => ({ id: c.id, title: c.title }));
     if (courses.length === 0) throw new Failure({ kind: 'no_course' });
     const course = await new Promise<DocId | undefined>((resolve) => {
@@ -270,13 +330,43 @@ class PdfImports {
     });
     this.#choose = undefined;
     if (!course) throw new Cancelled();
-    await this.#show({ kind: 'reading', name, done: pages, total: pages });
+    await until(this.#show({ kind: 'reading', name, done: pages, total: pages }), signal);
     return { course, section: app.ids.next() as SectionId, newLecture: true };
   }
 
-  /** Writes the pages: one step of the journal, in its turn behind the strokes written so far. */
-  async #save(token: string, place: Place, read: Read): Promise<void> {
-    const { done, mark } = await app.inTurn(async () => {
+  /**
+   * The screen in front shows what the import changed: the editor of that lecture, or the
+   * course. Asked when the import ends, since the person may have left and come back meanwhile
+   * (review of PR 100, finding 6: the editor the import started in was gone, and the one that
+   * showed the lecture was never told).
+   */
+  #changed(place: Place): void {
+    const target = this.target;
+    if (target && shows(target, place)) target.imported?.();
+    else this.#unseen = place;
+  }
+
+  /** Öffnen: the editor that shows the lecture scrolls there, any other screen goes there. */
+  #open(place: Place, page: DocId): void {
+    const target = this.target;
+    if (target?.kind === 'lecture' && shows(target, place) && target.open) {
+      target.open(page);
+      return;
+    }
+    router.go({ name: 'editor', course: place.course, section: place.section, page });
+  }
+
+  /**
+   * Stores the file and writes the pages. The copy runs outside the save queue: strokes go to
+   * the core while it lasts (review of PR 100, finding 1). The write of the pages is short and
+   * takes its turn behind the strokes written so far. Abbrechen before the write adds nothing.
+   */
+  async #save(token: string, place: Place, read: Read, signal: AbortSignal): Promise<void> {
+    await until(app.core.call('pdf.store', { token }), signal);
+    let sent = false;
+    const turn = app.inTurn(async () => {
+      if (signal.aborted) return undefined;
+      sent = true;
       const done = await app.core.call('pdf.import', {
         session: app.session,
         course: place.course,
@@ -287,19 +377,29 @@ class PdfImports {
       });
       return { done, mark: app.journalMark };
     });
-    // Abbrechen came while the pages were written: they go again, and nothing stays.
-    const cancelled = this.#abort?.signal.aborted ?? false;
+    // The turn may wait long (a save that is tried again): Abbrechen does not wait with it.
+    // Once the pages are on their way to the core, their answer decides.
+    const stopped = new Promise<void>((resolve) => {
+      if (signal.aborted) resolve();
+      else signal.addEventListener('abort', () => resolve(), { once: true });
+    });
+    turn.catch(() => {});
+    const written = await Promise.race([turn, stopped.then(() => (sent ? turn : undefined))]);
+    if (!written) throw new Cancelled();
+    const { done, mark } = written;
     await app.pen.up();
     app.noteUndo(done.undo);
-    if (cancelled && done.created > 0) {
+    // Abbrechen came while the pages were written: they go again. A page that was there
+    // before, or that got ink meanwhile, stays (`pdf.remove`).
+    if (signal.aborted && !done.already) {
       await app.undoStep(mark, () => this.#takeBack(place, done));
       this.card = undefined;
-      place.imported?.(done);
+      this.#changed(place);
       return;
     }
     this.card = undefined;
-    place.imported?.(done);
-    void this.#index(done, read.text);
+    this.#changed(place);
+    if (!done.already) void this.#index(done, read.text);
     this.#announce(place, done, read.text, mark);
   }
 
@@ -329,38 +429,34 @@ class PdfImports {
         .catch(() => undefined);
       const number = lecture?.section.number ?? 0;
       const first = done.pages[0];
-      const noText = text.every((lines) => lines.length === 0);
+      const noText = !done.already && text.every((lines) => lines.length === 0);
       toasts.show({
-        message: m.toast_pdf_imported({ count: done.pdf_pages, number }),
+        // The same PDF in the same lecture again adds nothing, and the toast says so.
+        message: done.already
+          ? m.toast_pdf_already({ number })
+          : m.toast_pdf_imported({ count: done.pdf_pages, number }),
         ...(noText ? { detail: m.pdf_no_text() } : {}),
         ...(first
           ? {
               secondary: {
                 label: m.action_pdf_open(),
-                run: () =>
-                  place.open
-                    ? place.open(first)
-                    : router.go({
-                        name: 'editor',
-                        course: place.course,
-                        section: place.section,
-                        page: first,
-                      }),
+                run: () => this.#open(place, first),
               },
             }
           : {}),
-        // The same PDF in the same lecture again adds nothing: nothing to take back.
-        ...(done.created > 0
+        // Nothing was added: nothing to take back.
+        ...(!done.already
           ? {
               action: {
                 label: m.action_edit_undo(),
-                // Where a newer step came since, the pages go to the trash instead of an undo,
+                // Where a newer step came since, the slides are taken out instead of an undo,
                 // and the editor reads its pages again itself (its own change sends it no event).
                 run: () =>
                   app
                     .undoStep(mark, async () => {
                       await this.#takeBack(place, done);
-                      place.imported?.(done);
+                      await app.pen.up();
+                      this.#changed(place);
                     })
                     .catch((error: unknown) => {
                       toasts.show({ message: errorText(error), error: true });
@@ -373,24 +469,22 @@ class PdfImports {
   }
 
   /**
-   * Takes the import back where an undo cannot (a newer step joined the journal): the new
-   * lecture, or the new pages, go to the trash (E1: reversible).
+   * Takes the import back where an undo cannot (a newer step joined the journal): the slides
+   * leave the lecture in one step (`pdf.remove`). The pages the import made go to the trash
+   * (E1: reversible), and so does a lecture it made, while they are empty. A page that was
+   * there before the import, and every page with ink on it, stays and only loses the slide
+   * behind it (review of PR 100, finding 2: the person's own page went to the trash, with
+   * the strokes written during the import).
    */
   async #takeBack(place: Place, done: PdfImported): Promise<void> {
-    if (place.newLecture) {
-      const trashed = await app.core.call('section.trash', {
-        session: app.session,
-        course: place.course,
-        section: place.section,
-      });
-      app.noteUndo(trashed.undo);
-      return;
-    }
-    // Every page that shows the slides: also a blank first page the first slide went onto.
-    for (const page of done.pages) {
-      const trashed = await app.core.call('page.trash', { session: app.session, page });
-      app.noteUndo(trashed.undo);
-    }
+    const removed = await app.core.call('pdf.remove', {
+      session: app.session,
+      course: place.course,
+      section: place.section,
+      blob: done.blob,
+      lecture: place.newLecture,
+    });
+    app.noteUndo(removed.undo);
   }
 
   async #fail(name: string, failure: PdfFailure, retry: boolean): Promise<void> {
@@ -451,13 +545,24 @@ export function failureOf(error: unknown): PdfFailure {
       case 'error.storage_full':
         return { kind: 'save' };
       case 'error.pdf_import_running':
+      case 'error.file_busy':
         return { kind: 'busy' };
-      default:
-        if (error.code === 'storage_full' || error.code === 'internal') return { kind: 'save' };
+      // The grant is used up or pushed out, or the file went away since it was dropped: the
+      // PDF itself may be fine, and saving it again in a PDF program would not help.
+      case 'error.file_token':
+      case 'error.pdf_unreadable':
+        return { kind: 'expired' };
+      // What pdf.js reported did not pass the core's limits: this PDF cannot become pages.
+      case 'error.pdf_page_size':
+      case 'error.pdf_empty':
         return { kind: 'unreadable' };
+      default:
+        // Only a full disk is helped by freeing space.
+        if (error.code === 'storage_full') return { kind: 'save' };
+        return { kind: 'failed' };
     }
   }
-  return { kind: 'unreadable' };
+  return { kind: 'failed' };
 }
 
 export const pdfImports = new PdfImports();
