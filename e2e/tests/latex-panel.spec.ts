@@ -108,6 +108,22 @@ test.describe('opening and closing (criteria 1, 2)', () => {
   });
 });
 
+test('a tooltip of the bar hangs over the panel, not behind it', async ({ page }) => {
+  await openLectureToCheck(page);
+  await openPanel(page);
+  await settledBox(page);
+  await typesetButton(page).hover();
+  const tooltip = page.locator('.bar .tooltip', { hasText: 'Reinschrift' });
+  await expect(tooltip).toBeVisible();
+  const onTop = await tooltip.evaluate((el: HTMLElement) => {
+    // It lets the pointer through; for this look it does not.
+    el.style.pointerEvents = 'auto';
+    const r = el.getBoundingClientRect();
+    return document.elementFromPoint(r.x + r.width / 2, r.bottom - 4)?.closest('.tooltip') === el;
+  });
+  expect(onTop).toBe(true);
+});
+
 test.describe('with a pen', () => {
   test.skip(({ browserName }) => browserName !== 'chromium', 'pen input through CDP');
 
@@ -307,7 +323,15 @@ test.describe('correcting (criteria 4, 5, 6, 8)', () => {
     await expect(open.getByText('Diese Lesart lässt sich nicht setzen.')).toBeVisible();
     await expect(open.locator('[data-action="block.accept"]')).toHaveCount(0);
     await open.locator('[data-action="block.edit"]').click();
-    await expect(open.getByRole('textbox')).toHaveValue('\\frac{n(n+1)}{2');
+    const field = open.getByRole('textbox');
+    await expect(field).toHaveValue('\\frac{n(n+1)}{2');
+    // Corrected, the rejected reading is an alternative the panel cannot set: no empty chip.
+    await field.fill('\\frac{n(n+1)}{2}');
+    await field.press('Enter');
+    const corrected = panelOf(page).locator('li.expanded');
+    await expect(corrected).toHaveAttribute('data-status', 'confirmed');
+    await expect(corrected.locator('[data-action="block.edit"]')).toBeVisible();
+    await expect(corrected.locator('[data-action="block.alt"]')).toHaveCount(0);
   });
 
   test('the filter ends in "Nichts mehr zu prüfen." and goes back to all blocks', async ({

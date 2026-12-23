@@ -26,7 +26,7 @@
   import { labelOf } from '../actions/run';
   import type { Locale } from '../lib/locale';
   import type { PenGate } from '../lib/ink-saver';
-  import { renderPieces, renderSource } from '../lib/render-tex';
+  import { offeredAlts, renderPieces, renderSource } from '../lib/render-tex';
   import {
     contentPieces,
     editableSource,
@@ -127,7 +127,7 @@
   const ink = $derived(showsInk(block));
   const uncertain = $derived(block.status === 'uncertain' || block.status === 'stale');
   const confirmable = $derived(uncertain && sourceOf(block.content) !== '');
-  const shownAlts = $derived(block.alts.filter((a) => a.text !== '').slice(0, 3));
+  const shownAlts = $derived(expanded ? offeredAlts(block) : []);
   const RUN_IN: Partial<Record<BlockType, () => string>> = {
     definition: m.block_type_definition,
     theorem: m.block_type_theorem,
