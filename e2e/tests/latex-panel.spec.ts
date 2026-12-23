@@ -526,7 +526,7 @@ test.describe('the read loop (docs/api/test3.md §2, §4, §7)', () => {
       const api = (globalThis as unknown as Record<string, Mock | undefined>)[name];
       api?.dropPdf('Folien.pdf', api.demoPdf(12));
     }, mockOf);
-    await expect(page.locator('.toast')).toContainText('12 Seiten in Vorlesung 8', {
+    await expect(page.locator('.toast')).toContainText('12 Seiten eingefügt', {
       timeout: 15_000,
     });
     await openPanel(page);
