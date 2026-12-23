@@ -1,6 +1,7 @@
 <!--
   Kurs (docs/screens/course.md). Pattern 2, Detail / Record: header with ‹, the name, the one
-  primary action Mitschreiben and ⋮ (Umbenennen, Papier…, Kurs in den Papierkorb); a meta line;
+  primary action (Weiterschreiben while the newest lecture is from today, else Mitschreiben) and ⋮
+  (PDF importieren…, Umbenennen, Papier…, Kurs in den Papierkorb); a line with the count;
   the Vorlesungen as page previews, newest first (CourseTiles, variant B: the newest lecture's
   last pages in the first row, every older lecture a tile). Umbenennen edits the name in place
   with no layout shift (vectorlab surfaces); Papier… is an anchored popover whose choices apply
@@ -11,7 +12,7 @@
   import type { Course, PaperFormat, PaperPattern } from '@paigares/api';
   import { LIMITS } from '@paigares/api';
   import { m } from '@paigares/i18n/messages';
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, untrack } from 'svelte';
   import { provide } from '../actions/handlers';
   import { REGISTRY, actionById } from '../actions/registry';
   import { labelOf, menuItem, shortcutAction } from '../actions/run';
@@ -25,6 +26,7 @@
   import Segmented from '../components/Segmented.svelte';
   import { app } from '../lib/app.svelte';
   import { errorText, titleError } from '../lib/errors';
+  import { lastPlace, sameDay } from '../lib/last-place';
   import type { Locale } from '../lib/locale';
   import { pdfImports, type PdfTarget } from '../lib/pdf-import.svelte';
   import { Resource } from '../lib/resource.svelte';
@@ -47,8 +49,14 @@
       .sort((a, b) => b.number - a.number),
   );
 
+  /** The day it is: read again when the course arrives and when the window comes back, so an app
+   *  left open over night offers Mitschreiben in the morning. No timer. */
+  let now = $state(Date.now());
+  const newest = $derived(lectures[0]);
+  const today = $derived(newest !== undefined && sameDay(newest.created_at, now));
+
   $effect(() => {
-    screen.extras = { empty: course.data !== undefined && lectures.length === 0 };
+    screen.extras = { empty: course.data !== undefined && lectures.length === 0, today };
   });
 
   // Row 5: from the screen's start to the paint with header, titles and pending sheets.
@@ -92,7 +100,8 @@
 
   const back = actionById('nav.back');
   const more = actionById('more.open');
-  const start = actionById('lecture.start');
+  /** The main action says what it does (round of 23 December 2026): go on, or start a lecture. */
+  const main = $derived(actionById(ctx.today ? 'lecture.continue' : 'lecture.start'));
   const save = actionById('course.rename.save');
 
   /** A press on ✓ or ‹ while renaming keeps the field's focus, so its blur does not save first. */
@@ -109,16 +118,18 @@
   let draft = $state('');
   let renameError: string | undefined = $state();
   let starting = $state(false);
+  /** The main action was pressed before the course arrived: it runs as soon as it has. */
+  let waiting = $state(false);
   let moreButton: HTMLButtonElement | undefined = $state();
   let nameInput: HTMLTextAreaElement | undefined = $state();
   let heading: HTMLHeadingElement | undefined = $state();
   /** The name's height at rest: while renaming the box never gets shorter, so emptying the field
    *  or a shorter draft moves nothing below it (spec AC3; fresh round, loop 1). */
   let restHeight: number | undefined = $state();
-  /** Phones: the paper popover opens above the foot bar, so the meta line and the newest row,
-   *  which confirm each change, stay in view; wider screens keep it under ⋮. */
+  /** Phones: the paper popover opens above the foot bar, so the newest row, which confirms each
+   *  change, stays in view; wider screens keep it under ⋮. */
   let paperRect = $state<DOMRect | undefined>();
-  /** Enter and Esc exist only with a keyboard: with touch or pen the meta line stays as it is, the
+  /** Enter and Esc exist only with a keyboard: with touch or pen the count line stays as it is, the
    *  on-screen keyboard's Fertig or a tap outside saves, and the system back cancels. */
   let keyboardHint = $state(true);
   /** The foot bar with Mitschreiben on phones: the paper popover opens above it. */
@@ -140,9 +151,6 @@
     { value: 'endless', label: m.paper_endless() },
   ]);
 
-  const paperName = (pattern: PaperPattern, format: PaperFormat) =>
-    `${patterns.find((p) => p.value === pattern)?.label}, ${formats.find((f) => f.value === format)?.label}`;
-
   async function takeNotes() {
     if (starting || !app.backend) return;
     starting = true;
@@ -160,6 +168,39 @@
       starting = false;
     }
   }
+
+  /** Weiterschreiben: today's lecture, on the page it was left on. */
+  async function continueNotes() {
+    if (starting || !newest) return;
+    starting = true;
+    const lecture = newest;
+    // Without an answer the lecture opens on its first page.
+    const [position, pages] = await Promise.all([
+      app.core.call('position.last', {}).then(
+        (answer) => answer.position ?? undefined,
+        () => undefined,
+      ),
+      app.core.call('page.list', { course: id, section: lecture.id }).then(
+        (list) => list.pages,
+        () => undefined,
+      ),
+    ]);
+    starting = false;
+    const page = lastPlace(lecture, pages, position);
+    router.go({ name: 'editor', course: id, section: lecture.id, ...(page ? { page } : {}) });
+  }
+
+  /** The main action, also before the course is there: only then it knows which of the two. */
+  function write() {
+    if (course.loading) waiting = true;
+    else void (today ? continueNotes() : takeNotes());
+  }
+
+  $effect(() => {
+    if (course.loading || !waiting) return;
+    waiting = false;
+    if (course.data) untrack(write);
+  });
 
   function inputOf(event: PointerEvent) {
     const kind = event.pointerType;
@@ -271,8 +312,12 @@
   }
 
   onMount(() => {
-    const stop = app.core.events([{ topic: 'course', course: id }], () => void course.load());
-    void course.load();
+    const load = () => {
+      now = Date.now();
+      void course.load();
+    };
+    const stop = app.core.events([{ topic: 'course', course: id }], load);
+    load();
     const handlers = [
       // While renaming, Zurück cancels the edit first (spec: the system back cancels too).
       provide('nav.back', () => (renaming ? cancelRename() : router.back())),
@@ -280,7 +325,9 @@
       provide('more.open', () => {
         menuOpen = !menuOpen;
       }),
-      provide('lecture.start', () => takeNotes()),
+      provide('lecture.start', write),
+      provide('lecture.continue', write),
+      provide('lecture.new', () => takeNotes()),
       provide('course.rename', () => startRename()),
       provide('course.paper', () => {
         paperRect = ctx.width === 'compact' ? footBar?.getBoundingClientRect() : undefined;
@@ -312,7 +359,9 @@
   });
 
   const menuGroups = $derived([
-    [menuItem(actionById('pdf.import'), ctx, locale)],
+    [actionById('lecture.new'), actionById('pdf.import')]
+      .filter((a) => placeOf(a, ctx) === 'menu')
+      .map((a) => menuItem(a, ctx, locale)),
     ['course.rename', 'course.paper'].map((a) => menuItem(actionById(a), ctx, locale)),
     // E1: the trash is reversible, so the entry keeps the normal text colour.
     [menuItem(actionById('course.trash'), ctx, locale)],
@@ -324,7 +373,9 @@
   onpointerdowncapture={inputOf}
   onkeydowncapture={() => (lastInput = 'keyboard')}
   onscroll={() => (scrolled = scrollY > 0)}
+  onfocus={() => (now = Date.now())}
 />
+<svelte:document onvisibilitychange={() => (now = Date.now())} />
 
 <main
   class={['screen-page', 'course', { compact: ctx.width === 'compact', wide }]}
@@ -332,8 +383,9 @@
 >
   <header class={['screen-header', { scrolled }]}>
     <!-- A course that could not be opened keeps the ready header's ‹ as the way back; the H1
-         says what failed and the frame offers Erneut versuchen. Mitschreiben and ⋮ act on a
-         course, so they wait until it is loaded and are left out when it failed. -->
+         says what failed and the frame offers Erneut versuchen. The main action and ⋮ stand
+         there from the start, so nothing moves when the course arrives; pressed before that, they
+         do their work as soon as it is there. A course that failed has neither. -->
     <!-- While renaming, ‹ cancels the edit first, as the system back and Esc do; its press keeps
          the field's focus, so the blur does not save on the way (fresh round, loop 2). -->
     <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -408,48 +460,44 @@
         <span class="title-skeleton" aria-hidden="true"></span>
       {/if}
     </div>
-    {#if placeOf(start, ctx) === 'header' && !course.failed}
-      <span class={['hold', { waiting: !course.data }]}>
-        <Button
-          variant="primary"
-          data-action={start.id}
-          data-place="header"
-          aria-busy={starting}
-          aria-keyshortcuts="N"
-          onclick={() => void start.run(ctx)}
-        >
-          <Icon name="notebook-pen" />{labelOf(start, locale)}
-        </Button>
-      </span>
+    {#if placeOf(main, ctx) === 'header' && !course.failed}
+      <Button
+        variant="primary"
+        data-action={main.id}
+        data-place="header"
+        aria-busy={starting || waiting}
+        aria-keyshortcuts="N"
+        onclick={() => void main.run(ctx)}
+      >
+        <Icon name="notebook-pen" />{labelOf(main, locale)}
+      </Button>
     {/if}
     <!-- Phones: the foot bar sits in the header's DOM between the name and ⋮, so Tab reaches
-         Mitschreiben before ⋮ and the rows (spec AC6); CSS pins it to the foot. -->
-    {#if placeOf(start, ctx) === 'content' && ctx.width === 'compact' && !course.failed}
-      <div class={['thumb', { waiting: !course.data }]} data-bottom-bar bind:this={footBar}>
+         the main action before ⋮ and the rows (spec AC6); CSS pins it to the foot. -->
+    {#if placeOf(main, ctx) === 'content' && ctx.width === 'compact' && !course.failed}
+      <div class="thumb" data-bottom-bar bind:this={footBar}>
         <Button
           variant="primary"
-          data-action={start.id}
+          data-action={main.id}
           data-place="content"
-          aria-busy={starting}
-          onclick={() => void start.run(ctx)}
+          aria-busy={starting || waiting}
+          onclick={() => void main.run(ctx)}
         >
-          <Icon name="notebook-pen" />{labelOf(start, locale)}
+          <Icon name="notebook-pen" />{labelOf(main, locale)}
         </Button>
       </div>
     {/if}
     {#if !course.failed}
-      <span class={['hold', { waiting: !course.data }]}>
-        <IconButton
-          bind:ref={moreButton}
-          label={labelOf(more, locale)}
-          icon="ellipsis-vertical"
-          action={more.id}
-          place="header"
-          haspopup="menu"
-          expanded={menuOpen}
-          onclick={() => void more.run(ctx)}
-        />
-      </span>
+      <IconButton
+        bind:ref={moreButton}
+        label={labelOf(more, locale)}
+        icon="ellipsis-vertical"
+        action={more.id}
+        place="header"
+        haspopup="menu"
+        expanded={menuOpen}
+        onclick={() => void more.run(ctx)}
+      />
     {/if}
   </header>
 
@@ -463,18 +511,17 @@
       </Button>
     </div>
   {:else}
-    <!-- The line under the name: what the course holds, or the rename hint or error. With touch
-         or pen the rename has no hint: the line keeps what the course holds. -->
-    <p class="meta" id="{uid}-rename-help" class:error={renameError}>
+    <!-- The line under the name: how many lectures the course holds, or the rename hint or
+         error. With touch or pen the rename has no hint: the line keeps the count. It is a live
+         region, so a refused name is read out. -->
+    <p class="meta" id="{uid}-rename-help" class:error={renameError} aria-live="polite">
       {#if renaming && (renameError || keyboardHint)}
         {renameError ?? m.course_rename_hint()}
       {:else if course.loading && course.slow}
         <span class="meta-skeleton" aria-hidden="true"></span>
-      {:else if course.data}
-        <!-- An empty course leaves out the count: the text below says "Noch keine Vorlesung". -->
-        {lectures.length > 0
-          ? `${m.course_count_lectures({ count: lectures.length })}, `
-          : ''}{paperName(course.data.paper.pattern, course.data.paper.format)}
+      {:else if lectures.length > 0}
+        <!-- An empty course has no count: the text below says "Noch keine Vorlesung". -->
+        {m.course_count_lectures({ count: lectures.length })}
       {/if}
     </p>
   {/if}
@@ -494,7 +541,7 @@
       />
     {/if}
   {:else if course.data}
-    <!-- The meta line already counts the lectures; the heading is for screen readers only
+    <!-- The line above already counts the lectures; the heading is for screen readers only
          (ui-ux-behaves copy-check: no stuttering). -->
     <h2 class="visually-hidden" id="{uid}-lectures">{m.course_lectures_title()}</h2>
     {#if lectures.length === 0}
@@ -540,7 +587,7 @@
   {/if}
 </main>
 
-{#if menuOpen}
+{#if menuOpen && course.data}
   <Menu
     anchor={moreButton}
     label={labelOf(more, locale)}
@@ -579,13 +626,7 @@
 {/if}
 
 <style>
-  /* The header's top padding equals the side gutter (--space-page), so the name sits as far from
-     the top edge as from the side, and the rename frame never touches the edge. */
-  .screen-header {
-    padding-top: max(var(--space-page), env(safe-area-inset-top));
-  }
-
-  /* One left edge for the name, the meta line, the grid, the empty and the error state: the H1's
+  /* One left edge for the name, the count, the grid, the empty and the error state: the H1's
      offset after ‹ (half of ‹'s hit area plus half its icon, then the header gap). ‹ alone
      stands out to the left. */
   .course {
@@ -597,7 +638,7 @@
 
   /* Phones: the name at H2 size, and the grid, its caption and the empty state start on the
      screen margin (‹'s icon edge), so the sheets get the width the H1's indent took (fresh
-     round, loop 1). The meta line stays under the name. */
+     round, loop 1). The count stays under the name. */
   .course.compact {
     --grid-edge: 0px;
     --name-type: var(--type-h2);
@@ -620,7 +661,6 @@
     z-index: var(--z-sticky);
     top: 0;
     border-bottom: 1px solid transparent;
-    padding-bottom: var(--space-16);
     background: var(--bg);
   }
 
@@ -632,7 +672,7 @@
 
   /* A focused sheet scrolls clear of the sticky header (WCAG 2.4.11). */
   :global(html:has(.course:not(.compact))) {
-    scroll-padding-top: calc(var(--space-page) + var(--size-target) + var(--space-24));
+    scroll-padding-top: calc(var(--bar-top) + var(--space-24));
   }
 
   /* page.error: the line that says what is safe, then Erneut versuchen, on the title's edge. */
@@ -647,16 +687,6 @@
   .failed p {
     color: var(--text-muted);
     font: var(--type-secondary);
-  }
-
-  /* Mitschreiben and ⋮ keep their place while the course loads but are not there to press: no
-     live control over the skeleton (spec page.loading). */
-  .hold {
-    display: contents;
-  }
-
-  .waiting {
-    visibility: hidden;
   }
 
   /* Name and field share one box, so entering the edit moves nothing (vectorlab surfaces). */
@@ -742,12 +772,11 @@
     outline: none;
   }
 
-  /* The meta line starts on the H1's left edge (after ‹ and the header gap) and keeps a gap
-     to a two-line title. --space-8 above it keeps the rename frame clear of it (fresh round,
-     loop 1: the frame nearly touched the line at 412). */
+  /* The count starts on the H1's left edge (after ‹ and the header gap), close under it: the
+     name's box is a full target high, so the line needs no gap of its own. */
   .meta {
+    display: flow-root;
     min-height: var(--type-secondary-line);
-    margin-top: var(--space-8);
     margin-bottom: var(--space-16);
     margin-inline-start: var(--title-edge);
     color: var(--text-muted);
@@ -759,7 +788,7 @@
   .meta-skeleton {
     display: block;
     border-radius: var(--space-4);
-    background: var(--border);
+    background: var(--skeleton);
   }
 
   .title-skeleton {
@@ -770,6 +799,7 @@
   .meta-skeleton {
     width: 30%;
     height: var(--space-12);
+    margin-block: calc((var(--type-secondary-line) - var(--space-12)) / 2);
   }
 
   .meta.error {

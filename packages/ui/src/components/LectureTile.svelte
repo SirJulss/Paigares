@@ -85,7 +85,7 @@
 
   @media (hover: hover) {
     .tile:hover :global(.sheet) {
-      border-color: var(--border-strong);
+      --sheet-edge: var(--border-strong);
     }
   }
 

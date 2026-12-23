@@ -208,6 +208,27 @@ describe('the registry', () => {
     }
   });
 
+  // Round of 23 December 2026: a second press on the same day started an empty lecture.
+  it('goes on with today’s lecture in Mitschreiben’s place, and Neue Vorlesung moves to ⋮', () => {
+    for (const width of ['compact', 'medium', 'expanded'] as const) {
+      const ctx = { screen: 'course', width } as const;
+      const today = { ...ctx, today: true } as const;
+      expect(resting(today)).toEqual(['nav.back', 'more.open', 'lecture.continue']);
+      expect(placeOf(actionById('lecture.continue'), today)).toBe(
+        placeOf(actionById('lecture.start'), ctx),
+      );
+      expect(placed(today, 'menu')).toContain('lecture.new');
+      expect(placed(ctx, 'menu')).not.toContain('lecture.new');
+      expect(shortcutAction(key('n'), ctx)?.id).toBe('lecture.start');
+      expect(shortcutAction(key('n'), today)?.id).toBe('lecture.continue');
+      expect(resting({ ...today, readOnly: true })).not.toContain('lecture.continue');
+    }
+    expect(actionById('lecture.continue').label).toEqual({
+      de: 'Weiterschreiben',
+      en: 'Continue notes',
+    });
+  });
+
   it('shows ⋮ in the trash only when there is something to empty', () => {
     expect(resting({ screen: 'trash', width: 'expanded' })).toEqual(['nav.back', 'trash.restore']);
     expect(resting({ screen: 'trash', width: 'expanded', hasItems: true })).toContain('more.open');

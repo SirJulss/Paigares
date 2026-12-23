@@ -1,6 +1,5 @@
 // The Kurs screen after loop 2 of the fresh beauty round (docs/screens/course.md): the newest
-// row shows single pages only (no stack on the phone), a rule closes the newest row across the
-// full grid, the sticky header gets its edge only while the sheets scroll under it, and the
+// row shows single pages only (no stack on the phone), the sticky header gets its edge only while the sheets scroll under it, and the
 // rename field has a visible commit (✓) and ‹ cancels it, for touch and pen too. Each test failed
 // before its change.
 
@@ -94,19 +93,6 @@ for (const { width, height, touch } of [
 ]) {
   test.describe(`Kurs at ${width} × ${height}`, () => {
     test.use({ locale: 'de-DE', viewport: { width, height }, hasTouch: touch });
-
-    test('a rule under the newest row spans the whole grid', async ({ page }) => {
-      await openCourse(page);
-      const newest = list(page).locator('li').first();
-      const rule = await newest.evaluate((el) => getComputedStyle(el).borderBottomWidth);
-      expect(parseFloat(rule)).toBeGreaterThanOrEqual(1);
-      const row = await newest.boundingBox();
-      // The grid's right edge is the last tile's right edge in a full row.
-      const tiles = await list(page)
-        .locator('li:not(:first-child)')
-        .evaluateAll((els) => Math.max(...els.map((el) => el.getBoundingClientRect().right)));
-      expect(Math.abs((row?.x ?? 0) + (row?.width ?? 0) - tiles)).toBeLessThanOrEqual(1);
-    });
 
     test('the rename field is as wide as the name, not the whole header', async ({ page }) => {
       await startRename(page, touch);

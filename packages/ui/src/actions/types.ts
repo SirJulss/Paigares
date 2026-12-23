@@ -86,6 +86,8 @@ export interface ActionContext {
   legacyNotes?: boolean;
   /** Study: the answer of the current card is shown. */
   revealed?: boolean;
+  /** Kurs: the newest lecture is from today, so the main action goes on with it. */
+  today?: boolean;
   /** The list of the screen has items (trash: Papierkorb leeren). */
   hasItems?: boolean;
   /** Editor: strokes were copied, so Einfügen has something to paste. */
