@@ -5,6 +5,7 @@
 // lectures (AC12) and the accessible names (AC13).
 
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { count, probe } from './editor-probe';
 
 const FIRST = 'Theoretische Informatik';
 
@@ -45,6 +46,32 @@ const sheet = (page: Page, n: number, lecture = 8) =>
   page.getByRole('link', { name: `Seite ${n} von Vorlesung ${lecture}` });
 const tile = (page: Page, n: number) =>
   page.getByRole('link', { name: new RegExp(`^Vorlesung ${n}, `) });
+
+/**
+ * Another window copies the first stroke of the page `from` onto the page `to` (an ink batch,
+ * wire.ts: header of 36 bytes, then id, flags, length and the stroke of each record).
+ */
+async function writeElsewhere(page: Page, from: string, to: string) {
+  await page.evaluate(
+    async ([from, to]) => {
+      const mock = (globalThis as unknown as { paigaresMock: Mock }).paigaresMock;
+      const { session } = (await mock.call('session.open', {})) as { session: string };
+      const source = (await mock.call('ink.page', { page: from })) as Uint8Array;
+      const own = (await mock.call('ink.page', { page: to })) as Uint8Array;
+      const view = new DataView(source.buffer, source.byteOffset);
+      const length = view.getUint32(36 + 20, true);
+      const out = new Uint8Array(36 + 24 + length);
+      const put = new DataView(out.buffer);
+      out.set(own.subarray(0, 24), 0);
+      put.setUint32(32, 1, true);
+      out.set(source.subarray(36, 52), 36);
+      put.setUint32(36 + 20, length, true);
+      out.set(source.subarray(36 + 24, 36 + 24 + length), 60);
+      await mock.call('ink.add', { session, page: to, payload: out });
+    },
+    [from, to] as const,
+  );
+}
 
 test.describe('Kurs: undo', () => {
   test.use({ locale: 'de-DE', viewport: { width: 1280, height: 800 } });
@@ -271,27 +298,7 @@ test.describe('Kurs: ink written elsewhere', () => {
         { subtree: true, childList: true, attributes: true, characterData: true },
       );
     });
-    // Another window copies the first stroke of page 1 onto page 3 (an ink batch, wire.ts:
-    // header of 36 bytes, then id, flags, length and the stroke of each record).
-    await page.evaluate(
-      async ([from, to]) => {
-        const mock = (globalThis as unknown as { paigaresMock: Mock }).paigaresMock;
-        const { session } = (await mock.call('session.open', {})) as { session: string };
-        const source = (await mock.call('ink.page', { page: from })) as Uint8Array;
-        const own = (await mock.call('ink.page', { page: to })) as Uint8Array;
-        const view = new DataView(source.buffer, source.byteOffset);
-        const length = view.getUint32(36 + 20, true);
-        const out = new Uint8Array(36 + 24 + length);
-        const put = new DataView(out.buffer);
-        out.set(own.subarray(0, 24), 0);
-        put.setUint32(32, 1, true);
-        out.set(source.subarray(36, 52), 36);
-        put.setUint32(36 + 20, length, true);
-        out.set(source.subarray(36 + 24, 36 + 24 + length), 60);
-        await mock.call('ink.add', { session, page: to, payload: out });
-      },
-      [v8.pages[0], v8.pages[2]] as const,
-    );
+    await writeElsewhere(page, v8.pages[0] ?? '', v8.pages[2] ?? '');
     await page.waitForTimeout(500);
     expect(await pixels()).toBe(before);
     expect(
@@ -302,6 +309,29 @@ test.describe('Kurs: ink written elsewhere', () => {
     // The window gets focus again: the writing elsewhere is over, page 3 repaints once.
     await page.evaluate(() => dispatchEvent(new Event('focus')));
     await expect.poll(pixels).not.toBe(before);
+  });
+
+  // #52: `readings_changed` comes on the course's topic too, once per page a reader has read.
+  test('a page that was read does not load the course again, a change of the course does', async ({
+    page,
+  }) => {
+    await openCourse(page);
+    await expect(page.locator('[data-thumb="ready"]')).toHaveCount(10);
+    const v8 = await lecture(page, 8);
+    await probe(page);
+    await page.evaluate((course) => {
+      const w = globalThis as unknown as {
+        paigaresMock: { events: (topics: object[], on: (e: { type: string }) => void) => void };
+        heard: string[];
+      };
+      w.heard = [];
+      w.paigaresMock.events([{ topic: 'course', course }], (e) => w.heard.push(e.type));
+    }, v8.course);
+    const heard = () => page.evaluate(() => (globalThis as unknown as { heard: string[] }).heard);
+    // The stroke changes the course at once; the mock's reader has read the page 1.5 s later.
+    await writeElsewhere(page, v8.pages[0] ?? '', v8.pages[2] ?? '');
+    await expect.poll(heard).toEqual(['course_changed', 'readings_changed']);
+    expect(await count(page, 'course.get')).toBe(1);
   });
 });
 
