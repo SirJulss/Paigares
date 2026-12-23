@@ -2160,8 +2160,8 @@
   /* Over a slide the dot is the ink on the slide's light paper: on a dark bar the gap shows that
      paper, or the dark ink would read as an empty ring (round of 23 December 2026). */
   .dot[data-paper] {
-    box-shadow: 0 0 0 2px var(--paper);
-    outline-offset: 2px;
+    box-shadow: 0 0 0 var(--rim-width) var(--paper);
+    outline-offset: var(--rim-width);
   }
 
   /* A highlighter's dot shows its bright base colour, the same on light and dark paper (owner

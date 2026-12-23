@@ -106,8 +106,15 @@ test.describe('a phone held sideways, 915x412', () => {
     expect(await hit(lasso)).toBe(true);
     expect(await hit(typeset)).toBe(true);
     expect(await hit(far)).toBe(false);
+    // An arrow at the edge that hides more, and only there.
+    const above = menu.locator('.more.above');
+    const below = menu.locator('.more.below');
+    await expect(above).toBeVisible();
+    await expect(below).toBeHidden();
     await swipe(page, menu, 'down');
     await expect.poll(() => hit(far)).toBe(true);
+    await expect(above).toBeHidden();
+    await expect(below).toBeVisible();
     await swipe(page, menu, 'up');
     await expect.poll(() => hit(lasso)).toBe(true);
     expect((await stillShot(page, beside)).equals(before)).toBe(true);

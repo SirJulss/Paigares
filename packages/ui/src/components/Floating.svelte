@@ -13,6 +13,7 @@
   import type { Snippet } from 'svelte';
   import { onMount, tick } from 'svelte';
   import { placeNear, roomNear, type Edges, type Placement, type Rect } from '../lib/position';
+  import Icon from './Icon.svelte';
 
   interface Props {
     /** The trigger; focus returns to it. */
@@ -60,6 +61,8 @@
   /** The panel's content, and its height in px while it is taller than the room it has. */
   let content: HTMLElement | undefined = $state();
   let height: number | undefined = $state();
+  /** Whether a panel that scrolls has more above and below what shows. */
+  let more = $state({ above: false, below: false });
   /** Whether the focus is inside the panel (plain, not reactive: only the close reads it). */
   let held = false;
 
@@ -129,6 +132,16 @@
       });
     }
     height = next;
+    void tick().then(look);
+  }
+
+  /** What is left to scroll at each end; a pixel of play, because heights are rounded. */
+  function look() {
+    if (!content) return;
+    const { scrollTop, scrollHeight, clientHeight } = content;
+    const above = height !== undefined && scrollTop > 1;
+    const below = height !== undefined && scrollTop + clientHeight < scrollHeight - 1;
+    if (above !== more.above || below !== more.below) more = { above, below };
   }
 
   $effect(() => {
@@ -215,9 +228,12 @@
     bind:this={content}
     class={['content', { scrolls: height !== undefined }]}
     style:max-height={height === undefined ? undefined : `${height}px`}
+    onscroll={look}
   >
     {@render children()}
   </div>
+  {#if more.above}<span class="more above"><Icon name="chevron-up" size="menu" /></span>{/if}
+  {#if more.below}<span class="more below"><Icon name="chevron-down" size="menu" /></span>{/if}
 </div>
 
 <style>
@@ -258,23 +274,37 @@
   }
 
   /* Only a panel taller than its room scrolls: a menu's tooltips reach over the edge of one that
-     fits. The padding keeps the entry next to the focused one in view. An edge with more behind it
-     is shaded, because a touch screen shows no scroll bar: the shade stays at the edge, and a
-     cover in the surface's colour moves with the content and hides it at the end. */
+     fits. The padding keeps the entry next to the focused one in view. */
   .scrolls {
     overflow-y: auto;
     touch-action: pan-y;
     overscroll-behavior: contain;
     border-radius: inherit;
     scroll-padding-block: var(--space-48);
-    background:
-      linear-gradient(var(--surface-raised) 50%, transparent) top / 100% var(--space-24) no-repeat
-        local,
-      linear-gradient(transparent, var(--surface-raised) 50%) bottom / 100% var(--space-24)
-        no-repeat local,
-      linear-gradient(var(--border-strong), transparent) top / 100% var(--space-8) no-repeat scroll,
-      linear-gradient(transparent, var(--border-strong)) bottom / 100% var(--space-8) no-repeat
-        scroll;
+  }
+
+  /* An edge with more behind it says so with an arrow, as native menus do, because a touch screen
+     shows no scroll bar. A press goes through it to the entry below. */
+  .more {
+    position: absolute;
+    inset-inline: 0;
+    display: flex;
+    justify-content: center;
+    background: var(--surface-raised);
+    color: var(--text-muted);
+    pointer-events: none;
+  }
+
+  .above {
+    top: 0;
+    border-start-start-radius: inherit;
+    border-start-end-radius: inherit;
+  }
+
+  .below {
+    bottom: 0;
+    border-end-start-radius: inherit;
+    border-end-end-radius: inherit;
   }
 
   .placed {
