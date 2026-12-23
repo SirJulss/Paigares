@@ -187,6 +187,21 @@
   let positionTimer: ReturnType<typeof setTimeout> | undefined;
   /** The view the page indicator last answered to: page, offset and zoom. */
   let lastView = '';
+  /** The zoom, for the percentage in ⋮; read only while the menu is open. */
+  let zoom = $state(1);
+  /**
+   * What a screen reader hears: the page once a scroll has come to rest, and the zoom a button or
+   * a key asked for. The page indicator is for the eyes only.
+   */
+  let restedOn: DocId | undefined = $state();
+  let zoomSaid = $state('');
+  /** The pages as the engine shows them. */
+  let laidOut: readonly PageLayout[] = [];
+  /**
+   * The page in the middle of the view has a slide: light paper in every theme (pdf-import.md).
+   * The colour dots show the ink as it lands there.
+   */
+  let onSlide = $state(false);
   /**
    * The desk above and right of the page in CSS px. The page indicator sits inside the page's
    * corner, wherever the page is: centred with desk beside it, or filling the width.
@@ -401,7 +416,6 @@
 
   // ----- pages and layout -----
 
-  /** The pages the engine shows: the real ones, plus the extra one on A4 paper. */
   /**
    * The pages the engine shows: the real ones, plus the extra one on A4 paper. A page with a
    * slide shows it under its ink (pdf-import.md), and is at least as tall as the slide.
@@ -441,7 +455,8 @@
 
   function applyLayout() {
     if (!engine || !pages) return;
-    engine.setLayout(layoutPages(pages.pages));
+    laidOut = layoutPages(pages.pages);
+    engine.setLayout(laidOut);
   }
 
   /** Endless paper grows with its ink, from what the engine shows; A4 pages keep their size. */
@@ -828,12 +843,34 @@
     if (target) void pdfImports.choose(target, anchors['insert.sheet'] ?? anchors['more.open']);
   }
 
+  /** What "+" adds: the PDF (and the picture once it comes). */
+  const inserts = $derived(placed(['insert.pdf'], ctx, 'menu'));
+  /**
+   * While there is one thing to add, "+" and its row in ⋮ are that action, with its name; the
+   * menu is there again as soon as there are two (round of 23 December 2026: a menu of one row
+   * cost a tap for every PDF).
+   */
+  const onlyInsert = $derived(inserts.length === 1 ? inserts[0] : undefined);
+
+  function insert() {
+    if (onlyInsert) void onlyInsert.run(ctx);
+    else open = open?.kind === 'insert' ? undefined : { kind: 'insert' };
+  }
+
   // ----- view -----
 
-  function zoomBy(factor: number) {
-    const view = engine?.viewport();
-    if (engine && view) engine.setZoom(view.zoom * factor);
+  /** The zoom of a button or a key: a factor, or the page's width. A screen reader hears it. */
+  function zoomTo(factor: number | 'fit') {
+    if (!engine) return;
+    const before = engine.viewport().zoom;
+    if (factor === 'fit') engine.fitWidth();
+    else engine.setZoom(before * factor);
+    const after = engine.viewport().zoom;
+    // With the pen down the zoom stays, and nothing is written.
+    if (after !== before) zoomSaid = m.zoom_label({ percent: percentOf(after) });
   }
+
+  const percentOf = (z: number) => Math.round(z * 100);
 
   const viewKey = (view: Viewport) => `${view.page} ${view.y} ${view.zoom}`;
 
@@ -846,9 +883,18 @@
     if (top !== desk.top || right !== desk.right) desk = { top, right };
   }
 
+  /** Follows the paper under the middle of the view, by the rule of the engine's live layer. */
+  function followPaper(view: Viewport) {
+    const middle = view.column.y + (host?.clientHeight ?? 0) / scaleOf(view.zoom) / 2;
+    const page = laidOut.findLast((p) => p.top <= middle) ?? laidOut[0];
+    onSlide = page?.backdrop !== undefined;
+  }
+
   function onViewport(view: Viewport) {
     current = view.page;
+    zoom = view.zoom;
     followDesk(view);
+    followPaper(view);
     if (marked) placeMark();
     // A new layout reports the view too. The indicator is for scrolling and zooming only.
     const key = viewKey(view);
@@ -874,6 +920,7 @@
    */
   function sendPosition() {
     const view = engine?.viewport();
+    if (alive) restedOn = view?.page;
     if (!alive || !view?.page || !pages?.pages.some((p) => p.id === view.page)) return;
     void app.core
       .call('position.set', {
@@ -885,7 +932,20 @@
       .catch(() => {});
   }
 
-  const pageNumber = $derived(realPages.find((p) => p.id === current)?.number);
+  /** "Vorlesung 8, Seite 3 von 12". It names the lecture too: on a phone nothing else says it. */
+  function placeName(page: DocId | undefined): string {
+    const number = realPages.find((p) => p.id === page)?.number;
+    const total = realPages.length;
+    if (lectureNumber > 0) {
+      return number
+        ? m.editor_lecture_page_of({ lecture: lectureNumber, number, total })
+        : m.editor_lecture_blank_page({ lecture: lectureNumber });
+    }
+    return number ? m.editor_page_of({ number, total }) : m.editor_blank_page();
+  }
+
+  /** Whether a finger writes: always, or until this device has seen a pen (`auto`). */
+  const fingerWrites = $derived(prefs ? prefs.finger_mode === 'on' || !prefs.pen_seen : false);
 
   // ----- selection -----
 
@@ -1120,7 +1180,9 @@
         else if (first) live.scrollTo(first);
         const shown = live.viewport();
         current = shown.page;
+        zoom = shown.zoom;
         followDesk(shown);
+        followPaper(shown);
         lastView = viewKey(shown);
         stops.push(live.on('viewport', onViewport));
         if (first && loadedPages.pages.some((pg) => pg.id === first)) await loadInk(first);
@@ -1212,12 +1274,8 @@
       provide('view.pages', () => {
         open = { kind: 'pages' };
       }),
-      provide('insert.sheet', () => {
-        open = open?.kind === 'insert' ? undefined : { kind: 'insert' };
-      }),
-      provide('insert.menu', () => {
-        open = { kind: 'insert' };
-      }),
+      provide('insert.sheet', insert),
+      provide('insert.menu', insert),
       provide('insert.pdf', () => choosePdf()),
       provide('pdf.import', () => choosePdf()),
       provide('view.typeset', () => setPanel(panelState === 'closed' ? 'open' : 'closed')),
@@ -1226,16 +1284,20 @@
       provide('export.open', () => {
         if (!failed) open = { kind: 'export' };
       }),
-      provide('zoom.in', () => zoomBy(1.25)),
-      provide('zoom.out', () => zoomBy(0.8)),
-      provide('zoom.fit', () => engine?.fitWidth()),
+      provide('zoom.in', () => zoomTo(1.25)),
+      provide('zoom.out', () => zoomTo(0.8)),
+      provide('zoom.fit', () => zoomTo('fit')),
       provide('edit.paste', () => {
         const target = current ?? realPages[0]?.id ?? extraPage;
         if (app.clipboard) engine?.paste(target, app.clipboard);
       }),
       provide('input.finger', async () => {
-        const next = prefs?.finger_mode === 'on' ? 'auto' : 'on';
-        await app.setPrefs({ finger_mode: next }).catch(() => {});
+        // Off means "fingers only scroll", which `auto` does once a pen was seen. On a device
+        // without a pen nothing else would switch it off, so taking the check away says that.
+        const patch = fingerWrites
+          ? ({ finger_mode: 'auto', pen_seen: true } as const)
+          : ({ finger_mode: 'on' } as const);
+        await app.setPrefs(patch).catch(() => {});
       }),
       provide('page.trash', async () => {
         const page = realPages.find((p) => p.id === current);
@@ -1395,35 +1457,39 @@
 
   // ----- menus -----
 
-  /** The zoom in one row, − Seitenbreite + (ux-design §8.13), in ⋮ (in Ansicht from Test 3). */
-  const ROW: Record<string, MenuItem['row']> = {
-    'zoom.out': 'icon',
-    'zoom.fit': 'label',
-    'zoom.in': 'icon',
+  /**
+   * The zoom in one row of ⋮ (ux-design §8.13): −, the percentage, +, and Seitenbreite at the
+   * end. The menu stays open, so several steps cost one tap each.
+   */
+  const zoomRow = (): MenuItem[] => {
+    const percent = percentOf(zoom);
+    const extra: Record<string, Partial<MenuItem>> = {
+      'zoom.out': {
+        row: 'icon',
+        value: { text: m.zoom_percent({ percent }), label: m.zoom_label({ percent }) },
+      },
+      'zoom.in': { row: 'icon' },
+      'zoom.fit': { row: 'label' },
+    };
+    return placed(['zoom.out', 'zoom.in', 'zoom.fit'], ctx, 'menu').map((a) =>
+      menuItem(a, ctx, locale, { ...extra[a.id], stays: true }),
+    );
   };
-  const zoomRow = (actions: readonly Action[]): MenuItem[] =>
-    actions.map((a) => menuItem(a, ctx, locale, { row: ROW[a.id] }));
   const moreGroups = $derived.by(() => {
     const inMenu = (ids: string[]) =>
       placed(ids, ctx, 'menu').map((a) =>
-        menuItem(
-          a,
-          ctx,
-          locale,
-          a.id === 'input.finger' ? { checked: prefs?.finger_mode === 'on' } : {},
-        ),
+        menuItem(a, ctx, locale, a.id === 'input.finger' ? { checked: fingerWrites } : {}),
       );
     // One list from the ⋮ button outward, with one separator only, before the two trash entries
     // at the far end (bar round of 20 December 2026: a hairline under every row read as a list of
     // groups). The view block, Seitenübersicht and then the zoom row, is the same at every width;
     // on phones the Lasso and Einfügen come before it, on medium and expanded Einfügen follows it.
-    const view = [
-      ...inMenu(['view.pages']),
-      ...zoomRow(placed(['zoom.out', 'zoom.fit', 'zoom.in'], ctx, 'menu')),
-    ];
+    const view = [...inMenu(['view.pages']), ...zoomRow()];
     // Phones: the Lasso, Reinschrift, Hinzufügen… and Einfügen first; wider: the view block,
     // then Einfügen; Exportieren… after them (editor.md, "⋮ menu").
-    const tools = inMenu(['tool.lasso', 'view.typeset', 'insert.menu', 'edit.paste']);
+    const tools = inMenu(['tool.lasso', 'view.typeset', 'insert.menu', 'edit.paste']).map((item) =>
+      item.id === 'insert.menu' && onlyInsert ? menuItem(onlyInsert, ctx, locale) : item,
+    );
     const near = [
       ...(compact ? [...tools, ...view] : [...view, ...tools]),
       ...inMenu(['export.open', 'input.finger', 'app.settings']),
@@ -1437,7 +1503,7 @@
     return [near, trash];
   });
 
-  /** The list read from its end, with the zoom row kept in its own order (− Seitenbreite +). */
+  /** The list read from its end, with the zoom row kept in its own order. */
   function mirror(items: MenuItem[]): MenuItem[] {
     const runs: MenuItem[][] = [];
     for (const item of items) {
@@ -1448,9 +1514,12 @@
     return runs.reverse().flat();
   }
 
-  /** The "+" menu: the PDF (and the picture once it comes). */
+  /** The rows of the "+" menu name the content only: the menu says Hinzufügen. */
+  const CONTENT: Record<string, () => string> = { 'insert.pdf': m.insert_pdf };
   const insertGroups = $derived([
-    placed(['insert.pdf'], ctx, 'menu').map((a) => menuItem(a, ctx, locale)),
+    inserts.map((a) =>
+      menuItem(a, ctx, locale, { label: CONTENT[a.id]?.() ?? labelOf(a, locale) }),
+    ),
   ]);
 
   const moveTargets = $derived(
@@ -1537,6 +1606,7 @@
             <Icon name={toolIcon(style.tool)} />
             <span
               class={['dot', writing === 'marker' && 'band']}
+              data-paper={onSlide ? 'light' : undefined}
               style:background={dotColour(style.colour)}
             ></span>
           </span>
@@ -1572,7 +1642,7 @@
       {:else}
         <IconButton
           bind:ref={anchors[action.id]}
-          label={labelOf(action, locale)}
+          label={labelOf((action.id === 'insert.sheet' && onlyInsert) || action, locale)}
           icon={action.icon}
           shortcut={action.shortcut}
           action={action.id}
@@ -1582,7 +1652,7 @@
           description={action.id === 'more.open' && moreShowsLasso
             ? m.editor_lasso_active()
             : undefined}
-          haspopup={action.id === 'more.open' || action.id === 'insert.sheet'
+          haspopup={action.id === 'more.open' || (action.id === 'insert.sheet' && !onlyInsert)
             ? 'menu'
             : action.id === 'tool.eraser' && pressed(action)
               ? 'dialog'
@@ -1610,10 +1680,20 @@
     aria-label={lectureNumber > 0
       ? m.editor_pages_label({ number: lectureNumber })
       : m.editor_title_fallback()}
+    aria-describedby="editor-place"
     aria-hidden={failed || undefined}
     aria-busy={!ready}
     inert={pageCovered}
   ></div>
+
+  <!-- Where the person is, for a screen reader: said once a scroll has come to rest, and the zoom
+       of a button or a key. -->
+  {#if !failed}
+    <p id="editor-place" class="visually-hidden" aria-live="polite">
+      {ready ? placeName(restedOn) : ''}
+    </p>
+    <p class="visually-hidden" aria-live="polite">{zoomSaid}</p>
+  {/if}
 
   {#if marked && markRect && !pageCovered}
     <!-- The strokes of the block tapped in the panel (latex-panel.md, "Linking the two panes"). -->
@@ -1662,18 +1742,7 @@
       style:--desk-top="{desk.top}px"
       style:--desk-right="{desk.right}px"
     >
-      <!-- It names the lecture too: on a phone nothing else on screen says what is open. -->
-      {lectureNumber > 0
-        ? pageNumber
-          ? m.editor_lecture_page_of({
-              lecture: lectureNumber,
-              number: pageNumber,
-              total: realPages.length,
-            })
-          : m.editor_lecture_blank_page({ lecture: lectureNumber })
-        : pageNumber
-          ? m.editor_page_of({ number: pageNumber, total: realPages.length })
-          : m.editor_blank_page()}
+      {placeName(current)}
     </p>
   {/if}
 
@@ -1737,6 +1806,7 @@
         pen={prefs.pen}
         {locale}
         fill={compact}
+        paper={onSlide ? 'light' : undefined}
         onpen={(pen) => void setWriting({ pen })}
       />
     </Popover>
@@ -1773,13 +1843,14 @@
       />
     </Popover>
   {:else if open?.kind === 'insert'}
-    <!-- "+" (editor.md, "Popovers and surfaces"): a short menu of content choices under "+";
-         on phones "+" is in ⋮, and the menu opens from there. -->
+    <!-- "+" (editor.md, "Popovers and surfaces") with more than one thing to add: a short menu of
+         content choices under "+"; on phones "+" is in ⋮, and the menu opens from there. -->
     <Menu
       anchor={anchors['insert.sheet'] ?? anchors['more.open']}
       label={labelOf(actionById('insert.sheet'), locale)}
       groups={insertGroups}
       placement={{ side: compact ? 'above' : 'below', align: 'end' }}
+      edges={popoverEdges}
       onclose={() => (open = undefined)}
     />
   {:else if open?.kind === 'more'}
@@ -2025,19 +2096,22 @@
     inset: 0 0 calc(var(--bar-bottom) + env(safe-area-inset-bottom));
   }
 
+  /* The writing tools: the glyph, and beside it one column for the caret and the ink dot. */
   .preset {
     position: relative;
     display: inline-flex;
+    margin-inline-end: var(--space-4);
   }
 
   /* The ink dot: the pen's colour, the one filled mark in the bar (ux-design §8.11). 8 px, beside
-     the glyph's lower corner instead of on it, so the nib and the highlighter's chisel stay whole
-     (bar round 2 of 20 December 2026: the 12 px dot on the corner hid half of the Textmarker),
-     and below the caret, which ends 2 px above its ring. */
+     the glyph on its base line, so the nib and the highlighter's chisel stay whole (bar round 2 of
+     20 December 2026: the 12 px dot on the corner hid half of the Textmarker). The same place on
+     both tools, under the caret and clear of the glyph, the caret and the button's edge (round of
+     23 December 2026). */
   .dot {
     position: absolute;
-    top: calc(100% - var(--space-4));
-    left: calc(100% + var(--space-4) / 2);
+    bottom: calc(var(--space-4) / 2);
+    left: calc(100% + var(--space-4));
     width: var(--space-8);
     height: var(--space-8);
     border-radius: var(--radius-round);
@@ -2046,6 +2120,12 @@
     box-shadow: 0 0 0 1px var(--bg);
     outline: 1px solid var(--border-strong);
     outline-offset: 1px;
+  }
+
+  /* Over a slide the dot is the ink on the slide's light paper: on a dark bar the gap shows that
+     paper, or the dark ink would read as an empty ring (round of 23 December 2026). */
+  .dot[data-paper] {
+    box-shadow: 0 0 0 1px var(--paper);
   }
 
   /* A highlighter's dot shows its bright base colour, the same on light and dark paper (owner
@@ -2059,10 +2139,12 @@
     display: inline-flex;
     align-items: center;
     gap: var(--space-4);
-    /* A fixed width, not a maximum: the pens (M targets) start at the same x in every course;
-       a longer name is cut with an ellipsis (fresh beauty round of 13 December 2026). */
+    /* A fixed width, not a maximum: the pens (M targets) start at the same x in every course
+       (fresh beauty round of 13 December 2026). A longer name takes a second line, and only what
+       two lines cannot hold is cut with an ellipsis (round of 23 December 2026). */
     flex: none;
     width: calc(var(--space-64) * 3.5);
+    container-type: inline-size;
     min-height: var(--size-target);
     margin: 0;
     border: 0;
@@ -2082,9 +2164,24 @@
   }
 
   .course-name {
+    display: -webkit-box;
     overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    min-width: 0;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    overflow-wrap: anywhere;
+    hyphens: auto;
+    text-align: start;
+  }
+
+  /* Too narrow for syllables (a window just above a phone's width): one line. */
+  @container (max-width: 119px) {
+    .course-name {
+      display: block;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
   }
 
   @media (hover: hover) and (pointer: fine) {

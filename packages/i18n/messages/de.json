@@ -50,6 +50,7 @@
   "action_import_v03": "Notizen aus Paigares 0.3 übernehmen",
   "action_insert": "Hinzufügen",
   "action_insert_menu": "Hinzufügen…",
+  "action_insert_pdf": "PDF hinzufügen…",
   "action_invite": "Einladen",
   "action_lecture_new": "Neue Vorlesung",
   "action_lecture_trash": "Vorlesung in den Papierkorb",
@@ -707,5 +708,6 @@
   "view_show_typeset": "Reinschrift anzeigen",
   "view_split": "Beides",
   "view_typeset": "Reinschrift",
-  "zoom_label": "Zoom {percent} %"
+  "zoom_label": "Zoom {percent} %",
+  "zoom_percent": "{percent} %"
 }

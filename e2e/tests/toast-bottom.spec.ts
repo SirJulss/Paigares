@@ -6,8 +6,9 @@
 //
 // The zoom row changed with polish loop 2 of the editor bar (docs/reviews/editor/2026-12-20/
 // polish-2.md, finding 4): both raters read a Seitenbreite set flush with the other rows' text as
-// the row's name, and its Strg+0 stood apart from the shortcut column. It is now a framed button
-// between − and +, its label centred in its frame, its shortcut in its tooltip like theirs.
+// the row's name, and its Strg+0 stood apart from the shortcut column. Its shortcut is in its
+// tooltip since, like those of − and +. The round of 23 December 2026 took the frames away and put
+// the percentage between − and +, with Seitenbreite at the end of the row.
 
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
@@ -30,28 +31,30 @@ async function boxOf(locator: Locator) {
 }
 
 /**
- * − Seitenbreite + reads as one even row: the same room at both ends of the menu and between the
- * buttons, one height, and the label in the middle of its button and so of the row.
+ * − 100 % + Seitenbreite reads as one even row: the first icon in the icon column, the percentage
+ * centred between two equal buttons, the label ending where the other rows end, one height.
  */
 async function expectEvenZoomRow(menu: Locator) {
-  const [frame, out, fit, plus, label] = await Promise.all([
-    boxOf(menu),
+  const [out, fit, plus, label, value, icon, column, end] = await Promise.all([
     boxOf(menu.locator('[data-action="zoom.out"]')),
     boxOf(menu.locator('[data-action="zoom.fit"]')),
     boxOf(menu.locator('[data-action="zoom.in"]')),
     boxOf(menu.locator('[data-action="zoom.fit"] .text')),
+    boxOf(menu.locator('.row .value')),
+    boxOf(menu.locator('[data-action="zoom.out"] svg')),
+    boxOf(menu.locator('[data-action="view.pages"] svg')),
+    boxOf(menu.locator('[data-action="input.finger"] .check')),
   ]);
   const near = (a: number, b: number, what: string) =>
     expect(Math.abs(a - b), what).toBeLessThanOrEqual(0.5);
-  near(out.x - frame.x, frame.x + frame.width - (plus.x + plus.width), 'the room at both ends');
-  near(fit.x - (out.x + out.width), plus.x - (fit.x + fit.width), 'the gaps');
+  near(icon.x, column.x, 'the icon column');
+  near(label.x + label.width, end.x + end.width, 'the end of the rows');
+  near(value.x - (out.x + out.width), plus.x - (value.x + value.width), 'the gaps');
   near(out.width, plus.width, 'the icon buttons');
   for (const b of [fit, plus]) {
     near(b.y, out.y, 'one line');
     near(b.height, out.height, 'one height');
   }
-  near(label.x + label.width / 2, fit.x + fit.width / 2, 'the label in its button');
-  near(label.x + label.width / 2, frame.x + frame.width / 2, 'the label in the row');
 }
 
 /** Where the bar's controls and the page stack are: nothing of it may move for a toast. */
@@ -114,7 +117,7 @@ test.describe('412x915 with touch, bottom bar', () => {
     expect(await layout(page)).toEqual(before);
   });
 
-  test('the zoom row is one even row of three buttons, Seitenbreite centred in its own', async ({
+  test('the zoom row is one even row, its icon and its label on the edges of the others', async ({
     page,
   }) => {
     await openLecture(page);
@@ -161,6 +164,8 @@ test.describe('1280x800 with a mouse', () => {
     await page.mouse.move(0, 0);
     await menu.locator('[data-action="view.pages"]').focus();
     await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowRight');
+    await expect(menu.locator('[data-action="zoom.in"]')).toBeFocused();
     await page.keyboard.press('ArrowRight');
     await expect(menu.locator('[data-action="zoom.fit"]')).toBeFocused();
     await expect(menu.locator('[data-action="zoom.fit"] .tip kbd')).toBeVisible();
