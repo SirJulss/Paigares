@@ -35,7 +35,7 @@ use paigares_model::export::{
     EXPORT_NAME_MAX, EXPORT_PAGES_MAX, ExportCancel, ExportChoose, ExportChosen, ExportInfo,
     ExportOverview, ExportRead, ExportRun, ExportStarted, ExportTarget, SlideWanted,
 };
-use paigares_model::ops::{Event, Language};
+use paigares_model::ops::{Event, Language, Topic};
 use paigares_model::pdf::{BLOB_READ_MAX, FileToken};
 use paigares_model::wire::Binary;
 use paigares_model::{ApiError, CancelToken, DocId, ErrorCode, ExportFormat, JobId};
@@ -196,14 +196,33 @@ impl Engine {
         token
     }
 
-    /// Drops the save grants and the kept export of a window that closed.
+    /// Drops the save grants and the kept export of a window that closed and cancels the job it
+    /// started: nobody is left to answer its slides, to stop it or to hear how it ended.
     pub(crate) fn release_exports(&mut self, owner: &str) {
+        if let Some((_, cancel, by)) = &self.exports.running
+            && by.as_deref() == Some(owner)
+        {
+            cancel.cancel();
+        }
         self.exports
             .grants
             .retain(|g| g.owner.as_deref() != Some(owner));
         self.exports
             .done
             .retain(|(_, _, o)| o.as_deref() != Some(owner));
+    }
+
+    /// Ends the running job's wait for slide pictures when its window no longer listens to
+    /// `exports`: it will not hear what is asked of it. The missing slides become frames. Called
+    /// after every change that ends a subscription.
+    pub(crate) fn export_unheard(&self) {
+        if let Some((job, _, owner)) = &self.exports.running
+            && let Some((of, inbox)) = &self.exports.inbox
+            && of == job
+            && !self.listens(owner.as_deref(), &Topic::Exports)
+        {
+            inbox.close();
+        }
     }
 
     /// Checks an `export.run` of the window `owner` and gathers what the writer needs. The

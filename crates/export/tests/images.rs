@@ -271,6 +271,51 @@ fn a_slide_picture_or_its_frame() {
     assert!(label > 30, "the label \"Folie 4\": {label} dark pixels");
 }
 
+/// A slide over the full width is 1653.5 pixels wide: scaled to that, its text went soft and its
+/// last column half transparent. On whole pixels, as on the screen, every pixel arrives as it is.
+#[test]
+fn a_slide_made_for_200_dpi_goes_in_pixel_by_pixel() {
+    let bg = PageBackground {
+        blob: Hash::of(b"slides.pdf"),
+        page: 1,
+        rect: PageRect {
+            x: 0.0,
+            y: 0.0,
+            w: 1000.0,
+            h: 562.5,
+        },
+    };
+    let (w, h) = (1654u32, 930u32);
+    // Lines of one pixel, the finest a slide can have.
+    let colour = |x: u32, y: u32| [(x % 2) as u8 * 255, (y % 2) as u8 * 200, 40];
+    let mut slide = Vec::new();
+    {
+        let mut e = png::Encoder::new(&mut slide, w, h);
+        e.set_color(png::ColorType::Rgb);
+        e.set_depth(png::BitDepth::Eight);
+        let mut out = e.write_header().unwrap();
+        let rgb: Vec<u8> = (0..h)
+            .flat_map(|y| (0..w).flat_map(move |x| colour(x, y)))
+            .collect();
+        out.write_image_data(&rgb).unwrap();
+    }
+    let mut b = bundle(
+        PaperPattern::Blank,
+        PaperFormat::A4,
+        vec![page(1, vec![], Some(bg))],
+    );
+    b.slides = BTreeMap::from([((bg.blob, bg.page), slide)]);
+    let img = Img::of(&png(&b));
+    let off = (0..h)
+        .flat_map(|y| (0..w).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            let i = ((y * img.w + x) * 4) as usize;
+            img.rgba[i..i + 3] != colour(x, y)
+        })
+        .count();
+    assert_eq!(off, 0, "pixels that changed");
+}
+
 #[test]
 fn a_cancel_stops_the_export() {
     let b = bundle(
