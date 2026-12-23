@@ -43,6 +43,7 @@ export {
   PdfDocument,
   PdfOpenError,
   type PdfOpenFailure,
+  type PdfOpenOptions,
   type PdfPageSize,
   type PdfSource,
   type PdfTextLine,

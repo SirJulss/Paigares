@@ -243,8 +243,12 @@ class PdfImports {
     try {
       await this.#show({ kind: 'reading', name, done: 0, total: undefined });
       const info = await until(app.core.call('pdf.file', { token }), signal);
-      // Abbrechen ends pdf.js's work on the file too, also while it waits for a read.
-      const opening = PdfDocument.open(this.#source(token, info.size), signal);
+      // Abbrechen ends pdf.js's work on the file too, also while it waits for a read. While the
+      // pen is down no read of the file goes to the core: it waits for the lift.
+      const opening = PdfDocument.open(this.#source(token, info.size), {
+        signal,
+        ready: () => app.pen.up(),
+      });
       opening.then(
         (opened) => (signal.aborted ? void opened.close() : undefined),
         () => {},
