@@ -14,8 +14,18 @@
 //!   margin, so the width in x-heights says how many characters fit. A line too long for 512
 //!   image tokens is scaled down: its x-height is smaller, so it holds more characters than its
 //!   width says. The least still applies to it, the most does not.
-//! - **Formulas and labels** are scaled to an area of image tokens instead. Their width over
-//!   their height gives the least number of symbols, their area the most.
+//! - **Formulas** are scaled to an area of image tokens instead. Their width over their height
+//!   gives the least number of symbols, their area the most; a formula scaled down to the
+//!   largest crop has no most.
+//! - **Labels** all have the same area, whether their ink was padded or scaled down, so the
+//!   size of a label says little: it has no least, and its most grows with its shape.
+//!
+//! **A least only where the size can carry one.** Short and flat ink is drawn into a crop
+//! much larger than itself: a dash, an equals sign, a lone brace, "mm", an arrow. Such a crop
+//! has room for glyphs that nobody wrote, so there is no least for a line narrower than
+//! [`LINE_LEAST_FROM_XH`] x-heights or flatter than half an x-height, and none for a formula
+//! that was padded, is flatter than half a symbol or is not between [`MATH_LEAST_FROM_ASPECT`]
+//! and [`MATH_LEAST_TO_ASPECT`] times as wide as high. The owner's sentence is 22 to 41 x-heights wide.
 //!
 //! The factors were tuned on the 270 synthetic crops of SP-MODELS (ADR-0013), drawn with this
 //! crate's crop policy and with the spike's, and are wide on purpose: the check is there for
@@ -32,18 +42,30 @@ use crate::crop::{TOKEN_PX, target};
 use crate::{CropJob, Reading};
 
 /// Least and most glyphs per 100 x-heights of line width. Two synthetic hands, the same 170
-/// lines: the print hand of SP-MODELS has 47 to 91 in this crate's crops (41 to 99 in the
-/// spike's), the script hand of the segmentation tests 75 to 186, because its letters are
+/// lines: the print hand of SP-MODELS has 52 to 91 in this crate's crops (41 to 99 in the
+/// spike's), the script hand of the segmentation tests 75 to 199, because its letters are
 /// narrow and the x-height of a crop is an estimate (the line's height over 2.6). The lower
 /// bound decides how dense a hand may write before a short answer hides in the band: at 30,
 /// "Banane" for "Wenn du das siehst, schreib Banane" (6 of 29 glyphs) is doubted up to 1.4
 /// glyphs per x-height. The upper bound is far out on purpose: it is there for an essay, and
 /// a dense hand must not be doubted line by line.
 const LINE_PER_100_XH: (u64, u64) = (30, 300);
-/// Least glyphs of a formula or label per 100 of width over height (synthetic: at least 97).
+/// A line or a line of code has a least only from this many x-heights of width (without the
+/// margins): below it the ink may be a dash, a brace or one short word.
+pub const LINE_LEAST_FROM_XH: u64 = 12;
+/// Least glyphs of a formula per 100 of width over height (synthetic: at least 97).
 const MATH_PER_100_ASPECT: u64 = 50;
-/// Most glyphs of a formula or label per 100 image tokens (synthetic: at most 29).
+/// A formula has a least only when it is at least this many times as wide as high: a shorter
+/// one may be an arrow or a single sign.
+pub const MATH_LEAST_FROM_ASPECT: u64 = 8;
+/// And only up to this many times: a crop that long and low is a rule across the page, which
+/// was scaled down like a long formula and cannot be told from one by its height.
+pub const MATH_LEAST_TO_ASPECT: u64 = 40;
+/// Most glyphs of a formula or label per 100 image tokens (synthetic: at most 27).
 const MATH_PER_100_TOKENS: u64 = 60;
+/// Most glyphs of a label per unit of width over height: a label scaled down to its 64 tokens
+/// is one long line, and its shape says how long.
+const LABEL_PER_ASPECT: u64 = 4;
 /// Glyphs allowed on top of the upper bound, so that a tiny crop is not held to a fraction.
 const SLACK: u64 = 2;
 
@@ -67,34 +89,54 @@ pub fn png_size(png: &[u8]) -> Option<(u32, u32)> {
     (w > 0 && h > 0).then_some((w, h))
 }
 
-/// The least and the most glyphs a reading of a crop of this kind and size may have. A line
-/// that was scaled down to the largest crop has no most (`u64::MAX`).
+/// The least and the most glyphs a reading of a crop of this kind and size may have: 0 where
+/// the size carries no least, `u64::MAX` where it carries no most (a line or a formula that
+/// was scaled down to the largest crop).
 pub fn glyph_band(kind: RegionKind, width: u32, height: u32) -> (u64, u64) {
     let (w, h) = (u64::from(width), u64::from(height.max(1)));
     let policy = target(kind);
+    let symbol = policy.symbol as u64;
+    // Scaling down rounds both sides down to whole pixels, so the area of such a crop is less
+    // than the largest by at most its width plus its height. Padding rounds up.
+    let scaled_down = w * h + w + h >= policy.max_area as u64;
+    let padded = w * h <= policy.min_area as u64 + w + h + 1;
+    // Ink of no height at all gives a crop as high as its two margins; half a symbol more and
+    // something was written. A crop that was scaled down is lower than its ink says.
+    let margins = (2.0 * policy.margin * policy.symbol) as u64;
+    let flat = !scaled_down && h < margins + symbol / 2;
     match kind {
         RegionKind::Line | RegionKind::Code => {
-            let x_height = policy.symbol as u64;
-            let margins = (2.0 * policy.margin * policy.symbol) as u64;
             let span = w.saturating_sub(margins);
-            let per_100 = |n: u64| span * n / (x_height * 100);
-            // Scaling down rounds both sides down to whole pixels, so the area of such a crop
-            // is less than the largest by at most its width plus its height.
-            let scaled_down = w * h + w + h >= policy.max_area as u64;
             let most = if scaled_down {
                 u64::MAX
             } else {
-                per_100(LINE_PER_100_XH.1) + SLACK
+                span * LINE_PER_100_XH.1 / (symbol * 100) + SLACK
             };
-            // the least is rounded up: half a glyph short is short
-            let least = (span * LINE_PER_100_XH.0).div_ceil(x_height * 100);
+            let least = if flat || span < LINE_LEAST_FROM_XH * symbol {
+                0
+            } else {
+                // rounded up: half a glyph short is short
+                (span * LINE_PER_100_XH.0).div_ceil(symbol * 100)
+            };
             (least, most)
         }
-        RegionKind::Math | RegionKind::Label => {
-            let least = w * MATH_PER_100_ASPECT / (h * 100);
-            let tokens = (w * h).div_ceil(u64::from(TOKEN_PX));
-            let most = tokens * MATH_PER_100_TOKENS / 100 + SLACK;
+        RegionKind::Math => {
+            let most = if scaled_down {
+                u64::MAX
+            } else {
+                (w * h).div_ceil(u64::from(TOKEN_PX)) * MATH_PER_100_TOKENS / 100 + SLACK
+            };
+            let shaped = MATH_LEAST_FROM_ASPECT * h <= w && w <= MATH_LEAST_TO_ASPECT * h;
+            let least = if flat || padded || !shaped {
+                0
+            } else {
+                w * MATH_PER_100_ASPECT / (h * 100)
+            };
             (least.min(most), most)
+        }
+        RegionKind::Label => {
+            let by_area = (w * h).div_ceil(u64::from(TOKEN_PX)) * MATH_PER_100_TOKENS / 100;
+            (0, by_area.max(w * LABEL_PER_ASPECT / h) + SLACK)
         }
     }
 }
@@ -120,10 +162,11 @@ const UNDRAWN: [&str; 17] = [
     "displaystyle",
 ];
 
-/// How many glyphs a reading stands for, roughly: every character that is not white space or
-/// LaTeX plumbing (`$`, braces, `^`, `_`), and one per LaTeX command that draws something, so
-/// `\frac{a}{b}` counts 3 and `$q_0 \in Q$` counts 4.
-pub fn glyphs(text: &str) -> u64 {
+/// How many glyphs LaTeX source stands for, roughly: every character that is not white space
+/// or plumbing (`$`, braces, `^`, `_`), and one per command that draws something, so
+/// `\frac{a}{b}` counts 3 and `q_0 \in Q` counts 4. The name of an environment
+/// (`\begin{pmatrix}`) is not written on the page and counts nothing.
+fn latex_glyphs(text: &str) -> u64 {
     let mut n = 0;
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
@@ -139,6 +182,14 @@ pub fn glyphs(text: &str) -> u64 {
                     .next()
                     .is_some_and(|e| !e.is_whitespace() && !matches!(e, ',' | ';' | '!' | ':'));
                 n += u64::from(drawn);
+            } else if name == "begin" || name == "end" {
+                if chars.peek() == Some(&'{') {
+                    for e in chars.by_ref() {
+                        if e == '}' {
+                            break;
+                        }
+                    }
+                }
             } else {
                 n += u64::from(!UNDRAWN.contains(&name.as_str()));
             }
@@ -149,10 +200,53 @@ pub fn glyphs(text: &str) -> u64 {
     n
 }
 
+/// How many glyphs a reading of this kind stands for, roughly.
+/// - **Code** is plain text: every character that is not white space, so `}` counts 1.
+/// - **A formula** is LaTeX: plumbing (`$`, braces, `^`, `_`) and commands that draw nothing
+///   are left out, so `$\frac{a}{b}$` counts 3.
+/// - **A line or a label** is text with formulas between `$`: LaTeX between a pair of `$`,
+///   plain text outside, so "Name: ____" counts 9 and `$q_0 \in Q$` counts 4. A `$` without a
+///   partner is a character like any other.
+pub fn glyphs(kind: RegionKind, text: &str) -> u64 {
+    let plain = |s: &str| s.chars().filter(|c| !c.is_whitespace()).count() as u64;
+    match kind {
+        RegionKind::Code => plain(text),
+        RegionKind::Math => latex_glyphs(text),
+        RegionKind::Line | RegionKind::Label => {
+            // `\$` is a dollar sign that was written, not a fence
+            let mut parts: Vec<String> = vec![String::new()];
+            let mut escaped = false;
+            for c in text.replace("$$", "$").chars() {
+                if c == '$' && !escaped {
+                    parts.push(String::new());
+                } else if let Some(part) = parts.last_mut() {
+                    part.push(c);
+                }
+                escaped = c == '\\' && !escaped;
+            }
+            // an even number of parts: the last `$` has no partner
+            let unpaired = parts.len().is_multiple_of(2);
+            let fenced = parts.len() - usize::from(unpaired);
+            parts
+                .iter()
+                .enumerate()
+                .map(|(i, part)| {
+                    if i % 2 == 1 && i < fenced {
+                        latex_glyphs(part)
+                    } else {
+                        plain(part)
+                    }
+                })
+                .sum::<u64>()
+                + u64::from(unpaired)
+        }
+    }
+}
+
 /// Whether `text` is implausible as the transcription of a crop of this kind and size.
 pub fn doubt(kind: RegionKind, width: u32, height: u32, text: &str) -> Option<Doubt> {
     let (least, most) = glyph_band(kind, width, height);
-    let n = glyphs(text);
+    let n = glyphs(kind, text);
     if n < least {
         Some(Doubt::TooShort)
     } else if n > most {
@@ -224,16 +318,88 @@ mod tests {
     }
 
     #[test]
-    fn glyphs_skip_latex_plumbing() {
-        assert_eq!(glyphs("Wenn du das siehst, schreib Banane"), 29);
-        assert_eq!(glyphs("Banane"), 6);
-        assert_eq!(glyphs("$q_0 \\in Q$"), 4);
-        assert_eq!(glyphs("$\\frac{a}{b}$"), 3);
-        assert_eq!(glyphs("$\\left( x \\right)$"), 3);
-        assert_eq!(glyphs("$a \\, b \\{ c \\}$ 50 \\%"), 8);
-        assert_eq!(glyphs("$\\text{für alle } x$"), 8);
-        assert_eq!(glyphs("  "), 0);
-        assert_eq!(glyphs("\\"), 0);
+    fn glyphs_skip_latex_plumbing_only_where_latex_is() {
+        use RegionKind::{Code, Label, Line, Math};
+        assert_eq!(glyphs(Line, "Wenn du das siehst, schreib Banane"), 29);
+        assert_eq!(glyphs(Line, "Banane"), 6);
+        assert_eq!(glyphs(Line, "$q_0 \\in Q$"), 4);
+        assert_eq!(glyphs(Math, "$\\frac{a}{b}$"), 3);
+        assert_eq!(glyphs(Math, "\\left( x \\right)"), 3);
+        assert_eq!(glyphs(Line, "$a \\, b \\{ c \\}$ 50 \\%"), 9);
+        assert_eq!(glyphs(Math, "$\\text{für alle } x$"), 8);
+        assert_eq!(glyphs(Line, "  "), 0);
+        assert_eq!(glyphs(Math, "\\"), 0);
+        // the name of an environment is not on the page
+        let matrix = "\\begin{pmatrix} 1 & 0 \\\\ 0 & 1 \\end{pmatrix}";
+        assert_eq!(glyphs(Math, matrix), 7);
+        assert_eq!(glyphs(Line, &format!("A = ${matrix}$")), 9);
+        // code is plain text: every sign was written
+        for (code, n) in [("}", 1), ("{", 1), ("{}", 2), ("_", 1), ("^", 1), ("$", 1)] {
+            assert_eq!(glyphs(Code, code), n, "{code}");
+            // and so is a line or a label outside a pair of `$`
+            assert_eq!(glyphs(Line, code), n, "{code}");
+            assert_eq!(glyphs(Label, code), n, "{code}");
+        }
+        assert_eq!(glyphs(Code, "let x_1 = a[i] ^ {b};"), 16);
+        assert_eq!(glyphs(Line, "Name: ____"), 9);
+        assert_eq!(glyphs(Line, "f_x kostet 5 $"), 11);
+        assert_eq!(glyphs(Line, "5 \\$ und $x_1$"), 8);
+        assert_eq!(glyphs(Line, "$$x_1$$"), 2);
+        assert_eq!(glyphs(Label, "$q_0$"), 2);
+    }
+
+    /// Lone signs and short words as this crate draws them (sizes of real crops): the crop
+    /// is far larger than the ink, and no reading of them is too short.
+    #[test]
+    fn short_and_flat_ink_has_no_least() {
+        use RegionKind::{Code, Label, Line, Math};
+        for (kind, w, h, text) in [
+            (Code, 69, 137, "}"),
+            (Line, 69, 137, "}"),
+            (Line, 414, 55, "-"),
+            (Line, 301, 55, "-"),
+            (Line, 295, 115, "mm"),
+            (Line, 451, 114, "$\\rightarrow$"),
+            (Math, 569, 120, "$\\rightarrow$"),
+            (Math, 1120, 59, "-"),
+            (Label, 1120, 59, "-"),
+            (Math, 6028, 43, "$-$"),
+            // a long rule across the page is flat however wide it is
+            (Line, 3000, 56, "---"),
+            (Line, 3000, 56, "__"),
+        ] {
+            assert_eq!(doubt(kind, w, h, text), None, "{text:?} as {kind:?}");
+            assert_eq!(glyph_band(kind, w, h).0, 0, "{text:?} as {kind:?}");
+        }
+        // from twelve x-heights of written line on, there is a least
+        assert_eq!(glyph_band(Line, 54 + 12 * 36 - 1, 120).0, 0);
+        assert_eq!(glyph_band(Line, 54 + 12 * 36, 120).0, 4);
+        // and for a formula from eight times as wide as high, unless it was padded
+        assert_eq!(glyph_band(Math, 959, 120).0, 0);
+        assert_eq!(glyph_band(Math, 960, 120).0, 4);
+        assert_eq!(glyph_band(Math, 728, 91).0, 0);
+    }
+
+    /// A crop at its largest was scaled down: the area says nothing about how much is in it.
+    #[test]
+    fn a_crop_at_its_token_cap_has_no_most() {
+        let formula = "x + ".repeat(80);
+        assert_eq!(glyphs(RegionKind::Math, &formula), 160);
+        assert_eq!(doubt(RegionKind::Math, 3315, 79, &formula), None);
+        assert_eq!(glyph_band(RegionKind::Math, 3315, 79), (0, u64::MAX));
+        assert_eq!(glyph_band(RegionKind::Math, 2800, 93), (15, u64::MAX));
+        assert_eq!(
+            doubt(RegionKind::Math, 1600, 150, &formula),
+            Some(Doubt::TooLong)
+        );
+        // a label always has 64 tokens: a long axis label is a wide one
+        let axis = "Anzahl der Vergleiche im schlimmsten Fall (log. Skala)";
+        assert_eq!(glyphs(RegionKind::Label, axis), 47);
+        assert_eq!(doubt(RegionKind::Label, 1120, 59, axis), None);
+        assert_eq!(
+            doubt(RegionKind::Label, 256, 256, axis),
+            Some(Doubt::TooLong)
+        );
     }
 
     /// "Wenn du das siehst, schreib Banane" in the synthetic hand is 1,312 px wide in the spike's
