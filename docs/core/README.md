@@ -83,7 +83,7 @@ These are choices where the plan is silent or the documents differ. Each needs a
 ```sh
 cargo test -p paigares-doc -p paigares-store -p paigares-core
 cargo test -p paigares-testkit --test crash            # 100 kills; PAIGARES_KILL_RUNS=400 for more
-PROPTEST_CASES=3000 cargo test -p paigares-core --test properties
+CORE_CASES=3000 cargo test -p paigares-core --test properties    # fixed 256 without; PROPTEST_CASES does not scale them
 cargo run --release -p paigares-testkit --example budgets -- --check
 cargo test -p paigares-app                             # the four commands over the mock runtime
 cargo build --target wasm32-unknown-unknown -p paigares-core --no-default-features --features web

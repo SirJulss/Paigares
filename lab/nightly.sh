@@ -66,6 +66,11 @@ metric() { # suite name value unit
     '{ts: $ts, commit: $commit, suite: $suite, metric: $metric, value: $value, unit: $unit}' >>"$metrics"
 }
 
+# PROPTEST_CASES scales the cheap properties. The slow ones run a fixed count and have their
+# own variable (CLAUDE.md, "Property tests"): CORE_CASES for crates/core/tests/properties.rs
+# (256 cases of its five properties take about 5 s, so 20,000 about 7 minutes) and SYNC_CASES
+# for crates/testkit/tests/sync_properties.rs (2,000 cases took 609 s, so 5,000 about 25
+# minutes), both well inside the night's 4 hours.
 in_container() { # suite command...
   local limits=(--cpus "$LAB_CPUS" --memory "$LAB_MEMORY")
   [ -n "$LAB_CPUSET" ] && limits+=(--cpuset-cpus "$LAB_CPUSET")
@@ -73,7 +78,8 @@ in_container() { # suite command...
     -v "$work:/src:U,Z" \
     -v paigares-lab-cargo:/home/lab/.cargo/registry:U \
     -v paigares-lab-target:/src/target:U \
-    -e PROPTEST_CASES=100000 -e CARGO_TERM_COLOR=never \
+    -e PROPTEST_CASES=100000 -e CORE_CASES=20000 -e SYNC_CASES=5000 \
+    -e CARGO_TERM_COLOR=never \
     "$LAB_IMAGE" bash -euo pipefail -c "${*:2}"
 }
 
