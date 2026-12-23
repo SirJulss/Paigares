@@ -1663,3 +1663,116 @@ fn a_course_taken_back_while_another_device_wrote_in_it_comes_back_with_the_ink(
         assert!(sim.reachable().contains(&page));
     }
 }
+
+/// Found by 5,000 cases once pages could be deleted for good: a device deletes a page while
+/// the answer to its `Join` is on its way; the late `Joined` marked the page joined again, and
+/// when the hub named the page after a restore, the device never asked for it and its change
+/// round never ended (`crates/sync/tests/round.rs` has the frames one by one).
+#[test]
+fn a_page_deleted_while_its_join_is_answered_does_not_hold_the_round_open() {
+    let c = Case {
+        seed: 1386522929728746360,
+        skews: vec![-3435058, -2817721],
+        faults: (8, 21, 110),
+        knobs: Knobs {
+            rate: (1, 3),
+            changes_page: 1000,
+            part_bytes: 262080,
+            reject_per_mille: 0,
+            backlog_bytes: 16777216,
+            slow_ms: 0,
+        },
+        before_pairing: 3,
+        library: 33,
+        synced: 560,
+        stray_library: false,
+        ops: vec![
+            Op::Section {
+                d: 198,
+                course: 116,
+            },
+            Op::Undo(173),
+            Op::Add {
+                d: 246,
+                page: 148,
+                n: 3,
+            },
+            Op::Rename {
+                d: 188,
+                course: 8,
+                title: 2,
+            },
+            Op::Pump(327),
+            Op::Erase {
+                d: 8,
+                page: 189,
+                pick: 205,
+            },
+            Op::Offline(52),
+            Op::Pump(328),
+            Op::Undo(222),
+            Op::Prefs { d: 176, theme: 2 },
+            Op::Online(94),
+            Op::Bounce { d: 72, after: 34 },
+            Op::Erase {
+                d: 180,
+                page: 35,
+                pick: 19,
+            },
+            Op::Section { d: 54, course: 209 },
+            Op::Online(188),
+            Op::Transform {
+                d: 39,
+                page: 181,
+                pick: 86,
+            },
+            Op::Add {
+                d: 189,
+                page: 163,
+                n: 2,
+            },
+            Op::Bounce { d: 231, after: 21 },
+            Op::Rename {
+                d: 202,
+                course: 75,
+                title: 0,
+            },
+            Op::Wait(3),
+            Op::Section { d: 139, course: 3 },
+            Op::Erase {
+                d: 28,
+                page: 149,
+                pick: 89,
+            },
+            Op::RestartDevice(33),
+            Op::Transform {
+                d: 218,
+                page: 143,
+                pick: 99,
+            },
+            Op::DeletePage { d: 188, page: 163 },
+            Op::Bounce { d: 123, after: 15 },
+            Op::Erase {
+                d: 108,
+                page: 10,
+                pick: 29,
+            },
+            Op::Pump(321),
+            Op::Add {
+                d: 118,
+                page: 240,
+                n: 2,
+            },
+            Op::Redo(34),
+            Op::RestoreBackup,
+            Op::Undo(53),
+            Op::Add {
+                d: 100,
+                page: 249,
+                n: 2,
+            },
+            Op::Prefs { d: 96, theme: 1 },
+        ],
+    };
+    run_case(&c).unwrap();
+}
