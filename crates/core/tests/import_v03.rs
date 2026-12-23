@@ -4,12 +4,15 @@
 
 use std::sync::Arc;
 
+use paigares_core::sync::Imported;
 use paigares_core::{Core, ManualEnv, MemoryBacking, Options};
 use paigares_import_v03::synth;
+use paigares_ink::InkId;
 use paigares_model::import::{DeviationKind, ImportReport, ImportV03, Severity};
 use paigares_model::ops::*;
-use paigares_model::wire::InkBatch;
+use paigares_model::wire::{InkBatch, InkRecord};
 use paigares_model::{CoreRole, SessionId};
+use paigares_sync::{Source, VersionVector};
 
 const START_MS: u64 = 1_797_400_000_000;
 
@@ -547,4 +550,85 @@ fn a_linked_pages_folder_fails_the_run_and_comes_later() {
     let again = import(&core, dir.path());
     assert!(again.ok, "{}", again.text());
     assert_eq!(again.counts.created_strokes, 1);
+}
+
+/// A stroke that comes back with an import comes back as 0.3 drew it. The course reached this
+/// device by sync without the stroke, but with a transform and a colour another window had given
+/// it: both can stay behind without their stroke (`docs/core/data-model.md`). They belong to the
+/// stroke that went, not to the imported one (#44).
+#[test]
+fn a_missing_stroke_is_imported_without_a_leftover_transform_or_style() {
+    let src = tempfile::tempdir().unwrap();
+    write_json(
+        &src.path().join("x/notebook.json"),
+        &serde_json::json!({"title": "X", "order": ["p1"]}),
+    );
+    write_json(
+        &src.path().join("x/pages/p1.json"),
+        &serde_json::json!({"strokes": [{"id": 1, "pts": [[10, 10, 0.5], [20, 20, 0.5]]}]}),
+    );
+    let page = paigares_import_v03::ids::page("x", "p1");
+    let first = core(&MemoryBacking::new());
+    assert!(import(&first, src.path()).ok);
+    let imported = first.ink(&InkPage { page }).unwrap().records;
+    let [stroke] = imported.as_slice() else {
+        panic!("{} strokes, not one", imported.len());
+    };
+    let ids = vec![stroke.id];
+
+    // One window erases the stroke and takes that back, the other moves and recolours it, and
+    // the first one's redo erases it again: what the other window wrote stays without it.
+    let (a, b) = (session(&first), session(&first));
+    let none = InkBatch {
+        page,
+        rev: 0,
+        records: vec![],
+    };
+    let erase = InkErase {
+        session: a,
+        page,
+        remove: ids.clone(),
+        parents: vec![],
+    };
+    let _: Applied = first.run(&erase, Some(&none)).unwrap();
+    assert!(first.run(&Undo { session: a }, None).unwrap().applied);
+    let transform = InkTransform {
+        session: b,
+        page,
+        ids: ids.clone(),
+        matrix: Matrix([1.0, 0.0, 0.0, 1.0, 50.0, 25.0]),
+    };
+    let _: Applied = first.run(&transform, None).unwrap();
+    let restyle = InkRestyle {
+        session: b,
+        page,
+        ids,
+        colour: PenColour::Ink(InkId::Red),
+    };
+    let _: Applied = first.run(&restyle, None).unwrap();
+    assert!(first.run(&Redo { session: a }, None).unwrap().applied);
+    assert!(first.ink(&InkPage { page }).unwrap().records.is_empty());
+
+    // The course and its page reach a second device, the library does not: nothing there says
+    // that the notebook was imported.
+    let second = core_with_seed(&MemoryBacking::new(), 99);
+    let course = paigares_import_v03::ids::notebook("x");
+    for doc in [course, page] {
+        let update = first
+            .replicas()
+            .export(doc, &VersionVector::default())
+            .unwrap();
+        assert_eq!(
+            second.sync_import(doc, &update),
+            Imported::Applied { changed: true }
+        );
+    }
+    let report = import(&second, src.path());
+    assert!(report.ok, "{}", report.text());
+    assert_eq!(report.counts.created_strokes, 1);
+    // The same stroke with nothing next to it; its author is this device's own person.
+    let got = second.ink(&InkPage { page }).unwrap().records;
+    let plain = |r: &InkRecord| (r.id, r.stroke.clone(), r.xf, r.style);
+    assert_eq!(got.iter().map(plain).collect::<Vec<_>>(), [plain(stroke)]);
+    assert_eq!((got[0].xf, got[0].style), (None, None));
 }

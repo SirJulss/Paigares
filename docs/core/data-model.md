@@ -42,7 +42,7 @@ A section's number is the highest lecture number of the course plus one, lecture
 | `readings` | `<region hash, 32 hex>/<model id>` | `ReadingV1` as a map (`docs/api/test3.md` §1); validated, not written by this build yet |
 | `corrections` | `<op>:<smallest anchor stroke id>:<correction id>` | `{anchor, payload, by, at}`; validated, not written by this build yet |
 
-A stroke is on the page while `ink` holds its id. `ink_xf` and `ink_style` entries without a stroke can remain when an undo removed a stroke that another window had moved or recoloured; readers ignore them, and they apply again when a redo brings the stroke back.
+A stroke is on the page while `ink` holds its id. `ink_xf` and `ink_style` entries without a stroke can remain when an undo removed a stroke that another window had moved or recoloured; readers ignore them, and they apply again when a redo brings the stroke back. A stroke that is added again or imported starts without them.
 
 Ids: the first page of a section is `first_page_id(section)` (BLAKE3, UUIDv8). Every further page and every stroke gets a UUIDv7 from the session.
 

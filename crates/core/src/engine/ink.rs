@@ -81,7 +81,7 @@ impl Engine {
 
     /// Writes a stroke with everything stored next to it; absent parts are removed, so nothing
     /// left under this id from an earlier life of the stroke shines through.
-    fn put_stroke(
+    pub(super) fn put_stroke(
         &mut self,
         txn: &mut Txn,
         page_id: DocId,
