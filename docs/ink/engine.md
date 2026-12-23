@@ -100,7 +100,11 @@ show a parked stroke twice are held back while the pen is down and applied at th
 - **Revisions.** Every change the engine sends to the renderer carries a rising revision. A tile
   records the revision it must show; a result painted before that is dropped.
 - **Memory.** Tiles are counted in bytes (1 MiB each). Beyond the budget (48 MiB by default) the
-  tiles that were on screen longest ago are removed.
+  tiles off the screen that were on it longest ago are removed. Tiles on the screen never are,
+  and while the tiles of a new zoom are still hidden, the old tiles that are on screen, or were
+  when the zoom began, stay whatever the budget says: they are all the person sees until the
+  switch (review of PR #100, finding 7; `tiles-zoom.test.ts` measures cover and bytes). Hidden
+  tiles of a zoom that was left before it was painted go at once.
 - **Paper** is painted into the tiles with one-pixel rules on whole device pixels. Each page also
   has a plain element in the paper colour under the tiles, so paper shows before the first tile.
 
