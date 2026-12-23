@@ -6,7 +6,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use paigares_core::{
-    Backing, Core, DATABASE_FILE, ManualEnv, MemoryBacking, Options, SLICE_LINES, SqliteBacking,
+    Backing, BackingError, Core, DATABASE_FILE, ManualEnv, MemoryBacking, Options, Request,
+    SLICE_LINES, SqliteBacking,
 };
 use paigares_import_v03::synth;
 use paigares_model::import::ImportV03;
@@ -245,6 +246,112 @@ fn titles_are_found_and_follow_renames_and_the_trash() {
     lib.reopen(dir.path());
     assert_eq!(lib.snippets("informatik"), ["Theoretische Informatik"]);
     lib.core.check_search_index().unwrap();
+}
+
+fn request<O: Operation>(op: &O) -> Request {
+    Request::json(O::NAME, serde_json::to_value(op).unwrap())
+}
+
+/// `CoreHandle` puts calls that wait into one group, so a search can follow a new course and its
+/// rename before either is saved. It sees both, in its place in the order (#46).
+#[test]
+fn a_search_sees_the_changes_before_it_in_its_group() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut lib = Lib::new(dir.path());
+    let session = lib.session;
+    let (course, section) = (DocId(lib.id()), SectionId(lib.id()));
+    let find = |text: &str| {
+        request(&SearchFind {
+            text: text.into(),
+            course: None,
+            cursor: None,
+        })
+    };
+    let replies = lib.core.group(&[
+        request(&CourseCreate {
+            session,
+            id: course,
+            section,
+            title: "Lineare Algebra".into(),
+        }),
+        find("algebra"),
+        request(&CourseRename {
+            session,
+            course,
+            title: "Analytische Geometrie".into(),
+        }),
+        find("geometrie"),
+        find("algebra"),
+    ]);
+    let replies: Vec<serde_json::Value> = replies
+        .into_iter()
+        .map(|r| r.unwrap().into_json())
+        .collect();
+    let titles = |at: usize| -> Vec<(DocId, String, String)> {
+        serde_json::from_value::<SearchResults>(replies[at].clone())
+            .unwrap()
+            .hits
+            .into_iter()
+            .map(|h| (h.course, h.course_title, h.snippet))
+            .collect()
+    };
+    let hit = |title: &str| vec![(course, title.to_owned(), title.to_owned())];
+    assert_eq!(titles(1), hit("Lineare Algebra"), "the new course");
+    assert_eq!(titles(3), hit("Analytische Geometrie"), "its new title");
+    assert_eq!(titles(4), [], "not its old one");
+    lib.core.check_search_index().unwrap();
+}
+
+/// A search saves what comes before it in its group on its own: a save that fails there fails
+/// those calls, not the ones after the search.
+#[test]
+fn a_failed_save_before_a_search_fails_only_the_calls_before_it() {
+    let backing = MemoryBacking::new();
+    let env = Arc::new(ManualEnv::new(7, START_MS));
+    let core = Core::with(
+        CoreRole::Device,
+        Box::new(backing.clone()),
+        env,
+        Options::default(),
+    )
+    .unwrap();
+    let session = core.run(&SessionOpen {}, None).unwrap().session;
+    let create = |n: u128, title: &str| {
+        request(&CourseCreate {
+            session,
+            id: DocId(paigares_model::Id::from_u128(n)),
+            section: SectionId(paigares_model::Id::from_u128(n + 1)),
+            title: title.into(),
+        })
+    };
+    backing.fail_apply(1, BackingError::Full("disk".into()));
+    let replies = core.group(&[
+        create(10, "Analysis"),
+        request(&LibraryList {}),
+        request(&SearchFind {
+            text: "analysis".into(),
+            course: None,
+            cursor: None,
+        }),
+        create(20, "Algebra"),
+    ]);
+    let codes: Vec<Option<ErrorCode>> = replies
+        .iter()
+        .map(|r| r.as_ref().err().map(|e| e.code))
+        .collect();
+    assert_eq!(
+        codes,
+        [
+            Some(ErrorCode::StorageFull),
+            Some(ErrorCode::StorageFull),
+            // Memory storage has no search; the call itself ran.
+            Some(ErrorCode::NotImplemented),
+            None,
+        ]
+    );
+    let library = core.run(&LibraryList {}, None).unwrap();
+    let titles: Vec<&str> = library.courses.iter().map(|c| c.title.as_str()).collect();
+    assert_eq!(titles, ["Algebra"]);
 }
 
 #[test]

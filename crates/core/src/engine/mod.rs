@@ -460,6 +460,12 @@ impl Engine {
         result
     }
 
+    /// Whether the group changed anything since [`Engine::begin`], so that the search index on
+    /// disk may be behind the documents in memory until [`Engine::end`].
+    pub fn unsaved(&self) -> bool {
+        self.batch.mutations > 0 || !self.batch.writes.is_empty()
+    }
+
     /// Saves the group. `Ok`: every change is durable and the events are out. `Err`: nothing
     /// of the group happened; every command of it must answer this error.
     pub fn end(&mut self) -> Result<(), ApiError> {

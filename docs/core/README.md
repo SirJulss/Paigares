@@ -34,7 +34,7 @@ How `crates/doc`, `crates/store`, `crates/core`, `crates/app` and the harnesses 
 4. It writes into the session's replica of the page. A session (a window) has its own copy of every document it edits, under its own Loro peer. The copy is forked from the main replica on first use and brought up to date before each command.
 5. The session replica commits once. The update it exports is imported into the main replica, and the same bytes are queued for the store, together with the page's new summary (change counter, stroke count, lowest ink point).
 6. The step (the keys written, with the values before and after) joins the session's journal.
-7. At the end of the group, everything queued goes to SQLite in one transaction. Only then do answers and events leave the core.
+7. At the end of the group, everything queued goes to SQLite in one transaction. Only then do answers and events leave the core. A `search.find` that follows changes in its group ends the group first and starts the next one, because the search index on disk follows a change when its group is saved.
 8. If the transaction fails, the group never happened: the documents it touched are dropped from memory and read again from disk, the journals are put back, and every call of the group answers `storage_full` or `internal` (both retryable). The UI keeps the stroke and retries with the same ids.
 
 Commands outside the journal (`prefs.set`, `position.set`, purging) write to the main replica directly, under the main replica's own peer.

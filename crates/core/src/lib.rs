@@ -406,7 +406,9 @@ impl Core {
     }
 
     /// Runs several calls as one group: they share one durable write (the plan's group commit).
-    /// Either the whole group is saved, or every call of it answers the error of the save.
+    /// Either the whole group is saved, or every call of it answers the error of the save. A
+    /// call that needs what came before it on disk (`search.find`) or runs outside any group
+    /// ([`Core::runs_alone`]) cuts the group there: each part is then saved, or fails, on its own.
     pub fn group(&self, requests: &[Request]) -> Vec<Result<Reply, ApiError>> {
         // A call that reads a file (`pdf.read`, `pdf.import`) must not hold the engine meanwhile:
         // it runs on its own, in its place in the order, between the groups before and after it.
@@ -429,15 +431,26 @@ impl Core {
     }
 
     fn batch(&self, requests: &[Request]) -> Vec<Result<Reply, ApiError>> {
-        let mut engine = self.engine();
-        engine.begin();
-        let mut replies: Vec<Result<Reply, ApiError>> =
-            requests.iter().map(|r| engine.exec(r)).collect();
-        if let Err(e) = engine.end() {
-            for reply in &mut replies {
-                *reply = Err(e.clone());
+        fn end(engine: &mut Engine, replies: &mut [Result<Reply, ApiError>]) {
+            if let Err(e) = engine.end() {
+                replies.fill(Err(e));
             }
         }
+        let mut engine = self.engine();
+        let mut replies = Vec::with_capacity(requests.len());
+        // Where the answers of the running group start.
+        let mut start = 0;
+        engine.begin();
+        for request in requests {
+            // The search reads the index on disk, which follows a change when its group is saved.
+            if request.name == paigares_model::search::SearchFind::NAME && engine.unsaved() {
+                end(&mut engine, &mut replies[start..]);
+                start = replies.len();
+                engine.begin();
+            }
+            replies.push(engine.exec(request));
+        }
+        end(&mut engine, &mut replies[start..]);
         replies
     }
 
