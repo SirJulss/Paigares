@@ -709,6 +709,12 @@ impl MemoryBacking {
         self.state().pdf_text.get(&(*pdf, page)).cloned()
     }
 
+    /// Drops a stored document, for tests of a page a course lists whose document has not
+    /// arrived (another device made it, sync brought the course first).
+    pub fn drop_doc(&self, doc: DocId) {
+        self.state().docs.remove(&doc);
+    }
+
     /// Drops a stored blob, for tests of a lost blob.
     pub fn drop_blob(&self, hash: &Hash) {
         self.state().blobs.remove(hash);

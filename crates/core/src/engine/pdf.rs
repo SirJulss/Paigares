@@ -511,10 +511,16 @@ impl Engine {
         self.session(a.session)?;
         let (nb, _) = self.live_section(a.course, a.section)?;
         let live = Self::live_pages(&nb, a.section);
-        let empty = |e: &Engine, id: &DocId| e.catalogue.get(id).is_none_or(|m| m.strokes == 0);
+        // A page the course lists whose document is not here (another device made it, and
+        // sync brought the course first) may hold ink this device has not seen: it is never
+        // empty, and nothing can be written to it, so it is left as it is. A page this device
+        // made always has its entry: `add_page` creates the document in the step that lists it.
+        let known = |e: &Engine, id: &DocId| e.catalogue.contains_key(id);
+        let empty = |e: &Engine, id: &DocId| e.catalogue.get(id).is_some_and(|m| m.strokes == 0);
         let slide = |id: DocId| notebook::background(&nb, id).filter(|bg| bg.blob == a.blob);
         let showing: Vec<(DocId, PageBackground)> = live
             .iter()
+            .filter(|(id, _)| known(self, id))
             .filter_map(|(id, _)| slide(*id).map(|bg| (*id, bg)))
             .collect();
         if showing.is_empty() {
