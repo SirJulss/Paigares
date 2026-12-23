@@ -66,13 +66,16 @@ impl Core {
             return Err(ApiError::new(ErrorCode::Conflict).with_key("error.dialog_open"));
         }
         let _open = Open(&self.opening);
-        let chosen = match dialog.choose_pdf(window) {
+        let waits = self.engine().dialog_opened(window);
+        // Opened here, on this call's own thread, never under the engine: a file on a hung
+        // mount holds this call alone.
+        let file = dialog.choose_pdf(window).map(|path| open_dropped(&path));
+        let mut engine = self.engine();
+        // A window that closed or reloaded while the dialog was open gets no grant.
+        let there = engine.dialog_closed(waits);
+        let chosen = match file.filter(|_| there) {
             None => PdfChosen::Cancelled,
-            Some(path) => {
-                // Opened here, on this call's own thread, never under the engine: a file on a
-                // hung mount holds this call alone.
-                let file = open_dropped(&path);
-                let mut engine = self.engine();
+            Some(file) => {
                 engine.begin();
                 let (token, name) = engine.grant_chosen(file, window);
                 // Nothing to save and no event: the answer carries the grant.
@@ -80,6 +83,7 @@ impl Core {
                 PdfChosen::File { token, name }
             }
         };
+        drop(engine);
         serde_json::to_value(chosen)
             .map(Reply::Json)
             .map_err(internal)

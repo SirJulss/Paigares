@@ -1009,6 +1009,54 @@ fn an_open_dialog_never_holds_the_queue_and_opens_once() {
     ));
 }
 
+/// A dialog that tells the test that it is open, and answers its file once the test closes it.
+struct Slow {
+    opened: std::sync::mpsc::Sender<()>,
+    close: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+    path: PathBuf,
+}
+
+impl paigares_core::OpenDialog for Slow {
+    fn choose_pdf(&self, _window: &str) -> Option<PathBuf> {
+        self.opened.send(()).unwrap();
+        self.close.lock().unwrap().recv().unwrap();
+        Some(self.path.clone())
+    }
+}
+
+/// As for the save dialog (`export.rs`): a window that closed or reloaded while its dialog was
+/// open gets no grant, which nobody would take back.
+#[test]
+fn a_window_that_closed_while_its_dialog_was_open_gets_no_file() {
+    use paigares_model::pdf::PdfChosen;
+    let dir = tempfile::tempdir().unwrap();
+    let (opened, is_open) = std::sync::mpsc::channel();
+    let (close, closed) = std::sync::mpsc::channel();
+    let w = World::new();
+    w.core.set_open_dialog(Arc::new(Slow {
+        opened,
+        close: std::sync::Mutex::new(closed),
+        path: write(dir.path(), "Folien.pdf", &tiny_pdf(&[(960, 540)])),
+    }));
+    std::thread::scope(|threads| {
+        let asked = threads.spawn(|| choose(&w.core, "main"));
+        is_open.recv().unwrap();
+        w.core.release("main");
+        close.send(()).unwrap();
+        assert_eq!(asked.join().unwrap().unwrap(), PdfChosen::Cancelled);
+
+        // Another window that closes takes nothing from this one.
+        let asked = threads.spawn(|| choose(&w.core, "main"));
+        is_open.recv().unwrap();
+        w.core.release("editor-2");
+        close.send(()).unwrap();
+        assert!(matches!(
+            asked.join().unwrap().unwrap(),
+            PdfChosen::File { .. }
+        ));
+    });
+}
+
 /// The drop hint: a file dragged over a window is told to that window alone.
 #[test]
 fn a_file_over_a_window_is_told_to_that_window() {
