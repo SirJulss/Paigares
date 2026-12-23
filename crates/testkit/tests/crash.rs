@@ -28,10 +28,12 @@ use std::sync::Arc;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use paigares_core::{Core, DATABASE_FILE, Env, Options, SqliteBacking, SystemEnv};
+use paigares_core::{Backing, Core, DATABASE_FILE, Env, Options, SqliteBacking, SystemEnv};
+use paigares_doc::loro::LoroDoc;
 use paigares_model::ops::*;
 use paigares_model::wire::{InkBatch, InkRecord};
 use paigares_model::{CoreRole, DocId, ErrorCode, Id, IdGenerator, SectionId, StrokeId};
+use paigares_sync::link::decode_vv;
 use paigares_testkit::{Rng, synth};
 
 const CHILD_DIR: &str = "PAIGARES_CRASH_CHILD";
@@ -609,10 +611,35 @@ fn read_report(lines: &[String]) -> (Vec<Effect>, Option<Effect>, bool) {
 /// Opens the directory after a kill and reads all ink, checking everything on the way.
 fn inspect(dir: &Path, known: &Ink, totals: &mut Totals) -> Ink {
     {
-        let backing = SqliteBacking::open(&dir.join(DATABASE_FILE)).expect("the database opens");
+        let mut backing =
+            SqliteBacking::open(&dir.join(DATABASE_FILE)).expect("the database opens");
         assert!(
             backing.db().integrity_ok().expect("integrity_check runs"),
             "SQLite is damaged"
+        );
+        // A version the database noted for a document is the version of what it stores of it,
+        // wherever the kill fell: the sync connection names it without loading the document
+        // (issue 55), and one that is ahead of the stored ink would keep that ink from ever
+        // being asked for.
+        let noted = backing.versions().expect("the noted versions");
+        for (doc, vv) in &noted {
+            let stored = backing
+                .load(*doc)
+                .expect("the document loads")
+                .expect("a noted version belongs to a document");
+            let d = LoroDoc::new();
+            for bytes in stored.snapshot.iter().chain(&stored.updates) {
+                d.import(bytes).expect("stored updates import");
+            }
+            assert_eq!(
+                decode_vv(vv),
+                Some(d.oplog_vv()),
+                "the version noted for {doc} is not that of what is stored"
+            );
+        }
+        assert!(
+            known.is_empty() || !noted.is_empty(),
+            "pages were written, and no version is noted"
         );
         assert!(
             backing

@@ -67,3 +67,4 @@ Wichtige Änderungen an Paigares, neueste zuerst: die deutsche Fassung von `CHAN
 - Eine PDF-Folie mit einem Bild, das nicht in den Speicher passt, schließt das Fenster nicht mehr: Die Folie erscheint ohne dieses Bild. Bringt eine Folie das Fenster trotzdem zweimal zum Absturz, bleibt sie einen Tag lang weg; deine Handschrift darauf bleibt.
 - Bild auf, Bild ab und die Pfeiltasten blättern im Editor durch die Seiten.
 - Lässt sich eine PDF nicht importieren, öffnet „PDF wählen…“ auf der Meldung gleich die nächste Auswahl, und nach dem Import steht dabei, in welcher Vorlesung die Seiten liegen.
+- Schreiben bleibt flüssig, während sich ein Gerät mit einigen hundert Seiten wieder mit dem Heimserver verbindet: Die Verbindung liest nicht mehr jede Seite aus der Datenbank, nur die geänderten, und die Seite, auf der du schreibst, bleibt im Speicher.

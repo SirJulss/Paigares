@@ -122,6 +122,10 @@ impl Backing for SqliteBacking {
             .collect()
     }
 
+    fn versions(&mut self) -> Result<Vec<(DocId, Vec<u8>)>, BackingError> {
+        self.db.versions().map_err(error)
+    }
+
     fn load(&mut self, doc: DocId) -> Result<Option<StoredDoc>, BackingError> {
         Ok(self.db.load_doc(doc).map_err(error)?.map(|s| StoredDoc {
             snapshot: s.snapshot,
@@ -168,6 +172,7 @@ impl Backing for SqliteBacking {
                     updated,
                 },
                 Write::HubSeq { doc, seq } => Op::HubSeq { doc, seq },
+                Write::Version { doc, vv } => Op::Version { doc, vv },
                 Write::Delete { doc } => Op::Delete { doc },
                 Write::KvPut { key, value } => Op::KvPut { key, value },
                 Write::Index(doc) => Op::Index(to_store(doc)),

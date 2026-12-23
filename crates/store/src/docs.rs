@@ -85,6 +85,14 @@ pub enum Op {
         /// The counter after its last change.
         seq: u64,
     },
+    /// Notes the version vector of a document as it is after every update appended so far
+    /// (this group's included, so it comes after them). The bytes are the caller's.
+    Version {
+        /// The document.
+        doc: DocId,
+        /// Its encoded version vector.
+        vv: Vec<u8>,
+    },
     /// Deletes a document with its snapshot and updates, for good.
     Delete {
         /// The document.
@@ -175,6 +183,17 @@ impl Db {
                 hub_seq: r.get::<_, i64>(11)? as u64,
             })
         })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The noted version vector of every document that got no update since it was noted
+    /// ([`Op::Version`]). A document missing here has to be loaded to learn its version.
+    pub fn versions(&self) -> Result<Vec<(DocId, Vec<u8>)>, StoreError> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare_cached(
+            "SELECT v.doc, v.vv FROM doc_vv v JOIN docs d ON d.id = v.doc WHERE v.seq = d.seq",
+        )?;
+        let rows = stmt.query_map([], |r| Ok((DocId(id_of(r.get(0)?)?), r.get(1)?)))?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
@@ -370,9 +389,23 @@ fn apply_one(tx: &Transaction<'_>, op: &Op, gone: &mut Vec<Hash>) -> Result<(), 
                 return Err(StoreError::UnknownDoc(*doc));
             }
         }
+        Op::Version { doc, vv } => {
+            let changed = tx
+                .prepare_cached(
+                    "INSERT INTO doc_vv(doc, seq, vv) SELECT id, seq, ?2 FROM docs WHERE id = ?1
+                     ON CONFLICT(doc) DO UPDATE SET seq = excluded.seq, vv = excluded.vv",
+                )?
+                .execute(params![doc.0.as_bytes(), vv])?;
+            if changed == 0 {
+                return Err(StoreError::UnknownDoc(*doc));
+            }
+        }
         Op::Delete { doc } => {
             let id = doc.0.as_bytes();
             tx.prepare_cached("DELETE FROM updates WHERE doc = ?1")?
+                .execute([id])?;
+            // A document created again under the same id counts its updates from 1 again.
+            tx.prepare_cached("DELETE FROM doc_vv WHERE doc = ?1")?
                 .execute([id])?;
             tx.prepare_cached("DELETE FROM docs WHERE id = ?1")?
                 .execute([id])?;
@@ -540,6 +573,51 @@ mod tests {
         assert!(matches!(
             db.compact_head(doc(5), b"S"),
             Err(StoreError::UnknownDoc(_))
+        ));
+    }
+
+    #[test]
+    fn a_noted_version_counts_until_the_next_update() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.sqlite");
+        let db = Db::open(&path).unwrap();
+        let version = |d: DocId, vv: &[u8]| Op::Version {
+            doc: d,
+            vv: vv.to_vec(),
+        };
+        db.apply(&[
+            create(doc(1), None),
+            append(doc(1), b"a"),
+            version(doc(1), b"v1"),
+            create(doc(2), None),
+            append(doc(2), b"b"),
+        ])
+        .unwrap();
+        assert_eq!(db.versions().unwrap(), vec![(doc(1), b"v1".to_vec())]);
+        // Folding the tail keeps the version: the content is the same.
+        db.compact_head(doc(1), b"ALL").unwrap();
+        drop(db);
+        let db = Db::open(&path).unwrap();
+        assert_eq!(db.versions().unwrap(), vec![(doc(1), b"v1".to_vec())]);
+        // An update without a new version: the noted one no longer counts.
+        db.apply(&[append(doc(1), b"c")]).unwrap();
+        assert_eq!(db.versions().unwrap(), Vec::new());
+        db.apply(&[append(doc(1), b"d"), version(doc(1), b"v2")])
+            .unwrap();
+        assert_eq!(db.versions().unwrap(), vec![(doc(1), b"v2".to_vec())]);
+        // Deleted and created again, the document's updates count from 1 again: the old
+        // version must not come back with them.
+        db.apply(&[
+            Op::Delete { doc: doc(1) },
+            create(doc(1), None),
+            append(doc(1), b"x"),
+            append(doc(1), b"y"),
+        ])
+        .unwrap();
+        assert_eq!(db.versions().unwrap(), Vec::new());
+        assert!(matches!(
+            db.apply(&[version(doc(7), b"v")]),
+            Err(StoreError::UnknownDoc(d)) if d == doc(7)
         ));
     }
 
