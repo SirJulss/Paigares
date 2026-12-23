@@ -18,10 +18,11 @@ import {
   type Topic,
 } from '@paigares/api';
 import { encodeSyntheticStroke, MockBackend } from '@paigares/api/mock';
-import type { InkOp } from '@paigares/ink';
+import type { InkOp, TauriCore } from '@paigares/ink';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppState, plainData, SessionGate } from './app.svelte';
 import { InkSaver } from './ink-saver';
+import { appEnv, penHelper } from './pen-source';
 import { THEME_STORAGE_KEY, type ThemeIndex } from './theme';
 
 const THEMES: ThemeIndex = {
@@ -220,6 +221,91 @@ describe('changes of the preferences', () => {
     await app.setPrefs({ finger_mode: 'on' });
     expect(app.prefs?.handedness).toBe('right');
     expect(app.prefs?.finger_mode).toBe('on');
+  });
+});
+
+// Bug hunt finding pen-2 of 14 December 2026 (#17): only a mounted editor told the plugin of the
+// setting, and Einstellungen is a screen of its own. With "Aus" the native helper stayed on and
+// kept the barrel buttons from the page.
+describe('the setting Linux-Stifthelfer', () => {
+  /** The plugin (crates/plugin-pen-gtk/src/lib.rs): on at the start of the app. */
+  function plugin() {
+    const native = { enabled: true, subscribed: false };
+    const core: TauriCore = {
+      invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+        const name = cmd.replace('plugin:paigares-pen|', '');
+        if (name === 'set_enabled') native.enabled = args?.['enabled'] === true;
+        if (name === 'subscribe') native.subscribed = true;
+        if (name === 'unsubscribe') native.subscribed = false;
+        if (name === 'now') return Promise.resolve(performance.now() as T);
+        const status = { backend: 'wayland', tabletSeat: true, forcedOff: false };
+        return Promise.resolve({ ...status, enabled: native.enabled } as T);
+      },
+      Channel: class {
+        onmessage: (message: unknown) => void = () => undefined;
+      },
+    };
+    vi.spyOn(appEnv, 'available').mockReturnValue(true);
+    vi.spyOn(appEnv, 'core').mockResolvedValue(core);
+    return native;
+  }
+
+  /** What an editor that mounts now does with the helper; ends with its unmount. */
+  async function editor(app: AppState): Promise<() => void> {
+    const view = new EventTarget();
+    const doc = Object.assign(new EventTarget(), { defaultView: view, visibilityState: 'visible' });
+    const host = Object.assign(new EventTarget(), { ownerDocument: doc });
+    const source = await penHelper.source(app.prefs?.pen_helper ?? 'auto');
+    const detach = source?.attach(host as unknown as HTMLElement, { batch: () => undefined });
+    await tick();
+    return () => detach?.();
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('switches the native helper off in a session that starts with Aus, without an editor', async () => {
+    const native = plugin();
+    const core = new Staged();
+    await core.inner.call('prefs.set', { pen_helper: 'off' });
+    const app = new AppState();
+    await app.start(core, 'en', THEMES);
+    await tick();
+    expect(native.enabled).toBe(false);
+  });
+
+  it('follows a change made in Einstellungen, off and on again, and so does the next editor', async () => {
+    const native = plugin();
+    const app = new AppState();
+    await app.start(new Staged(), 'en', THEMES);
+    const close = await editor(app);
+    expect(native).toEqual({ enabled: true, subscribed: true });
+    close();
+
+    await app.setPrefs({ pen_helper: 'off' });
+    await tick();
+    expect(native).toEqual({ enabled: false, subscribed: false });
+    (await editor(app))();
+    expect(native).toEqual({ enabled: false, subscribed: false });
+
+    await app.setPrefs({ pen_helper: 'auto' });
+    await tick();
+    expect(native.enabled).toBe(true);
+    const again = await editor(app);
+    expect(native).toEqual({ enabled: true, subscribed: true });
+    again();
+  });
+
+  it('follows the stored setting when the core refuses the change', async () => {
+    const native = plugin();
+    const core = new Staged();
+    const app = new AppState();
+    await app.start(core, 'en', THEMES);
+    core.fail('prefs.set', 1);
+    await expect(app.setPrefs({ pen_helper: 'off' })).rejects.toBeInstanceOf(BackendError);
+    await tick();
+    expect(native.enabled).toBe(true);
   });
 });
 

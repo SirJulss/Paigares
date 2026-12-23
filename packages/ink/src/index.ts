@@ -9,6 +9,7 @@ export * from './input/source';
 export { createPointerSource, type PointerSourceOptions } from './input/pointer';
 export {
   createLinuxHelperSource,
+  switchPenHelper,
   tauriPenBridge,
   type HelperLatency,
   type HelperState,
