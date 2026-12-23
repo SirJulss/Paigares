@@ -952,6 +952,9 @@
   /** The page's side margins on a phone (the ink engine's fit margin), and a panel's gap to a bar. */
   const PAGE_MARGIN = 16;
   const BAR_GAP = 8;
+  /** Between the selection's frame and its toolbar: the corner handles stand on the frame, and a
+      finger or a pen has to find them (round of 23 December 2026). */
+  const SELECTION_GAP = 16;
 
   /**
    * Where a floating panel may go beside the bar. On a phone, popovers, menus and the selection
@@ -999,7 +1002,7 @@
         side: selectionSide(anchor, view, compact),
         align: prefs?.handedness === 'left' ? 'end' : 'start',
       },
-      BAR_GAP,
+      SELECTION_GAP,
       barEdges(),
     );
     const docked =
@@ -1439,9 +1442,40 @@
     applyTool();
   });
 
+  /** How far the page keys and arrows scroll, as a share of the page's area on the screen. */
+  const SCROLL_KEYS: Record<string, number> = {
+    PageDown: 0.9,
+    PageUp: -0.9,
+    ArrowDown: 0.1,
+    ArrowUp: -0.1,
+  };
+
+  /**
+   * The page scrolls by keyboard (audit of 23 December 2026: with the keyboard alone there was no
+   * way past the first screenful). The stage draws itself, so no browser scrolls it. Focus rests
+   * on the document or on a button of the bar; a dialog, a menu, a field and the panel keep their
+   * keys.
+   */
+  function scrollKey(event: KeyboardEvent): boolean {
+    const share = SCROLL_KEYS[event.key];
+    if (share === undefined || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) {
+      return false;
+    }
+    if (open || pageCovered || failed) return false;
+    const at = event.target;
+    if (at !== document.body && !(at instanceof Node && toolBar?.contains(at))) return false;
+    engine?.scrollBy(share);
+    return true;
+  }
+
   // Esc: close what is open, else end the selection (ux-design §10: Esc never navigates).
   function keydown(event: KeyboardEvent) {
-    if (event.key !== 'Escape' || event.defaultPrevented) return;
+    if (event.defaultPrevented) return;
+    if (scrollKey(event)) {
+      event.preventDefault();
+      return;
+    }
+    if (event.key !== 'Escape') return;
     if (selection && !pageCovered) {
       event.preventDefault();
       engine?.clearSelection();
@@ -1598,6 +1632,7 @@
           haspopup={pressed(action) ? 'dialog' : undefined}
           expanded={open?.kind === writing}
           roomy
+          aside
           caret={pressed(action) ? (compact ? 'up' : 'down') : undefined}
           tooltip={compact ? 'above' : 'below'}
           onclick={() => void action.run(ctx)}
@@ -2125,7 +2160,8 @@
   /* Over a slide the dot is the ink on the slide's light paper: on a dark bar the gap shows that
      paper, or the dark ink would read as an empty ring (round of 23 December 2026). */
   .dot[data-paper] {
-    box-shadow: 0 0 0 1px var(--paper);
+    box-shadow: 0 0 0 2px var(--paper);
+    outline-offset: 2px;
   }
 
   /* A highlighter's dot shows its bright base colour, the same on light and dark paper (owner

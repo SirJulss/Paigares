@@ -56,7 +56,8 @@ for (const { width, height, touch } of [
         // "Seite 3", or "Seiten 1–2" for a stacked sheet (loop 1).
         const label = /^(Seiten? [\d–]+) /.exec(name)?.[1] ?? '';
         expect(label).not.toBe('');
-        await expect(link.getByText(label, { exact: true })).toBeVisible();
+        // Where the row does not hold the whole lecture: "Seite 2 von 3".
+        await expect(link.getByText(new RegExp(`^${label}( von \\d+)?$`))).toBeVisible();
         const box = await link.locator('.sheet').boundingBox();
         // The caption sits above the pages, so no page stands without one.
         expect((caption?.y ?? 9999) + (caption?.height ?? 0)).toBeLessThanOrEqual(box?.y ?? 0);

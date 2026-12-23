@@ -250,7 +250,9 @@ test.describe('slides and the pen', () => {
       [...hugeImagePdf(20_000)],
     );
     await choosePdf(page);
-    await expect(toast(page)).toContainText('1 Seite eingefügt', { timeout: 15_000 });
+    await expect(toast(page)).toContainText(/1 Seite zu Vorlesung \d+ hinzugefügt/, {
+      timeout: 15_000,
+    });
     await toast(page).getByRole('button', { name: 'Öffnen' }).click();
     const stage = await stageOf(page);
     await expect

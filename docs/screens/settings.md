@@ -54,8 +54,8 @@ No real product opened (UXKIN unreachable). Platform settings lists group by top
 | `settings_hand`, `hand_hint` | Schreibhand; Die Auswahlleiste erscheint auf der Seite der freien Hand. | Writing hand; The selection bar appears on the side of your free hand. |
 | `settings_finger`, `finger_hint` | Mit dem Finger schreiben; Ein Finger schreibt, bis Paigares einen Stift erkennt. Danach scrollen Finger nur. | Write with finger; A finger writes until Paigares detects a pen. … |
 | `settings_reader`, `reader_auto`, `device_this`, `reader_off` | Handschrift lesen; Automatisch, Dieses Gerät, Aus | Read handwriting; Automatic, This device, Off |
-| `reader_ready`, `reader_ready_server` | Dieses Gerät liest mit {model}. Der Heimserver liest mit {model}. | This device reads with {model}. The home server reads with {model}. |
-| `reader_no_model`, `reader_starting`, `reader_nobody` | Zum Lesen fehlt das Modell {model} ({size}). Das Modell startet. Deine Handschrift wird nicht gelesen. | Reading needs the model {model} ({size}). The model is starting. Your handwriting is not being read. |
+| `reader_ready`, `reader_ready_server` | Dieses Gerät liest deine Handschrift. Der Heimserver liest deine Handschrift. | This device reads your handwriting. The home server reads your handwriting. |
+| `reader_no_model`, `reader_starting`, `reader_nobody` | Zum Lesen fehlt noch das Modell ({size}). Das Modell startet. Deine Handschrift wird nicht gelesen. | Reading still needs the model ({size}). The model is starting. Your handwriting is not being read. |
 | `settings_pen_helper`, `helper_hint` | Linux-Stifthelfer; Liefert Druck, Neigung und das Radierende. … | Linux pen helper; … |
 
 ## Registry actions

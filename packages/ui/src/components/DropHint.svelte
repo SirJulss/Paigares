@@ -1,6 +1,6 @@
 <!--
   The drop hint (docs/screens/pdf-import.md): while files are dragged over a window whose screen
-  takes a PDF, the page is dimmed, a 2 px inset outline in the accent runs around the window and
+  takes a PDF, the page is dimmed, a 2 px outline in the accent, set off from it, runs around the window and
   one line in the middle says where the slides go. While another import runs the line says that
   instead and the window has no outline: a drop now would only be refused. Event-driven, no
   timer; it fades in through opacity, and with reduced motion it simply appears. It takes no
@@ -37,7 +37,11 @@
     display: grid;
     place-items: center;
     background: var(--scrim);
-    box-shadow: inset 0 0 0 var(--focus-width) var(--accent);
+    /* The accent alone is lost on the dimmed page of a light theme, so it runs on the window's
+       own ground: a second line inside it (round of 23 December 2026, loop 2: 1.3:1). */
+    box-shadow:
+      inset 0 0 0 var(--focus-width) var(--accent),
+      inset 0 0 0 calc(var(--focus-width) * 2) var(--bg);
     pointer-events: none;
     animation: appear var(--motion-100) var(--ease-out);
   }

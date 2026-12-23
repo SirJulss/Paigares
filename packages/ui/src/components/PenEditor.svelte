@@ -347,8 +347,16 @@
     border-radius: var(--radius-round);
   }
 
+  /* Over a slide the ink lands on light paper: a rim of that paper inside the ring, or a dark ink
+     would not read on a dark theme (round of 23 December 2026). */
+  .dot[data-paper='light'] {
+    --rim: inset 0 0 0 2px var(--paper);
+    box-shadow: var(--rim);
+  }
+
   .swatch:has(input:checked) .dot {
     box-shadow:
+      var(--rim, 0 0 transparent),
       0 0 0 var(--space-4) var(--surface-raised),
       0 0 0 var(--ring) var(--text);
   }

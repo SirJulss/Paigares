@@ -1369,6 +1369,12 @@ export class InkEngine {
     this.#setView({ ...this.#view, zoom, x: 0 }, true);
   }
 
+  /** Scrolls down by a share of the host's height, or up where it is negative (the page keys). */
+  scrollBy(share: number): void {
+    if (this.#penDown) return;
+    this.#setView(panBy(this.#view, 0, -share * this.#height), true);
+  }
+
   /** Scrolls so that `y` units below the top of `page` are at the top of the host. */
   scrollTo(page: DocId, y = 0): void {
     const state = this.#pages.get(page);

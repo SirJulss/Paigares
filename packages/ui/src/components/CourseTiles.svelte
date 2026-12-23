@@ -440,7 +440,14 @@
                 priority={i}
                 signal={jobs.signal}
               />
-              <span class="page-label" aria-hidden="true">{m.page_number({ number })}</span>
+              <!-- "Seite 2 von 3" where the row does not hold the whole lecture: on a phone it
+                   began with page 2 and nothing said that a page comes before (round of 23
+                   December 2026, loop 2). -->
+              <span class="page-label" aria-hidden="true">
+                {shown.length < newest.pages
+                  ? m.editor_page_of({ number, total: newest.pages })
+                  : m.page_number({ number })}
+              </span>
             </a>
           {/each}
         </li>

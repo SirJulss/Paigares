@@ -33,7 +33,7 @@ Skills: `vectorlab-ux-skills:page-patterns`, `vectorlab-ux-skills:surfaces`.
   3. **Seiten:** at the top the checkbox "Alles exportieren" (the owner's words; tri-state: checked, mixed, empty) and to its trailing side the count "12 von 12 Seiten", both only for more than one page. Below it the page thumbnails in a grid (3 columns in the slide-over, 2 on compact), each the page's thumbnail and over it a row with its checkbox and its number, so the footer never cuts a number off; tapping the thumbnail toggles it; all pages are selected when the surface opens. Shift-click selects a range. The grid scrolls inside the surface; above 50 pages it stays one grid (thumbnails are not list rows, E3 does not apply), painted lazily as they scroll into view.
   4. **Note**, only when it matters (P7): for the Lern-PDF and the LaTeX project, and only when one of the chosen pages has unchecked readings: "3 Lesarten sind ungeprüft und erscheinen als Handschrift." (their number on the chosen pages) and in the same line Zuerst prüfen, which closes the surface and opens the Reinschrift panel filtered to the uncertain blocks (`latex-panel.md`).
   5. **Footer** (stays visible while the grid scrolls): the primary button, named for what it does: "PDF exportieren" (both PDFs), "12 Bilder exportieren" (PNG; "Bild exportieren" for one page), "LaTeX-Projekt exportieren".
-- **Narrow line:** compact is a full-screen sheet with the same order; the format list stays one column; the thumbnails are 2 columns; the footer sits above the safe area.
+- **Narrow line:** compact is a full-screen sheet with the same order; the format list stays one column; the thumbnails keep their 3 columns; the footer sits above the safe area.
 - **Page share:** not applicable (a surface over the editor).
 
 ### What each format holds
@@ -82,7 +82,7 @@ Skills: `ui-ux-behaves:ui-ux` with `ui-ux-dialog`, `ui-ux-form`, `ui-ux-passive`
 | Slide-over | `page.loading` | `export.info` or the page list is not there after 100 ms | the shape and the height of the ready surface: the heading "Exportieren", the four formats and the button, all usable, and in the place of the pages their sheets in `--skeleton`; a press on the button is kept until the pages are there |
 | Thumbnails | `thumb.pending` | not painted yet | the sheet as plain paper with its edge, as in `course.md` |
 | | `table.ready` | painted | thumbnails with checkboxes, all checked |
-| Selection | `field.invalid` | the button with no page selected | under the Seiten heading: "Wähle mindestens eine Seite." The button stays enabled (no disabled submit) |
+| Selection | `field.invalid` | the button with no page selected | in the footer above the button, so the thumbnails do not move: "Wähle mindestens eine Seite." The button stays enabled (no disabled submit) |
 | Note | `status.warning` | unconfirmed readings on a chosen page and a format that would show them as ink | the note with Zuerst prüfen |
 | Export | `action.pending` | after the save dialog | the progress card (above) |
 | | `action.failed` | the button while another export runs (this window or, with the core's answer `conflict`, another one) | "Es läuft schon ein Export. Warte, bis er fertig ist." over the button; the choice stays |

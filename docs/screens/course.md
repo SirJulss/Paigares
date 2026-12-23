@@ -36,7 +36,7 @@ Skills: `vectorlab-ux-skills:page-patterns`, `vectorlab-ux-skills:surfaces`.
 
 ### Narrow line
 
-- Below 600 px (or below 480 px height) the grid has 2 columns, the newest row shows the last 2 pages, the header is not sticky, and Mitschreiben moves to the foot of the screen, full width, in thumb reach, on `--surface` with a top `--border`. The page gets bottom padding of `--bar-bottom` plus `--space-24`, so the last tiles scroll clear of it. The header keeps ‹, name (H2 size: `--type-h2`, also in the rename field) and ⋮. In the DOM Mitschreiben stays between the name and ⋮, so the Tab order is the same at every width (AC6).
+- Below 600 px (or below 480 px height) the grid has 2 columns, the newest row shows the last 2 pages, the header is not sticky, and Mitschreiben moves to the foot of the screen, full width, in thumb reach, on `--surface` with a top `--border`. The page gets bottom padding of `--bar-bottom` plus `--space-24`, so the last tiles scroll clear of it. The header keeps ‹, name (H2 size: `--type-h2`, also in the rename field) and ⋮, whose place ✓ takes while renaming, so the name keeps its width. Where the newest row does not hold the whole lecture its labels say "Seite 2 von 3". In the DOM Mitschreiben stays between the name and ⋮, so the Tab order is the same at every width (AC6).
 - At 360 px a sheet is about 148 px wide (the grid starts on the screen margin); titles and meta lines wrap rather than clip.
 
 ### Interaction
@@ -139,7 +139,7 @@ Three controls at rest. The sheets and tiles are page content, not controls.
 | `nav.back` | Zurück / Back | chevron-left | Alt+← | L | header | header | header | |
 | `lecture.start` | Mitschreiben / Take notes | notebook-pen | N | L | content (foot) | header | header | the newest lecture is not from today, and not read-only; same place when the course is empty and while it loads |
 | `lecture.continue` | Weiterschreiben / Continue notes | notebook-pen | N | L | content (foot) | header | header | the newest lecture is from today, not read-only; in the place of `lecture.start` |
-| `lecture.new` | Neue Vorlesung / New lecture | notebook-pen | – | R | menu | menu | menu | the newest lecture is from today, not read-only |
+| `lecture.new` | Neue Vorlesung / New lecture | plus | – | R | menu | menu | menu | the newest lecture is from today, not read-only |
 | `more.open` | Mehr / More | ellipsis-vertical | – | L | header | header | header | not error; opens once the course is there |
 | `course.rename` | Umbenennen / Rename | text-cursor-input | – | R | menu | menu | menu | |
 | `course.rename.save` (new) | Umbenennen übernehmen / Save the name | check | – | R | context | context | context | only while renaming, inside the field |

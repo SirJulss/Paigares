@@ -79,7 +79,24 @@ export type PdfCard =
   | { kind: 'reading'; name: string; done: number; total: number | undefined }
   /** The Bibliothek asks for the course. */
   | { kind: 'choosing'; name: string; pages: number; courses: PdfCourseChoice[] }
-  | { kind: 'failed'; name: string; failure: PdfFailure; retry: boolean };
+  | { kind: 'failed'; name: string; failure: PdfFailure; way: PdfWay };
+
+/** The way out an error card offers: the same file again, another one, or none. */
+export type PdfWay = 'retry' | 'other' | undefined;
+
+/** Which way out helps after `failure`. */
+export function wayOut(failure: PdfFailure): PdfWay {
+  switch (failure.kind) {
+    case 'save':
+    case 'busy':
+    case 'failed':
+      return 'retry';
+    case 'no_course':
+      return undefined;
+    default:
+      return 'other';
+  }
+}
 
 /** Thrown to end an import that was cancelled. */
 class Cancelled extends Error {}
@@ -138,6 +155,8 @@ class PdfImports {
   #returnFocus: HTMLElement | undefined;
   #abort: AbortController | undefined;
   #retry: (() => void) | undefined;
+  /** Where the pages of the failed import would have gone: the next chosen file goes there. */
+  #failed: PdfTarget | undefined;
   #choose: ((course: DocId | undefined) => void) | undefined;
 
   /** The drop target of the screen in front; none where a drop is not taken. */
@@ -216,7 +235,7 @@ class PdfImports {
   droppedSeveral(): void {
     if (!this.target) return;
     if (this.running) this.#busy();
-    else void this.#fail('', { kind: 'multiple' }, false);
+    else void this.#fail('', { kind: 'multiple' }, this.target);
   }
 
   /**
@@ -289,10 +308,10 @@ class PdfImports {
       if (this.#abort === abort) this.#abort = undefined;
       if (!(error instanceof Cancelled) && !signal.aborted) {
         const failure = failureOf(error);
-        const retry =
-          failure.kind === 'save' || failure.kind === 'busy' || failure.kind === 'failed';
-        await this.#fail(name, failure, retry);
-        if (retry) this.#retry = () => void this.start(token, name, target);
+        await this.#fail(name, failure, target);
+        if (wayOut(failure) === 'retry') {
+          this.#retry = () => void this.start(token, name, target);
+        }
       } else {
         await this.#show(undefined);
         this.#returnFocus?.focus();
@@ -511,8 +530,9 @@ class PdfImports {
     app.noteUndo(removed.undo);
   }
 
-  async #fail(name: string, failure: PdfFailure, retry: boolean): Promise<void> {
-    await this.#show({ kind: 'failed', name, failure, retry });
+  async #fail(name: string, failure: PdfFailure, target: PdfTarget): Promise<void> {
+    this.#failed = target;
+    await this.#show({ kind: 'failed', name, failure, way: wayOut(failure) });
   }
 
   /** The chooser's answer (Bibliothek drop): a course, or none to cancel. */
@@ -532,6 +552,14 @@ class PdfImports {
     this.#retry = undefined;
     this.card = undefined;
     retry?.();
+  }
+
+  /**
+   * PDF wählen… on the error card (round of 23 December 2026, loop 2: five of the six errors
+   * ended at the ✕). The card stays until a file is chosen, so a cancelled dialog loses nothing.
+   */
+  other(): void {
+    if (this.#failed) void this.choose(this.#failed, this.#returnFocus);
   }
 
   /** Schließen on the error card: focus goes back to where the import started. */

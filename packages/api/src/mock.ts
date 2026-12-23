@@ -151,6 +151,8 @@ export interface MockOptions {
   now?: () => number;
   /** Delay of every call in ms, to see loading states; 0 by default. */
   latencyMs?: number;
+  /** How long a page of an export takes in the scenario `export` (at least 250 ms). */
+  exportPageMs?: number;
   /** The person writing; a fixed id by default. */
   user?: UserId;
   /** The language of the stand-in readings; German by default. */
@@ -379,6 +381,7 @@ export function matrixAfter(m: Matrix, first: Matrix): Matrix {
 export class MockBackend implements Backend {
   readonly #now: () => number;
   readonly #latency: number;
+  readonly #exportPage: number;
   readonly #user: UserId;
   readonly #ids = new IdGenerator();
   readonly #sessions = new Map<SessionId, Session>();
@@ -426,6 +429,7 @@ export class MockBackend implements Backend {
   constructor(options: MockOptions = {}) {
     this.#now = options.now ?? Date.now;
     this.#latency = options.latencyMs ?? 0;
+    this.#exportPage = Math.max(250, options.exportPageMs ?? this.#latency);
     this.#user = options.user ?? '01KCB0JR0000000000000000SR';
     this.#language = options.language ?? 'de';
     this.#scenario = options.scenario;
@@ -1250,7 +1254,9 @@ export class MockBackend implements Backend {
       const total = pages.length;
       const run: MockExport = { job, format, timer: undefined };
       this.#export = run;
-      const tick = Math.max(this.#scenario === 'export' ? 250 : 20, this.#latency / 3);
+      // In its own scenario a page takes as long as an answer: long enough to look at, or to
+      // start a second export meanwhile.
+      const tick = this.#scenario === 'export' ? this.#exportPage : 20;
       const failed = (reason: 'write' | 'typeset'): void => {
         this.#export = undefined;
         const error: ApiError = { code: 'internal', msg_key: 'error.internal', retryable: true };

@@ -198,7 +198,7 @@ export const REGISTRY: readonly Action[] = [
     // thing to add, "+" and its row in ⋮ run it directly, under this name (editor.md).
     id: 'insert.pdf',
     label: both(m.action_insert_pdf, {}),
-    icon: 'file-input',
+    icon: 'file-plus',
     scope: 'lecture',
     frequency: 'W',
     priority: 5,
@@ -342,7 +342,7 @@ export const REGISTRY: readonly Action[] = [
   action({
     id: 'pdf.import',
     label: both(m.action_pdf_import, {}),
-    icon: 'file-input',
+    icon: 'file-plus',
     shortcut: 'Mod+O',
     scope: 'course',
     frequency: 'W',
@@ -354,6 +354,8 @@ export const REGISTRY: readonly Action[] = [
     [
       ['pdf.cancel', both(m.action_cancel, {}), 'W'],
       ['pdf.retry', both(m.action_retry, {}), 'R'],
+      // The error card, where only another file helps.
+      ['pdf.other', both(m.action_pdf_choose, {}), 'R'],
       ['pdf.dismiss', both(m.action_close, {}), 'R'],
     ] as const
   ).map(([id, label, frequency]) =>
@@ -697,7 +699,7 @@ export const REGISTRY: readonly Action[] = [
     // A second lecture on the same day; on every other day that is Mitschreiben.
     id: 'lecture.new',
     label: both(m.action_lecture_new, {}),
-    icon: 'notebook-pen',
+    icon: 'plus',
     scope: 'course',
     frequency: 'R',
     priority: 4,

@@ -749,6 +749,18 @@
     outline-color: var(--danger);
   }
 
+  /* On a phone ✓ takes the place of ⋮ while renaming, so the name keeps its width and does not
+     break into a second line (round of 23 December 2026, loop 2: the page moved by 8 px). */
+  @media (max-width: 599px) {
+    .screen-header:has(.renaming) > :global(:has(> [data-action='more.open'])) {
+      display: none;
+    }
+
+    .renaming .field {
+      margin-inline-end: 0;
+    }
+  }
+
   /* The field's text is exactly as tall as the hidden H1 (one or more lines); the box around it
      draws the frame and the focus outline. Its hit area reaches a full target: padding above and
      below, taken back by a negative margin, so the box and the layout do not move (48 px with

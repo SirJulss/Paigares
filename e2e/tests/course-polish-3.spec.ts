@@ -77,6 +77,26 @@ test.describe('Kurs on a phone, 412 × 915 with touch', () => {
     await expect(page.getByRole('heading', { level: 1 })).toHaveText(FIRST);
   });
 
+  // Round of 23 December 2026, loop 2: ✓ beside ⋮ broke the name into a second line, and the page
+  // moved down by 8 px.
+  test('the name keeps its width: ✓ takes the place of ⋮, and nothing moves', async ({ page }) => {
+    await openCourse(page);
+    const heading = page.getByRole('heading', { level: 1 });
+    await expect(heading).toHaveText(FIRST);
+    const sheet = page.locator('.newest .sheet').first();
+    const name = await heading.boundingBox();
+    const before = await sheet.boundingBox();
+    const more = page.locator('[data-action="more.open"]');
+    await more.tap();
+    await page.getByRole('menuitem', { name: 'Umbenennen' }).tap();
+    await expect(page.getByRole('textbox', { name: 'Name des Kurses' })).toBeFocused();
+    await expect(more).toBeHidden();
+    expect((await heading.boundingBox())?.height).toBe(name?.height);
+    expect((await sheet.boundingBox())?.y).toBe(before?.y);
+    await page.keyboard.press('Enter');
+    await expect(more).toBeFocused();
+  });
+
   test('an invalid name keeps the ✓ and the edit open', async ({ page }) => {
     await startRename(page, true);
     await page.keyboard.press('Control+A');

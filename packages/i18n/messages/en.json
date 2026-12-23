@@ -70,6 +70,7 @@
   "action_pair_connect": "Connect to {name}",
   "action_pair_done": "Go to courses",
   "action_pair_link_copy": "Copy pairing link",
+  "action_pdf_choose": "Choose PDF…",
   "action_pdf_import": "Import PDF…",
   "action_pdf_open": "Open",
   "action_pen": "Pen",
@@ -496,11 +497,11 @@
   ],
   "purge_title": "Delete “{name}” permanently?",
   "reader_auto": "Automatic",
-  "reader_no_model": "Reading needs the model {model} ({size}).",
+  "reader_no_model": "Reading still needs the model ({size}).",
   "reader_nobody": "Your handwriting is not being read.",
   "reader_off": "Off",
-  "reader_ready": "This device reads with {model}.",
-  "reader_ready_server": "The home server reads with {model}.",
+  "reader_ready": "This device reads your handwriting.",
+  "reader_ready_server": "The home server reads your handwriting.",
   "reader_starting": "The model is starting.",
   "reading_pending": "Reading…",
   "reading_unsure": "Unsure reading",
@@ -592,8 +593,8 @@
       "declarations": ["input count", "input number", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "{count} page added",
-        "countPlural=other": "{count} pages added"
+        "countPlural=one": "{count} page added to lecture {number}",
+        "countPlural=other": "{count} pages added to lecture {number}"
       }
     }
   ],

@@ -9,8 +9,8 @@
   from the bar by at least 3:1 in every theme (the accent passes 4.5:1 on the bar).
   A toggle whose next press opens its options (the active Stift and Textmarker) shows a small caret
   at its end, pointing where the options open (`caret`); such a button is 48 px wide also with a
-  mouse, and its icon stands toward the start, so the caret has a column of its own. Its tint stays
-  while its options are open.
+  mouse. Where a mark such as the ink dot stands under the caret, the icon moves toward the start
+  (`aside`), so both have a column of their own. Its tint stays while its options are open.
   On touch, where nothing hovers, a long press shows the tooltip and the lift does not run the
   action; a tap runs at once (lib/long-press.ts).
 -->
@@ -43,6 +43,8 @@
     caret?: 'up' | 'down' | undefined;
     /** Room for a caret (48 px wide also with a mouse), kept while the caret is away. */
     roomy?: boolean;
+    /** The icon stands toward the start, clear of a column with a mark under the caret. */
+    aside?: boolean;
     /** A second, quieter line of the tooltip; screen readers hear it as the description. */
     hint?: string | undefined;
     onclick?: (event: MouseEvent) => void;
@@ -64,6 +66,7 @@
     description,
     caret,
     roomy = false,
+    aside = false,
     hint,
     onclick,
     ref = $bindable(),
@@ -83,7 +86,7 @@
   <button
     bind:this={ref}
     type="button"
-    class={['icon-button', { active, roomy }]}
+    class={['icon-button', { active, roomy, aside }]}
     aria-label={label}
     aria-pressed={pressed}
     aria-haspopup={haspopup}
@@ -159,10 +162,14 @@
     user-select: none;
   }
 
-  /* The icon stands 4 px toward the start: the caret at the end has a column of its own (round of
-     23 December 2026: icon, caret and ink dot crowded one box). */
   .roomy {
     width: var(--space-48);
+  }
+
+  /* The icon stands 4 px toward the start: the caret and the ink dot at the end have a column of
+     their own (round of 23 December 2026: icon, caret and ink dot crowded one box). Without a dot
+     the icon stays in the middle; the eraser's upper corner is clear of the caret. */
+  .aside {
     padding-inline-end: var(--space-8);
   }
 

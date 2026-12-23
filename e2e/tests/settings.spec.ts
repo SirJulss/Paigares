@@ -402,19 +402,19 @@ test.describe('Einstellungen, Handschrift lesen', () => {
     await page.goto('/?mock=demo#/settings');
     await expect(group(page).getByRole('radio')).toHaveCount(3);
     await expect(group(page).getByRole('radio', { name: 'Automatisch' })).toBeChecked();
-    await expect(line(page)).toHaveText('Dieses Gerät liest mit qwen3-vl-2b-q4.');
+    await expect(line(page)).toHaveText('Dieses Gerät liest deine Handschrift.');
     await group(page).getByRole('radio', { name: 'Aus' }).click();
     // The core says so itself (`reader_changed`).
     await expect(line(page)).toHaveText('Deine Handschrift wird nicht gelesen.');
     await group(page).getByRole('radio', { name: 'Dieses Gerät' }).click();
-    await expect(line(page)).toHaveText('Dieses Gerät liest mit qwen3-vl-2b-q4.');
+    await expect(line(page)).toHaveText('Dieses Gerät liest deine Handschrift.');
     await page.reload();
     await expect(line(page)).toBeVisible();
   });
 
   test('says that the model is missing', async ({ page }) => {
     await page.goto('/?mock=no-model#/settings');
-    await expect(line(page)).toHaveText('Zum Lesen fehlt das Modell qwen3-vl-2b-q4 (1,6 GB).');
+    await expect(line(page)).toHaveText('Zum Lesen fehlt noch das Modell (1,6 GB).');
   });
 
   test('can take the focus when another screen leads to it', async ({ page }) => {
