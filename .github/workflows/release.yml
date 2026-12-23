@@ -6,7 +6,8 @@
 #   gates     what the owner still has to decide blocks the release: licences without the pending
 #             exceptions of deny.toml, themes with --strict, complete third-party notices
 #             (.github/scripts/release-gates.sh)
-#   linux     deb, rpm and an AUR PKGBUILD (no AppImage: it would bundle LGPL libraries)
+#   linux     deb, rpm and an AUR PKGBUILD, each with llama-server as the reader's runtime (no
+#             AppImage: it would bundle LGPL libraries)
 #   windows   MSI and NSIS
 #   macos     universal DMG, unsigned (ad-hoc signed app; open it with right-click, Open)
 #   android   APKs (universal, arm64, x86_64), unsigned; skipped until crates/app/gen/android exists
@@ -39,6 +40,8 @@ on:
       - .github/workflows/release.yml
       - .github/scripts/release-version.sh
       - .github/scripts/release-gates.sh
+      - .github/scripts/llama-server/**
+      - crates/app/tauri.llama.json
   schedule:
     - cron: "17 3 * * 1" # Mondays 03:17 UTC: the dry run, and a reminder of pending decisions
   workflow_dispatch:
@@ -171,7 +174,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq --no-install-recommends \
-            libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libxdo-dev
+            libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libxdo-dev libarchive-tools
 
       - name: Rust toolchain (rust-toolchain.toml)
         run: rustup toolchain install --no-self-update
@@ -186,7 +189,13 @@ jobs:
       - name: JavaScript dependencies
         run: pnpm install --frozen-lockfile
 
+      # The reader's runtime, as in test-build.yml.
+      - name: Build llama-server for any x86_64 processor
+        run: bash .github/scripts/llama-server/build.sh
+
       # The PKGBUILD downloads the archive from this release; its name must match the asset below.
+      # No `depends` here: it would replace the list of tauri.llama.json. Tauri adds webkit2gtk-4.1
+      # and gtk3 itself.
       - name: Package settings for this release
         env:
           TAG: ${{ needs.meta.outputs.tag }}
@@ -199,12 +208,13 @@ jobs:
                 homepage: $repo,
                 linux: { pacman: {
                   maintainer: "SirJulss",
-                  depends: ["webkit2gtk-4.1", "gtk3"],
                   source: [$source] } } } }' >"$RUNNER_TEMP/tauri.release.json"
           cat "$RUNNER_TEMP/tauri.release.json"
 
       - name: Build deb, rpm and PKGBUILD
-        run: pnpm exec tauri build --bundles deb,rpm,pacman --config "$RUNNER_TEMP/tauri.release.json"
+        run: |
+          pnpm exec tauri build --bundles deb,rpm,pacman \
+            --config "$PWD/crates/app/tauri.llama.json" --config "$RUNNER_TEMP/tauri.release.json"
 
       - name: Collect
         env:
@@ -219,6 +229,12 @@ jobs:
           done
           tar -czf "out/${SLUG}_${VERSION}_pkgbuild.tar.gz" -C "$bundle/pacman" PKGBUILD .SRCINFO
           ls -l out
+
+      - name: llama-server runs from every package
+        env:
+          VERSION: ${{ needs.meta.outputs.version }}
+          SLUG: ${{ needs.meta.outputs.slug }}
+        run: bash .github/scripts/llama-server/check.sh out/*.deb out/*.rpm "out/${SLUG}_${VERSION}_x86_64.tar.gz"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
