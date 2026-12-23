@@ -10,6 +10,7 @@
   "action_close": "Close",
   "action_colour": "Colour",
   "action_contents": "Contents",
+  "action_continue_notes": "Continue notes",
   "action_copy": "Copy",
   "action_copy_details": "Copy details",
   "action_course_create": "Create course",
@@ -48,6 +49,7 @@
   "action_insert": "Insert",
   "action_insert_menu": "Insert…",
   "action_invite": "Invite",
+  "action_lecture_new": "New lecture",
   "action_lecture_start": "Start lecture",
   "action_lecture_trash": "Move lecture to trash",
   "action_lectures_newer": "Show newer",
@@ -232,7 +234,7 @@
   "error_pdf_not_pdf_body": "Paigares imports only PDFs here.",
   "error_pdf_save": "Paigares could not save the pages. Nothing was added.",
   "error_pdf_save_way": "Free up space and try again.",
-  "error_pdf_too_large": "The PDF is too large",
+  "error_pdf_too_large": "The PDF is too large.",
   "error_pdf_too_large_pages": "The PDF has {pages} pages; the limit is {limit}.",
   "error_pdf_too_large_size": "The PDF is {size}; the limit is {limit}.",
   "error_pdf_too_large_way": "Split the PDF into smaller files.",
@@ -247,7 +249,7 @@
   "error_title_empty": "Give the course a name.",
   "error_title_invalid": "The name contains characters that are not allowed. Remove tabs and line breaks.",
   "error_title_too_long": "The name is too long. Use at most {max} characters.",
-  "export_all": "Export everything",
+  "export_all": "All pages",
   "export_count": [
     {
       "declarations": ["input total", "input selected", "local totalPlural = total: plural"],
@@ -268,18 +270,17 @@
   "export_ink_pdf": "Handwriting PDF",
   "export_ink_pdf_hint": "Your ink on the paper, with slides underneath.",
   "export_latex": "LaTeX project",
-  "export_latex_hint": "ZIP with the LaTeX files, compiles on Overleaf.",
+  "export_latex_hint": "ZIP with LaTeX files for Overleaf.",
   "export_none_selected": "Choose at least one page.",
-  "export_page_selected": "Page {number}, selected",
   "export_pages": "Pages",
   "export_png": "Image (PNG)",
   "export_png_hint": "One image file per page.",
   "export_progress": "Page {done} of {total}",
   "export_progress_title": "Exporting {section}",
-  "export_starting": "Starting export",
   "export_study_pdf": "Study PDF",
-  "export_study_pdf_hint": "Typeset with an outline. Unchecked parts appear as handwriting.",
+  "export_study_pdf_hint": "Typeset with an outline.",
   "export_title": "Export {section}",
+  "export_title_loading": "Export",
   "export_unchecked": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],
@@ -461,7 +462,7 @@
   "pdf_choose_course_title": "Into which course?",
   "pdf_drop_course": "Drop the PDF here: new lecture",
   "pdf_drop_lecture": "Drop the PDF here: into lecture {number}",
-  "pdf_drop_library": "Drop the PDF here",
+  "pdf_drop_library": "Drop the PDF here, then choose the course",
   "pdf_import_label": "PDF import",
   "pdf_no_text": "The PDF has no text. Search finds nothing in it.",
   "pdf_opening": "Opening PDF",
@@ -489,6 +490,13 @@
     }
   ],
   "purge_title": "Delete “{name}” permanently?",
+  "reader_auto": "Automatic",
+  "reader_no_model": "Reading needs the model {model} ({size}).",
+  "reader_nobody": "Your handwriting is not being read.",
+  "reader_off": "Off",
+  "reader_ready": "This device reads with {model}.",
+  "reader_ready_server": "The home server reads with {model}.",
+  "reader_starting": "The model is starting.",
   "reading_pending": "Reading…",
   "reading_unsure": "Unsure reading",
   "review_count": [
@@ -534,6 +542,7 @@
   "settings_language": "Language",
   "settings_load_error": "Your notes are safe on this device.",
   "settings_pen_helper": "Linux pen helper",
+  "settings_reader": "Read handwriting",
   "settings_save_error": "The setting could not be saved. Try again.",
   "settings_title": "Settings",
   "settings_writing": "Writing",
@@ -578,8 +587,8 @@
       "declarations": ["input count", "input number", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "{count} page in lecture {number}",
-        "countPlural=other": "{count} pages in lecture {number}"
+        "countPlural=one": "{count} page added",
+        "countPlural=other": "{count} pages added"
       }
     }
   ],

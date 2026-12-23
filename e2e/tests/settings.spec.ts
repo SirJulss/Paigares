@@ -276,3 +276,153 @@ test.describe('Einstellungen, bar round polish 2', () => {
     expect(Math.abs((marker[0] ?? 0) - (inks[0] ?? 0))).toBeLessThanOrEqual(0.5);
   });
 });
+
+/** Makes the core refuse the next `prefs.set` calls, `times` of them, as a full disk does. */
+async function refusePrefs(page: Page, times = 1) {
+  await page.evaluate((times) => {
+    const mock = (
+      globalThis as unknown as {
+        paigaresMock: { call: (name: string, args: unknown) => Promise<unknown> };
+      }
+    ).paigaresMock;
+    const call = mock.call.bind(mock);
+    let left = times;
+    mock.call = (name, args) =>
+      name === 'prefs.set' && left-- > 0
+        ? new Promise((_, reject) => setTimeout(() => reject(new Error('disk full')), 50))
+        : call(name, args);
+  }, times);
+}
+
+// Design round of 23 December 2026: after a refused `prefs.set` the control kept the refused
+// choice while the app went on with the stored one.
+test.describe('Einstellungen, a refused change', () => {
+  test.use({ locale: 'de-DE' });
+
+  const REFUSED = 'Die Einstellung ließ sich nicht speichern. Versuche es erneut.';
+
+  test('a segmented control goes back to its stored value', async ({ page }) => {
+    await page.goto('/?mock=demo#/settings');
+    const left = page.getByRole('radio', { name: 'Links' });
+    const right = page.getByRole('radio', { name: 'Rechts' });
+    await expect(right).toBeChecked();
+    await refusePrefs(page);
+    await left.click();
+    await expect(page.getByRole('alert')).toHaveText(REFUSED);
+    await expect(right).toBeChecked();
+    await expect(left).not.toBeChecked();
+    // The same choice again goes through: the control did not think it was already made.
+    await left.click();
+    await expect(left).toBeChecked();
+    await expect(page.getByRole('alert')).toHaveCount(0);
+  });
+
+  test('a switch, a theme and the language go back', async ({ page }) => {
+    await page.goto('/?mock=demo#/settings');
+    const taps = page.getByRole('switch', { name: /^Mit zwei Fingern tippen/ });
+    await expect(taps).toBeChecked();
+    await refusePrefs(page, 3);
+    await taps.click();
+    await expect(page.getByRole('alert')).toHaveText(REFUSED);
+    await expect(taps).toBeChecked();
+
+    const theme = page.getByLabel('Helles Thema');
+    const before = await theme.inputValue();
+    await theme.selectOption({ index: 3 });
+    await expect(page.getByRole('alert')).toHaveText(REFUSED);
+    await expect(theme).toHaveValue(before);
+
+    await page.getByRole('radio', { name: 'English' }).click();
+    await expect(page.getByRole('alert')).toHaveText(REFUSED);
+    await expect(
+      page.getByRole('group', { name: 'Sprache' }).getByRole('radio', { name: 'System' }),
+    ).toBeChecked();
+    await expect(page.locator('html')).toHaveAttribute('lang', 'de');
+  });
+
+  test('the Stift’s kind, colour and width go back', async ({ page }) => {
+    await page.goto('/?mock=demo#/settings');
+    await page.locator('.pen-row').first().click();
+    const editor = page.locator('.pen-editor');
+    const slider = editor.getByRole('slider');
+    const width = await slider.inputValue();
+    await refusePrefs(page, 3);
+
+    await editor.getByRole('radio', { name: 'Bleistift' }).click();
+    await expect(page.getByRole('alert')).toHaveText(REFUSED);
+    await expect(editor.getByRole('radio', { name: 'Füller' })).toBeChecked();
+
+    await editor.getByRole('radio', { name: 'Rot' }).click();
+    await expect(page.getByRole('alert')).toHaveText(REFUSED);
+    await expect(editor.getByRole('radio', { name: 'Tinte' })).toBeChecked();
+    await expect(editor.locator('.colour legend .value')).toHaveText('Tinte');
+
+    await slider.focus();
+    await page.keyboard.press('ArrowRight');
+    await expect(page.getByRole('alert')).toHaveText(REFUSED);
+    await expect(slider).toHaveValue(width);
+  });
+});
+
+// Code review of 23 December 2026: with a core that takes 120 ms the new Stiftart was lost.
+test.describe('Einstellungen, two quick changes', () => {
+  test.use({ locale: 'de-DE' });
+
+  test('Stiftart and then Farbe keeps both', async ({ page }) => {
+    await page.goto('/?mock=demo&latency=120#/settings');
+    const row = page.locator('.pen-row').first();
+    await row.click();
+    const editor = page.locator('.pen-editor');
+    // Both presses in the page, 40 ms apart: a click from here comes after the first is saved.
+    await editor.evaluate(async (el) => {
+      const press = (name: string) =>
+        [...el.querySelectorAll('label')]
+          .find((l) => l.textContent?.trim() === name || l.querySelector(`[aria-label="${name}"]`))
+          ?.click();
+      press('Bleistift');
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      press('Rot');
+    });
+    await page.waitForTimeout(500);
+    await expect(editor.getByRole('radio', { name: 'Bleistift' })).toBeChecked();
+    await expect(editor.getByRole('radio', { name: 'Rot' })).toBeChecked();
+    await row.click();
+    await expect(row.locator('.pen-meta')).toHaveText('Bleistift, Rot');
+  });
+});
+
+// Plan, 19 December 2026: "Handschrift lesen" decides who reads (docs/api/test3.md §5).
+test.describe('Einstellungen, Handschrift lesen', () => {
+  test.use({ locale: 'de-DE' });
+
+  const group = (page: Page) => page.getByRole('group', { name: 'Handschrift lesen' });
+  const line = (page: Page) => page.locator('.reader');
+
+  test('offers Automatisch, Dieses Gerät and Aus, and says who reads', async ({ page }) => {
+    await page.goto('/?mock=demo#/settings');
+    await expect(group(page).getByRole('radio')).toHaveCount(3);
+    await expect(group(page).getByRole('radio', { name: 'Automatisch' })).toBeChecked();
+    await expect(line(page)).toHaveText('Dieses Gerät liest mit qwen3-vl-2b-q4.');
+    await group(page).getByRole('radio', { name: 'Aus' }).click();
+    // The core says so itself (`reader_changed`).
+    await expect(line(page)).toHaveText('Deine Handschrift wird nicht gelesen.');
+    await group(page).getByRole('radio', { name: 'Dieses Gerät' }).click();
+    await expect(line(page)).toHaveText('Dieses Gerät liest mit qwen3-vl-2b-q4.');
+    await page.reload();
+    await expect(line(page)).toBeVisible();
+  });
+
+  test('says that the model is missing', async ({ page }) => {
+    await page.goto('/?mock=no-model#/settings');
+    await expect(line(page)).toHaveText('Zum Lesen fehlt das Modell qwen3-vl-2b-q4 (1,6 GB).');
+  });
+
+  test('can take the focus when another screen leads to it', async ({ page }) => {
+    await page.goto('/?mock=demo#/settings');
+    const reading = page.locator('#reading');
+    await expect(reading).toBeVisible();
+    await reading.evaluate((el: HTMLElement) => el.focus());
+    await expect(reading).toBeFocused();
+    await expect(reading).toBeInViewport();
+  });
+});

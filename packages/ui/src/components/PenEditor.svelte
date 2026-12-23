@@ -38,7 +38,7 @@
 
   type Props = {
     locale: Locale;
-    /** Einstellungen: fill the row, two columns when there is room, with the pressure note. */
+    /** Einstellungen: fill the row, two columns when there is room. */
     wide?: boolean;
     /** A phone's popover: fill the popover, whose width the page's margins set. */
     fill?: boolean;
@@ -103,7 +103,6 @@
             </label>
           {/each}
         </div>
-        {#if props.wide && pen.kind === 'fountain'}<p class="note">{m.pen_pressure_note()}</p>{/if}
       </fieldset>
     {/if}
 
@@ -432,11 +431,5 @@
     outline: var(--focus-width) solid var(--focus);
     outline-offset: var(--focus-offset);
     border-radius: var(--radius-control);
-  }
-
-  .note {
-    margin-top: var(--space-8);
-    color: var(--text-muted);
-    font: var(--type-secondary);
   }
 </style>

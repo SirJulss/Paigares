@@ -11,13 +11,22 @@
     value: T;
     onchange: (value: T) => void;
     describedby?: string | undefined;
+    /** A place another screen leads to: the group can take focus, and Tab still skips it. */
+    id?: string | undefined;
   }
 
-  let { label, hideLabel = false, options, value, onchange, describedby }: Props = $props();
+  let { label, hideLabel = false, options, value, onchange, describedby, id }: Props = $props();
   const uid = $props.id();
 </script>
 
-<fieldset class="segmented" aria-describedby={describedby} data-place="row">
+<!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+<fieldset
+  {id}
+  class="segmented"
+  tabindex={id === undefined ? undefined : -1}
+  aria-describedby={describedby}
+  data-place="row"
+>
   <legend class={{ hidden: hideLabel }}>{label}</legend>
   <div class="track">
     {#each options as option (option.value)}
