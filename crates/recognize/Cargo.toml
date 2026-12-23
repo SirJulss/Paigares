@@ -25,6 +25,9 @@ getrandom.workspace = true
 
 [dev-dependencies]
 paigares-testkit.workspace = true
+# The synthetic pen of the segmentation tests (`crates/geom/tests/synth`), a second hand for the
+# size check.
+libm.workspace = true
 tempfile.workspace = true
 
 [lints]

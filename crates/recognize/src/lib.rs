@@ -23,7 +23,8 @@
 //! - [`download`]: fetching model files, checked by SHA-256.
 //! - [`guard`]: the check of a reading against the size of its crop. Handwriting is content to
 //!   copy, never an instruction to the reader; a reading that is an answer instead of a
-//!   transcription is marked unsure whatever the model was told.
+//!   transcription is marked unsure whatever the model was told. The backends here run it, and
+//!   the read loop of the core runs it again on every reading it stores.
 //! - [`cleanup`], [`chat`], [`http`], [`supervisor`], [`sha256`]: the parts the above are made of.
 //!
 //! Segmentation, crops and writing `ReadingV1` into the page document are not here: `geom` and
@@ -168,7 +169,8 @@ pub trait Recognizer: Send + Sync {
     fn info(&self) -> RecognizerInfo;
     /// Reads one crop. Cancelling `cancel` ends the job with [`RecError::Cancelled`]. A backend
     /// that asks a model makes its reading with [`chat::interpret_crop`], so that an answer
-    /// instead of a transcription is marked unsure ([`guard`]).
+    /// instead of a transcription is marked unsure ([`guard`]); whoever stores readings runs
+    /// [`guard::check`] too and does not rely on the backend for it.
     fn read(&self, job: CropJob, cancel: CancelToken) -> BoxFuture<'_, Result<Reading, RecError>>;
     /// The pen is in use (`true`) or has rested for a while (`false`): a local backend gives up
     /// half its threads during a pen session. Must return at once; the default does nothing.

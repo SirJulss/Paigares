@@ -20,6 +20,9 @@
 //! 4. **Readings.** A finished job becomes a `ReadingV1` in its page
 //!    ([`Engine::reader_apply`]), under the device's peer, and `readings_changed` goes out.
 //!    A page that carries a reading cut by a newer kernel than this build's gets nothing.
+//!    Before that, every reading is held against the size of its crop
+//!    (`paigares_recognize::guard`): handwriting is content, never an instruction, so an
+//!    answer instead of a transcription is stored as unsure, never as a confident reading.
 //!
 //! **The pen never waits for any of this.** A command only queues a note (a push under a
 //! mutex nobody holds for longer than a swap). Cutting, drawing crops and the model run here
@@ -655,10 +658,17 @@ impl ReadLoop {
             // breath. The event may come late, when the same region is queued again: it says
             // nothing about that job.
             Msg::Job(_, JobEvent::Started(_) | JobEvent::Cancelled(_)) => {}
-            Msg::Job(_, JobEvent::Read(key, reading)) => {
+            Msg::Job(_, JobEvent::Read(key, mut reading)) => {
                 let Some(page) = w.jobs.get(&key.region).map(|j| j.page) else {
                     return;
                 };
+                // Handwriting is content, never an instruction to the reader: a reading far
+                // too short or too long for its crop (an answer such as "Banane" to a line
+                // that asks for it) is stored as unsure, whatever backend made it and however
+                // sure the model was. It shows dotted and exports as ink until it is confirmed.
+                if let Some(job) = w.jobs.get(&key.region) {
+                    paigares_recognize::guard::check(&mut reading, &job.crop);
+                }
                 // The page changed since it was cut: only a region that is still a block's
                 // gets its reading.
                 if w.pages.get(&page).is_some_and(|p| p.dirty) {
