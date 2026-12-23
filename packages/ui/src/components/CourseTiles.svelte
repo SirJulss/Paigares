@@ -37,6 +37,7 @@
   import type { Locale } from '../lib/locale';
   import { hashOf } from '../lib/router.svelte';
   import type { ThemeIndex } from '../lib/theme';
+  import { backdropKey } from '../lib/slides';
   import LectureTile from './LectureTile.svelte';
   import PageThumb, {
     nearby,
@@ -122,7 +123,11 @@
 
   function thumbOf(p: PageSummary | undefined): ThumbPage | undefined {
     if (!p || !course) return undefined;
-    return { id: p.id, rev: p.rev, strokes: p.strokes, paper: course.paper };
+    // A page with a slide shows it under its ink, as in the editor.
+    const background = p.background
+      ? { background: { key: backdropKey(p.background), rect: p.background.rect } }
+      : {};
+    return { id: p.id, rev: p.rev, strokes: p.strokes, paper: course.paper, ...background };
   }
 
   const inkOf = (page: DocId | undefined) => () =>

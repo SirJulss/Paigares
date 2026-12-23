@@ -18,11 +18,18 @@
     type ThumbPage,
   } from '@paigares/ink';
 
+  import { slidePictures } from '../lib/slides';
+
   export type { PaperTone, ThumbPage };
   export type Painter = ThumbnailPainter;
 
   let painter: Promise<Painter> | undefined;
   let painterThemes: string | undefined;
+  /**
+   * The slides under the previews, drawn by pdf.js one at a time for the page being painted.
+   * It lives with the painter and keeps at most three PDFs open (lib/slides.ts).
+   */
+  const slides = slidePictures();
 
   /**
    * The app's one painter (packages/ink/src/thumbs). `key` names the theme the colours come
@@ -36,7 +43,12 @@
       const hold = new URLSearchParams(location.search).get('thumbs') === 'hold';
       const start = themes();
       painter = wasmBytes().then((wasm) =>
-        createThumbnailPainter({ themes: start, wasm, ...(hold ? { hold } : {}) }),
+        createThumbnailPainter({
+          themes: start,
+          wasm,
+          pictures: slides.source,
+          ...(hold ? { hold } : {}),
+        }),
       );
     } else if (painterThemes !== key) {
       painterThemes = key;
