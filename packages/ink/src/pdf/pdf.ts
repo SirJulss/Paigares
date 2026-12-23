@@ -15,9 +15,16 @@ type PdfJs = typeof PdfJsModule;
 
 let library: Promise<PdfJs> | undefined;
 
-/** pdf.js, loaded the first time a PDF is opened: it stays out of the app's start. */
+/**
+ * pdf.js, loaded the first time a PDF is opened: it stays out of the app's start.
+ *
+ * The legacy build, here and in both workers: the modern one calls `Map.getOrInsertComputed`
+ * and other methods of 2025 without a fallback, and the webviews the app runs in (WebKitGTK
+ * 2.4x, Safari 16, Chrome 111: `packages/ui/vite.config.ts`) do not have them. There every PDF
+ * failed to open. The legacy build brings its own.
+ */
 function pdfjs(): Promise<PdfJs> {
-  library ??= import('pdfjs-dist').then((lib) => {
+  library ??= import('pdfjs-dist/legacy/build/pdf.mjs').then((lib) => {
     startWorkers(lib);
     return lib;
   });
@@ -155,9 +162,12 @@ export class PdfDocument {
   /**
    * Opens a PDF. Fails with {@link PdfOpenError}: `encrypted` for a PDF that asks for a
    * password, `unreadable` for anything pdf.js cannot read (not a PDF, broken, truncated).
+   * `signal` gives the file up: pdf.js stops its work on it, also while a read of the source
+   * has not answered, and whatever waits on the document fails.
    */
-  static async open(source: PdfSource): Promise<PdfDocument> {
+  static async open(source: PdfSource, signal?: AbortSignal): Promise<PdfDocument> {
     const lib = await pdfjs();
+    signal?.throwIfAborted();
     let reject: (reason: unknown) => void = () => {};
     const failed = new Promise<never>((_, no) => {
       reject = no;
@@ -182,6 +192,7 @@ export class PdfDocument {
       stopAtErrors: false,
     });
     loading.task = task;
+    signal?.addEventListener('abort', () => fail(signal.reason), { once: true });
     try {
       return new PdfDocument(task, await Promise.race([task.promise, failed]), failed);
     } catch (error) {
