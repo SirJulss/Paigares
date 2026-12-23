@@ -96,6 +96,8 @@
 
   /* Focus ring: 2px in --focus with a 2px offset in the surface or paper colour */
   --focus-width: 2px;
+  /* The rim of paper around an ink dot over a slide. */
+  --rim-width: 2px;
   --focus-offset: 2px;
 
   /* Motion: only transform and opacity animate; ink, pan and zoom never do */

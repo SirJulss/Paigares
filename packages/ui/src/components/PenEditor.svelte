@@ -350,7 +350,7 @@
   /* Over a slide the ink lands on light paper: a rim of that paper inside the ring, or a dark ink
      would not read on a dark theme (round of 23 December 2026). */
   .dot[data-paper='light'] {
-    --rim: inset 0 0 0 2px var(--paper);
+    --rim: inset 0 0 0 var(--rim-width) var(--paper);
     box-shadow: var(--rim);
   }
 
