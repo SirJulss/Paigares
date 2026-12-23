@@ -843,20 +843,30 @@ export class InkEngine {
     }
     if (plan.some(({ p }) => p.backdropTask)) return;
     const now = performance.now();
-    const waits = (key: string) =>
-      this.#backdropFailed.has(key) || (this.#backdropRetry.get(key)?.after ?? 0) > now;
     // Wanted now: the page in view with the two beside it, and whatever else is within a
     // screen of the view.
-    const next = plan
+    const missing = plan
       .filter(({ d, width }, i) => width > 0 && (i < BACKDROPS_NEAR || d <= screen))
-      .find(
+      .filter(
         ({ p, width }) =>
           (p.backdropShown < width * BACKDROP_TOO_SMALL ||
             p.backdropShown > width * BACKDROP_TOO_LARGE) &&
-          !waits(p.backdrop?.key ?? ''),
-      );
+          !this.#backdropFailed.has(p.backdrop?.key ?? ''),
+      )
+      .map(({ p, width }) => ({
+        p,
+        width,
+        after: this.#backdropRetry.get(p.backdrop?.key ?? '')?.after ?? 0,
+      }));
+    const next = missing.find(({ after }) => after <= now);
     const wanted = next?.p.backdrop;
-    if (!next || !wanted) return;
+    if (!next || !wanted) {
+      // Every picture still missing failed a moment ago: the first of them says when to ask.
+      if (missing.length > 0) {
+        this.#retryBackdrops(Math.min(...missing.map(({ after }) => after)) - now);
+      }
+      return;
+    }
     const { p, width } = next;
     const key = wanted.key;
     const task = new AbortController();
@@ -900,16 +910,18 @@ export class InkEngine {
           const tries = (this.#backdropRetry.get(key)?.tries ?? 0) + 1;
           const wait = Math.min(BACKDROP_RETRY_MAX_MS, BACKDROP_RETRY_MS * 2 ** (tries - 1));
           this.#backdropRetry.set(key, { tries, after: performance.now() + wait });
-          this.#retryBackdrops(wait);
         }
         this.#wantBackdrops();
       },
     );
   }
 
-  /** Asks for the pictures again in `wait` ms: the one timer of a picture that failed. */
+  /**
+   * Asks for the pictures again in `wait` ms: the one timer of the pictures that failed. It is
+   * set anew each time, for the one whose turn comes first.
+   */
   #retryBackdrops(wait: number): void {
-    if (this.#backdropTimer !== undefined) return;
+    if (this.#backdropTimer !== undefined) clearTimeout(this.#backdropTimer);
     this.#backdropTimer = setTimeout(() => {
       this.#backdropTimer = undefined;
       this.#wantBackdrops();

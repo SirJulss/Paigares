@@ -507,6 +507,43 @@ test('a slide whose picture failed for a passing reason is asked for again and a
   expect(calls).toEqual(['late#1', 'late#1']);
 });
 
+test('of two slides that failed one after the other, each is asked for again', async ({ page }) => {
+  await open(page, '?slides=2');
+  await page.waitForFunction(() => window.bench?.engine.info().backdrops === 2);
+  await page.evaluate(() => {
+    const bench = window.bench;
+    if (!bench?.slides) return;
+    bench.slides.calls.length = 0;
+    // The second fails 0.4 s after the first, so its turn comes later as well.
+    bench.slides.delay = 400;
+    bench.slides.fail.set('late#1', 'once');
+    bench.slides.fail.set('late#2', 'once');
+    bench.engine.setLayout(
+      bench.pages.map((id, i) => ({
+        id,
+        top: i * (1414.29 + 24),
+        height: 1414.29,
+        ...(i < 2
+          ? { backdrop: { key: `late#${i + 1}`, rect: { x: 0, y: 0, w: 1000, h: 750 } } }
+          : {}),
+      })),
+    );
+  });
+  await page.waitForFunction(() => {
+    const slides = window.bench?.slides;
+    return slides?.calls.length === 2 && slides.running === 0;
+  });
+  // From now on they come at once: the first is there before the second may be asked for.
+  await page.evaluate(() => {
+    if (window.bench?.slides) window.bench.slides.delay = 0;
+  });
+  await page.waitForFunction(() => window.bench?.engine.info().backdrops === 2, undefined, {
+    timeout: 10_000,
+  });
+  const calls = await page.evaluate(() => window.bench?.slides?.calls.map((c) => c.key));
+  expect(calls).toEqual(['late#1', 'late#2', 'late#1', 'late#2']);
+});
+
 test('a slide that can never be drawn is asked for once, one that keeps failing ever more rarely', async ({
   page,
 }) => {
