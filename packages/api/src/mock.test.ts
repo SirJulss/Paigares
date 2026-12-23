@@ -65,7 +65,7 @@ describe('MockBackend', () => {
     expect(typeof api.call).toBe('function');
     // The handler map is typed against OPS, so a missing handler fails `tsc`; this checks the
     // names at runtime as well.
-    expect(Object.keys(OPS).length).toBe(60);
+    expect(Object.keys(OPS).length).toBe(61);
   });
 
   it('creates a course with Vorlesung 1 and its first page', async () => {
