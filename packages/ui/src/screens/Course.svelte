@@ -316,7 +316,11 @@
       now = Date.now();
       void course.load();
     };
-    const stop = app.core.events([{ topic: 'course', course: id }], load);
+    // The topic also carries `readings_changed`, once per page that was read; nothing here
+    // shows readings (#52).
+    const stop = app.core.events([{ topic: 'course', course: id }], (event) => {
+      if (event.type === 'course_changed') load();
+    });
     load();
     const handlers = [
       // While renaming, Zurück cancels the edit first (spec: the system back cancels too).
