@@ -651,18 +651,5 @@
   "export_file_pages": "{stem}, pages",
   "export_file_latex": "{stem}, LaTeX",
   "action_typeset_check": "Check readings",
-  "error_export_running": "An export is already running. Wait until it is done.",
-  "action_lecture_start": "Start lecture",
-  "language_hint": "Paigares reloads when you switch the language.",
-  "library_count": [
-    {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
-      "match": {
-        "countPlural=one": "{count} course",
-        "countPlural=other": "{count} courses"
-      }
-    }
-  ],
-  "pen_pressure_note": "The fountain pen responds to pressure."
+  "error_export_running": "An export is already running. Wait until it is done."
 }

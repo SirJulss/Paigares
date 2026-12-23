@@ -1,6 +1,6 @@
-// Bibliothek layout from the fresh beauty round of 13 December 2026 (docs/screens/library.md):
-// one create layout for the first start and the list, one 16 px inset for rows, messages and
-// the form.
+// Bibliothek layout from the beauty rounds of 13 and 23 December 2026 (docs/screens/library.md):
+// one create form for the first start and the list with its buttons under the field, messages and
+// the form on the page's text edge without a frame, and no count line.
 
 import { expect, test, type Page } from '@playwright/test';
 
@@ -45,52 +45,63 @@ for (const size of sizes) {
       const first = await boxes(page);
       // The first start's leftover heading is gone: the field is the form's first line.
       await expect(page.getByRole('heading', { name: 'Noch keine Kurse' })).toHaveCount(0);
+      // The example shows only while there is no course to look at.
+      const example = page.getByText('Zum Beispiel Theoretische Informatik');
+      await expect(example).toBeVisible();
 
       await openCreateFromMenu(page);
       const fromMenu = await boxes(page);
+      await expect(example).toHaveCount(0);
 
       expect(first.field?.x).toBeCloseTo(fromMenu.field?.x ?? -1, 0);
       expect(first.field?.width).toBeCloseTo(fromMenu.field?.width ?? -1, 0);
       expect(first.submit?.x).toBeCloseTo(fromMenu.submit?.x ?? -1, 0);
       // Fresh round, loop 2: one top offset for the form on both paths, on every size.
       expect(first.field?.y).toBeCloseTo(fromMenu.field?.y ?? -1, 0);
-      // On the phone Kurs anlegen sits at the foot in both, in the same place.
-      if (size.width < 600) {
-        expect(first.submit?.y).toBeCloseTo(fromMenu.submit?.y ?? -1, 0);
-        expect(first.submit?.y ?? 0).toBeGreaterThanOrEqual(size.height * 0.6);
-      }
+      // Kurs anlegen and Abbrechen stand directly under the field, at the first start with the
+      // example between them (round of 23 December 2026: on the phone they were at the foot).
+      const gap = (b: typeof first) =>
+        (b.submit?.y ?? 0) - ((b.field?.y ?? 0) + (b.field?.height ?? 0));
+      expect(gap(fromMenu)).toBeLessThanOrEqual(24);
+      expect(gap(first)).toBeLessThanOrEqual(56);
+      const cancel = await page.getByRole('button', { name: 'Abbrechen' }).boundingBox();
+      expect(cancel?.y).toBeCloseTo(fromMenu.submit?.y ?? -1, 0);
     });
 
-    test('rows, messages and the form share one text inset', async ({ page }) => {
-      await page.goto('/?mock=demo');
-      const row = await page.locator('.screen-row .name').first().boundingBox();
-
-      await page.goto('/?mock=empty');
-      const empty = await page.getByRole('heading', { name: 'Noch keine Kurse' }).boundingBox();
-
-      await page.goto('/?mock=fail');
-      const error = await page.getByRole('heading', { level: 2 }).boundingBox();
-
-      await openCreateAtFirstStart(page);
-      const label = await page.getByText('Name des Kurses', { exact: true }).boundingBox();
-
-      expect(label?.x).toBeCloseTo(row?.x ?? -1, 0);
-      if (size.width < 600) {
-        // On the phone the empty and error messages stand on the page without a card, so they
-        // line up with the title, the page's text edge (fresh round, loop 2).
-        const title = await page.getByRole('heading', { level: 1 }).boundingBox();
-        expect(empty?.x).toBeCloseTo(title?.x ?? -1, 0);
-        expect(error?.x).toBeCloseTo(title?.x ?? -1, 0);
-      } else {
-        expect(empty?.x).toBeCloseTo(row?.x ?? -1, 0);
-        expect(error?.x).toBeCloseTo(row?.x ?? -1, 0);
+    test('messages and the form stand on the title’s edge, without a frame', async ({ page }) => {
+      const edge = async () =>
+        (await page.getByRole('heading', { level: 1 }).boundingBox())?.x ?? -1;
+      const unframed = async () => {
+        await expect(page.locator('.screen-frame:not(.list)')).toHaveCount(0);
+      };
+      for (const mock of ['empty', 'fail']) {
+        await page.goto(`/?mock=${mock}`);
+        const heading = page.getByRole('heading', { level: 2 });
+        expect((await heading.boundingBox())?.x).toBeCloseTo(await edge(), 0);
+        await expect(page.locator('.screen-frame')).toHaveCount(0);
       }
+      await openCreateAtFirstStart(page);
+      const label = page.getByText('Name des Kurses', { exact: true });
+      expect((await label.boundingBox())?.x).toBeCloseTo(await edge(), 0);
+      await unframed();
+      await openCreateFromMenu(page);
+      expect((await label.boundingBox())?.x).toBeCloseTo(await edge(), 0);
+      await unframed();
+    });
+
+    // The check on leaving the field would put its error above the buttons and move them away
+    // from under the pointer, so the first press did nothing.
+    test('Abbrechen under an empty field works with the first press', async ({ page }) => {
+      await openCreateFromMenu(page);
+      const cancel = page.getByRole('button', { name: 'Abbrechen' });
+      if (size.hasTouch) await cancel.tap();
+      else await cancel.click();
+      await expect(page.getByLabel('Name des Kurses')).toHaveCount(0);
     });
   });
 }
 
-// Fresh round, loop 1: the skeleton and the list share one frame and one count-line place on
-// every size, so nothing moves when the courses arrive (spec, table.loading). On the phone the
+// Fresh round, loop 1: the skeleton and the list share one frame on every size, so nothing moves when the courses arrive (spec, table.loading). On the phone the
 // list starts under the title like every other state, newest first, so the newest course is
 // visible without scrolling and the top of the screen is never an empty band.
 for (const size of sizes) {
@@ -105,7 +116,6 @@ for (const size of sizes) {
       await page.goto('/?mock=demo&latency=1500');
       const skeleton = page.locator('.screen-frame[aria-busy="true"] .screen-skeleton');
       await expect(skeleton.first()).toBeVisible({ timeout: 1000 });
-      const loadingCount = await page.locator('.screen-count').boundingBox();
       const loadingFrame = await page.locator('.screen-frame.list').boundingBox();
       const skeletonRows = await page.locator('.screen-frame.list li').evaluateAll((rows) =>
         rows.map((row) => {
@@ -116,7 +126,6 @@ for (const size of sizes) {
 
       const rows = page.locator('.screen-row');
       await expect(rows).toHaveCount(7, { timeout: 10_000 });
-      const readyCount = await page.locator('.screen-count').boundingBox();
       const readyFrame = await page.locator('.screen-frame.list').boundingBox();
       const readyRows = await page.locator('.screen-frame.list li').evaluateAll((items) =>
         items.map((item) => {
@@ -125,9 +134,8 @@ for (const size of sizes) {
         }),
       );
 
-      // The count line and the frame's top edge stay where they were.
-      expect(readyCount?.y).toBeCloseTo(loadingCount?.y ?? -1, 0);
-      expect(readyCount?.height).toBeCloseTo(loadingCount?.height ?? -1, 0);
+      // The frame's top edge stays where it was, and no line counts what one sees.
+      await expect(page.getByText(/^\d+ Kurse$/)).toHaveCount(0);
       expect(readyFrame?.y).toBeCloseTo(loadingFrame?.y ?? -1, 0);
       // Each skeleton row has the place and the height of the row that replaces it (dividers
       // included).
@@ -135,26 +143,6 @@ for (const size of sizes) {
         expect(readyRows[i]?.y).toBeCloseTo(row.y, 0);
         expect(readyRows[i]?.height).toBeCloseTo(row.height, 0);
       });
-    });
-  });
-}
-
-for (const size of sizes.filter((s) => s.width >= 600)) {
-  test.describe(`Bibliothek create from ⋮ at ${size.width} × ${size.height}`, () => {
-    test.use({
-      viewport: { width: size.width, height: size.height },
-      hasTouch: size.hasTouch,
-      locale: 'de-DE',
-    });
-
-    test('the form sits above the count line, which stays next to its list', async ({ page }) => {
-      await openCreateFromMenu(page);
-      const form = await page.locator('form.create').boundingBox();
-      const count = await page.locator('.screen-count').boundingBox();
-      const list = await page.locator('.screen-frame.list').boundingBox();
-      expect((form?.y ?? 0) + (form?.height ?? 0)).toBeLessThanOrEqual(count?.y ?? -1);
-      // The count line is as close to its list as when the form is closed.
-      expect((list?.y ?? 0) - ((count?.y ?? 0) + (count?.height ?? 0))).toBeLessThanOrEqual(8);
     });
   });
 }
@@ -167,62 +155,23 @@ test.describe('Bibliothek on a phone, 412 × 915 with touch', () => {
     const rows = page.locator('.screen-row');
     await expect(rows).toHaveCount(7);
     const title = await page.getByRole('heading', { level: 1 }).boundingBox();
-    const count = await page.locator('.screen-count').boundingBox();
     const first = await rows.first().boundingBox();
-    // No empty band between the title and the count line; the newest course is the first row.
-    expect((count?.y ?? 0) - ((title?.y ?? 0) + (title?.height ?? 0))).toBeLessThanOrEqual(40);
-    expect(first?.y ?? 0).toBeLessThan(915 * 0.25);
+    // No empty band between the title and the list; the newest course is the first row.
+    expect((first?.y ?? 0) - ((title?.y ?? 0) + (title?.height ?? 0))).toBeLessThanOrEqual(40);
     await expect(rows.first()).toContainText('Theoretische Informatik');
 
-    // The empty state's message surface starts where the count line does.
+    // The empty state's message starts where the list does.
     await page.goto('/?mock=empty');
     const message = await page.getByRole('heading', { name: 'Noch keine Kurse' }).boundingBox();
-    expect(Math.abs((message?.y ?? 0) - (count?.y ?? 0))).toBeLessThanOrEqual(48);
+    expect(Math.abs((message?.y ?? 0) - (first?.y ?? 0))).toBeLessThanOrEqual(48);
   });
 
-  // Fresh round, loop 2: from ⋮ the existing names stay visible under the field while naming,
-  // and Kurs anlegen stays pinned at the foot, where it is at the first start.
-  test('creating from ⋮ keeps the list under the field and Kurs anlegen at the foot', async ({
-    page,
-  }) => {
+  // Fresh round, loop 2: from ⋮ the existing names stay visible under the form while naming.
+  test('creating from ⋮ keeps the list under the form', async ({ page }) => {
     await openCreateFromMenu(page);
-    const { field, submit } = await boxes(page);
-    const count = await page.locator('.screen-count').boundingBox();
+    const { submit } = await boxes(page);
     const first = await page.locator('.screen-row').first().boundingBox();
-    await expect(page.locator('.screen-row').first()).toBeVisible();
-    expect(count?.y ?? 0).toBeGreaterThan((field?.y ?? 0) + (field?.height ?? 0));
-    expect(first?.y ?? 0).toBeGreaterThan(count?.y ?? 0);
+    expect(first?.y ?? 0).toBeGreaterThan((submit?.y ?? 0) + (submit?.height ?? 0));
     expect(first?.y ?? 915).toBeLessThan(915 * 0.6);
-    // Pinned: at the foot of the viewport, also after the list scrolls.
-    expect(submit?.y ?? 0).toBeGreaterThanOrEqual(915 * 0.75);
-    expect((submit?.y ?? 0) + (submit?.height ?? 0)).toBeLessThanOrEqual(915);
-    await page.evaluate(() => window.scrollBy(0, 300));
-    const scrolled = await page
-      .locator('form.create')
-      .getByRole('button', { name: 'Kurs anlegen' })
-      .boundingBox();
-    expect((scrolled?.y ?? 0) + (scrolled?.height ?? 0)).toBeLessThanOrEqual(915);
-    expect(scrolled?.y ?? 0).toBeGreaterThanOrEqual(915 * 0.75);
-  });
-
-  // Fresh round, loop 2: when the message is the only content, it stands on the page without a
-  // card frame.
-  test('the empty and error messages have no card frame', async ({ page }) => {
-    for (const mock of ['empty', 'fail']) {
-      await page.goto(`/?mock=${mock}`);
-      const copy = page.locator('.screen-message .copy');
-      await expect(copy).toBeVisible();
-      const look = await copy.evaluate((el) => {
-        const style = getComputedStyle(el);
-        return {
-          border: style.borderTopWidth,
-          background: style.backgroundColor,
-          shadow: style.boxShadow,
-        };
-      });
-      expect(look.border).toBe('0px');
-      expect(look.background).toBe('rgba(0, 0, 0, 0)');
-      expect(look.shadow).toBe('none');
-    }
   });
 });

@@ -651,18 +651,5 @@
   "export_file_pages": "{stem}, Seiten",
   "export_file_latex": "{stem}, LaTeX",
   "action_typeset_check": "Lesarten prüfen",
-  "error_export_running": "Es läuft schon ein Export. Warte, bis er fertig ist.",
-  "action_lecture_start": "Vorlesung starten",
-  "language_hint": "Paigares lädt neu, sobald du die Sprache wechselst.",
-  "library_count": [
-    {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
-      "match": {
-        "countPlural=one": "{count} Kurs",
-        "countPlural=other": "{count} Kurse"
-      }
-    }
-  ],
-  "pen_pressure_note": "Der Füller reagiert auf Druck."
+  "error_export_running": "Es läuft schon ein Export. Warte, bis er fertig ist."
 }

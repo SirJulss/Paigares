@@ -1,8 +1,8 @@
 <!--
   Bibliothek (docs/screens/library.md). Pattern 1, List / Index, with exception E3 of
-  .ux-profile.md: a count line, no pagination below 50 rows. The rows sit in the L1 list frame;
-  the first start is the empty state inside the same frame. Kurs anlegen is an inline form
-  (one field). ⋮ holds Kurs anlegen (once courses exist), Papierkorb and Einstellungen.
+  .ux-profile.md: no pagination below 50 rows. The rows sit in the L1 list frame; the first
+  start, an error and Kurs anlegen, an inline form (one field), stand on the page without one.
+  ⋮ holds Kurs anlegen (once courses exist), Papierkorb and Einstellungen.
   Behaves: table.loading (skeleton after 100 ms), table.empty, table.ready, table.loadError.
 -->
 <script lang="ts">
@@ -31,6 +31,17 @@
   const library = new Resource<Library>(() => app.core.call('library.list', {}));
   const courses = $derived(library.data?.courses ?? []);
   const empty = $derived(library.data !== undefined && courses.length === 0);
+
+  // The course that changed last stands first. Its row moves in the DOM, which drops the focus it
+  // holds, for example after an import into it: the focus goes back to it.
+  $effect.pre(() => {
+    void courses;
+    const row = document.activeElement?.closest<HTMLElement>('a.screen-row');
+    if (!row) return;
+    void tick().then(() => {
+      if (document.activeElement === document.body) row.focus();
+    });
+  });
 
   let creating = $state(false);
   let menuOpen = $state(false);
@@ -100,8 +111,10 @@
   </header>
 
   {#if library.failed}
-    <section class="screen-frame anchored" aria-labelledby="library-error">
-      <div class="screen-message" role="alert" data-place="content">
+    <!-- A message, a form and the empty state are the only thing on the page, so they stand on it
+         without a frame, on every size. Only the list has one. -->
+    <section class="alone" aria-labelledby="library-error">
+      <div class="message" role="alert" data-place="content">
         <div class="copy">
           <h2 id="library-error">{m.library_error_title()}</h2>
           <p>{m.library_load_error()}</p>
@@ -114,9 +127,8 @@
       </div>
     </section>
   {:else if library.loading}
-    <!-- The count line's place is kept and the skeleton rows have the rows' height and dividers,
-         so the list does not move when it arrives. -->
-    <p class="screen-count" aria-hidden="true">&nbsp;</p>
+    <!-- The skeleton rows have the rows' height and dividers, so the list does not move when it
+         arrives. -->
     <section class="screen-frame list" aria-busy="true" aria-label={m.library_list_label()}>
       {#if library.slow}
         <ul aria-hidden="true">
@@ -129,15 +141,13 @@
   {:else if empty}
     {#if creating}
       <!-- The same form as from ⋮: the field takes the place of the message (the label says
-           what to type), the same inset, the buttons in the same place. -->
-      <section class="screen-frame anchored empty" aria-label={labelOf(create, locale)}>
-        <div class="create-row">
-          <CourseCreateForm oncancel={() => void cancelCreate()} />
-        </div>
+           what to type). -->
+      <section class="create-row" aria-label={labelOf(create, locale)}>
+        <CourseCreateForm first oncancel={() => void cancelCreate()} />
       </section>
     {:else}
-      <section class="screen-frame anchored empty" aria-labelledby="library-empty-title">
-        <div class="screen-message">
+      <section class="alone" aria-labelledby="library-empty-title">
+        <div class="message">
           <div class="copy">
             <h2 id="library-empty-title">{m.library_empty_title()}</h2>
             <p>
@@ -162,17 +172,12 @@
       </section>
     {/if}
   {:else}
-    <!-- Kurs anlegen from ⋮: its own frame above the count line, so "7 Kurse" stays next to its
-         list. On a phone the field sits under the title and the buttons at the foot, as at the
-         first start, with the count line and the list between them. -->
+    <!-- Kurs anlegen from ⋮: the form above the list, whose names stay visible while naming. -->
     {#if creating}
-      <section class="screen-frame anchored creating" aria-label={labelOf(create, locale)}>
-        <div class="create-row">
-          <CourseCreateForm oncancel={() => void cancelCreate()} />
-        </div>
+      <section class="create-row" aria-label={labelOf(create, locale)}>
+        <CourseCreateForm oncancel={() => void cancelCreate()} />
       </section>
     {/if}
-    <p class="screen-count" aria-live="polite">{m.library_count({ count: courses.length })}</p>
     <section class="screen-frame list" aria-label={m.library_list_label()}>
       <ul>
         {#each courses as course (course.id)}
@@ -215,14 +220,24 @@
     text-wrap: balance;
   }
 
-  .foot {
-    margin-top: var(--space-24);
+  /* The empty and the error state: on the page, lined up with the title. */
+  .message {
+    padding-block: var(--space-16);
   }
 
-  /* One text inset for the whole frame: the rows, the empty and error messages and the form all
-     start 16 px inside it, so the text edge does not jump between states. */
-  .screen-message {
-    padding: var(--space-16);
+  .message h2 {
+    font: var(--type-h3);
+  }
+
+  .message p {
+    max-width: 65ch;
+    margin-top: var(--space-8);
+    color: var(--text-muted);
+    text-wrap: pretty;
+  }
+
+  .foot {
+    margin-top: var(--space-24);
   }
 
   /* The date in the meta line reads as prose: proportional figures (the UI font's default
@@ -238,14 +253,10 @@
     color: var(--text);
   }
 
-  /* Kurs anlegen, at the first start and from ⋮: the same form with the rows' inset, the field
-     as wide as the frame allows, the buttons under it. */
+  /* Kurs anlegen, at the first start and from ⋮: the same form in the same place. */
   .create-row {
-    padding: var(--space-16);
+    padding-block: var(--space-16);
   }
-
-  /* From ⋮ the form's frame sits above the count line, at the same distance from the header as
-     at the first start, so the form has one top offset on both paths (the frame's 8 px). */
 
   /* Skeleton rows have the rows' padding and two lines of the name's and the meta line's height,
      each with its 12 px bar in the middle, so a row arrives in the skeleton row's place and size. */
@@ -267,7 +278,7 @@
     flex: 1;
     height: var(--space-12);
     border-radius: var(--space-4);
-    background: var(--border);
+    background: var(--skeleton);
     content: '';
   }
 
@@ -275,83 +286,32 @@
     font: var(--type-secondary);
   }
 
-  /* Phones held upright. Every state starts under the title "Kurse": the count line and the
-     list (newest first, so the newest course is visible without scrolling and the skeleton
-     keeps its place), and the message surfaces. When a message is the only content it stands on
-     the page without a card frame; only its action sits at the foot, full width (Kurs anlegen,
-     Erneut versuchen). Creating looks the same at the first start and from ⋮: the field in a
-     surface under the title, the form's buttons pinned at the foot; from ⋮ the count line and the
-     list stay between them, so the existing names stay visible while naming. */
+  /* Phones held upright: the message starts under the title like the list, and its one action
+     sits at the foot, full width, in reach of the thumb. The form's buttons stay under the field
+     (round of 23 December 2026: at the foot they were far from what they send, and the on-screen
+     keyboard covered them). */
   @media (max-width: 599px) {
-    .library:has(.anchored) {
+    .library:has(.alone) {
       display: flex;
       flex-direction: column;
       min-height: 100dvh;
     }
 
-    .anchored {
+    .alone,
+    .alone .message {
       display: flex;
       flex: 1;
       flex-direction: column;
-      border: 0;
-      background: none;
-      box-shadow: none;
-      overflow: visible;
     }
 
-    .anchored .screen-message,
-    .anchored .create-row,
-    .anchored :global(.create) {
-      display: flex;
-      flex: 1;
-      flex-direction: column;
-      border: 0;
-      padding: 0;
-    }
-
-    /* Without a card the message lines up with the title "Kurse", the page's text edge. */
-    .anchored .copy {
-      padding-block: var(--space-16);
-    }
-
-    .anchored :global(.fields) {
-      border: 1px solid var(--border);
-      border-radius: var(--radius-float);
-      padding: var(--space-16);
-      background: var(--surface);
-      box-shadow: var(--edge-highlight);
-    }
-
-    .anchored .foot,
-    .anchored :global(.buttons) {
-      display: grid;
-      margin-top: auto;
-      padding-top: var(--space-24);
-    }
-
-    /* From ⋮: the form's two blocks join the page's column, the field under the title, the count
-       line and the list under it, the buttons last and pinned to the foot while the list
-       scrolls. */
-    .library:has(.creating) {
+    .alone .message {
       padding-bottom: 0;
     }
 
-    .creating,
-    .creating .create-row,
-    .creating :global(.create) {
-      display: contents;
-    }
-
-    .creating :global(.fields) {
-      margin-top: var(--space-8);
-    }
-
-    .creating :global(.buttons) {
-      position: sticky;
-      bottom: 0;
-      order: 1;
-      padding-bottom: max(var(--space-page), env(safe-area-inset-bottom));
-      background: var(--bg);
+    .alone .foot {
+      display: grid;
+      margin-top: auto;
+      padding-top: var(--space-24);
     }
   }
 </style>
