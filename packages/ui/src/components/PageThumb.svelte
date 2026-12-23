@@ -275,6 +275,8 @@
   /* Loading: a skeleton, not paper; no pattern, no edges, no shimmer. */
   .loading .sheet {
     background: var(--skeleton);
+    /* A whole sheet of it outshone the page in the dark themes. */
+    opacity: 0.5;
   }
 
   .loading .sheet::after {

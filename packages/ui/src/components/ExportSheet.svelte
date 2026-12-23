@@ -378,9 +378,6 @@
             </span>
           </div>
         {/if}
-        {#if tried && count === 0}
-          <p class="error" role="alert">{m.export_none_selected()}</p>
-        {/if}
         <ul class="grid" aria-label={m.export_pages()}>
           {#each pages as page, i (page.id)}
             {@const on = selected.has(page.id)}
@@ -436,6 +433,11 @@
             {labelOf(actionById('export.checkFirst'), locale)}
           </Button>
         </div>
+      {/if}
+      <!-- Next to the button that was pressed, so the pages above do not move (round of 23
+           December 2026, loop 2: the line pushed them down by 33 px). -->
+      {#if tried && count === 0}
+        <p class="error" role="alert">{m.export_none_selected()}</p>
       {/if}
       {#if runError}<p class="error" role="alert">{runError}</p>{/if}
       <Button
@@ -654,12 +656,6 @@
     margin: 0;
     padding: 0;
     list-style: none;
-  }
-
-  @media (max-width: 599px), (max-height: 479px) {
-    .grid {
-      --columns: 2;
-    }
   }
 
   .thumb {

@@ -31,11 +31,15 @@ describe('the registry', () => {
   // hide or preview, so Ansicht took the page-layout icon. Bar round of 20 December 2026: the
   // page with an arrow (`file-input`) read as opening a file, and round 2 found the stacked boxes
   // (`between-horizontal-start`) said nothing, so the move takes a page with an arrow into it.
-  it('gives Reinschrift the sigma and Auf Seite verschieben a page with an arrow into it', () => {
+  // Round of 23 December 2026: the PDF entry had almost the same page with an arrow, so it takes
+  // a page with a plus, the sign of the "+" that does the same on wider screens.
+  it('gives Reinschrift the sigma, Auf Seite verschieben a page with an arrow into it, PDF a page with a plus', () => {
     // The owner's choice of 19 December 2026: Σ, Lucide `sigma`; Ansicht is gone.
     expect(actionById('view.typeset').icon).toBe('sigma');
     expect(() => actionById('view.menu')).toThrow();
     expect(actionById('sel.move').icon).toBe('file-symlink');
+    expect(actionById('insert.pdf').icon).toBe('file-plus');
+    expect(actionById('pdf.import').icon).toBe('file-plus');
   });
 
   it('passes every rule in every resting state, apart from the open decisions', () => {

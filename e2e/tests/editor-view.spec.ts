@@ -188,3 +188,27 @@ for (const scheme of ['light', 'dark'] as const) {
     expect(ink).toEqual({ inline: 'var(--ink-ink)', band: false });
   });
 }
+
+// Audit of 23 December 2026: with the keyboard alone nothing scrolled the page.
+test('the page keys and the arrows scroll the page, and a menu keeps them', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await newCourse(page);
+  const top = async () => (await placement(page)).sheet.top;
+  const start = await top();
+  await page.keyboard.press('PageDown');
+  await expect.poll(top).toBeLessThan(start - 500);
+  const down = await top();
+  await page.keyboard.press('ArrowDown');
+  await expect.poll(top).toBeLessThan(down - 40);
+  await page.keyboard.press('ArrowUp');
+  await expect.poll(top).toBeCloseTo(down, 0);
+  // From a button of the bar too: focus stays there after a click.
+  await page.locator('[data-action="tool.eraser"]').click();
+  await page.keyboard.press('PageUp');
+  await expect.poll(top).toBeCloseTo(start, 0);
+  await page.locator('[data-action="more.open"]').click();
+  await page.keyboard.press('PageDown');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Escape');
+  expect(await top()).toBeCloseTo(start, 0);
+});

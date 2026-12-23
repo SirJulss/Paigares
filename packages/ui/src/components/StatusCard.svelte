@@ -38,6 +38,12 @@
   }
 </script>
 
+{#snippet body()}
+  {#each lines as line (line)}
+    <p class="line" aria-hidden={progress ? 'true' : undefined}>{line}</p>
+  {/each}
+{/snippet}
+
 <div
   class={['card', { failed: !progress }]}
   role={progress ? 'group' : 'alert'}
@@ -45,7 +51,13 @@
   onkeydown={keydown}
 >
   <div class="head">
-    <p class="title">{title}</p>
+    <div class="text">
+      <p class="title">{title}</p>
+      {#if progress}{@render body()}{/if}
+    </div>
+    <!-- While the job runs its one button stands beside the text, so the card stays low over the
+         paper (round of 23 December 2026, loop 2: 141 px with a row of its own). -->
+    {#if progress && buttons}<div class="buttons">{@render buttons()}</div>{/if}
     {#if close}
       <span class="close">
         <IconButton
@@ -59,16 +71,15 @@
       </span>
     {/if}
   </div>
-  {#each lines as line (line)}
-    <p class="line" aria-hidden={progress ? 'true' : undefined}>{line}</p>
-  {/each}
   {#if progress}
     <span class="visually-hidden" role="status">{progress.spoken}</span>
     <div class="track" aria-hidden="true">
       <div class="fill" style:transform="scaleX({progress.part})"></div>
     </div>
+  {:else}
+    {@render body()}
+    {#if buttons}<div class="buttons">{@render buttons()}</div>{/if}
   {/if}
-  {#if buttons}<div class="buttons">{@render buttons()}</div>{/if}
 </div>
 
 <style>
@@ -78,7 +89,7 @@
     gap: var(--space-4);
     border: 1px solid var(--float-edge);
     border-radius: var(--radius-float);
-    padding: var(--space-12) var(--space-16) var(--space-8);
+    padding: var(--space-12) var(--space-16);
     background: var(--surface-raised);
     color: var(--text);
     box-shadow: var(--shadow-2);
@@ -102,9 +113,15 @@
     gap: var(--space-8);
   }
 
-  .title {
+  .text {
+    display: grid;
     flex: 1;
+    gap: var(--space-4);
+    align-self: center;
     min-width: 0;
+  }
+
+  .title {
     font: var(--type-label);
     overflow-wrap: anywhere;
   }
@@ -122,13 +139,9 @@
     text-wrap: pretty;
   }
 
-  .failed {
-    padding-bottom: var(--space-12);
-  }
-
   .track {
     height: var(--space-4);
-    margin-top: var(--space-8);
+    margin-top: var(--space-4);
     border-radius: var(--radius-round);
     background: var(--skeleton);
     overflow: hidden;
@@ -146,7 +159,6 @@
     flex-wrap: wrap;
     justify-content: flex-end;
     gap: var(--space-8);
-    margin-top: var(--space-4);
   }
 
   /* Abbrechen has no frame, so its text ends where the lines above it do. */

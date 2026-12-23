@@ -70,6 +70,7 @@
   "action_pair_connect": "Mit {name} verbinden",
   "action_pair_done": "Zu den Kursen",
   "action_pair_link_copy": "Koppel-Link kopieren",
+  "action_pdf_choose": "PDF wählen…",
   "action_pdf_import": "PDF importieren…",
   "action_pdf_open": "Öffnen",
   "action_pen": "Stift",
@@ -496,11 +497,11 @@
   ],
   "purge_title": "„{name}“ endgültig löschen?",
   "reader_auto": "Automatisch",
-  "reader_no_model": "Zum Lesen fehlt das Modell {model} ({size}).",
+  "reader_no_model": "Zum Lesen fehlt noch das Modell ({size}).",
   "reader_nobody": "Deine Handschrift wird nicht gelesen.",
   "reader_off": "Aus",
-  "reader_ready": "Dieses Gerät liest mit {model}.",
-  "reader_ready_server": "Der Heimserver liest mit {model}.",
+  "reader_ready": "Dieses Gerät liest deine Handschrift.",
+  "reader_ready_server": "Der Heimserver liest deine Handschrift.",
   "reader_starting": "Das Modell startet.",
   "reading_pending": "Wird gelesen …",
   "reading_unsure": "Lesart unsicher",
@@ -592,8 +593,8 @@
       "declarations": ["input count", "input number", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "{count} Seite eingefügt",
-        "countPlural=other": "{count} Seiten eingefügt"
+        "countPlural=one": "{count} Seite zu Vorlesung {number} hinzugefügt",
+        "countPlural=other": "{count} Seiten zu Vorlesung {number} hinzugefügt"
       }
     }
   ],

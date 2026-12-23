@@ -4,7 +4,7 @@
   It sits at the bottom centre on every width and every screen (plan, "Hinweise unten";
   Notices.svelte): a toast at the top covered the first lines of handwriting. Errors stay.
   On a phone a toast with actions gives its text the full width and the actions the row below:
-  next to two buttons "12 Seiten eingefügt" had three words a line.
+  next to two buttons "12 Seiten zu Vorlesung 8 hinzugefügt" had two or three words a line.
 -->
 <script lang="ts">
   import { m } from '@paigares/i18n/messages';

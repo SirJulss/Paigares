@@ -230,9 +230,9 @@ Glossary: "Textmarker" is new. The plan's Werkzeuge list "Marker" as a Stiftart;
 | `edit.redo` | Wiederholen / Redo | redo-2 | Mod+Shift+Z | L | slot | slot | slot | after an Undo |
 | `insert.sheet` | Hinzufügen / Insert | plus | I | W in this version (REST_EXCEPTIONS) | palette (I) | bar | bar | from Test 3; not read-only |
 | `insert.menu` | Hinzufügen… / Insert… | plus | – | W | menu | – | – | compact ⋮; opens the "+" menu; with one entry ⋮ shows that entry in its place |
-| `insert.pdf` | PDF hinzufügen… / Insert PDF… (in the popover PDF…) | file-input | – | W | content (popover) | content (popover) | content (popover) | "+" open; runs the import of `pdf-import.md` (registered as `menu`, the popover is a menu) |
+| `insert.pdf` | PDF hinzufügen… / Insert PDF… (in the popover PDF…) | file-plus | – | W | content (popover) | content (popover) | content (popover) | "+" open; runs the import of `pdf-import.md` (registered as `menu`, the popover is a menu) |
 | `insert.image` | Bild… / Image… | image | – | W | content (popover) | content (popover) | content (popover) | "+" open |
-| `pdf.import` | PDF importieren… / Import PDF… | file-input | Mod+O | W | palette | palette | palette | Mod+O in the editor; in Kurs's ⋮ (`pdf-import.md`); the "+" entry is `insert.pdf` |
+| `pdf.import` | PDF importieren… / Import PDF… | file-plus | Mod+O | W | palette | palette | palette | Mod+O in the editor; in Kurs's ⋮ (`pdf-import.md`); the "+" entry is `insert.pdf` |
 | `view.typeset` | Reinschrift / Typeset | sigma | V | L | menu | bar | bar | from Test 3; pressed while the panel is open |
 | `view.menu` | Ansicht / View | file-search | – | – | – | – | – | removed: `view.typeset` replaces it (V moves to it) |
 | `more.open` | Mehr / More | ellipsis-vertical | – | L | bar | bar | bar | |
@@ -320,7 +320,7 @@ Vollbild hides Stift, Textmarker, Radierer, Lasso and "+" (`onPage` in `registry
 2. Rückgängig removes the stroke, Wiederholen appears in its reserved slot without moving any other control, and Wiederholen brings the stroke back.
 3. Tapping the active Stift opens its popover with Stiftart (Füller, Kugelschreiber, Bleistift), Farbe (7 inks) and Breite; picking Rot changes the Stift's dot at once (2 steps). Tapping the active Textmarker opens Farbe (5 colours) and Breite.
 4. One tap switches between Stift and Textmarker; each keeps its own type, colour and width across a reload.
-5. With the keyboard alone: 1 and 2 switch to Stift and Textmarker, 3 and 4 do nothing, E and L switch tools; Ctrl+Z and Ctrl+Shift+Z undo and redo; G opens the page overview; Ctrl+−, Ctrl+0 and Ctrl+= zoom; from Test 3 I runs "+", V opens and closes the panel, F toggles its Vollbild; Esc closes any popover and returns focus, also after Tab has left the popover.
+5. With the keyboard alone: 1 and 2 switch to Stift and Textmarker, 3 and 4 do nothing, E and L switch tools; Ctrl+Z and Ctrl+Shift+Z undo and redo; G opens the page overview; Ctrl+−, Ctrl+0 and Ctrl+= zoom; Page Down and Page Up scroll the page by nine tenths of its height, ↓ and ↑ by a tenth, while no menu is open and the focus is on the page or the bar; from Test 3 I runs "+", V opens and closes the panel, F toggles its Vollbild; Esc closes any popover and returns focus, also after Tab has left the popover.
 6. With touch alone: a finger writes before any pen was seen; a two-finger tap undoes; a three-finger tap redoes.
 7. A lasso selection shows at most 4 controls, on the free-hand side (5 on compact, where the pressed Lasso ends the selection); at 800x1280 a selection near the top gets its toolbar below it, at least 8 px under the bar.
 8. At every width class no control is smaller than 48 px on touch devices, and with the panel closed the page share meets 80/88/90 %. On a phone every popover keeps the page's 16 px side margins and 8 px above the bottom bar. At 915x412 every entry of ⋮ is in reach by touch scroll and by the arrow keys, and at 1280x800 and 800x1280 no popover or menu covers the bar.

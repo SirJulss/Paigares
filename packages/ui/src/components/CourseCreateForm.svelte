@@ -111,7 +111,7 @@
 <style>
   .create {
     display: grid;
-    gap: var(--space-16);
+    gap: var(--space-8);
   }
 
   .fields {
@@ -137,14 +137,12 @@
     border-color: var(--danger);
   }
 
+  /* It always has its line, so a message moves nothing below it (round of 23 December 2026,
+     loop 2: 21 px). */
   .help {
+    min-height: var(--type-secondary-line);
     color: var(--text-muted);
     font: var(--type-secondary);
-  }
-
-  /* Empty it takes no room, and it stays in the accessibility tree as the live region it is. */
-  .help:empty {
-    margin-top: calc(var(--space-8) * -1);
   }
 
   .help.error {

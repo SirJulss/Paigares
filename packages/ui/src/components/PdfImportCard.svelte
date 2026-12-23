@@ -1,7 +1,8 @@
 <!--
   The PDF import's card (docs/screens/pdf-import.md, "Anatomy of the surfaces"): the progress
   card and in its place the error card (StatusCard, the same as the export's), and for a drop in
-  the Bibliothek the course chooser. The page behind stays usable. It changes only with the pen
+  the Bibliothek the course chooser. The page behind the cards stays usable; the chooser is a
+  question and dims it, since its rows are the names that lie behind it. All change only with the pen
   up: the controller writes its state at the lift (lib/pdf-import.svelte.ts).
   A screen reader hears the progress at most once every 10 pages, and each error with its
   heading.
@@ -26,6 +27,7 @@
   /** The course the arrow keys stand on; none until a key is pressed, so none looks chosen. */
   let active: number | undefined = $state();
   let list: HTMLUListElement | undefined = $state();
+  let dialog: HTMLDialogElement | undefined = $state();
   /** The course picked last: its row in the Bibliothek is where the work goes on. */
   let picked: DocId | undefined;
 
@@ -102,6 +104,7 @@
     const before = document.activeElement as HTMLElement | null;
     active = undefined;
     picked = undefined;
+    dialog?.showModal();
     list?.focus();
     return () => {
       const row = picked
@@ -142,13 +145,6 @@
     } else return;
     event.preventDefault();
   }
-
-  function dialogKey(event: KeyboardEvent) {
-    if (event.key !== 'Escape') return;
-    event.preventDefault();
-    event.stopPropagation();
-    pdfImports.cancel();
-  }
 </script>
 
 {#snippet cancel()}
@@ -173,10 +169,21 @@
   </Button>
 {/snippet}
 
+{#snippet other()}
+  <Button
+    variant="secondary"
+    data-action="pdf.other"
+    data-place="context"
+    onclick={() => pdfImports.other()}
+  >
+    {labelOf(actionById('pdf.other'), locale)}
+  </Button>
+{/snippet}
+
 {#if card?.kind === 'reading'}
   <StatusCard
     label={m.pdf_import_label()}
-    title={middle(card.name)}
+    title={middle(card.name, 28)}
     lines={[
       card.total === undefined
         ? m.pdf_opening()
@@ -194,18 +201,21 @@
     lines={text.body}
     close={{ action: 'pdf.dismiss', run: () => pdfImports.dismiss() }}
     onescape={() => pdfImports.dismiss()}
-    buttons={card.retry ? again : undefined}
+    buttons={card.way === 'retry' ? again : card.way === 'other' ? other : undefined}
   />
 {:else if card?.kind === 'choosing'}
   <!-- A question, so it stands where one looks: in the middle of the window, on a phone above the
-       foot. The page behind stays usable. -->
-  <div
+       foot. The library lies dimmed behind it: its rows are the same names, and a press beside
+       the card opened a course (round of 23 December 2026, loop 2). -->
+  <dialog
+    bind:this={dialog}
     class="chooser"
-    role="dialog"
-    tabindex="-1"
     aria-labelledby="pdf-choose-title"
     aria-describedby="pdf-choose-file"
-    onkeydown={dialogKey}
+    oncancel={(event) => {
+      event.preventDefault();
+      pdfImports.cancel();
+    }}
   >
     <p class="heading" id="pdf-choose-title">{m.pdf_choose_course_title()}</p>
     <p class="line" id="pdf-choose-file">
@@ -236,14 +246,15 @@
       {/each}
     </ul>
     <div class="buttons">{@render cancel()}</div>
-  </div>
+  </dialog>
 {/if}
 
 <style>
   .chooser {
-    position: relative;
-    display: grid;
-    gap: var(--space-4);
+    width: calc(var(--space-64) * 7);
+    max-width: calc(100vw - 2 * var(--space-16));
+    max-height: none;
+    margin: auto;
     border: 1px solid var(--float-edge);
     border-radius: var(--radius-float);
     padding: var(--space-16) var(--space-16) var(--space-8);
@@ -255,8 +266,13 @@
     --around: calc(var(--space-64) * 3 + var(--space-24) * 2);
   }
 
-  .chooser:focus {
-    outline: none;
+  .chooser[open] {
+    display: grid;
+    gap: var(--space-4);
+  }
+
+  .chooser::backdrop {
+    background: var(--scrim);
   }
 
   /* The dark themes' top highlight on its own layer (elevation.test.ts). */
@@ -269,19 +285,10 @@
     pointer-events: none;
   }
 
-  @media (min-width: 600px) and (min-height: 480px) {
+  @media (max-width: 599px) {
     .chooser {
-      position: fixed;
-      inset: 0;
-      width: calc(var(--space-64) * 7);
-      height: fit-content;
-      margin: auto;
-    }
-  }
-
-  @media (max-width: 599px), (max-height: 479px) {
-    .chooser {
-      --around: calc(var(--space-64) * 3 + var(--space-24) * 2 + var(--bar-bottom));
+      width: auto;
+      margin: auto var(--space-16) calc(var(--space-16) + env(safe-area-inset-bottom));
     }
   }
 

@@ -123,11 +123,9 @@
   const readerLine = $derived.by(() => {
     switch (reader?.state) {
       case 'ready':
-        return reader.server
-          ? m.reader_ready_server({ model: reader.model })
-          : m.reader_ready({ model: reader.model });
+        return reader.server ? m.reader_ready_server() : m.reader_ready();
       case 'no_model':
-        return m.reader_no_model({ model: reader.model, size: formatBytes(reader.size, locale) });
+        return m.reader_no_model({ size: formatBytes(reader.size, locale) });
       case 'downloading':
         return m.typeset_model_loading({
           done: formatBytes(reader.done, locale),

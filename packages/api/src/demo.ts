@@ -493,7 +493,7 @@ class DemoBackend extends MockBackend {
   #ready: Promise<void> = Promise.resolve();
 
   constructor(options: MockOptions) {
-    super({ ...options, latencyMs: 0 });
+    super({ ...options, latencyMs: 0, exportPageMs: options.latencyMs ?? 0 });
     this.#latency = options.latencyMs ?? 0;
   }
 

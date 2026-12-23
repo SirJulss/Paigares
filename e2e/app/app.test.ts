@@ -211,7 +211,7 @@ test('first start, a course, a stroke, undo and redo, trash and restore', async 
           ),
         (ids) => ids.length > 0,
       );
-      assert.deepEqual(items.slice(0, 4), ['view.pages', 'zoom.out', 'zoom.fit', 'zoom.in']);
+      assert.deepEqual(items.slice(0, 4), ['view.pages', 'zoom.out', 'zoom.in', 'zoom.fit']);
       await app.session.keys(ESCAPE);
       await waitFor('the menu to close', () =>
         app.session.execute<boolean>(`return document.querySelector('[role="menu"]') === null;`),
@@ -799,9 +799,8 @@ test('a PDF chosen in the editor becomes slides that are drawn, also after a res
       at = await createCourse(first, COURSE);
       const where = at;
       assert.equal((await slideDrawn(first)).drawn, false, 'an empty page before the import');
-      // "+" › PDF…: the file dialog is answered by the test's file (crates/app, PICK_PDF_ENV).
+      // "+" opens the file dialog, which the test's file answers (crates/app, PICK_PDF_ENV).
       await first.act('insert.sheet');
-      await first.pressItem('PDF');
       const list = await waitFor(
         'three slide pages in the core',
         () => first.core<SlideList>('page.list', { course: where.course, section: where.section }),

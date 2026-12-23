@@ -167,7 +167,9 @@ test.describe('importing into the editor', () => {
     await newCourse(page);
     expect(await pagesOf(page)).toHaveLength(1);
     await choosePdf(page);
-    await expect(toast(page)).toContainText('12 Seiten eingefügt', { timeout: 15_000 });
+    await expect(toast(page)).toContainText(/12 Seiten zu Vorlesung \d+ hinzugefügt/, {
+      timeout: 15_000,
+    });
     // The empty first page takes the first slide; eleven more follow.
     await expect.poll(async () => (await pagesOf(page)).length).toBe(12);
     await expect(card(page)).toHaveCount(0);
@@ -201,7 +203,9 @@ test.describe('importing into the editor', () => {
     await hover(page, false, 1);
     await expect(hint).toHaveCount(0);
     await drop(page, 3);
-    await expect(toast(page)).toContainText('3 Seiten eingefügt', { timeout: 15_000 });
+    await expect(toast(page)).toContainText(/3 Seiten zu Vorlesung \d+ hinzugefügt/, {
+      timeout: 15_000,
+    });
     await expect.poll(async () => (await pagesOf(page)).length).toBe(3);
   });
 
@@ -290,7 +294,9 @@ test.describe('after the review', () => {
   }) => {
     await newCourse(page);
     await choosePdf(page);
-    await expect(toast(page)).toContainText('12 Seiten eingefügt', { timeout: 15_000 });
+    await expect(toast(page)).toContainText(/12 Seiten zu Vorlesung \d+ hinzugefügt/, {
+      timeout: 15_000,
+    });
     await choosePdf(page);
     await expect(toast(page)).toContainText('Diese PDF ist schon in Vorlesung 1.', {
       timeout: 15_000,
@@ -386,7 +392,9 @@ test.describe('writing while a PDF is saved', () => {
     await expect(card(page)).toHaveCount(0);
     await setFaults(page, {});
     await choosePdf(page);
-    await expect(toast(page)).toContainText('12 Seiten eingefügt', { timeout: 15_000 });
+    await expect(toast(page)).toContainText(/12 Seiten zu Vorlesung \d+ hinzugefügt/, {
+      timeout: 15_000,
+    });
     expect(await pagesOf(page)).toHaveLength(12);
   });
 
@@ -411,7 +419,9 @@ test.describe('writing while a PDF is saved', () => {
     await expect(page.locator('[data-action="lecture.continue"]')).toBeVisible();
     await page.goto(`/#/course/${course}/lecture/${section}`);
     await editorReady(page);
-    await expect(toast(page)).toContainText('12 Seiten eingefügt', { timeout: 15_000 });
+    await expect(toast(page)).toContainText(/12 Seiten zu Vorlesung \d+ hinzugefügt/, {
+      timeout: 15_000,
+    });
     // The editor that shows the lecture now has the slides: the paper grew by twelve pages
     // (the page written on, the twelve slides, and the empty page after the last one).
     await expect(page.locator('[data-sheet]')).toHaveCount(14, { timeout: 10_000 });
@@ -524,7 +534,9 @@ test.describe('a second PDF while one is imported', () => {
     await expect(toast(page)).toContainText('Ein anderer Import läuft noch.');
 
     // The first import goes on and ends; the second PDF added nothing.
-    await expect(toast(page)).toContainText('12 Seiten eingefügt', { timeout: 15_000 });
+    await expect(toast(page)).toContainText(/12 Seiten zu Vorlesung \d+ hinzugefügt/, {
+      timeout: 15_000,
+    });
     expect(await pagesOf(page)).toHaveLength(before + 12);
   });
 });
@@ -604,7 +616,9 @@ test.describe('the notices at the bottom edge', () => {
     await page.locator('.screen-row').first().click();
     await expect(page.locator('.newest .caption .title')).toBeVisible();
     await drop(page, 12);
-    await expect(toast(page)).toContainText('12 Seiten eingefügt', { timeout: 15_000 });
+    await expect(toast(page)).toContainText(/12 Seiten zu Vorlesung \d+ hinzugefügt/, {
+      timeout: 15_000,
+    });
     const text = await toast(page).locator('p').boundingBox();
     const box = await toast(page).boundingBox();
     const open = await toast(page).getByRole('button', { name: 'Öffnen' }).boundingBox();
@@ -620,7 +634,9 @@ test.describe('importing in Kurs and the Bibliothek', () => {
     await expect(page.locator('.newest .caption .title')).toBeVisible();
     await page.locator('[data-action="more.open"]').click();
     await page.getByRole('menuitem', { name: /^PDF importieren…/ }).click();
-    await expect(toast(page)).toContainText('12 Seiten eingefügt', { timeout: 15_000 });
+    await expect(toast(page)).toContainText(/12 Seiten zu Vorlesung \d+ hinzugefügt/, {
+      timeout: 15_000,
+    });
     await toast(page).getByRole('button', { name: 'Öffnen' }).click();
     await editorReady(page);
     await expect(page.locator('h1#editor-title')).toHaveText('Vorlesung 2');
@@ -634,7 +650,9 @@ test.describe('importing in Kurs and the Bibliothek', () => {
     await expect(page.locator('.drop-hint')).toHaveText('PDF hier ablegen: neue Vorlesung');
     await hover(page, false, 1);
     await drop(page, 2);
-    await expect(toast(page)).toContainText('2 Seiten eingefügt', { timeout: 15_000 });
+    await expect(toast(page)).toContainText(/2 Seiten zu Vorlesung \d+ hinzugefügt/, {
+      timeout: 15_000,
+    });
     await expect(page.locator('.newest .caption .title')).toHaveText('Vorlesung 2');
   });
 
@@ -658,7 +676,9 @@ test.describe('importing in Kurs and the Bibliothek', () => {
       .analyze();
     expect(violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
     await page.keyboard.press('Enter');
-    await expect(toast(page)).toContainText('2 Seiten eingefügt', { timeout: 15_000 });
+    await expect(toast(page)).toContainText(/2 Seiten zu Vorlesung \d+ hinzugefügt/, {
+      timeout: 15_000,
+    });
   });
 
   // Code review of 23 December 2026: the active course was out of view, and after Enter the
@@ -710,6 +730,19 @@ test.describe('importing in Kurs and the Bibliothek', () => {
     expect(Math.abs((shown.rows % 1) - 0.5)).toBeLessThanOrEqual(0.1);
   });
 
+  // Round of 23 December 2026, loop 2: the library behind the card took the presses.
+  test('the library behind the chooser is dimmed and takes no press', async ({ page }) => {
+    await page.goto('/?mock=demo');
+    await expect(page.locator('.screen-row').first()).toBeVisible();
+    await drop(page, 2);
+    await expect(chooser(page)).toBeVisible({ timeout: 10_000 });
+    const row = await page.locator('.screen-row').first().boundingBox();
+    if (!row) throw new Error('no course row');
+    await page.mouse.click(row.x + 8, row.y + row.height / 2);
+    await expect(chooser(page)).toBeVisible();
+    await expect(page.getByRole('heading', { level: 1, name: 'Kurse' })).toHaveCount(1);
+  });
+
   test('Esc in the chooser imports nothing', async ({ page }) => {
     await page.goto('/?mock=demo');
     await expect(page.locator('.screen-row').first()).toBeVisible();
@@ -743,12 +776,20 @@ test.describe('error cards', () => {
   for (const [scenario, heading, line] of cases) {
     test(`${scenario}: its own message, nothing added`, async ({ page }) => {
       const before = await openDemoLecture(page, scenario);
+      await probe(page);
       await choosePdf(page);
       await expect(card(page)).toContainText(heading, { timeout: 15_000 });
       await expect(card(page)).toContainText(line);
       await expect(card(page)).toHaveAttribute('role', 'alert');
       if (scenario === 'pdf-savefail') {
         await expect(card(page).getByRole('button', { name: 'Erneut versuchen' })).toBeVisible();
+      } else {
+        // Only another file helps. A cancelled dialog leaves the message where it is.
+        const asked = await count(page, 'pdf.choose');
+        await cancelNextDialog(page);
+        await card(page).getByRole('button', { name: 'PDF wählen…' }).click();
+        await expect.poll(() => count(page, 'pdf.choose')).toBe(asked + 1);
+        await expect(card(page)).toContainText(heading);
       }
       const { violations } = await new AxeBuilder({ page })
         .include('.card')
@@ -783,12 +824,15 @@ test.describe('slides under the ink', () => {
       // The page's outline runs around the slide, too: beside the band as beside the paper that
       // the slide leaves free at the bottom of the page.
       const half = Math.floor(stage.width / 2);
-      const beside = await pixels(page, stage.x, stage.y + 10, half);
-      const below = await pixels(page, stage.x, stage.y + stage.height - 10, half);
-      const edge = beside.indexOf('rgb(46, 112, 107)') - 1;
-      expect(beside[edge]).toBe(below[edge]);
-      expect(below[edge]).not.toBe(below[edge - 1]);
-      expect(below[edge]).not.toBe(below[edge + 1]);
+      // The foot of the page may be painted a moment after its head.
+      await expect(async () => {
+        const beside = await pixels(page, stage.x, stage.y + 10, half);
+        const below = await pixels(page, stage.x, stage.y + stage.height - 10, half);
+        const edge = beside.indexOf('rgb(46, 112, 107)') - 1;
+        expect(beside[edge]).toBe(below[edge]);
+        expect(below[edge]).not.toBe(below[edge - 1]);
+        expect(below[edge]).not.toBe(below[edge + 1]);
+      }).toPass({ timeout: 10_000 });
       if (browserName === 'chromium') {
         const cdp = await page.context().newCDPSession(page);
         // Where the stroke will lie, on the slide: the slide's light body before, with dark
@@ -833,7 +877,9 @@ test.describe('a webview without the newest JavaScript', () => {
     await newCourse(page);
     expect(await page.evaluate(() => 'getOrInsertComputed' in Map.prototype)).toBe(false);
     await choosePdf(page);
-    await expect(toast(page)).toContainText('12 Seiten eingefügt', { timeout: 15_000 });
+    await expect(toast(page)).toContainText(/12 Seiten zu Vorlesung \d+ hinzugefügt/, {
+      timeout: 15_000,
+    });
     const stage = await page.locator('.stage').boundingBox();
     if (!stage) throw new Error('no stage');
     await expect

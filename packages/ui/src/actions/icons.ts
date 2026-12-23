@@ -15,7 +15,7 @@ export const ICONS = [
   'ellipsis-vertical',
   'eraser',
   'file-down',
-  'file-input',
+  'file-plus',
   'file-search',
   'file-symlink',
   'file-x',

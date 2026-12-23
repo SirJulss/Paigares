@@ -369,8 +369,8 @@ test.describe('the job (criteria 7, 8)', () => {
 test.describe('one export at a time', () => {
   // Code review of 23 December 2026: the second one said "Das hat nicht geklappt."
   test('a second export while one runs says so and keeps the surface', async ({ page }) => {
-    // Slow enough that the first export still runs when the second one is started.
-    await openLectureToCheck(page, 'mock=export&latency=300');
+    // Slow enough that the first export still runs when the second one is started, in WebKit too.
+    await openLectureToCheck(page, 'mock=export&latency=900');
     await openExport(page);
     await run(page).click();
     await expect(card(page)).toBeVisible();
@@ -463,6 +463,8 @@ test.describe('widths and accessibility (criterion 11)', () => {
       await page.emulateMedia({ colorScheme: scheme });
       await openLectureToCheck(page);
       await openExport(page);
+      // The surface fades in, and half faded in its text has no contrast yet.
+      await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
       const { violations } = await new AxeBuilder({ page })
         .include('dialog')
         .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
