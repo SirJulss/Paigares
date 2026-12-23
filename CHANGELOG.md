@@ -68,3 +68,4 @@ Notable changes to Paigares, newest first. The format follows [Keep a Changelog]
 - Page Up, Page Down and the arrow keys scroll the pages in the editor.
 - When a PDF cannot be imported, "Choose PDF…" on the message opens the next file dialog, and after an import the message names the lecture that holds the pages.
 - Writing stays smooth while a device with a few hundred pages reconnects to the home server: the connection no longer reads every page from the database, only the ones that changed, and the page you write on stays in memory.
+- Pairing a device that already holds notes keeps the page previews of the course and what the 0.3 import remembers: written pages no longer look empty after pairing, and a second import of the same 0.3 folder skips the notebooks it already brought.
