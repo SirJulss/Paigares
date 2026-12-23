@@ -524,8 +524,8 @@ describe('the reader', () => {
     api.events([{ topic: 'reader' }], (e) => {
       if (e.type === 'reader_changed') steps.push(e.status);
     });
-    const size = 2_680_000_000;
-    const base = { model: 'qwen3.5-2b-q8_0', size };
+    const size = 1_552_463_168;
+    const base = { model: 'qwen3-vl-2b-q4', size };
     await api.call('reader.download', {});
     await vi.advanceTimersByTimeAsync(5000);
     const error = { code: 'unavailable', msg_key: 'error.model_network', retryable: true };
@@ -557,9 +557,9 @@ describe('the reader', () => {
     await vi.advanceTimersByTimeAsync(5000);
     await api.call('prefs.set', { reader: 'auto' });
     const status = await api.call('reader.status', {});
-    expect(status).toEqual({ state: 'no_model', model: 'qwen3.5-2b-q8_0', size: 2_680_000_000 });
+    expect(status).toEqual({ state: 'no_model', model: 'qwen3-vl-2b-q4', size: 1_552_463_168 });
     await api.call('reader.download', {});
-    expect(await api.call('reader.status', {})).toMatchObject({ done: 2_680_000_000 / 4 });
+    expect(await api.call('reader.status', {})).toMatchObject({ done: 1_552_463_168 / 4 });
   });
 
   it('reads new ink after a moment, while somebody watches the lecture', async () => {

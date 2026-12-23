@@ -28,7 +28,7 @@ const fake = vi.hoisted(() => ({
   options: { workerPort: null as object | null, rendererPorts: [] as object[] },
 }));
 
-vi.mock('pdfjs-dist', () => {
+vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => {
   class PDFDataRangeTransport {
     onDataRange(): void {}
     abort(): void {}
