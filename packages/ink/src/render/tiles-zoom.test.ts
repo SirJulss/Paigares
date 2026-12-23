@@ -1,4 +1,4 @@
-// What stays on the screen while the tiles of a new zoom are painted (review of PR #100,
+// What stays on the screen while the tiles of a new zoom are painted (review of PR 100,
 // finding 7: the page went blank during a zoom, for a whole stroke if the pen came down).
 //
 // "Covered" here: a point of the screen is covered when a tile lies under it that is visible
