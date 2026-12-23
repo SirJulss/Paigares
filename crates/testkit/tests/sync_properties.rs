@@ -16,6 +16,10 @@
 //!   device's erase or undo took it; no stroke appears that nobody wrote.
 //! - **I5, no duplicate stroke ids:** a stroke id is on one page at most, with the bytes it was
 //!   written with.
+//! - **Ink stays reachable:** the page of every stroke that was neither erased nor deleted for
+//!   good is listed on the hub and on every device, in its course or in the trash; and nothing
+//!   that was deleted for good is listed again (unless another device's undo, redo or restore
+//!   raced with the deletion).
 //! - **I12, no half stroke:** every document on every replica passes the full check (every
 //!   stroke decodes and has its author), also after a last restart of every device.
 //!
@@ -85,8 +89,11 @@ struct Model {
     added: BTreeMap<StrokeId, (DocId, Vec<u8>)>,
     /// Strokes some command may have removed (erase, undo).
     removed: BTreeSet<StrokeId>,
-    /// Pages a device deleted for good, with their course and the device.
-    purged: Vec<(DocId, DocId, usize)>,
+    /// Where each page was made: its course and section.
+    page_at: BTreeMap<DocId, (DocId, SectionId)>,
+    /// What a device deleted for good, with the device. Ink in it is gone by its owner's
+    /// will, also ink the deleting device could not know of.
+    purged: Vec<(TrashRef, usize)>,
     /// Devices that ran an undo, a redo or a restore from the trash: any of them may put an
     /// entry back that another device deleted for good at the same time.
     undid: BTreeSet<usize>,
@@ -164,6 +171,29 @@ enum Op {
         d: u8,
         page: u8,
     },
+    /// A course goes to the trash.
+    TrashCourse {
+        d: u8,
+        course: u8,
+    },
+    /// A lecture goes to the trash.
+    TrashSection {
+        d: u8,
+        section: u8,
+    },
+    /// The first item of the device's trash is deleted for good.
+    Purge(u8),
+    /// A course goes to the trash and is deleted for good in one sitting.
+    DeleteCourse {
+        d: u8,
+        course: u8,
+    },
+    /// Several steps back at once: far enough to take back the creation of a page, a
+    /// lecture or a course that other devices may have written in or moved to their trash.
+    Undos {
+        d: u8,
+        n: u8,
+    },
 }
 
 fn op() -> impl Strategy<Value = Op> {
@@ -195,6 +225,11 @@ fn op() -> impl Strategy<Value = Op> {
         4 => (d(), 0u8..40).prop_map(|(d, after)| Op::Bounce { d, after }),
         1 => d().prop_map(Op::EarlierBuild),
         2 => (d(), b()).prop_map(|(d, page)| Op::DeletePage { d, page }),
+        1 => (d(), b()).prop_map(|(d, course)| Op::TrashCourse { d, course }),
+        1 => (d(), b()).prop_map(|(d, section)| Op::TrashSection { d, section }),
+        1 => d().prop_map(Op::Purge),
+        1 => (d(), b()).prop_map(|(d, course)| Op::DeleteCourse { d, course }),
+        3 => (d(), 2u8..9).prop_map(|(d, n)| Op::Undos { d, n }),
     ]
 }
 
@@ -290,6 +325,59 @@ fn removed_by(model: &mut Model, deltas: &[InkDelta]) {
     }
 }
 
+/// Device `d` deletes `target` for good.
+fn purge(sim: &mut Sim, model: &mut Model, d: usize, target: TrashRef) {
+    let dv = &mut sim.devices[d];
+    let purge = TrashPurge {
+        session: dv.session,
+        targets: vec![target],
+    };
+    if dv.core.run(&purge, None).is_ok() {
+        model.purged.push((target, d));
+    }
+}
+
+/// Whether `target`, deleted for good, held `page`.
+fn held_in(model: &Model, target: TrashRef, page: DocId) -> bool {
+    let at = model.page_at.get(&page);
+    match target {
+        TrashRef::Page { page: p } => p == page,
+        TrashRef::Section { course, section } => at == Some(&(course, section)),
+        TrashRef::Course { course } => at.is_some_and(|(c, _)| *c == course),
+    }
+}
+
+/// What a replica's library and course say of a page: the library lists its course, the
+/// course lists the page, and the lecture the page is in exists. In the trash counts: the
+/// person finds it there.
+fn listed(src: &mut dyn Source, library: DocId, course: DocId, page: DocId) -> bool {
+    let in_library = sim::loro(src, library)
+        .is_some_and(|lib| paigares_doc::library::course(&lib, course).is_some());
+    in_library
+        && sim::loro(src, course).is_some_and(|nb| {
+            paigares_doc::notebook::page(&nb, page)
+                .is_some_and(|entry| paigares_doc::notebook::section(&nb, entry.section).is_some())
+        })
+}
+
+/// Whether device `d` shows `page` somewhere, so that a person could write on it.
+fn shown(sim: &mut Sim, d: usize, model: &Model, page: DocId) -> bool {
+    let Some((course, _)) = model.page_at.get(&page).copied() else {
+        return false;
+    };
+    let library = sim.account.library;
+    listed(&mut sim.devices[d].core.replicas(), library, course, page)
+}
+
+/// Whether device `d` shows the lecture `section` of `course`.
+fn section_shown(sim: &mut Sim, d: usize, course: DocId, section: SectionId) -> bool {
+    let library = sim.account.library;
+    let src = &mut sim.devices[d].core.replicas();
+    sim::loro(src, library).is_some_and(|lib| paigares_doc::library::course(&lib, course).is_some())
+        && sim::loro(src, course)
+            .is_some_and(|nb| paigares_doc::notebook::section(&nb, section).is_some())
+}
+
 fn run(sim: &mut Sim, model: &mut Model, op: &Op) {
     let n = sim.devices.len();
     let dev = |d: u8| usize::from(d) % n;
@@ -308,6 +396,7 @@ fn run(sim: &mut Sim, model: &mut Model, op: &Op) {
                 model.courses.push(c.course);
                 model.sections.push((c.course, c.section));
                 model.pages.push(c.page);
+                model.page_at.insert(c.page, (c.course, c.section));
             }
         }
         Op::Section { d, course } => {
@@ -323,12 +412,17 @@ fn run(sim: &mut Sim, model: &mut Model, op: &Op) {
             if let Ok(c) = dv.core.run(&req, None) {
                 model.sections.push((course, c.section.id));
                 model.pages.push(c.page);
+                model.page_at.insert(c.page, (course, c.section.id));
             }
         }
         Op::Add { d, page, n } => {
             let Some(page) = pick(&model.pages, page) else {
                 return;
             };
+            // As in the app: nobody writes on a page that no list of the device shows.
+            if !shown(sim, dev(d), model, page) {
+                return;
+            }
             let dv = &mut sim.devices[dev(d)];
             let records: Vec<_> = (0..n).map(|_| dv.stroke()).collect();
             if dv.add(page, None, records.clone()).is_ok() {
@@ -341,6 +435,9 @@ fn run(sim: &mut Sim, model: &mut Model, op: &Op) {
             let Some((course, section)) = pick(&model.sections, section) else {
                 return;
             };
+            if !section_shown(sim, dev(d), course, section) {
+                return;
+            }
             let dv = &mut sim.devices[dev(d)];
             let page = DocId(dv.id());
             let records = vec![dv.stroke()];
@@ -349,6 +446,7 @@ fn run(sim: &mut Sim, model: &mut Model, op: &Op) {
                 .is_ok()
             {
                 model.pages.push(page);
+                model.page_at.insert(page, (course, section));
                 for r in records {
                     model.added.insert(r.id, (page, r.stroke));
                 }
@@ -506,25 +604,63 @@ fn run(sim: &mut Sim, model: &mut Model, op: &Op) {
             };
             let d = dev(d);
             let dv = &mut sim.devices[d];
-            let course =
-                sim::loro(&mut dv.core.replicas(), page).and_then(|doc| page_notebook(&doc));
             let session = dv.session;
             if dv.core.run(&PageTrash { session, page }, None).is_err() {
                 return;
             }
-            let purge = TrashPurge {
-                session,
-                targets: vec![TrashRef::Page { page }],
+            purge(sim, model, d, TrashRef::Page { page });
+        }
+        Op::TrashCourse { d, course } => {
+            let Some(course) = pick(&model.courses, course) else {
+                return;
             };
-            if dv.core.run(&purge, None).is_ok() {
-                // Its ink goes with it, wherever it still is.
-                for (id, (on, _)) in &model.added {
-                    if *on == page {
-                        model.removed.insert(*id);
-                    }
-                }
-                if let Some(course) = course {
-                    model.purged.push((page, course, d));
+            let dv = &mut sim.devices[dev(d)];
+            let session = dv.session;
+            let _ = dv.core.run(&CourseTrash { session, course }, None);
+        }
+        Op::TrashSection { d, section } => {
+            let Some((course, section)) = pick(&model.sections, section) else {
+                return;
+            };
+            let dv = &mut sim.devices[dev(d)];
+            let session = dv.session;
+            let trash = SectionTrash {
+                session,
+                course,
+                section,
+            };
+            let _ = dv.core.run(&trash, None);
+        }
+        Op::Purge(d) => {
+            let d = dev(d);
+            let first = sim.devices[d]
+                .core
+                .run(&TrashList {}, None)
+                .ok()
+                .and_then(|t| t.items.first().map(|i| i.target));
+            if let Some(target) = first {
+                purge(sim, model, d, target);
+            }
+        }
+        Op::DeleteCourse { d, course } => {
+            let Some(course) = pick(&model.courses, course) else {
+                return;
+            };
+            let d = dev(d);
+            let dv = &mut sim.devices[d];
+            let session = dv.session;
+            if dv.core.run(&CourseTrash { session, course }, None).is_err() {
+                return;
+            }
+            purge(sim, model, d, TrashRef::Course { course });
+        }
+        Op::Undos { d, n } => {
+            model.undid.insert(dev(d));
+            let dv = &mut sim.devices[dev(d)];
+            let session = dv.session;
+            for _ in 0..n {
+                if let Ok(r) = dv.core.run(&Undo { session }, None) {
+                    removed_by(model, &r.ink);
                 }
             }
         }
@@ -567,24 +703,59 @@ fn check(sim: &mut Sim, model: &Model) -> Result<(), String> {
     // I1
     sim.check_converged()?;
 
-    // Deleted for good stays deleted: a page a device purged is listed nowhere again, also
-    // not on a device that holds ink of it (the rule that brings back what an undone creation
-    // took must not bring back what its owner deleted). Left out when another device ran an
-    // undo, a redo or a restore, which may write the entry at the same time and win.
-    let reach = sim.reachable();
-    for (page, course, by) in &model.purged {
-        if model.undid.iter().any(|d| d != by) {
+    // Deleted for good stays deleted: no page of something a device purged is shown again
+    // anywhere, also not on a device that holds ink of it (the rule that brings back what an
+    // undone creation took must not bring back what its owner deleted). Left out when another
+    // device ran an undo, a redo or a restore, which may write the entry at the same time and
+    // win.
+    let library = sim.account.library;
+    let gone = |model: &Model, page: DocId| {
+        model
+            .purged
+            .iter()
+            .any(|(target, _)| held_in(model, *target, page))
+    };
+    for (page, (course, _)) in &model.page_at {
+        let certain = model.purged.iter().any(|(target, by)| {
+            held_in(model, *target, *page) && !model.undid.iter().any(|d| d != by)
+        });
+        if !certain {
             continue;
         }
-        if reach.contains(page) {
-            return Err(format!("page {page}, deleted for good, is listed again"));
+        if listed(&mut sim.store.inner, library, *course, *page) {
+            return Err(format!(
+                "page {page}, deleted for good, is listed again on the hub"
+            ));
         }
         for (i, dev) in sim.devices.iter_mut().enumerate() {
-            let listed = sim::loro(&mut dev.core.replicas(), *course)
-                .is_some_and(|nb| paigares_doc::notebook::page(&nb, *page).is_some());
-            if listed {
+            if listed(&mut dev.core.replicas(), library, *course, *page) {
                 return Err(format!(
                     "page {page}, deleted for good, is listed again on device {i}"
+                ));
+            }
+        }
+    }
+
+    // Ink that nobody deleted for good is where its owner finds it: on the hub and on every
+    // device the page of every stroke that was not erased is listed, in its course or in the
+    // trash. An undone creation on a device that did not know of the ink, or of the trash
+    // another device moved it to, must not leave the ink in a document nothing lists.
+    for (id, (page, _)) in &model.added {
+        if model.removed.contains(id) || gone(model, *page) {
+            continue;
+        }
+        let Some((course, _)) = model.page_at.get(page).copied() else {
+            continue;
+        };
+        if !listed(&mut sim.store.inner, library, course, *page) {
+            return Err(format!(
+                "stroke {id}: its page {page} is in no list and no trash on the hub"
+            ));
+        }
+        for (i, dev) in sim.devices.iter_mut().enumerate() {
+            if !listed(&mut dev.core.replicas(), library, course, *page) {
+                return Err(format!(
+                    "stroke {id}: its page {page} is in no list and no trash on device {i}"
                 ));
             }
         }
@@ -608,7 +779,7 @@ fn check(sim: &mut Sim, model: &Model) -> Result<(), String> {
         }
     }
     for (id, (page, _)) in &model.added {
-        if model.removed.contains(id) {
+        if model.removed.contains(id) || gone(model, *page) {
             continue;
         }
         if !ink.get(page).is_some_and(|s| s.contains_key(id)) {
@@ -1595,7 +1766,7 @@ fn ink_in_a_course_another_device_took_back_is_not_swept() {
     run_case(&c).unwrap();
 }
 
-fn listed(sim: &mut Sim, d: usize, course: DocId) -> bool {
+fn lists_course(sim: &mut Sim, d: usize, course: DocId) -> bool {
     let dev = &mut sim.devices[d];
     dev.core
         .run(&LibraryList {}, None)
@@ -1621,7 +1792,7 @@ fn a_course_taken_back_while_another_device_wrote_in_it_comes_back_with_the_ink(
         sim.settle();
         let course = model.courses[0];
         assert!(
-            listed(&mut sim, 1, course),
+            lists_course(&mut sim, 1, course),
             "the second device has the course"
         );
 
@@ -1634,7 +1805,10 @@ fn a_course_taken_back_while_another_device_wrote_in_it_comes_back_with_the_ink(
         // The first device takes the course back (it is empty, as far as it knows) and
         // starts again: its copy of the course is a leftover and goes.
         run(&mut sim, &mut model, &Op::Undo(0));
-        assert!(!listed(&mut sim, 0, course), "the creation is taken back");
+        assert!(
+            !lists_course(&mut sim, 0, course),
+            "the creation is taken back"
+        );
         sim.restart_device(0);
         sim.pump(2_000);
         assert!(
@@ -1653,7 +1827,10 @@ fn a_course_taken_back_while_another_device_wrote_in_it_comes_back_with_the_ink(
         sim.settle();
         check(&mut sim, &model).unwrap();
         for d in 0..2 {
-            assert!(listed(&mut sim, d, course), "device {d} lists the course");
+            assert!(
+                lists_course(&mut sim, d, course),
+                "device {d} lists the course"
+            );
             assert_eq!(
                 sim.devices[d].ink(page).map(|i| i.len()),
                 Some(1),

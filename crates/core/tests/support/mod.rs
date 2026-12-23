@@ -34,7 +34,12 @@ impl World {
     /// A world whose device and ids come from other seeds than the default one's: a second
     /// device of the same person.
     pub fn second() -> World {
-        World::seeded(8, 100, Options::default())
+        World::device(1)
+    }
+
+    /// Device `n` of the same person (0 is [`World::new`]).
+    pub fn device(n: u64) -> World {
+        World::seeded(7 + n, 99 + n, Options::default())
     }
 
     fn seeded(env_seed: u64, id_seed: u64, options: Options) -> World {

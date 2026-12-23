@@ -362,3 +362,275 @@ fn trashed_restored_and_taken_back_in_one_import_comes_back_with_the_ink() {
     assert!(lists(&a, c.course));
     assert_eq!(a.ink(page).records.len(), 1);
 }
+
+fn restore(w: &World, target: TrashRef) {
+    let session = w.session();
+    w.core
+        .run(&TrashRestore { session, target }, None)
+        .expect("the item is in the trash and comes out of it");
+}
+
+fn in_trash(w: &World, target: TrashRef) -> bool {
+    w.trash().items.iter().any(|i| i.target == target)
+}
+
+/// Final review, F1: what this device moved to the trash is its own business. When another
+/// device, which knows neither the ink nor the trash, undoes the creation, the entry comes
+/// back and is still in this device's trash, where "Wiederherstellen" finds it. Before, the
+/// device's own trash key made the remote undo look like "deleted for good": the course was
+/// in no list and in no trash, and its page was held but unreachable.
+#[test]
+fn a_course_this_device_trashed_stays_in_its_trash_when_its_creation_is_undone_elsewhere() {
+    let (a, mut b, a_session, c) = two_devices();
+    let session = b.session();
+    let page = DocId(b.id());
+    let new_page = Some(NewPage {
+        course: c.course,
+        section: c.section,
+    });
+    b.add_to(session, page, new_page, vec![b.stroke(40.0, 60.0)])
+        .unwrap();
+    b.core
+        .run(
+            &CourseTrash {
+                session,
+                course: c.course,
+            },
+            None,
+        )
+        .unwrap();
+    let target = TrashRef::Course { course: c.course };
+    assert!(in_trash(&b, target));
+
+    a.undo(a_session);
+    assert!(!lists(&a, c.course));
+    send(&a, &b);
+    assert!(in_trash(&b, target), "still in the trash of the device");
+    b.restart();
+    assert!(in_trash(&b, target), "and after a start of the app");
+    restore(&b, target);
+    assert!(lists(&b, c.course));
+    assert!(has_page(&b, c.course, c.section, page));
+    assert_eq!(b.ink(page).records.len(), 1);
+}
+
+#[test]
+fn a_lecture_this_device_trashed_stays_in_its_trash_when_its_creation_is_undone_elsewhere() {
+    let (a, mut b, a_session, c) = two_devices();
+    let lecture = a
+        .core
+        .run(
+            &SectionCreate {
+                session: a_session,
+                id: SectionId(a.id()),
+                course: c.course,
+            },
+            None,
+        )
+        .unwrap();
+    let section = lecture.section.id;
+    send(&a, &b);
+    let session = b.session();
+    let page = DocId(b.id());
+    let new_page = Some(NewPage {
+        course: c.course,
+        section,
+    });
+    b.add_to(session, page, new_page, vec![b.stroke(40.0, 60.0)])
+        .unwrap();
+    b.core
+        .run(
+            &SectionTrash {
+                session,
+                course: c.course,
+                section,
+            },
+            None,
+        )
+        .unwrap();
+    let target = TrashRef::Section {
+        course: c.course,
+        section,
+    };
+    assert!(in_trash(&b, target));
+
+    a.undo(a_session);
+    assert!(!has_section(&a, c.course, section));
+    send(&a, &b);
+    assert!(in_trash(&b, target), "still in the trash of the device");
+    b.restart();
+    assert!(in_trash(&b, target));
+    restore(&b, target);
+    assert!(has_section(&b, c.course, section));
+    assert!(has_page(&b, c.course, section, page));
+    assert_eq!(b.ink(page).records.len(), 1);
+}
+
+#[test]
+fn a_first_page_this_device_trashed_is_restorable_after_the_course_is_undone_elsewhere() {
+    let (a, mut b, a_session, c) = two_devices();
+    let session = b.session();
+    b.add(session, c.page, vec![b.stroke(40.0, 60.0)]).unwrap();
+    b.core
+        .run(
+            &PageTrash {
+                session,
+                page: c.page,
+            },
+            None,
+        )
+        .unwrap();
+    let target = TrashRef::Page { page: c.page };
+    assert!(in_trash(&b, target));
+
+    a.undo(a_session);
+    assert!(!lists(&a, c.course));
+    send(&a, &b);
+    assert!(lists(&b, c.course), "the course is back: ink hangs on it");
+    assert!(has_section(&b, c.course, c.section), "with its lecture");
+    assert!(in_trash(&b, target), "and the page is still in the trash");
+    b.restart();
+    assert!(lists(&b, c.course) && in_trash(&b, target));
+    restore(&b, target);
+    assert!(has_page(&b, c.course, c.section, c.page));
+    assert_eq!(b.ink(c.page).records.len(), 1);
+}
+
+/// Final review, F2: a course one device deleted for good stays gone when another device,
+/// which was away, undoes its creation later. Both removals reach the device that holds ink
+/// in one import; the undo is the later one. Before, only the last removal counted, the trash
+/// key was cleared by then, and the course came back everywhere.
+#[test]
+fn deleted_for_good_stays_gone_when_a_later_undo_of_its_creation_arrives_with_it() {
+    let (a, mut b, a_session, c) = two_devices();
+    let third = World::device(2);
+    assert!(third.core.adopt_account(a.core.account()).unwrap());
+    send(&a, &third);
+    // Ink of the second device reaches the third, not the first.
+    let page = DocId(b.id());
+    let new_page = Some(NewPage {
+        course: c.course,
+        section: c.section,
+    });
+    b.add_to(b.session(), page, new_page, vec![b.stroke(40.0, 60.0)])
+        .unwrap();
+    send(&b, &third);
+    assert_eq!(third.ink(page).records.len(), 1);
+
+    // The third device, which knows the ink, deletes the course for good.
+    let session = third.session();
+    third
+        .core
+        .run(
+            &CourseTrash {
+                session,
+                course: c.course,
+            },
+            None,
+        )
+        .unwrap();
+    third
+        .core
+        .run(
+            &TrashPurge {
+                session,
+                targets: vec![TrashRef::Course { course: c.course }],
+            },
+            None,
+        )
+        .unwrap();
+
+    // The first device, away, makes five more courses and takes all six back: its removal
+    // of the course is the later one.
+    for n in 0..5 {
+        a.course(a_session, &format!("Kurs {n}"));
+    }
+    for _ in 0..6 {
+        a.undo(a_session);
+    }
+    assert!(!lists(&a, c.course));
+
+    // A server holds both; the second device gets them in one import.
+    let server = World::device(3);
+    assert!(server.core.adopt_account(a.core.account()).unwrap());
+    send(&third, &server);
+    send(&a, &server);
+    send(&server, &b);
+    assert!(!lists(&b, c.course), "deleted for good stays gone");
+    assert!(b.trash().items.is_empty());
+    b.restart();
+    assert!(!lists(&b, c.course));
+    send(&b, &third);
+    send(&b, &a);
+    assert!(!lists(&third, c.course) && !lists(&a, c.course));
+}
+
+/// A course deleted for good whose page went to the trash on its own before: the removal of
+/// the course is still one for good, and the page's own trash key changes nothing.
+#[test]
+fn a_course_deleted_for_good_after_its_page_was_trashed_stays_gone() {
+    let (a, mut b, a_session, c) = two_devices();
+    let (_, page) = written_lecture(&a, &b, a_session, &c);
+    a.core
+        .run(
+            &PageTrash {
+                session: a_session,
+                page,
+            },
+            None,
+        )
+        .unwrap();
+    a.core
+        .run(
+            &CourseTrash {
+                session: a_session,
+                course: c.course,
+            },
+            None,
+        )
+        .unwrap();
+    a.core
+        .run(
+            &TrashPurge {
+                session: a_session,
+                targets: vec![TrashRef::Course { course: c.course }],
+            },
+            None,
+        )
+        .unwrap();
+    send(&a, &b);
+    assert!(!lists(&b, c.course), "deleted for good");
+    assert!(b.trash().items.is_empty());
+    b.restart();
+    assert!(!lists(&b, c.course));
+    send(&b, &a);
+    assert!(!lists(&a, c.course));
+}
+
+/// Undone, done again and undone once more in one import: no removal is one for good, so the
+/// ink written meanwhile brings the course back.
+#[test]
+fn a_creation_undone_redone_and_undone_again_comes_back_with_the_ink() {
+    let (a, mut b, a_session, c) = two_devices();
+    let page = DocId(b.id());
+    let new_page = Some(NewPage {
+        course: c.course,
+        section: c.section,
+    });
+    b.add_to(b.session(), page, new_page, vec![b.stroke(40.0, 60.0)])
+        .unwrap();
+    a.undo(a_session);
+    assert!(!lists(&a, c.course));
+    a.redo(a_session);
+    assert!(lists(&a, c.course));
+    a.undo(a_session);
+    assert!(!lists(&a, c.course));
+    send(&a, &b);
+    assert!(lists(&b, c.course));
+    b.restart();
+    assert!(lists(&b, c.course));
+    assert!(has_page(&b, c.course, c.section, page));
+    send(&b, &a);
+    assert!(lists(&a, c.course));
+    assert_eq!(a.ink(page).records.len(), 1);
+}
