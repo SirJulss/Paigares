@@ -162,7 +162,10 @@ impl Engine {
                 || writes.iter().any(|w| matches!(w, Write::PdfText { .. }))
         });
         let versions = super::sync::version_effect(&writes);
-        self.backing.apply(writes)?;
+        if let Err(e) = self.backing.apply(writes) {
+            self.versions_in_doubt(versions.into_keys());
+            return Err(e);
+        }
         self.versions_saved(versions);
         if restart {
             self.index_part = None;

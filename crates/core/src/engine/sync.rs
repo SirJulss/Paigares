@@ -181,6 +181,35 @@ impl Engine {
         }
     }
 
+    /// Holds the version the engine knows of `id` against the document just read from the
+    /// storage, and corrects it when they differ. Nothing else ever looks at a noted version
+    /// whose `seq` is right: a wrong one would keep the sync connection from asking for, or
+    /// sending, what it leaves out, across restarts, without a sign. The correction is
+    /// written at once, so it does not depend on a later save.
+    pub(super) fn check_version(&mut self, id: DocId, stored: &LoroDoc) {
+        let is = stored.oplog_vv();
+        if self.versions.get(&id).is_none_or(|known| *known == is) {
+            return;
+        }
+        eprintln!(
+            "paigares-core: the version noted for document {id} was not that of the stored \
+             document; corrected"
+        );
+        self.versions.insert(id, is);
+        self.unnoted.insert(id);
+        self.flush_versions();
+    }
+
+    /// The storage refused a group that wrote these documents. It says nothing of the group
+    /// happened, but what the engine knows of their versions is not trusted on that word: they
+    /// are worked out again from what is stored.
+    pub(super) fn versions_in_doubt(&mut self, docs: impl Iterator<Item = DocId>) {
+        for doc in docs {
+            self.versions.remove(&doc);
+            self.unnoted.remove(&doc);
+        }
+    }
+
     /// Writes the versions waiting in `unnoted`, on their own. A failure only leaves them
     /// waiting.
     fn flush_versions(&mut self) {
