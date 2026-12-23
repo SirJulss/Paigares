@@ -66,11 +66,11 @@ class SlideGone extends Error {
  * `penUp` resolves while no pen is down, at once or at the lift (the window's pen gate). Every
  * read of a PDF's bytes waits for it, and so does pdf.js where it draws on the main thread: a
  * slide that began to draw before the pen came down calls the core again only after the lift
- * (review of PR #100, finding 8: ten `blob.read` calls during one stroke), and then arrives.
+ * (review of PR 100, finding 8: ten `blob.read` calls during one stroke), and then arrives.
  */
 export function slidePictures(
   penUp: () => Promise<void> = () => app.pen.up(),
-  core: Backend = app.core,
+  core?: Backend,
 ): {
   source: BackdropSource;
   close(): void;
@@ -88,7 +88,8 @@ export function slidePictures(
       open.set(blob, doc);
       return doc;
     }
-    doc = blobSource(blob, core, penUp).then((source) =>
+    // The app's core, asked for when the first PDF opens: this may be made before it connects.
+    doc = blobSource(blob, core ?? app.core, penUp).then((source) =>
       PdfDocument.open(source, { ready: penUp }),
     );
     open.set(blob, doc);

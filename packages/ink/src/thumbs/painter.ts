@@ -564,7 +564,9 @@ class Painter implements ThumbnailPainter {
       });
       this.#sent = { gen: this.#themeGen, tone: job.tone };
     }
-    const slide = job.page.background;
+    // A plain copy: the screen's page may be a reactive proxy, which no worker can be sent.
+    const at = job.page.background?.rect;
+    const backdrop = at ? { x: at.x, y: at.y, w: at.w, h: at.h } : undefined;
     const handle = ++this.#nextPage;
     // Every page is painted as one A4 sheet at the top of the column. An endless page shows its
     // top in A4 proportions: the renderer leaves out what lies below the picture.
@@ -572,9 +574,7 @@ class Painter implements ThumbnailPainter {
       type: 'layout',
       rev: ++this.#rev,
       paper: job.page.paper,
-      pages: [
-        { page: handle, top: 0, height: A4_HEIGHT, ...(slide ? { backdrop: slide.rect } : {}) },
-      ],
+      pages: [{ page: handle, top: 0, height: A4_HEIGHT, ...(backdrop ? { backdrop } : {}) }],
     });
     if (prepared.put.length > 0) {
       renderer.send({
