@@ -356,6 +356,7 @@ test.describe('importing in Kurs and the Bibliothek', () => {
 
   test('Einstellungen takes no drop', async ({ page }) => {
     await page.goto('/?mock=demo#/settings');
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Einstellungen');
     await hover(page, true);
     await drop(page, 2);
     await page.waitForTimeout(500);
