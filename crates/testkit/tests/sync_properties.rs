@@ -200,6 +200,10 @@ struct Case {
     library: u8,
     /// Deliveries before the commands start: how far the library got.
     synced: u16,
+    /// The library's pages are asked for in the first section anyone made, which with
+    /// `before_pairing` is in a course the first device does not hold: the course of the
+    /// library stays empty. Only for the fixed case that was found this way.
+    stray_library: bool,
     ops: Vec<Op>,
 }
 
@@ -243,6 +247,7 @@ fn case() -> impl Strategy<Value = Case> {
                 before_pairing,
                 library,
                 synced,
+                stray_library: false,
                 ops,
             },
         )
@@ -645,6 +650,12 @@ fn run_case(c: &Case) -> Result<(), String> {
 }
 
 fn run_sim(c: &Case) -> Result<Sim, String> {
+    run_sim_seen(c, &mut |_, _| {})
+}
+
+/// [`run_sim`] with a look at the simulation after every step (for a test that follows one
+/// document through a case). The look must not run commands: they would change the case.
+fn run_sim_seen(c: &Case, look: &mut dyn FnMut(&mut Sim, &str)) -> Result<Sim, String> {
     let mut sim = Sim::with(
         c.seed,
         &c.skews,
@@ -675,8 +686,15 @@ fn run_sim(c: &Case) -> Result<Sim, String> {
     }
     if c.library > 0 {
         run(&mut sim, &mut model, &Op::Course(0));
+        // The course just made is the last one; earlier ones belong to devices that wrote
+        // before they were paired, and the first device does not hold them yet.
+        let section = if c.stray_library {
+            0
+        } else {
+            (model.sections.len() - 1) as u8
+        };
         for _ in 1..c.library {
-            run(&mut sim, &mut model, &Op::AddPage { d: 0, section: 0 });
+            run(&mut sim, &mut model, &Op::AddPage { d: 0, section });
         }
     }
     for d in 0..sim.devices.len() {
@@ -687,10 +705,13 @@ fn run_sim(c: &Case) -> Result<Sim, String> {
     for op in &c.ops {
         run(&mut sim, &mut model, op);
         sim.check_versions()?;
+        look(&mut sim, &format!("{op:?}"));
     }
     sim.settle();
     sim.check_versions()?;
+    look(&mut sim, "settled");
     check(&mut sim, &model)?;
+    look(&mut sim, "checked");
     sim.check_versions()?;
     Ok(sim)
 }
@@ -870,6 +891,7 @@ fn a_lost_doc_changed_is_found_by_the_next_ping() {
         before_pairing: 0,
         library: 0,
         synced: 0,
+        stray_library: false,
         ops: vec![
             Op::Section { d: 0, course: 0 },
             Op::Course(70),
@@ -897,6 +919,7 @@ fn an_undone_course_stays_gone_on_its_device() {
         before_pairing: 0,
         library: 0,
         synced: 0,
+        stray_library: false,
         ops: vec![
             Op::Course(34),
             Op::Undo(79),
@@ -1096,6 +1119,7 @@ fn the_knobs_reach_the_rare_paths() {
         before_pairing: 0,
         library: 0,
         synced: 0,
+        stray_library: false,
         ops,
     };
     let with = |knobs: Knobs, before_pairing: u8| {
@@ -1161,6 +1185,7 @@ fn the_knobs_reach_the_rare_paths() {
         before_pairing: 4,
         library: 0,
         synced: 0,
+        stray_library: false,
         ..base.clone()
     })
     .unwrap();
@@ -1182,6 +1207,7 @@ fn a_late_rejection_is_cleared_by_a_restart() {
         before_pairing: 0,
         library: 0,
         synced: 0,
+        stray_library: false,
         ops: vec![Op::Pump(30)],
     };
     run_case(&c).unwrap();
@@ -1204,6 +1230,7 @@ fn a_page_asked_twice_is_not_counted_from_both_answers() {
         before_pairing: 1,
         library: 0,
         synced: 0,
+        stray_library: false,
         ops: vec![
             Op::Section { d: 27, course: 47 },
             Op::Bounce { d: 0, after: 5 },
@@ -1234,6 +1261,7 @@ fn a_course_undone_during_a_change_round_does_not_hold_it_open() {
         before_pairing: 0,
         library: 0,
         synced: 0,
+        stray_library: false,
         ops: vec![
             Op::Add {
                 d: 25,
@@ -1339,6 +1367,7 @@ fn a_restored_hub_forgets_the_batches_after_its_backup() {
         before_pairing: 1,
         library: 0,
         synced: 0,
+        stray_library: false,
         ops: vec![
             Op::Backup,
             Op::Pump(128),
@@ -1371,4 +1400,201 @@ fn a_restored_hub_forgets_the_batches_after_its_backup() {
         ],
     };
     run_case(&c).unwrap();
+}
+
+/// Found by 5,000 cases: the first device makes a course and takes its creation back while
+/// the course is empty, as far as it knows. The second device, which has not heard of that,
+/// adds a page with a stroke to the course, and the hub turns the page's batch down, so the
+/// page stays on the second device alone. When that device started again, its library no
+/// longer listed the course, and the sweep of leftovers deleted the page with the only copy
+/// of the stroke. Now the page stays, and the course is back in the library everywhere.
+#[test]
+fn ink_in_a_course_another_device_took_back_is_not_swept() {
+    let c = Case {
+        seed: 3791585367672944294,
+        skews: vec![793057, 793118, -1472022],
+        faults: (20, 17, 149),
+        knobs: Knobs {
+            rate: (50, 200),
+            changes_page: 1000,
+            part_bytes: 262080,
+            reject_per_mille: 109,
+            backlog_bytes: 16777216,
+            slow_ms: 0,
+        },
+        before_pairing: 1,
+        library: 6,
+        synced: 534,
+        stray_library: true,
+        ops: vec![
+            Op::Add {
+                d: 109,
+                page: 116,
+                n: 1,
+            },
+            Op::Restyle {
+                d: 119,
+                page: 137,
+                pick: 46,
+            },
+            Op::Erase {
+                d: 109,
+                page: 65,
+                pick: 120,
+            },
+            Op::Redo(228),
+            Op::RestartDevice(4),
+            Op::Offline(216),
+            Op::Undo(210),
+            Op::Pump(10),
+            Op::Pump(300),
+            Op::AddPage {
+                d: 123,
+                section: 180,
+            },
+            Op::Add {
+                d: 13,
+                page: 153,
+                n: 3,
+            },
+            Op::Pump(65),
+            Op::Erase {
+                d: 202,
+                page: 12,
+                pick: 96,
+            },
+            Op::Undo(214),
+            Op::Add {
+                d: 14,
+                page: 192,
+                n: 1,
+            },
+            Op::Restyle {
+                d: 79,
+                page: 176,
+                pick: 98,
+            },
+            Op::Add {
+                d: 203,
+                page: 121,
+                n: 1,
+            },
+            Op::Bounce { d: 228, after: 20 },
+            Op::Crash(180),
+            Op::Erase {
+                d: 225,
+                page: 40,
+                pick: 224,
+            },
+            Op::AddPage {
+                d: 193,
+                section: 158,
+            },
+            Op::Bounce { d: 246, after: 19 },
+            Op::TrashPage { d: 223, page: 92 },
+            Op::Add {
+                d: 156,
+                page: 58,
+                n: 2,
+            },
+            Op::Bounce { d: 70, after: 27 },
+            Op::RestartHub,
+            Op::Add {
+                d: 4,
+                page: 191,
+                n: 3,
+            },
+            Op::Bounce { d: 194, after: 33 },
+            Op::Transform {
+                d: 84,
+                page: 193,
+                pick: 52,
+            },
+            Op::RestartDevice(125),
+            Op::Wait(7),
+            Op::Online(11),
+            Op::Add {
+                d: 182,
+                page: 227,
+                n: 3,
+            },
+            Op::Redo(188),
+            Op::Pump(11),
+            Op::Redo(254),
+            Op::AddPage {
+                d: 136,
+                section: 121,
+            },
+        ],
+    };
+    run_case(&c).unwrap();
+}
+
+fn listed(sim: &mut Sim, d: usize, course: DocId) -> bool {
+    let dev = &mut sim.devices[d];
+    dev.core
+        .run(&LibraryList {}, None)
+        .expect("the library")
+        .courses
+        .iter()
+        .any(|c| c.id == course)
+}
+
+/// The same, step by step, and what the person sees afterwards: one device takes the creation
+/// of a course back while another, which has not heard of it, writes on a new page of the
+/// course. The ink stays, the course is back in the library of both devices, and the device
+/// that took it back, which had deleted its empty copy of the course, has it again with the
+/// written page.
+#[test]
+fn a_course_taken_back_while_another_device_wrote_in_it_comes_back_with_the_ink() {
+    for restart_before_it_hears in [false, true] {
+        let mut sim = Sim::new(47, &[0, 0], Faults::PERFECT, small_options(), small_hub());
+        sim.connect(0);
+        sim.connect(1);
+        let mut model = Model::default();
+        run(&mut sim, &mut model, &Op::Course(0));
+        sim.settle();
+        let course = model.courses[0];
+        assert!(
+            listed(&mut sim, 1, course),
+            "the second device has the course"
+        );
+
+        // The second device is away and writes on a new page of the course.
+        sim.partition(1);
+        run(&mut sim, &mut model, &Op::AddPage { d: 1, section: 0 });
+        let page = *model.pages.last().expect("the new page");
+        assert_eq!(sim.devices[1].ink(page).map(|i| i.len()), Some(1));
+
+        // The first device takes the course back (it is empty, as far as it knows) and
+        // starts again: its copy of the course is a leftover and goes.
+        run(&mut sim, &mut model, &Op::Undo(0));
+        assert!(!listed(&mut sim, 0, course), "the creation is taken back");
+        sim.restart_device(0);
+        sim.pump(2_000);
+        assert!(
+            sim.devices[0].core.replicas().version(course).is_none(),
+            "the empty course is gone from the device that took it back"
+        );
+
+        if restart_before_it_hears {
+            sim.restart_device(1);
+            sim.partition(1);
+        }
+        sim.heal(1);
+        sim.settle();
+        // The app of the second device starts again: nothing is swept.
+        sim.restart_device(1);
+        sim.settle();
+        check(&mut sim, &model).unwrap();
+        for d in 0..2 {
+            assert!(listed(&mut sim, d, course), "device {d} lists the course");
+            assert_eq!(
+                sim.devices[d].ink(page).map(|i| i.len()),
+                Some(1),
+                "device {d} has the page with its stroke"
+            );
+        }
+        assert!(sim.reachable().contains(&page));
+    }
 }

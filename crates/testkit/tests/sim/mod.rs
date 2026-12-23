@@ -34,6 +34,11 @@ pub const HUB: Node = 0;
 pub const START_MS: u64 = 1_797_400_000_000;
 pub const APP: &str = "0.4.0-alpha.0";
 const TICK_MS: u64 = 1_000;
+/// Most deliveries and ticks [`Sim::settle`] waits for quiet. Thousands of cases settled in
+/// fewer than 15,000; a case that needs more is a device and the hub sending to each other
+/// without end, and fails with its input instead of running for an hour (every step of it
+/// asks the hub whether it is settled, which loads documents).
+const SETTLE_STEPS: usize = 30_000;
 
 /// Settings that steer the protocol into its rare paths.
 #[derive(Clone, Copy, Debug)]
@@ -589,11 +594,15 @@ impl Sim {
         for d in 0..self.devices.len() {
             let dev = &mut self.devices[d];
             let changed = dev.core.sync_changed();
+            let now = dev.env.now_ms();
+            let mut out = Vec::new();
+            // Noted also without a connection: the next one asks for them.
+            for doc in dev.core.sync_missing() {
+                out.extend(dev.client.want(doc, &mut dev.core.replicas(), now));
+            }
             if dev.conn.is_none() {
                 continue;
             }
-            let now = dev.env.now_ms();
-            let mut out = Vec::new();
             for doc in changed {
                 out.extend(dev.client.changed(doc, &mut dev.core.replicas(), now));
             }
@@ -701,8 +710,8 @@ impl Sim {
         // restart repeats until no device is blocked.
         for _ in 0..=self.devices.len() {
             assert!(
-                self.pump(200_000),
-                "the replicas did not go quiet; stats {:?}",
+                self.pump(SETTLE_STEPS),
+                "the replicas did not go quiet in {SETTLE_STEPS} steps; stats {:?}",
                 self.net.stats()
             );
             let blocked: Vec<usize> = (0..self.devices.len())
@@ -717,8 +726,8 @@ impl Sim {
         }
         self.run_for(PING_INTERVAL_MS + 2 * TICK_MS);
         assert!(
-            self.pump(200_000),
-            "the replicas did not go quiet after a ping; stats {:?}",
+            self.pump(SETTLE_STEPS),
+            "the replicas did not go quiet after a ping in {SETTLE_STEPS} steps; stats {:?}",
             self.net.stats()
         );
     }

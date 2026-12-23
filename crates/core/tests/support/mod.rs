@@ -28,7 +28,17 @@ impl World {
     }
 
     pub fn with(options: Options) -> World {
-        let env = Arc::new(ManualEnv::new(7, START_MS));
+        World::seeded(7, 99, options)
+    }
+
+    /// A world whose device and ids come from other seeds than the default one's: a second
+    /// device of the same person.
+    pub fn second() -> World {
+        World::seeded(8, 100, Options::default())
+    }
+
+    fn seeded(env_seed: u64, id_seed: u64, options: Options) -> World {
+        let env = Arc::new(ManualEnv::new(env_seed, START_MS));
         let backing = MemoryBacking::new();
         let core = Core::with(
             CoreRole::Device,
@@ -42,7 +52,7 @@ impl World {
             env,
             backing,
             options,
-            ids: Mutex::new((IdGenerator::new(), Rng::new(99))),
+            ids: Mutex::new((IdGenerator::new(), Rng::new(id_seed))),
         }
     }
 

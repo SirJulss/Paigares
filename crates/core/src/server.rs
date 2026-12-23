@@ -399,6 +399,14 @@ impl Device for CoreDevice {
         self.with(|e| e.take_changed()).unwrap_or_default()
     }
 
+    fn take_missing(&mut self) -> Vec<DocId> {
+        let mut missing = Vec::new();
+        while let Some(found) = self.with(|e| e.scan_for_missing()).flatten() {
+            missing.extend(found);
+        }
+        missing
+    }
+
     fn cursor_moved(&mut self, cursor: Cursor) {
         let Some(server) = self.server.upgrade() else {
             return;

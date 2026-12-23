@@ -11,9 +11,11 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use paigares_doc::loro::{ExportMode, LoroDoc, LoroValue, VersionVector};
 use paigares_doc::validate::{Invalid, check_update};
-use paigares_doc::value::{as_str, map_entries, map_get, map_set};
+use paigares_doc::value::{
+    as_str, from_value, id_key, map_entries, map_get, map_set, parse_id_key,
+};
 use paigares_doc::{
-    DocKind, ensure_peer, header, key, library, new_doc, page, page_notebook, private,
+    DocKind, ensure_peer, header, key, library, new_doc, notebook, page, page_notebook, private,
 };
 use paigares_model::ops::Event;
 use paigares_model::{ApiError, DocId};
@@ -392,6 +394,19 @@ impl Engine {
         }
         let data = main.export(ExportMode::updates(&from)).map_err(internal)?;
         self.appended(doc, data, 0, now);
+        if matches!(head.kind, DocKind::Library | DocKind::Notebook) {
+            // Its lists changed: entries may be back whose documents were deleted here.
+            self.unscanned.insert(doc);
+            let back = self.unlisted_ink(doc, head.kind, &before, &entries(&main, head.kind));
+            if !back.is_empty() {
+                self.direct(doc, |d| {
+                    for (map, key, value) in &back {
+                        map_set(d, map, key, Some(value))?;
+                    }
+                    Ok(())
+                })?;
+            }
+        }
         let changes = diff(doc, &before, &entries(&main, head.kind));
         if head.kind == DocKind::Page && changes.iter().any(|c| super::is_ink_map(c.slot.map)) {
             self.bump_page(doc)?;
@@ -402,6 +417,135 @@ impl Engine {
             self.emit(Event::PrefsChanged { prefs });
         }
         Ok(Imported::Applied { changed: true })
+    }
+
+    /// The entries an import took out of a library or a course that have to come back, because
+    /// ink written here hangs on them: a course of the library, a page of a course, or the
+    /// section of such a page. Another device removed them by undoing a creation while it did
+    /// not know of the ink (an undo takes a creation back only while it is empty, as far as
+    /// that device sees). The entry is written again, so the ink stays where its owner finds
+    /// it, on every device.
+    ///
+    /// An entry that was in the trash before the import was deleted for good by its owner
+    /// and stays gone. A device that was away while something was moved to the trash and
+    /// deleted for good sees both in one import and cannot tell that from an undone creation:
+    /// it brings the entry back, which is the safe side.
+    fn unlisted_ink(
+        &mut self,
+        doc: DocId,
+        kind: DocKind,
+        before: &Entries,
+        after: &Entries,
+    ) -> Vec<(&'static str, String, LoroValue)> {
+        let gone = |map: &'static str| -> Vec<(String, LoroValue)> {
+            before
+                .iter()
+                .filter(|((m, k), _)| *m == map && !after.contains_key(&(map, k.clone())))
+                .map(|((_, k), v)| (k.clone(), v.clone()))
+                .collect()
+        };
+        let mut back = Vec::new();
+        match kind {
+            DocKind::Library => {
+                for (k, v) in gone(library::COURSES) {
+                    if before.contains_key(&(library::TRASH, k.clone())) {
+                        continue;
+                    }
+                    let Some(course) = parse_id_key(&k).map(DocId) else {
+                        continue;
+                    };
+                    let pages: Vec<DocId> = self
+                        .catalogue
+                        .values()
+                        .filter(|m| m.parent == Some(course))
+                        .map(|m| m.id)
+                        .collect();
+                    if self.catalogue.contains_key(&course)
+                        && pages.into_iter().any(|p| self.has_ink(p))
+                    {
+                        back.push((library::COURSES, k, v));
+                    }
+                }
+            }
+            DocKind::Notebook => {
+                let trashed = |k: &str| before.contains_key(&(notebook::TRASH, k.to_owned()));
+                let section_of = |v: &LoroValue| {
+                    from_value::<notebook::PageEntry>(v).map(|e| id_key(e.section.0))
+                };
+                // Sections that pages with ink need: of entries that come back, and of entries
+                // that stayed while their section went.
+                let mut needed: BTreeSet<String> = BTreeSet::new();
+                for (k, v) in gone(notebook::PAGE_INDEX) {
+                    let section = section_of(&v);
+                    if trashed(&k) || section.as_deref().is_some_and(trashed) {
+                        continue;
+                    }
+                    let Some(page) = parse_id_key(&k).map(DocId) else {
+                        continue;
+                    };
+                    if self
+                        .catalogue
+                        .get(&page)
+                        .is_some_and(|m| m.parent == Some(doc))
+                        && self.has_ink(page)
+                    {
+                        needed.extend(section);
+                        back.push((notebook::PAGE_INDEX, k, v));
+                    }
+                }
+                let gone_sections = gone(notebook::SECTIONS);
+                if !gone_sections.is_empty() {
+                    let listed: Vec<(String, LoroValue)> = after
+                        .iter()
+                        .filter(|((m, _), _)| *m == notebook::PAGE_INDEX)
+                        .map(|((_, k), v)| (k.clone(), v.clone()))
+                        .collect();
+                    for (k, v) in listed {
+                        let Some(page) = parse_id_key(&k).map(DocId) else {
+                            continue;
+                        };
+                        if self.catalogue.contains_key(&page) && self.has_ink(page) {
+                            needed.extend(section_of(&v));
+                        }
+                    }
+                }
+                for (k, v) in gone_sections {
+                    if needed.contains(&k) && !trashed(&k) {
+                        back.push((notebook::SECTIONS, k, v));
+                    }
+                }
+            }
+            DocKind::Page | DocKind::Private => {}
+        }
+        back
+    }
+
+    /// Looks through one list (the library, or a course) that was not looked through since
+    /// the start or since an import changed it, for documents it names that this device does
+    /// not hold. `None` when no list is left. This device deleted its copy as an empty
+    /// leftover of an undone creation, and another device, which had ink in it, brought the
+    /// entry back: the sync client asks the server for the document. One list per call, so
+    /// the engine is held for one document at a time (a course not in memory is read for it,
+    /// once per run, and not kept).
+    pub(crate) fn scan_for_missing(&mut self) -> Option<Vec<DocId>> {
+        let doc = self.unscanned.pop_first()?;
+        let Some(meta) = self.catalogue.get(&doc).copied() else {
+            return Some(Vec::new());
+        };
+        let Ok(d) = self.peek(doc) else {
+            return Some(Vec::new());
+        };
+        let listed: Vec<DocId> = match meta.kind {
+            DocKind::Library => library::courses(&d).into_iter().map(|(c, _)| c).collect(),
+            DocKind::Notebook => notebook::pages(&d).into_iter().map(|(p, _)| p).collect(),
+            DocKind::Page | DocKind::Private => Vec::new(),
+        };
+        Some(
+            listed
+                .into_iter()
+                .filter(|id| !self.catalogue.contains_key(id))
+                .collect(),
+        )
     }
 
     /// Who this installation is.
