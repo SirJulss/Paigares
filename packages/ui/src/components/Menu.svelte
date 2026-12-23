@@ -185,8 +185,8 @@
     background: var(--border);
   }
 
-  /* The icon column: the icon, widened where a row's first icon target (48 on touch) would
-     reach past 12 + icon + 12, so a row's label starts where every other row's text starts. */
+  /* The icon column: the icon, a little wider on touch, where the rows are taller (48 px). The
+     text of every row starts after it; the zoom row's framed buttons keep their own edges. */
   .item {
     --menu-lead: max(var(--size-icon-menu), calc(var(--size-target) - var(--space-12) * 2));
 
