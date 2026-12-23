@@ -214,6 +214,7 @@ The painter paints one job at a time in its worker, newest lecture first, and sl
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 13 December 2026 | 4 (0 to 3) | frequent (9) | 8 | 8 | 8 | 5 | Nein | blocked, uncalibrated; owner decided rework and a fresh round (list design, before this spec) | [docs/reviews/course/2026-12-13/](../reviews/course/2026-12-13/summary.md) |
 | 13 December 2026 | 4 (0 to 3), fresh round | frequent (9) | 9 | 8 (412x915), 9 elsewhere | 8 (412x915), 9 elsewhere | 8 (412x915), 9 elsewhere | Nein | pass with the owner's written exception ([decision](../reviews/course/2026-12-13-2/decision.md)), uncalibrated (only 412x915 below 9) | [docs/reviews/course/2026-12-13-2/](../reviews/course/2026-12-13-2/summary.md) |
+| 23 December 2026 | 3 | frequent (9) | 9 | 8 to 9 | 8 to 9 | 8 to 9 | Nein | pass with a written exception ([decision](../reviews/course/2026-12-23/decision.md)), uncalibrated; open points become issues | [docs/reviews/course/2026-12-23/](../reviews/course/2026-12-23/summary.md) |
 
 The fresh round for this spec goes to `docs/reviews/course/2026-12-13-2/`.
 
