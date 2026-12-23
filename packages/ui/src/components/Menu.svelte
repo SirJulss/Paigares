@@ -2,7 +2,9 @@
   Menu (ux-design §8.13): role=menu with arrow keys, Home, End and typeahead (vectorlab keyboard).
   Items come from the action registry: icon 20 px, verb-first label, shortcut. Groups are split by
   hairlines (scope groups of ⋮). A checkbox item (Mit dem Finger schreiben) keeps its icon and shows
-  its state as a box at the trailing edge, on and off. Items next to each other that set `row` sit
+  its state as a box at the trailing edge, on and off. A menu that asks for one of several (Lesen
+  als…) sets `chosen` on each: radio items, with one tick at the chosen one. The icon column is
+  there only when an item of the menu has an icon. Items next to each other that set `row` sit
   in one row inside their group (the editor's zoom, ux-design §8.13 "Zoom row": −, the percentage,
   +, and Seitenbreite at the end): each is a full target (48 px on touch, 40 with a mouse) without
   a frame, as every other row; an `icon` item shows its icon and a `label` item its label, and each
@@ -19,7 +21,10 @@
     label: string;
     icon?: IconName | undefined;
     shortcut?: string | undefined;
+    /** A switch: its state shows as a box. */
     checked?: boolean;
+    /** One of several, of which one holds: only that one shows a tick. */
+    chosen?: boolean;
     /** A destructive item: it goes last in its menu. */
     danger?: boolean;
     /** In a row with the rest of its group: show only the icon or only the label. */
@@ -65,6 +70,8 @@
         return parts;
       }),
   );
+
+  const icons = $derived(groups.some((group) => group.some((item) => item.icon)));
 
   function items(): HTMLElement[] {
     return [...(panel?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? [])];
@@ -160,22 +167,30 @@
         {@const item = part.item}
         <button
           type="button"
-          class={['item', { danger: item.danger }]}
-          role={item.checked === undefined ? 'menuitem' : 'menuitemcheckbox'}
-          aria-checked={item.checked}
+          class={['item', { danger: item.danger, bare: !icons }]}
+          role={item.chosen !== undefined
+            ? 'menuitemradio'
+            : item.checked !== undefined
+              ? 'menuitemcheckbox'
+              : 'menuitem'}
+          aria-checked={item.chosen ?? item.checked}
           data-action={item.id}
           data-place="menu"
           tabindex="-1"
           onclick={() => choose(item)}
         >
-          <span class="lead">
-            {#if item.icon}<Icon name={item.icon} size="menu" />{/if}
-          </span>
+          {#if icons}
+            <span class="lead">
+              {#if item.icon}<Icon name={item.icon} size="menu" />{/if}
+            </span>
+          {/if}
           <span class="text">{item.label}</span>
           {#if item.shortcut}<span class="kbd"><Kbd shortcut={item.shortcut} /></span>{/if}
           {#if item.checked !== undefined}
             <!-- The state at the trailing edge, on and off alike, so the item reads as a checkbox. -->
             <span class={['check', { on: item.checked }]}><Icon name="check" size="menu" /></span>
+          {:else if item.chosen}
+            <Icon name="check" size="menu" />
           {/if}
         </button>
       {/if}
@@ -209,6 +224,11 @@
     font: var(--type-body);
     text-align: start;
     cursor: pointer;
+  }
+
+  /* Without the icon column the words have the same room on both sides. */
+  .bare {
+    padding-inline-start: var(--space-16);
   }
 
   .item:first-child {
