@@ -9,7 +9,7 @@
 // path (ADR-0017) and never holds a whole large file at once.
 
 import type * as PdfJsModule from 'pdfjs-dist';
-import type { PDFDocumentLoadingTask, PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
+import type { PDFDocumentLoadingTask, PDFDocumentProxy, PDFPageProxy, PDFWorker } from 'pdfjs-dist';
 
 type PdfJs = typeof PdfJsModule;
 
@@ -102,31 +102,38 @@ export interface PdfOpenOptions {
 /** Renderer workers at most: the editor keeps three PDFs open, the import one more. */
 const RENDERERS_MAX = 4;
 
-let parser: Worker | undefined;
+let parser: PDFWorker | undefined;
 /** pdf.js's renderer workers: it gives one to each open document and takes none twice. */
 const renderers: Worker[] = [];
 /** PDFs open or opening now: each holds a renderer worker while there are enough. */
 let openDocuments = 0;
 
 /**
- * Starts pdf.js's parser worker once per window, and makes sure a renderer worker is free for
- * the document about to open. pdf.js draws a document in a worker only when it finds one that
- * no other open document uses (`GlobalWorkerOptions.rendererPorts`: "one document per worker");
- * with a single worker the second PDF of a lecture, and every slide while an import still held
- * its file, was drawn on the main thread (review of PR 100, finding 12). A renderer worker
- * only where OffscreenCanvas can draw; pdf.js falls back to the main thread by itself when it
- * cannot use one.
+ * Starts pdf.js's parser worker once per window and answers it, and makes sure a renderer worker
+ * is free for the document about to open.
+ *
+ * The parser belongs to the window, so every document is handed it. A document that finds it
+ * through `GlobalWorkerOptions.workerPort` destroys it when it closes, together with whatever
+ * another document is opening just then: on the way back from the editor the lecture's preview
+ * could stay blank.
+ *
+ * pdf.js draws a document in a renderer worker only when it finds one that no other open
+ * document uses (`GlobalWorkerOptions.rendererPorts`: "one document per worker"); with a single
+ * one the second PDF of a lecture, and every slide while an import still held its file, was
+ * drawn on the main thread (review of PR 100, finding 12). A renderer worker only where
+ * OffscreenCanvas can draw; pdf.js falls back to the main thread by itself when it cannot use
+ * one.
  */
-function startWorkers(lib: PdfJs): void {
-  if (!parser) {
-    parser = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
-    lib.GlobalWorkerOptions.workerPort = parser;
-  }
-  if (typeof OffscreenCanvas === 'undefined') return;
-  if (renderers.length > openDocuments || renderers.length >= RENDERERS_MAX) return;
+function startWorkers(lib: PdfJs): PDFWorker {
+  parser ??= lib.PDFWorker.create({
+    port: new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' }),
+  });
+  if (typeof OffscreenCanvas === 'undefined') return parser;
+  if (renderers.length > openDocuments || renderers.length >= RENDERERS_MAX) return parser;
   renderers.push(new Worker(new URL('./renderer-worker.ts', import.meta.url), { type: 'module' }));
   // A new array: pdf.js reads the list when a document opens.
   lib.GlobalWorkerOptions.rendererPorts = [...renderers];
+  return parser;
 }
 
 /**
@@ -245,9 +252,10 @@ export class PdfDocument {
     };
     // From here to the end of `close` this document counts as open: pdf.js takes a renderer
     // worker for it inside `getDocument` and gives it back when its task is destroyed.
-    startWorkers(lib);
+    const worker = startWorkers(lib);
     openDocuments += 1;
     const task = lib.getDocument({
+      worker,
       range: transport(lib, gated, fail),
       rangeChunkSize: PDF_CHUNK,
       disableAutoFetch: true,
