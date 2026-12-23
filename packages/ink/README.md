@@ -68,22 +68,25 @@ desk colour (`background: var(--desk)`); the engine paints paper and ink.
 
 `InkEngine.mount(host, options): Promise<InkEngine>`
 
-| Option       | Default                               | Meaning                                                          |
-| ------------ | ------------------------------------- | ---------------------------------------------------------------- |
-| `theme`      | required                              | Colours of paper, rules, inks and highlighters ([Theme](#theme)) |
-| `paper`      | Kariert, A4                           | The course's paper (`Paper` of `@paigares/api`)                  |
-| `ids`        | a new `IdGenerator`                   | Hands out stroke ids; pass the session's generator               |
-| `tool`       | black Füller, width 230               | The first tool                                                   |
-| `eraser`     | whole strokes, medium                 | `prefs.eraser`                                                   |
-| `fingerMode` | `auto`                                | `prefs.finger_mode`                                              |
-| `penSeen`    | `false`                               | `prefs.pen_seen`                                                 |
-| `handedness` | `right`                               | `prefs.handedness`                                               |
-| `gestures`   | both on                               | `prefs.gestures`                                                 |
-| `source`     | `createPointerSource()`               | Where input comes from ([Input](#input))                         |
-| `tileBudget` | 48 MiB                                | Bytes the tiles may hold; pass 24 MiB on phones                  |
-| `renderer`   | `worker`                              | `main` paints tiles on the main thread                           |
-| `prediction` | `source`; `linear` for the pen helper | Samples drawn ahead of the pen, never stored, at most 3 mm       |
-| `predictMs`  | 12                                    | How far `linear` looks ahead                                     |
+| Option           | Default                               | Meaning                                                          |
+| ---------------- | ------------------------------------- | ---------------------------------------------------------------- |
+| `theme`          | required                              | Colours of paper, rules, inks and highlighters ([Theme](#theme)) |
+| `paper`          | Kariert, A4                           | The course's paper (`Paper` of `@paigares/api`)                  |
+| `ids`            | a new `IdGenerator`                   | Hands out stroke ids; pass the session's generator               |
+| `tool`           | black Füller, width 230               | The first tool                                                   |
+| `eraser`         | whole strokes, medium                 | `prefs.eraser`                                                   |
+| `fingerMode`     | `auto`                                | `prefs.finger_mode`                                              |
+| `penSeen`        | `false`                               | `prefs.pen_seen`                                                 |
+| `handedness`     | `right`                               | `prefs.handedness`                                               |
+| `gestures`       | both on                               | `prefs.gestures`                                                 |
+| `source`         | `createPointerSource()`               | Where input comes from ([Input](#input))                         |
+| `tileBudget`     | 48 MiB                                | Bytes the tiles may hold; pass 24 MiB on phones                  |
+| `backdrops`      | none                                  | Draws the slides under the ink ([Slides](#slides-under-the-ink)) |
+| `backdropBudget` | 128 MiB                               | Bytes those pictures may hold                                    |
+| `lightTheme`     | the house light set                   | Paper and inks of pages with a slide, where the theme is dark    |
+| `renderer`       | `worker`                              | `main` paints tiles on the main thread                           |
+| `prediction`     | `source`; `linear` for the pen helper | Samples drawn ahead of the pen, never stored, at most 3 mm       |
+| `predictMs`      | 12                                    | How far `linear` looks ahead                                     |
 
 `engine.destroy()` removes listeners and elements and stops the worker.
 
@@ -113,6 +116,14 @@ The engine calls `getComputedStyle` only inside `themeFromCss`, never on its own
   without gaps and give the last page the height the ink needs plus room to write
   (`inkBounds(page)`). A page that is no longer listed is forgotten with its ink. Setting the
   layout the engine already has does nothing: no message to the renderer, no tile painted again.
+- **A new layout never moves the page under the pen.** Whatever came, went or grew above it (an
+  import that ends, another window, another device by sync, endless paper that grows), one page
+  keeps its place on the screen: the page of the last pen contact while any of it is on screen,
+  else the page in the middle of the screen, else the other pages on screen from the nearest to
+  the middle; the first of these that the new layout still has. A layout set while the pen is
+  down waits for the lift, and the stroke stays on the page it began on. Only when none of
+  those pages is left does the view stay at its column offset. So never call `scrollTo` after
+  `setLayout` to "restore" the view; scroll only when the person asked for another place.
 - `engine.setPaper(paper)` after `course.set_paper`.
 - Patterns: Kariert 5 mm (`GRID_STEP`), Liniert 8 mm with a margin line at 25 mm, Punkte 5 mm,
   Blanko. On A4 a pattern starts at each page's top edge; on endless paper it runs through.
@@ -226,7 +237,7 @@ event arrives, in the same task.
 | `fitWidth()`              | The page width fills the host, with 16 px of desk on each side                                                                                                                                                           |
 | `scrollTo(page, y?)`      | That page (plus `y` units) to the top                                                                                                                                                                                    |
 | `reveal(page, rect?)`     | Scrolls as little as needed to show a `PageRect`: use it with `Location.rect` after undo and redo                                                                                                                        |
-| `thumbnail(page, width)`  | `Promise<ImageBitmap \| HTMLCanvasElement>` of the page, `width` device px wide, for the page overview                                                                                                                   |
+| `thumbnail(page, width)`  | `Promise<ImageBitmap \| HTMLCanvasElement>` of the page with its slide and ink, `width` device px wide, for the page overview and the export's page choice; close an `ImageBitmap` once it is drawn                      |
 | `crop(page, rect, width)` | The same for a `PageRect` of the page: the ink crop of a typeset block                                                                                                                                                   |
 | `screenRect(page, rect)`  | Where a `PageRect` of a page is on screen, in CSS px of the host, to mark it from the outside                                                                                                                            |
 
@@ -234,6 +245,37 @@ A zoom of 1 shows the page at its physical size (5 mm of grid are 5 mm on a 96 d
 wheel scrolls, ctrl + wheel (and a trackpad pinch) zooms; fingers scroll and pinch. Pan and zoom
 are never animated. A page that is narrower than the host is always centred, with the same desk
 on both sides; a wider one can be moved until 24 units of desk show beside it.
+
+## Slides under the ink
+
+A page of the layout may carry `backdrop: { key, rect }`: a picture under its ink, a PDF slide.
+Such a page is light paper with the light inks in every theme, on the page, in the selection,
+under the eraser and in thumbnails. The engine gets the pictures from `options.backdrops`, a
+`BackdropSource`: `(key, width, signal) => Promise<ImageBitmap>`.
+
+- **When it asks.** With the pen up, in the window's idle time, one picture at a time: for the
+  page in view and the one on either side of it, and for whatever else is within a screen of the
+  view. A picture that is on its way when the pen comes down is not aborted (short strokes
+  would starve it) and reaches the tiles at the lift. The source itself must not call the core
+  while the pen is down: the editor's source waits for the pen gate before every read
+  (`slidePictures` in `@paigares/ui`, `PdfDocument.open(source, { ready })`).
+- **Memory.** `backdropBudget` bytes, 128 MiB by default: three 4:3 slides at the width a page
+  fits a 3840 px screen. The page in view has its picture as wide as the screen shows it, at
+  most 4096 px. The others keep theirs, nearest first, while the budget lasts; the two nearest
+  get a narrower picture rather than none, and the rest give theirs back and ask again when
+  they come near. A picture more than one and a half times as wide as needed (after zooming
+  out) is drawn again, smaller. `info().backdrops` and `info().backdropBytes` say what is held.
+- **Failures.** A rejection is taken as passing (the core was busy, a read failed once): the
+  engine asks again after 1 s, then 2 s, doubling up to 30 s, with one timer that exists only
+  while such a picture is missing. Reject with an error whose `permanent` is `true` when the
+  picture can never be drawn (the file is broken): the page then keeps its light paper and is
+  not asked for again in this editor.
+- **Thumbnails.** `thumbnail()` of a page whose picture the renderer does not hold draws that
+  picture for the thumbnail alone, as wide as the thumbnail shows it, and gives it back when
+  the thumbnail is painted. These thumbnails are painted one after the other, each started with
+  the pen up, so an overview of a hundred slides holds one picture at a time.
+  `createThumbnailPainter({ pictures })` does the same for the Kurs screen's previews
+  (`ThumbPage.background`).
 
 ## Events
 
@@ -466,17 +508,23 @@ rest of the UI under the same rule and returns the function that removes it.
 - `engine.penStats()` returns `{ events, p50, p95, p99, max }`: milliseconds the engine spent per
   pen event (budget row 1). `resetPenStats()` starts over.
 - `engine.info()` returns the renderer in use (`worker` or `main`), whether the browser granted a
-  `desynchronized` canvas, the input source, the tiles and bytes held, and `rev`, which counts
-  what the engine sent to the renderer.
+  `desynchronized` canvas, the input source, the tiles and bytes held, the slides' pictures and
+  their bytes, and `rev`, which counts what the engine sent to the renderer.
+- **Tiles and the budget.** `tileBudget` is what the tiles hold once a zoom has settled, or one
+  screen where a screen alone is more (1920 x 1080 at 2x is 54 tiles, 54 MiB). While the tiles
+  of a new zoom are painted, the old tiles that are on screen, or were when the zoom began,
+  stay on top of that until the new ones show: at most one more screen (94 MiB at 1920 x 1080
+  at 2x, 35 MiB on a phone of 412 x 915 at 2.625x). Nothing the person sees leaves the screen
+  before its sharp replacement is there, also when the pen comes down meanwhile.
 
 ## Build, tests, bench
 
-| Command (in `packages/ink`) | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pnpm run build`            | `scripts/build-wasm.mjs`: `cargo build -p paigares-ink-wasm --target wasm32-unknown-unknown --release`, then writes `wasm/paigares_ink.wasm` and `wasm/paigares_ink.wasm.js` (the same bytes as base64 in a module)                                                                                                                                                                                                                                                                                   |
-| `pnpm run check`            | `tsc` for the browser code and for tests, bench and configs                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `pnpm run test`             | Builds the module, then Vitest: the input state machine, the pointer source, the pen helper's source with a reduced grid of its simulated orders (`PEN_SIM_FULL=1` plays all of them), the view maths, the WASM core, and the digest that must equal the native build's                                                                                                                                                                                                                               |
-| `pnpm run bench`            | Builds the module and the bench page, then Playwright in Chromium (`PLAYWRIGHT_CHROMIUM_EXECUTABLE` for a local browser): budget rows 1, 2 and 12, the walk through every tool with both renderers, the check that no DOM write happens while the pen is down, and `regressions.spec.ts` (operations that wait for a listener, a drag onto a page the core does not know, an unchanged layout, contacts that never lift, and with `?source=gtk` the pen helper's source over a bridge the test plays) |
+| Command (in `packages/ink`) | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `pnpm run build`            | `scripts/build-wasm.mjs`: `cargo build -p paigares-ink-wasm --target wasm32-unknown-unknown --release`, then writes `wasm/paigares_ink.wasm` and `wasm/paigares_ink.wasm.js` (the same bytes as base64 in a module)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `pnpm run check`            | `tsc` for the browser code and for tests, bench and configs                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `pnpm run test`             | Builds the module, then Vitest: the input state machine, the pointer source, the pen helper's source with a reduced grid of its simulated orders (`PEN_SIM_FULL=1` plays all of them), the view maths, the tiles through a zoom (`TILE_REPORT=1` prints cover and bytes per screen), the thumbnail painter, `PdfDocument` against a stand-in for pdf.js, the WASM core, and the digest that must equal the native build's                                                                                                                                                                                                                                                                                    |
+| `pnpm run bench`            | Builds the module and the bench page, then Playwright in Chromium (`PLAYWRIGHT_CHROMIUM_EXECUTABLE` for a local browser): budget rows 1, 2 and 12, the walk through every tool with both renderers, the check that no DOM write happens while the pen is down, and `regressions.spec.ts` (operations that wait for a listener, a drag onto a page the core does not know, an unchanged layout, contacts that never lift, and with `?source=gtk` the pen helper's source over a bridge the test plays), and `review-100.spec.ts` (the page under the pen through layout changes, and with `?slides=N` the slides: selection in a dark theme, thumbnails, the pen during a picture, failures, the byte budget) |
 
 The two files in `wasm/` are build products and are not committed. The engine loads the module
 from the `.js` file with a dynamic `import()`: the app's CSP has no `connect-src 'self'`, so a
@@ -503,6 +551,8 @@ no wasm-bindgen, wasm-pack or wasm-opt.
 | `src/render/tiles.ts`                                   | Tiles on screen                                                                            |
 | `src/render/renderer.ts`, `worker.ts`, `render-core.ts` | The renderer in a worker or on the main thread, and what it paints                         |
 | `src/render/paper.ts`, `theme.ts`, `overlay.ts`         | Paper patterns, colours, the selection and eraser overlay                                  |
+| `src/pdf/pdf.ts`                                        | `PdfDocument`: pdf.js for the import and the slides (ADR-0050)                             |
+| `src/thumbs/`                                           | The thumbnail painter of the Kurs screen                                                   |
 | `src/wasm/core.ts`                                      | `InkCore`: the typed wrapper around the module's exports                                   |
 | `src/wasm/bytes.ts`                                     | `wasmBytes()`: the module's bytes from the generated `wasm/paigares_ink.wasm.js`           |
 | `bench/`                                                | The bench page and its Playwright tests                                                    |
