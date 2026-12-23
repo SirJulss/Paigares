@@ -713,7 +713,18 @@ impl Client {
                 let Some(vv) = decode_vv(&vv) else {
                     return out;
                 };
-                let link = self.links.entry(doc).or_default();
+                // An answer nobody waits for: the device deleted the document after it had asked
+                // (the frame was on its way), or the frame came twice. Taking it would mark the
+                // document joined with what the server holds, while the server believes the
+                // device has it all, as the `Join` said; a later `DocChanged` would then not
+                // ask again, and the change round would wait for the document for as long as
+                // the connection lives.
+                let Some(link) = self.links.get_mut(&doc) else {
+                    return out;
+                };
+                if !link.joined && link.asked_at.is_none() {
+                    return out;
+                }
                 link.joined = true;
                 link.asked_at = None;
                 link.learn(&vv);
