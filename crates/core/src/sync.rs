@@ -79,6 +79,17 @@ impl Core {
         self.engine().take_changed()
     }
 
+    /// Documents the library or a course lists and this device does not hold, found since the
+    /// last call: the sync client asks the server for them ([`paigares_sync::Client::want`]).
+    pub fn sync_missing(&self) -> Vec<DocId> {
+        let mut missing = Vec::new();
+        // The engine is taken once per list, never across the library.
+        while let Some(found) = self.engine().scan_for_missing() {
+            missing.extend(found);
+        }
+        missing
+    }
+
     /// The person and shared documents of this installation.
     pub fn account(&self) -> Account {
         self.engine().account()

@@ -213,6 +213,10 @@ pub(crate) struct Engine {
     save_failed: bool,
     /// Documents saved since the sync client last asked (`engine/sync.rs`).
     changed: BTreeSet<DocId>,
+    /// The library and the courses whose lists were not yet looked through for documents
+    /// this device does not hold (`engine/sync.rs`, `scan_for_missing`): all of them at the
+    /// start, and each again after an import changed it.
+    unscanned: BTreeSet<DocId>,
     /// Told after a group saved documents (`engine/sync.rs`).
     changed_hook: Option<Box<dyn Fn() + Send>>,
     /// The version of documents as they are stored, for those the engine knows it of (noted
@@ -328,6 +332,7 @@ impl Engine {
             tick: 0,
             save_failed: false,
             changed: BTreeSet::new(),
+            unscanned: BTreeSet::new(),
             changed_hook: None,
             versions: HashMap::new(),
             unnoted: BTreeSet::new(),
@@ -346,6 +351,12 @@ impl Engine {
             None => engine.first_start()?,
         }
         engine.read_versions()?;
+        engine.unscanned = engine
+            .catalogue
+            .values()
+            .filter(|m| matches!(m.kind, DocKind::Library | DocKind::Notebook))
+            .map(|m| m.id)
+            .collect();
         // Both documents must load and pass their checks, or the core does not start.
         engine.doc(engine.library)?;
         engine.doc(engine.private)?;
@@ -681,7 +692,7 @@ impl Engine {
     }
 
     /// Reads a document from the backing and checks it, without keeping it in memory.
-    fn load_checked(&mut self, id: DocId) -> Result<LoroDoc, ApiError> {
+    pub(super) fn load_checked(&mut self, id: DocId) -> Result<LoroDoc, ApiError> {
         let kind = self
             .catalogue
             .get(&id)

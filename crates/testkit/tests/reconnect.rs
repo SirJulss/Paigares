@@ -6,7 +6,8 @@
 //! the page being written among them. Now the version comes from what the storage noted with
 //! the document's last save, so:
 //!
-//! - a reconnect loads no page that did not change, after a restart of the app either;
+//! - a reconnect loads no page that did not change, after a restart of the app either (the
+//!   course is read once after a start, for its list of pages);
 //! - a reconnect that brings one changed page loads that page and no other;
 //! - while a reconnect brings many changed pages, a stroke on the open page loads nothing,
 //!   saves once and folds nothing: the work a stroke costs on a quiet device;
@@ -32,6 +33,9 @@ use sim::Sim;
 
 /// Pages in the library: several times what a device keeps in memory.
 const PAGES: usize = 300;
+/// Courses in the library. After a start of the app each course is read once, not kept, to
+/// see whether it lists a page this device does not hold (`Client::want`); no page is read.
+const COURSES: u64 = 1;
 
 fn options() -> Options {
     Options {
@@ -123,8 +127,8 @@ fn a_reconnect_loads_no_page_that_did_not_change() {
         sim.settle();
         assert_eq!(
             loads(&sim, d) - before,
-            0,
-            "device {d}: the first connection after a start read documents from the storage"
+            COURSES,
+            "device {d}: the first connection after a start read pages from the storage"
         );
     }
     sim.check_converged().expect("still the same everywhere");
@@ -242,8 +246,8 @@ fn a_database_of_an_earlier_build_loads_each_document_once_and_then_none() {
     sim.settle();
     assert_eq!(
         loads(&sim, 1) - before,
-        0,
-        "the second connection read documents again"
+        COURSES,
+        "the second connection read pages again"
     );
 }
 
@@ -382,9 +386,10 @@ fn a_server_restored_from_an_older_backup_gets_everything_from_devices_just_star
             "the stroke written after the backup is on the server again"
         );
     }
-    // Only what the server lacks is read: ten pages, the new one, and the course.
+    // Only what the server lacks is read: ten pages, the new one, and the course (once to
+    // send it, once for its list of pages).
     assert!(
-        read <= 12,
+        read <= 12 + COURSES,
         "the device read {read} documents for 12 to send"
     );
     sim.check_versions().expect("the versions are right");
