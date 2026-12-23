@@ -234,6 +234,14 @@ interface SelectionState {
   spriteScale: number;
 }
 
+/** A stroke as the core knows it, with its transform and style. */
+function recordOf(s: StrokeState): InkRecord {
+  const record: InkRecord = { id: s.id, stroke: s.bytes };
+  if (s.xf) record.xf = [...s.xf];
+  if (s.style) record.style = { ...s.style };
+  return record;
+}
+
 function compose(after: Matrix, first: Matrix | undefined): Matrix {
   if (!first) return [...after];
   const [a, b, c, d, e, f] = after;
@@ -1219,6 +1227,20 @@ export class InkEngine {
     if (!state) return undefined;
     const box = this.#core.sceneBounds(state.handle);
     return boxEmpty(box) ? undefined : rectOf(box);
+  }
+
+  /**
+   * Strokes of a page as they are now, with their transforms and styles. One the page does not
+   * have (erased, or moved to another page) is left out.
+   */
+  strokes(page: DocId, ids: Iterable<StrokeId>): InkRecord[] {
+    const have = this.#pages.get(page)?.strokes;
+    const out: InkRecord[] = [];
+    for (const id of ids) {
+      const s = have?.get(id);
+      if (s) out.push(recordOf(s));
+    }
+    return out;
   }
 
   /** The number of strokes the engine holds for a page. */
@@ -2401,12 +2423,7 @@ export class InkEngine {
   copySelection(): InkRecord[] {
     const sel = this.#selection;
     if (!sel) return [];
-    return sel.strokes.map((s) => {
-      const record: InkRecord = { id: s.id, stroke: s.bytes };
-      if (s.xf) record.xf = [...s.xf];
-      if (s.style) record.style = { ...s.style };
-      return record;
-    });
+    return sel.strokes.map(recordOf);
   }
 
   /**

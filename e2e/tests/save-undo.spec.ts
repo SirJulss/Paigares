@@ -992,3 +992,264 @@ test.describe('review of 14 December 2026', () => {
     expect(errors).toEqual([]);
   });
 });
+
+// ----- #18: a lecture opened again while a save fails shows the strokes that still wait -----
+
+// Bug hunt finding states-2 of 14 December 2026: the new editor read the page from the core,
+// which does not have a stroke that still waits in the queue of the editor that closed. The
+// stroke was gone from the page while the notice promised that the ink stays visible.
+test.describe('a lecture opened again while saving fails', () => {
+  test.use({ locale: 'de-DE', viewport: { width: 1280, height: 1000 } });
+
+  /** Zurück to the course. */
+  async function leave(page: Page): Promise<{ course: string; section: string }> {
+    const place = placeOf(page);
+    await page.locator('[data-action="nav.back"]').click();
+    await expect(page.getByRole('heading', { level: 1, name: 'Analysis' })).toBeVisible();
+    return place;
+  }
+
+  async function open(page: Page, place: { course: string; section: string }): Promise<void> {
+    await page.evaluate(
+      ({ course, section }) => (location.hash = `#/course/${course}/lecture/${section}`),
+      place,
+    );
+    await editorReady(page);
+    // Every page is read: what the core does not have would be gone by now.
+    await page.waitForTimeout(400);
+  }
+
+  const leaveAndOpen = async (page: Page) => open(page, await leave(page));
+
+  /** Scrolls the foot of page 1 off: the empty page after it is on screen. */
+  async function toPageTwo(page: Page, stage: Stage): Promise<void> {
+    await page.mouse.move(stage.left, stage.y + 300);
+    await page.mouse.wheel(0, stage.width * 1.45);
+    await page.waitForTimeout(700);
+  }
+
+  /** A lecture whose newest stroke waits: saving is down. */
+  async function waiting(page: Page) {
+    test.setTimeout(60_000);
+    const errors = watchErrors(page);
+    const cdp = await page.context().newCDPSession(page);
+    await newCourse(page);
+    const stage = await stageOf(page);
+    const at = (y: number) => around(stage.left, stage.y + y);
+    const write = (y: number) => path(cdp, dash(stage.left, stage.y + y));
+    await probe(page, { adds: 'retry' });
+    await write(250);
+    const toast = page.locator('.toast');
+    await expect(toast).toContainText(SAVE_NOTICE);
+    return { cdp, stage, at, write, toast, errors };
+  }
+
+  test('the stroke is on the page, once, and what is written there comes after it', async ({
+    page,
+  }) => {
+    const { at, write, toast, errors } = await waiting(page);
+    const shown = await darkPixels(page, at(250));
+    expect(shown).toBeGreaterThan(20);
+    await leaveAndOpen(page);
+    expect(await saved(page)).toEqual([0]);
+    await expect(toast).toContainText(SAVE_NOTICE);
+    expect(await darkPixels(page, at(250)), 'the waiting stroke is gone from the page').toBe(shown);
+
+    // The person closed the notice and writes on: this stroke waits as well, and they hear it.
+    await toast.getByRole('button', { name: 'Schließen' }).click();
+    await expect(toast).toHaveCount(0);
+    await write(350);
+    await expect(toast).toContainText(SAVE_NOTICE, { timeout: 8000 });
+    // Both are there after another round, too.
+    await leaveAndOpen(page);
+    expect(await darkPixels(page, at(250))).toBe(shown);
+    expect(await darkPixels(page, at(350))).toBeGreaterThan(20);
+
+    // Saving works again: two strokes, in the order they were written, each on the page once.
+    const before = await shot(page, at(250));
+    await setFaults(page, {});
+    await expect.poll(() => saved(page), { timeout: 20_000 }).toEqual([2]);
+    await expect(toast).toHaveCount(0);
+    await page.waitForTimeout(500);
+    expect((await shot(page, at(250))).equals(before)).toBe(true);
+    expect(await darkPixels(page, at(350))).toBeGreaterThan(20);
+    // The newest step is the stroke written last.
+    await page.locator('[data-action="edit.undo"]').click();
+    await expect.poll(() => saved(page)).toEqual([1]);
+    await expect.poll(() => darkPixels(page, at(350))).toBe(0);
+    expect(await darkPixels(page, at(250))).toBe(shown);
+    expect(errors).toEqual([]);
+  });
+
+  test('a stroke on a page the core does not have yet is on that page, and so is the next one', async ({
+    page,
+  }) => {
+    test.setTimeout(60_000);
+    const errors = watchErrors(page);
+    const cdp = await page.context().newCDPSession(page);
+    await newCourse(page);
+    const stage = await stageOf(page);
+    const at = (y: number) => around(stage.left, stage.y + y);
+    await path(cdp, dash(stage.left, stage.y + 250));
+    await expect.poll(() => saved(page)).toEqual([1]);
+    await toPageTwo(page, stage);
+    await probe(page, { adds: 'retry' });
+    await path(cdp, dash(stage.left, stage.y + 350));
+    await expect(page.locator('.toast')).toContainText(SAVE_NOTICE);
+
+    await leaveAndOpen(page);
+    // Page 1 has its own stroke and not the one of page 2.
+    expect(await darkPixels(page, at(250))).toBeGreaterThan(20);
+    expect(await darkPixels(page, at(350))).toBe(0);
+    await toPageTwo(page, stage);
+    expect(await darkPixels(page, at(350)), 'page 2 lost its stroke').toBeGreaterThan(20);
+    await path(cdp, dash(stage.left, stage.y + 450));
+
+    // Saving works again: one new page with both strokes.
+    await setFaults(page, {});
+    await expect.poll(() => saved(page), { timeout: 20_000 }).toEqual([1, 2]);
+    await page.waitForTimeout(500);
+    expect(await darkPixels(page, at(350))).toBeGreaterThan(20);
+    expect(await darkPixels(page, at(450))).toBeGreaterThan(20);
+    expect(await saved(page)).toEqual([1, 2]);
+    expect(errors).toEqual([]);
+  });
+
+  test('erased in the new editor, the stroke stays away once saving works', async ({ page }) => {
+    const { cdp, stage, at, errors } = await waiting(page);
+    await leaveAndOpen(page);
+    await page.locator('[data-action="tool.eraser"]').click();
+    await path(cdp, dash(stage.left, stage.y + 250));
+    await expect.poll(() => darkPixels(page, at(250))).toBe(0);
+    await page.waitForTimeout(700);
+    // The core does not have the stroke yet: the eraser waits behind it, or it comes back.
+    expect(await count(page, 'ink.erase')).toBe(0);
+    await setFaults(page, {});
+    await expect.poll(() => count(page, 'ink.erase'), { timeout: 20_000 }).toBe(1);
+    await page.waitForTimeout(500);
+    expect(await saved(page)).toEqual([0]);
+    expect(await darkPixels(page, at(250))).toBe(0);
+    expect(errors).toEqual([]);
+  });
+
+  test('Rückgängig in the new editor takes the waiting stroke back once saving works', async ({
+    page,
+  }) => {
+    const { at, errors } = await waiting(page);
+    await leaveAndOpen(page);
+    await page.locator('[data-action="edit.undo"]').click();
+    await page.waitForTimeout(500);
+    expect(await count(page, 'edit.undo')).toBe(0);
+    expect(await darkPixels(page, at(250))).toBeGreaterThan(20);
+    await setFaults(page, {});
+    await expect.poll(() => count(page, 'edit.undo'), { timeout: 20_000 }).toBe(1);
+    await expect.poll(() => darkPixels(page, at(250))).toBe(0);
+    await page.waitForTimeout(500);
+    expect(await darkPixels(page, at(250))).toBe(0);
+    expect(await saved(page)).toEqual([0]);
+    expect(errors).toEqual([]);
+  });
+
+  test('another lecture of the course shows its own ink only', async ({ page }) => {
+    const { stage, at, write, errors } = await waiting(page);
+    const first = await leave(page);
+    await page.locator('[data-action="more.open"]').click();
+    await page.getByRole('menuitem', { name: 'Neue Vorlesung' }).click();
+    await expect.poll(() => placeOf(page).section).not.toBe(first.section);
+    await editorReady(page);
+    await page.waitForTimeout(400);
+    expect(await inkPixels(page, stage)).toBe(0);
+    await write(350);
+    const second = placeOf(page);
+
+    await leave(page);
+    await open(page, first);
+    expect(await darkPixels(page, at(250))).toBeGreaterThan(20);
+    expect(await darkPixels(page, at(350))).toBe(0);
+    await setFaults(page, {});
+    await expect.poll(() => saved(page), { timeout: 20_000 }).toEqual([1]);
+    await leave(page);
+    await open(page, second);
+    await expect.poll(() => saved(page), { timeout: 20_000 }).toEqual([1]);
+    expect(await darkPixels(page, at(250))).toBe(0);
+    expect(await darkPixels(page, at(350))).toBeGreaterThan(20);
+    expect(errors).toEqual([]);
+  });
+
+  test('the course went to the trash and came back meanwhile: the stroke is there', async ({
+    page,
+  }) => {
+    const { at, errors } = await waiting(page);
+    const place = await leave(page);
+    await page.locator('[data-action="more.open"]').click();
+    await page.getByRole('menuitem', { name: 'Kurs in den Papierkorb' }).click();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Kurse');
+    // Restored in the Papierkorb of another window.
+    await page.evaluate(async (course) => {
+      const mock = (
+        globalThis as unknown as {
+          paigaresMock: { call: (op: string, args: object) => Promise<unknown> };
+        }
+      ).paigaresMock;
+      const { session } = (await mock.call('session.open', {})) as { session: string };
+      await mock.call('trash.restore', { session, target: { kind: 'course', course } });
+    }, place.course);
+    await open(page, place);
+    expect(await darkPixels(page, at(250))).toBeGreaterThan(20);
+    await setFaults(page, {});
+    await expect.poll(() => saved(page), { timeout: 20_000 }).toEqual([1]);
+    await page.waitForTimeout(500);
+    expect(await darkPixels(page, at(250))).toBeGreaterThan(20);
+    expect(errors).toEqual([]);
+  });
+
+  test('refused for good at last, the stroke leaves the page of the new editor', async ({
+    page,
+  }) => {
+    test.setTimeout(60_000);
+    const errors = watchErrors(page);
+    const cdp = await page.context().newCDPSession(page);
+    await newCourse(page);
+    const stage = await stageOf(page);
+    const at = (y: number) => around(stage.left, stage.y + y);
+    await path(cdp, dash(stage.left, stage.y + 250));
+    await expect.poll(() => saved(page)).toEqual([1]);
+    // One stroke waits on page 1, one on the empty page after it.
+    await probe(page, { adds: 'retry' });
+    await path(cdp, dash(stage.left, stage.y + 350));
+    await toPageTwo(page, stage);
+    await path(cdp, dash(stage.left, stage.y + 450));
+    await leaveAndOpen(page);
+    expect(await darkPixels(page, at(350))).toBeGreaterThan(20);
+    await setFaults(page, { refuse: ['ink.add'] });
+    await expect(page.locator('.toast')).toContainText(
+      'Die letzte Änderung ließ sich nicht speichern',
+      { timeout: 20_000 },
+    );
+    await expect.poll(() => darkPixels(page, at(350))).toBe(0);
+    expect(await darkPixels(page, at(250))).toBeGreaterThan(20);
+    await toPageTwo(page, stage);
+    await expect.poll(() => darkPixels(page, at(450))).toBe(0);
+    expect(errors).toEqual([]);
+  });
+
+  test('Erneut versuchen after a failed opening shows the stroke as well', async ({ page }) => {
+    const { at, errors } = await waiting(page);
+    const place = await leave(page);
+    await setFaults(page, { adds: 'retry', refuse: ['ink.page'] });
+    await page.evaluate(
+      ({ course, section }) => (location.hash = `#/course/${course}/lecture/${section}`),
+      place,
+    );
+    const again = page.getByRole('button', { name: 'Erneut versuchen' });
+    await expect(again).toBeVisible();
+    await setFaults(page, { adds: 'retry' });
+    await again.click();
+    await editorReady(page);
+    await page.waitForTimeout(400);
+    expect(await darkPixels(page, at(250))).toBeGreaterThan(20);
+    await setFaults(page, {});
+    await expect.poll(() => saved(page), { timeout: 20_000 }).toEqual([1]);
+    expect(errors).toEqual([]);
+  });
+});
