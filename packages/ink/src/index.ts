@@ -1,6 +1,7 @@
 // @paigares/ink: pen input and the ink engine. README.md documents the API.
 
-export { ERASER_RADIUS, InkEngine, PENCIL_OPACITY } from './engine';
+export { DEFAULT_BACKDROP_BUDGET, ERASER_RADIUS, InkEngine, PENCIL_OPACITY } from './engine';
+export { DEFAULT_TILE_BUDGET } from './render/tiles';
 export type * from './types';
 export { opPages, opStrokes } from './ops';
 export * from './units';

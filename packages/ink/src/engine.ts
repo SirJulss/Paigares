@@ -40,13 +40,14 @@ import {
 } from './input/source';
 import { Metrics } from './metrics';
 import { opStrokes } from './ops';
+import { isPermanentFailure } from './pictures';
 import { LiveLayer, type PageMatrix, type Parked } from './render/live';
 import { HALO_PX, HANDLE_PX, Overlay } from './render/overlay';
 import type { PageBox } from './render/paper';
 import type { FromRenderer, PaintJob, StrokePut, ToRenderer } from './render/protocol';
 import { canRenderInWorker, mainRenderer, workerRenderer, type Renderer } from './render/renderer';
 import { fillOf, themeOf, type InkTheme } from './render/theme';
-import { TILE_KEY, TileLayer } from './render/tiles';
+import { DEFAULT_TILE_BUDGET, TILE_KEY, TileLayer } from './render/tiles';
 import type {
   BackdropSource,
   EngineOptions,
@@ -101,9 +102,24 @@ const LASSO_STEP_PX = 2;
 const SPRITE_MAX_PX = 4096;
 /** Desk around the page column when a page is fitted to the width, in CSS px. */
 const FIT_MARGIN_PX = 16;
-const DEFAULT_TILE_BUDGET = 48 * 1024 * 1024;
-/** Pictures under the ink (PDF slides) the renderer keeps: the pages nearest the view. */
-const BACKDROPS_KEPT = 6;
+/**
+ * Bytes the pictures under the ink (PDF slides) may hold unless the editor says otherwise:
+ * 128 MiB. Chosen so that the slide in view and the one on either side of it are held as sharp
+ * as the screen shows them up to a screen 3840 device px wide: three 4:3 slides at the width a
+ * page fits there (3776 x 2832 px, 41 MiB each) are 122 MiB, three 16:9 slides 92 MiB. A count
+ * said nothing about memory: six pictures of an A4 portrait page at 4096 px were 570 MiB.
+ */
+export const DEFAULT_BACKDROP_BUDGET = 128 * 1024 * 1024;
+/** The page in view and its two nearest keep a picture whatever the budget: narrower if need be. */
+const BACKDROPS_NEAR = 3;
+/** A picture is drawn again when it is narrower than this share of what the view asks for. */
+const BACKDROP_TOO_SMALL = 0.75;
+/** A picture wider than this many times what is asked for is drawn again, smaller. */
+const BACKDROP_TOO_LARGE = 1.5;
+/** A picture that failed for a passing reason is asked for again after this long, in ms. */
+const BACKDROP_RETRY_MS = 1000;
+/** The wait doubles with every failure in a row, up to this, in ms. */
+const BACKDROP_RETRY_MAX_MS = 30_000;
 /** A picture is drawn this many device px wide at most, and at least. */
 const BACKDROP_MAX_PX = 4096;
 const BACKDROP_MIN_PX = 256;
@@ -280,8 +296,16 @@ export class InkEngine {
   readonly #backdrops: BackdropSource | undefined;
   /** An idle callback for the pictures is asked for. */
   #backdropIdle = false;
-  /** Pictures that could not be drawn: not asked for again in this editor. */
+  readonly #backdropBudget: number;
+  /** Pictures that can never be drawn (the file is broken): not asked for again in this editor. */
   readonly #backdropFailed = new Set<string>();
+  /** Pictures that failed for a passing reason: how often in a row, and when to ask again. */
+  readonly #backdropRetry = new Map<string, { tries: number; after: number }>();
+  /** The one timer that asks again after such a failure; none while nothing failed. */
+  #backdropTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Thumbnails of pages with a picture are painted one after the other. */
+  #thumbChain: Promise<unknown> = Promise.resolve();
+  readonly #closing = new AbortController();
   #paper: Paper;
   #tool: InkTool;
   #eraser: EraserPrefs;
@@ -307,6 +331,8 @@ export class InkEngine {
 
   #session: Session | undefined;
   #penDown = false;
+  /** The page of the last contact that wrote, erased or selected: where the person works. */
+  #worked: PageState | undefined;
   #selection: SelectionState | undefined;
   /** Where the renderer currently leaves strokes out of the tiles. */
   #lifted: { page: PageState; area: Box } | undefined;
@@ -350,6 +376,7 @@ export class InkEngine {
     this.#theme = options.theme;
     this.#lightTheme = options.lightTheme ?? themeOf('light');
     this.#backdrops = options.backdrops;
+    this.#backdropBudget = Math.max(0, options.backdropBudget ?? DEFAULT_BACKDROP_BUDGET);
     this.#paper = options.paper ?? { pattern: 'grid', format: 'a4' };
     this.#eraser = options.eraser ?? { mode: 'stroke', size: 'medium' };
     this.#tool = options.tool ?? {
@@ -743,8 +770,9 @@ export class InkEngine {
   /**
    * Asks for the pictures of the pages near the view, one at a time, in the window's idle time
    * and never while the pen is down (plan: "PDF-Seiten rendert pdf.js im Leerlauf"). The
-   * renderer keeps the {@link BACKDROPS_KEPT} nearest; a page further away gives its picture
-   * back and asks again when it comes near.
+   * renderer keeps the pictures nearest the view that fit into the byte budget
+   * ({@link DEFAULT_BACKDROP_BUDGET}); a page further away gives its picture back and asks
+   * again when it comes near.
    */
   #wantBackdrops(): void {
     if (!this.#backdrops || this.#destroyed || this.#backdropIdle) return;
@@ -762,35 +790,70 @@ export class InkEngine {
     }
   }
 
+  /** The bytes of a page's picture drawn `width` device px wide. */
+  #pictureBytes(page: PageState, width: number): number {
+    const r = page.backdrop?.rect;
+    if (!r || !(r.w > 0) || width <= 0) return 0;
+    return width * Math.max(1, Math.round((width * r.h) / r.w)) * 4;
+  }
+
+  /**
+   * How wide each page's picture should be held, nearest to the middle of the view first; 0
+   * for a page that gives its picture back. The page in view gets the width the screen shows
+   * it at. The others get theirs while the byte budget lasts; of those, the two nearest get a
+   * narrower picture rather than none, so the pages beside the one in view never show bare
+   * paper.
+   */
+  #backdropPlan(): { p: PageState; d: number; width: number }[] {
+    const screen = this.#height / scaleOf(this.#view.zoom);
+    const middle = this.#view.y + screen / 2;
+    const scale = this.#scale();
+    let left = this.#backdropBudget;
+    return this.#column
+      .filter((p) => p.backdrop)
+      .map((p) => ({ p, d: Math.max(p.top - middle, middle - (p.top + p.height), 0) }))
+      .sort((a, b) => a.d - b.d)
+      .map(({ p, d }, i) => {
+        const r = p.backdrop?.rect ?? { x: 0, y: 0, w: PAGE_WIDTH, h: 1 };
+        let width = backdropWidth(r.w, scale);
+        if (i > 0 && this.#pictureBytes(p, width) > left) {
+          const fits = Math.floor(Math.sqrt((left * r.w) / (4 * r.h)));
+          width = i < BACKDROPS_NEAR ? Math.max(BACKDROP_MIN_PX, Math.min(width, fits)) : 0;
+        }
+        left = Math.max(0, left - this.#pictureBytes(p, width));
+        return { p, d, width };
+      });
+  }
+
   #nextBackdrop(): void {
     const source = this.#backdrops;
     if (!source || this.#destroyed) return;
     if (this.#penDown) return; // asked again at the lift
-    const k = scaleOf(this.#view.zoom);
-    const screen = this.#height / k;
-    const middle = this.#view.y + screen / 2;
-    const near = this.#column
-      .filter((p) => p.backdrop)
-      .map((p) => ({ p, d: Math.max(p.top - middle, middle - (p.top + p.height), 0) }))
-      .sort((a, b) => a.d - b.d);
-    // Pages beyond the nearest few give their pictures back.
-    near.slice(BACKDROPS_KEPT).forEach(({ p }) => {
+    const screen = this.#height / scaleOf(this.#view.zoom);
+    const plan = this.#backdropPlan();
+    // Pages beyond the budget give their pictures back.
+    for (const { p, width } of plan) {
+      if (width > 0) continue;
       p.backdropTask?.abort();
       p.backdropTask = undefined;
       if (p.backdropShown > 0) {
         p.backdropShown = 0;
         this.#send({ type: 'backdrop', rev: ++this.#rev, page: p.handle, image: null });
       }
-    });
-    if (near.some(({ p }) => p.backdropTask)) return;
-    const scale = this.#scale();
-    const next = near
-      .slice(0, BACKDROPS_KEPT)
-      .filter(({ d }) => d <= screen)
-      .map(({ p }) => ({ p, width: backdropWidth(p.backdrop?.rect.w ?? 0, scale) }))
+    }
+    if (plan.some(({ p }) => p.backdropTask)) return;
+    const now = performance.now();
+    const waits = (key: string) =>
+      this.#backdropFailed.has(key) || (this.#backdropRetry.get(key)?.after ?? 0) > now;
+    // Wanted now: the page in view with the two beside it, and whatever else is within a
+    // screen of the view.
+    const next = plan
+      .filter(({ d, width }, i) => width > 0 && (i < BACKDROPS_NEAR || d <= screen))
       .find(
         ({ p, width }) =>
-          p.backdropShown < width * 0.75 && !this.#backdropFailed.has(p.backdrop?.key ?? ''),
+          (p.backdropShown < width * BACKDROP_TOO_SMALL ||
+            p.backdropShown > width * BACKDROP_TOO_LARGE) &&
+          !waits(p.backdrop?.key ?? ''),
       );
     const wanted = next?.p.backdrop;
     if (!next || !wanted) return;
@@ -801,6 +864,7 @@ export class InkEngine {
     source(key, width, task.signal).then(
       (image) => {
         if (p.backdropTask === task) p.backdropTask = undefined;
+        this.#backdropRetry.delete(key);
         if (task.signal.aborted || this.#destroyed || p.backdrop?.key !== key || !p.placed) {
           image.close();
           return;
@@ -824,14 +888,32 @@ export class InkEngine {
           this.#wantBackdrops();
         });
       },
-      () => {
+      (error: unknown) => {
         if (p.backdropTask === task) p.backdropTask = undefined;
-        if (task.signal.aborted) return;
-        // A picture that cannot be drawn stays away: the page shows its light paper.
-        this.#backdropFailed.add(key);
+        if (task.signal.aborted || this.#destroyed) return;
+        if (isPermanentFailure(error)) {
+          // A picture that can never be drawn stays away: the page shows its light paper.
+          this.#backdropFailed.add(key);
+        } else {
+          // Anything else may pass (the core was busy, a read failed once): the page asks
+          // again, later each time, so a core that stays down is not asked without end.
+          const tries = (this.#backdropRetry.get(key)?.tries ?? 0) + 1;
+          const wait = Math.min(BACKDROP_RETRY_MAX_MS, BACKDROP_RETRY_MS * 2 ** (tries - 1));
+          this.#backdropRetry.set(key, { tries, after: performance.now() + wait });
+          this.#retryBackdrops(wait);
+        }
         this.#wantBackdrops();
       },
     );
+  }
+
+  /** Asks for the pictures again in `wait` ms: the one timer of a picture that failed. */
+  #retryBackdrops(wait: number): void {
+    if (this.#backdropTimer !== undefined) return;
+    this.#backdropTimer = setTimeout(() => {
+      this.#backdropTimer = undefined;
+      this.#wantBackdrops();
+    }, wait + 1);
   }
 
   // ----- theme, paper, layout -----
@@ -888,6 +970,7 @@ export class InkEngine {
         );
       });
     if (same && pages.length > 0) return;
+    const anchors = this.#anchors();
     for (const page of this.#pages.values()) page.placed = false;
     this.#column = pages.map((p) => {
       const page = this.#page(p.id);
@@ -930,7 +1013,16 @@ export class InkEngine {
       page.sheet.style.height = `${page.height}px`;
     }
     this.#sendLayout();
-    this.#view = this.#clamp(this.#view);
+    // The page the person works on stays where it is on the screen, whatever came, went or
+    // grew above it: pages move under the view only by the person's own hand.
+    const anchor = anchors.find((a) => a.page.placed);
+    const y = anchor ? this.#view.y + anchor.page.top - anchor.top : this.#view.y;
+    this.#view = this.#clamp({ ...this.#view, y });
+    // Strokes that wait for their tiles moved with their pages.
+    this.#live.move((p) => {
+      const page = this.#column.find((c) => c.handle === p.page);
+      return page ? this.#columnBox(page, p.box) : undefined;
+    });
     this.#tiles.setViewport(this.#width, this.#height, this.#dpr, this.#columnHeight);
     this.#tiles.invalidate(undefined, this.#rev);
     this.#tiles.setView(this.#view);
@@ -939,6 +1031,29 @@ export class InkEngine {
     this.#emitViewport();
     if (!this.#penDown) this.#applyToolStyle();
     this.#wantBackdrops();
+  }
+
+  /**
+   * The pages the view may be anchored to when the layout changes, best first, each with its
+   * top edge as it is now: the page the person last worked on while any of it is on screen,
+   * then the page in the middle of the screen, then the other pages on screen from the nearest
+   * to the middle. The first that the new layout still has keeps its place on the screen.
+   */
+  #anchors(): { page: PageState; top: number }[] {
+    const k = scaleOf(this.#view.zoom);
+    const y0 = this.#view.y;
+    const y1 = y0 + this.#height / k;
+    const middle = (y0 + y1) / 2;
+    const away = (p: PageState) => Math.max(p.top - middle, middle - (p.top + p.height), 0);
+    const onScreen = this.#column
+      .filter((p) => p.top < y1 && p.top + p.height > y0)
+      .sort((a, b) => away(a) - away(b));
+    const worked = this.#worked;
+    const order =
+      worked && onScreen.includes(worked)
+        ? [worked, ...onScreen.filter((p) => p !== worked)]
+        : onScreen;
+    return order.map((page) => ({ page, top: page.top }));
   }
 
   #sendLayout(): void {
@@ -1070,6 +1185,7 @@ export class InkEngine {
     const state = this.#pages.get(page);
     if (!state) return;
     if (this.#selection?.page === state) this.clearSelection();
+    if (this.#worked === state) this.#worked = undefined;
     // A picture still being drawn for it is not wanted any more (the renderer forgets the one
     // it has with the page).
     state.backdropTask?.abort();
@@ -1362,6 +1478,7 @@ export class InkEngine {
       this.#session = { kind: 'ignored' };
       return;
     }
+    this.#worked = page;
     if (tool === 'eraser') {
       this.#session = {
         kind: 'erase',
@@ -1664,6 +1781,7 @@ export class InkEngine {
     const parked: Parked = {
       page: s.page.handle,
       path,
+      box: stroke.bounds,
       column: this.#columnBox(s.page, stroke.bounds),
       colour: s.colour,
       rev: this.#rev,
@@ -1754,7 +1872,7 @@ export class InkEngine {
     }
     const scale = this.#scale();
     this.#overlay.eraser(
-      this.#theme,
+      this.#themeOf(page),
       (cx - this.#left) * this.#dpr,
       (cy - this.#top) * this.#dpr,
       s.radius * scale,
@@ -1826,7 +1944,7 @@ export class InkEngine {
       if (Math.hypot(cx - s.x0, cy - s.y0) >= TAP_PX) s.moved = true;
       s.points.push(this.#columnX(cx), this.#columnY(cy) - s.page.top);
       this.#overlay.lassoTo(
-        this.#theme,
+        this.#themeOf(s.page),
         (cx - this.#left) * this.#dpr,
         (cy - this.#top) * this.#dpr,
       );
@@ -1934,13 +2052,16 @@ export class InkEngine {
     canvas.height = Math.max(1, Math.ceil((b.y1 - b.y0) * scale));
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
+    // The inks of the page's paper: a slide is light paper also in a dark theme, where the
+    // dark theme's light inks would all but vanish on it.
+    const theme = this.#themeOf(sel.page);
     ctx.setTransform(scale, 0, 0, scale, -b.x0 * scale, -b.y0 * scale);
     for (const under of [true, false]) {
       for (const s of sel.strokes) {
         const o = this.#core.outline(s.bytes, s.xf, s.style?.width);
         const colour = s.style?.colour;
         const fill = fillOf(
-          this.#theme,
+          theme,
           o.tool,
           colour?.code ?? o.colour,
           colour && 'r' in colour ? [colour.r, colour.g, colour.b, colour.tone] : o.custom,
@@ -1972,8 +2093,9 @@ export class InkEngine {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.setTransform(scale, 0, 0, scale, -b.x0 * scale + pad, -b.y0 * scale + pad);
-    ctx.fillStyle = this.#theme.lasso;
-    ctx.strokeStyle = this.#theme.lasso;
+    const lasso = this.#themeOf(sel.page).lasso;
+    ctx.fillStyle = lasso;
+    ctx.strokeStyle = lasso;
     ctx.lineWidth = (2 * pad) / scale;
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
@@ -2010,7 +2132,7 @@ export class InkEngine {
       this.#overlay.clear();
       return;
     }
-    this.#overlay.selection(this.#theme, {
+    this.#overlay.selection(this.#themeOf(sel.page), {
       sprite: sel.sprite,
       halo: sel.halo ? { image: sel.halo, pad: sel.haloPad } : undefined,
       box,
@@ -2314,27 +2436,72 @@ export class InkEngine {
   // ----- thumbnails, statistics, teardown -----
 
   /**
-   * Paints a page with its paper and ink, `width` device px wide: for the page overview. The
-   * page has to be in the layout and its ink loaded.
+   * Paints a page with its paper, its slide and its ink, `width` device px wide: for the page
+   * overview and the export's page choice. The page has to be in the layout and its ink loaded.
+   *
+   * The renderer holds the slides near the view only, so the picture of any other page is
+   * drawn for this thumbnail alone, as wide as the thumbnail shows it, and given back as soon
+   * as it is painted. Such thumbnails are painted one after the other, each started with the
+   * pen up: an overview of a hundred slides holds one picture at a time and never draws
+   * against the pen.
    */
   thumbnail(page: DocId, width: number): Promise<ImageBitmap | HTMLCanvasElement> {
     const state = this.#pages.get(page);
     if (!state?.placed) return Promise.reject(new Error('the page is not in the layout'));
     const scale = width / PAGE_WIDTH;
-    const key = `thumb:${this.#nextThumb++}`;
-    const job: PaintJob = {
-      key,
-      x: 0,
-      y: state.top,
-      scale,
-      w: Math.max(1, Math.round(width)),
-      h: Math.max(1, Math.round(state.height * scale)),
-      page: state.handle,
+    const paint = (picture?: ImageBitmap): Promise<ImageBitmap | HTMLCanvasElement> => {
+      if (this.#pages.get(page) !== state || !state.placed) {
+        picture?.close();
+        return Promise.reject(new Error('the page is not in the layout'));
+      }
+      const key = `thumb:${this.#nextThumb++}`;
+      const job: PaintJob = {
+        key,
+        x: 0,
+        y: state.top,
+        scale,
+        w: Math.max(1, Math.round(width)),
+        h: Math.max(1, Math.round(state.height * scale)),
+        page: state.handle,
+        ...(picture && { picture }),
+      };
+      return new Promise((resolve) => {
+        this.#thumbs.set(key, { job, resolve });
+        this.#send({ type: 'paint', jobs: [job] });
+      });
     };
-    return new Promise((resolve) => {
-      this.#thumbs.set(key, { job, resolve });
-      this.#send({ type: 'paint', jobs: [job] });
+    const source = this.#backdrops;
+    const wide = (): number =>
+      Math.max(1, Math.ceil(((state.backdrop?.rect.w ?? 0) * width) / PAGE_WIDTH));
+    // No slide, or the renderer has it at least as sharp as the thumbnail shows it.
+    if (!source || !state.backdrop || state.backdropShown >= wide()) return paint();
+    const run = this.#thumbChain.then(async () => {
+      await this.#penUp();
+      const slide = state.backdrop;
+      if (this.#destroyed || !slide || !state.placed || state.backdropShown >= wide()) {
+        return paint();
+      }
+      // A slide that cannot be drawn leaves the page's light paper, as on the page itself.
+      const picture = await source(slide.key, wide(), this.#closing.signal).catch(() => undefined);
+      await this.#penUp();
+      if (this.#destroyed) {
+        picture?.close();
+        throw new Error('the engine is gone');
+      }
+      // The same picture still belongs to the page: else it is painted without.
+      if (picture && state.backdrop?.key !== slide.key) {
+        picture.close();
+        return paint();
+      }
+      return paint(picture);
     });
+    this.#thumbChain = run.catch(() => undefined);
+    return run;
+  }
+
+  /** Resolves with the pen up: at once, or at the lift. */
+  #penUp(): Promise<void> {
+    return new Promise((resolve) => this.#later(resolve));
   }
 
   /**
@@ -2407,6 +2574,9 @@ export class InkEngine {
     source: 'pointer' | 'gtk';
     tiles: number;
     tileBytes: number;
+    /** The pictures under the ink the renderer holds, and their bytes. */
+    backdrops: number;
+    backdropBytes: number;
     parked: number;
     /** Counts what the engine sent to the renderer: unchanged while nothing has to be painted. */
     rev: number;
@@ -2418,6 +2588,11 @@ export class InkEngine {
       source: this.#source.kind,
       tiles: tiles.tiles,
       tileBytes: tiles.bytes,
+      backdrops: this.#column.filter((p) => p.backdropShown > 0).length,
+      backdropBytes: this.#column.reduce(
+        (sum, p) => sum + this.#pictureBytes(p, p.backdropShown),
+        0,
+      ),
       parked: this.#live.parked.length,
       rev: this.#rev,
     };
@@ -2437,6 +2612,9 @@ export class InkEngine {
   destroy(): void {
     if (this.#destroyed) return;
     this.#destroyed = true;
+    this.#closing.abort();
+    if (this.#backdropTimer !== undefined) clearTimeout(this.#backdropTimer);
+    this.#backdropTimer = undefined;
     for (const detach of this.#detach.splice(0)) detach();
     this.#tiles.destroy();
     this.#renderer.destroy();
