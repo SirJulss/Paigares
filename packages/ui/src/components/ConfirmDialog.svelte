@@ -74,7 +74,7 @@
 <style>
   dialog {
     width: min(calc(100vw - 2 * var(--space-16)), calc(var(--space-64) * 7));
-    border: 1px solid var(--border);
+    border: 1px solid var(--float-edge);
     border-radius: var(--radius-float);
     padding: var(--space-24);
     background: var(--surface-raised);

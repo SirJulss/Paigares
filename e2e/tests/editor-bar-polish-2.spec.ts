@@ -236,17 +236,20 @@ test.describe('dark, 800x1280', () => {
       .evaluate((el) => getComputedStyle(el).backgroundColor);
     const edge = (locator: Locator) =>
       locator.evaluate((el) => getComputedStyle(el).borderTopColor);
-    // The grid measured 1.31:1 on the paper, the old edge 1.25:1.
+    // The grid measured 1.31:1 on the paper, the hairline 1.25:1. The strong border (3:1) was the
+    // loudest line on the screen, so what floats has an edge between them (design round of
+    // 23 December 2026).
+    const quiet = 1.6;
     await page.locator('.bar [data-action="pen.main"]').click();
-    expect(contrast(await edge(page.getByRole('dialog')), paper)).toBeGreaterThanOrEqual(3);
+    expect(contrast(await edge(page.getByRole('dialog')), paper)).toBeGreaterThanOrEqual(quiet);
     await page.keyboard.press('Escape');
     await page.locator('[data-action="more.open"]').click();
-    expect(contrast(await edge(page.getByRole('menu')), paper)).toBeGreaterThanOrEqual(3);
+    expect(contrast(await edge(page.getByRole('menu')), paper)).toBeGreaterThanOrEqual(quiet);
     await page.keyboard.press('Escape');
     await page.keyboard.press('l');
     await lassoTop(page);
     const bar = page.locator('.selection[role="toolbar"]');
-    expect(contrast(await edge(bar), paper)).toBeGreaterThanOrEqual(3);
+    expect(contrast(await edge(bar), paper)).toBeGreaterThanOrEqual(quiet);
   });
 });
 
