@@ -18,6 +18,8 @@ use paigares_doc::{
 use paigares_model::ops::Event;
 use paigares_model::{ApiError, DocId};
 
+use paigares_sync::link::{decode_vv, encode_vv};
+
 use super::{Engine, IDENTITY_KEY, Identity, Loaded, internal, storage};
 use crate::backing::{DocMeta, Write};
 use crate::journal::{ALONE, Change, Journal, Slot};
@@ -97,7 +99,107 @@ impl Engine {
     }
 }
 
+/// Most versions worked out by loading a document that wait to be noted in the storage, before
+/// they are written on their own: an older database notes them in a few groups on its first
+/// connection, not one save per document.
+const UNNOTED_MAX: usize = 64;
+
+/// What `writes` do to the versions the storage has noted, per document: the version noted
+/// last, or `None` when the document was written (or deleted) after it.
+pub(super) fn version_effect(writes: &[Write]) -> HashMap<DocId, Option<VersionVector>> {
+    let mut effect = HashMap::new();
+    for w in writes {
+        match w {
+            Write::Create { doc, .. } | Write::Append { doc, .. } | Write::Delete { doc } => {
+                effect.insert(*doc, None);
+            }
+            Write::Version { doc, vv } => {
+                effect.insert(*doc, decode_vv(vv));
+            }
+            _ => {}
+        }
+    }
+    effect
+}
+
 impl Engine {
+    /// Reads the versions the storage has noted (at the start, and after the documents were
+    /// written again as a whole).
+    pub(super) fn read_versions(&mut self) -> Result<(), ApiError> {
+        self.versions = self
+            .backing
+            .versions()
+            .map_err(storage)?
+            .into_iter()
+            .filter(|(id, _)| self.catalogue.contains_key(id))
+            .filter_map(|(id, vv)| Some((id, decode_vv(&vv)?)))
+            .collect();
+        self.unnoted.clear();
+        Ok(())
+    }
+
+    /// Adds to the writes of a group the version of every document it appended to (`saved`),
+    /// read from the main replica, which holds exactly what the group stores; and the versions
+    /// worked out by loading a document that the storage has not noted yet.
+    pub(super) fn note_versions(&mut self, saved: &[DocId], writes: &mut Vec<Write>) {
+        if writes.is_empty() {
+            return;
+        }
+        let saved: BTreeSet<DocId> = saved.iter().copied().collect();
+        for doc in &saved {
+            // A deleted document is in neither.
+            if self.catalogue.contains_key(doc)
+                && let Some(loaded) = self.docs.get(doc)
+            {
+                writes.push(Write::Version {
+                    doc: *doc,
+                    vv: encode_vv(&loaded.doc.oplog_vv()),
+                });
+            }
+        }
+        for doc in self.unnoted.difference(&saved) {
+            if self.catalogue.contains_key(doc)
+                && let Some(vv) = self.versions.get(doc)
+            {
+                writes.push(Write::Version {
+                    doc: *doc,
+                    vv: encode_vv(vv),
+                });
+            }
+        }
+    }
+
+    /// The storage applied writes with this effect on its noted versions
+    /// ([`version_effect`]): memory follows.
+    pub(super) fn versions_saved(&mut self, effect: HashMap<DocId, Option<VersionVector>>) {
+        for (doc, vv) in effect {
+            self.unnoted.remove(&doc);
+            match vv {
+                Some(vv) => self.versions.insert(doc, vv),
+                None => self.versions.remove(&doc),
+            };
+        }
+    }
+
+    /// Writes the versions waiting in `unnoted`, on their own. A failure only leaves them
+    /// waiting.
+    fn flush_versions(&mut self) {
+        let writes: Vec<Write> = self
+            .unnoted
+            .iter()
+            .filter(|doc| self.catalogue.contains_key(doc))
+            .filter_map(|doc| {
+                Some(Write::Version {
+                    doc: *doc,
+                    vv: encode_vv(self.versions.get(doc)?),
+                })
+            })
+            .collect();
+        if writes.is_empty() || self.backing.apply(writes).is_ok() {
+            self.unnoted.clear();
+        }
+    }
+
     /// Every document held here.
     pub(crate) fn held(&self) -> Vec<DocId> {
         let mut ids: Vec<DocId> = self.catalogue.keys().copied().collect();
@@ -106,11 +208,42 @@ impl Engine {
     }
 
     /// The version of a document's main replica; `None` when it is not here.
+    ///
+    /// A document in memory answers itself. Any other answers from the version noted with its
+    /// last save, without being loaded: a connection joins every document held, and loading
+    /// each of a few hundred pages for it filled the memory far beyond the pages kept, so the
+    /// next stroke's save had to evict and fold them all (issue 55). Only a document the
+    /// storage has no version of (a database of an earlier build) is loaded, once, and not
+    /// kept; its version is noted from then on.
+    ///
+    /// Called between groups only, when the main replicas are what the storage holds.
     pub(crate) fn version(&mut self, doc: DocId) -> Option<VersionVector> {
         if !self.catalogue.contains_key(&doc) {
             return None;
         }
-        self.doc(doc).ok().map(|d| d.oplog_vv())
+        if let Some(vv) = self.versions.get(&doc) {
+            // The storage noted it with the document's last save, and memory holds the same.
+            return Some(vv.clone());
+        }
+        let vv = match self.docs.get(&doc) {
+            Some(loaded) => loaded.doc.oplog_vv(),
+            None => self.load_checked(doc).ok()?.oplog_vv(),
+        };
+        self.versions.insert(doc, vv.clone());
+        self.unnoted.insert(doc);
+        if self.unnoted.len() >= UNNOTED_MAX {
+            self.flush_versions();
+        }
+        Some(vv)
+    }
+
+    /// The main replica of a document for one look at it: from memory, or loaded and checked
+    /// without being kept there.
+    fn peek(&mut self, doc: DocId) -> Result<LoroDoc, ApiError> {
+        match self.docs.get(&doc) {
+            Some(loaded) => Ok(loaded.doc.clone()),
+            None => self.load_checked(doc),
+        }
     }
 
     /// What the holder of `since` lacks of `doc`.
@@ -119,7 +252,7 @@ impl Engine {
         doc: DocId,
         since: &VersionVector,
     ) -> Result<Vec<u8>, String> {
-        let d = self.doc(doc).map_err(|e| e.to_string())?;
+        let d = self.peek(doc).map_err(|e| e.to_string())?;
         d.export(ExportMode::updates(since))
             .map_err(|e| e.to_string())
     }
@@ -360,6 +493,10 @@ impl Engine {
                 data: doc.export(ExportMode::all_updates()).map_err(internal)?,
                 peer: doc.peer_id(),
                 at: now,
+            });
+            writes.push(Write::Version {
+                doc: *id,
+                vv: encode_vv(&doc.oplog_vv()),
             });
             writes.push(Engine::index_write(*id, *kind, *parent, doc));
             checked.insert(*id);

@@ -215,6 +215,12 @@ pub(crate) struct Engine {
     changed: BTreeSet<DocId>,
     /// Told after a group saved documents (`engine/sync.rs`).
     changed_hook: Option<Box<dyn Fn() + Send>>,
+    /// The version of documents as they are stored, for those the engine knows it of (noted
+    /// by the storage, or worked out since the start): what the sync connection is answered
+    /// without loading the document (`engine/sync.rs`).
+    versions: HashMap<DocId, VersionVector>,
+    /// Documents whose entry in `versions` the storage has not noted yet.
+    unnoted: BTreeSet<DocId>,
     /// The page each session reads, from `position.set`.
     reading: HashMap<SessionId, DocId>,
     /// Files the app's native side granted (`pdf.rs`).
@@ -323,6 +329,8 @@ impl Engine {
             save_failed: false,
             changed: BTreeSet::new(),
             changed_hook: None,
+            versions: HashMap::new(),
+            unnoted: BTreeSet::new(),
             reading: HashMap::new(),
             grants: pdf::Grants::new(),
             exports: export::Exports::default(),
@@ -337,6 +345,7 @@ impl Engine {
             }
             None => engine.first_start()?,
         }
+        engine.read_versions()?;
         // Both documents must load and pass their checks, or the core does not start.
         engine.doc(engine.library)?;
         engine.doc(engine.private)?;
@@ -503,6 +512,7 @@ impl Engine {
                 _ => None,
             })
             .collect();
+        self.note_versions(&saved, &mut batch.writes);
         let mut touched: Vec<DocId> = batch.touched.iter().copied().collect();
         touched.sort_unstable();
         let checked = self.index_changes(&touched, &mut batch.writes);
@@ -590,8 +600,16 @@ impl Engine {
     }
 
     /// Keeps at most `max_loaded_pages` pages in memory; the least recently used go first,
-    /// their update tail folded into one blob.
+    /// their update tail folded into one blob. The page a window is on stays: imports of the
+    /// sync connection use many pages in a row, and the page being written would otherwise
+    /// leave memory under the pen and be loaded again by the next stroke.
     fn evict(&mut self, events: &mut Vec<Event>) {
+        let open: HashSet<DocId> = self
+            .reading
+            .iter()
+            .filter(|(session, _)| self.sessions.contains_key(session))
+            .map(|(_, page)| *page)
+            .collect();
         let mut pages: Vec<(u64, DocId)> = self
             .docs
             .iter()
@@ -607,7 +625,12 @@ impl Engine {
         }
         pages.sort_unstable();
         let excess = pages.len() - self.opts.max_loaded_pages;
-        let gone: Vec<DocId> = pages.into_iter().take(excess).map(|(_, id)| id).collect();
+        let gone: Vec<DocId> = pages
+            .into_iter()
+            .map(|(_, id)| id)
+            .filter(|id| !open.contains(id))
+            .take(excess)
+            .collect();
         let tails: BTreeSet<DocId> = gone
             .iter()
             .copied()
@@ -615,10 +638,22 @@ impl Engine {
             .collect();
         self.compact(tails, events);
         for id in gone {
-            self.docs.remove(&id);
-            for s in self.sessions.values_mut() {
-                s.replicas.remove(&id);
-            }
+            self.unload(id);
+        }
+    }
+
+    /// Takes a document out of memory whose main replica is what the storage holds, and
+    /// keeps its version for the sync connection.
+    fn unload(&mut self, id: DocId) {
+        if let Some(loaded) = self.docs.remove(&id)
+            && self.catalogue.contains_key(&id)
+            && !self.versions.contains_key(&id)
+        {
+            self.versions.insert(id, loaded.doc.oplog_vv());
+            self.unnoted.insert(id);
+        }
+        for s in self.sessions.values_mut() {
+            s.replicas.remove(&id);
         }
     }
 

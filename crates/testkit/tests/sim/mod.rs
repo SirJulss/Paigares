@@ -723,6 +723,57 @@ impl Sim {
         );
     }
 
+    /// The versions a device names are those of what it stores. For every document it holds,
+    /// the version it answers the sync connection ([`Source::version`]) and the version its
+    /// storage noted, if any, are the version of the document read from the storage as a start
+    /// of the app reads it. A version that lags only makes the hub send something again; one
+    /// that is ahead would make the hub hold back a change the device lacks, and the device
+    /// keep back one the hub lacks.
+    pub fn check_versions(&mut self) -> Result<(), String> {
+        use paigares_core::Backing;
+        for (i, dev) in self.devices.iter_mut().enumerate() {
+            let mut backing = dev.backing.clone();
+            let noted: BTreeMap<DocId, Vec<u8>> = backing
+                .versions()
+                .map_err(|e| format!("device {i}: {e}"))?
+                .into_iter()
+                .collect();
+            for doc in dev.core.replicas().held() {
+                let stored = backing
+                    .load(doc)
+                    .map_err(|e| format!("device {i}: {e}"))?
+                    .ok_or_else(|| format!("device {i} holds {doc} without data"))?;
+                let d = LoroDoc::new();
+                for bytes in stored.snapshot.iter().chain(&stored.updates) {
+                    d.import(bytes)
+                        .map_err(|e| format!("device {i}: {doc} does not load: {e}"))?;
+                }
+                let is = d.oplog_vv();
+                if let Some(vv) = noted.get(&doc)
+                    && paigares_sync::link::decode_vv(vv).as_ref() != Some(&is)
+                {
+                    return Err(format!(
+                        "device {i}: the version noted for {doc} is not that of what is stored"
+                    ));
+                }
+                if dev.core.replicas().version(doc).as_ref() != Some(&is) {
+                    return Err(format!(
+                        "device {i}: the version answered for {doc} is not that of what is stored"
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The device's app is one of before the versions were noted: its storage has none, and
+    /// the process starts again on it.
+    pub fn as_an_earlier_build(&mut self, d: usize) {
+        self.disconnect(d);
+        self.devices[d].backing.forget_versions();
+        self.restart_device(d);
+    }
+
     /// The documents a library reaches: its courses and their pages.
     pub fn reachable(&mut self) -> BTreeSet<DocId> {
         let mut out = BTreeSet::new();

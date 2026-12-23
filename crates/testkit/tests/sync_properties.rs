@@ -150,6 +150,9 @@ enum Op {
         d: u8,
         after: u8,
     },
+    /// The device's storage is one of before the versions of documents were noted (issue 55),
+    /// and the app starts on it.
+    EarlierBuild(u8),
 }
 
 fn op() -> impl Strategy<Value = Op> {
@@ -179,6 +182,7 @@ fn op() -> impl Strategy<Value = Op> {
         1 => Just(Op::Backup),
         1 => Just(Op::RestoreBackup),
         4 => (d(), 0u8..40).prop_map(|(d, after)| Op::Bounce { d, after }),
+        1 => d().prop_map(Op::EarlierBuild),
     ]
 }
 
@@ -190,6 +194,12 @@ struct Case {
     knobs: Knobs,
     /// Strokes each later device writes in a course of its own before it is paired.
     before_pairing: u8,
+    /// Pages the first device holds before the others connect: with more of them than a
+    /// device keeps in memory, the commands below meet a library that is partly synced, and
+    /// every reconnect has pages to name that are not loaded (issue 55).
+    library: u8,
+    /// Deliveries before the commands start: how far the library got.
+    synced: u16,
     ops: Vec<Op>,
 }
 
@@ -220,16 +230,22 @@ fn case() -> impl Strategy<Value = Case> {
         (0u8..30, 0u8..30, 0u8..200),
         knobs(),
         prop_oneof![3 => Just(0u8), 1 => 1u8..6],
+        prop_oneof![1 => Just(0u8), 1 => 6u8..40],
+        0u16..600,
         proptest::collection::vec(op(), 1..40),
     )
-        .prop_map(|(seed, skews, faults, knobs, before_pairing, ops)| Case {
-            seed,
-            skews,
-            faults,
-            knobs,
-            before_pairing,
-            ops,
-        })
+        .prop_map(
+            |(seed, skews, faults, knobs, before_pairing, library, synced, ops)| Case {
+                seed,
+                skews,
+                faults,
+                knobs,
+                before_pairing,
+                library,
+                synced,
+                ops,
+            },
+        )
 }
 
 fn faults(f: (u8, u8, u8)) -> Faults {
@@ -464,6 +480,7 @@ fn run(sim: &mut Sim, model: &mut Model, op: &Op) {
             sim.disconnect(dev(d));
         }
         Op::RestoreBackup => sim.restore_backup(),
+        Op::EarlierBuild(d) => sim.as_an_earlier_build(dev(d)),
         Op::Crash(d) => {
             // A kill between write steps: the next save fails, then the process is gone.
             let d = dev(d);
@@ -656,14 +673,25 @@ fn run_sim(c: &Case) -> Result<Sim, String> {
         }
         sim.pair(d);
     }
+    if c.library > 0 {
+        run(&mut sim, &mut model, &Op::Course(0));
+        for _ in 1..c.library {
+            run(&mut sim, &mut model, &Op::AddPage { d: 0, section: 0 });
+        }
+    }
     for d in 0..sim.devices.len() {
         sim.connect(d);
     }
+    sim.pump(usize::from(c.synced));
+    sim.check_versions()?;
     for op in &c.ops {
         run(&mut sim, &mut model, op);
+        sim.check_versions()?;
     }
     sim.settle();
+    sim.check_versions()?;
     check(&mut sim, &model)?;
+    sim.check_versions()?;
     Ok(sim)
 }
 
@@ -840,6 +868,8 @@ fn a_lost_doc_changed_is_found_by_the_next_ping() {
         faults: (5, 3, 22),
         knobs: Knobs::default(),
         before_pairing: 0,
+        library: 0,
+        synced: 0,
         ops: vec![
             Op::Section { d: 0, course: 0 },
             Op::Course(70),
@@ -865,6 +895,8 @@ fn an_undone_course_stays_gone_on_its_device() {
         faults: (0, 0, 0),
         knobs: Knobs::default(),
         before_pairing: 0,
+        library: 0,
+        synced: 0,
         ops: vec![
             Op::Course(34),
             Op::Undo(79),
@@ -1062,6 +1094,8 @@ fn the_knobs_reach_the_rare_paths() {
         faults: (0, 0, 0),
         knobs: Knobs::default(),
         before_pairing: 0,
+        library: 0,
+        synced: 0,
         ops,
     };
     let with = |knobs: Knobs, before_pairing: u8| {
@@ -1125,6 +1159,8 @@ fn the_knobs_reach_the_rare_paths() {
     assert!(paced.get("paced").is_some_and(|n| *n > 0), "{paced:?}");
     let paired = run_sim(&Case {
         before_pairing: 4,
+        library: 0,
+        synced: 0,
         ..base.clone()
     })
     .unwrap();
@@ -1144,6 +1180,8 @@ fn a_late_rejection_is_cleared_by_a_restart() {
             ..Knobs::default()
         },
         before_pairing: 0,
+        library: 0,
+        synced: 0,
         ops: vec![Op::Pump(30)],
     };
     run_case(&c).unwrap();
@@ -1164,6 +1202,8 @@ fn a_page_asked_twice_is_not_counted_from_both_answers() {
             ..Knobs::default()
         },
         before_pairing: 1,
+        library: 0,
+        synced: 0,
         ops: vec![
             Op::Section { d: 27, course: 47 },
             Op::Bounce { d: 0, after: 5 },
@@ -1192,6 +1232,8 @@ fn a_course_undone_during_a_change_round_does_not_hold_it_open() {
             ..Knobs::default()
         },
         before_pairing: 0,
+        library: 0,
+        synced: 0,
         ops: vec![
             Op::Add {
                 d: 25,
@@ -1295,6 +1337,8 @@ fn a_restored_hub_forgets_the_batches_after_its_backup() {
             slow_ms: 0,
         },
         before_pairing: 1,
+        library: 0,
+        synced: 0,
         ops: vec![
             Op::Backup,
             Op::Pump(128),
