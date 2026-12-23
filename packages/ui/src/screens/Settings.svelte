@@ -1,11 +1,11 @@
 <!--
   Einstellungen (docs/screens/settings.md). Pattern 5, Settings: one column of sections, every
-  control saves itself (ui-ux-form: toggles take effect at once), a failure shows under its
-  control and the old value stays. Darstellung, Sprache, Schreiben, and since Test 2 Heimserver
-  (a component of its own).
+  control saves itself (ui-ux-form: toggles take effect at once); a refused change shows under its
+  control, which goes back to its stored value (AppState.setPrefs). Darstellung, Sprache,
+  Schreiben with Handschrift lesen (Test 3), and since Test 2 Heimserver (a component of its own).
 -->
 <script lang="ts">
-  import type { Highlighter, Pen, PrefsSet } from '@paigares/api';
+  import type { Highlighter, Pen, PrefsSet, ReaderStatus } from '@paigares/api';
   import { m } from '@paigares/i18n/messages';
   import { onMount, tick } from 'svelte';
   import themeIndex from 'virtual:paigares/themes';
@@ -21,6 +21,7 @@
   import Switch from '../components/Switch.svelte';
   import { app } from '../lib/app.svelte';
   import { inTauri } from '../lib/connect';
+  import { formatBytes } from '../lib/format';
   import type { Locale } from '../lib/locale';
   import {
     dotColour,
@@ -117,6 +118,32 @@
     void app.loadPrefs();
   }
 
+  /** Who reads the handwriting now (`reader.status`, then `reader_changed`). */
+  let reader: ReaderStatus | undefined = $state.raw();
+  const readerLine = $derived.by(() => {
+    switch (reader?.state) {
+      case 'ready':
+        return reader.server
+          ? m.reader_ready_server({ model: reader.model })
+          : m.reader_ready({ model: reader.model });
+      case 'no_model':
+        return m.reader_no_model({ model: reader.model, size: formatBytes(reader.size, locale) });
+      case 'downloading':
+        return m.typeset_model_loading({
+          done: formatBytes(reader.done, locale),
+          size: formatBytes(reader.size, locale),
+        });
+      case 'starting':
+        return m.reader_starting();
+      case 'offline':
+        return m.typeset_server_offline();
+      case 'off':
+        return m.reader_nobody();
+      default:
+        return '';
+    }
+  });
+
   // Escape on the open row or inside its pen editor folds it and returns focus to its row.
   function foldOnEscape(event: KeyboardEvent) {
     if (event.key !== 'Escape' || editing === undefined) return;
@@ -132,7 +159,25 @@
 
   onMount(() => {
     if (!app.prefs && app.prefsFailed) retry();
-    return provide('nav.back', () => router.back());
+    // The line under Handschrift lesen: what the core says is newer than an answer on its way.
+    let told = false;
+    const quiet = app.core.events([{ topic: 'reader' }], (event) => {
+      if (event.type !== 'reader_changed') return;
+      told = true;
+      reader = event.status;
+    });
+    app.core.call('reader.status', {}).then(
+      (status) => {
+        if (!told) reader = status;
+      },
+      // Without an answer the row keeps its choice and says nothing about the reader.
+      () => {},
+    );
+    const back = provide('nav.back', () => router.back());
+    return () => {
+      quiet();
+      back();
+    };
   });
 </script>
 
@@ -228,7 +273,6 @@
       <Segmented
         label={m.settings_language()}
         hideLabel
-        describedby="{uid}-language-hint"
         options={[
           { value: 'system', label: m.language_system() },
           { value: 'de', label: m.language_de() },
@@ -237,14 +281,13 @@
         value={prefs.language}
         onchange={(language) => void set('language', { language })}
       />
-      <p class="hint" id="{uid}-language-hint">{m.language_hint()}</p>
       {@render error('language')}
     </section>
 
     <section class="section" aria-labelledby="{uid}-writing">
       <h2 id="{uid}-writing">{m.settings_writing()}</h2>
 
-      <ul class="pens">
+      <ul class="screen-frame pens">
         {#each writingRows as row, i (i)}
           <li>
             <button
@@ -354,6 +397,26 @@
           {@render error('helper')}
         </div>
       {/if}
+
+      <!-- Who sets the handwriting in LaTeX (docs/api/test3.md §5). The Reinschrift panel leads
+           here while nobody reads, so the group has a fixed id and takes focus. Heimserver is
+           left out: this version answers it with "off". -->
+      <div class="field">
+        <Segmented
+          id="reading"
+          label={m.settings_reader()}
+          describedby="{uid}-reader-line"
+          options={[
+            { value: 'auto', label: m.reader_auto() },
+            { value: 'device', label: m.device_this() },
+            { value: 'off', label: m.reader_off() },
+          ]}
+          value={prefs.reader}
+          onchange={(reader) => void set('reader', { reader })}
+        />
+        <p class="hint reader" id="{uid}-reader-line" aria-live="polite">{readerLine}</p>
+        {@render error('reader')}
+      </div>
     </section>
 
     <!-- Heimserver: its own data (the status and the devices), so it loads by itself and a
@@ -363,9 +426,9 @@
     <!-- page.loading: the header stays usable; the skeleton appears after 100 ms (CSS delay, no
          timer) and takes the ready layout, so nothing moves when the preferences arrive (bar
          round of 20 December 2026): Darstellung with its segmented control at its real width
-         (the real names, unseen) over one theme field, Sprache with its control and hint,
-         Schreiben with the two rows Stift and Textmarker. A named section
-         is a region, so its name is allowed (axe aria-prohibited-attr). -->
+         (the real names, unseen) over one theme field, Sprache with its control, Schreiben with
+         the two rows Stift and Textmarker. A named section is a region, so its name is allowed
+         (axe aria-prohibited-attr). -->
     <section class="loading" aria-busy="true" aria-label={m.settings_title()}>
       <div class="section" aria-hidden="true">
         <span class="sk-line sk-h2"><span></span></span>
@@ -386,11 +449,10 @@
           <span>{m.language_de()}</span>
           <span>{m.language_en()}</span>
         </span>
-        <span class="sk-line sk-hint"><span></span></span>
       </div>
       <div class="section" aria-hidden="true">
         <span class="sk-line sk-h2"><span></span></span>
-        <span class="pens sk-rows">
+        <span class="screen-frame pens sk-rows">
           <span class="sk-row"><span></span><span></span></span>
           <span class="sk-row"><span></span><span></span></span>
         </span>
@@ -448,6 +510,11 @@
 
   .field > :global(* + *) {
     margin-top: var(--space-8);
+  }
+
+  /* The line keeps its height until the core has answered, so nothing below it moves. */
+  .reader {
+    min-height: var(--type-secondary-line);
   }
 
   .error {
@@ -545,15 +612,14 @@
     transform: rotate(90deg);
   }
 
+  /* The card is the lists' own frame (base.css), the same as Heimserver's; the section sets its
+     distance to the heading. */
   .pens {
     display: grid;
-    margin: 0;
+    margin-inline: 0;
+    margin-bottom: 0;
     padding: 0;
     list-style: none;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-float);
-    background: var(--surface);
-    overflow: hidden;
   }
 
   .pens li + li {
@@ -568,7 +634,8 @@
     min-height: var(--row-two-line);
     margin: 0;
     border: 0;
-    padding: var(--space-8) var(--space-16);
+    /* The arrow stands on the edge of the theme fields' and Heimserver's arrows. */
+    padding: var(--space-8) var(--space-8) var(--space-8) var(--space-16);
     background: none;
     color: var(--text);
     text-align: start;
@@ -643,6 +710,14 @@
     max-width: 65ch;
   }
 
+  /* On a phone both labels wrap: the two settings need more room between them than their own
+     lines have. */
+  @media (max-width: 599px) {
+    .rows {
+      gap: var(--space-16);
+    }
+  }
+
   .load-error {
     margin-top: var(--space-32);
   }
@@ -676,7 +751,7 @@
     display: block;
     height: var(--space-12);
     border-radius: var(--radius-control);
-    background: var(--border);
+    background: var(--skeleton);
   }
 
   .sk-h2 {
@@ -696,14 +771,6 @@
     width: calc(var(--space-64) * 1.5);
   }
 
-  .sk-hint {
-    height: var(--type-secondary-line);
-  }
-
-  .sk-hint > span {
-    width: min(100%, calc(var(--space-64) * 5.5));
-  }
-
   /* A segmented control at its real width: the real names in the real type and padding, unseen,
      inside the frame's 1 px. */
   .sk-segments {
@@ -711,7 +778,7 @@
     max-width: 100%;
     border: 1px solid transparent;
     border-radius: var(--radius-control);
-    background: var(--border);
+    background: var(--skeleton);
     color: transparent;
   }
 
@@ -728,7 +795,7 @@
     display: block;
     height: var(--size-target);
     border-radius: var(--radius-control);
-    background: var(--border);
+    background: var(--skeleton);
   }
 
   .sk-row {

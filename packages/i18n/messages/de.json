@@ -7,6 +7,7 @@
   "action_close": "Schließen",
   "action_colour": "Farbe",
   "action_contents": "Inhalt",
+  "action_continue_notes": "Weiterschreiben",
   "action_copy": "Kopieren",
   "action_copy_details": "Details kopieren",
   "action_course_create": "Kurs anlegen",
@@ -31,7 +32,7 @@
   "action_insert": "Hinzufügen",
   "action_insert_menu": "Hinzufügen…",
   "action_invite": "Einladen",
-  "action_lecture_start": "Vorlesung starten",
+  "action_lecture_new": "Neue Vorlesung",
   "action_lecture_trash": "Vorlesung in den Papierkorb",
   "action_lectures_newer": "Neuere zeigen",
   "action_lectures_older": "Ältere zeigen",
@@ -167,7 +168,7 @@
   "error_pdf_not_pdf_body": "Paigares importiert hier nur PDFs.",
   "error_pdf_save": "Paigares konnte die Seiten nicht speichern. Es wurde nichts hinzugefügt.",
   "error_pdf_save_way": "Gib Speicher frei und versuche es erneut.",
-  "error_pdf_too_large": "Die PDF ist zu groß",
+  "error_pdf_too_large": "Die PDF ist zu groß.",
   "error_pdf_too_large_pages": "Die PDF hat {pages} Seiten, erlaubt sind {limit}.",
   "error_pdf_too_large_size": "Die PDF hat {size}, erlaubt sind {limit}.",
   "error_pdf_too_large_way": "Teile die PDF in kleinere Dateien.",
@@ -213,7 +214,6 @@
   "kbd_shift": "Umschalt",
   "language_de": "Deutsch",
   "language_en": "English",
-  "language_hint": "Paigares lädt neu, sobald du die Sprache wechselst.",
   "language_system": "System",
   "lecture_meta": [
     {
@@ -226,16 +226,6 @@
     }
   ],
   "lecture_page_open": "Seite {page} von Vorlesung {lecture}",
-  "library_count": [
-    {
-      "declarations": ["input count", "local countPlural = count: plural"],
-      "selectors": ["countPlural"],
-      "match": {
-        "countPlural=one": "{count} Kurs",
-        "countPlural=other": "{count} Kurse"
-      }
-    }
-  ],
   "library_empty_body": "Lege für jede Vorlesungsreihe einen Kurs an.",
   "library_empty_local": "Deine Notizen werden auf diesem Gerät gespeichert.",
   "library_empty_title": "Noch keine Kurse",
@@ -337,12 +327,11 @@
   "pdf_choose_course_title": "In welchen Kurs?",
   "pdf_drop_course": "PDF hier ablegen: neue Vorlesung",
   "pdf_drop_lecture": "PDF hier ablegen: in Vorlesung {number}",
-  "pdf_drop_library": "PDF hier ablegen",
+  "pdf_drop_library": "PDF hier ablegen, dann Kurs wählen",
   "pdf_import_label": "PDF-Import",
   "pdf_no_text": "Die PDF enthält keinen Text. Die Suche findet darin nichts.",
   "pdf_opening": "PDF wird geöffnet",
   "pdf_progress": "Seite {done} von {total}",
-  "pen_pressure_note": "Der Füller reagiert auf Druck.",
   "pen_summary": "{tool}, {colour}",
   "pen_type": "Stiftart",
   "pen_width": "Breite",
@@ -365,6 +354,13 @@
     }
   ],
   "purge_title": "„{name}“ endgültig löschen?",
+  "reader_auto": "Automatisch",
+  "reader_nobody": "Deine Handschrift wird nicht gelesen.",
+  "reader_no_model": "Zum Lesen fehlt das Modell {model} ({size}).",
+  "reader_off": "Aus",
+  "reader_ready": "Dieses Gerät liest mit {model}.",
+  "reader_ready_server": "Der Heimserver liest mit {model}.",
+  "reader_starting": "Das Modell startet.",
   "reading_pending": "Wird gelesen …",
   "reading_unsure": "Lesart unsicher",
   "review_count": [
@@ -400,6 +396,7 @@
   "settings_language": "Sprache",
   "settings_load_error": "Deine Notizen sind auf diesem Gerät sicher.",
   "settings_pen_helper": "Linux-Stifthelfer",
+  "settings_reader": "Handschrift lesen",
   "settings_save_error": "Die Einstellung ließ sich nicht speichern. Versuche es erneut.",
   "settings_title": "Einstellungen",
   "settings_writing": "Schreiben",
@@ -431,8 +428,8 @@
       "declarations": ["input count", "input number", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "{count} Seite in Vorlesung {number}",
-        "countPlural=other": "{count} Seiten in Vorlesung {number}"
+        "countPlural=one": "{count} Seite eingefügt",
+        "countPlural=other": "{count} Seiten eingefügt"
       }
     }
   ],
@@ -570,17 +567,18 @@
   "block_type_code": "Code",
   "action_export": "Exportieren…",
   "export_title": "{section} exportieren",
+  "export_title_loading": "Exportieren",
   "export_format": "Format",
   "export_study_pdf": "Lern-PDF",
-  "export_study_pdf_hint": "Reinschrift mit Gliederung. Ungeprüftes erscheint als Handschrift.",
+  "export_study_pdf_hint": "Reinschrift mit Gliederung.",
   "export_ink_pdf": "Handschrift-PDF",
   "export_ink_pdf_hint": "Deine Tinte auf dem Papier, Folien darunter.",
   "export_png": "Bild (PNG)",
   "export_png_hint": "Eine Bilddatei pro Seite.",
   "export_latex": "LaTeX-Projekt",
-  "export_latex_hint": "ZIP mit den LaTeX-Dateien, kompiliert auf Overleaf.",
+  "export_latex_hint": "ZIP mit LaTeX-Dateien für Overleaf.",
   "export_pages": "Seiten",
-  "export_all": "Alles exportieren",
+  "export_all": "Alle Seiten",
   "export_empty": "In {section} steht noch nichts. Schreib zuerst etwas, dann kannst du sie exportieren.",
   "export_count": [
     {
@@ -592,7 +590,6 @@
       }
     }
   ],
-  "export_page_selected": "Seite {number}, ausgewählt",
   "export_none_selected": "Wähle mindestens eine Seite.",
   "export_unchecked": [
     {
@@ -618,7 +615,6 @@
   "action_export_latex": "LaTeX-Projekt exportieren",
   "export_progress_title": "{section} exportieren",
   "export_progress": "Seite {done} von {total}",
-  "export_starting": "Export startet",
   "toast_export_pdf": "PDF gespeichert: {name}",
   "toast_export_png": [
     {
@@ -655,5 +651,18 @@
   "export_file_pages": "{stem}, Seiten",
   "export_file_latex": "{stem}, LaTeX",
   "action_typeset_check": "Lesarten prüfen",
-  "error_export_running": "Es läuft schon ein Export. Warte, bis er fertig ist."
+  "error_export_running": "Es läuft schon ein Export. Warte, bis er fertig ist.",
+  "action_lecture_start": "Vorlesung starten",
+  "language_hint": "Paigares lädt neu, sobald du die Sprache wechselst.",
+  "library_count": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} Kurs",
+        "countPlural=other": "{count} Kurse"
+      }
+    }
+  ],
+  "pen_pressure_note": "Der Füller reagiert auf Druck."
 }
