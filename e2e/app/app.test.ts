@@ -845,3 +845,87 @@ test('a PDF chosen in the editor becomes slides that are drawn, also after a res
     });
   });
 });
+
+// The core reads no PDF: an exported slide is a picture only when the window hears the job ask
+// for it, draws it with pdf.js in WebKitGTK and hands it over (docs/api/test3.md §3). The core
+// draws a grey frame otherwise.
+test('an exported page shows its slide, drawn by the window', async () => {
+  await withDataDir(async (dir) => {
+    const pdf = join(dir, 'Folien.pdf');
+    writeFileSync(pdf, slidePdf(3));
+    const app = await App.start(dir, { PAIGARES_TEST_PDF: pdf });
+    try {
+      const at = await createCourse(app, COURSE);
+      await app.act('insert.sheet');
+      await waitFor(
+        'three slide pages in the core',
+        () => app.core<SlideList>('page.list', { course: at.course, section: at.section }),
+        (l) => l.pages.length === 3 && l.pages.every((p) => p.background),
+        30_000,
+      );
+      await app.core('prefs.set', { export_format: 'png' });
+      // The save dialog is the system's, which a test cannot press: its answer is a file in
+      // memory, as in the web UI, and the file that would go to the download is kept here.
+      await app.session.execute(
+        `const send = window.fetch;
+         window.fetch = function (input, init) {
+           const url = String(input instanceof Request ? input.url : input);
+           if (url === 'ipc://localhost/call' && String(init?.body).includes('"export.choose"')) {
+             const { name } = JSON.parse(init.body).args;
+             const file = name + '.png';
+             const answer = { choice: 'target', target: { kind: 'memory', name: file }, name: file };
+             return Promise.resolve(new Response(JSON.stringify(answer), {
+               headers: { 'Tauri-Response': 'ok', 'Content-Type': 'application/json' },
+             }));
+           }
+           return send.call(this, input, init);
+         };
+         const url = URL.createObjectURL;
+         URL.createObjectURL = function (blob) { window.__exported = blob; return url.call(this, blob); };
+         HTMLAnchorElement.prototype.click = function () {};
+         return true;`,
+      );
+      await app.act('more.open');
+      await app.act('export.open');
+      // One page is one PNG: the second and the third are left out.
+      await waitFor(
+        'the pages to choose from',
+        () =>
+          app.session.execute<number>(
+            `const pages = document.querySelectorAll('dialog [data-thumb]');
+             if (pages.length === 3) for (const p of [pages[1], pages[2]])
+               if (p.getAttribute('aria-checked') === 'true') p.click();
+             return pages.length;`,
+          ),
+        (n) => n === 3,
+      );
+      await app.act('export.run');
+      const base64 = await waitFor(
+        'the exported file',
+        () =>
+          app.session.executeAsync<string>(
+            `if (!window.__exported) return '';
+             const reader = new FileReader();
+             await new Promise((done) => { reader.onload = done; reader.readAsDataURL(window.__exported); });
+             return String(reader.result).split(',')[1];`,
+          ),
+        (file) => file !== '',
+        30_000,
+      );
+      const png = Buffer.from(base64 ?? '', 'base64');
+      writeFileSync(join(SHOTS, '11-an-exported-slide.png'), png);
+      assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [1654, 2339]);
+      // The band at the top of a demo slide, as in `slideDrawn`; a frame is grey and white.
+      const [r, g, b] = pngPixel(png, 827, 20);
+      assert.ok(g - r > 40 && b - r > 35 && Math.abs(g - b) < 30, `the band is ${r}, ${g}, ${b}`);
+      await waitFor(
+        'the message of the export',
+        () =>
+          app.session.execute<string>(`return document.querySelector('.toast')?.innerText ?? '';`),
+        (text) => text.includes('Image saved'),
+      );
+    } finally {
+      await app.stop();
+    }
+  });
+});
