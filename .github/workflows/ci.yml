@@ -414,7 +414,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     # 40 minutes on a pull request: a changed Cargo.lock builds its new crates without the cache
     # of main (Typst on Windows and macOS takes more than 20 minutes).
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 40 || 45 }}
+    # The Intel Mac is slow: without the cache its test programs alone took more than 27 minutes,
+    # so every run ended at the limit and none ever saved a cache (23 December 2026).
+    timeout-minutes: ${{ startsWith(matrix.os, 'macos') && 75 || github.event_name == 'pull_request' && 40 || 45 }}
     outputs:
       ran: ${{ steps.gate.outputs.run }}
     defaults:
@@ -440,6 +442,12 @@ jobs:
           rustup toolchain install --no-self-update
           rustup target add wasm32-unknown-unknown
           rustc --version
+
+      # Before the cache, whose key counts the CARGO_ variables. The tests need no debug info, and
+      # writing and linking it is most of the time on this runner.
+      - name: No debug info on macOS
+        if: steps.gate.outputs.run == 'true' && runner.os == 'macOS'
+        run: echo "CARGO_PROFILE_DEV_DEBUG=0" >>"$GITHUB_ENV"
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         if: steps.gate.outputs.run == 'true'
