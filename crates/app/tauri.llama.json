@@ -1,0 +1,19 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "resources": {
+      "../../target/llama-server/": "llama/"
+    },
+    "linux": {
+      "deb": {
+        "depends": ["libstdc++6 (>= 11)", "libgcc-s1", "curl"]
+      },
+      "rpm": {
+        "depends": ["libstdc++.so.6()(64bit)", "libgcc_s.so.1()(64bit)", "curl"]
+      },
+      "pacman": {
+        "depends": ["gcc-libs", "curl"]
+      }
+    }
+  }
+}
