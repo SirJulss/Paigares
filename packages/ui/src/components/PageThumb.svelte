@@ -219,7 +219,6 @@
 
   .sheet,
   .edge {
-    border: 1px solid var(--paper-edge);
     border-radius: var(--radius-paper);
     background: var(--paper);
   }
@@ -229,6 +228,22 @@
     display: block;
     aspect-ratio: 210 / 297;
     overflow: hidden;
+  }
+
+  /* One frame, before and after the picture arrives: the picture brings the page's own edge as
+     its outermost line, and the sheet's lies exactly on it (round of 23 December 2026: a border
+     around the picture made two). */
+  .sheet::after,
+  .edge {
+    border: 1px solid var(--sheet-edge, var(--paper-edge));
+  }
+
+  .sheet::after {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    content: '';
+    pointer-events: none;
   }
 
   /* Each edge is the sheet's outline, --space-4 further right and down; nothing else marks it. */
@@ -257,9 +272,12 @@
     visibility: visible;
   }
 
-  /* Loading: surface, not paper; no pattern, no edges, no shimmer. */
+  /* Loading: a skeleton, not paper; no pattern, no edges, no shimmer. */
   .loading .sheet {
-    border-color: var(--border);
-    background: var(--surface);
+    background: var(--skeleton);
+  }
+
+  .loading .sheet::after {
+    content: none;
   }
 </style>

@@ -1,7 +1,7 @@
 // The Kurs screen after loop 1 of the fresh beauty round (docs/screens/course.md,
 // scratchpad loop 1): the phone's name at H2 size and the grid on the screen margin, the stacked
 // sheet of the newest row named as a range (replaced in loop 2), the newest lecture's caption as a section header, the
-// trash entry in the normal text colour (E1), more room under the sticky header, and a rename that
+// trash entry in the normal text colour (E1), and a rename that
 // keeps its height when the field is empty.
 
 import { expect, test, type Page } from '@playwright/test';
@@ -107,19 +107,37 @@ for (const { width, height, touch } of [
   });
 }
 
-for (const { width, height } of [
-  { width: 800, height: 1280 },
-  { width: 1280, height: 800 },
+// Round of 23 December 2026: the name stood 8 to 24 px lower than the titles of the Bibliothek and
+// the Einstellungen, and the line under it 8 px away.
+for (const { width, height, touch } of [
+  { width: 412, height: 915, touch: true },
+  { width: 800, height: 1280, touch: true },
+  { width: 1280, height: 800, touch: false },
 ]) {
-  test.describe(`Kurs sticky header at ${width} × ${height}`, () => {
-    test.use({ locale: 'de-DE', viewport: { width, height } });
+  test.describe(`Kurs header at ${width} × ${height}`, () => {
+    test.use({ locale: 'de-DE', viewport: { width, height }, hasTouch: touch });
 
-    test('the sticky header leaves --space-16 under its controls', async ({ page }) => {
+    test('the header is as high as in the Bibliothek, the count close under the name', async ({
+      page,
+    }) => {
+      await page.goto('/?mock=demo');
+      await expect(page.locator('.screen-row').first()).toBeVisible();
+      const middle = async () => {
+        const h1 = await page.getByRole('heading', { level: 1 }).boundingBox();
+        return (h1?.y ?? 0) + (h1?.height ?? 0) / 2;
+      };
+      const library = await middle();
+      const top = await page.locator('.screen-header').boundingBox();
       await openCourse(page);
-      const header = await page.locator('.screen-header').boundingBox();
-      const button = await page.locator('[data-action="lecture.start"]').boundingBox();
-      const bottom = (header?.y ?? 0) + (header?.height ?? 0);
-      expect(bottom - ((button?.y ?? 0) + (button?.height ?? 0))).toBeGreaterThanOrEqual(16);
+      expect(Math.abs((await middle()) - library)).toBeLessThanOrEqual(1);
+      // Medium and expanded: one more pixel for the hairline of the scrolled header.
+      const own = (await page.locator('.screen-header').boundingBox())?.height ?? 0;
+      expect(Math.abs(own - (top?.height ?? 0))).toBeLessThanOrEqual(1);
+      const meta = page.locator('p.meta');
+      await expect(meta).toHaveText('8 Vorlesungen');
+      const h1 = await page.getByRole('heading', { level: 1 }).boundingBox();
+      const line = await meta.boundingBox();
+      expect((line?.y ?? 0) - ((h1?.y ?? 0) + (h1?.height ?? 0))).toBeLessThanOrEqual(12);
     });
   });
 }

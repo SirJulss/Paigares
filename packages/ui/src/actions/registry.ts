@@ -636,7 +636,32 @@ export const REGISTRY: readonly Action[] = [
     // The primary action: in the header, on phones at the foot of the screen in thumb reach. It
     // keeps that place in the empty lecture list too, so it never jumps between states.
     placement: { c: 'content', m: 'header', e: 'header' },
-    visibleWhen: (ctx) => ctx.screen === 'course' && !ctx.readOnly,
+    visibleWhen: (ctx) => ctx.screen === 'course' && !ctx.readOnly && !ctx.today,
+  }),
+  action({
+    // Mitschreiben's place when the newest lecture is from today (design round of 23 December
+    // 2026): it opens that lecture where the writing stopped. Before, a second press started an
+    // empty lecture.
+    id: 'lecture.continue',
+    label: both(m.action_continue_notes, {}),
+    icon: 'notebook-pen',
+    shortcut: 'N',
+    scope: 'course',
+    frequency: 'L',
+    priority: 1,
+    placement: { c: 'content', m: 'header', e: 'header' },
+    visibleWhen: (ctx) => ctx.screen === 'course' && !ctx.readOnly && ctx.today === true,
+  }),
+  action({
+    // A second lecture on the same day; on every other day that is Mitschreiben.
+    id: 'lecture.new',
+    label: both(m.action_lecture_new, {}),
+    icon: 'notebook-pen',
+    scope: 'course',
+    frequency: 'R',
+    priority: 4,
+    placement: everywhere('menu'),
+    visibleWhen: (ctx) => ctx.screen === 'course' && !ctx.readOnly && ctx.today === true,
   }),
   action({
     id: 'course.rename',

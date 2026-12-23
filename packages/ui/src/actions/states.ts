@@ -30,6 +30,10 @@ export const REST_STATES: readonly RestState[] = widths.flatMap((width) => [
   { name: `Bibliothek, ${names[width]}`, ctx: { screen: 'library', width } },
   { name: `Kurs, ${names[width]}`, ctx: { screen: 'course', width } },
   {
+    name: `Kurs, Vorlesung von heute, ${names[width]}`,
+    ctx: { screen: 'course', width, today: true },
+  },
+  {
     name: `Vorlesung, ${names[width]}`,
     ctx: { screen: 'editor', width, canRedo: true, hasClipboard: true },
   },
