@@ -59,10 +59,11 @@ for (const size of sizes) {
       // Fresh round, loop 2: one top offset for the form on both paths, on every size.
       expect(first.field?.y).toBeCloseTo(fromMenu.field?.y ?? -1, 0);
       // Kurs anlegen and Abbrechen stand directly under the field, at the first start with the
-      // example between them (round of 23 December 2026: on the phone they were at the foot).
+      // example between them (round of 23 December 2026: on the phone they were at the foot). The
+      // line between them is the place of an error, so the form keeps its height when one comes.
       const gap = (b: typeof first) =>
         (b.submit?.y ?? 0) - ((b.field?.y ?? 0) + (b.field?.height ?? 0));
-      expect(gap(fromMenu)).toBeLessThanOrEqual(24);
+      expect(gap(fromMenu)).toBeLessThanOrEqual(40);
       expect(gap(first)).toBeLessThanOrEqual(56);
       const cancel = await page.getByRole('button', { name: 'Abbrechen' }).boundingBox();
       expect(cancel?.y).toBeCloseTo(fromMenu.submit?.y ?? -1, 0);

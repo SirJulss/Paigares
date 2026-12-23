@@ -274,3 +274,21 @@ test.describe('light, 800x1280', () => {
     expect(style.shadow).not.toBe('none');
   });
 });
+
+// Rating of 23 December 2026, loop 3: with the mouse at rest on "+", the name of the button hung
+// over the page from the press until the end of the import.
+test('a press puts the tooltip away until the pointer comes back', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await openLecture(page);
+  for (const id of ['insert.sheet', 'tool.lasso']) {
+    const button = page.locator(`.bar [data-action="${id}"]`);
+    const tip = page.locator(`.bar .wrap:has([data-action="${id}"]) .tooltip`);
+    await button.hover();
+    await expect(tip).toBeVisible();
+    await button.click();
+    await expect(tip).toBeHidden();
+    await page.mouse.move(640, 500);
+    await button.hover();
+    await expect(tip).toBeVisible();
+  }
+});
