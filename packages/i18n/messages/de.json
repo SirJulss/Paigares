@@ -521,8 +521,8 @@
       "declarations": ["input count", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "Auch die gleiche Lesart im Kurs korrigieren",
-        "countPlural=other": "Auch die {count} gleichen Lesarten im Kurs korrigieren"
+        "countPlural=one": "Auch die gleiche im Kurs korrigieren",
+        "countPlural=other": "Auch {count} gleiche im Kurs korrigieren"
       }
     }
   ],

@@ -6,6 +6,9 @@
   its loading, the reader's state, the check list behind "7 Lesarten prüfen", the blocks and the
   corrections. What was typed and not saved lives in lib/drafts.svelte.ts, by block.
 
+  In the check list a decision goes on by itself: the decided entry closes to one line that says
+  what was done, and the next open one opens in view. In the document nothing jumps.
+
   Pen rule (CLAUDE.md §3): nothing here calls the core or changes the DOM while the pen is down.
   Readings that arrive meanwhile are applied at the lift in one write, and the block the student
   looks at stays where it is (scroll anchoring). An idle panel runs no timer.
@@ -80,7 +83,6 @@
     slideOf,
     sourceOf,
     toCheck,
-    type Choice,
     type Crop,
   } from '../lib/typeset';
   import Button from './Button.svelte';
@@ -143,11 +145,18 @@
   let order: { id: string; texts: string[] } | undefined = $state.raw();
   /** What was decided last: said in the block's place, and no second tap decides again. */
   let decided: { id: string; at: number; said: string | undefined } | undefined = $state.raw();
+  /** What was decided in the check list since it was opened, by block. */
+  let done: ReadonlyMap<string, Decision> = $state.raw(new Map());
   /** The blocks whose correction is on its way to the core. */
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping, never rendered
   const busy = new Set<string>();
   /** After a decision a block takes no other for this long: a double tap is one tap. */
   const DECIDED_MS = 600;
+  /** When the check list went on to another entry: a tap already on its way meant what was there. */
+  let movedAt = Number.NEGATIVE_INFINITY;
+  const justMoved = () => performance.now() - movedAt < DECIDED_MS;
+  /** Counts the decisions, to tell an answer of the core that was asked for before the last one. */
+  let decisions = 0;
   /** What stays free under an answer that is scrolled into view, in CSS pixels. */
   const ANSWER_GAP = 8;
   /** The last announcement; `n` makes the same words news again for a screen reader. */
@@ -163,6 +172,12 @@
 
   const blocks = $derived(doc?.blocks ?? []);
   const remaining = $derived(checkList(blocks));
+
+  /** How a reading was decided. */
+  type Decision = 'corrected' | 'accepted';
+  /** What is said about `count` decided readings. */
+  const saidOf = (how: Decision, count: number) =>
+    how === 'corrected' ? m.typeset_corrected({ count }) : m.typeset_accepted({ count });
 
   /** One item of the list: the lines set as one, and in the check list what they stand for. */
   interface Entry {
@@ -187,6 +202,11 @@
       return { id: idOf(first), lines: [same.find((b) => idOf(b) === openId) ?? first], same };
     });
   });
+  /** What a decided entry of the check list says; undefined while a reading of it is open. */
+  function doneText(same: readonly Block[]): string | undefined {
+    const [how] = same.map((b) => done.get(idOf(b)));
+    return how && same.every((b) => done.has(idOf(b))) ? saidOf(how, same.length) : undefined;
+  }
   /** The blocks the list shows, line by line. */
   const shown = $derived(entries.flatMap((e) => e.lines));
   const highlighted = $derived(
@@ -199,6 +219,7 @@
   $effect(() => {
     if (!checking) {
       if (held.length > 0) held = [];
+      if (done.size > 0) done = new Map();
       return;
     }
     // Readings that became uncertain join the list at its end. With nothing new nothing is
@@ -209,7 +230,7 @@
   });
 
   /** The other readings `b` offers, in the order the open block shows them. */
-  function choicesFor(b: Block): Choice[] {
+  function choicesFor(b: Block): string[] {
     return choicesOf(
       offeredAlts(b).map((a) => a.text),
       sourceOf(b.content),
@@ -253,15 +274,23 @@
         clearTimeout(pauseTimer);
         clearTimeout(readingsTimer);
         pauseTimer = readingsTimer = undefined;
+        const asked = decisions;
         try {
           const next = await app.core.call('typeset.get', { course, section });
           await gate.up();
           if (!alive) return;
+          // Asked for before a decision, it shows the reading as it was: ask again.
+          if (asked !== decisions) {
+            again = true;
+            continue;
+          }
+          const back = takenBack(next.blocks);
           await anchored(() => {
             carry(doc?.blocks ?? [], next.blocks);
             doc = next;
             failed = false;
           });
+          if (back) await moveTo(back);
         } catch {
           await gate.up();
           if (alive && !doc) failed = true;
@@ -271,6 +300,14 @@
       loading = undefined;
     });
     return loading;
+  }
+
+  /**
+   * The decision of the check list that `next` no longer has, because Rückgängig took it back:
+   * its question stands again. New ink over a corrected reading is no such step.
+   */
+  function takenBack(next: readonly Block[]): Block | undefined {
+    return next.find((b) => done.has(idOf(b)) && toCheck(b) && b.status !== 'stale');
   }
 
   /**
@@ -313,6 +350,13 @@
     if (offer) {
       const b = now(offer.id);
       offer = b?.origin?.corrected ? { ...offer, id: idOf(b) } : undefined;
+    }
+    if (done.size > 0) {
+      const kept = [...done].flatMap(([id, how]): [string, Decision][] => {
+        const b = now(id);
+        return b && !toCheck(b) ? [[idOf(b), how]] : [];
+      });
+      done = new Map(kept);
     }
   }
 
@@ -476,16 +520,55 @@
     scroller.scrollTop += top;
   }
 
+  /** Scrolls the document by as little as shows all of `el`, or its top when it is too tall. */
+  function reveal(el: HTMLElement) {
+    if (!scroller) return;
+    const view = scroller.getBoundingClientRect();
+    const box = el.getBoundingClientRect();
+    const above = box.top - view.top - ANSWER_GAP;
+    const below = box.bottom - view.bottom + ANSWER_GAP;
+    if (above < 0) scroller.scrollTop += above;
+    else if (below > 0) scroller.scrollTop += Math.min(above, below);
+  }
+
   /**
-   * What the open block has to say after a decision stands at its end, below the edge of a low
-   * panel: it comes into view, unless the student scrolled since the decision (`since`).
+   * What the open block has to say after a decision can stand outside a low panel: it comes into
+   * view, unless the student scrolled since the decision (`since`).
    */
   async function showAnswer(since: number) {
     await tick();
     const el = scroller?.querySelector<HTMLElement>('[data-answer]');
-    if (!el || !scroller || gate.down || lastOwnScroll > since) return;
-    const hidden = el.getBoundingClientRect().bottom - scroller.getBoundingClientRect().bottom;
-    if (hidden > 0) scroller.scrollTop += hidden + ANSWER_GAP;
+    if (el && !gate.down && lastOwnScroll <= since) reveal(el);
+  }
+
+  /**
+   * The check list goes on: closes the open entry and opens `b` in view, or nothing when nothing is
+   * left; then the line that says so is in view. A focus inside the panel goes with it. The pen is
+   * up here.
+   */
+  async function moveTo(b: Block | undefined) {
+    const focused = root?.contains(document.activeElement) === true;
+    const from = shown.find((x) => idOf(x) === openId);
+    if (openId !== undefined) drafts.leave(openId);
+    movedAt = performance.now();
+    openId = b && idOf(b);
+    notice = order = decided = undefined;
+    onselect(b, b !== undefined);
+    await tick();
+    const at = b ?? from;
+    const face = at && faceOf(at);
+    if (focused) face?.focus({ preventScroll: true });
+    if (!b) scroller?.scrollTo({ top: 0 });
+    else if (face?.parentElement) reveal(face.parentElement);
+  }
+
+  /** After a decision in the check list: on to the next entry that is still open. */
+  function goOn() {
+    const from = entries.findIndex((e) => e.lines.some((b) => idOf(b) === openId));
+    const next = [...entries.slice(from + 1), ...entries.slice(0, from)].find((e) =>
+      e.lines.some((b) => toCheck(b) && !done.has(idOf(b))),
+    );
+    return moveTo(next?.lines[0]);
   }
 
   /** Whether the student scrolled the panel lately or works on a block: then it stays. */
@@ -522,13 +605,15 @@
 
   // ----- blocks -----
 
-  /** Whether a tap may decide something about the block: not while or right after it did. */
-  const settling = (id: string) =>
+  /** Whether the block is being decided, or was a moment ago. */
+  const deciding = (id: string) =>
     busy.has(id) || (decided?.id === id && performance.now() - decided.at < DECIDED_MS);
+  /** Whether a tap or a key may not decide anything about the block yet. */
+  const settling = (id: string) => deciding(id) || justMoved();
 
   function toggle(b: Block) {
     const id = idOf(b);
-    if (settling(id)) return;
+    if (deciding(id)) return;
     notice = undefined;
     order = undefined;
     decided = undefined;
@@ -603,11 +688,20 @@
     return text === m.error_generic() ? m.error_correction_save() : text;
   }
 
-  /** The block was decided: said in its place where a question stood, and to a screen reader. */
-  function settle(b: Block, text: string) {
+  /**
+   * The block was decided, and with it the `same` readings its entry stands for: said to a screen
+   * reader, and in the block's place where a question stood. The check list goes on to the next
+   * one, unless the student has opened another entry meanwhile.
+   */
+  function settle(b: Block, same: readonly Block[], how: Decision, count: number) {
     const id = idOf(b);
+    const text = saidOf(how, count);
+    decisions += 1;
     if (notice?.id === id) notice = undefined;
-    if (openId === id) {
+    if (checking) {
+      done = new Map([...done, ...[b, ...same].map((x) => [idOf(x), how] as const)]);
+      if (openId === id) void goOn();
+    } else if (openId === id) {
       const asked = confirmable(b) || (decided?.id === id && decided.said !== undefined);
       decided = { id, at: performance.now(), said: asked ? text : undefined };
       // "Stimmt so" goes with its question: the focus goes on to the block it was about.
@@ -667,11 +761,11 @@
         }
       }
       drafts.drop(id);
-      settle(b, m.typeset_corrected({ count: saved }));
       // Another block may be open by now: the offer belongs to this one.
       if (openId === id) {
         offer = others > 0 ? { id, count: others, page: b.page, anchor } : undefined;
       }
+      settle(b, same, 'corrected', saved);
       await reload();
       await showAnswer(since);
       return undefined;
@@ -691,10 +785,10 @@
   async function pick(b: Block, same: readonly Block[], text: string) {
     const id = idOf(b);
     const now = choicesFor(b);
-    if (settling(id) || now.some((c) => c.chosen && c.text === text)) return;
+    if (settling(id)) return;
     const since = performance.now();
     const before = order;
-    order = { id, texts: now.map((c) => c.text) };
+    order = { id, texts: now };
     const error = await correct(b, same, text);
     if (!error) return;
     order = before;
@@ -733,7 +827,7 @@
         app.noteUndo(done.undo);
         count += 1;
       }
-      settle(b, m.typeset_accepted({ count }));
+      settle(b, same, 'accepted', count);
     } catch (error) {
       // A reading that arrived since is never confirmed unseen: show it, say so.
       failure = correctionError(error);
@@ -824,7 +918,7 @@
       READ_AS.map((t) => ({
         id: `block.readAs.${t}`,
         label: TYPE_LABEL[t]?.() ?? t,
-        checked: target.block_type === t,
+        chosen: target.block_type === t,
         run: () => void setType(target, t),
       })),
     ];
@@ -832,23 +926,39 @@
 
   /**
    * Listens on a node for events its role does not announce: the panel's keys for its blocks,
-   * and the student's own scrolling of the document (passive).
+   * the student's own scrolling of the document (passive), and the taps on it before they arrive.
    */
   function listen(node: HTMLElement, events: Record<string, (event: Event) => void>) {
+    const options = (name: string) => ({
+      passive: name !== 'keydown' && name !== 'click',
+      capture: name === 'click',
+    });
     for (const [name, handler] of Object.entries(events)) {
-      node.addEventListener(name, handler, { passive: name !== 'keydown' });
+      node.addEventListener(name, handler, options(name));
     }
     return {
       destroy() {
         for (const [name, handler] of Object.entries(events))
-          node.removeEventListener(name, handler);
+          node.removeEventListener(name, handler, options(name));
       },
     };
+  }
+
+  /** The second tap of a double tap would press what the check list has moved under the finger. */
+  function tapped(event: Event) {
+    if (!justMoved()) return;
+    event.preventDefault();
+    event.stopPropagation();
   }
 
   function keydown(event: Event) {
     if (!(event instanceof KeyboardEvent)) return;
     if (event.defaultPrevented || typingIn(event.target)) return;
+    // Held down on a button, Enter would press what the focus goes on to as well.
+    if (event.key === 'Enter' && event.repeat) {
+      event.preventDefault();
+      return;
+    }
     const entry = entries.find((e) => e.lines.some((b) => idOf(b) === openId));
     const open = entry?.lines.find((b) => idOf(b) === openId);
     // 1 to 3 pick another reading of the open block, only here (never the Stift). A key held
@@ -856,7 +966,7 @@
     if (/^[1-3]$/.test(event.key) && !event.ctrlKey && !event.metaKey && !event.altKey) {
       event.preventDefault();
       const choice = open && choicesFor(open)[Number(event.key) - 1];
-      if (entry && choice && canWrite && !event.repeat) void pick(open, entry.same, choice.text);
+      if (entry && choice && canWrite && !event.repeat) void pick(open, entry.same, choice);
       return;
     }
     if (event.key === 'Escape' && open) {
@@ -1067,7 +1177,12 @@
   <div
     class="scroll"
     bind:this={scroller}
-    use:listen={{ wheel: ownScroll, touchmove: ownScroll, pointerdown: ownScroll }}
+    use:listen={{
+      wheel: ownScroll,
+      touchmove: ownScroll,
+      pointerdown: ownScroll,
+      click: tapped,
+    }}
   >
     {#if failed}
       <div class="message" role="alert">
@@ -1118,7 +1233,8 @@
               alone={mode !== 'open'}
               {canWrite}
               choices={open ? choicesFor(open) : []}
-              settled={decided?.id === id ? decided.said : undefined}
+              settled={decided?.id === id ? decided.said : doneText(same)}
+              done={doneText(same)}
               offer={offer?.id === id ? offer.count : 0}
               notice={notice?.id === id ? notice.text : undefined}
               ontoggle={toggle}
@@ -1260,21 +1376,19 @@
     overscroll-behavior: contain;
   }
 
+  /* The column stands in the middle of the panel, and the header's text over its edge. An open
+     block grows into the room beside it, on both sides alike. */
   .doc {
     max-width: calc(var(--measure) + 2 * var(--space-24));
+    margin-inline: auto;
     padding: var(--space-16) var(--space-12) var(--space-48);
     font-family: var(--font-document);
     font-size: var(--type-document-size);
     line-height: 1.5;
   }
 
-  /* Vollbild: the column stands in the middle, and the header's text over its edge. */
-  .full .doc {
-    margin-inline: auto;
-  }
-
-  .full .head,
-  .full .status {
+  .head,
+  .status {
     padding-inline-start: max(var(--space-24), calc((100% - var(--measure)) / 2));
   }
 
@@ -1326,6 +1440,7 @@
 
   .message.done {
     margin: var(--space-12) 0;
+    padding-inline: var(--space-12);
     text-align: start;
   }
 

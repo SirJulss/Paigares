@@ -942,7 +942,7 @@ export const STATES = [
     },
   },
   {
-    // One decision for the three identical readings: said in its place, the count goes down.
+    // One decision for the three identical readings: one line says so, and the next entry opens.
     screen: 'latex-panel',
     name: 'latex-panel-check-decided',
     setup: async (page, size) => {
@@ -950,7 +950,7 @@ export const STATES = [
       await openPanel(page, size);
       await firstToCheck(page);
       await page.locator('[data-key-scope="panel"] [data-action="block.alt"]').first().click();
-      await page.locator('[data-key-scope="panel"] .settled').waitFor();
+      await page.locator('[data-key-scope="panel"] .face.said').waitFor();
     },
   },
   {

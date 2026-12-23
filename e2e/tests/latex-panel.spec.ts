@@ -52,6 +52,18 @@ async function toCheckAt(page: Page, n: number) {
 }
 const firstToCheck = (page: Page) => toCheckAt(page, 0);
 
+/** The entries of the check list, open and closed. */
+const entriesOf = (page: Page) => panelOf(page).locator('ul.blocks > li');
+/** After a decision the check list goes on, and for 600 ms it takes no tap. */
+const listTakesTaps = (page: Page) => page.waitForTimeout(700);
+
+/** Expands the first of the shared misreadings (an epsilon read as a three) in the document. */
+async function sharedInDocument(page: Page) {
+  const same = panelOf(page).locator('li[data-status="uncertain"]', { hasText: '3)' }).first();
+  await same.locator('button[data-block]').click();
+  return panelOf(page).locator('li.expanded');
+}
+
 /** Counts what the panel's live region says from now on, one by one. */
 function listenTo(page: Page): Promise<void> {
   return panelOf(page)
@@ -253,11 +265,11 @@ test.describe('correcting (criteria 4, 5, 6, 8)', () => {
     const before = await toCheckOf(page, lecture);
     await expect(checkEntry(page)).toHaveText(`${before} Lesarten prüfen`);
     // Tap 1: the block; tap 2: its first alternative.
-    const open = await toCheckAt(page, 1);
+    const open = await sharedInDocument(page);
     await open.locator('[data-action="block.alt"]').first().click();
     await expect.poll(() => toCheckOf(page, lecture)).toBe(before - 1);
     // The count goes down with it.
-    await expect(panelOf(page).locator('header')).toContainText(`${before - 1} offen`);
+    await expect(checkEntry(page)).toHaveText(`${before - 1} Lesarten prüfen`);
     // Saved: no underline, confirmed, the person's own text.
     await expect(open.locator('.pg-unsure')).toHaveCount(0);
     const corrected = (await blocksOf(page, lecture)).filter((b) => b.origin?.corrected);
@@ -284,7 +296,8 @@ test.describe('correcting (criteria 4, 5, 6, 8)', () => {
     await listenTo(page);
     await open.locator('[data-action="block.alt"]').first().click();
     await expect.poll(() => toCheckOf(page, lecture)).toBe(before - 3);
-    await expect(open.locator('.settled')).toHaveText('3 Lesarten korrigiert.');
+    await expect(entriesOf(page).first()).toContainText('3 Lesarten korrigiert.');
+    await expect(panelOf(page).locator('header')).toContainText(`${before - 3} offen`);
     expect(await heard(page)).toEqual(['3 Lesarten korrigiert.']);
     // Nothing is left in the course to offer the same correction for.
     await expect(panelOf(page).locator('[data-action="block.sameFix"]')).toHaveCount(0);
@@ -311,7 +324,7 @@ test.describe('correcting (criteria 4, 5, 6, 8)', () => {
   }) => {
     const lecture = await openLectureToCheck(page);
     await openPanel(page);
-    const open = await firstToCheck(page);
+    const open = await sharedInDocument(page);
     await open.locator('[data-action="block.edit"]').click();
     const field = open.getByRole('textbox', { name: 'LaTeX dieses Blocks' });
     await expect(field).toBeFocused();
@@ -358,13 +371,12 @@ test.describe('correcting (criteria 4, 5, 6, 8)', () => {
   test('the same fix in the course is one tap and one undo step', async ({ page }) => {
     const lecture = await openLectureToCheck(page);
     await openPanel(page);
-    // The shared misreading reads an epsilon as a three. In the document each stands alone.
-    const same = panelOf(page).locator('li[data-status="uncertain"]', { hasText: '3)' }).first();
-    await same.locator('button[data-block]').click();
+    // In the document each of the shared misreadings stands alone.
+    const open = await sharedInDocument(page);
     const before = await toCheckOf(page, lecture);
-    await panelOf(page).locator('li.expanded [data-action="block.alt"]').first().click();
+    await open.locator('[data-action="block.alt"]').first().click();
     const offer = panelOf(page).locator('[data-action="block.sameFix"]');
-    await expect(offer).toHaveText('Auch die 2 gleichen Lesarten im Kurs korrigieren');
+    await expect(offer).toHaveText('Auch 2 gleiche im Kurs korrigieren');
     // It may come where the finger still is, so for 600 ms after the decision it takes no tap.
     await page.waitForTimeout(700);
     await offer.click();
@@ -390,10 +402,10 @@ test.describe('correcting (criteria 4, 5, 6, 8)', () => {
     await listenTo(page);
     await open.getByRole('button', { name: 'Stimmt so' }).click();
     await expect.poll(unchecked).toBe(before - 1);
-    await expect(open.locator('.settled')).toHaveText('Lesart bestätigt.');
-    // The same words again are news again for a screen reader.
-    await panelOf(page).locator('button[data-block]').nth(2).click();
-    await panelOf(page).getByRole('button', { name: 'Stimmt so' }).click();
+    await expect(entriesOf(page).nth(1)).toContainText('Lesart bestätigt.');
+    // The same words again, for the next entry, are news again for a screen reader.
+    await listTakesTaps(page);
+    await open.getByRole('button', { name: 'Stimmt so' }).click();
     await expect.poll(unchecked).toBe(before - 2);
     await expect.poll(() => heard(page)).toEqual(['Lesart bestätigt.', 'Lesart bestätigt.']);
   });
@@ -414,6 +426,9 @@ test.describe('correcting (criteria 4, 5, 6, 8)', () => {
     // Corrected, the rejected reading is an alternative the panel cannot set: no empty chip.
     await field.fill('\\frac{n(n+1)}{2}');
     await field.press('Enter');
+    await expect(entriesOf(page).first()).toContainText('Lesart korrigiert.');
+    await listTakesTaps(page);
+    await entriesOf(page).first().locator('button[data-block]').click();
     const corrected = panelOf(page).locator('li.expanded');
     await expect(corrected).toHaveAttribute('data-status', 'confirmed');
     await expect(corrected.locator('[data-action="block.edit"]')).toBeVisible();
@@ -430,17 +445,17 @@ test.describe('correcting (criteria 4, 5, 6, 8)', () => {
     await expect(header.getByRole('heading', { name: 'Lesarten prüfen' })).toBeVisible();
     await expect(header).toContainText('7 offen');
     await expect(header.getByRole('button', { name: 'Alle Blöcke' })).toBeVisible();
-    const pending = panelOf(page).locator(
-      'li[data-status="uncertain"], li[data-status="parse_error"], li[data-status="stale"]',
-    );
-    // Each one corrected with its first alternative; corrected blocks stay in the list.
+    // Each one corrected with its first alternative, one tap each: the next one opens by itself.
+    // Corrected blocks stay in the list.
+    const count = await entriesOf(page).count();
+    await firstBlock(page).click();
     while ((await toCheckOf(page, lecture)) > 0) {
       const left = await toCheckOf(page, lecture);
-      const next = pending.first();
-      await next.locator('button[data-block]').click();
-      await next.locator('[data-action="block.alt"]').first().click();
+      await panelOf(page).locator('li.expanded [data-action="block.alt"]').first().click();
       await expect.poll(() => toCheckOf(page, lecture)).toBeLessThan(left);
+      await listTakesTaps(page);
     }
+    await expect(entriesOf(page)).toHaveCount(count);
     await expect(panelOf(page).getByText('Nichts mehr zu prüfen.')).toBeVisible();
     await expect(header).not.toContainText('offen');
     await checkEntry(page).click();
@@ -750,7 +765,7 @@ test.describe('medium and compact (criterion 11)', () => {
     await face.evaluate((el) => el.scrollIntoView({ block: 'start' }));
     await page.keyboard.press('1');
     const offer = panelOf(page).locator('[data-action="block.sameFix"]');
-    await expect(offer).toHaveText('Auch die 2 gleichen Lesarten im Kurs korrigieren');
+    await expect(offer).toHaveText('Auch 2 gleiche im Kurs korrigieren');
     await expect(offer).toBeInViewport({ ratio: 1 });
   });
 

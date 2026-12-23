@@ -102,25 +102,19 @@ describe('the entries of the check list', () => {
 
 describe('the other readings of a block', () => {
   it('are the alternatives until one is chosen', () => {
-    expect(choicesOf(['a', 'b'], 'x', undefined)).toEqual([
-      { text: 'a', chosen: false },
-      { text: 'b', chosen: false },
-    ]);
+    expect(choicesOf(['a', 'b'], 'x', undefined)).toEqual(['a', 'b']);
   });
 
-  it('keep their places after a choice; the replaced reading comes last', () => {
+  it('never hold the reading that is shown (second rating of 23 December 2026)', () => {
+    expect(choicesOf(['a', ' x '], 'x', undefined)).toEqual(['a']);
+    expect(choicesOf(['x'], 'x', undefined)).toEqual([]);
+  });
+
+  it('keep their order after a choice; the replaced reading comes last', () => {
     // The core puts the replaced reading first (review of 23 December 2026, finding 1).
-    expect(choicesOf(['x', 'b'], 'a', ['a', 'b'])).toEqual([
-      { text: 'a', chosen: true },
-      { text: 'b', chosen: false },
-      { text: 'x', chosen: false },
-    ]);
+    expect(choicesOf(['x', 'b', 'c'], 'a', ['a', 'b', 'c'])).toEqual(['b', 'c', 'x']);
     // And after a second choice.
-    expect(choicesOf(['a', 'x'], 'b', ['a', 'b', 'x'])).toEqual([
-      { text: 'a', chosen: false },
-      { text: 'b', chosen: true },
-      { text: 'x', chosen: false },
-    ]);
+    expect(choicesOf(['a', 'c', 'x'], 'b', ['b', 'c', 'x'])).toEqual(['c', 'x', 'a']);
   });
 });
 
