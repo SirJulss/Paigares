@@ -264,6 +264,27 @@ SOFTWARE.
 
 The font data may be converted into any format except the format distributed by the U.S. NTIS.
 
+### llama-server and its libraries (MIT, with the parts below)
+
+The Linux packages carry `llama-server` of llama.cpp and the libraries it needs in `/usr/lib/Paigares Next/llama/`, unmodified, built by `.github/scripts/llama-server/build.sh` from the commit that `models/manifest.toml` pins. Source: https://github.com/ggml-org/llama.cpp. The script collects the licence texts below word for word from that source into `LICENSES.txt`, which lies next to the binaries, and stops when one is missing or a new library appears in the source tree.
+
+| Part | Licence | Copyright line | From |
+| --- | --- | --- | --- |
+| llama.cpp and ggml | MIT | Copyright (c) 2023-2026 The ggml authors | `LICENSE` |
+| llamafile sgemm (matrix products) | MIT | Copyright 2024 Mozilla Foundation | `ggml/src/ggml-cpu/llamafile/sgemm.cpp` |
+| YaRN rope scaling | MIT | Copyright (c) 2023 Jeffrey Quesnelle and Bowen Peng | `ggml/src/ggml-cpu/ops.cpp` |
+| cpp-httplib | MIT | Copyright (c) 2017 yhirose | `vendor/cpp-httplib/LICENSE` |
+| JSON for Modern C++ | MIT | Copyright (c) 2013-2025 Niels Lohmann, and the authors its header names | `licenses/LICENSE-jsonhpp`, `vendor/nlohmann/json.hpp` |
+| Wuffs (image decoding) | MIT or Apache-2.0, used under MIT | Copyright 2023 The Wuffs Authors | `vendor/wuffs/LICENSE` |
+| rotate-bits | MIT | the line in the file | `vendor/hash/rotate-bits/LICENSE.md` |
+| xxHash | BSD-2-Clause | Copyright (c) 2012-2021 Yann Collet | `vendor/hash/xxhash/LICENSE` |
+| miniaudio | Unlicense or MIT-0, used under MIT-0 | the line in the file | `vendor/miniaudio/miniaudio.h` |
+| base64.hpp | Unlicense | none, public domain | `common/base64.hpp` |
+| SHA-1 (Steve Reid) and SHA-256 (Igor Pavlov) | public domain | none | `vendor/hash/sha1/sha1.c`, `vendor/hash/sha256/LICENSE` |
+| Tables made from the Unicode Character Database | Unicode-3.0 (data only) | Copyright © 1991-2023 Unicode, Inc. | `src/unicode-data.cpp`; text from `.github/scripts/llama-server/LICENSE-unicode` |
+
+MIT-0, the Unlicense and the public-domain hashes are not in the list of CLAUDE.md §6 and wait for the owner's decision. The parts for TLS (OpenSSL, BoringSSL, LibreSSL), OpenMP (libgomp), the web UI and `vendor/sheredom` (starting other programs) are not compiled in. The packages take libstdc++ and libgcc from the system.
+
 ## Not carried over from 0.3
 
 - **pdf-lib** is not used in 1.0.
@@ -275,5 +296,6 @@ The font data may be converted into any format except the format distributed by 
 - Rust crates and npm packages in the apps, the web UI and the server image.
 - Bundled fonts: Atkinson Hyperlegible Next and Mono (OFL-1.1), the KaTeX fonts (MIT), New Computer Modern with NCM Math (GUST Font License, unmodified, approved by the owner on 13.12.2026).
 - Icons: Lucide (ISC).
-- Downloaded at runtime and not bundled, listed with their licences: the llama.cpp server runtime (MIT) and the models from `models/manifest.toml`.
+- The llama.cpp server runtime in the Linux packages (MIT and the parts listed above).
+- Downloaded at runtime and not bundled, listed with their licences: the models from `models/manifest.toml`.
 - Used only in tests and never shipped: axe-core (MPL-2.0, unmodified), Playwright and the browsers it downloads.
