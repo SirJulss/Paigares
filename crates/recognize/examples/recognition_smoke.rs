@@ -48,7 +48,8 @@ fn main() -> ExitCode {
         );
         return ExitCode::from(2);
     }
-    let Some(binary) = find_llama_server(value("--llama").as_deref().map(Path::new)) else {
+    let named = value("--llama").map(PathBuf::from);
+    let Some(binary) = named.or_else(|| find_llama_server(None)) else {
         eprintln!("no llama-server found: pass --llama or set PAIGARES_LLAMA_SERVER");
         return ExitCode::from(2);
     };

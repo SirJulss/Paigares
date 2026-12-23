@@ -36,6 +36,10 @@ const MAX_LOG: u64 = 4 << 20;
 const SUSPECT_GRACE: Duration = Duration::from_millis(250);
 /// A unix socket path has to fit `sun_path` (104 bytes on macOS, 108 on Linux).
 const MAX_SOCKET_PATH: usize = 100;
+/// Where a package keeps the reader's llama-server and its libraries, inside the app's own
+/// resource directory (`crates/app/tauri.llama.json`): never on the `PATH`, so it neither hides
+/// nor meets a llama.cpp somebody installed.
+const PACKAGED_DIR: &str = "llama";
 
 /// How to reach the child.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -172,7 +176,20 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Supervisor {
     /// A supervisor that has not started anything yet.
-    pub fn new(cfg: ServerConfig) -> Supervisor {
+    ///
+    /// The paths become absolute here, because llama-server runs in the directory of its binary
+    /// ([`Supervisor::spawn`]) and not in ours.
+    pub fn new(mut cfg: ServerConfig) -> Supervisor {
+        for path in [
+            &mut cfg.binary,
+            &mut cfg.model,
+            &mut cfg.mmproj,
+            &mut cfg.run_dir,
+        ] {
+            if let Ok(absolute) = std::path::absolute(&*path) {
+                *path = absolute;
+            }
+        }
         Supervisor {
             cfg,
             start: Mutex::new(()),
@@ -502,6 +519,12 @@ impl Supervisor {
         let args = self.args(threads, access);
         let configure = |cmd: &mut Command| {
             cmd.stdin(Stdio::null());
+            // llama-server loads its CPU backends (`libggml-*.so`) from its own directory and
+            // from the working directory, and takes the one that fits the processor best. The
+            // app's working directory may be a folder of downloads, so the child gets its own.
+            if let Some(home) = self.cfg.binary.parent() {
+                cmd.current_dir(home);
+            }
             // The key goes through the environment: arguments show in the process list.
             match &access.key {
                 Some(key) => cmd.env("LLAMA_API_KEY", key),
@@ -639,32 +662,42 @@ fn create_private_dir(dir: &Path) -> std::io::Result<()> {
     fs::create_dir_all(dir)
 }
 
-/// Finds a llama-server binary: the hint, `PAIGARES_LLAMA_SERVER`, the `PATH`, then the places
-/// 0.3's installer used (unix only). Only absolute paths are returned, so nothing is ever run
-/// from the working directory.
-pub fn find_llama_server(hint: Option<&Path>) -> Option<PathBuf> {
+/// Finds a llama-server binary: `PAIGARES_LLAMA_SERVER` (whoever sets it means it), the one of
+/// the app's package under `resources` (the app's resource directory), the `PATH`, then the
+/// places 0.3's installer used (unix only). A place without an executable file is passed over.
+/// Only absolute paths are returned, so nothing is ever run from the working directory.
+pub fn find_llama_server(resources: Option<&Path>) -> Option<PathBuf> {
     let var = |name: &str| std::env::var_os(name);
-    llama_server_candidates(hint, &var)
+    first_executable(llama_server_candidates(resources, &var))
+}
+
+fn first_executable(candidates: Vec<PathBuf>) -> Option<PathBuf> {
+    candidates
         .into_iter()
         .find(|p| is_executable(p))
         .map(|p| fs::canonicalize(&p).unwrap_or(p))
 }
 
 /// The places [`find_llama_server`] looks at, in order. Relative entries of the environment
-/// are skipped: they would depend on the working directory.
+/// and a relative resource directory are skipped: they would depend on the working directory.
 fn llama_server_candidates(
-    hint: Option<&Path>,
+    resources: Option<&Path>,
     var: &dyn Fn(&str) -> Option<std::ffi::OsString>,
 ) -> Vec<PathBuf> {
-    let exe = if cfg!(windows) { ".exe" } else { "" };
+    let exe = std::env::consts::EXE_SUFFIX;
     let mut out = Vec::new();
-    let env = var("PAIGARES_LLAMA_SERVER").map(PathBuf::from);
-    for candidate in [hint.map(Path::to_path_buf), env].into_iter().flatten() {
-        // the hint and the variable name a file on purpose; make it absolute
-        match std::path::absolute(&candidate) {
-            Ok(p) => out.push(p),
-            Err(_) => continue,
-        }
+    // The variable names a file on purpose; make it absolute.
+    if let Some(named) = var("PAIGARES_LLAMA_SERVER")
+        && let Ok(named) = std::path::absolute(named)
+    {
+        out.push(named);
+    }
+    if let Some(resources) = resources.filter(|d| d.is_absolute()) {
+        out.push(
+            resources
+                .join(PACKAGED_DIR)
+                .join(format!("llama-server{exe}")),
+        );
     }
     if let Some(path) = var("PATH") {
         for dir in std::env::split_paths(&path).filter(|d| d.is_absolute()) {
@@ -838,7 +871,7 @@ mod tests {
             "PATH" => Some(std::env::join_paths(["bin", "."]).unwrap()),
             _ => None,
         };
-        let found = llama_server_candidates(None, &relative);
+        let found = llama_server_candidates(Some(Path::new("lib")), &relative);
         assert!(found.iter().all(|p| p.is_absolute()), "{found:?}");
         assert!(
             !found
@@ -846,6 +879,54 @@ mod tests {
                 .any(|p| p.to_string_lossy().contains("paigares")),
             "{found:?}"
         );
+    }
+
+    /// The variable, then the package's own, then the `PATH`, then the places of 0.3; a place
+    /// without an executable file falls through to the next.
+    #[cfg(unix)]
+    #[test]
+    fn the_packaged_llama_server_comes_after_the_variable_and_before_the_path() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(dir.path()).unwrap();
+        let program = |path: &str| {
+            let p = root.join(path);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(&p, b"#!/bin/sh\n").unwrap();
+            fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+            p
+        };
+        let resources = root.join("lib/Paigares Next");
+        let named = program("named/my-llama");
+        let packaged = program("lib/Paigares Next/llama/llama-server");
+        let on_path = program("bin/llama-server");
+        let old = program("home/.local/share/paigares/llama.cpp/build/bin/llama-server");
+        let var = |name: &str| match name {
+            "PAIGARES_LLAMA_SERVER" => Some(named.clone().into_os_string()),
+            "PATH" => Some(root.join("bin").into_os_string()),
+            "HOME" => Some(root.join("home").into_os_string()),
+            _ => None,
+        };
+        let candidates = || llama_server_candidates(Some(&resources), &var);
+        assert_eq!(
+            candidates()[..5],
+            [
+                named.clone(),
+                packaged.clone(),
+                on_path.clone(),
+                root.join("bin/llama.cpp-server"),
+                old.clone(),
+            ]
+        );
+        for expected in [&named, &packaged, &on_path, &old] {
+            assert_eq!(first_executable(candidates()).as_ref(), Some(expected));
+            fs::remove_file(expected).unwrap();
+        }
+        // A file that is there but cannot be run is no llama-server either.
+        fs::write(&packaged, b"x").unwrap();
+        fs::set_permissions(&packaged, fs::Permissions::from_mode(0o644)).unwrap();
+        program("bin/llama-server");
+        assert_eq!(first_executable(candidates()), Some(on_path));
     }
 
     #[test]

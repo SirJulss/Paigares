@@ -36,7 +36,8 @@
 //! The backend is a [`Recognizer`]: `LlamaRecognizer` on the manifest's default reader when
 //! its files are in `<data>/models`, or whatever [`Core::set_reader`] put in (tests). Nothing
 //! is started while the setting "Handschrift lesen" is off or the model is missing, and
-//! llama-server itself starts with the first crop.
+//! llama-server itself starts with the first crop. The binary is the one of the app's package
+//! ([`Core::set_resource_dir`]) unless `PAIGARES_LLAMA_SERVER` names another.
 //!
 //! The model is loaded when somebody asks for it (`reader.download`), never by itself: the loop
 //! starts the download on a thread of its own (`crate::model_download`), looks at it twice a
@@ -172,6 +173,9 @@ struct Setup {
     injected: Option<Injected>,
     /// The data directory of a core on disk.
     data_dir: Option<PathBuf>,
+    /// The app's resource directory, where a package keeps its llama-server
+    /// ([`Core::set_resource_dir`]).
+    resources: Option<PathBuf>,
     /// The model put in by [`Core::set_model_source`].
     model: Option<Arc<ModelSource>>,
 }
@@ -859,7 +863,7 @@ impl ReadLoop {
             } else if let Some(dir) = setup.data_dir {
                 let models = models_dir(&dir);
                 // The model is there but nothing can run it: nobody reads.
-                let Some(binary) = find_llama_server(None) else {
+                let Some(binary) = find_llama_server(setup.resources.as_deref()) else {
                     return ReaderStatus::Off;
                 };
                 let cfg = LlamaConfig {
@@ -1335,6 +1339,14 @@ impl Core {
             model: model.to_owned(),
             prompt,
         });
+        self.reader.post(Msg::Reset);
+    }
+
+    /// Names the app's resource directory: a package brings the llama-server that reads in it
+    /// (`paigares_recognize::find_llama_server` says where else one is looked for, and in which
+    /// order). An app calls it once, before [`Core::spawn`].
+    pub fn set_resource_dir(&self, dir: PathBuf) {
+        lock(&self.reader.setup).resources = Some(dir);
         self.reader.post(Msg::Reset);
     }
 
