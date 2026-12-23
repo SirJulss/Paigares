@@ -9,7 +9,8 @@
   from the bar by at least 3:1 in every theme (the accent passes 4.5:1 on the bar).
   A toggle whose next press opens its options (the active Stift and Textmarker) shows a small caret
   at its end, pointing where the options open (`caret`); such a button is 48 px wide also with a
-  mouse, so the caret clears the icon.
+  mouse, and its icon stands toward the start, so the caret has a column of its own. Its tint stays
+  while its options are open.
   On touch, where nothing hovers, a long press shows the tooltip and the lift does not run the
   action; a tap runs at once (lib/long-press.ts).
 -->
@@ -158,10 +159,11 @@
     user-select: none;
   }
 
-  /* The icon moves 2 px toward the start, so the caret at the end clears it. */
+  /* The icon stands 4 px toward the start: the caret at the end has a column of its own (round of
+     23 December 2026: icon, caret and ink dot crowded one box). */
   .roomy {
     width: var(--space-48);
-    padding-inline-end: var(--space-4);
+    padding-inline-end: var(--space-8);
   }
 
   /* The tint alone is about 1.2:1 on a light bar; the hairline in the accent carries the state
@@ -173,11 +175,12 @@
     box-shadow: inset 0 0 0 1px var(--accent);
   }
 
-  /* The caret at the button's end, above the ink dot at the icon's corner. */
+  /* The caret at the button's end, level with the icon's top: the ink dot of the writing tools
+     stands under it, in the same column. */
   .caret {
     position: absolute;
-    top: calc(50% - var(--space-12));
-    inset-inline-end: 0;
+    top: calc(50% - var(--space-16));
+    inset-inline-end: calc(var(--space-4) / 2);
     display: inline-flex;
     pointer-events: none;
   }
@@ -206,6 +209,13 @@
 
   .icon-button:active {
     background: var(--pressed-overlay);
+  }
+
+  /* The active tool keeps its tint while it is pressed and while its options are open: the grey
+     of an open menu read as a tool that was let go (round of 23 December 2026). */
+  .icon-button[aria-pressed='true']:active,
+  .icon-button[aria-pressed='true'][aria-expanded='true'] {
+    background: var(--accent-soft);
   }
 
   /* The tooltip: on hover where a pointer can hover, and on keyboard focus. */

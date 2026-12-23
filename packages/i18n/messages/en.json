@@ -50,6 +50,7 @@
   "action_import_v03": "Import notes from Paigares 0.3",
   "action_insert": "Insert",
   "action_insert_menu": "Insert…",
+  "action_insert_pdf": "Insert PDF…",
   "action_invite": "Invite",
   "action_lecture_new": "New lecture",
   "action_lecture_trash": "Move lecture to trash",
@@ -707,5 +708,6 @@
   "view_show_typeset": "Show typeset",
   "view_split": "Split",
   "view_typeset": "Typeset",
-  "zoom_label": "Zoom {percent}%"
+  "zoom_label": "Zoom {percent}%",
+  "zoom_percent": "{percent}%"
 }

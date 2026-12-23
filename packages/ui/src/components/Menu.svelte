@@ -3,13 +3,13 @@
   Items come from the action registry: icon 20 px, verb-first label, shortcut. Groups are split by
   hairlines (scope groups of ⋮). A checkbox item (Mit dem Finger schreiben) keeps its icon and shows
   its state as a box at the trailing edge, on and off. Items next to each other that set `row` sit
-  in one row inside their group (the editor's zoom: Verkleinern, Seitenbreite, Vergrößern,
-  ux-design §8.13 "Zoom row"): each is a framed button of a full target (48 px on touch, 40 with a
-  mouse), so the row reads as three actions; an `icon` item shows its icon and a `label` item its
-  label, and each shows its shortcut, an icon also its name, as a tooltip on hover and focus. The
-  shortcut column at the end of the other rows stays one straight edge (bar round 2 of
-  20 December 2026: Seitenbreite read as the row's name between two small frames, and its Strg+0
-  stood apart from the column).
+  in one row inside their group (the editor's zoom, ux-design §8.13 "Zoom row": −, the percentage,
+  +, and Seitenbreite at the end): each is a full target (48 px on touch, 40 with a mouse) without
+  a frame, as every other row; an `icon` item shows its icon and a `label` item its label, and each
+  shows its shortcut, an icon also its name, as a tooltip on hover and focus. The first icon stands
+  in the icon column and the label ends on the shortcut column's edge. An item that `stays` leaves
+  the menu open (round of 23 December 2026: three zoom steps cost six taps, without a readout, in
+  the menu's only frames).
 -->
 <script lang="ts" module>
   import type { IconName } from '../actions/icons';
@@ -24,6 +24,10 @@
     danger?: boolean;
     /** In a row with the rest of its group: show only the icon or only the label. */
     row?: 'icon' | 'label' | undefined;
+    /** A value after this item of a row, and the name it gives the row for screen readers. */
+    value?: { text: string; label: string } | undefined;
+    /** The menu stays open after it. */
+    stays?: boolean | undefined;
     run: () => void;
   }
 </script>
@@ -103,7 +107,7 @@
   });
 
   function choose(item: MenuItem) {
-    onclose();
+    if (!item.stays) onclose();
     item.run();
   }
 </script>
@@ -123,7 +127,7 @@
     {#if g > 0}<div class="separator" role="separator"></div>{/if}
     {#each parts as part, p (p)}
       {#if 'row' in part}
-        <div class="row" role="group">
+        <div class="row" role="group" aria-label={part.row.find((i) => i.value)?.value?.label}>
           {#each part.row as item (item.id)}
             <button
               type="button"
@@ -149,6 +153,7 @@
                 </span>
               {/if}
             </button>
+            {#if item.value}<span class="value" aria-hidden="true">{item.value.text}</span>{/if}
           {/each}
         </div>
       {:else}
@@ -186,7 +191,7 @@
   }
 
   /* The icon column: the icon, a little wider on touch, where the rows are taller (48 px). The
-     text of every row starts after it; the zoom row's framed buttons keep their own edges. */
+     text of every row starts after it. */
   .item {
     --menu-lead: max(var(--size-icon-menu), calc(var(--size-target) - var(--space-12) * 2));
 
@@ -234,28 +239,22 @@
     color: var(--danger);
   }
 
-  /* A row of items: three framed buttons of a full target each, 8 px apart, the label taking the
-     rest of the row. */
+  /* A row of items: full targets side by side, without frames. The first icon stands in the icon
+     column, the label at the end, on the edge of the shortcuts. */
   .row {
     display: flex;
-    gap: var(--space-8);
-    padding: var(--space-4) var(--space-8);
+    align-items: center;
   }
 
   .row > .in-row {
     position: relative;
-    justify-content: center;
     width: auto;
     min-width: var(--size-target);
-    height: var(--size-target);
-    min-height: 0;
-    border: 1px solid var(--border-strong);
-    padding: 0 var(--space-12);
-    border-radius: var(--radius-control);
+    border-radius: 0;
   }
 
   .row > .in-row:not(.icon-only) {
-    flex: 1;
+    margin-inline-start: auto;
   }
 
   .in-row .text {
@@ -263,8 +262,17 @@
   }
 
   .row > .icon-only {
-    width: var(--size-target);
-    padding: 0;
+    padding-inline-end: var(--space-12);
+    color: var(--text-muted);
+  }
+
+  /* The value keeps its width from 25 % to 600 %, so + stays where it is. */
+  .value {
+    min-width: 5ch;
+    font: var(--type-body);
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+    white-space: nowrap;
   }
 
   /* The name and shortcut of an item in a row: on hover where a pointer can hover, and on

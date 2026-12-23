@@ -61,8 +61,11 @@ test.describe('phone, 412x915 with touch', () => {
     );
     expect(new Set(ys).size).toBe(1);
     await expect(menu.getByRole('menuitem', { name: 'Vergrößern' })).toBeVisible();
-    // Seitenbreite runs from the row.
+    // Seitenbreite runs from the row, and the row stays for the next step.
+    await menu.locator('[data-action="zoom.in"]').click();
+    const larger = await menu.locator('.row .value').textContent();
     await menu.locator('[data-action="zoom.fit"]').click();
-    await expect(menu).toHaveCount(0);
+    await expect(menu.locator('.row .value')).not.toHaveText(larger ?? '');
+    await expect(menu).toBeVisible();
   });
 });

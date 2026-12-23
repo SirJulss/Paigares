@@ -115,12 +115,11 @@ async function section(page, action) {
   );
 }
 
-/** "+" › PDF… in the editor, or ⋮ › Hinzufügen… › PDF… on a phone. */
+/** "+" in the editor, or ⋮ › PDF hinzufügen… on a phone. */
 async function choosePdf(page) {
   const plus = page.locator('.bar [data-action="insert.sheet"]');
   if (await plus.count()) await plus.click();
-  else await menuEntry(page, 'insert.menu');
-  await page.locator('[role="menu"] [data-action="insert.pdf"]').click();
+  else await menuEntry(page, 'insert.pdf');
 }
 
 /** Files dragged over the window, as the app's native side reports it (the mock stands in). */
@@ -450,17 +449,6 @@ export const STATES = [
     },
   },
   {
-    // "+" (owner decision 2 of 19 December 2026): its menu under it.
-    screen: 'editor',
-    name: 'editor-insert',
-    only: (size) => size.width >= 600,
-    setup: async (page) => {
-      await openLecture(page);
-      await page.locator('[data-action="insert.sheet"]').click();
-      await page.locator('[role="menu"]').waitFor();
-    },
-  },
-  {
     // A slide under the ink: light paper also in the dark theme, a stroke over it.
     screen: 'editor',
     name: 'editor-slide',
@@ -475,6 +463,20 @@ export const STATES = [
         [0.3, 0.31],
         [0.4, 0.34],
       ]);
+      await page.waitForTimeout(1200);
+    },
+  },
+  {
+    // The Stift's popover over a slide: the inks as they land on light paper, in every theme.
+    screen: 'editor',
+    name: 'editor-slide-pen',
+    setup: async (page) => {
+      await openLecture(page, ONE_LECTURE);
+      await choosePdf(page);
+      await page.locator('.toast').waitFor({ timeout: 15_000 });
+      await page.locator('.toast .close').click();
+      await page.locator('[data-action="pen.main"]').click();
+      await page.getByRole('dialog').waitFor();
       await page.waitForTimeout(1200);
     },
   },
