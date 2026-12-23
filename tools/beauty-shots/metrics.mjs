@@ -4,7 +4,8 @@
 //   everything in the bar, the reserved slot, a header or the content (`data-place`), and any
 //   control without a `data-place` outside list rows and overlays (`unregistered` names those:
 //   every control should come from the registry). Not counted: list rows (`data-place="row"`,
-//   items of a list frame), menus, popovers, dialogs and the selection toolbar.
+//   items of a list frame), menus, popovers, dialogs, the selection toolbar, and what is inert
+//   (the editor's bar under the full-screen sheet of the Reinschrift).
 // - contextControls: the most controls in one open context surface (popover, selection toolbar,
 //   dialog) without its content choices (`data-place="row"`); menus are exempt (Zählregel).
 // - pageShare: the editor's page area over the window; null elsewhere, and null while the
@@ -36,7 +37,9 @@ function measure() {
     return true;
   };
 
-  const controls = [...document.querySelectorAll(INTERACTIVE)].filter(visible);
+  const controls = [...document.querySelectorAll(INTERACTIVE)]
+    .filter(visible)
+    .filter((el) => !el.closest('[inert]'));
   // A radio or checkbox stretched over its label is one target with the label.
   const targets = controls.filter((el) => !el.closest('label') || el.matches('input'));
 
