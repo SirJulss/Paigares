@@ -207,3 +207,51 @@ pub fn key(e: &ApiError) -> &str {
 }
 
 pub const SHIFT: Matrix = Matrix([1.0, 0.0, 0.0, 1.0, 50.0, 25.0]);
+
+/// Corrects the only block of a section as another client would, whatever this core refuses: the
+/// correction arrives by sync.
+pub fn correct_elsewhere(
+    w: &World,
+    course: DocId,
+    section: SectionId,
+    op: paigares_model::reading::CorrectionOp,
+) {
+    use paigares_doc::loro::{ExportMode, LoroDoc};
+    use paigares_model::reading::{Anchor, Correction};
+    use paigares_model::{CorrectionId, UserId};
+    use paigares_sync::{Imported, Source, VersionVector};
+
+    let doc = w
+        .core
+        .run(&paigares_model::ast::TypesetGet { course, section }, None)
+        .unwrap();
+    let [block] = &doc.blocks[..] else {
+        panic!("one block")
+    };
+    let bytes = w
+        .core
+        .replicas()
+        .export(block.page, &VersionVector::default())
+        .unwrap();
+    let other = LoroDoc::new();
+    other.import(&bytes).unwrap();
+    let base = other.oplog_vv();
+    let id = w.id();
+    other
+        .set_peer_id(u64::from_le_bytes(id.as_bytes()[8..].try_into().unwrap()) | 1)
+        .unwrap();
+    paigares_doc::ensure_peer(&other, w.core.account().user, w.id()).unwrap();
+    let correction = Correction {
+        op,
+        anchor: Anchor::new(block.strokes.clone(), block.bbox, block.region.unwrap()),
+        by: UserId(w.id()),
+        at: START_MS + 1,
+    };
+    paigares_doc::page::put_correction(&other, CorrectionId(id), &correction).unwrap();
+    other.commit();
+    let update = other.export(ExportMode::updates(&base)).unwrap();
+    assert_eq!(
+        w.core.sync_import(block.page, &update),
+        Imported::Applied { changed: true }
+    );
+}

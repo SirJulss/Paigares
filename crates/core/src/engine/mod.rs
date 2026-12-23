@@ -221,6 +221,12 @@ pub(crate) struct Engine {
     grants: pdf::Grants,
     /// The running export, the one kept in memory, and the save grants (`export.rs`).
     pub(crate) exports: export::Exports,
+    /// Windows that wait for a system dialog, each under a number of its own
+    /// ([`Engine::dialog_opened`]).
+    dialogs: Vec<(u64, String)>,
+    /// The next such number.
+    #[cfg_attr(not(feature = "native"), allow(dead_code))]
+    next_dialog: u64,
     /// What the engine keeps for the read loop (`reader.rs`).
     reader: reader::ReaderState,
 }
@@ -320,6 +326,8 @@ impl Engine {
             reading: HashMap::new(),
             grants: pdf::Grants::new(),
             exports: export::Exports::default(),
+            dialogs: Vec::new(),
+            next_dialog: 0,
             reader: reader::ReaderState::default(),
         };
         match identity {
@@ -1308,10 +1316,31 @@ impl Engine {
     pub fn release(&mut self, owner: &str) {
         self.release_grants(owner);
         self.release_exports(owner);
+        self.dialogs.retain(|(_, window)| window != owner);
         self.subs.retain(|s| s.owner.as_deref() != Some(owner));
         self.export_unheard();
         self.sessions
             .retain(|_, s| s.owner.as_deref() != Some(owner));
+    }
+
+    /// The window `owner` opens a system dialog, which may stay open a long while without the
+    /// engine. Answers the number to ask [`Engine::dialog_closed`] with.
+    #[cfg(feature = "native")]
+    pub(crate) fn dialog_opened(&mut self, owner: &str) -> u64 {
+        let dialog = self.next_dialog;
+        self.next_dialog += 1;
+        self.dialogs.push((dialog, owner.to_owned()));
+        dialog
+    }
+
+    /// The dialog closed. Answers whether the page that opened it is still there: a window that
+    /// closed or reloaded meanwhile was released already, so a grant given to it now would be
+    /// one nobody asked for and nobody takes back.
+    #[cfg(feature = "native")]
+    pub(crate) fn dialog_closed(&mut self, dialog: u64) -> bool {
+        let before = self.dialogs.len();
+        self.dialogs.retain(|(d, _)| *d != dialog);
+        self.dialogs.len() != before
     }
 
     // -----------------------------------------------------------------------------------------

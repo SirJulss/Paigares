@@ -20,7 +20,7 @@ use paigares_doc::page;
 use paigares_doc::value::{as_bytes, map_entries, map_get, parse_id_key};
 use paigares_export::assemble::{
     Assembled, DEFAULT_LANG, GeomSegmenter, InkStroke, PageInput, ReaderView, Segmenter, Settings,
-    assemble, assemble_page, region_kind,
+    assemble, assemble_page, blank, region_kind,
 };
 use paigares_ink::Tool;
 use paigares_model::ast::{BlockStatus, Content, Doc, DocCourse, DocSection, TypesetGet};
@@ -75,6 +75,16 @@ impl PageData {
 
 fn block_not_found() -> ApiError {
     fail(ErrorCode::NotFound, "error.block_not_found")
+}
+
+/// Whether the block is of a type that has a reading. A drawing, a figure or a rule stays ink:
+/// a text for it would be stored and never shown, so it is refused. "Lesen als…"
+/// (`reading.set_type`) gives such a block a type that is read.
+fn takes_text(block: &Assembled) -> Result<(), ApiError> {
+    match region_kind(block.block.block_type) {
+        Some(_) => Ok(()),
+        None => Err(fail(ErrorCode::Conflict, "error.reading_no_text")),
+    }
 }
 
 /// One stroke of a page as the blocks need it, from its stored bytes and its stored transform
@@ -322,6 +332,7 @@ impl Engine {
     pub(crate) fn reading_accept(&mut self, a: ReadingAccept) -> Result<Applied, ApiError> {
         self.session(a.session)?;
         let block = self.block_at(a.page, a.anchor)?;
+        takes_text(&block)?;
         // A reading that cannot be typeset is edited, never confirmed as it is.
         let typeset = matches!(
             block.block.content,
@@ -354,6 +365,11 @@ impl Engine {
         }
         self.session(a.session)?;
         let block = self.block_at(a.page, a.anchor)?;
+        takes_text(&block)?;
+        // An empty text would stand for the handwriting and show nothing.
+        if blank(block.block.block_type, &a.text) {
+            return Err(fail(ErrorCode::BadRequest, "error.reading_empty"));
+        }
         let same_count = match &block.machine {
             Some(replaced) if *replaced != a.text => {
                 let nb = self.live_page(a.page)?.nb;
@@ -410,7 +426,10 @@ impl Engine {
         let block = self.block_at(a.page, a.anchor)?;
         let text = block.block.content.source();
         let targets = match (&block.correction, &block.machine) {
-            (Some(_), Some(replaced)) if *replaced != text => {
+            // A correction that shows nothing is no text to give to other blocks.
+            (Some(_), Some(replaced))
+                if *replaced != text && !blank(block.block.block_type, &text) =>
+            {
                 let nb = self.live_page(a.page)?.nb;
                 self.same_readings(&nb, replaced, &block)?
             }

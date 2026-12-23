@@ -452,3 +452,106 @@ fn only_the_window_that_exported_reads_the_file() {
         "error.export_not_found"
     );
 }
+
+/// A dialog that tells the test that it is open, and answers a file once the test closes it.
+struct Slow {
+    opened: std::sync::mpsc::Sender<()>,
+    close: Mutex<std::sync::mpsc::Receiver<()>>,
+    path: PathBuf,
+}
+
+impl SaveDialog for Slow {
+    fn choose(&self, _name: &str) -> Option<PathBuf> {
+        self.opened.send(()).unwrap();
+        self.close.lock().unwrap().recv().unwrap();
+        Some(self.path.clone())
+    }
+}
+
+/// Review of the panel, finding 26: a window that closed while its dialog was open still got a
+/// grant, which nobody took back.
+#[test]
+fn a_window_that_closed_while_its_save_dialog_was_open_gets_no_grant() {
+    let (opened, is_open) = std::sync::mpsc::channel();
+    let (close, closed) = std::sync::mpsc::channel();
+    let w = World::new();
+    w.core.set_save_dialog(Arc::new(Slow {
+        opened,
+        close: Mutex::new(closed),
+        path: PathBuf::from("/nowhere/Analysis.pdf"),
+    }));
+    let ask = || {
+        w.core.run_as::<ExportChoose>(
+            "window-a",
+            &ExportChoose {
+                format: ExportFormat::StudyPdf,
+                pages: 1,
+                name: "Analysis".into(),
+            },
+            None,
+        )
+    };
+    std::thread::scope(|threads| {
+        let asked = threads.spawn(ask);
+        is_open.recv().unwrap();
+        w.core.release("window-a");
+        close.send(()).unwrap();
+        assert_eq!(asked.join().unwrap().unwrap(), ExportChosen::Cancelled);
+
+        // Another window that closes takes nothing from this one; the window under the same
+        // name that opened since asks for itself.
+        let asked = threads.spawn(ask);
+        is_open.recv().unwrap();
+        w.core.release("window-b");
+        close.send(()).unwrap();
+        assert!(matches!(
+            asked.join().unwrap().unwrap(),
+            ExportChosen::Target {
+                target: ExportTarget::File { .. },
+                ..
+            }
+        ));
+    });
+}
+
+/// Review of the panel, finding 4: a correction without a text was stored as confirmed, and the
+/// handwriting was missing from both exports. The core refuses such a text now; one that is
+/// stored already (an older version, another client) exports as its handwriting.
+#[test]
+fn a_correction_without_a_text_exports_as_the_handwriting() {
+    use paigares_model::reading::CorrectionOp;
+
+    // `$ $` is a formula with nothing in it: just as empty on the page.
+    for op in [
+        CorrectionOp::Reading { text: " \n".into() },
+        CorrectionOp::Reading { text: "$ $".into() },
+        CorrectionOp::InkOnly,
+    ] {
+        let w = World::new();
+        let s = w.session();
+        let c = w.course(s, "Analysis");
+        w.write(s, c.page);
+        let seen = listen(&w);
+        let written = |(format, name): (ExportFormat, &str)| {
+            let target = ExportTarget::Memory { name: name.into() };
+            let started = run(&w, &c, format, target);
+            let Event::ExportDone { size, .. } = ended(&seen, started.job) else {
+                panic!("{:?}", seen.lock().unwrap())
+            };
+            read_all(&w, started.job, size)
+        };
+        let formats = [
+            (ExportFormat::StudyPdf, "a.pdf"),
+            (ExportFormat::TexZip, "a.zip"),
+        ];
+        // Before any reading a line goes in as its ink; so it must with this correction.
+        let ink = formats.map(written);
+        let figure = b"figures/ink-0.pdf";
+        assert!(ink[1].windows(figure.len()).any(|part| part == figure));
+        support::correct_elsewhere(&w, c.course, c.section, op.clone());
+        assert!(
+            formats.map(written) == ink,
+            "{op:?} changes what is exported"
+        );
+    }
+}

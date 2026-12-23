@@ -288,6 +288,32 @@ describe('corrections', () => {
     expect(e.msgKey).toBe('error.block_not_found');
   });
 
+  // Review of PR 100: an empty source was saved as confirmed, and a correction of a drawing was
+  // taken and never shown.
+  it('takes no empty text, and no text for a drawing', async () => {
+    const { api, session, doc } = await demo();
+    const block = must((await doc()).blocks[0]);
+    const base = { session, page: block.page, anchor: must(block.strokes[0]) };
+    const now = async () =>
+      must((await doc()).blocks.find((b) => b.strokes[0] === block.strokes[0]));
+    for (const text of ['', ' \n', '$$', '$ $']) {
+      const e = await rejects(api.call('reading.correct', { ...base, text }));
+      expect([e.code, e.msgKey]).toEqual(['bad_request', 'error.reading_empty']);
+    }
+    expect(await now()).toEqual(block);
+    for (const block_type of ['sketch', 'rule'] as const) {
+      await api.call('reading.set_type', { ...base, block_type });
+      expect(await now()).toMatchObject({ status: 'confirmed', content: { kind: 'ink' } });
+      for (const op of ['reading.correct', 'reading.accept'] as const) {
+        const e = await rejects(api.call(op, { ...base, text: 'x' }));
+        expect([e.code, e.msgKey]).toEqual(['conflict', 'error.reading_no_text']);
+      }
+    }
+    await api.call('reading.set_type', { ...base, block_type: 'paragraph' });
+    await api.call('reading.correct', { ...base, text: 'x' });
+    expect(sourceOf((await now()).content)).toBe('x');
+  });
+
   // Review of PR 49: Übernehmen confirmed whatever the block showed when the command ran,
   // also a reading the person had not seen yet.
   it('confirms only the text the person saw', async () => {
