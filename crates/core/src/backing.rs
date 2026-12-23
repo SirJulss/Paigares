@@ -377,6 +377,8 @@ struct MemState {
     applies: u64,
     loads: u64,
     copies: u64,
+    /// Copies into the blob store do not end while this is set ([`MemoryBacking::hold_blobs`]).
+    blob_hold: bool,
     fail_at: Option<(u64, BackingError)>,
     fail_always: Option<BackingError>,
 }
@@ -672,11 +674,21 @@ impl BlobSink for MemoryBacking {
             .map_err(|e| BackingError::Other(e.to_string()))?;
         let hash = Hash::of(&bytes);
         self.state().blobs.entry(hash).or_insert(bytes);
+        // A slow disk, for tests: the bytes are written, the copy has not answered yet.
+        while self.state().blob_hold {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
         Ok(hash)
     }
 }
 
 impl MemoryBacking {
+    /// A slow blob store, for tests: while `hold` is set, no copy into the blob store
+    /// ([`BlobSink::put`]) ends. Its bytes are stored, its caller still waits.
+    pub fn hold_blobs(&self, hold: bool) {
+        self.state().blob_hold = hold;
+    }
+
     /// How many copies into the blob store ([`BlobSink::put`]) started so far, for tests.
     pub fn blob_copies(&self) -> u64 {
         self.state().copies

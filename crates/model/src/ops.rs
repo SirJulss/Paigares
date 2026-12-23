@@ -32,6 +32,7 @@ use crate::id::{DocId, Id, JobId, SectionId, SessionId, StrokeId, UserId};
 use crate::import::{ImportReport, ImportV03};
 use crate::pdf::{
     BlobRead, PdfChoose, PdfChosen, PdfFile, PdfFileInfo, PdfImport, PdfImported, PdfRead,
+    PdfRemove, PdfRemoved, PdfStore, PdfStored,
 };
 use crate::reading::{
     ReaderDownload, ReaderStatus, ReaderStatusGet, ReadingAccept, ReadingCorrect,
@@ -1759,6 +1760,10 @@ api! {
     query_bin "pdf.read" PdfRead => Binary, no_undo;
     /// Imports a dropped PDF as slides: one page per PDF page, in a lecture.
     command "pdf.import" PdfImport => PdfImported, undo;
+    /// Copies a dropped PDF into the blob store ahead of its import.
+    command "pdf.store" PdfStore => PdfStored, no_undo;
+    /// Takes the slides of a PDF out of a lecture; pages with ink only lose the slide.
+    command "pdf.remove" PdfRemove => PdfRemoved, undo;
     /// Reads bytes of a stored blob (a PDF for pdf.js).
     query_bin "blob.read" BlobRead => Binary, no_undo;
     /// Searches titles and PDF text.

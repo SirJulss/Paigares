@@ -216,6 +216,7 @@ fn the_same_pdf_again_adds_nothing_and_another_lecture_shares_the_blob() {
     )
     .unwrap();
     assert_eq!(again.created, 0);
+    assert!(again.already && !first.already);
     assert_eq!(again.pages, first.pages);
     assert_eq!(again.blob, first.blob);
     assert_eq!(w.pages(c.course, c.section).pages.len(), 2);
@@ -1088,4 +1089,511 @@ fn a_drop_of_several_files_grants_none() {
         rx.recv_timeout(Duration::from_secs(5)).unwrap(),
         Event::FileDropped { .. }
     ));
+}
+
+/// A core on its queue, as the app runs it, with storage the test can slow down.
+struct Queued {
+    w: World,
+    backing: MemoryBacking,
+    core: Arc<Core>,
+    handle: CoreHandle,
+    session: SessionId,
+    course: DocId,
+    section: SectionId,
+    page: DocId,
+}
+
+impl Queued {
+    fn new() -> Queued {
+        let backing = MemoryBacking::new();
+        let core = Arc::new(
+            Core::with(
+                CoreRole::Device,
+                Box::new(backing.clone()),
+                Arc::new(paigares_core::ManualEnv::new(7, support::START_MS)),
+                paigares_core::Options::default(),
+            )
+            .unwrap(),
+        );
+        let handle = CoreHandle::spawn(core.clone());
+        let w = World::new();
+        let opened: SessionOpened = serde_json::from_value(
+            handle
+                .call_blocking(Queued::request("session.open", serde_json::json!({})))
+                .unwrap()
+                .into_json(),
+        )
+        .unwrap();
+        let (course, section) = (DocId(w.id()), SectionId(w.id()));
+        let made: CourseCreated = serde_json::from_value(
+            handle
+                .call_blocking(Queued::request(
+                    "course.create",
+                    serde_json::json!({
+                        "session": opened.session, "id": course, "section": section, "title": "Q",
+                    }),
+                ))
+                .unwrap()
+                .into_json(),
+        )
+        .unwrap();
+        Queued {
+            w,
+            backing,
+            core,
+            handle,
+            session: opened.session,
+            course,
+            section,
+            page: made.page,
+        }
+    }
+
+    fn request(name: &str, args: serde_json::Value) -> Request {
+        let mut request = Request::json(name, args);
+        request.owner = Some("main".into());
+        request
+    }
+
+    /// One fresh stroke on `page`, through the queue, until the core answered: it is saved.
+    fn write(&self, page: DocId) -> Duration {
+        let batch = paigares_model::wire::InkBatch {
+            page,
+            rev: 0,
+            records: vec![self.w.stroke(100.0, 200.0)],
+        };
+        let mut request = Queued::request(
+            "ink.add",
+            serde_json::json!({ "session": self.session, "page": page }),
+        );
+        request.payload = batch.encode();
+        let t = Instant::now();
+        self.handle.call_blocking(request).unwrap();
+        t.elapsed()
+    }
+
+    fn pages(&self) -> Pages {
+        serde_json::from_value(
+            self.handle
+                .call_blocking(Queued::request(
+                    "page.list",
+                    serde_json::json!({ "course": self.course, "section": self.section }),
+                ))
+                .unwrap()
+                .into_json(),
+        )
+        .unwrap()
+    }
+
+    fn import_request(&self, token: &str, pages: &[PdfPageSize]) -> Request {
+        Queued::request(
+            "pdf.import",
+            serde_json::to_value(import_args(
+                self.session,
+                self.course,
+                self.section,
+                token,
+                pages,
+            ))
+            .unwrap(),
+        )
+    }
+
+    /// Waits until a copy into the blob store is under way.
+    fn copying(&self, copies: u64) {
+        let t = Instant::now();
+        while self.backing.blob_copies() < copies {
+            assert!(t.elapsed() < Duration::from_secs(10), "no copy started");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+}
+
+/// The save budget (docs/budgets.md, row 9): 50 ms at p95 after pen-up. Of twenty strokes the
+/// slowest but one has to make it, and none may wait for the copy.
+fn within_the_save_budget(mut waits: Vec<Duration>, what: &str) {
+    waits.sort();
+    let p95 = waits[waits.len() * 95 / 100 - 1];
+    assert!(
+        p95 <= Duration::from_millis(50),
+        "{what}: a stroke waited {p95:?} at p95"
+    );
+    let slowest = waits[waits.len() - 1];
+    assert!(
+        slowest < Duration::from_millis(500),
+        "{what}: a stroke waited {slowest:?}"
+    );
+}
+
+/// Review of PR 100, finding 1 (P0): while a PDF of any size is copied, hashed and synced,
+/// every stroke reaches the core and is saved. The blob store does not answer here for as long
+/// as the test holds it; `ink.add` answers meanwhile, for the copy ahead (`pdf.store`) and for
+/// an import that copies itself.
+#[test]
+fn strokes_are_saved_while_the_blob_store_copies_a_pdf() {
+    let q = Queued::new();
+    let dir = tempfile::tempdir().unwrap();
+    let pdf = tiny_pdf(&[(960, 540), (960, 540)]);
+    let path = write(dir.path(), "Folien.pdf", &pdf);
+    let token = q.core.grant_file(path, "main");
+
+    q.backing.hold_blobs(true);
+    let store = q.handle.call(Queued::request(
+        "pdf.store",
+        serde_json::json!({ "token": token }),
+    ));
+    q.copying(1);
+    let waits: Vec<Duration> = (0..20).map(|_| q.write(q.page)).collect();
+    assert_eq!(
+        q.pages().pages[0].strokes,
+        20,
+        "the strokes are in the core"
+    );
+    // The copy still has not ended: nothing of the import is in the lecture.
+    assert_eq!(q.pages().pages.len(), 1);
+    assert!(q.pages().pages[0].background.is_none());
+    // Another copy or import meanwhile is refused at once, without waiting.
+    let second = q
+        .handle
+        .call_blocking(q.import_request(&token, &[SLIDE, SLIDE]))
+        .unwrap_err();
+    assert_eq!(second.code, ErrorCode::Conflict, "{second:?}");
+    q.backing.hold_blobs(false);
+    let stored: paigares_model::pdf::PdfStored =
+        serde_json::from_value(store.wait().unwrap().unwrap().into_json()).unwrap();
+    assert_eq!(stored.blob, Hash::of(&pdf));
+    within_the_save_budget(waits, "pdf.store");
+
+    // The commit is short and copies nothing again, even with the blob store slow.
+    q.backing.hold_blobs(true);
+    let t = Instant::now();
+    let done: PdfImported = serde_json::from_value(
+        q.handle
+            .call_blocking(q.import_request(&token, &[SLIDE, SLIDE]))
+            .unwrap()
+            .into_json(),
+    )
+    .unwrap();
+    assert!(
+        t.elapsed() < Duration::from_millis(500),
+        "{:?}",
+        t.elapsed()
+    );
+    assert_eq!(q.backing.blob_copies(), 1, "the file was copied again");
+    q.backing.hold_blobs(false);
+    // The strokes written during the copy kept their page: it took no slide, the slides
+    // follow it.
+    assert_eq!((done.created, done.pages.len()), (2, 2));
+    let list = q.pages();
+    assert_eq!(list.pages.len(), 3);
+    assert_eq!((list.pages[0].id, list.pages[0].strokes), (q.page, 20));
+    assert!(list.pages[0].background.is_none());
+    assert_eq!(list.pages[1].background.unwrap().blob, stored.blob);
+
+    // An import that copies the file itself holds no stroke either.
+    let other = write(dir.path(), "b.pdf", &tiny_pdf(&[(595, 842)]));
+    let token = q.core.grant_file(other, "main");
+    q.backing.hold_blobs(true);
+    let import = q.handle.call(q.import_request(&token, &[A4]));
+    q.copying(2);
+    let waits: Vec<Duration> = (0..20).map(|_| q.write(q.page)).collect();
+    assert_eq!(q.pages().pages.len(), 3);
+    q.backing.hold_blobs(false);
+    import.wait().unwrap().unwrap();
+    within_the_save_budget(waits, "pdf.import");
+    assert_eq!(q.pages().pages[0].strokes, 40);
+    assert_eq!(q.pages().pages.len(), 4);
+}
+
+fn store(core: &Core, token: &str) -> Result<paigares_model::pdf::PdfStored, ApiError> {
+    as_window(
+        core,
+        &paigares_model::pdf::PdfStore {
+            token: token.to_owned(),
+        },
+    )
+}
+
+/// Which page is the lecture's blank first page is read when the pages are written, not
+/// before the copy: without a stroke in between the first slide goes onto it, with one the
+/// page keeps its ink and no slide.
+#[test]
+fn the_blank_first_page_is_decided_when_the_pages_are_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let pdf = tiny_pdf(&[(960, 540), (960, 540)]);
+    for stroke in [false, true] {
+        let w = World::new();
+        let s = w.session();
+        let c = w.course(s, "Analysis");
+        let token = grant(&w.core, &write(dir.path(), "s.pdf", &pdf));
+        let blob = store(&w.core, &token).unwrap().blob;
+        assert_eq!(w.pages(c.course, c.section).pages.len(), 1);
+        if stroke {
+            w.write(s, c.page);
+        }
+        let done = import(&w.core, s, c.course, c.section, &token, &[SLIDE, SLIDE]).unwrap();
+        assert_eq!(w.backing.blob_copies(), 1);
+        let list = w.pages(c.course, c.section);
+        if stroke {
+            assert_eq!((done.created, list.pages.len()), (2, 3));
+            assert!(list.pages[0].background.is_none());
+            assert_eq!(list.pages[0].strokes, 1);
+        } else {
+            assert_eq!((done.created, list.pages.len()), (1, 2));
+            assert_eq!(done.pages[0], c.page);
+            assert_eq!(list.pages[0].background.unwrap().blob, blob);
+        }
+        // The grant is used up.
+        assert_eq!(
+            key(&store(&w.core, &token).unwrap_err()),
+            "error.file_token"
+        );
+    }
+}
+
+/// `pdf.store` takes only a granted file of the caller's window, stores nothing of a refused
+/// one, and a failed copy leaves the grant usable.
+#[test]
+fn a_copy_ahead_needs_the_grant_and_leaves_it_usable() {
+    let w = World::new();
+    let dir = tempfile::tempdir().unwrap();
+    let token = grant(
+        &w.core,
+        &write(dir.path(), "s.pdf", &tiny_pdf(&[(960, 540)])),
+    );
+    assert_eq!(
+        key(&store(&w.core, "no such token").unwrap_err()),
+        "error.file_token"
+    );
+    let elsewhere = w
+        .core
+        .run_as(
+            "editor-2",
+            &paigares_model::pdf::PdfStore {
+                token: token.clone(),
+            },
+            None,
+        )
+        .unwrap_err();
+    assert_eq!(key(&elsewhere), "error.file_token");
+    let text = grant(&w.core, &write(dir.path(), "n.txt", b"no header"));
+    assert_eq!(
+        key(&store(&w.core, &text).unwrap_err()),
+        "error.pdf_invalid"
+    );
+    assert_eq!(w.backing.blob_count(), 0);
+    // Twice is the same blob; the import after it writes the pages.
+    let blob = store(&w.core, &token).unwrap().blob;
+    assert_eq!(store(&w.core, &token).unwrap().blob, blob);
+    let s = w.session();
+    let c = w.course(s, "Q");
+    let done = import(&w.core, s, c.course, c.section, &token, &[SLIDE]).unwrap();
+    assert_eq!(done.blob, blob);
+    // A stored blob that is gone again (a restore, a cleanup) is copied by the import.
+    let token = grant(
+        &w.core,
+        &write(dir.path(), "t.pdf", &tiny_pdf(&[(595, 842)])),
+    );
+    let blob = store(&w.core, &token).unwrap().blob;
+    w.backing.drop_blob(&blob);
+    let other = w.course(s, "R");
+    let done = import(&w.core, s, other.course, other.section, &token, &[A4]).unwrap();
+    assert_eq!(done.blob, blob);
+    assert!(read(&w.core, blob, 0, 5).unwrap().starts_with(b"%PDF-"));
+}
+
+/// A crash between the copy and the commit leaves nothing half: the lecture is as it was, no
+/// page names a file, and the copied blob is an unused blob as after any broken import.
+#[test]
+fn a_crash_between_the_copy_and_the_commit_adds_nothing() {
+    let mut w = World::new();
+    let dir = tempfile::tempdir().unwrap();
+    let pdf = tiny_pdf(&[(960, 540), (960, 540)]);
+    let path = write(dir.path(), "s.pdf", &pdf);
+    let s = w.session();
+    let c = w.course(s, "Analysis");
+    let stroke = w.write(s, c.page);
+    let token = grant(&w.core, &path);
+    store(&w.core, &token).unwrap();
+    w.restart();
+    let list = w.pages(c.course, c.section);
+    assert_eq!(list.pages.len(), 1);
+    assert!(list.pages[0].background.is_none());
+    assert_eq!(w.ids_on(c.page), vec![stroke]);
+    assert_eq!(w.backing.blob_count(), 1);
+    // The grant died with the process; the file imports again, onto the same blob.
+    let s = w.session();
+    assert_eq!(
+        key(&import(&w.core, s, c.course, c.section, &token, &[SLIDE, SLIDE]).unwrap_err()),
+        "error.file_token"
+    );
+    let done = import(
+        &w.core,
+        s,
+        c.course,
+        c.section,
+        &grant(&w.core, &path),
+        &[SLIDE, SLIDE],
+    )
+    .unwrap();
+    assert_eq!((done.blob, done.created), (Hash::of(&pdf), 2));
+    assert_eq!(w.backing.blob_count(), 1);
+}
+
+fn remove(
+    w: &World,
+    session: SessionId,
+    course: DocId,
+    section: SectionId,
+    blob: Hash,
+    lecture: bool,
+) -> paigares_model::pdf::PdfRemoved {
+    w.core
+        .run(
+            &paigares_model::pdf::PdfRemove {
+                session,
+                course,
+                section,
+                blob,
+                lecture,
+            },
+            None,
+        )
+        .unwrap()
+}
+
+/// Review of PR 100, finding 2: taking an import back never puts a page in the trash that was
+/// there before the import or that holds ink. Such a page only loses the slide behind it.
+#[test]
+fn taking_slides_back_keeps_the_pages_that_were_there_and_the_pages_with_ink() {
+    let w = World::new();
+    let dir = tempfile::tempdir().unwrap();
+    let path = write(dir.path(), "s.pdf", &tiny_pdf(&[(960, 540); 4]));
+    let s = w.session();
+    let c = w.course(s, "Analysis");
+    // The first slide goes onto the lecture's blank first page.
+    let done = import(
+        &w.core,
+        s,
+        c.course,
+        c.section,
+        &grant(&w.core, &path),
+        &[SLIDE; 4],
+    )
+    .unwrap();
+    assert_eq!((done.pages[0], done.created), (c.page, 3));
+    // Written since: a stroke on the first page and one on the third slide.
+    let own = w.write(s, c.page);
+    let on_slide = w.write(s, done.pages[2]);
+
+    let gone = remove(&w, s, c.course, c.section, done.blob, false);
+    assert_eq!(gone.kept, vec![c.page, done.pages[2]]);
+    assert_eq!(gone.trashed, vec![done.pages[1], done.pages[3]]);
+    assert!(!gone.lecture_trashed);
+    let list = w.pages(c.course, c.section);
+    assert_eq!(
+        list.pages.iter().map(|p| p.id).collect::<Vec<_>>(),
+        vec![c.page, done.pages[2]]
+    );
+    assert!(list.pages.iter().all(|p| p.background.is_none()));
+    assert_eq!(w.ids_on(c.page), vec![own]);
+    assert_eq!(w.ids_on(done.pages[2]), vec![on_slide]);
+    assert_eq!(w.trash().items.len(), 2);
+    // Again: nothing shows the PDF any more, nothing changes.
+    let again = remove(&w, s, c.course, c.section, done.blob, false);
+    assert!(again.kept.is_empty() && again.trashed.is_empty());
+    // One step: an undo brings every slide back, behind the ink.
+    assert!(w.undo(s).applied);
+    let list = w.pages(c.course, c.section);
+    assert_eq!(
+        list.pages.iter().map(|p| p.id).collect::<Vec<_>>(),
+        done.pages
+    );
+    assert!(list.pages.iter().all(|p| p.background.is_some()));
+    assert!(w.trash().items.is_empty());
+    assert_eq!(w.ids_on(c.page), vec![own]);
+}
+
+/// A lecture the import made goes to the trash as a whole only while nothing was written in
+/// it; with ink it stays, and its inked pages keep their place without the slide.
+#[test]
+fn taking_back_a_new_lecture_keeps_it_once_it_holds_ink() {
+    let w = World::new();
+    let dir = tempfile::tempdir().unwrap();
+    let path = write(dir.path(), "s.pdf", &tiny_pdf(&[(960, 540); 3]));
+    let s = w.session();
+    let c = w.course(s, "Analysis");
+    let lecture = |section: SectionId| {
+        let mut args = import_args(s, c.course, section, &grant(&w.core, &path), &[SLIDE; 3]);
+        args.new_lecture = true;
+        as_window(&w.core, &args).unwrap()
+    };
+    // Untouched: the lecture goes, as one entry of the trash.
+    let empty = SectionId(w.id());
+    let done = lecture(empty);
+    let gone = remove(&w, s, c.course, empty, done.blob, true);
+    assert!(gone.lecture_trashed);
+    assert!(gone.trashed.is_empty() && gone.kept.is_empty());
+    assert_eq!(w.trash().items.len(), 1);
+    let e = w
+        .core
+        .run(
+            &PageList {
+                course: c.course,
+                section: empty,
+            },
+            None,
+        )
+        .unwrap_err();
+    assert_eq!(key(&e), "error.in_trash");
+
+    // Written in: the lecture stays with the page that has the ink.
+    let used = SectionId(w.id());
+    let done = lecture(used);
+    let stroke = w.write(s, done.pages[1]);
+    let gone = remove(&w, s, c.course, used, done.blob, true);
+    assert!(!gone.lecture_trashed);
+    // The lecture's own first page is no page the import derived: it stays, empty.
+    assert_eq!(gone.kept, vec![done.pages[0], done.pages[1]]);
+    assert_eq!(gone.trashed, vec![done.pages[2]]);
+    let list = w.pages(c.course, used);
+    assert_eq!(list.pages.len(), 2);
+    assert!(list.pages.iter().all(|p| p.background.is_none()));
+    assert_eq!(w.ids_on(done.pages[1]), vec![stroke]);
+}
+
+/// Review of PR 100, finding 18: the answer says whether anything was added. A PDF of one page
+/// that goes onto the blank first page creates no page and is an import all the same, with its
+/// undo step; the same PDF again is none.
+#[test]
+fn one_slide_on_the_blank_first_page_is_an_import_and_again_is_none() {
+    let w = World::new();
+    let dir = tempfile::tempdir().unwrap();
+    let path = write(dir.path(), "one.pdf", &tiny_pdf(&[(960, 540)]));
+    let s = w.session();
+    let c = w.course(s, "Analysis");
+    let done = import(
+        &w.core,
+        s,
+        c.course,
+        c.section,
+        &grant(&w.core, &path),
+        &[SLIDE],
+    )
+    .unwrap();
+    assert_eq!((done.created, done.already), (0, false));
+    assert_eq!(done.pages, vec![c.page]);
+    let again = import(
+        &w.core,
+        s,
+        c.course,
+        c.section,
+        &grant(&w.core, &path),
+        &[SLIDE],
+    )
+    .unwrap();
+    assert_eq!((again.created, again.already), (0, true));
+    // The undo takes the slide of the first call back.
+    assert!(w.undo(s).applied);
+    assert!(w.pages(c.course, c.section).pages[0].background.is_none());
 }

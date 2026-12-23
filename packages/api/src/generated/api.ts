@@ -48,6 +48,10 @@ import type {
   PdfImport,
   PdfImported,
   PdfRead,
+  PdfRemove,
+  PdfRemoved,
+  PdfStore,
+  PdfStored,
   PositionLast,
   PositionSet,
   Prefs,
@@ -172,6 +176,10 @@ export interface Api {
   'pdf.read': { req: PdfRead; res: Binary };
   /** Imports a dropped PDF as slides: one page per PDF page, in a lecture. */
   'pdf.import': { req: PdfImport; res: PdfImported };
+  /** Copies a dropped PDF into the blob store ahead of its import. */
+  'pdf.store': { req: PdfStore; res: PdfStored };
+  /** Takes the slides of a PDF out of a lecture; pages with ink only lose the slide. */
+  'pdf.remove': { req: PdfRemove; res: PdfRemoved };
   /** Reads bytes of a stored blob (a PDF for pdf.js). */
   'blob.read': { req: BlobRead; res: Binary };
   /** Searches titles and PDF text. */
@@ -274,6 +282,8 @@ export const OPS: { readonly [K in OpName]: OpInfo } = {
   'pdf.file': { kind: 'query', bytesIn: false, bytesOut: false, undo: false },
   'pdf.read': { kind: 'query', bytesIn: false, bytesOut: true, undo: false },
   'pdf.import': { kind: 'command', bytesIn: false, bytesOut: false, undo: true },
+  'pdf.store': { kind: 'command', bytesIn: false, bytesOut: false, undo: false },
+  'pdf.remove': { kind: 'command', bytesIn: false, bytesOut: false, undo: true },
   'blob.read': { kind: 'query', bytesIn: false, bytesOut: true, undo: false },
   'search.find': { kind: 'query', bytesIn: false, bytesOut: false, undo: false },
   'search.set_pdf_text': { kind: 'command', bytesIn: false, bytesOut: false, undo: false },
