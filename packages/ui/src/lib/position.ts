@@ -56,6 +56,30 @@ export interface Edges {
 }
 
 /**
+ * The side of `anchor` a panel of `height` px opens on, and the free height there inside `edges`:
+ * the preferred side when it fits, else the other when that fits, else the one with more room.
+ * A panel that is taller than its room scrolls inside it (Floating.svelte).
+ */
+export function roomNear(
+  anchor: Rect,
+  height: number,
+  view: { width: number; height: number },
+  preferred: Placement['side'],
+  gap = 4,
+  edges: Partial<Edges> = {},
+): { side: Placement['side']; room: number } {
+  const top = edges.top ?? gap;
+  const bottom = view.height - (edges.bottom ?? gap);
+  const room = {
+    above: Math.max(0, Math.min(anchor.y - gap, bottom) - top),
+    below: Math.max(0, bottom - Math.max(anchor.y + anchor.height + gap, top)),
+  };
+  const other = preferred === 'below' ? 'above' : 'below';
+  const side = height > room[preferred] && room[other] > room[preferred] ? other : preferred;
+  return { side, room: room[side] };
+}
+
+/**
  * The top-left corner of a `panel` × `size` box next to `anchor` in a `view`, inside `edges`: on
  * the preferred side when it fits there, else on the other side when that fits, else pushed
  * inside the edges.
