@@ -77,12 +77,20 @@ test.describe('the surface (criteria 1, 2, 5)', () => {
   test('Zuerst prüfen closes the surface and opens the panel on the readings to check', async ({
     page,
   }) => {
+    // The panel was closed: with the check list open before its document is there, an effect once
+    // ran for ever, which only the page's errors showed (review of 23 December 2026, finding 8).
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
     await openLectureToCheck(page);
     await openExport(page);
     await sheet(page).getByRole('button', { name: 'Zuerst prüfen' }).click();
     await expect(sheet(page)).toHaveCount(0);
     await expect(panelOf(page)).toBeVisible();
-    await expect(panelOf(page).locator('[data-action="typeset.check"]')).toHaveText('Alle Blöcke');
+    await expect(
+      panelOf(page).locator('header').getByRole('heading', { name: 'Lesarten prüfen' }),
+    ).toBeVisible();
+    await expect(panelOf(page).locator('button[data-block]').first()).toBeVisible();
+    expect(errors).toEqual([]);
   });
 
   // Round of 23 December 2026: the note counted the readings of the whole lecture, also when the

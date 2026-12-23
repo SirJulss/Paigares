@@ -9,9 +9,11 @@
   "action_check_reading": "Prüfen",
   "action_close": "Schließen",
   "action_colour": "Farbe",
+  "action_confirm_reading": "Stimmt so",
   "action_contents": "Inhalt",
   "action_continue_notes": "Weiterschreiben",
   "action_copy": "Kopieren",
+  "action_copy_command": "Befehl kopieren",
   "action_copy_details": "Details kopieren",
   "action_course_create": "Kurs anlegen",
   "action_course_paper": "Papier…",
@@ -54,6 +56,7 @@
   "action_lectures_newer": "Neuere zeigen",
   "action_lectures_older": "Ältere zeigen",
   "action_mark": "Markieren",
+  "action_model_download": "Modell laden ({size})",
   "action_more": "Mehr",
   "action_move_to_page": "Auf Seite verschieben…",
   "action_nav_back": "Zurück",
@@ -106,6 +109,7 @@
   "appearance_mode": "Hell oder dunkel",
   "appearance_system": "System",
   "block_alternatives": "Andere Lesarten",
+  "block_draft": "Änderung noch nicht gespeichert",
   "block_ink": "Handschrift dieses Blocks",
   "block_parse_error": "Diese Lesart lässt sich nicht setzen.",
   "block_reading": "wird gelesen",
@@ -122,6 +126,7 @@
   "block_uncertain": "unsicher",
   "block_unreadable": "Diese Handschrift ließ sich nicht lesen.",
   "board_photo_label": "Tafelfoto {time}",
+  "command_copied": "Befehl kopiert",
   "correction_ink_changed": "Handschrift seit deiner Korrektur geändert",
   "course_count_lectures": [
     {
@@ -239,6 +244,7 @@
   "error_pdf_too_large_way": "Teile die PDF in kleinere Dateien.",
   "error_pdf_unreadable": "Paigares kann diese PDF nicht lesen.",
   "error_pdf_unreadable_way": "Öffne sie in einem PDF-Programm und speichere sie neu.",
+  "error_read_again": "Der Block ließ sich nicht neu lesen. Versuche es erneut.",
   "error_reading_changed": "Die Lesart hat sich inzwischen geändert. Prüfe sie noch einmal.",
   "error_reading_empty": "Der Text ist leer. Schreib, was in deiner Handschrift steht.",
   "error_reading_no_text": "Eine Zeichnung oder eine Linie hat keinen Text. Wähle zuerst „Lesen als…“.",
@@ -325,6 +331,7 @@
   "language_de": "Deutsch",
   "language_en": "English",
   "language_system": "System",
+  "latex_error_empty": "Das Feld ist leer. Schreib, was hier steht, oder brich ab.",
   "latex_error_extra_brace": "In Zeile {line} steht eine schließende Klammer zu viel.",
   "latex_error_extra_right": "In Zeile {line} steht \\right ohne \\left.",
   "latex_error_missing_end": "In Zeile {line} passen \\begin und \\end nicht zusammen.",
@@ -621,10 +628,28 @@
   "trash_restore_named": "„{name}“ wiederherstellen",
   "trash_restored_toast": "„{name}“ ist wiederhergestellt.",
   "trash_title": "Papierkorb",
-  "typeset_accepted": "Lesart übernommen.",
+  "typeset_accepted": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Lesart bestätigt.",
+        "countPlural=other": "{count} Lesarten bestätigt."
+      }
+    }
+  ],
   "typeset_all_blocks": "Alle Blöcke",
   "typeset_blocks_label": "Blöcke",
-  "typeset_corrected": "Lesart korrigiert.",
+  "typeset_corrected": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Lesart korrigiert.",
+        "countPlural=other": "{count} Lesarten korrigiert."
+      }
+    }
+  ],
   "typeset_description": "LaTeX aus deiner Handschrift",
   "typeset_empty": "Noch nichts zu lesen. Schreib auf die Seite, die Reinschrift folgt.",
   "typeset_error": "Die Reinschrift lässt sich gerade nicht zeigen. Deine Handschrift ist sicher.",
@@ -638,11 +663,33 @@
       }
     }
   ],
-  "typeset_model_command": "paigares models fetch --data <Datenordner>",
+  "typeset_left": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "1 offen",
+        "countPlural=other": "{count} offen"
+      }
+    }
+  ],
+  "typeset_model_failed": "Das Modell ließ sich nicht laden. Versuche es erneut.",
   "typeset_model_loading": "Das Modell wird geladen: {done} von {size}.",
-  "typeset_model_needed": "Zum Lesen braucht dieses Gerät ein Modell ({size}). Lade es im Terminal mit diesem Befehl:",
+  "typeset_model_manual": "Das geht hier noch nicht. Lade das Modell im Terminal mit diesem Befehl und gib dahinter mit --data den Ordner von Paigares an:",
+  "typeset_model_needed": "Zum Lesen braucht dieses Gerät ein Modell.",
   "typeset_no_reader": "Kein Gerät liest deine Handschrift gerade. Die Blöcke warten.",
   "typeset_nothing_to_check": "Nichts mehr zu prüfen.",
+  "typeset_on_pages": "Seiten {pages}",
+  "typeset_same_readings": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "1 Lesart",
+        "countPlural=other": "{count} gleiche Lesarten"
+      }
+    }
+  ],
   "typeset_server_offline": "Der Heimserver ist nicht erreichbar. Die Blöcke werden gelesen, sobald er antwortet.",
   "typeset_title": "Reinschrift",
   "typeset_to_check": [

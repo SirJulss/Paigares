@@ -40,6 +40,8 @@ const on =
     screens.includes(ctx.screen);
 const inEditor = on('editor');
 const canWrite = (ctx: ActionContext) => inEditor(ctx) && !ctx.readOnly;
+/** The tools that write on the page: none in Vollbild, where there is no page to write on. */
+const onPage = (ctx: ActionContext) => canWrite(ctx) && ctx.panel !== 'full';
 /** Headers of the list and detail screens carry ‹ and ⋮ where the editor has its bar. */
 const headerOrBar = (ctx: ActionContext) => everywhere(ctx.screen === 'editor' ? 'bar' : 'header');
 
@@ -58,7 +60,7 @@ const writing: Action[] = [
     frequency: 'M',
     priority: 2,
     placement: everywhere('bar'),
-    visibleWhen: canWrite,
+    visibleWhen: onPage,
   }),
   action({
     id: 'pen.marker',
@@ -69,7 +71,7 @@ const writing: Action[] = [
     frequency: 'M',
     priority: 2,
     placement: everywhere('bar'),
-    visibleWhen: canWrite,
+    visibleWhen: onPage,
   }),
 ];
 
@@ -118,7 +120,7 @@ export const REGISTRY: readonly Action[] = [
     frequency: 'M',
     priority: 2,
     placement: everywhere('bar'),
-    visibleWhen: canWrite,
+    visibleWhen: onPage,
   }),
   action({
     id: 'eraser.edit',
@@ -140,7 +142,7 @@ export const REGISTRY: readonly Action[] = [
     frequency: 'L',
     priority: 4,
     placement: { c: 'menu', m: 'bar', e: 'bar' },
-    visibleWhen: canWrite,
+    visibleWhen: onPage,
   }),
   action({
     id: 'edit.undo',
@@ -179,7 +181,7 @@ export const REGISTRY: readonly Action[] = [
     frequency: 'W',
     priority: 3,
     placement: { c: 'palette', m: 'bar', e: 'bar' },
-    visibleWhen: canWrite,
+    visibleWhen: onPage,
   }),
   action({
     id: 'insert.menu',
@@ -365,8 +367,8 @@ export const REGISTRY: readonly Action[] = [
     }),
   ),
 
-  // The Reinschrift panel (docs/screens/latex-panel.md): its header, its count row and the
-  // actions of an expanded block. The block's keys act only while focus is in the panel.
+  // The Reinschrift panel (docs/screens/latex-panel.md): its header and the actions of an
+  // expanded block. The block's keys act only while focus is in the panel.
   action({
     id: 'typeset.fullscreen',
     label: both(m.action_typeset_fullscreen, {}),
@@ -388,16 +390,19 @@ export const REGISTRY: readonly Action[] = [
     frequency: 'L',
     priority: 3,
     placement: everywhere('header'),
-    visibleWhen: (ctx) => inEditor(ctx) && ctx.panel !== undefined,
+    // Only the sheet, which covers the bar: beside or below the page Σ in the bar closes the
+    // panel, and one way is enough.
+    visibleWhen: (ctx) => inEditor(ctx) && ctx.panel === 'sheet',
   }),
   action({
-    // "7 Lesarten prüfen": a list row of the panel, absent when nothing is uncertain (P7).
+    // "7 Lesarten prüfen" in the panel's header, absent when nothing is uncertain (P7). While
+    // the readings are checked it is the header's way back to the whole document.
     id: 'typeset.check',
     label: both(m.action_typeset_check, {}),
     scope: 'lecture',
     frequency: 'L',
     priority: 4,
-    placement: everywhere('row'),
+    placement: everywhere('header'),
     visibleWhen: (ctx) => inEditor(ctx) && ctx.panel !== undefined,
   }),
   // The status row of the reader and the panel's error: passive states with one way out each,
@@ -405,6 +410,29 @@ export const REGISTRY: readonly Action[] = [
   action({
     id: 'typeset.settings',
     label: both(m.action_open_settings, {}),
+    scope: 'device',
+    frequency: 'R',
+    priority: 6,
+    placement: everywhere('context'),
+    visibleWhen: inEditor,
+  }),
+  action({
+    // "Modell laden (1,5 GB)" while this device has no model.
+    id: 'reader.download',
+    label: {
+      de: m.action_model_download({ size: '1,5 GB' }, { locale: 'de' }),
+      en: m.action_model_download({ size: '1.5 GB' }, { locale: 'en' }),
+    },
+    scope: 'device',
+    frequency: 'R',
+    priority: 6,
+    placement: everywhere('context'),
+    visibleWhen: inEditor,
+  }),
+  action({
+    // The command that loads the model, where the app cannot do it itself yet.
+    id: 'reader.copyCommand',
+    label: both(m.action_copy_command, {}),
     scope: 'device',
     frequency: 'R',
     priority: 6,
@@ -443,8 +471,8 @@ export const REGISTRY: readonly Action[] = [
     visibleWhen: (ctx) => inEditor(ctx) && ctx.panel !== undefined,
   }),
   action({
-    // Up to 3 rendered alternatives as 48 dp chips; 1 to 3 pick them while focus is in the
-    // panel (the panel's own keys: they never reach the Stift and the Textmarker).
+    // The other readings as a list of rows; 1 to 3 pick them while focus is in the panel (the
+    // panel's own keys: they never reach the Stift and the Textmarker).
     id: 'block.alt',
     label: both(m.block_alternatives, {}),
     scope: 'block',
@@ -454,6 +482,18 @@ export const REGISTRY: readonly Action[] = [
     visibleWhen: canWrite,
   }),
   action({
+    // "Stimmt so": the shown reading of an uncertain block is right (`reading.accept`).
+    id: 'block.confirm',
+    label: both(m.action_confirm_reading, {}),
+    icon: 'check',
+    scope: 'block',
+    frequency: 'L',
+    priority: 4,
+    placement: everywhere('context'),
+    visibleWhen: canWrite,
+  }),
+  action({
+    // "Übernehmen": saves what stands in the LaTeX field (`reading.correct`).
     id: 'block.accept',
     label: both(m.action_accept_reading, {}),
     icon: 'check',

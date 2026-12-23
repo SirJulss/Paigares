@@ -75,11 +75,27 @@ describe('the registry', () => {
       ]);
       expect(countControls(REGISTRY, ctx)).toBe(9);
       expect(countControls(REGISTRY, { ...ctx, canRedo: true })).toBe(10);
-      // Beides adds Vollbild and Schließen in the panel's header; the count row is a list row.
+      // Beides adds Vollbild and "7 Lesarten prüfen" in the panel's header; Σ closes it.
       const open = { ...ctx, panel: 'open' } as const;
-      expect(placed(open, 'header')).toEqual(['typeset.fullscreen', 'typeset.close']);
-      expect(placed(open, 'row')).toEqual(['typeset.check']);
+      expect(placed(open, 'header')).toEqual(['typeset.fullscreen', 'typeset.check']);
       expect(countControls(REGISTRY, { ...open, canRedo: true })).toBe(12);
+    }
+  });
+
+  it('hides in Vollbild what writes on the page, and its keys', () => {
+    for (const width of ['medium', 'expanded'] as const) {
+      const full = { screen: 'editor', width, panel: 'full' } as const;
+      expect(resting(full)).toEqual([
+        'nav.back',
+        'edit.undo',
+        'view.typeset',
+        'more.open',
+        'typeset.fullscreen',
+        'typeset.check',
+      ]);
+      for (const k of ['1', '2', 'e', 'l', 'i']) {
+        expect(shortcutAction(key(k), full), `${width} ${k}`).toBeUndefined();
+      }
     }
   });
 
@@ -119,16 +135,12 @@ describe('the registry', () => {
     }
   });
 
-  it('keeps Reinschrift in ⋮ on phones, where the panel is a sheet with Schließen only', () => {
+  it('keeps Reinschrift in ⋮ on phones, where the panel is a sheet with Schließen', () => {
     const ctx = { screen: 'editor', width: 'compact' } as const;
     expect(placeOf(actionById('view.typeset'), ctx)).toBe('menu');
-    const sheet = { ...ctx, panel: 'sheet' } as const;
-    expect(placed(sheet, 'header')).toEqual(['typeset.close']);
-    expect(countControls(REGISTRY, { ...sheet, canRedo: true })).toBe(8);
-    // A narrow medium window shows the sheet as well: no Vollbild there either.
-    expect(placed({ screen: 'editor', width: 'medium', panel: 'sheet' }, 'header')).toEqual([
-      'typeset.close',
-    ]);
+    // The sheet covers the bar and makes it inert, so only its own header is at rest.
+    const sheet = { ...ctx, panel: 'sheet', canRedo: true } as const;
+    expect(resting(sheet)).toEqual(['typeset.close', 'typeset.check']);
   });
 
   it('puts Ansicht’s entries into ⋮ on phones', () => {
@@ -279,7 +291,7 @@ describe('the registry', () => {
         'view.typeset',
         'more.open',
       ],
-      ['typeset.fullscreen', 'typeset.close', 'view.typeset'],
+      ['typeset.fullscreen', 'view.typeset'],
       [
         'view.pages',
         'zoom.out',

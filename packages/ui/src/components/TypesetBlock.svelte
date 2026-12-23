@@ -1,16 +1,17 @@
 <!--
   One block of the Reinschrift panel (docs/screens/latex-panel.md): its reading typeset with KaTeX,
   or its handwriting where there is no reading to show (unread, being read, unparsable,
-  unreadable), with the dotted underline under uncertain tokens and the solid one under a
-  reading KaTeX rejects. Tapping it expands it in place with a 2 px accent outline: up to three
-  alternatives as 48 dp chips, then at most three actions (Übernehmen, LaTeX bearbeiten, Lesen
-  als…). LaTeX bearbeiten turns the reading into a monospace field in the same box, with the live
-  preview under it: Enter saves, Shift+Enter adds a line, Esc leaves without saving. Nothing is
-  saved until the source parses.
+  unreadable, a drawing), with the dotted underline under uncertain tokens and the solid one under
+  a reading KaTeX rejects. Tapping it expands it in place with a 2 px accent outline: the shown
+  reading with "Stimmt so" under it, then the other readings as a list to choose from, then LaTeX
+  bearbeiten and Lesen als…. LaTeX bearbeiten turns the reading into a monospace field in the same
+  box, with the live preview under it: Enter saves, Shift+Enter adds a line, Esc leaves without
+  saving. Nothing is saved until the source parses.
 
   Every handwritten line is a block of its own (docs/api/test3.md §2). Lines that go on with one
   paragraph (`paragraphsOf`) are set as one paragraph here: the tap opens the line under the pen,
-  which is then marked inside the paragraph, with its tools below.
+  which is then marked inside the paragraph, with its tools below. In the check list one entry can
+  stand for several identical readings (`same`).
 
   A slide is a figure: the PDF page with the page's ink over it, and nothing to correct.
 
@@ -21,19 +22,24 @@
   import type { Block, BlockType } from '@paigares/api';
   import { m } from '@paigares/i18n/messages';
   import { checkSource, type MathError } from '@paigares/preview';
-  import { tick } from 'svelte';
+  import { onDestroy, tick } from 'svelte';
   import { actionById } from '../actions/registry';
   import { labelOf } from '../actions/run';
+  import { drafts } from '../lib/drafts.svelte';
   import type { Locale } from '../lib/locale';
   import type { PenGate } from '../lib/ink-saver';
-  import { offeredAlts, renderPieces, renderSource } from '../lib/render-tex';
+  import { renderPieces, renderSource, type TexSource } from '../lib/render-tex';
   import {
+    confirmable,
     contentPieces,
-    editableSource,
-    isMath,
+    correctable,
+    idOf,
+    isCode,
     showsInk,
     slideOf,
-    sourceOf,
+    sourceKind,
+    typable,
+    type Choice,
     type Crop,
   } from '../lib/typeset';
   import Button from './Button.svelte';
@@ -44,14 +50,21 @@
     lines: readonly Block[];
     /** The line of them that is expanded. */
     open: Block | undefined;
+    /** In the check list: the identical readings this entry stands for, itself included. */
+    same: readonly Block[];
     locale: Locale;
     /** The keys of the blocks a lasso selection on the page holds strokes of. */
     selected: ReadonlySet<string>;
-    editing: boolean;
     /** Changes with the ink of the page: a slide is painted again with it. */
     ink: string;
+    /** The page is not beside the panel: an open block shows its handwriting itself. */
+    alone: boolean;
     /** The student may correct (not a viewer). */
     canWrite: boolean;
+    /** The other readings of the open block, in the order they stand in. */
+    choices: readonly Choice[];
+    /** What was just decided about this block, said where "Stimmt so" stood. */
+    settled: string | undefined;
     /** Blocks of the course with the same wrong reading, after a correction here. */
     offer: number;
     /** A short note under the actions, such as a reading that changed meanwhile. */
@@ -65,8 +78,8 @@
     onaccept: () => void;
     onedit: () => void;
     oncancel: () => void;
-    /** Saves the source; answers the message to show when it could not be saved. */
-    onsave: (text: string) => Promise<string | undefined>;
+    /** Saves the source of the field; what went wrong is said in the draft. */
+    onsave: (text: string) => Promise<void>;
     onreadas: (anchor: HTMLElement) => void;
     onsamefix: () => void;
     onretry: () => void;
@@ -75,11 +88,14 @@
   let {
     lines,
     open,
+    same,
     locale,
     selected,
-    editing,
     ink: pageInk,
+    alone,
     canWrite,
+    choices,
+    settled,
     offer,
     notice,
     gate,
@@ -120,14 +136,17 @@
   const head = $derived((lines[0] ?? block).block_type);
   const flows = $derived(lines.length > 1);
   const slide = $derived(slideOf(block));
-  const crops = $derived(cropRect(block));
-  const math = $derived(isMath(block.block_type));
-  /** A formula block is drawn, and so checked, in display mode. */
-  const display = $derived(block.content.kind === 'math' ? block.content.display : math);
+  const kind = $derived(sourceKind(block.block_type));
   const ink = $derived(showsInk(block));
-  const uncertain = $derived(block.status === 'uncertain' || block.status === 'stale');
-  const confirmable = $derived(uncertain && sourceOf(block.content) !== '');
-  const shownAlts = $derived(expanded ? offeredAlts(block) : []);
+  /** The field is open while its block is and has a draft; a closed block keeps the draft. */
+  const draft = $derived(open && drafts.of(idOf(open)));
+  const editing = $derived(draft !== undefined && canWrite);
+  const waiting = $derived(!expanded && lines.some((l) => drafts.changed(idOf(l))));
+  /** The handwriting an open block shows over its reading, when the page is not beside it. */
+  const beside = $derived(
+    alone && expanded && !slide && (!ink || editing) ? (same.length > 1 ? same : [block]) : [],
+  );
+  const pages = $derived([...new Set(same.map((b) => b.page_number))]);
   const RUN_IN: Partial<Record<BlockType, () => string>> = {
     definition: m.block_type_definition,
     theorem: m.block_type_theorem,
@@ -138,29 +157,41 @@
   /** A run-in label in the manner of LaTeX environments: "Definition", "Satz", … */
   const runIn = $derived(RUN_IN[head]?.());
 
-  let draft = $state('');
-  let fieldError: string | undefined = $state();
-  let saveError: string | undefined = $state();
-  let saving = $state(false);
   let field: HTMLTextAreaElement | undefined = $state();
   let face: HTMLButtonElement | undefined = $state();
   let readAs: HTMLButtonElement | undefined = $state();
+  let alive = true;
 
-  // The field opens with the block's source and focus; it closes back onto the block.
+  // The field takes the focus when it opens, with the caret at the end or where it was; it
+  // closes back onto the block.
   let wasEditing = false;
   $effect(() => {
-    if (editing && !wasEditing) {
-      draft = editableSource(block);
-      fieldError = undefined;
-      saveError = undefined;
-      void tick().then(() => {
-        field?.focus();
-        field?.setSelectionRange(field.value.length, field.value.length);
-      });
-    }
-    if (!editing && wasEditing) void tick().then(() => face?.focus());
+    if (!editing && wasEditing && expanded) void tick().then(() => face?.focus());
     wasEditing = editing;
   });
+
+  function opened(node: HTMLTextAreaElement) {
+    const mine = draft;
+    const at = Math.min(mine?.caret ?? node.value.length, node.value.length);
+    node.focus();
+    node.setSelectionRange(at, at);
+    return {
+      destroy() {
+        if (mine) mine.caret = node.selectionStart;
+      },
+    };
+  }
+
+  /** The field is as tall as its text, up to the height its style allows. */
+  function grow(node: HTMLTextAreaElement, text: string) {
+    const fit = (current: string) => {
+      if (node.value !== current) node.value = current;
+      node.style.height = 'auto';
+      node.style.height = `${node.scrollHeight + node.offsetHeight - node.clientHeight}px`;
+    };
+    fit(text);
+    return { update: fit };
+  }
 
   /**
    * The line a tap means: the one under the pen, or on the row beside it. A key has no place, so
@@ -182,6 +213,8 @@
     const { line } = error;
     const name = error.name ?? '';
     switch (error.kind) {
+      case 'empty':
+        return m.latex_error_empty();
       case 'unclosed':
         return m.latex_error_unclosed({ line });
       case 'extra_brace':
@@ -207,18 +240,51 @@
     }
   }
 
+  /** How long the typing rests before the field says what is wrong with the source. */
+  const PAUSE_MS = 600;
+  let pause: ReturnType<typeof setTimeout> | undefined;
+  let saving = false;
+  onDestroy(() => {
+    alive = false;
+    clearTimeout(pause);
+  });
+
+  /**
+   * The message under the field comes once the typing rests, never in the middle of a command,
+   * and goes as soon as the source can be set. The timer ends with it.
+   */
+  function typed() {
+    const mine = draft;
+    if (!mine) return;
+    if (mine.error && !checkSource(mine.text, kind)) mine.error = undefined;
+    clearTimeout(pause);
+    pause = setTimeout(() => {
+      void gate.up().then(() => {
+        if (!alive) return;
+        const error = checkSource(mine.text, kind);
+        // An empty field is one that is being written anew, until it is to be saved.
+        if (error && error.kind !== 'empty') mine.error = errorMessage(error);
+      });
+    }, PAUSE_MS);
+  }
+
+  /** Saves the field, or leads to what is wrong: the message, with the caret at the place. */
   async function save() {
-    if (saving) return;
-    const error = checkSource(draft, math, display);
+    const mine = draft;
+    if (!mine || saving) return;
+    clearTimeout(pause);
+    const error = checkSource(mine.text, kind);
     if (error) {
-      // field.invalid: the message under the field, the field stays open with the text.
-      fieldError = errorMessage(error);
+      mine.error = errorMessage(error);
+      field?.focus();
+      const at = Math.min(error.position ?? mine.text.length, mine.text.length);
+      field?.setSelectionRange(at, at);
       return;
     }
-    fieldError = undefined;
+    mine.error = undefined;
     saving = true;
     try {
-      saveError = await onsave(draft);
+      await onsave(mine.text);
     } finally {
       saving = false;
     }
@@ -236,14 +302,13 @@
     }
   }
 
-  function typeset(node: HTMLElement, source: { text: string; math: boolean; display: boolean }) {
-    const draw = (s: typeof source) =>
-      renderSource(node, {
-        source: s.text,
-        math: s.math,
-        display: s.display,
-        unsureLabel: m.block_uncertain(),
-      });
+  /** Another reading in one row; one that stands only on its own line is set as it would stand. */
+  function typeset(node: HTMLElement, source: Omit<TexSource, 'unsureLabel'>) {
+    const draw = (s: typeof source) => {
+      if (!renderSource(node, { ...s, display: false, unsureLabel: '' })) {
+        renderSource(node, { ...s, unsureLabel: '' });
+      }
+    };
     draw(source);
     return { update: draw };
   }
@@ -259,6 +324,7 @@
         contentPieces(next.content, next.status === 'uncertain' ? next.uncertain : []),
         {
           display: next.content.kind === 'math' && next.content.display,
+          code: isCode(next.block_type),
           unsure: next.status === 'uncertain',
           unsureLabel: m.block_uncertain(),
         },
@@ -267,12 +333,13 @@
     return { update: draw };
   }
 
-  /** The live preview under the field: what parses now, nothing while it does not. */
-  function preview(node: HTMLElement, text: string) {
-    const draw = (t: string) => {
-      if (!renderSource(node, { source: t, math, unsureLabel: '' })) node.textContent = '';
+  /** The live preview under the field: the last source that parsed, so it never goes blank. */
+  function preview(node: HTMLElement, source: Omit<TexSource, 'unsureLabel'>) {
+    const draw = (s: typeof source) => {
+      const next = document.createElement('span');
+      if (renderSource(next, { ...s, unsureLabel: '' })) node.replaceChildren(next);
     };
-    draw(text);
+    draw(source);
     return { update: draw };
   }
 
@@ -280,7 +347,8 @@
    * Paints the block's handwriting while it is near the view, with the pen up: once per set of
    * strokes and box, again when they change, and again after a paint that failed (the page was
    * not laid out yet). A reload that leaves the block as it was paints nothing (review of #63).
-   * A slide is painted with its PDF page under the ink, and again when the page's ink changed.
+   * A slide is painted with its PDF page under the ink, and again when the page's ink changed. The
+   * editor hands over a new painter when the theme changed: then everything is painted again.
    */
   function paintCrop(
     canvas: HTMLCanvasElement,
@@ -290,18 +358,21 @@
     let alive = true;
     let near = false;
     let painted = '';
+    let paintedWith: Crop | undefined;
     let asked = '';
     const keyOf = (x: Block) =>
       `${x.page} ${x.strokes.join()} ${x.bbox.x} ${x.bbox.y} ${x.bbox.w} ${x.bbox.h} ${stamp}`;
     const paint = () => {
       const key = keyOf(b);
-      if (!near || !paintWith || painted === key || asked === key) return;
+      const painter = paintWith;
+      if (!near || !painter || asked === key) return;
+      if (painted === key && paintedWith === painter) return;
       asked = key;
       const background = slideOf(b);
       const rect = cropRect(b);
       const room = canvas.parentElement?.clientWidth ?? rect.w;
       const width = Math.max(1, Math.min(room, rect.w * CROP_SCALE));
-      void paintWith(b.page, rect, width * (devicePixelRatio || 1), background).then(
+      void painter(b.page, rect, width * (devicePixelRatio || 1), background).then(
         async (image) => {
           await gate.up();
           if (alive && asked === key) {
@@ -310,9 +381,12 @@
             canvas.getContext('2d')?.drawImage(image, 0, 0);
             canvas.dataset['painted'] = '';
             painted = key;
+            paintedWith = painter;
             asked = '';
           }
           if ('close' in image) image.close();
+          // The theme changed while this one was on its way.
+          if (alive && painter !== paintWith) paint();
         },
         () => {
           if (asked === key) asked = '';
@@ -338,16 +412,17 @@
   }
 </script>
 
-{#snippet picture(label: string)}
+{#snippet picture(of: Block, label: string)}
+  {@const rect = cropRect(of)}
   <span class="ink-wrap" role="img" aria-label={label}>
     <canvas
-      use:paintCrop={{ block, crop, ink: slide ? pageInk : '' }}
-      class={['crop', block.status === 'parse_error' && 'bad', slide && 'slide']}
+      use:paintCrop={{ block: of, crop, ink: slide ? pageInk : '' }}
+      class={['crop', of.status === 'parse_error' && 'bad', slide && 'slide']}
       aria-hidden="true"
-      style:aspect-ratio="{crops.w} / {crops.h}"
-      style:max-width="{crops.w * CROP_SCALE}px"
+      style:aspect-ratio="{rect.w} / {rect.h}"
+      style:max-width="{rect.w * CROP_SCALE}px"
     ></canvas>
-    {#if block.status === 'reading'}
+    {#if of.status === 'reading'}
       <span class="dot" aria-hidden="true"></span>
       <span class="visually-hidden">{m.block_reading()}</span>
     {/if}
@@ -355,10 +430,19 @@
 {/snippet}
 
 <li
-  class={['block', head, { expanded, selected: !flows && selected.has(block.key), ink }]}
+  class={[
+    'block',
+    head,
+    { expanded, editing, selected: !flows && selected.has(block.key), ink, code: isCode(head) },
+  ]}
   data-key={flows ? undefined : block.key}
   data-status={block.status}
 >
+  {#if beside.length > 0}
+    <div class="source">
+      {#each beside as b (b.key)}{@render picture(b, m.block_ink())}{/each}
+    </div>
+  {/if}
   <!-- The field takes the place of the reading it edits; the lines beside one stay in view. -->
   <button
     bind:this={face}
@@ -371,10 +455,24 @@
     data-place="row"
     onclick={(event) => ontoggle(lineOf(event))}
   >
+    {#if same.length > 0}
+      <!-- Where an entry of the check list stands, and for how many identical readings. -->
+      <span class="where">
+        <span>
+          {pages.length > 1
+            ? m.typeset_on_pages({ pages: pages.join(', ') })
+            : m.page_number({ number: pages[0] ?? 1 })}
+        </span>
+        {#if same.length > 1}
+          <span aria-hidden="true">{same.length}×</span>
+          <span class="visually-hidden">{m.typeset_same_readings({ count: same.length })}</span>
+        {/if}
+      </span>
+    {/if}
     {#if slide}
-      {@render picture(m.block_slide({ number: slide.page }))}
+      {@render picture(block, m.block_slide({ number: slide.page }))}
     {:else if ink}
-      {@render picture(m.block_ink())}
+      {@render picture(block, m.block_ink())}
     {:else}
       <span class={['typeset', head === 'heading' && 'heading']}>
         {#if runIn}<strong class="run-in">{runIn}.</strong>{/if}
@@ -391,11 +489,12 @@
         {/each}
       </span>
     {/if}
+    {#if waiting}<span class="waiting">{m.block_draft()}</span>{/if}
   </button>
 
   {#if expanded && !slide}
     <div class="tools" id="{uid}-tools">
-      {#if block.status === 'parse_error'}
+      {#if block.status === 'parse_error' && !draft?.error}
         <p class="note">{m.block_parse_error()}</p>
       {:else if block.status === 'unreadable'}
         <p class="note">{m.block_unreadable()}</p>
@@ -403,31 +502,39 @@
         <p class="note">{m.correction_ink_changed()}</p>
       {/if}
 
-      {#if editing}
-        <label class="visually-hidden" for="{uid}-field">{m.latex_field_label()}</label>
-        <textarea
-          bind:this={field}
-          bind:value={draft}
-          id="{uid}-field"
-          class="field"
-          data-action="block.edit"
-          data-place="context"
-          rows={Math.min(8, Math.max(2, draft.split('\n').length))}
-          spellcheck="false"
-          autocapitalize="off"
-          autocomplete="off"
-          aria-invalid={fieldError ? 'true' : undefined}
-          aria-describedby={fieldError ? `${uid}-error` : undefined}
-          oninput={() => {
-            // The message goes as soon as the source parses again.
-            if (fieldError && !checkSource(draft, math)) fieldError = undefined;
-          }}
-          onkeydown={fieldKey}></textarea>
-        {#if fieldError}
-          <p class="error" id="{uid}-error">{fieldError}</p>
-        {/if}
-        <div class="preview" role="group" aria-label={m.latex_preview_label()}>
-          <span use:preview={draft}></span>
+      {#if editing && draft}
+        {@const mine = draft}
+        <div class="edit">
+          <label class="visually-hidden" for="{uid}-field">{m.latex_field_label()}</label>
+          <textarea
+            bind:this={field}
+            use:grow={mine.text}
+            use:opened
+            id="{uid}-field"
+            class="field"
+            data-action="block.edit"
+            data-place="context"
+            rows={kind === 'math' ? 2 : 3}
+            spellcheck="false"
+            autocapitalize="off"
+            autocomplete="off"
+            aria-invalid={mine.error ? 'true' : undefined}
+            aria-describedby={mine.error ? `${uid}-error` : undefined}
+            oninput={(event) => {
+              mine.text = event.currentTarget.value;
+              typed();
+            }}
+            onkeydown={fieldKey}></textarea>
+          {#if mine.error}
+            <p class="error" id="{uid}-error" role="alert">{mine.error}</p>
+          {/if}
+        </div>
+        <div
+          class={['preview', { code: kind === 'code' }]}
+          role="group"
+          aria-label={m.latex_preview_label()}
+        >
+          <span use:preview={{ source: mine.text, kind }}></span>
         </div>
         <div class="actions">
           <Button
@@ -447,39 +554,51 @@
             {labelOf(actionById('block.cancel'), locale)}
           </Button>
         </div>
-        {#if saveError}
-          <p class="error" role="alert">{saveError}</p>
-        {/if}
-      {:else if canWrite}
-        {#if shownAlts.length > 0}
-          <div class="alts" role="group" aria-label={m.block_alternatives()}>
-            {#each shownAlts as alt, i (alt.text)}
-              <button
-                type="button"
-                class="chip"
-                data-action="block.alt"
-                data-place="context"
-                aria-keyshortcuts={String(i + 1)}
-                onclick={() => onalt(alt.text)}
-              >
-                <span class="visually-hidden">{i + 1}.</span>
-                <span use:typeset={{ text: alt.text, math, display: false }}></span>
-              </button>
-            {/each}
-          </div>
-        {/if}
-        <div class="actions">
-          {#if confirmable}
+      {:else if canWrite && typable(block)}
+        <!-- "Stimmt so" belongs to the reading above it. Its row stays when it has been pressed,
+             or another reading chosen, so nothing below moves under the finger. -->
+        {#if settled}
+          <p class="settled"><Icon name="check" size="menu" />{settled}</p>
+        {:else if confirmable(block)}
+          <div class="verdict">
             <Button
               variant="secondary"
-              data-action="block.accept"
+              data-action="block.confirm"
               data-place="context"
               onclick={onaccept}
             >
               <Icon name="check" size="menu" />
-              {labelOf(actionById('block.accept'), locale)}
+              {labelOf(actionById('block.confirm'), locale)}
             </Button>
-          {/if}
+          </div>
+        {/if}
+        {#if choices.length > 0}
+          <div class="alts" role="group" aria-labelledby="{uid}-alts">
+            <p class="alts-label" id="{uid}-alts">{m.block_alternatives()}</p>
+            <div class="list">
+              {#each choices as choice, i (choice.text)}
+                <button
+                  type="button"
+                  class={['choice', { chosen: choice.chosen }]}
+                  data-action="block.alt"
+                  data-place="context"
+                  aria-pressed={choice.chosen}
+                  aria-keyshortcuts={i < 3 ? String(i + 1) : undefined}
+                  onclick={() => onalt(choice.text)}
+                >
+                  <!-- Its number, as the keys count: a name also where MathML is not read out. -->
+                  <span class="visually-hidden">{i + 1}.</span>
+                  <span
+                    class={['choice-text', { code: kind === 'code' }]}
+                    use:typeset={{ source: choice.text, kind }}
+                  ></span>
+                  {#if choice.chosen}<Icon name="check" size="menu" />{/if}
+                </button>
+              {/each}
+            </div>
+          </div>
+        {/if}
+        <div class="actions">
           {#if block.status === 'unreadable'}
             <Button
               variant="secondary"
@@ -490,15 +609,17 @@
               {labelOf(actionById('block.retry'), locale)}
             </Button>
           {/if}
-          <Button
-            variant="secondary"
-            data-action="block.edit"
-            data-place="context"
-            aria-keyshortcuts="E"
-            onclick={onedit}
-          >
-            {labelOf(actionById('block.edit'), locale)}
-          </Button>
+          {#if correctable(block)}
+            <Button
+              variant="secondary"
+              data-action="block.edit"
+              data-place="context"
+              aria-keyshortcuts="E"
+              onclick={onedit}
+            >
+              {labelOf(actionById('block.edit'), locale)}
+            </Button>
+          {/if}
           <Button
             bind:ref={readAs}
             variant="ghost"
@@ -555,8 +676,9 @@
     cursor: pointer;
   }
 
+  /* The tint covers the whole block, also an open one with its tools. */
   @media (hover: hover) and (pointer: fine) {
-    .face:hover {
+    .block:has(> .face:hover) {
       background: var(--hover-overlay);
     }
   }
@@ -569,6 +691,32 @@
   .expanded {
     outline: var(--focus-width) solid var(--accent);
     outline-offset: 0;
+  }
+
+  /* While the field is open its own frame is the only one. */
+  .editing {
+    outline: none;
+  }
+
+  /* An entry of the check list: its page, and how often the same reading stands. */
+  .where {
+    display: flex;
+    gap: var(--space-12);
+    color: var(--pv-muted);
+    font: var(--type-secondary);
+  }
+
+  .waiting {
+    display: block;
+    color: var(--text-muted);
+    font: var(--type-secondary);
+  }
+
+  /* The handwriting over an open reading, where the page is not beside it. */
+  .source {
+    display: grid;
+    gap: var(--space-8);
+    padding: var(--space-12) var(--space-12) 0;
   }
 
   /* The expanded line of a paragraph, and the lines a lasso selection touches: marked in the text,
@@ -590,6 +738,15 @@
   .heading {
     font-size: var(--type-h3-size);
     font-weight: var(--weight-semibold);
+  }
+
+  /* Code as it is written: every line and every space, in the code font. */
+  .code .reading,
+  .preview.code,
+  .choice-text.code {
+    font: var(--type-code);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
 
   .run-in {
@@ -656,21 +813,34 @@
     font: var(--type-secondary);
   }
 
+  .edit {
+    display: grid;
+    gap: var(--space-4);
+  }
+
+  /* One frame: the field's border, which turns into the accent frame of an open block. */
   .field {
     width: 100%;
-    min-height: var(--size-target);
+    max-height: calc(var(--type-code-line) * 12);
     margin: 0;
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-control);
-    padding: var(--space-8);
+    padding: var(--space-8) var(--space-12);
     background: var(--bg);
     color: var(--text);
     font: var(--type-code);
-    resize: vertical;
+    resize: none;
+  }
+
+  .field:focus {
+    border-color: var(--accent);
+    outline: 1px solid var(--accent);
+    outline-offset: 0;
   }
 
   .field[aria-invalid='true'] {
     border-color: var(--danger);
+    outline-color: var(--danger);
   }
 
   .preview {
@@ -679,33 +849,82 @@
     color: var(--pv-text);
   }
 
-  .alts {
+  .verdict,
+  .settled {
     display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-8);
+    align-items: center;
+    min-height: var(--size-target);
   }
 
-  .chip {
-    display: inline-flex;
-    align-items: center;
-    min-width: var(--size-target);
-    min-height: var(--size-target);
-    max-width: 100%;
-    margin: 0;
-    border: 1px solid var(--border-strong);
+  .settled {
+    gap: var(--space-8);
+    color: var(--text-muted);
+    font: var(--type-secondary);
+  }
+
+  .alts {
+    display: grid;
+    gap: var(--space-4);
+  }
+
+  .alts-label {
+    color: var(--pv-muted);
+    font: var(--type-secondary);
+  }
+
+  /* The other readings are a list to choose from: one surface, a row per reading in the type of
+     the document, no frames, so they never look like the action buttons below. */
+  .list {
+    overflow: hidden;
     border-radius: var(--radius-control);
-    padding: 0 var(--space-12);
-    overflow-x: auto;
-    background: var(--bg);
+    background: var(--surface);
+  }
+
+  .choice {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-12);
+    width: 100%;
+    min-height: var(--size-target);
+    margin: 0;
+    border: 0;
+    padding: var(--space-4) var(--space-12);
+    background: none;
     color: var(--pv-text);
     font: inherit;
+    text-align: start;
     cursor: pointer;
   }
 
+  .choice + .choice {
+    border-top: 1px solid var(--border);
+  }
+
+  .choice-text {
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+
+  .choice.chosen {
+    background: var(--accent-soft);
+    color: var(--accent);
+    cursor: default;
+  }
+
+  .choice:focus-visible {
+    outline-offset: calc(var(--focus-width) * -1);
+  }
+
   @media (hover: hover) and (pointer: fine) {
-    .chip:hover {
+    .choice:not(.chosen):hover {
       background: var(--hover-overlay);
     }
+  }
+
+  .choice:not(.chosen):active {
+    background: var(--pressed-overlay);
   }
 
   .actions {
