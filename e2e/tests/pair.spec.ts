@@ -175,6 +175,7 @@ test.describe('Mit Heimserver verbinden', () => {
     page,
   }) => {
     await page.goto('/?mock=demo#/pair');
+    await expect(address(page)).toBeVisible();
     const before = await layout(page);
     await page.locator('[data-action="pair.check"]').click();
     await expect(address(page)).toHaveAttribute('aria-invalid', 'true');
@@ -251,6 +252,7 @@ test.describe('Mit Heimserver verbinden', () => {
 
   test('an unreachable home server keeps the form and offers to try again', async ({ page }) => {
     await page.goto('/?mock=demo&server=unreachable#/pair');
+    await expect(address(page)).toBeVisible();
     const before = await layout(page);
     await address(page).fill('http://127.0.0.1:8795');
     // Leaving the address field asks the home server, which does not answer.

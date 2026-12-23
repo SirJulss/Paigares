@@ -36,9 +36,9 @@ test.describe('Einstellungen, Stift und Textmarker', () => {
 
   test('two rows, the Stift and the Textmarker', async ({ page }) => {
     await page.goto('/?mock=demo#/settings');
+    await expect(page.locator('.pen-name')).toHaveText(['Stift', 'Textmarker']);
     // Bar round 2 of 20 December 2026: the sub-heading said what the two rows say.
     await expect(page.getByRole('heading', { name: 'Stift und Textmarker' })).toHaveCount(0);
-    await expect(page.locator('.pen-name')).toHaveText(['Stift', 'Textmarker']);
     await expect(page.locator('.pen-meta')).toHaveText(['Füller, Tinte', 'Gelb']);
   });
 
