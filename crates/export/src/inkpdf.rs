@@ -8,8 +8,9 @@
 //! - **Highlighters under the ink**, multiplied at their theme opacity; pencil at its profile's
 //!   opacity; the light set of inks (plan, "Exporte nutzen den hellen Satz").
 //! - **Paper**: the pattern of the course in the light set ([`crate::sheet::marks`]).
-//! - **Page size from the page**: an A4 page is one A4 page of the PDF, an endless page is cut
-//!   into A4 heights, a stroke drawn on every sheet it touches.
+//! - **Page size from the page**: an A4 page is one A4 page of the PDF (as tall as its slide when
+//!   that is taller), an endless page is cut into A4 heights, a stroke drawn on every sheet it
+//!   touches.
 //! - **Slides** as the 200 dpi pictures the UI rendered with pdf.js (plan, 20.12.2026: no PDF
 //!   parser in the core or the export); a slide without its picture is a labelled frame.
 //!
@@ -44,13 +45,27 @@ pub const A4_H_PT: f32 = 841.8898;
 /// Points per page unit.
 pub const PT_PER_UNIT: f32 = A4_W_PT / PAGE_WIDTH;
 
-/// The handwriting PDF of the pages in `bundle`, one A4 sheet after the other. `progress` hears
-/// the number of pages done after each page; a cancel stops between sheets.
+/// Lets go of what krilla memoized. It keeps the compressed content of every page in comemo's
+/// global cache, so without this each handwriting PDF stayed in memory for as long as the app ran.
+/// After a cancel, a few pages still being compressed on krilla's threads may land there once
+/// more; they go with the next export.
+struct Forget;
+
+impl Drop for Forget {
+    fn drop(&mut self) {
+        typst::comemo::evict(0);
+    }
+}
+
+/// The handwriting PDF of the pages in `bundle`, one sheet after the other. `progress` hears the
+/// number of pages done after each page; a cancel stops between sheets.
 pub fn ink_pdf(
     bundle: &Bundle,
     cancel: &CancelToken,
     progress: &mut dyn FnMut(u32),
 ) -> Result<Vec<u8>, ExportError> {
+    // Dropped after the document, on every way out.
+    let _forget = Forget;
     let format = bundle.paper.format;
     let mut doc = Document::new();
     let mut meta = Metadata::new().creator("Paigares".to_owned());
@@ -74,7 +89,8 @@ pub fn ink_pdf(
         let shapes = outlines.as_ref().map(|(_, v)| v.as_slice()).unwrap_or(&[]);
         let height = page.height(format);
         let mut pdf_page = doc.start_page_with(
-            PageSettings::from_wh(A4_W_PT, A4_H_PT).expect("A4 is a valid page size"),
+            PageSettings::from_wh(A4_W_PT, s.height * PT_PER_UNIT)
+                .expect("a sheet has a valid page size"),
         );
         let mut surface = pdf_page.surface();
         surface.push_transform(&Transform::from_row(
@@ -153,10 +169,12 @@ fn shape(line: &InkLine) -> Option<Shape> {
 
 /// The closed, smoothed path through an outline polygon, by the rule of
 /// `paigares_ink::path::PathBuf::closed_smooth`: every corner is the control point of a
-/// quadratic curve between the midpoints of its two edges.
+/// quadratic curve between the midpoints of its two edges. In steps of 0.01 units (2 µm on
+/// paper): a PDF writes every digit of a number, and the ones below that were most of the file.
 pub(crate) fn smooth(b: &mut PathBuilder, polygon: &[P2]) {
     let n = polygon.len();
-    let at = |p: P2| (p.x as f32, p.y as f32);
+    let step = |v: f64| ((v * 100.0).round() / 100.0) as f32;
+    let at = |p: P2| (step(p.x), step(p.y));
     match n {
         0 => {}
         1 | 2 => {

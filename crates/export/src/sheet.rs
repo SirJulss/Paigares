@@ -35,6 +35,13 @@ pub const RULE_WIDTH: f32 = 0.6;
 /// width is not cut off.
 const ENDLESS_ROOM: f32 = 6.0;
 
+/// How far a slide may reach over the edge of a sheet of an endless page, or over an A4 page,
+/// without more paper for it: 1 % of A4, 3 mm. A PDF page of 595 × 842 pt is 0.06 % taller than
+/// A4 as `slide_backgrounds` rounds it, and every such slide got a second, empty sheet.
+const SLIDE_OVERRUN: f32 = A4_HEIGHT / 100.0;
+/// The tallest page a PDF may have: 14,400 pt (ISO 32000-1, annex C.2), in units.
+const PDF_PAGE_MAX: f32 = 14_400.0 * PAGE_WIDTH / 595.2756;
+
 /// An sRGB colour.
 pub type Rgb = [u8; 3];
 
@@ -73,20 +80,21 @@ pub struct InkPage {
 }
 
 impl InkPage {
-    /// How tall the page is drawn: an A4 page is A4; an endless page reaches as far as its ink
-    /// and its slide, in whole A4 heights, at least one.
+    /// How tall the page is drawn: an A4 page is A4, or as tall as its slide when that is
+    /// taller, as on the screen; an endless page reaches as far as its ink and its slide, in
+    /// whole A4 heights, at least one. A slide that is a little taller than its paper
+    /// ([`SLIDE_OVERRUN`]) does not count as taller, unless there is ink at its lower edge.
     pub fn height(&self, format: PaperFormat) -> f32 {
+        let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
+        let slide = finite(self.background.map_or(0.0, |b| b.rect.y + b.rect.h));
+        let ink = finite(self.ink_bottom);
+        let max = SHEETS_MAX as f32 * A4_HEIGHT;
         match format {
-            PaperFormat::A4 => A4_HEIGHT,
+            PaperFormat::A4 if slide <= A4_HEIGHT + SLIDE_OVERRUN && ink <= A4_HEIGHT => A4_HEIGHT,
+            PaperFormat::A4 => slide.clamp(A4_HEIGHT, max),
             PaperFormat::Endless => {
-                let slide = self.background.map_or(0.0, |b| b.rect.y + b.rect.h);
-                let bottom = (self.ink_bottom + ENDLESS_ROOM).max(slide);
-                let n = if bottom.is_finite() {
-                    (bottom / A4_HEIGHT).ceil().clamp(1.0, SHEETS_MAX as f32)
-                } else {
-                    1.0
-                };
-                n * A4_HEIGHT
+                let bottom = (ink + ENDLESS_ROOM).max(slide - SLIDE_OVERRUN);
+                ((bottom / A4_HEIGHT).ceil() * A4_HEIGHT).clamp(A4_HEIGHT, max)
             }
         }
     }
@@ -96,13 +104,15 @@ impl InkPage {
 /// not a lecture).
 pub const SHEETS_MAX: u32 = 1000;
 
-/// One A4 sheet of output: a band of a page.
+/// One sheet of the PDF: a band of a page, or all of it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sheet {
     /// The page's index in the list given to [`sheets`].
     pub page: usize,
     /// Its top edge on the page, in units.
     pub top: f32,
+    /// Its height in units: A4, but for an A4 page as tall as its slide.
+    pub height: f32,
 }
 
 impl Sheet {
@@ -112,20 +122,31 @@ impl Sheet {
             x: 0.0,
             y: self.top,
             w: PAGE_WIDTH,
-            h: A4_HEIGHT,
+            h: self.height,
         }
     }
 }
 
-/// The A4 sheets of `pages` in order: one per A4 page, an endless page cut into A4 heights.
+/// The sheets of `pages` in order: one per A4 page, an endless page cut into A4 heights. A page
+/// taller than a PDF page may be is cut as well, whatever its paper.
 pub fn sheets(format: PaperFormat, pages: &[InkPage]) -> Vec<Sheet> {
     let mut out = Vec::new();
     for (i, page) in pages.iter().enumerate() {
-        let n = (page.height(format) / A4_HEIGHT).round().max(1.0) as u32;
+        let height = page.height(format);
+        if format == PaperFormat::A4 && height <= PDF_PAGE_MAX {
+            out.push(Sheet {
+                page: i,
+                top: 0.0,
+                height,
+            });
+            continue;
+        }
+        let n = (height / A4_HEIGHT - 1e-3).ceil().max(1.0) as u32;
         for k in 0..n {
             out.push(Sheet {
                 page: i,
                 top: k as f32 * A4_HEIGHT,
+                height: A4_HEIGHT,
             });
         }
     }
@@ -280,6 +301,69 @@ mod tests {
             page(1.0e30, None).height(PaperFormat::Endless),
             SHEETS_MAX as f32 * A4_HEIGHT
         );
+    }
+
+    fn slide(h: f32) -> Option<PageBackground> {
+        Some(PageBackground {
+            blob: Hash::from_bytes([1; 32]),
+            page: 1,
+            rect: PageRect {
+                x: 0.0,
+                y: 0.0,
+                w: 1000.0,
+                h,
+            },
+        })
+    }
+
+    /// The background `pdf.import` gives a PDF page of `w` × `h` pt.
+    fn imported(w: f32, h: f32) -> Option<PageBackground> {
+        let size = paigares_model::pdf::PdfPageSize { w, h };
+        let all = paigares_model::pdf::slide_backgrounds(Hash::from_bytes([1; 32]), &[size]);
+        all.unwrap().first().copied()
+    }
+
+    /// A4 as PDFs write it is a little taller than our A4: every such slide on endless paper got
+    /// a second, empty sheet.
+    #[test]
+    fn a_slide_a_little_taller_than_a4_stays_on_one_sheet() {
+        for (w, h) in [(595.0, 842.0), (595.2, 841.92), (595.276, 841.89)] {
+            for format in [PaperFormat::Endless, PaperFormat::A4] {
+                let pages = [page(900.0, imported(w, h))];
+                assert_eq!(pages[0].height(format), A4_HEIGHT, "{w} × {h} {format:?}");
+                assert_eq!(sheets(format, &pages).len(), 1, "{w} × {h} {format:?}");
+            }
+        }
+        // Over the edge of the second sheet too, but not by more than 1 %.
+        let endless = |h| page(0.0, slide(h)).height(PaperFormat::Endless) / A4_HEIGHT;
+        assert_eq!(endless(2.0 * A4_HEIGHT + 14.0), 2.0);
+        assert_eq!(endless(2.0 * A4_HEIGHT + 15.0), 3.0);
+        // Ink at the lower edge of the slide keeps its paper.
+        let low = page(1414.8, imported(595.0, 842.0));
+        assert_eq!(
+            sheets(PaperFormat::Endless, std::slice::from_ref(&low)).len(),
+            2
+        );
+        assert!(low.height(PaperFormat::A4) > 1415.0);
+    }
+
+    /// Ink and slide below the A4 edge were missing from the file.
+    #[test]
+    fn an_a4_page_is_as_tall_as_its_slide() {
+        let legal = page(1550.0, imported(612.0, 1008.0));
+        let height = legal.height(PaperFormat::A4);
+        assert!((height - 1000.0 * 1008.0 / 612.0).abs() < 0.01, "{height}");
+        let s = sheets(PaperFormat::A4, &[page(0.0, None), legal]);
+        assert_eq!(s.len(), 2);
+        assert_eq!((s[0].height, s[1].height), (A4_HEIGHT, height));
+        assert_eq!(s[1].rect().h, height);
+        // No PDF page is taller than 14,400 pt: a page of more is cut into sheets.
+        let s = sheets(PaperFormat::A4, &[page(0.0, slide(30_000.0))]);
+        assert_eq!(s.len(), 22);
+        assert!(s.iter().all(|s| s.height == A4_HEIGHT));
+        for h in [f32::NAN, f32::INFINITY] {
+            assert_eq!(page(h, slide(h)).height(PaperFormat::A4), A4_HEIGHT);
+        }
     }
 
     #[test]

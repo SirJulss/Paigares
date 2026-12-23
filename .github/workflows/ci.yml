@@ -199,6 +199,14 @@ jobs:
         if: steps.gate.outputs.run == 'true'
         run: cargo clippy --locked --all-targets -- -D warnings
 
+      # The export tests render their PDFs with pdftoppm and read them with pdfinfo. In CI they
+      # fail without them (crates/export/tests/inkpdf.rs).
+      - name: Install poppler for the export tests
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends poppler-utils
+
       - name: Tests (nextest, property tests with 256 cases)
         if: steps.gate.outputs.run == 'true'
         run: cargo nextest run --locked --no-fail-fast

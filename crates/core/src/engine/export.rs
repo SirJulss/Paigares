@@ -41,7 +41,7 @@ use paigares_model::wire::Binary;
 use paigares_model::{ApiError, CancelToken, DocId, ErrorCode, ExportFormat, JobId};
 
 use super::read::section_ref;
-use super::slides::{SLIDE_WAIT, SlideInbox};
+use super::slides::{SLIDE_WAIT, SlideInbox, SlideKey};
 use super::{Engine, fail};
 
 /// Whether this build writes a format.
@@ -83,6 +83,8 @@ pub(crate) struct Prepared {
     /// The slides the job needs pictures of, and where they arrive.
     pub wanted: Vec<SlideWanted>,
     pub slides: Arc<SlideInbox>,
+    /// The chosen pages that have a slide: page number, PDF and its page.
+    pub slide_pages: Vec<(u32, SlideKey)>,
     /// How long the job waits for the next picture.
     pub slide_wait: Duration,
 }
@@ -245,10 +247,12 @@ impl Engine {
                 .with_param("reason", "too many pages"));
         }
         let (nb, _) = self.live_section(a.course, a.section)?;
-        let live: BTreeSet<DocId> = Self::live_pages(&nb, a.section)
+        let numbered: Vec<(DocId, u32)> = Self::live_pages(&nb, a.section)
             .into_iter()
             .map(|(p, _)| p)
+            .zip(1u32..)
             .collect();
+        let live: BTreeSet<DocId> = numbered.iter().map(|(p, _)| *p).collect();
         let chosen: BTreeSet<DocId> = a.pages.iter().copied().collect();
         if !chosen.is_subset(&live) {
             return Err(fail(ErrorCode::NotFound, "error.page_not_found"));
@@ -290,6 +294,14 @@ impl Engine {
                 (Destination::File(grant.path), grant.name)
             }
         };
+        let slide_pages = numbered
+            .iter()
+            .filter(|(page, _)| chosen.contains(page))
+            .filter_map(|(page, number)| {
+                let bg = paigares_doc::notebook::background(&nb, *page)?;
+                Some((*number, (bg.blob, bg.page)))
+            })
+            .collect();
         let bundle = self.export_bundle(&a, &chosen)?;
         let wanted = bundle.slides_wanted();
         let job = JobId(self.new_id());
@@ -305,6 +317,7 @@ impl Engine {
             owner: owner.map(str::to_owned),
             slides: Arc::new(SlideInbox::new(&wanted)),
             wanted,
+            slide_pages,
             slide_wait: self.exports.slide_wait.unwrap_or(SLIDE_WAIT),
         })
     }

@@ -28,6 +28,10 @@ pub const MM_PER_UNIT: f32 = 0.16;
 /// The text width of the study PDF in millimetres (A4 with 2 cm margins).
 pub const TEXT_WIDTH_MM: f32 = 170.0;
 
+/// The tallest picture on a page of the study PDF in millimetres: the text height (A4 with 2.2 cm
+/// margins, 253 mm) with 1 mm to spare.
+const PICTURE_HEIGHT_MM: f32 = 252.0;
+
 /// The generated project: the main file, the files it includes, and which bytes of the main
 /// file each block wrote.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -156,8 +160,13 @@ fn typeset(block: &Block, content: &Content, words: Words, counter: &mut u32) ->
     }
 }
 
-fn mm(units: f32) -> f32 {
-    (units * MM_PER_UNIT).clamp(1.0, TEXT_WIDTH_MM)
+/// The width in millimetres of a picture of `w` × `h` units: no wider than the text, and narrower
+/// when it would be taller than the page, because Typst cuts off what stands out.
+fn mm(w: f32, h: f32) -> f32 {
+    let width = (w * MM_PER_UNIT).clamp(1.0, TEXT_WIDTH_MM);
+    let width = width.min(PICTURE_HEIGHT_MM * w.max(1.0) / h.max(1.0));
+    // Rounded down, as it is written with one digit.
+    ((width * 10.0).floor() / 10.0).max(0.1)
 }
 
 /// The Typst source of the study PDF. `force_ink` names blocks (by index) that go in as ink
@@ -225,7 +234,7 @@ pub fn study_source(bundle: &Bundle, force_ink: &BTreeSet<usize>) -> StudySource
         match (typeset_text, &content) {
             (Some(text), _) => src.main.push_str(&text),
             (None, Content::Slide { background }) => {
-                let w = mm(background.rect.w);
+                let w = mm(background.rect.w, background.rect.h);
                 let h = w * background.rect.h / background.rect.w.max(1.0);
                 match bundle.slides.get(&(background.blob, background.page)) {
                     Some(png) => {
@@ -258,7 +267,7 @@ pub fn study_source(bundle: &Bundle, force_ink: &BTreeSet<usize>) -> StudySource
                         src.main,
                         "#image({}, width: {:.1}mm)",
                         typst_str(&file),
-                        mm(frame.w)
+                        mm(frame.w, frame.h)
                     );
                 } else if matches!(content, Content::Math { .. } | Content::Text { .. }) {
                     // No ink to show: the source as plain text rather than nothing.

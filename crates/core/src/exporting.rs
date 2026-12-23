@@ -184,6 +184,13 @@ fn run_job(engine: Arc<Mutex<Engine>>, mut job: Prepared) {
         })
     }))
     .unwrap_or_else(|_| Err(failed(ExportFailure::Other, "error.export_panicked")));
+    // The pages whose slide is only its frame, so the window can say so.
+    let skipped: Vec<u32> = job
+        .slide_pages
+        .iter()
+        .filter(|(_, slide)| !job.bundle.slides.contains_key(slide))
+        .map(|(number, _)| *number)
+        .collect();
     let mut engine = lock();
     // A cancel that came while the last bytes were made: a file is already in its place, but
     // nothing in memory is kept for a window that gave the export up or closed.
@@ -208,7 +215,7 @@ fn run_job(engine: Arc<Mutex<Engine>>, mut job: Prepared) {
                 format: job.format,
                 name: job.name.clone(),
                 pages: job.pages,
-                skipped: Vec::new(),
+                skipped,
                 size,
             });
         }
