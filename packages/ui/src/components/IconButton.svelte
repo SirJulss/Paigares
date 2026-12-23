@@ -84,6 +84,10 @@
     show: () => (held = true),
     hide: () => (held = false),
   });
+  /** Nothing on screen changes while the pen writes, not even a class (CLAUDE.md §3). */
+  const use = (now: boolean) => {
+    if (used !== now && !toasts.penDown) used = now;
+  };
 </script>
 
 <span class={['wrap', { held, used }]}>
@@ -106,7 +110,7 @@
     onpointercancel={() => press.cancel()}
     onpointerleave={() => {
       press.cancel();
-      used = false;
+      use(false);
     }}
     oncontextmenu={(event) => {
       // A long touch opens no context menu; it shows the name.
@@ -114,10 +118,10 @@
         event.preventDefault();
       }
     }}
-    onblur={() => (used = false)}
+    onblur={() => use(false)}
     onclick={(event) => {
       if (press.swallowClick()) return;
-      used = true;
+      use(true);
       onclick?.(event);
     }}
   >
