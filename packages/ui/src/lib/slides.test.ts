@@ -1,4 +1,4 @@
-// The editor's slides between the engine and the core (review of PR #100, findings 8 and 10):
+// The editor's slides between the engine and the core (review of PR 100, findings 8 and 10):
 // no call to the core while the pen is down, and which failures are for good.
 
 import type { Backend } from '@paigares/api';
@@ -84,6 +84,13 @@ beforeEach(() => {
   pdf.renderFails = [];
   pdf.opened = 0;
   pdf.closed = 0;
+});
+
+describe('the slides of a screen', () => {
+  it('can be made before the app has its core', () => {
+    // The Kurs screen's previews make theirs when their module loads.
+    expect(() => slidePictures()).not.toThrow();
+  });
 });
 
 describe('the slides and the pen', () => {

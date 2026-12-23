@@ -763,7 +763,7 @@ describe('createThumbnailPainter', () => {
   });
 });
 
-// Review of PR #100, finding 5: the lecture tiles showed a slide as blank paper.
+// Review of PR 100, finding 5: the lecture tiles showed a slide as blank paper.
 describe('a page with a slide under its ink', () => {
   const rect = { x: 0, y: 0, w: 1000, h: 750 };
 
@@ -830,6 +830,20 @@ describe('a page with a slide under its ink', () => {
     expect(theme?.light.tone).toBe('light');
     // Given back once the page is painted.
     expect(s.pictures[0]?.closed).toBe(1);
+  });
+
+  it('sends the renderer a plain copy of where the slide lies', async () => {
+    const s = slides();
+    const { painter, worker } = setup({ pictures: s.source });
+    // The Kurs screen's pages are reactive proxies: a worker cannot be sent one.
+    const page: ThumbPage = {
+      ...pageOf(0),
+      background: { key: 'deck#1', rect: new Proxy({ ...rect }, {}) },
+    };
+    await painter.paint(page, batchOf(page), 160, 'light', { dpr: 1 });
+    const layout = worker.of('layout').at(-1);
+    expect(() => structuredClone(layout)).not.toThrow();
+    expect(layout?.pages[0]?.backdrop).toEqual(rect);
   });
 
   it('holds one picture at a time for a lecture of a hundred slides', async () => {
