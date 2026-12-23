@@ -10,10 +10,16 @@
 //
 // Every editor gets a source of its own, but they share the helper's clock sync: the lecture
 // opened within 30 s of the last sync subscribes without the 8 pings a first mount needs.
+//
+// The native helper follows the setting without an editor as well (`follow`, called by
+// lib/app.svelte.ts): it starts switched on with the app, and Einstellungen is a screen of its
+// own, so no source is there to hear of "Aus" (#17). With "Aus" the barrel buttons reach the
+// page as a right button, which erases.
 
 import {
   createClockSync,
   createLinuxHelperSource,
+  switchPenHelper,
   tauriPenBridge,
   type LinuxHelperOptions,
   type LinuxHelperSource,
@@ -53,9 +59,23 @@ export class PenHelper {
   /** The helper's clock against the page's, measured by whichever source came first. */
   readonly #sync = createClockSync();
   #degraded = false;
+  /** The setting the native helper follows; the newest one, whatever is still under way. */
+  #mode: PenHelperMode = 'auto';
 
   constructor(env: PenHelperEnv = appEnv) {
     this.#env = env;
+  }
+
+  /** Switches the native helper as the setting says: `off` is off, `auto` is on. */
+  async follow(mode: PenHelperMode): Promise<void> {
+    this.#mode = mode;
+    if (!this.#env.available()) return;
+    try {
+      const bridge = tauriPenBridge(await this.#env.core());
+      await switchPenHelper(bridge, this.#mode);
+    } catch {
+      // No plugin: there is no helper to switch.
+    }
   }
 
   /**
