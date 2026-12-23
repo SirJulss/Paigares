@@ -32,9 +32,27 @@ export interface PageBox {
 /** The 2D context of a canvas or an OffscreenCanvas. */
 export type Ctx2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
 
+/** Where a page lies in a tile: units to device pixels, and the page's part of the tile. */
+function placeOf(page: PageBox, x: number, y: number, scale: number, w: number, h: number) {
+  // Rounded in the column's device pixels, so neighbouring tiles agree on every line.
+  const ox = Math.round(x * scale);
+  const oy = Math.round(y * scale);
+  const px = (u: number) => Math.round(u * scale) - ox;
+  const py = (u: number) => Math.round(u * scale) - oy;
+  return {
+    px,
+    py,
+    left: Math.max(0, px(0)),
+    right: Math.min(w, px(PAGE_WIDTH)),
+    top: Math.max(0, py(page.top)),
+    bottom: Math.min(h, py(page.top + page.height)),
+  };
+}
+
 /**
- * Draws the paper of one page into a tile. The context is in device pixels; the tile shows
- * the column from (`x`, `y`) at `scale` device px per unit and is `w` × `h` px.
+ * Draws the paper of one page into a tile, without its edge (`drawEdge`). The context is in
+ * device pixels; the tile shows the column from (`x`, `y`) at `scale` device px per unit and is
+ * `w` × `h` px.
  *
  * Lines are one device pixel wide and sit on whole pixels, at every zoom. On A4 the pattern
  * starts at the page's top edge; on endless paper it runs through the whole strip, so the
@@ -51,15 +69,7 @@ export function drawPaper(
   w: number,
   h: number,
 ): void {
-  // Rounded in the column's device pixels, so neighbouring tiles agree on every line.
-  const ox = Math.round(x * scale);
-  const oy = Math.round(y * scale);
-  const px = (u: number) => Math.round(u * scale) - ox;
-  const py = (u: number) => Math.round(u * scale) - oy;
-  const left = Math.max(0, px(0));
-  const right = Math.min(w, px(PAGE_WIDTH));
-  const top = Math.max(0, py(page.top));
-  const bottom = Math.min(h, py(page.top + page.height));
+  const { px, py, left, right, top, bottom } = placeOf(page, x, y, scale, w, h);
   if (right <= left || bottom <= top) return;
 
   ctx.fillStyle = theme.paper;
@@ -134,14 +144,31 @@ export function drawPaper(
       ctx.fill();
     }
   }
+}
 
-  // The page's edge: one pixel of `paper-edge`, the only thing that lifts paper off the desk.
+/**
+ * Draws the page's edge into a tile: one pixel of `paper-edge`, the only thing that lifts paper
+ * off the desk. It comes after the page's picture, so a slide has the same outline as paper.
+ */
+export function drawEdge(
+  ctx: Ctx2D,
+  theme: InkTheme,
+  paper: Paper,
+  page: PageBox,
+  x: number,
+  y: number,
+  scale: number,
+  w: number,
+  h: number,
+): void {
+  const { px, py, left, right, top, bottom } = placeOf(page, x, y, scale, w, h);
+  if (right <= left || bottom <= top) return;
   ctx.fillStyle = theme.paperEdge;
   const edgeLeft = px(0);
   const edgeRight = px(PAGE_WIDTH) - 1;
   if (edgeLeft >= 0 && edgeLeft < w) ctx.fillRect(edgeLeft, top, 1, bottom - top);
   if (edgeRight >= 0 && edgeRight < w) ctx.fillRect(edgeRight, top, 1, bottom - top);
-  if (!endless) {
+  if (paper.format !== 'endless') {
     const edgeTop = py(page.top);
     const edgeBottom = py(page.top + page.height) - 1;
     if (edgeTop >= 0 && edgeTop < h) ctx.fillRect(left, edgeTop, right - left, 1);
