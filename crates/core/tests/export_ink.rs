@@ -275,9 +275,10 @@ fn a_slide_that_never_comes_is_a_frame_after_the_wait() {
     let t0 = Instant::now();
     let job = run(&w, &l, ExportFormat::InkPdf, memory("x.pdf"));
     slides_of(&seen, job);
-    let Event::ExportDone { size, .. } = ended(&seen, job) else {
+    let Event::ExportDone { size, skipped, .. } = ended(&seen, job) else {
         panic!("the export failed")
     };
+    assert_eq!(skipped, vec![1], "page 1 has only the frame of its slide");
     let took = t0.elapsed();
     assert!(took >= Duration::from_millis(300), "{took:?}");
     assert!(took < Duration::from_secs(30), "{took:?}");
@@ -302,9 +303,10 @@ fn a_slide_the_window_cannot_draw_is_a_frame_at_once() {
     let job = run(&w, &l, ExportFormat::InkPdf, memory("x.pdf"));
     slides_of(&seen, job);
     answer(&w, WINDOW, job, l.blob, 1, &[]).unwrap();
-    let Event::ExportDone { size, .. } = ended(&seen, job) else {
+    let Event::ExportDone { size, skipped, .. } = ended(&seen, job) else {
         panic!("the export failed")
     };
+    assert_eq!(skipped, vec![1], "page 1 has only the frame of its slide");
     assert!(
         t0.elapsed() < Duration::from_secs(30),
         "no wait for the minute"
@@ -348,9 +350,10 @@ fn only_the_window_that_started_the_job_answers_and_only_what_it_asked() {
         (e.code, key(&e)),
         (ErrorCode::BadRequest, "error.export_slide")
     );
-    let Event::ExportDone { size, .. } = ended(&seen, job) else {
+    let Event::ExportDone { size, skipped, .. } = ended(&seen, job) else {
         panic!("the export failed")
     };
+    assert_eq!(skipped, vec![1], "page 1 has only the frame of its slide");
     assert!(!has_image(&read_all(&w, job, size)));
 }
 
@@ -497,13 +500,27 @@ fn a_study_pdf_asks_for_its_slides_too() {
         &png(wanted[0].width, wanted[0].height),
     )
     .unwrap();
-    let Event::ExportDone { size, .. } = ended(&seen, job) else {
+    let Event::ExportDone { size, skipped, .. } = ended(&seen, job) else {
         panic!("the export failed")
     };
+    assert!(skipped.is_empty(), "{skipped:?}");
     assert!(
         has_image(&read_all(&w, job, size)),
         "the slide as a picture"
     );
+    // Without the picture the typeset formats name the page as well.
+    for (format, name) in [
+        (ExportFormat::StudyPdf, "x.pdf"),
+        (ExportFormat::TexZip, "x.zip"),
+    ] {
+        let job = run(&w, &l, format, memory(name));
+        slides_of(&seen, job);
+        answer(&w, WINDOW, job, l.blob, 1, &[]).unwrap();
+        let Event::ExportDone { skipped, .. } = ended(&seen, job) else {
+            panic!("the export failed")
+        };
+        assert_eq!(skipped, vec![1], "{format:?}");
+    }
 }
 
 #[test]
@@ -520,9 +537,10 @@ fn a_picture_that_does_not_decode_is_a_frame_and_the_export_goes_on() {
     let n = broken.len();
     broken[n - 40..n - 12].fill(0xAA);
     answer(&w, WINDOW, job, l.blob, 1, &broken).unwrap();
-    let Event::ExportDone { size, .. } = ended(&seen, job) else {
+    let Event::ExportDone { size, skipped, .. } = ended(&seen, job) else {
         panic!("the export failed")
     };
+    assert_eq!(skipped, vec![1], "page 1 has only the frame of its slide");
     assert!(!has_image(&read_all(&w, job, size)));
 }
 

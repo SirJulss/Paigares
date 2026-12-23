@@ -971,9 +971,14 @@ fn typeset(block: &Block, content: &Content, needs: &mut Needs) -> Option<String
     })
 }
 
-/// The width of a figure in centimetres: a page of 1000 units is 16 cm, the text width.
-fn cm(units: f32) -> f32 {
-    (units * 0.016).clamp(0.1, 16.0)
+/// The width in centimetres of a figure of `w` × `h` units: a page of 1000 units is 16 cm, the
+/// text width. Narrower when it would be taller than the text (24.7 cm; 2 mm to spare): TeX lets
+/// such a figure run off the page.
+fn cm(w: f32, h: f32) -> f32 {
+    let width = (w * 0.016).clamp(0.1, 16.0);
+    let width = width.min(24.5 * w.max(1.0) / h.max(1.0));
+    // Rounded down, as it is written with two digits.
+    ((width * 100.0).floor() / 100.0).max(0.01)
 }
 
 /// The preamble and `main.tex`.
@@ -1100,7 +1105,7 @@ pub fn project(bundle: &Bundle) -> Project {
                         let _ = writeln!(
                             body,
                             "\\par\\noindent\\includegraphics[width={:.2}cm]{{{file}}}",
-                            cm(background.rect.w)
+                            cm(background.rect.w, background.rect.h)
                         );
                         figures.push((file, png.clone()));
                     }
@@ -1123,7 +1128,7 @@ pub fn project(bundle: &Bundle) -> Project {
                     let _ = writeln!(
                         body,
                         "\\par\\noindent\\includegraphics[width={:.2}cm]{{{file}}}",
-                        cm(frame.w)
+                        cm(frame.w, frame.h)
                     );
                     figures.push((file, ink::pdf(&lines, frame)));
                 } else if matches!(content, Content::Math { .. } | Content::Text { .. }) {

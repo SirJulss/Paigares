@@ -1260,8 +1260,9 @@ pub enum Event {
         name: String,
         /// Pages exported.
         pages: u32,
-        /// Page numbers (from 1, as in the section) that could not be drawn and are missing
-        /// from the file ("Seite 7 ließ sich nicht zeichnen."); usually empty.
+        /// Page numbers (from 1, as in the section) that could not be drawn as they are: the
+        /// page is in the file, but its slide only as a labelled frame, because its picture did
+        /// not come or could not be used. Usually empty.
         skipped: Vec<u32>,
         /// The file's size in bytes; a target in memory is read with `export.read`.
         size: u64,

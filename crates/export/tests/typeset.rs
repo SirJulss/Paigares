@@ -7,10 +7,12 @@ mod common;
 
 use std::collections::BTreeSet;
 
+use paigares_export::latex::project;
 use paigares_export::study::{study_pdf, study_source};
 use paigares_export::typst_engine::{TypstEngine, font_families};
 use paigares_export::{PdfOptions, TypesetDoc, TypesetError, Typesetter, conv};
 use paigares_model::CancelToken;
+use paigares_model::ast::Content;
 
 #[test]
 fn the_fonts_are_there() {
@@ -136,6 +138,46 @@ fn a_block_without_ink_keeps_its_text() {
         "{}",
         source.main
     );
+}
+
+/// Typst cuts off what is taller than the page, and TeX lets it run off the paper: a US Legal
+/// slide at the text width lost its lower edge. Both writers shrink it.
+#[test]
+fn a_tall_slide_fits_on_the_page_of_both_writers() {
+    let mut bundle = common::bundle();
+    let ratio = 1008.0 / 612.0;
+    let blocks = &mut bundle.doc.as_mut().unwrap().blocks;
+    let mut slides = 0;
+    for b in blocks.iter_mut() {
+        if let Content::Slide { background } = &mut b.content {
+            background.rect.w = 1000.0;
+            background.rect.h = 1000.0 * ratio;
+            bundle
+                .slides
+                .insert((background.blob, background.page), b"png".to_vec());
+            slides += 1;
+        }
+    }
+    assert!(slides > 0);
+    // The width written after `before`, in the unit `unit`.
+    let width = |text: &str, before: &str, after: &str, unit: &str| -> f32 {
+        let at = text.find(before).unwrap_or_else(|| panic!("{before}"));
+        let rest = &text[at + before.len()..];
+        let rest = &rest[rest.find(after).unwrap() + after.len()..];
+        rest[..rest.find(unit).unwrap()].parse().unwrap()
+    };
+    let main = study_source(&bundle, &BTreeSet::new()).main;
+    let w = width(&main, "#image(\"slides/", "width: ", "mm)");
+    assert!(w * ratio <= 253.0 && w > 150.0, "study: {w} mm wide");
+    let files = project(&bundle).files;
+    let line = files
+        .iter()
+        .filter(|(name, _)| name.ends_with(".tex"))
+        .flat_map(|(_, bytes)| std::str::from_utf8(bytes).unwrap().lines())
+        .find(|l| l.contains("{figures/folie-"))
+        .expect("the slide's line");
+    let w = width(line, "\\includegraphics", "[width=", "cm]");
+    assert!(w * ratio <= 24.7 && w > 14.0, "LaTeX: {w} cm wide");
 }
 
 /// Typst keeps the raster images it loads decoded until the PDF is written: 100 slides of an A4

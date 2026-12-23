@@ -316,6 +316,46 @@ fn a_slide_made_for_200_dpi_goes_in_pixel_by_pixel() {
     assert_eq!(off, 0, "pixels that changed");
 }
 
+/// The image of an A4 page with a US Legal slide is as tall as the slide; it ended at the A4
+/// edge, without the ink and the slide below it.
+#[test]
+fn an_a4_page_with_a_taller_slide_shows_all_of_it() {
+    let bg = PageBackground {
+        blob: Hash::of(b"legal.pdf"),
+        page: 1,
+        rect: PageRect {
+            x: 0.0,
+            y: 0.0,
+            w: PAGE_WIDTH,
+            h: PAGE_WIDTH * 1008.0 / 612.0,
+        },
+    };
+    let low = black((100.0, 1550.0), (500.0, 1550.0));
+    let mut b = bundle(
+        PaperPattern::Blank,
+        PaperFormat::A4,
+        vec![page(1, vec![low], Some(bg))],
+    );
+    let (w, h) = (1654, 2723);
+    let mut slide = Vec::new();
+    {
+        let mut e = png::Encoder::new(&mut slide, w, h);
+        e.set_color(png::ColorType::Rgb);
+        e.set_depth(png::BitDepth::Eight);
+        let mut out = e.write_header().unwrap();
+        out.write_image_data(&[20, 40, 200].repeat((w * h) as usize))
+            .unwrap();
+    }
+    b.slides = BTreeMap::from([((bg.blob, bg.page), slide)]);
+    let bytes = png(&b);
+    let img = Img::of(&bytes);
+    assert_eq!((img.w, img.h), (w, h));
+    assert!(img.dark(300.0, 1550.0), "ink below the A4 edge");
+    assert_eq!(img.at(700.0, 1600.0), [20, 40, 200], "the slide there");
+    b.pages[0].lines.clear();
+    assert!(bytes != png(&b), "the stroke is in the file");
+}
+
 #[test]
 fn a_cancel_stops_the_export() {
     let b = bundle(

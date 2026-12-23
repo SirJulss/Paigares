@@ -10,7 +10,8 @@
 //! counterpart. New: cancelling, progress per page.
 //!
 //! The pixel checks render with poppler's `pdftoppm` where it is installed and are skipped
-//! otherwise; the structure checks always run.
+//! otherwise; the structure checks always run. In CI on Linux, where the workflow installs
+//! poppler, a missing tool fails them.
 #![cfg(feature = "pdf")]
 
 use std::collections::BTreeMap;
@@ -155,8 +156,15 @@ fn endless_page() -> InkPage {
 // ------------------------------------------------------------------------------------------
 // Reading the PDF back
 
+/// Whether poppler's `name` is there. Without it the checks that look at the PDF are skipped,
+/// but never in CI on Linux: there they were skipped unseen until the workflow installed poppler.
 fn tool(name: &str) -> bool {
-    Command::new(name).arg("-v").output().is_ok()
+    let found = Command::new(name).arg("-v").output().is_ok();
+    assert!(
+        found || !cfg!(target_os = "linux") || std::env::var_os("CI").is_none(),
+        "{name} is missing: install poppler-utils in the lane that runs these tests"
+    );
+    found
 }
 
 fn tmp(name: &str, bytes: &[u8]) -> (tempfile::TempDir, std::path::PathBuf) {
@@ -628,6 +636,45 @@ fn a_slide_without_its_picture_is_a_labelled_frame() {
     }
 }
 
+/// A US Legal slide on an A4 page: the PDF page is as tall as the slide. It ended at the A4 edge,
+/// so ink and slide below it were missing from the file.
+#[test]
+fn an_a4_page_with_a_taller_slide_shows_all_of_it() {
+    let bg = PageBackground {
+        rect: PageRect {
+            h: 1000.0 * 1008.0 / 612.0,
+            ..slide_bg().rect
+        },
+        ..slide_bg()
+    };
+    let low = black(1200, (100.0, 1550.0), (500.0, 1550.0), 20);
+    let mut b = bundle(
+        paper(PaperPattern::Blank, PaperFormat::A4),
+        vec![page(1, vec![low], Some(bg)), page(2, vec![], None)],
+    );
+    b.slides = BTreeMap::from([((bg.blob, bg.page), slide_png(1654, 2724))]);
+    let with = pdf(&b);
+    b.pages[0].lines.clear();
+    assert!(
+        with != pdf(&b),
+        "the stroke below the A4 edge is in the file"
+    );
+    let Some((count, sizes, _)) = pdfinfo(&with) else {
+        return skip("pdfinfo");
+    };
+    assert_eq!(count, 2);
+    assert!((sizes[0].0 - A4_W_PT).abs() < 0.1);
+    assert!(
+        (sizes[0].1 - bg.rect.h * PT_PER_UNIT).abs() < 0.1,
+        "{sizes:?}"
+    );
+    assert!((sizes[1].1 - A4_H_PT).abs() < 0.1, "the next page is A4");
+    let img = render(&with, 1, 40).expect("poppler is there");
+    assert!(img.dark(300.0, 1550.0), "ink below the A4 edge");
+    let blue = img.rgb(700.0, 1600.0);
+    assert!(blue[2] > 160 && blue[0] < 80, "the slide there: {blue:?}");
+}
+
 // ------------------------------------------------------------------------------------------
 // Job
 
@@ -685,6 +732,10 @@ fn two_thousand_strokes_of_80_points_on_one_page() {
     // 0.3 took under 2 s in node; an unoptimised test build gets four times as long.
     let budget = if cfg!(debug_assertions) { 8000 } else { 2000 };
     assert!(ms < budget, "{ms} ms");
+    // Coordinates have two decimals. With every digit of an f32 this page took 9.0 MB,
+    // now 6.5.
+    let size = bytes.len();
+    assert!(size < 7_500_000, "{size} bytes");
     if let Some((count, ..)) = pdfinfo(&bytes) {
         assert_eq!(count, 1);
     }
