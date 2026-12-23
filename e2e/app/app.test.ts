@@ -12,6 +12,8 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { App, freshDataDir, removeDir } from './harness.ts';
+import { inflateSync } from 'node:zlib';
+import { slidePdf } from '../../packages/api/src/demo-pdf.ts';
 import { waitFor, type Point, type PointerKind } from './webdriver.ts';
 
 const COURSE = 'Theoretische Informatik';
@@ -714,4 +716,133 @@ test('the pen helper measures its clock once: a lecture opened again subscribes 
       assert.equal(await penCalls('unsubscribe'), 1);
     }),
   );
+});
+
+/**
+ * The colour of one pixel of a PNG (8 bits per channel, RGB or RGBA, not interlaced: what
+ * WebKitWebDriver's screenshots are). Our own few lines instead of an image package.
+ */
+function pngPixel(png: Buffer, x: number, y: number): [number, number, number] {
+  const width = png.readUInt32BE(16);
+  const height = png.readUInt32BE(20);
+  const [depth, colour, , , interlace] = png.subarray(24, 29);
+  assert.ok(depth === 8 && (colour === 2 || colour === 6) && interlace === 0, 'a plain PNG');
+  const bpp = colour === 6 ? 4 : 3;
+  const chunks: Buffer[] = [];
+  for (let at = 8; at < png.length;) {
+    const size = png.readUInt32BE(at);
+    if (png.toString('latin1', at + 4, at + 8) === 'IDAT') {
+      chunks.push(png.subarray(at + 8, at + 8 + size));
+    }
+    at += 12 + size;
+  }
+  const raw = inflateSync(Buffer.concat(chunks));
+  const stride = width * bpp;
+  const px = Math.min(width - 1, Math.max(0, Math.round(x)));
+  const py = Math.min(height - 1, Math.max(0, Math.round(y)));
+  let prev = Buffer.alloc(stride);
+  let line = prev;
+  for (let row = 0; row <= py; row++) {
+    const start = row * (stride + 1);
+    const filter = raw[start] ?? 0;
+    line = Buffer.from(raw.subarray(start + 1, start + 1 + stride));
+    for (let i = 0; i < stride; i++) {
+      const a = i >= bpp ? (line[i - bpp] ?? 0) : 0;
+      const b = prev[i] ?? 0;
+      const c = i >= bpp ? (prev[i - bpp] ?? 0) : 0;
+      const p = a + b - c;
+      const paeth =
+        Math.abs(p - a) <= Math.abs(p - b) && Math.abs(p - a) <= Math.abs(p - c)
+          ? a
+          : Math.abs(p - b) <= Math.abs(p - c)
+            ? b
+            : c;
+      const add = [0, a, b, (a + b) >> 1, paeth][filter] ?? 0;
+      line[i] = ((line[i] ?? 0) + add) & 0xff;
+    }
+    prev = line;
+  }
+  return [line[px * bpp] ?? 0, line[px * bpp + 1] ?? 0, line[px * bpp + 2] ?? 0];
+}
+
+/**
+ * Whether the first slide of the demo deck is drawn at the top of the editor's page: its teal
+ * band (46, 112, 107), which pdf.js paints. Paper, light or dark, is grey there.
+ */
+async function slideDrawn(app: App): Promise<{ drawn: boolean; rgb: number[] }> {
+  const box = await app.session.execute<{ x: number; y: number; width: number }>(
+    `const r = document.querySelector('.stage').getBoundingClientRect();
+     return { x: r.x, y: r.y, width: r.width };`,
+  );
+  const scale = await app.session.execute<number>('return devicePixelRatio;');
+  const [r, g, b] = pngPixel(
+    await app.session.screenshot(),
+    (box.x + box.width / 2) * scale,
+    (box.y + 10) * scale,
+  );
+  return { drawn: g - r > 40 && b - r > 35 && Math.abs(g - b) < 30, rgb: [r, g, b] };
+}
+
+interface SlideList {
+  pages: { id: string; background?: { blob: string; page: number } | null }[];
+}
+
+// Review of PR 100, finding 14: no test imported a PDF in the real app, so pdf.js under the
+// app's CSP, the reads through the app's IPC and WebKitGTK were unproven.
+test('a PDF chosen in the editor becomes slides that are drawn, also after a restart', async () => {
+  await withDataDir(async (dir) => {
+    const pdf = join(dir, 'Folien.pdf');
+    writeFileSync(pdf, slidePdf(3));
+    let at: Place | undefined;
+    const first = await App.start(dir, { PAIGARES_TEST_PDF: pdf });
+    try {
+      at = await createCourse(first, COURSE);
+      const where = at;
+      assert.equal((await slideDrawn(first)).drawn, false, 'an empty page before the import');
+      // "+" › PDF…: the file dialog is answered by the test's file (crates/app, PICK_PDF_ENV).
+      await first.act('insert.sheet');
+      await first.pressItem('PDF');
+      const list = await waitFor(
+        'three slide pages in the core',
+        () => first.core<SlideList>('page.list', { course: where.course, section: where.section }),
+        (l) => l.pages.length === 3 && l.pages.every((p) => p.background),
+        30_000,
+      );
+      // The first slide went onto the lecture's blank first page.
+      assert.equal(list.pages[0]?.id, where.page);
+      assert.deepEqual(
+        list.pages.map((p) => p.background?.page),
+        [1, 2, 3],
+      );
+      // pdf.js read the file through the app's IPC and draws the slide into the page.
+      await waitFor(
+        'the slide on the page',
+        () => slideDrawn(first),
+        (s) => s.drawn,
+        30_000,
+      );
+      await shot(first, '9-a-slide-after-the-import');
+      await first.quit();
+    } finally {
+      await first.stop();
+    }
+    const where = at;
+    // Without the file and without the dialog: the slide comes from the blob store.
+    removeDir(pdf);
+    await withApp(dir, async (app) => {
+      await openLecture(app, where);
+      const list = await app.core<SlideList>('page.list', {
+        course: where.course,
+        section: where.section,
+      });
+      assert.equal(list.pages.length, 3);
+      await waitFor(
+        'the slide after a restart',
+        () => slideDrawn(app),
+        (s) => s.drawn,
+        30_000,
+      );
+      await shot(app, '10-a-slide-after-a-restart');
+    });
+  });
 });
