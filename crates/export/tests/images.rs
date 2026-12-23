@@ -221,6 +221,32 @@ fn an_endless_page_is_one_tall_image_and_a_stroke_crosses_the_bands() {
     assert!(img.dark(230.0, 2995.0), "the last stroke");
 }
 
+/// The lowest strip of a highlighter just above the edge of a sheet: the image ended there.
+#[test]
+fn a_wide_highlighter_at_the_edge_of_a_sheet_is_whole() {
+    let yellow = Colour::Highlighter(HighlighterId::Yellow);
+    let marker = line(
+        Tool::Highlighter,
+        yellow,
+        2400,
+        (100.0, 1408.0),
+        (900.0, 1408.0),
+    );
+    let b = bundle(
+        PaperPattern::Blank,
+        PaperFormat::Endless,
+        vec![page(1, vec![marker], None)],
+    );
+    let img = Img::of(&png(&b));
+    assert_eq!(
+        (img.w, img.h),
+        sheet::pixels(PAGE_WIDTH, 2.0 * A4_HEIGHT, 200.0)
+    );
+    let strip = img.at(500.0, A4_HEIGHT + 2.0);
+    assert!(strip[2] < 200 && strip[0] > 200, "yellow: {strip:?}");
+    assert_eq!(img.at(500.0, A4_HEIGHT + 20.0), light::PAPER);
+}
+
 #[test]
 fn a_slide_picture_or_its_frame() {
     let bg = PageBackground {

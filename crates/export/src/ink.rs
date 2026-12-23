@@ -113,6 +113,13 @@ pub fn polygon(line: &InkLine) -> Vec<(f64, f64)> {
         .collect()
 }
 
+/// The box no part of a stroke's [`polygon`] leaves, in page units: its centre line grown by the
+/// largest radius of its pen. Much cheaper than the polygon.
+pub fn bounds(line: &InkLine) -> paigares_ink::geom::Rect {
+    let xf = line.xf.and_then(|Matrix(m)| Affine::from_f32(m));
+    paigares_ink::pipeline::ink_bounds(&line.stroke, xf, line.width)
+}
+
 /// The frame a block's ink is drawn in: its box with [`MARGIN`] around it.
 pub fn frame(bbox: PageRect) -> PageRect {
     PageRect {

@@ -76,18 +76,19 @@ pub fn ink_pdf(
     let mut images = Images::new(&bundle.slides);
     let sheets = sheet::sheets(format, &bundle.pages);
     let mut done = 0u32;
-    let mut outlines: Option<(usize, Vec<Shape>)> = None;
+    let mut outlines: Option<(usize, f32, Vec<Shape>)> = None;
     for (n, s) in sheets.iter().enumerate() {
         if cancel.is_cancelled() {
             return Err(ExportError::Cancelled);
         }
         let page = &bundle.pages[s.page];
-        // The outlines of a page once, for all of its sheets.
-        if outlines.as_ref().is_none_or(|(i, _)| *i != s.page) {
-            outlines = Some((s.page, shapes(page)));
+        // The height and the outlines of a page once, for all of its sheets.
+        if outlines.as_ref().is_none_or(|(i, ..)| *i != s.page) {
+            outlines = Some((s.page, page.height(format), shapes(page)));
         }
-        let shapes = outlines.as_ref().map(|(_, v)| v.as_slice()).unwrap_or(&[]);
-        let height = page.height(format);
+        let (height, shapes) = outlines
+            .as_ref()
+            .map_or((s.height, &[][..]), |(_, h, v)| (*h, v.as_slice()));
         let mut pdf_page = doc.start_page_with(
             PageSettings::from_wh(A4_W_PT, s.height * PT_PER_UNIT)
                 .expect("a sheet has a valid page size"),

@@ -467,6 +467,40 @@ fn endless_page_a4_slices_and_a_stroke_across_a_cut_is_on_both() {
     assert!(line > 8 && grey(mx + 20) < 3, "margin line {line}");
 }
 
+/// A highlighter 24 units wide just above the edge of a sheet: its centre line stays on the first
+/// sheet, its lowest strip reaches the second. The strip was cut off.
+#[test]
+fn a_wide_highlighter_at_the_edge_of_a_sheet_is_whole() {
+    let at = |y: f32| {
+        let marker = stroke(
+            Tool::Highlighter,
+            Colour::Highlighter(HighlighterId::Yellow),
+            2400,
+            (100.0, y),
+            (900.0, y),
+            30,
+            |_| 0.5,
+        );
+        pdf(&bundle(
+            paper(PaperPattern::Blank, PaperFormat::Endless),
+            vec![page(1, vec![marker], None)],
+        ))
+    };
+    let (cut, above) = (at(1408.0), at(1400.0));
+    let (Some((sheets, ..)), Some((one, ..))) = (pdfinfo(&cut), pdfinfo(&above)) else {
+        return skip("pdfinfo");
+    };
+    assert_eq!(
+        (sheets, one),
+        (2, 1),
+        "sheets with the marker at 1408 and at 1400"
+    );
+    let img = render(&cut, 2, 100).expect("poppler is there");
+    let strip = img.rgb(500.0, 1.5);
+    assert!(strip[2] < 200 && strip[0] > 200, "yellow: {strip:?}");
+    assert!(img.blank(500.0, 40.0), "paper below it");
+}
+
 #[test]
 fn every_paper_pattern_draws_its_marks() {
     for (pattern, step) in [
