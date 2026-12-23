@@ -791,13 +791,14 @@
     background: var(--skeleton);
   }
 
+  /* As long as a name and its count are, also on a wide screen. */
   .title-skeleton {
-    width: 50%;
+    width: min(60%, calc(var(--space-64) * 4));
     height: var(--space-24);
   }
 
   .meta-skeleton {
-    width: 30%;
+    width: calc(var(--space-64) * 1.5);
     height: var(--space-12);
     margin-block: calc((var(--type-secondary-line) - var(--space-12)) / 2);
   }
