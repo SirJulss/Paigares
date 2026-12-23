@@ -8,6 +8,10 @@
 //!     cargo test --release -p paigares-core --test reader_smoke -- --ignored --nocapture
 //! ```
 //!
+//! With `PAIGARES_SMOKE_RESOURCES=/dir` instead of `PAIGARES_LLAMA_SERVER` it runs
+//! `/dir/llama/llama-server`, as the app does with its package: `/dir` is the
+//! `usr/lib/Paigares Next` of an unpacked one.
+//!
 //! It prints every block with its type, status, reading and the model's time, and fails only
 //! when the reader does not come up or a block is left waiting.
 
@@ -54,6 +58,9 @@ fn the_default_model_reads_synthetic_lines() {
         panic!("set PAIGARES_SMOKE_DATA to a data directory with the model (models fetch)");
     };
     let core = Core::open(CoreRole::Device, &data).unwrap();
+    if let Some(resources) = std::env::var_os("PAIGARES_SMOKE_RESOURCES") {
+        core.set_resource_dir(resources.into());
+    }
     core.reader_start();
     let session = core.run(&SessionOpen {}, None).unwrap().session;
     let now = std::time::SystemTime::now()

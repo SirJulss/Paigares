@@ -192,6 +192,27 @@ fn starts_the_server_reads_and_stops_it() {
     wait_gone(pid);
 }
 
+/// llama-server loads its CPU backends from its own directory and from the one it runs in, so it
+/// never runs in ours, which may be a folder of downloads. Paths that were relative to ours
+/// still work.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_server_runs_in_the_directory_of_its_binary() {
+    let here = std::env::current_dir().unwrap();
+    let up: PathBuf = here.components().skip(1).map(|_| "..").collect();
+    let s = setup_with(Script::new(vec![Turn::text("da")]), |cfg| {
+        for path in [&mut cfg.model, &mut cfg.mmproj, &mut cfg.run_dir] {
+            *path = up.join(path.strip_prefix("/").unwrap());
+            assert!(path.is_relative());
+        }
+    });
+    assert_eq!(read(&s.reader, 1).unwrap(), "da");
+    let pid = s.reader.supervisor().pid().unwrap();
+    let home = fs::canonicalize(Path::new(FAKE).parent().unwrap()).unwrap();
+    assert_ne!(home, here);
+    assert_eq!(fs::read_link(format!("/proc/{pid}/cwd")).unwrap(), home);
+}
+
 /// The server dies in the middle of a reply: that crop fails, the next one gets a new server.
 #[test]
 fn a_crashed_server_is_started_again() {
