@@ -1,7 +1,7 @@
 // PdfDocument against a stand-in for pdf.js that keeps pdf.js's own rules: a document takes the
 // first renderer worker no other open document uses and draws on the main thread when there is
 // none (display/renderer_worker_proxy, `RendererWorker.create`), and a page holds what it
-// loaded until `cleanup()`. Review of PR #100: findings 8, 10, 12 and 13.
+// loaded until `cleanup()`. Review of PR 100: findings 8, 10, 12 and 13.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PdfSource } from './pdf';

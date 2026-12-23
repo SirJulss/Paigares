@@ -1,4 +1,4 @@
-// The ink engine around slides, in the app against the MockBackend (review of PR #100, findings
+// The ink engine around slides, in the app against the MockBackend (review of PR 100, findings
 // 3, 5, 8 and 12): the page under the pen when an import ends, no call to the core under the
 // pen from a slide that is being drawn, slides in the Seitenübersicht, the export's page choice
 // and the lecture tiles, and a second deck that still draws in a worker. Chromium only where

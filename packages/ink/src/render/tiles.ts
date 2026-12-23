@@ -359,7 +359,7 @@ export class TileLayer {
    * - Tiles of another scale go once the screen shows the current one. Until then the tiles of
    *   the scale on screen stay where they meet the screen, or met it when the zoom began (the
    *   person may come back to it), whatever the budget says: they are what the person sees,
-   *   and the new ones are still hidden (review of PR #100, finding 7: the budget
+   *   and the new ones are still hidden (review of PR 100, finding 7: the budget
    *   took them, and the page was blank until the last new tile was painted, for a whole stroke
    *   if the pen came down meanwhile).
    * - Hidden tiles of a zoom that was left before it was painted go at once.

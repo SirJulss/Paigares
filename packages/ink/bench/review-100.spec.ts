@@ -1,4 +1,4 @@
-// Regression tests of the engine in a real browser for the review of PR #100 (23 December
+// Regression tests of the engine in a real browser for the review of PR 100 (23 December
 // 2026): the page under the pen (finding 3), ink on a slide in a dark theme (4), slides in
 // thumbnails (5), a picture that started before the pen came down (8), a slide that failed
 // once (10) and the memory of the slides (13). Each test failed before its fix.
