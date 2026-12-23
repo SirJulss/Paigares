@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dockAboveBar, placeNear, selectionSide } from './position';
+import { dockAboveBar, placeNear, roomNear, selectionSide } from './position';
 
 const view = { width: 1000, height: 800 };
 const size = { width: 200, height: 100 };
@@ -108,5 +108,38 @@ describe('dockAboveBar', () => {
 
   it('gives up when the docked bar would cover the selection', () => {
     expect(dockAboveBar({ x: 40, y: 700, width: 200, height: 120 }, size, 851, 8)).toBeUndefined();
+  });
+});
+
+// Round of 23 December 2026: on a phone held sideways (915x412) ⋮ was 491 px tall in a window of
+// 412, and its last entries lay outside.
+describe('roomNear', () => {
+  const sideways = { width: 915, height: 412 };
+  const bar = { x: 860, y: 348, width: 48, height: 64 };
+  const edges = { top: 4, bottom: 72 };
+
+  it('gives a menu above the bottom bar the height up to the window’s edge', () => {
+    expect(roomNear(bar, 491, sideways, 'above', 4, edges)).toEqual({ side: 'above', room: 336 });
+    const at = placeNear(
+      bar,
+      { width: 280, height: 336 },
+      sideways,
+      { side: 'above', align: 'end' },
+      4,
+      edges,
+    );
+    expect(at.y).toBe(4);
+  });
+
+  it('keeps to the safe areas', () => {
+    expect(roomNear(bar, 491, sideways, 'above', 4, { ...edges, top: 48 }).room).toBe(292);
+  });
+
+  it('takes the other side only when it has more room', () => {
+    const trigger = { x: 100, y: 500, width: 40, height: 40 };
+    expect(roomNear(trigger, 200, view, 'below')).toEqual({ side: 'below', room: 252 });
+    expect(roomNear(trigger, 400, view, 'below')).toEqual({ side: 'above', room: 492 });
+    const high = { x: 100, y: 200, width: 40, height: 40 };
+    expect(roomNear(high, 700, view, 'below')).toEqual({ side: 'below', room: 552 });
   });
 });

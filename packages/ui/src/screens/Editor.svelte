@@ -2139,6 +2139,14 @@
     }
   }
 
+  /* Room for fewer than about six letters: only the arrow, as on a phone. The button keeps its
+     name for screen readers. */
+  @container (max-width: 83px) {
+    .course-name {
+      display: none;
+    }
+  }
+
   @media (hover: hover) and (pointer: fine) {
     .back-named:hover {
       background: var(--hover-overlay);

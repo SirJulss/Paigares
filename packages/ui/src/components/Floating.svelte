@@ -4,11 +4,15 @@
   it, and focus returns to the trigger (vectorlab keyboard). It enters with opacity only, 150 ms,
   and with reduced motion at once (vectorlab motion, reduced-motion). A screen may keep it inside
   edges (a bar, the page's margins on a phone) and let it fill the width between them.
+  It is never taller than the room between its trigger and the window's edge, safe areas included:
+  what does not fit scrolls inside it, and the page behind stays where it is (23 December 2026: on
+  a phone held sideways the last entries of ⋮ were out of the window). A trigger in a toolbar
+  counts as tall as its bar, so the panel starts beside the bar, not on it.
 -->
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import { onMount, tick } from 'svelte';
-  import { placeNear, type Edges, type Placement, type Rect } from '../lib/position';
+  import { placeNear, roomNear, type Edges, type Placement, type Rect } from '../lib/position';
 
   interface Props {
     /** The trigger; focus returns to it. */
@@ -53,16 +57,41 @@
   let placed = $state(false);
   /** The left and right edges a filling panel spans between. */
   let span: { left: number; right: number } | undefined = $state();
+  /** The panel's content, and its height in px while it is taller than the room it has. */
+  let content: HTMLElement | undefined = $state();
+  let height: number | undefined = $state();
   /** Whether the focus is inside the panel (plain, not reactive: only the close reads it). */
   let held = false;
 
+  /** The gap to the trigger, and to a window edge the screen says nothing about. */
+  const GAP = 4;
+
+  /** The box the panel opens beside: the trigger, as tall as the toolbar it stands in. */
+  function triggerBox(): Rect | undefined {
+    const own = anchor?.getBoundingClientRect();
+    const bar = anchor?.closest('[role="toolbar"]')?.getBoundingClientRect();
+    return own && bar ? { x: own.x, y: bar.y, width: own.width, height: bar.height } : own;
+  }
+
+  /** How close the panel may come to each edge: the screen's edges, and never a safe area. */
+  function limitsOf(panel: HTMLElement): Edges {
+    const own = edges?.() ?? {};
+    const style = getComputedStyle(panel);
+    const edge = (side: keyof Edges) =>
+      Math.max(
+        own[side] ?? GAP,
+        (Number.parseFloat(style.getPropertyValue(`--safe-${side}`)) || 0) + GAP,
+      );
+    return { top: edge('top'), right: edge('right'), bottom: edge('bottom'), left: edge('left') };
+  }
+
   function measure() {
-    if (!panel) return;
-    const box = rect ?? anchor?.getBoundingClientRect();
+    if (!panel || !content) return;
+    const box = rect ?? triggerBox();
     if (!box) return;
-    const limits = edges?.() ?? {};
+    const limits = limitsOf(panel);
     if (fill) {
-      const next = { left: limits.left ?? 4, right: limits.right ?? 4 };
+      const next = { left: limits.left, right: limits.right };
       if (next.left !== span?.left || next.right !== span.right) {
         // The width follows from the edges; its height is measured once it has it.
         span = next;
@@ -72,17 +101,34 @@
       }
     }
     const size = panel.getBoundingClientRect();
+    const view = { width: innerWidth, height: innerHeight };
+    const want = preferred ?? { side: 'below', align: 'end' };
+    const border = panel.offsetHeight - content.offsetHeight;
+    const full = height === undefined ? size.height : content.scrollHeight + border;
+    const { side, room } = roomNear(box, full, view, want.side, GAP, limits);
     const at = placeNear(
-      { x: box.x, y: box.y, width: box.width, height: box.height },
-      { width: size.width, height: size.height },
-      { width: innerWidth, height: innerHeight },
-      preferred ?? { side: 'below', align: 'end' },
-      4,
+      box,
+      { width: size.width, height: Math.min(full, room) },
+      view,
+      { ...want, side },
+      GAP,
       limits,
     );
     x = at.x;
     y = at.y;
     placed = true;
+    // `scrollHeight` is rounded: one pixel of play keeps a panel at the limit from flickering
+    // between the two.
+    const next = full > room + (height === undefined ? 1 : 0) ? room - border : undefined;
+    if ((next === undefined) !== (height === undefined)) {
+      // A scroll bar can change the width; and what has the focus stays in view.
+      void tick().then(() => {
+        measure();
+        const active = document.activeElement;
+        if (panel?.contains(active)) active?.scrollIntoView({ block: 'nearest' });
+      });
+    }
+    height = next;
   }
 
   $effect(() => {
@@ -139,6 +185,11 @@
     }
     onkeydown?.(event);
   }
+
+  /** The wheel over a panel that has nothing to scroll does not move the page behind it. */
+  function wheel(event: WheelEvent) {
+    if (height === undefined && !event.ctrlKey) event.preventDefault();
+  }
 </script>
 
 <div
@@ -151,6 +202,7 @@
   style:right={span ? `${span.right}px` : undefined}
   style:top="{y}px"
   onkeydown={keydown}
+  onwheel={wheel}
   onfocusin={() => (held = true)}
   onfocusout={(event) => {
     // A focusout without a new target is the panel leaving the document (or the window losing
@@ -159,7 +211,13 @@
     if (to && !panel?.contains(to)) held = false;
   }}
 >
-  {@render children()}
+  <div
+    bind:this={content}
+    class={['content', { scrolls: height !== undefined }]}
+    style:max-height={height === undefined ? undefined : `${height}px`}
+  >
+    {@render children()}
+  </div>
 </div>
 
 <style>
@@ -170,6 +228,11 @@
      The shadow and the dark themes' top highlight are two declarations: one list of both was
      invalid wherever either token is `none` (every theme), so neither ever showed. */
   .floating {
+    --safe-top: env(safe-area-inset-top);
+    --safe-right: env(safe-area-inset-right);
+    --safe-bottom: env(safe-area-inset-bottom);
+    --safe-left: env(safe-area-inset-left);
+
     position: fixed;
     z-index: var(--z-menu);
     border: 1px solid var(--border);
@@ -177,6 +240,7 @@
     border-radius: var(--radius-float);
     background: var(--surface-raised);
     box-shadow: var(--shadow-2);
+    touch-action: none;
     opacity: 0;
   }
 
@@ -191,6 +255,26 @@
 
   .floating:focus {
     outline: none;
+  }
+
+  /* Only a panel taller than its room scrolls: a menu's tooltips reach over the edge of one that
+     fits. The padding keeps the entry next to the focused one in view. An edge with more behind it
+     is shaded, because a touch screen shows no scroll bar: the shade stays at the edge, and a
+     cover in the surface's colour moves with the content and hides it at the end. */
+  .scrolls {
+    overflow-y: auto;
+    touch-action: pan-y;
+    overscroll-behavior: contain;
+    border-radius: inherit;
+    scroll-padding-block: var(--space-48);
+    background:
+      linear-gradient(var(--surface-raised) 50%, transparent) top / 100% var(--space-24) no-repeat
+        local,
+      linear-gradient(transparent, var(--surface-raised) 50%) bottom / 100% var(--space-24)
+        no-repeat local,
+      linear-gradient(var(--border-strong), transparent) top / 100% var(--space-8) no-repeat scroll,
+      linear-gradient(transparent, var(--border-strong)) bottom / 100% var(--space-8) no-repeat
+        scroll;
   }
 
   .placed {
