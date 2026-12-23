@@ -308,6 +308,32 @@ export function contentOf(blockType: BlockType, source: string): Content {
   return { kind: 'text', inlines };
 }
 
+/** Types whose blocks stay ink: nothing reads them and they take no text (`region_kind`). */
+const STAYS_INK: ReadonlySet<BlockType> = new Set<BlockType>([
+  'automaton',
+  'flowchart',
+  'uml_class',
+  'tree',
+  'graph',
+  'plot',
+  'figure',
+  'sketch',
+  'rule',
+  'unknown',
+]);
+
+/** Whether blocks of this type are read, so a correction can say what they read. */
+export function isRead(blockType: BlockType): boolean {
+  return !STAYS_INK.has(blockType);
+}
+
+/** Whether a source shows nothing: only white space, or only empty formulas (`blank`). */
+export function isBlank(blockType: BlockType, source: string): boolean {
+  const content = contentOf(blockType, source);
+  if (content.kind !== 'text') return source.trim() === '';
+  return content.inlines.every((p) => (p.kind === 'text' ? p.text : p.tex).trim() === '');
+}
+
 /** Whether blocks of this type hold one formula. */
 export function isMath(blockType: BlockType): boolean {
   return blockType === 'math' || blockType === 'derivation' || blockType === 'matrix';

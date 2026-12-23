@@ -5,8 +5,8 @@
 //   ?mock=demo       seven courses with lectures and a little ink, in the UI language
 //   ?mock=fail       every call fails, to show the error states
 //   ?mock=<scenario> the demo data in a state of the Test 3 screens (MOCK_SCENARIOS of
-//                    @paigares/api/mock): latex-invalid, no-reader, no-model, no-download,
-//                    reader-offline, typeset-fail, export, export-writefail,
+//                    @paigares/api/mock): latex-invalid, no-reader, no-model, model-fail,
+//                    no-download, reader-offline, typeset-fail, export, export-writefail,
 //                    export-typesetfail, and the PDF import: pdf, pdf-large, pdf-corrupt,
 //                    pdf-encrypted, pdf-savefail, pdf-notpdf, pdf-notext
 //   &latency=1500    every call waits this long, to show the loading states
@@ -28,6 +28,7 @@ const SCENARIOS: readonly MockScenario[] = [
   'latex-invalid',
   'no-reader',
   'no-model',
+  'model-fail',
   'no-download',
   'reader-offline',
   'typeset-fail',

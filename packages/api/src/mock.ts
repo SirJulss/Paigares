@@ -75,6 +75,8 @@ import {
   differingSpan,
   DRAWING,
   DRAWING_AT,
+  isBlank,
+  isRead,
   segment,
   sourceOf,
   uncertain,
@@ -100,8 +102,10 @@ const DAY_MS = 86_400_000;
  *   rejects (status `parse_error`);
  * - `no-reader`: nobody reads (`reader.status` is `off`), every block waits as ink;
  * - `no-model`: this device would read but has no model; `reader.download` loads it;
- * - `no-download`: the same, and `reader.download` answers as the core of Test 3 does: not built,
- *   with the command to use instead;
+ * - `model-fail`: as `no-model`, but the connection breaks half way: `no_model` with the reason
+ *   (`error.model_network`). Asked again, the download goes on from there and ends well;
+ * - `no-download`: the same, and `reader.download` answers as where nothing can download (no `curl`,
+ *   a phone): `not_implemented`, with the command to use instead;
  * - `reader-offline`: the home server reads and cannot be reached;
  * - `typeset-fail`: `typeset.get` fails;
  * - `export`: exports take long enough to show the progress card;
@@ -125,6 +129,7 @@ export const MOCK_SCENARIOS = [
   'latex-invalid',
   'no-reader',
   'no-model',
+  'model-fail',
   'no-download',
   'reader-offline',
   'typeset-fail',
@@ -236,6 +241,13 @@ interface CorrectionRow {
   /** The block's region when `text` was set; another one since means the ink changed. */
   region?: string;
   at: number;
+}
+
+/** The pretended download of the model: the bytes that are there, and why the last one ended. */
+interface MockDownload {
+  done: number;
+  state: 'waits' | 'runs' | 'over';
+  error?: ApiError;
 }
 
 interface Rows {
@@ -402,7 +414,7 @@ export class MockBackend implements Backend {
   /** Strokes written a moment ago, by page: their blocks are still "being read". */
   readonly #fresh = new Map<DocId, { at: number; strokes: Set<StrokeId> }>();
   /** The model download of `reader.download`, while it runs or after it finished. */
-  #download: { done: number; over: boolean } | undefined;
+  #download: MockDownload = { done: 0, state: 'waits' };
   #export: MockExport | undefined;
   /** The newest finished export, for `export.read`. */
   #exported: { job: JobId; bytes: Uint8Array } | undefined;
@@ -808,6 +820,10 @@ export class MockBackend implements Backend {
       }
       const reader = JSON.stringify(this.#readerStatus());
       this.#prefs = next;
+      // Nobody reads, so nobody needs the model; what is there of it stays.
+      if (next.reader === 'off' && this.#download.state !== 'over') {
+        this.#download = { done: this.#download.done, state: 'waits' };
+      }
       this.#emit([{ type: 'prefs_changed', prefs: structuredClone(next) }]);
       // "Handschrift lesen" decides who reads: the reader's state and every block follow.
       if (JSON.stringify(this.#readerStatus()) !== reader) {
@@ -1023,6 +1039,7 @@ export class MockBackend implements Backend {
     },
     'reading.accept': ({ session, page, anchor, text }) => {
       const block = this.#blockAt(page, anchor);
+      if (!isRead(block.block_type)) throw fail('conflict', 'error.reading_no_text');
       const shown = sourceOf(block.content);
       if (shown === '') throw fail('conflict', 'error.reading_missing');
       // The person confirms what they saw, not what arrived since.
@@ -1045,11 +1062,9 @@ export class MockBackend implements Backend {
       if (new TextEncoder().encode(text).length > READING_TEXT_MAX) {
         throw fail('bad_request', 'error.reading_too_long');
       }
-      // Saved, it would leave an empty row and take the handwriting out of the exports.
-      if (text.trim() === '') throw fail('bad_request', 'error.reading_empty');
       const block = this.#blockAt(page, anchor);
-      // A drawing is not read, so it has no text to correct.
-      if (block.block_type === DRAWING.block_type) throw fail('conflict', 'error.reading_missing');
+      if (!isRead(block.block_type)) throw fail('conflict', 'error.reading_no_text');
+      if (isBlank(block.block_type, text)) throw fail('bad_request', 'error.reading_empty');
       const replaced = this.#replacedBy(block);
       const key = correctionKey(block);
       const before = this.#corrections.get(key);
@@ -1114,14 +1129,26 @@ export class MockBackend implements Backend {
         });
       }
       const total = MODEL_SIZE;
-      this.#download = { done: 0, over: false };
+      // What was loaded before stays, and with it the one break of `model-fail`.
+      const breaks = this.#scenario === 'model-fail' && this.#download.done === 0;
+      const d: MockDownload = { done: this.#download.done, state: 'runs' };
+      this.#download = d;
       const step = () => {
-        const d = this.#download;
-        if (!d || d.over) return;
+        // "Aus" ended it meanwhile, or a newer one runs.
+        if (this.#download !== d) return;
+        if (breaks && d.done >= total / 2) {
+          this.#download = {
+            done: d.done,
+            state: 'waits',
+            error: { code: 'unavailable', msg_key: 'error.model_network', retryable: true },
+          };
+          this.#emit([{ type: 'reader_changed', status: this.#readerStatus() }]);
+          return;
+        }
         d.done = Math.min(total, d.done + total / 4);
-        d.over = d.done >= total;
+        if (d.done >= total) d.state = 'over';
         this.#emit([{ type: 'reader_changed', status: this.#readerStatus() }]);
-        if (d.over) this.#announceReadings();
+        if (d.state === 'over') this.#announceReadings();
         else setTimeout(step, DOWNLOAD_STEP_MS);
       };
       this.#emit([{ type: 'reader_changed', status: this.#readerStatus() }]);
@@ -1260,11 +1287,15 @@ export class MockBackend implements Backend {
   #readerStatus(): ReaderStatus {
     if (this.#prefs.reader === 'off' || this.#scenario === 'no-reader') return { state: 'off' };
     if (this.#scenario === 'reader-offline') return { state: 'offline' };
-    const missing = this.#scenario === 'no-model' || this.#scenario === 'no-download';
-    if (missing && !this.#download?.over) {
-      return this.#download
-        ? { state: 'downloading', model: MODEL, done: this.#download.done, size: MODEL_SIZE }
-        : { state: 'no_model', model: MODEL, size: MODEL_SIZE };
+    const { done, state, error } = this.#download;
+    const missing =
+      this.#scenario === 'no-model' ||
+      this.#scenario === 'model-fail' ||
+      this.#scenario === 'no-download';
+    if (missing && state !== 'over') {
+      return state === 'runs'
+        ? { state: 'downloading', model: MODEL, done, size: MODEL_SIZE }
+        : { state: 'no_model', model: MODEL, size: MODEL_SIZE, ...(error ? { error } : {}) };
     }
     return { state: 'ready', model: MODEL, server: false };
   }
@@ -1371,6 +1402,8 @@ export class MockBackend implements Backend {
       uncertain: [],
       alts: [],
     };
+    // A drawing or a rule is not read: it stays its ink.
+    if (!isRead(blockType)) return { ...block, status: 'confirmed' };
     // Which paragraph a line belongs to is in the handwriting, so a correction keeps it.
     if (reading.continues && blockType === reading.block_type) block.continues = true;
     if (row?.text !== undefined) {
@@ -1388,10 +1421,6 @@ export class MockBackend implements Backend {
           .filter((a) => a.text !== '' && a.text !== row.text)
           .slice(0, 3);
       }
-      return block;
-    }
-    if (blockType === DRAWING.block_type) {
-      block.status = 'confirmed';
       return block;
     }
     if (status === 'unread' || status === 'reading') return block;
@@ -2239,9 +2268,12 @@ interface MockExport {
 /** The model the mock pretends to read with, and the size of its download. */
 const MODEL = 'qwen3-vl-2b-q4';
 const MODEL_SIZE = 1_552_463_168;
-/** How long the mock "reads" new strokes, and one step of its model download, in ms. */
+/**
+ * How long the mock "reads" new strokes, and one step of its model download, in ms (the core
+ * reports a download at most twice a second).
+ */
 const READ_MS = 1500;
-const DOWNLOAD_STEP_MS = 400;
+const DOWNLOAD_STEP_MS = 500;
 /** Limits as in crates/model/src/reading.rs and export.rs. */
 const READING_TEXT_MAX = 16 * 1024;
 const EXPORT_NAME_MAX = 200;

@@ -354,6 +354,32 @@ describe('corrections', () => {
     expect(e.msgKey).toBe('error.block_not_found');
   });
 
+  // Review of PR 100: an empty source was saved as confirmed, and a correction of a drawing was
+  // taken and never shown.
+  it('takes no empty text, and no text for a drawing', async () => {
+    const { api, session, doc } = await demo();
+    const block = must((await doc()).blocks[0]);
+    const base = { session, page: block.page, anchor: must(block.strokes[0]) };
+    const now = async () =>
+      must((await doc()).blocks.find((b) => b.strokes[0] === block.strokes[0]));
+    for (const text of ['', ' \n', '$$', '$ $']) {
+      const e = await rejects(api.call('reading.correct', { ...base, text }));
+      expect([e.code, e.msgKey]).toEqual(['bad_request', 'error.reading_empty']);
+    }
+    expect(await now()).toEqual(block);
+    for (const block_type of ['sketch', 'rule'] as const) {
+      await api.call('reading.set_type', { ...base, block_type });
+      expect(await now()).toMatchObject({ status: 'confirmed', content: { kind: 'ink' } });
+      for (const op of ['reading.correct', 'reading.accept'] as const) {
+        const e = await rejects(api.call(op, { ...base, text: 'x' }));
+        expect([e.code, e.msgKey]).toEqual(['conflict', 'error.reading_no_text']);
+      }
+    }
+    await api.call('reading.set_type', { ...base, block_type: 'paragraph' });
+    await api.call('reading.correct', { ...base, text: 'x' });
+    expect(sourceOf((await now()).content)).toBe('x');
+  });
+
   // Review of PR 49: Übernehmen confirmed whatever the block showed when the command ran,
   // also a reading the person had not seen yet.
   it('confirms only the text the person saw', async () => {
@@ -560,6 +586,51 @@ describe('the reader', () => {
     expect(await api.call('reader.status', {})).toMatchObject({ state: 'ready' });
   });
 
+  it('model-fail: the reason shows, and asked again the download goes on', async () => {
+    vi.useFakeTimers();
+    const { api } = await demo('model-fail');
+    const steps: unknown[] = [];
+    api.events([{ topic: 'reader' }], (e) => {
+      if (e.type === 'reader_changed') steps.push(e.status);
+    });
+    const size = 1_552_463_168;
+    const base = { model: 'qwen3-vl-2b-q4', size };
+    await api.call('reader.download', {});
+    await vi.advanceTimersByTimeAsync(5000);
+    const error = { code: 'unavailable', msg_key: 'error.model_network', retryable: true };
+    const broken = { state: 'no_model', ...base, error: expect.objectContaining(error) };
+    expect(steps).toEqual([
+      { state: 'downloading', ...base, done: 0 },
+      { state: 'downloading', ...base, done: size / 4 },
+      { state: 'downloading', ...base, done: size / 2 },
+      broken,
+    ]);
+    expect(await api.call('reader.status', {})).toEqual(broken);
+    await api.call('reader.download', {});
+    expect(await api.call('reader.status', {})).toEqual({
+      state: 'downloading',
+      ...base,
+      done: size / 2,
+    });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(await api.call('reader.status', {})).toMatchObject({ state: 'ready' });
+  });
+
+  it('no-model: "Aus" ends the download, and what is there stays', async () => {
+    vi.useFakeTimers();
+    const { api } = await demo('no-model');
+    await api.call('reader.download', {});
+    await vi.advanceTimersByTimeAsync(600);
+    await api.call('prefs.set', { reader: 'off' });
+    expect(await api.call('reader.status', {})).toEqual({ state: 'off' });
+    await vi.advanceTimersByTimeAsync(5000);
+    await api.call('prefs.set', { reader: 'auto' });
+    const status = await api.call('reader.status', {});
+    expect(status).toEqual({ state: 'no_model', model: 'qwen3-vl-2b-q4', size: 1_552_463_168 });
+    await api.call('reader.download', {});
+    expect(await api.call('reader.status', {})).toMatchObject({ done: 1_552_463_168 / 4 });
+  });
+
   it('reads new ink after a moment, while somebody watches the lecture', async () => {
     vi.useFakeTimers();
     let now = NOW;
@@ -634,6 +705,7 @@ describe('scenarios of the panel', () => {
       'export-typesetfail',
       'export-writefail',
       'latex-invalid',
+      'model-fail',
       'no-download',
       'no-model',
       'no-reader',

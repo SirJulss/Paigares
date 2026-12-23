@@ -2446,9 +2446,14 @@ export type QueueInfo = {
 };
 
 /**
- * Downloads the model this device reads with (Modell laden). Answers once the download has
- * started; progress and the end arrive as `reader_changed` events. Calling it again while it
- * runs changes nothing.
+ * Downloads the model this device reads with (Modell laden), only ever because the person
+ * asked. Answers at once; the start, the progress (at most twice a second) and the end arrive
+ * as `reader_changed` events, and the reader starts by itself when the model is there. While it
+ * runs, or while the state is any other than `no_model`, calling it changes nothing. A download
+ * that ended early goes on where it stopped the next time it is asked for.
+ *
+ * Errors: `not_implemented` `error.not_implemented` with the param `instead` (the command to
+ * type) where nothing here can download: a device without `curl`, a phone, the web.
  */
 export type ReaderDownload = Record<symbol, never>;
 
@@ -2469,6 +2474,13 @@ export type ReaderStatus =
        * The size of the download in bytes.
        */
       size: number;
+      /**
+       * Why the last download ended without the model, until the next one starts:
+       * `error.model_network`, `error.model_space` (params `needed` and `free`, in bytes),
+       * `error.model_hash` or `error.model_write`. What was loaded so far stays, except
+       * after `error.model_hash`.
+       */
+      error?: ApiError | null;
     }
   | {
       state: 'downloading';
@@ -2477,11 +2489,11 @@ export type ReaderStatus =
        */
       model: string;
       /**
-       * Bytes loaded so far.
+       * Bytes loaded so far, of all files of the model.
        */
       done: number;
       /**
-       * Bytes in total.
+       * Bytes in total, of all files of the model.
        */
       size: number;
     }
@@ -2512,9 +2524,10 @@ export type ReaderStatusGet = Record<symbol, never>;
  * the last `typeset.get` and the tap (another model, another device) is never confirmed unseen.
  *
  * Errors: `not_found` `error.block_not_found` when the stroke is not on the page or belongs
- * to no block; `conflict` `error.reading_missing` when the block shows no reading to confirm;
- * `conflict` `error.reading_changed` when it shows another text than `text` (the UI reloads
- * `typeset.get`).
+ * to no block; `conflict` `error.reading_no_text` when the block is of a type that has no
+ * reading (a drawing, a rule); `conflict` `error.reading_missing` when it shows no reading to
+ * confirm; `conflict` `error.reading_changed` when it shows another text than `text` (the UI
+ * reloads `typeset.get`).
  */
 export type ReadingAccept = {
   /**
@@ -2542,7 +2555,8 @@ export type ReadingAccept = {
  * UI saves only a source KaTeX parses. One undo step; the block counts as confirmed.
  *
  * Errors: `not_found` `error.block_not_found` as for [`ReadingAccept`]; `bad_request`
- * `error.reading_too_long` above [`READING_TEXT_MAX`] bytes.
+ * `error.reading_too_long` above [`READING_TEXT_MAX`] bytes, `error.reading_empty` for a text
+ * that shows nothing; `conflict` `error.reading_no_text` as for [`ReadingAccept`].
  */
 export type ReadingCorrect = {
   /**
