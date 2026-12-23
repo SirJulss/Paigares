@@ -5,8 +5,8 @@
 //   ?mock=demo       seven courses with lectures and a little ink, in the UI language
 //   ?mock=fail       every call fails, to show the error states
 //   ?mock=<scenario> the demo data in a state of the Test 3 screens (MOCK_SCENARIOS of
-//                    @paigares/api/mock): latex-invalid, no-reader, no-model, reader-offline,
-//                    typeset-fail, export, export-writefail, export-typesetfail
+//                    @paigares/api/mock): latex-invalid, no-reader, no-model, model-fail,
+//                    reader-offline, typeset-fail, export, export-writefail, export-typesetfail
 //   &latency=1500    every call waits this long, to show the loading states
 //   &server=ok       how the mock's home server behaves (MockServerKind: ok, offline, revoked,
 //                    unreachable, codewrong, codeexpired, codeused, ratelimit, shortcode)
@@ -26,6 +26,7 @@ const SCENARIOS: readonly MockScenario[] = [
   'latex-invalid',
   'no-reader',
   'no-model',
+  'model-fail',
   'reader-offline',
   'typeset-fail',
   'export',

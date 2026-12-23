@@ -285,7 +285,7 @@ impl Db {
                     dir
                 }
             })
-            .and_then(|dir| fs4::available_space(dir).ok());
+            .and_then(crate::free_space);
         self.switch(now, available, |c| {
             c.execute_batch("PRAGMA auto_vacuum=INCREMENTAL; VACUUM;")
         })

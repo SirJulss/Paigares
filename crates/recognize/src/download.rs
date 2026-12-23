@@ -7,23 +7,34 @@
 //! an HTTP range.
 //!
 //! The bytes come from a [`Source`]. The one for Hugging Face, [`CurlSource`], runs the
-//! system's `curl`: Test 3 needs downloads only from the command line, and a TLS stack in the
-//! app is a decision for the download screen (ADR-0047). Whatever the source delivers, nothing
-//! is used before the hash matches.
+//! system's `curl`, at the command line (`paigares models fetch`) and in the app
+//! (`reader.download`), so the app needs no TLS stack for public hosts (ADR-0047). Whatever the
+//! source delivers, nothing is used before the hash matches.
+//!
+//! The cancel token is looked at between two reads. A read that waits for a stalled connection
+//! ends when the source is stopped ([`Source::stopper`]): whoever cancels from another thread
+//! sets the token first and then calls the stopper.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use paigares_model::CancelToken;
 
 use crate::manifest::{ModelEntry, ModelSpec};
 use crate::sha256::Sha256;
 
-/// Attempts per file before the download gives up; each continues where the last one stopped.
+/// Attempts in a row before the download gives up; each continues where the last one stopped,
+/// and one that brought bytes starts the count again.
 const ATTEMPTS: u32 = 5;
 const CHUNK: usize = 1 << 16;
+/// The part is written through to the disk after this many bytes. Left to the system, hundreds
+/// of megabytes would wait in memory, and saving a stroke, which waits for its own bytes to be
+/// on the disk, would wait for them too.
+const SYNC: usize = 8 << 20;
 
 /// Why a download failed.
 #[derive(Debug, thiserror::Error)]
@@ -31,9 +42,15 @@ pub enum FetchError {
     /// The cancel token fired; the part stays on disk for the next try.
     #[error("the download was cancelled")]
     Cancelled,
-    /// Reading from the source or writing to disk failed, also after retries.
+    /// Reading from the source failed, also after retries. The part stays on disk.
     #[error("the download failed: {0}")]
     Io(String),
+    /// There is no space left on the disk. The part stays.
+    #[error("there is no space left: {0}")]
+    Full(String),
+    /// Reading or writing the file on the disk failed. What is there stays.
+    #[error("the file could not be written: {0}")]
+    Disk(String),
     /// The file is complete but is not the one the manifest pins. It was deleted.
     #[error("{file}: the SHA-256 is {got}, the manifest says {want}")]
     Hash {
@@ -46,13 +63,37 @@ pub enum FetchError {
     },
 }
 
+impl FetchError {
+    fn disk(path: &Path, e: &io::Error) -> FetchError {
+        let what = format!("{}: {e}", path.display());
+        match e.kind() {
+            io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => FetchError::Full(what),
+            _ => FetchError::Disk(what),
+        }
+    }
+}
+
+/// Ends the open download of a [`Source`] from another thread.
+pub type Stopper = Arc<dyn Fn() + Send + Sync>;
+
 /// Where the bytes of a file come from.
 pub trait Source {
     /// Opens the file at `url` from byte `offset` to its end.
     fn open(&mut self, url: &str, offset: u64) -> io::Result<Box<dyn Read + '_>>;
+
+    /// What ends a read that waits for bytes, for good: the source opens nothing after it. A
+    /// source whose reads never wait needs none.
+    fn stopper(&self) -> Stopper {
+        Arc::new(|| {})
+    }
+
+    /// How long to wait before the attempt that follows `failed` failed ones.
+    fn rest_after(&self, _failed: u32) -> Duration {
+        Duration::ZERO
+    }
 }
 
-/// Progress of one file.
+/// Progress of one file, after every read. Whoever shows it says how often.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Progress<'a> {
     /// The manifest id of the file.
@@ -82,9 +123,29 @@ pub fn installed(models_dir: &Path, spec: &ModelSpec<'_>) -> bool {
     })
 }
 
+/// The bytes of a model that are in `models_dir` already: finished files and parts. Nothing is
+/// read, only sizes are looked at.
+pub fn on_disk(models_dir: &Path, spec: &ModelSpec<'_>) -> u64 {
+    spec.files()
+        .iter()
+        .map(|entry| {
+            let dest = file_path(models_dir, entry);
+            let len = |path: &Path| fs::metadata(path).map_or(0, |m| m.len());
+            len(&dest).max(len(&part_path(&dest))).min(entry.size)
+        })
+        .sum()
+}
+
+/// Where a file is written to until its hash was checked.
+fn part_path(dest: &Path) -> PathBuf {
+    let mut name = dest.file_name().unwrap_or_default().to_owned();
+    name.push(".part");
+    dest.with_file_name(name)
+}
+
 /// Hashes what is on disk, up to `limit` bytes.
 fn hash_file(path: &Path, limit: u64, cancel: &CancelToken) -> Result<(Sha256, u64), FetchError> {
-    let io_err = |e: io::Error| FetchError::Io(format!("{}: {e}", path.display()));
+    let io_err = |e: io::Error| FetchError::disk(path, &e);
     let mut hash = Sha256::new();
     let mut file = File::open(path).map_err(io_err)?.take(limit);
     let mut buf = vec![0u8; CHUNK];
@@ -113,9 +174,9 @@ pub fn fetch_file(
 ) -> Result<PathBuf, FetchError> {
     let dest = file_path(models_dir, entry);
     let dir = dest.parent().unwrap_or(models_dir);
-    let io_err = |e: io::Error| FetchError::Io(format!("{}: {e}", dest.display()));
+    let part = part_path(&dest);
+    let io_err = |e: io::Error| FetchError::disk(&dest, &e);
     create_private_dirs(dir).map_err(io_err)?;
-    let part = dir.join(format!("{}.part", entry.file));
     let report = |done: u64, progress: &mut dyn FnMut(Progress<'_>)| {
         progress(Progress {
             id: &entry.id,
@@ -133,67 +194,80 @@ pub fn fetch_file(
         fs::remove_file(&dest).map_err(io_err)?;
     }
 
-    let mut last_error = String::new();
-    for _ in 0..ATTEMPTS {
+    // What is on disk already counts, if it is not longer than the file.
+    if fs::metadata(&part).is_ok_and(|m| m.len() > entry.size) {
+        fs::remove_file(&part).map_err(io_err)?;
+    }
+    let (mut hash, mut done) = match fs::metadata(&part) {
+        Ok(_) => hash_file(&part, entry.size, cancel)?,
+        Err(_) => (Sha256::new(), 0),
+    };
+    report(done, progress);
+    let mut out = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&part)
+        .map_err(io_err)?;
+    let mut failed = 0;
+    while done < entry.size {
+        rest(source.rest_after(failed), cancel)?;
+        let before = done;
+        let ended = copy(
+            source, &part, &mut out, &mut hash, &mut done, entry, cancel, progress,
+        );
+        // Before anything that takes its time: whoever cancels waits for this thread.
         if cancel.is_cancelled() {
             return Err(FetchError::Cancelled);
         }
-        // What is on disk already counts, if it is not longer than the file.
-        let on_disk = fs::metadata(&part).map_or(0, |m| m.len());
-        if on_disk > entry.size {
-            fs::remove_file(&part).map_err(io_err)?;
-        }
-        let (mut hash, mut done) = match fs::metadata(&part) {
-            Ok(_) => hash_file(&part, entry.size, cancel)?,
-            Err(_) => (Sha256::new(), 0),
+        let why = match ended {
+            Ok(()) => format!("got {done} of {} bytes", entry.size),
+            Err(FetchError::Io(e)) => e,
+            Err(e) => return Err(e),
         };
-        report(done, progress);
-        if done < entry.size {
-            let mut out = OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&part)
-                .map_err(io_err)?;
-            match copy(
-                source, &entry.url, &mut out, &mut hash, &mut done, entry, cancel, progress,
-            ) {
-                Ok(()) => {}
-                Err(FetchError::Io(e)) => {
-                    last_error = e;
-                    let _ = out.sync_all();
-                    continue;
-                }
-                Err(e) => return Err(e),
-            }
-            out.sync_all().map_err(io_err)?;
+        failed = if done > before { 1 } else { failed + 1 };
+        if done < entry.size && failed >= ATTEMPTS {
+            let _ = out.sync_all();
+            return Err(FetchError::Io(why));
         }
-        if done != entry.size {
-            last_error = format!("got {done} of {} bytes", entry.size);
-            continue;
-        }
-        let got = hash.finish_hex();
-        if got != entry.sha256 {
-            let _ = fs::remove_file(&part);
-            return Err(FetchError::Hash {
-                file: entry.file.clone(),
-                got,
-                want: entry.sha256.clone(),
-            });
-        }
-        fs::rename(&part, &dest).map_err(io_err)?;
-        // make the rename durable where a directory can be synced
-        if let Ok(d) = File::open(dir) {
-            let _ = d.sync_all();
-        }
-        return Ok(dest);
     }
-    Err(FetchError::Io(last_error))
+    out.sync_all().map_err(io_err)?;
+    drop(out);
+    let got = hash.finish_hex();
+    if got != entry.sha256 {
+        let _ = fs::remove_file(&part);
+        return Err(FetchError::Hash {
+            file: entry.file.clone(),
+            got,
+            want: entry.sha256.clone(),
+        });
+    }
+    fs::rename(&part, &dest).map_err(io_err)?;
+    // make the rename durable where a directory can be synced
+    if let Ok(d) = File::open(dir) {
+        let _ = d.sync_all();
+    }
+    Ok(dest)
+}
+
+/// Waits, but no longer than the token.
+fn rest(time: Duration, cancel: &CancelToken) -> Result<(), FetchError> {
+    let until = Instant::now() + time;
+    loop {
+        if cancel.is_cancelled() {
+            return Err(FetchError::Cancelled);
+        }
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Ok(());
+        }
+        std::thread::sleep(left.min(Duration::from_millis(50)));
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
 fn copy(
     source: &mut dyn Source,
-    url: &str,
+    part: &Path,
     out: &mut File,
     hash: &mut Sha256,
     done: &mut u64,
@@ -202,9 +276,9 @@ fn copy(
     progress: &mut dyn FnMut(Progress<'_>),
 ) -> Result<(), FetchError> {
     let io_err = |e: io::Error| FetchError::Io(e.to_string());
-    let mut input = source.open(url, *done).map_err(io_err)?;
+    let mut input = source.open(&entry.url, *done).map_err(io_err)?;
     let mut buf = vec![0u8; CHUNK];
-    let mut since_report = 0usize;
+    let mut since_sync = 0usize;
     loop {
         if cancel.is_cancelled() {
             return Err(FetchError::Cancelled);
@@ -220,18 +294,20 @@ fn copy(
         if n == 0 {
             return Ok(());
         }
-        out.write_all(&buf[..n]).map_err(io_err)?;
+        out.write_all(&buf[..n])
+            .map_err(|e| FetchError::disk(part, &e))?;
         hash.update(&buf[..n]);
         *done += n as u64;
-        since_report += n;
-        if since_report >= 8 << 20 {
-            since_report = 0;
-            progress(Progress {
-                id: &entry.id,
-                done: *done,
-                total: entry.size,
-            });
+        since_sync += n;
+        if since_sync >= SYNC {
+            since_sync = 0;
+            out.sync_data().map_err(|e| FetchError::disk(part, &e))?;
         }
+        progress(Progress {
+            id: &entry.id,
+            done: *done,
+            total: entry.size,
+        });
     }
 }
 
@@ -249,27 +325,60 @@ pub fn fetch_model(
     Ok(())
 }
 
+/// Finds the system's `curl` on the `PATH`. Phones have none that an app may count on, and they
+/// read through the home server (ADR-0012), so on Android the answer is `None`.
+pub fn find_curl() -> Option<PathBuf> {
+    if cfg!(target_os = "android") {
+        return None;
+    }
+    let exe = if cfg!(windows) { "curl.exe" } else { "curl" };
+    crate::supervisor::find_on_path(exe)
+}
+
 /// Downloads with the system's `curl`: HTTPS only, also after redirects, with the system's
 /// certificates and proxy settings.
 #[derive(Default)]
 pub struct CurlSource {
+    curl: Arc<Mutex<Curl>>,
+}
+
+/// The process that runs, shared with whoever may stop it.
+#[derive(Default)]
+struct Curl {
     child: Option<Child>,
+    /// [`Source::stopper`] was called: nothing is started any more.
+    stopped: bool,
 }
 
-struct CurlBody<'a> {
+impl Curl {
+    fn kill(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+fn lock(curl: &Mutex<Curl>) -> MutexGuard<'_, Curl> {
+    curl.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+struct CurlBody {
     stdout: ChildStdout,
-    child: &'a mut Option<Child>,
+    curl: Arc<Mutex<Curl>>,
 }
 
-impl Read for CurlBody<'_> {
+impl Read for CurlBody {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        // Without the lock: a read may wait a long while, and the stopper ends it.
         let n = self.stdout.read(buf)?;
-        if n == 0
-            && let Some(mut child) = self.child.take()
-        {
-            let status = child.wait()?;
-            if !status.success() {
-                return Err(io::Error::other(format!("curl failed ({status})")));
+        if n == 0 {
+            let child = lock(&self.curl).child.take();
+            if let Some(mut child) = child {
+                let status = child.wait()?;
+                if !status.success() {
+                    return Err(io::Error::other(format!("curl failed ({status})")));
+                }
             }
         }
         Ok(n)
@@ -278,26 +387,54 @@ impl Read for CurlBody<'_> {
 
 impl Source for CurlSource {
     fn open(&mut self, url: &str, offset: u64) -> io::Result<Box<dyn Read + '_>> {
-        self.stop();
+        let mut curl = lock(&self.curl);
+        curl.kill();
         if !url.starts_with("https://") {
             return Err(io::Error::other("only https addresses are downloaded"));
         }
-        let mut child = Command::new("curl")
+        if curl.stopped {
+            return Err(io::Error::other("the download was stopped"));
+        }
+        let program = find_curl().ok_or_else(|| io::Error::other("there is no curl"))?;
+        let mut command = Command::new(program);
+        command
             .args(curl_args(url, offset))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
+            .stderr(Stdio::inherit());
+        #[cfg(windows)]
+        {
+            // The app has no console, and curl must not open one.
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
+        let mut child = command
             .spawn()
             .map_err(|e| io::Error::other(format!("curl could not be started: {e}")))?;
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| io::Error::other("curl has no output"))?;
-        self.child = Some(child);
+        let stdout = child.stdout.take();
+        curl.child = Some(child);
         Ok(Box::new(CurlBody {
-            stdout,
-            child: &mut self.child,
+            stdout: stdout.ok_or_else(|| io::Error::other("curl has no output"))?,
+            curl: self.curl.clone(),
         }))
+    }
+
+    fn stopper(&self) -> Stopper {
+        let curl = self.curl.clone();
+        Arc::new(move || {
+            let mut curl = lock(&curl);
+            curl.stopped = true;
+            curl.kill();
+        })
+    }
+
+    /// 1, 2, 4 and 8 seconds: a network that went away for a moment is back by then.
+    fn rest_after(&self, failed: u32) -> Duration {
+        match failed {
+            0 => Duration::ZERO,
+            n => Duration::from_secs(1 << (n - 1).min(3)),
+        }
     }
 }
 
@@ -344,18 +481,9 @@ fn create_private_dirs(dir: &Path) -> io::Result<()> {
     fs::create_dir_all(dir)
 }
 
-impl CurlSource {
-    fn stop(&mut self) {
-        if let Some(mut child) = self.child.take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-    }
-}
-
 impl Drop for CurlSource {
     fn drop(&mut self) {
-        self.stop();
+        lock(&self.curl).kill();
     }
 }
 
@@ -680,6 +808,107 @@ mod tests {
             let mode = fs::metadata(&d).unwrap().permissions().mode() & 0o777;
             assert_eq!(mode, 0o700, "{}", d.display());
         }
+    }
+
+    /// Closing the app while the connection stalls: the read that waits for bytes ends at once,
+    /// the process is gone, and nothing is started any more.
+    #[cfg(unix)]
+    #[test]
+    fn stopping_ends_a_read_that_waits() {
+        let mut source = CurlSource::default();
+        let mut child = Command::new("sleep")
+            .arg("60")
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdout = child.stdout.take().unwrap();
+        lock(&source.curl).child = Some(child);
+        let mut body = CurlBody {
+            stdout,
+            curl: source.curl.clone(),
+        };
+        let stop = source.stopper();
+        let t0 = Instant::now();
+        let waiting = std::thread::spawn(move || body.read(&mut [0; 8]));
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!waiting.is_finished());
+        stop();
+        assert_eq!(waiting.join().unwrap().unwrap(), 0);
+        assert!(t0.elapsed() < Duration::from_secs(10));
+        assert!(lock(&source.curl).child.is_none());
+        assert!(source.open("https://huggingface.co/x", 0).is_err());
+    }
+
+    /// A connection that breaks again and again but brings something each time gets there; the
+    /// attempts that count are those in a row that bring nothing.
+    #[test]
+    fn an_attempt_that_brought_bytes_does_not_count_against_the_next() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = data();
+        let entry = entry(&data);
+        let mut fake = Fake {
+            data: data.clone(),
+            break_after: 9,
+            ignore_offset: false,
+            opens: vec![],
+        };
+        let path = fetch(&entry, dir.path(), &mut fake).unwrap();
+        assert_eq!(fs::read(path).unwrap(), data);
+        assert_eq!(fake.opens.len(), 12, "{:?}", fake.opens);
+        assert_eq!(CurlSource::default().rest_after(0), Duration::ZERO);
+        assert_eq!(CurlSource::default().rest_after(9), Duration::from_secs(8));
+    }
+
+    /// A disk that is full is not a network that is away: no second attempt, and its own error.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_full_disk_is_told_apart() {
+        let full = File::options().write(true).open("/dev/full").unwrap();
+        let (mut out, mut hash, mut done) = (full, Sha256::new(), 0);
+        let data = data();
+        let mut fake = Fake {
+            data: data.clone(),
+            break_after: 0,
+            ignore_offset: false,
+            opens: vec![],
+        };
+        let e = copy(
+            &mut fake,
+            Path::new("tiny.gguf.part"),
+            &mut out,
+            &mut hash,
+            &mut done,
+            &entry(&data),
+            &CancelToken::new(),
+            &mut |_| {},
+        )
+        .unwrap_err();
+        assert!(matches!(e, FetchError::Full(_)), "{e}");
+        assert_eq!(done, 0);
+    }
+
+    #[test]
+    fn what_is_on_the_disk_counts_without_reading_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = manifest().default_reader();
+        let (weights, mut projector) = (entry(&[1u8; 30]), entry(&[2u8; 20]));
+        projector.id = "tiny-mmproj".into();
+        let spec = ModelSpec {
+            model: &weights,
+            projector: &projector,
+            prompts: real.prompts,
+            runtime: real.runtime,
+        };
+        assert_eq!(on_disk(dir.path(), &spec), 0);
+        for (entry, name, len) in [
+            (&weights, "tiny.gguf", 30),
+            (&projector, "tiny.gguf.part", 7),
+        ] {
+            let path = dir.path().join(&entry.id).join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, vec![0u8; len]).unwrap();
+        }
+        assert_eq!(on_disk(dir.path(), &spec), 37);
     }
 
     #[test]

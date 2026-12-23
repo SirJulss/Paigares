@@ -686,6 +686,15 @@ fn llama_server_candidates(
     out
 }
 
+/// Finds a program on the `PATH`. Relative entries are skipped, as for llama-server.
+pub(crate) fn find_on_path(program: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join(program))
+        .find(|p| is_executable(p))
+}
+
 fn is_executable(path: &Path) -> bool {
     let Ok(meta) = fs::metadata(path) else {
         return false;

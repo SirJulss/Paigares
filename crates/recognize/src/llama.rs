@@ -151,6 +151,7 @@ impl LlamaRecognizer {
             return ReaderStatus::NoModel {
                 model,
                 size: self.sizes.iter().sum(),
+                error: None,
             };
         }
         match self.supervisor.state() {

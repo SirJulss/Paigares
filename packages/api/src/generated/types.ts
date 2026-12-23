@@ -2388,9 +2388,14 @@ export type QueueInfo = {
 };
 
 /**
- * Downloads the model this device reads with (Modell laden). Answers once the download has
- * started; progress and the end arrive as `reader_changed` events. Calling it again while it
- * runs changes nothing.
+ * Downloads the model this device reads with (Modell laden), only ever because the person
+ * asked. Answers at once; the start, the progress (at most twice a second) and the end arrive
+ * as `reader_changed` events, and the reader starts by itself when the model is there. While it
+ * runs, or while the state is any other than `no_model`, calling it changes nothing. A download
+ * that ended early goes on where it stopped the next time it is asked for.
+ *
+ * Errors: `not_implemented` `error.not_implemented` with the param `instead` (the command to
+ * type) where nothing here can download: a device without `curl`, a phone, the web.
  */
 export type ReaderDownload = Record<symbol, never>;
 
@@ -2411,6 +2416,13 @@ export type ReaderStatus =
        * The size of the download in bytes.
        */
       size: number;
+      /**
+       * Why the last download ended without the model, until the next one starts:
+       * `error.model_network`, `error.model_space` (params `needed` and `free`, in bytes),
+       * `error.model_hash` or `error.model_write`. What was loaded so far stays, except
+       * after `error.model_hash`.
+       */
+      error?: ApiError | null;
     }
   | {
       state: 'downloading';
@@ -2419,11 +2431,11 @@ export type ReaderStatus =
        */
       model: string;
       /**
-       * Bytes loaded so far.
+       * Bytes loaded so far, of all files of the model.
        */
       done: number;
       /**
-       * Bytes in total.
+       * Bytes in total, of all files of the model.
        */
       size: number;
     }

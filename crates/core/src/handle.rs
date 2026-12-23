@@ -208,8 +208,8 @@ impl CoreHandle {
         self.reader.pen(down);
     }
 
-    /// Ends the read loop and llama-server ([`Core::reader_stop`]). For the app's exit: its
-    /// process ends without dropping the core, and the model must not stay in memory.
+    /// Ends the read loop, llama-server and `curl` ([`Core::reader_stop`]). For the app's exit:
+    /// its process ends without dropping the core, and the model must not stay in memory.
     pub fn reader_stop(&self) {
         self.reader.stop();
     }

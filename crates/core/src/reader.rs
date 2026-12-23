@@ -37,11 +37,15 @@
 //! its files are in `<data>/models`, or whatever [`Core::set_reader`] put in (tests). Nothing
 //! is started while the setting "Handschrift lesen" is off or the model is missing, and
 //! llama-server itself starts with the first crop.
+//!
+//! The model is loaded when somebody asks for it (`reader.download`), never by itself: the loop
+//! starts the download on a thread of its own (`crate::model_download`), looks at it twice a
+//! second for `reader_changed`, and reads as soon as the files are in place.
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -63,10 +67,12 @@ use crate::Core;
 use crate::engine::Engine;
 use crate::engine::reader::{Apply, Note, Put};
 use crate::engine::typeset::{MODEL_RANK, SEGMENTER, ink_stroke};
+use crate::model_download::{Download, ModelSource};
 
 /// The directory of the reader's socket, log and pid file inside the data directory.
 const RUN_DIR: &str = "reader";
-/// While jobs wait or llama-server loads, the reader's state is looked at this often.
+/// While jobs wait, llama-server loads or the model is downloaded, the reader's state is looked
+/// at this often; the progress of a download goes out no more often than this.
 const STATUS_POLL: Duration = Duration::from_millis(500);
 /// Failed saves of finished readings in a row after which their blocks are given up on, as
 /// "Nicht lesbar", instead of being kept for ever.
@@ -166,6 +172,16 @@ struct Setup {
     injected: Option<Injected>,
     /// The data directory of a core on disk.
     data_dir: Option<PathBuf>,
+    /// The model put in by [`Core::set_model_source`].
+    model: Option<Arc<ModelSource>>,
+}
+
+impl Setup {
+    /// The model this device reads with and where it comes from.
+    fn model(&self) -> Arc<ModelSource> {
+        static CURL: LazyLock<Arc<ModelSource>> = LazyLock::new(|| Arc::new(ModelSource::curl()));
+        self.model.clone().unwrap_or_else(|| CURL.clone())
+    }
 }
 
 /// What the loop reads with.
@@ -244,6 +260,8 @@ struct Work {
     can_read: bool,
     /// The state last handed to the engine.
     status: Option<ReaderStatus>,
+    /// When the engine last took a `downloading`: the next step waits for [`STATUS_POLL`].
+    step_at: Option<Instant>,
     poll_at: Option<Instant>,
     /// Pages with more background work than [`ReaderTiming::background_jobs`] let in.
     backlog: VecDeque<DocId>,
@@ -293,6 +311,8 @@ pub(crate) struct ReadLoop {
     epoch: Instant,
     setup: Mutex<Setup>,
     thread: Mutex<Option<JoinHandle<()>>>,
+    /// The download of the model.
+    download: Arc<Download>,
     jobs: AtomicUsize,
     waiting: AtomicUsize,
 }
@@ -318,6 +338,7 @@ impl ReadLoop {
                 ..Setup::default()
             }),
             thread: Mutex::new(None),
+            download: Arc::default(),
             jobs: AtomicUsize::new(0),
             waiting: AtomicUsize::new(0),
         }
@@ -433,16 +454,21 @@ impl ReadLoop {
         }
     }
 
-    /// Ends the loop and waits for its thread and the scheduler's.
+    /// Ends the loop and waits for its thread, the scheduler's and the download's. `curl` ends
+    /// here too; the part it loaded stays for the next time somebody asks.
     pub(crate) fn stop(&self) {
         lock(&self.inbox).shutdown = true;
         self.wake.notify_all();
+        self.download.stop();
         let thread = lock(&self.thread).take();
         if let Some(thread) = thread
             && thread.thread().id() != std::thread::current().id()
         {
             let _ = thread.join();
         }
+        // Once more, now that nobody starts one any more.
+        self.download.stop();
+        self.download.join();
     }
 
     fn shutting_down(&self) -> bool {
@@ -485,6 +511,7 @@ impl ReadLoop {
             backend_no: 0,
             can_read: false,
             status: None,
+            step_at: None,
             poll_at: None,
             backlog: VecDeque::new(),
             done: Vec::new(),
@@ -577,10 +604,9 @@ impl ReadLoop {
         // Joins the scheduler's thread; a running job is cancelled.
         drop(scheduler);
         if let Some(engine) = self.engine.upgrade() {
-            engine
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .on_reader_note(None);
+            let mut engine = engine.lock().unwrap_or_else(|e| e.into_inner());
+            engine.on_reader_note(None);
+            engine.on_reader_download(None);
         }
     }
 
@@ -598,6 +624,14 @@ impl ReadLoop {
                 self.refresh(w);
             }
             Msg::Note(Note::Refresh) => self.refresh(w),
+            Msg::Note(Note::Download) => {
+                // The model may be there by now, or on its way.
+                self.refresh(w);
+                if matches!(w.status, Some(ReaderStatus::NoModel { .. })) {
+                    self.load_model();
+                    self.refresh(w);
+                }
+            }
             Msg::Note(Note::Ink {
                 page,
                 local,
@@ -706,15 +740,40 @@ impl ReadLoop {
         let status = if wanted {
             self.backend_status(w)
         } else {
+            // Nobody reads, so nobody needs the model; what is there of it stays.
+            self.download.stop();
             ReaderStatus::Off
         };
         self.set_status(w, status, wanted);
     }
 
-    /// The backend's state while jobs wait or llama-server loads.
+    /// Starts the download of the model.
+    fn load_model(self: &Arc<Self>) {
+        let setup = lock(&self.setup).clone();
+        let Some(dir) = setup.data_dir.clone() else {
+            return;
+        };
+        let this = Arc::downgrade(self);
+        self.download.start(setup.model(), dir, move || {
+            // On the download's thread: the loop looks what became of it.
+            if let Some(this) = this.upgrade() {
+                this.post(Msg::Note(Note::Refresh));
+            }
+        });
+    }
+
+    /// Whether [`ReadLoop::load_model`] has somewhere to put the model and something to load it
+    /// with. Looks for `curl` on the `PATH` and starts nothing.
+    fn can_load_model(&self) -> bool {
+        let setup = lock(&self.setup).clone();
+        setup.data_dir.is_some() && (setup.model().open)().is_some()
+    }
+
+    /// The backend's state while jobs wait or llama-server loads, and the download's while it
+    /// runs.
     fn poll(self: &Arc<Self>, w: &mut Work) {
         w.poll_at = None;
-        if !w.can_read {
+        if !w.can_read && !matches!(w.status, Some(ReaderStatus::Downloading { .. })) {
             return;
         }
         let status = self.backend_status(w);
@@ -722,6 +781,16 @@ impl ReadLoop {
     }
 
     fn set_status(&self, w: &mut Work, status: ReaderStatus, wanted: bool) {
+        let downloading = matches!(status, ReaderStatus::Downloading { .. });
+        if downloading
+            && matches!(w.status, Some(ReaderStatus::Downloading { .. }))
+            && let Some(next) = w.step_at.map(|at| at + STATUS_POLL)
+            && Instant::now() < next
+        {
+            // Another step of the download, too soon after the last one, whoever asked.
+            w.poll_at = Some(next);
+            return;
+        }
         // A backend that is there but failing (llama-server did not start, its breaker is
         // open) keeps its jobs and stays the reader: the scheduler's retries and the breaker
         // bring it back with the next crop, and a crop that keeps failing ends as "Nicht
@@ -748,7 +817,8 @@ impl ReadLoop {
             backend.recognizer.release();
         }
         w.can_read = can;
-        w.poll_at = (can && (!w.jobs.is_empty() || status == ReaderStatus::Starting))
+        w.poll_at = (downloading
+            || can && (!w.jobs.is_empty() || status == ReaderStatus::Starting))
             .then(|| Instant::now() + STATUS_POLL);
         if w.status.as_ref() != Some(&status) {
             w.status = Some(status.clone());
@@ -756,24 +826,38 @@ impl ReadLoop {
         }
     }
 
-    /// The backend's state; makes the backend when the model is there and there is none yet.
+    /// The state of whoever reads here: the backend's, or that of the model it waits for.
     fn backend_status(self: &Arc<Self>, w: &mut Work) -> ReaderStatus {
+        match self.reader_status(w) {
+            ReaderStatus::NoModel { model, size, .. } => self.download.status(model, size),
+            status => status,
+        }
+    }
+
+    /// The backend's state; makes the backend when the model is there and there is none yet.
+    fn reader_status(self: &Arc<Self>, w: &mut Work) -> ReaderStatus {
         if let Some(backend) = &w.backend {
             return backend.status();
         }
         let setup = lock(&self.setup).clone();
+        let source = setup.model();
+        let spec = source.spec;
+        // A reader put in by a test needs no files, unless the test put in a model as well.
+        if (setup.injected.is_none() || setup.model.is_some())
+            && let Some(dir) = &setup.data_dir
+            && !installed(&models_dir(dir), &spec)
+        {
+            return ReaderStatus::NoModel {
+                model: spec.id().to_owned(),
+                size: source.size(),
+                error: None,
+            };
+        }
         let (recognizer, model, prompt): (Arc<dyn Recognizer>, _, _) =
             if let Some(injected) = setup.injected {
                 (injected.recognizer, injected.model, injected.prompt)
             } else if let Some(dir) = setup.data_dir {
-                let spec = manifest().default_reader();
                 let models = models_dir(&dir);
-                if !installed(&models, &spec) {
-                    return ReaderStatus::NoModel {
-                        model: spec.id().to_owned(),
-                        size: spec.files().iter().map(|f| f.size).sum(),
-                    };
-                }
                 // The model is there but nothing can run it: nobody reads.
                 let Some(binary) = find_llama_server(None) else {
                     return ReaderStatus::Off;
@@ -1126,6 +1210,9 @@ impl ReadLoop {
             saved
         });
         if matches!(saved, Some(Ok(()))) {
+            if let Some(ReaderStatus::Downloading { .. }) = &w.status_out {
+                w.step_at = Some(Instant::now());
+            }
             w.touched.clear();
             w.status_out = None;
             w.save_failures = 0;
@@ -1219,6 +1306,12 @@ impl Core {
                 reader.post(Msg::Note(note));
             }
         })));
+        let loader = Arc::downgrade(&self.reader);
+        self.engine().on_reader_download(Some(Box::new(move || {
+            loader
+                .upgrade()
+                .is_some_and(|reader| reader.can_load_model())
+        })));
         let reader = self.reader.clone();
         match std::thread::Builder::new()
             .name("paigares-read-loop".into())
@@ -1227,6 +1320,7 @@ impl Core {
             Ok(handle) => *thread = Some(handle),
             Err(e) => {
                 self.engine().on_reader_note(None);
+                self.engine().on_reader_download(None);
                 eprintln!("paigares-core: no thread for the reader: {e}");
             }
         }
@@ -1241,6 +1335,17 @@ impl Core {
             model: model.to_owned(),
             prompt,
         });
+        self.reader.post(Msg::Reset);
+    }
+
+    /// Loads the model `source` names into `<data_dir>/models` when `reader.download` asks,
+    /// instead of the manifest's default reader through `curl`. For tests and tools.
+    pub fn set_model_source(&self, data_dir: &std::path::Path, source: ModelSource) {
+        {
+            let mut setup = lock(&self.reader.setup);
+            setup.data_dir = Some(data_dir.to_owned());
+            setup.model = Some(Arc::new(source));
+        }
         self.reader.post(Msg::Reset);
     }
 
@@ -1259,9 +1364,9 @@ impl Core {
         self.reader.pen(down);
     }
 
-    /// Ends the read loop for good: its thread, the scheduler's, and llama-server with the
-    /// model in its memory. Dropping the core does the same; an app whose process ends without
-    /// dropping it calls this when it quits.
+    /// Ends the read loop for good: its thread, the scheduler's, llama-server with the model in
+    /// its memory, and a download of the model with its `curl`. Dropping the core does the
+    /// same; an app whose process ends without dropping it calls this when it quits.
     pub fn reader_stop(&self) {
         self.reader.stop();
     }

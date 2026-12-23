@@ -517,6 +517,51 @@ describe('the reader', () => {
     expect(await api.call('reader.status', {})).toMatchObject({ state: 'ready' });
   });
 
+  it('model-fail: the reason shows, and asked again the download goes on', async () => {
+    vi.useFakeTimers();
+    const { api } = await demo('model-fail');
+    const steps: unknown[] = [];
+    api.events([{ topic: 'reader' }], (e) => {
+      if (e.type === 'reader_changed') steps.push(e.status);
+    });
+    const size = 2_680_000_000;
+    const base = { model: 'qwen3.5-2b-q8_0', size };
+    await api.call('reader.download', {});
+    await vi.advanceTimersByTimeAsync(5000);
+    const error = { code: 'unavailable', msg_key: 'error.model_network', retryable: true };
+    const broken = { state: 'no_model', ...base, error: expect.objectContaining(error) };
+    expect(steps).toEqual([
+      { state: 'downloading', ...base, done: 0 },
+      { state: 'downloading', ...base, done: size / 4 },
+      { state: 'downloading', ...base, done: size / 2 },
+      broken,
+    ]);
+    expect(await api.call('reader.status', {})).toEqual(broken);
+    await api.call('reader.download', {});
+    expect(await api.call('reader.status', {})).toEqual({
+      state: 'downloading',
+      ...base,
+      done: size / 2,
+    });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(await api.call('reader.status', {})).toMatchObject({ state: 'ready' });
+  });
+
+  it('no-model: "Aus" ends the download, and what is there stays', async () => {
+    vi.useFakeTimers();
+    const { api } = await demo('no-model');
+    await api.call('reader.download', {});
+    await vi.advanceTimersByTimeAsync(600);
+    await api.call('prefs.set', { reader: 'off' });
+    expect(await api.call('reader.status', {})).toEqual({ state: 'off' });
+    await vi.advanceTimersByTimeAsync(5000);
+    await api.call('prefs.set', { reader: 'auto' });
+    const status = await api.call('reader.status', {});
+    expect(status).toEqual({ state: 'no_model', model: 'qwen3.5-2b-q8_0', size: 2_680_000_000 });
+    await api.call('reader.download', {});
+    expect(await api.call('reader.status', {})).toMatchObject({ done: 2_680_000_000 / 4 });
+  });
+
   it('reads new ink after a moment, while somebody watches the lecture', async () => {
     vi.useFakeTimers();
     let now = NOW;
@@ -591,6 +636,7 @@ describe('scenarios of the panel', () => {
       'export-typesetfail',
       'export-writefail',
       'latex-invalid',
+      'model-fail',
       'no-model',
       'no-reader',
       'reader-offline',
