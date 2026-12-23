@@ -124,6 +124,104 @@ pub(super) fn version_effect(writes: &[Write]) -> HashMap<DocId, Option<VersionV
     effect
 }
 
+/// An entry an import removed that may be written back ([`Engine::unlisted_ink`]).
+struct Back {
+    /// The root map of the entry: the library's courses, a course's pages or its lectures.
+    map: &'static str,
+    key: String,
+    /// What the entry held before the import.
+    value: LoroValue,
+    /// For a page: the key of its lecture.
+    section: Option<String>,
+    /// For a lecture: a page with ink is still listed in it.
+    kept_page: bool,
+}
+
+/// One write of an import to a key of a root map.
+struct MapWrite {
+    /// Its place among the writes: Lamport time, then peer, as Loro orders them.
+    at: (u32, u64),
+    map: String,
+    key: String,
+    /// Set, or removed.
+    set: bool,
+}
+
+/// The writes to root maps that `main` got since `from` (an import), in Loro's order. `None`
+/// when the history cannot be read.
+fn map_writes(main: &LoroDoc, from: &VersionVector) -> Option<Vec<MapWrite>> {
+    use paigares_doc::loro::{ContainerID, JsonMapOp, JsonOpContent};
+    let json = main
+        .export_json_updates_without_peer_compression(from, &main.oplog_vv())
+        .ok()?;
+    let mut writes = Vec::new();
+    for change in &json.changes {
+        for op in &change.ops {
+            let ContainerID::Root { name, .. } = &op.container else {
+                continue;
+            };
+            let JsonOpContent::Map(write) = &op.content else {
+                continue;
+            };
+            let lamport = change
+                .lamport
+                .checked_add(u32::try_from(op.counter.checked_sub(change.id.counter)?).ok()?)?;
+            let (key, set) = match write {
+                JsonMapOp::Insert { key, .. } => (key.clone(), true),
+                JsonMapOp::Delete { key } => (key.clone(), false),
+            };
+            writes.push(MapWrite {
+                at: (lamport, change.id.peer),
+                map: name.to_string(),
+                key,
+                set,
+            });
+        }
+    }
+    writes.sort_by_key(|w| w.at);
+    Some(writes)
+}
+
+/// Whether the write that took the entry `back` out found it in the trash: then it was
+/// deleted for good (`purge` removes an entry before its trash key, in one change), and not
+/// taken back by undoing its creation. The trash keys start as they were before the import
+/// and follow the import's writes in order; the last removal of the entry decides, so
+/// "created, to the trash, out of the trash again, creation undone" in one import is an
+/// undone creation. `None` when the import holds no removal of the entry.
+fn removed_in_trash(
+    writes: &[MapWrite],
+    back: &Back,
+    kind: DocKind,
+    before: &Entries,
+) -> Option<bool> {
+    let trash = match kind {
+        DocKind::Library => library::TRASH,
+        _ => notebook::TRASH,
+    };
+    // A page is also in the trash when its lecture is.
+    let keys: Vec<&String> = std::iter::once(&back.key).chain(&back.section).collect();
+    let mut set: BTreeSet<&String> = keys
+        .iter()
+        .copied()
+        .filter(|k| before.contains_key(&(trash, (*k).clone())))
+        .collect();
+    let mut verdict = None;
+    for w in writes {
+        if w.map == trash {
+            if let Some(k) = keys.iter().copied().find(|k| **k == w.key) {
+                if w.set {
+                    set.insert(k);
+                } else {
+                    set.remove(k);
+                }
+            }
+        } else if w.map == back.map && w.key == back.key && !w.set {
+            verdict = Some(!set.is_empty());
+        }
+    }
+    verdict
+}
+
 impl Engine {
     /// Reads the versions the storage has noted (at the start, and after the documents were
     /// written again as a whole).
@@ -397,11 +495,31 @@ impl Engine {
         if matches!(head.kind, DocKind::Library | DocKind::Notebook) {
             // Its lists changed: entries may be back whose documents were deleted here.
             self.unscanned.insert(doc);
-            let back = self.unlisted_ink(doc, head.kind, &before, &entries(&main, head.kind));
+            let mut back = self.unlisted_ink(doc, head.kind, &before, &entries(&main, head.kind));
+            if !back.is_empty() {
+                // Only now, when something would come back, the history of the import is read:
+                // an entry removed while it was in the trash was deleted for good.
+                let writes = map_writes(&main, &from);
+                back.retain(|b| {
+                    !writes
+                        .as_deref()
+                        .and_then(|w| removed_in_trash(w, b, head.kind, &before))
+                        .unwrap_or(false)
+                });
+                // A lecture comes back only for a page that does.
+                let pages: BTreeSet<String> = back
+                    .iter()
+                    .filter(|b| b.map == notebook::PAGE_INDEX)
+                    .filter_map(|b| b.section.clone())
+                    .collect();
+                back.retain(|b| {
+                    b.map != notebook::SECTIONS || b.kept_page || pages.contains(&b.key)
+                });
+            }
             if !back.is_empty() {
                 self.direct(doc, |d| {
-                    for (map, key, value) in &back {
-                        map_set(d, map, key, Some(value))?;
+                    for b in &back {
+                        map_set(d, b.map, &b.key, Some(&b.value))?;
                     }
                     Ok(())
                 })?;
@@ -419,24 +537,24 @@ impl Engine {
         Ok(Imported::Applied { changed: true })
     }
 
-    /// The entries an import took out of a library or a course that have to come back, because
-    /// ink written here hangs on them: a course of the library, a page of a course, or the
-    /// section of such a page. Another device removed them by undoing a creation while it did
-    /// not know of the ink (an undo takes a creation back only while it is empty, as far as
-    /// that device sees). The entry is written again, so the ink stays where its owner finds
-    /// it, on every device.
+    /// The entries an import took out of a library or a course on which ink held here hangs:
+    /// a course of the library, a page of a course, or the lecture of such a page. They are
+    /// candidates to be written back. Whether each comes back is decided from the history of
+    /// the import ([`removed_in_trash`]):
     ///
-    /// An entry that was in the trash before the import was deleted for good by its owner
-    /// and stays gone. A device that was away while something was moved to the trash and
-    /// deleted for good sees both in one import and cannot tell that from an undone creation:
-    /// it brings the entry back, which is the safe side.
+    /// - removed while it was not in the trash: another device undid the creation while it
+    ///   did not know of the ink (an undo takes a creation back only while it is empty, as far
+    ///   as that device sees). The entry is written again, so the ink stays where its owner
+    ///   finds it, on every device.
+    /// - removed while it was in the trash: its owner deleted it for good, and it stays gone,
+    ///   also when "to the trash" and "delete for good" arrive in one import.
     fn unlisted_ink(
         &mut self,
         doc: DocId,
         kind: DocKind,
         before: &Entries,
         after: &Entries,
-    ) -> Vec<(&'static str, String, LoroValue)> {
+    ) -> Vec<Back> {
         let gone = |map: &'static str| -> Vec<(String, LoroValue)> {
             before
                 .iter()
@@ -447,11 +565,8 @@ impl Engine {
         let mut back = Vec::new();
         match kind {
             DocKind::Library => {
-                for (k, v) in gone(library::COURSES) {
-                    if before.contains_key(&(library::TRASH, k.clone())) {
-                        continue;
-                    }
-                    let Some(course) = parse_id_key(&k).map(DocId) else {
+                for (key, value) in gone(library::COURSES) {
+                    let Some(course) = parse_id_key(&key).map(DocId) else {
                         continue;
                     };
                     let pages: Vec<DocId> = self
@@ -463,24 +578,22 @@ impl Engine {
                     if self.catalogue.contains_key(&course)
                         && pages.into_iter().any(|p| self.has_ink(p))
                     {
-                        back.push((library::COURSES, k, v));
+                        back.push(Back {
+                            map: library::COURSES,
+                            key,
+                            value,
+                            section: None,
+                            kept_page: false,
+                        });
                     }
                 }
             }
             DocKind::Notebook => {
-                let trashed = |k: &str| before.contains_key(&(notebook::TRASH, k.to_owned()));
                 let section_of = |v: &LoroValue| {
                     from_value::<notebook::PageEntry>(v).map(|e| id_key(e.section.0))
                 };
-                // Sections that pages with ink need: of entries that come back, and of entries
-                // that stayed while their section went.
-                let mut needed: BTreeSet<String> = BTreeSet::new();
-                for (k, v) in gone(notebook::PAGE_INDEX) {
-                    let section = section_of(&v);
-                    if trashed(&k) || section.as_deref().is_some_and(trashed) {
-                        continue;
-                    }
-                    let Some(page) = parse_id_key(&k).map(DocId) else {
+                for (key, value) in gone(notebook::PAGE_INDEX) {
+                    let Some(page) = parse_id_key(&key).map(DocId) else {
                         continue;
                     };
                     if self
@@ -489,11 +602,18 @@ impl Engine {
                         .is_some_and(|m| m.parent == Some(doc))
                         && self.has_ink(page)
                     {
-                        needed.extend(section);
-                        back.push((notebook::PAGE_INDEX, k, v));
+                        back.push(Back {
+                            map: notebook::PAGE_INDEX,
+                            section: section_of(&value),
+                            key,
+                            value,
+                            kept_page: false,
+                        });
                     }
                 }
                 let gone_sections = gone(notebook::SECTIONS);
+                // Lectures that went while a page with ink is still listed in them.
+                let mut kept: BTreeSet<String> = BTreeSet::new();
                 if !gone_sections.is_empty() {
                     let listed: Vec<(String, LoroValue)> = after
                         .iter()
@@ -505,14 +625,18 @@ impl Engine {
                             continue;
                         };
                         if self.catalogue.contains_key(&page) && self.has_ink(page) {
-                            needed.extend(section_of(&v));
+                            kept.extend(section_of(&v));
                         }
                     }
                 }
-                for (k, v) in gone_sections {
-                    if needed.contains(&k) && !trashed(&k) {
-                        back.push((notebook::SECTIONS, k, v));
-                    }
+                for (key, value) in gone_sections {
+                    back.push(Back {
+                        map: notebook::SECTIONS,
+                        kept_page: kept.contains(&key),
+                        key,
+                        value,
+                        section: None,
+                    });
                 }
             }
             DocKind::Page | DocKind::Private => {}
