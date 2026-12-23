@@ -75,6 +75,8 @@ import {
   differingSpan,
   DRAWING,
   DRAWING_AT,
+  isBlank,
+  isRead,
   segment,
   sourceOf,
   uncertain,
@@ -100,8 +102,10 @@ const DAY_MS = 86_400_000;
  *   rejects (status `parse_error`);
  * - `no-reader`: nobody reads (`reader.status` is `off`), every block waits as ink;
  * - `no-model`: this device would read but has no model; `reader.download` loads it;
- * - `no-download`: the same, and `reader.download` answers as the core of Test 3 does: not built,
- *   with the command to use instead;
+ * - `model-fail`: as `no-model`, but the connection breaks half way: `no_model` with the reason
+ *   (`error.model_network`). Asked again, the download goes on from there and ends well;
+ * - `no-download`: the same, and `reader.download` answers as where nothing can download (no `curl`,
+ *   a phone): `not_implemented`, with the command to use instead;
  * - `reader-offline`: the home server reads and cannot be reached;
  * - `typeset-fail`: `typeset.get` fails;
  * - `export`: exports take long enough to show the progress card;
@@ -125,6 +129,7 @@ export const MOCK_SCENARIOS = [
   'latex-invalid',
   'no-reader',
   'no-model',
+  'model-fail',
   'no-download',
   'reader-offline',
   'typeset-fail',
@@ -1115,11 +1120,9 @@ export class MockBackend implements Backend {
       if (new TextEncoder().encode(text).length > READING_TEXT_MAX) {
         throw fail('bad_request', 'error.reading_too_long');
       }
-      // Saved, it would leave an empty row and take the handwriting out of the exports.
-      if (text.trim() === '') throw fail('bad_request', 'error.reading_empty');
       const block = this.#blockAt(page, anchor);
-      // A drawing is not read, so it has no text to correct.
-      if (block.block_type === DRAWING.block_type) throw fail('conflict', 'error.reading_missing');
+      if (!isRead(block.block_type)) throw fail('conflict', 'error.reading_no_text');
+      if (isBlank(block.block_type, text)) throw fail('bad_request', 'error.reading_empty');
       const replaced = this.#replacedBy(block);
       const key = correctionKey(block);
       const before = this.#corrections.get(key);
@@ -1346,11 +1349,15 @@ export class MockBackend implements Backend {
   #readerStatus(): ReaderStatus {
     if (this.#prefs.reader === 'off' || this.#scenario === 'no-reader') return { state: 'off' };
     if (this.#scenario === 'reader-offline') return { state: 'offline' };
-    const missing = this.#scenario === 'no-model' || this.#scenario === 'no-download';
-    if (missing && !this.#download?.over) {
-      return this.#download
-        ? { state: 'downloading', model: MODEL, done: this.#download.done, size: MODEL_SIZE }
-        : { state: 'no_model', model: MODEL, size: MODEL_SIZE };
+    const { done, state, error } = this.#download;
+    const missing =
+      this.#scenario === 'no-model' ||
+      this.#scenario === 'model-fail' ||
+      this.#scenario === 'no-download';
+    if (missing && state !== 'over') {
+      return state === 'runs'
+        ? { state: 'downloading', model: MODEL, done, size: MODEL_SIZE }
+        : { state: 'no_model', model: MODEL, size: MODEL_SIZE, ...(error ? { error } : {}) };
     }
     return { state: 'ready', model: MODEL, server: false };
   }
@@ -1476,10 +1483,6 @@ export class MockBackend implements Backend {
           .filter((a) => a.text !== '' && a.text !== row.text)
           .slice(0, 3);
       }
-      return block;
-    }
-    if (blockType === DRAWING.block_type) {
-      block.status = 'confirmed';
       return block;
     }
     if (status === 'unread' || status === 'reading') return block;

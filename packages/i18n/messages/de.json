@@ -675,7 +675,7 @@
   ],
   "typeset_model_failed": "Das Modell ließ sich nicht laden. Versuche es erneut.",
   "typeset_model_loading": "Das Modell wird geladen: {done} von {size}.",
-  "typeset_model_manual": "Das geht hier noch nicht. Lade das Modell im Terminal mit diesem Befehl und gib dahinter mit --data den Ordner von Paigares an:",
+  "typeset_model_manual": "Paigares kann das Modell hier nicht selbst laden. Lade es im Terminal mit diesem Befehl und gib dahinter mit --data den Ordner von Paigares an:",
   "typeset_model_needed": "Zum Lesen braucht dieses Gerät ein Modell.",
   "typeset_no_reader": "Kein Gerät liest deine Handschrift gerade. Die Blöcke warten.",
   "typeset_nothing_to_check": "Nichts mehr zu prüfen.",

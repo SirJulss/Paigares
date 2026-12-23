@@ -675,7 +675,7 @@
   ],
   "typeset_model_failed": "The model could not be downloaded. Try again.",
   "typeset_model_loading": "Downloading the model: {done} of {size}.",
-  "typeset_model_manual": "This can’t be done here yet. Download the model in a terminal with this command, and name the Paigares folder after it with --data:",
+  "typeset_model_manual": "Paigares can’t download the model here itself. Download it in a terminal with this command, and name the Paigares folder after it with --data:",
   "typeset_model_needed": "To read, this device needs a model.",
   "typeset_no_reader": "No device is reading your handwriting right now. The blocks are waiting.",
   "typeset_nothing_to_check": "Nothing left to check.",
