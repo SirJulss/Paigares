@@ -25,6 +25,8 @@ import type { FromRenderer, PaintJob, Painted, ToRenderer } from './protocol';
 export const TILE_PX = 512;
 /** Bytes of one tile's bitmap. */
 export const TILE_BYTES = TILE_PX * TILE_PX * 4;
+/** Bytes the tiles may hold unless the editor says otherwise: 48 MiB. */
+export const DEFAULT_TILE_BUDGET = 48 * 1024 * 1024;
 /** The view has to be quiet this long before tiles are painted at a new zoom, in ms. */
 export const SETTLE_MS = 150;
 /** Prefix of the job keys of tiles. */
@@ -87,6 +89,8 @@ export class TileLayer {
   #settlePending = false;
   /** Device px per unit of the tiles that are visible; 0 before the first tile. */
   #shown = 0;
+  /** The part of the column that was on screen when the visible scale was last the current one. */
+  #shownBox: Box | undefined;
   /** What the stage's `data-tiles` says. */
   #state: 'painting' | 'ready' | undefined;
 
@@ -274,6 +278,7 @@ export class TileLayer {
     let current = true;
     if (this.#shown === 0) this.#shown = this.#scale;
     const hidden = !this.#same(this.#shown, this.#scale);
+    if (!hidden) this.#shownBox = vis;
     if (range) {
       const doc = this.#stage.ownerDocument;
       for (let iy = range.y0; iy <= range.y1; iy++) {
@@ -349,22 +354,42 @@ export class TileLayer {
   }
 
   /**
-   * Removes tiles of another scale once the screen shows the current one, and the least
-   * recently seen tiles beyond the byte budget.
+   * Removes what is not needed. `current`: the screen shows the tiles of the current scale.
+   *
+   * - Tiles of another scale go once the screen shows the current one. Until then the tiles of
+   *   the scale on screen stay where they meet the screen, or met it when the zoom began (the
+   *   person may come back to it), whatever the budget says: they are what the person sees,
+   *   and the new ones are still hidden (review of PR #100, finding 7: the budget
+   *   took them, and the page was blank until the last new tile was painted, for a whole stroke
+   *   if the pen came down meanwhile).
+   * - Hidden tiles of a zoom that was left before it was painted go at once.
+   * - Beyond the byte budget the least recently seen of the rest go: tiles off the screen.
+   *
+   * So the layer holds the budget, or one screen where a screen is more than the budget, and
+   * while the tiles of a zoom are painted the old screen on top.
    */
   #prune(current: boolean): void {
     if (this.#frozen) return;
     const gone: Tile[] = [];
+    /** Tiles the budget may take, off the screen. */
+    const spare: Tile[] = [];
+    const vis = this.visible();
     for (const t of this.#tiles.values()) {
-      if (current && !this.#same(t.scale, this.#scale)) gone.push(t);
+      if (this.#same(t.scale, this.#scale)) {
+        if (t.seen !== this.#clock) spare.push(t);
+      } else if (current || !this.#same(t.scale, this.#shown)) {
+        gone.push(t);
+      } else {
+        const box = this.#box(t);
+        const was = this.#shownBox;
+        if (!boxesMeet(box, vis) && !(was && boxesMeet(box, was))) spare.push(t);
+      }
     }
     const limit = Math.max(1, Math.floor(this.#options.budget / TILE_BYTES));
     const kept = this.#tiles.size - gone.length;
     if (kept > limit) {
-      const old = [...this.#tiles.values()]
-        .filter((t) => t.seen !== this.#clock && !gone.includes(t))
-        .sort((a, b) => a.seen - b.seen);
-      gone.push(...old.slice(0, kept - limit));
+      spare.sort((a, b) => a.seen - b.seen);
+      gone.push(...spare.slice(0, kept - limit));
     }
     if (gone.length === 0) return;
     for (const t of gone) this.#remove(t);
