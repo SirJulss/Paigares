@@ -250,6 +250,9 @@ fn start_core<R: Runtime>(
     let core = Core::open(CoreRole::Device, &dir)?;
     core.set_save_dialog(std::sync::Arc::new(SaveFile(app.clone())));
     core.set_open_dialog(std::sync::Arc::new(OpenPdf(app.clone())));
+    if let Ok(resources) = app.path().resource_dir() {
+        core.set_resource_dir(resources);
+    }
     app.manage(core.spawn());
     Ok(())
 }

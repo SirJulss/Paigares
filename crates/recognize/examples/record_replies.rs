@@ -105,7 +105,9 @@ fn run() -> Result<(), String> {
     let spec = manifest
         .model(&id)
         .ok_or_else(|| format!("the manifest has no model {id}"))?;
-    let binary = find_llama_server(value("--llama").as_deref().map(Path::new))
+    let binary = value("--llama")
+        .map(PathBuf::from)
+        .or_else(|| find_llama_server(None))
         .ok_or("no llama-server found: pass --llama or set PAIGARES_LLAMA_SERVER")?;
     let run_dir = std::env::temp_dir().join(format!("paigares-record-{}", std::process::id()));
     let cfg = LlamaConfig {
