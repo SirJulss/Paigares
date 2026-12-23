@@ -1,11 +1,10 @@
 <!--
   The one toast (plan, Designsystem; ui-ux-passive): a polite live region that exists before the
   text, never takes focus, holds while hovered or focused, and has its action and a close button.
-  It sits at the bottom centre on every width and every screen (plan, "Hinweise unten"): above
-  the bottom bar where a phone screen has one (the editor's bar, the course's Mitschreiben and
-  the library's main action carry `data-bottom-bar`), else above the window's bottom edge and
-  its safe area. A toast at the top covered the first lines of handwriting. The region is
-  fixed, so nothing moves when a toast appears. Errors stay.
+  It sits at the bottom centre on every width and every screen (plan, "Hinweise unten";
+  Notices.svelte): a toast at the top covered the first lines of handwriting. Errors stay.
+  On a phone a toast with actions gives its text the full width and the actions the row below:
+  next to two buttons "12 Seiten eingefügt" had three words a line.
 -->
 <script lang="ts">
   import { m } from '@paigares/i18n/messages';
@@ -58,24 +57,13 @@
 </div>
 
 <style>
+  /* Notices.svelte places the region: at the bottom centre, above the cards where they share the
+     width. */
   .region {
-    position: fixed;
-    bottom: calc(var(--space-16) + env(safe-area-inset-bottom));
-    left: 50%;
-    z-index: var(--z-toast);
     display: flex;
     justify-content: center;
-    width: min(calc(100vw - 2 * var(--space-16)), calc(var(--space-64) * 9));
+    width: min(100%, calc(var(--space-64) * 9));
     pointer-events: none;
-    transform: translateX(-50%);
-  }
-
-  /* Phones, where a screen pins a bar or its main action to the foot: just above it, in thumb
-     reach, so the toast covers neither. Wider screens have nothing pinned there. */
-  @media (max-width: 599px), (max-height: 479px) {
-    :global(body:has([data-bottom-bar])) .region {
-      bottom: calc(var(--bar-bottom) + var(--space-8) + env(safe-area-inset-bottom));
-    }
   }
 
   .toast {
@@ -121,6 +109,29 @@
 
   .detail {
     display: block;
+  }
+
+  /* Phones: the text over the full width, the buttons in the row below, the first one's label on
+     the text's edge and Schließen at the end. */
+  @media (max-width: 599px) {
+    .toast:has(.action) {
+      flex-wrap: wrap;
+      row-gap: 0;
+    }
+
+    .toast:has(.action) p {
+      flex-basis: 100%;
+      padding-block-end: 0;
+      padding-inline-end: var(--space-12);
+    }
+
+    p + .action {
+      margin-inline-start: calc(var(--space-8) * -1);
+    }
+
+    .action ~ .close {
+      margin-inline-start: auto;
+    }
   }
 
   .action {

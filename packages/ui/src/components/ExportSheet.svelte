@@ -2,10 +2,11 @@
   Exportieren (docs/screens/export.md): a slide-over from the trailing edge on medium and
   expanded, a full-screen sheet on compact; modal, Esc and Schließen close it and focus returns
   to ⋮. From top to bottom: the heading with Schließen, the format (Lern-PDF, Handschrift-PDF,
-  Bild (PNG), LaTeX-Projekt; the last one used is chosen), the pages ("Alles exportieren" on top,
-  tri-state, with the count, then the thumbnails, all selected), the note about unchecked
-  readings with Zuerst prüfen where a format would show them as handwriting, and the footer with
-  the button named for what it does. Once the file is chosen the surface closes and the
+  Bild (PNG), LaTeX-Projekt; the last one used is chosen), the pages ("Alle Seiten" on top,
+  tri-state, with the count, where there is more than one, then the thumbnails, all selected), the
+  note about unchecked readings of the chosen pages with Zuerst prüfen where a format would show
+  them as handwriting, and the footer with the button named for what it does. While the pages
+  load, the same surface stands there with blocks in their place. Once the file is chosen the surface closes and the
   progress card takes over (ExportCard.svelte), so the student can keep writing.
 
   Thumbnails are painted by the ink engine when they come near the view; until then each is
@@ -23,6 +24,7 @@
   import { sectionName } from '../lib/format';
   import type { Locale } from '../lib/locale';
   import { matches } from '../lib/shortcut';
+  import { toCheck } from '../lib/typeset';
   import Button from './Button.svelte';
   import Icon from './Icon.svelte';
   import IconButton from './IconButton.svelte';
@@ -54,11 +56,15 @@
     { id: 'png', name: m.export_png, hint: m.export_png_hint },
     { id: 'tex_zip', name: m.export_latex, hint: m.export_latex_hint },
   ];
+  /** The sheets that stand for the pages until they are known: one row of the slide-over. */
+  const PENDING = [0, 1, 2];
   /** Formats that show readings: unchecked ones appear as handwriting there. */
   const TYPESET: readonly ExportFormat[] = ['study_pdf', 'tex_zip'];
 
   let dialog: HTMLDialogElement | undefined = $state();
   let info: ExportOverview | undefined = $state.raw();
+  /** Unchecked readings per page; undefined when the core did not answer for the blocks. */
+  let byPage: ReadonlyMap<DocId, number> | undefined = $state.raw();
   let failed = $state(false);
   let format: ExportFormat = $state(
     FORMATS.some((f) => f.id === app.prefs?.export_format)
@@ -70,6 +76,7 @@
   let pivot = 0;
   let tried = $state(false);
   let busy = $state(false);
+  let wanted = $state(false);
   let runError: string | undefined = $state();
   let all: HTMLInputElement | undefined = $state();
   let primary: HTMLButtonElement | undefined = $state();
@@ -78,7 +85,12 @@
   const empty = $derived(info !== undefined && !pages.some((p) => p.strokes > 0 || p.background));
   const count = $derived(pages.filter((p) => selected.has(p.id)).length);
   const name = $derived(info ? sectionName(info.section) : '');
-  const unchecked = $derived(TYPESET.includes(format) ? (info?.unchecked ?? 0) : 0);
+  /** Those of the chosen pages: only they end up in the file. */
+  const unchecked = $derived.by(() => {
+    if (!info || !TYPESET.includes(format) || count === 0) return 0;
+    if (!byPage) return info.unchecked;
+    return pages.reduce((n, p) => n + (selected.has(p.id) ? (byPage?.get(p.id) ?? 0) : 0), 0);
+  });
   const runLabel = $derived(
     format === 'png'
       ? m.action_export_png({ count: Math.max(1, count) })
@@ -87,7 +99,7 @@
         : m.action_export_pdf(),
   );
 
-  // The tri-state of Alles exportieren: checked, mixed, empty.
+  // The tri-state of Alle Seiten: checked, mixed, empty.
   $effect(() => {
     if (!all) return;
     all.checked = count > 0 && count === pages.length;
@@ -97,6 +109,8 @@
   onMount(() => {
     const trigger = document.activeElement as HTMLElement | null;
     dialog?.showModal();
+    // dialog.open: focus on the selected format, which is there before the pages are.
+    dialog?.querySelector<HTMLInputElement>('input[type="radio"]:checked')?.focus();
     void load();
     return () => (returnFocus ?? trigger)?.focus();
   });
@@ -105,13 +119,34 @@
     failed = false;
     try {
       const overview = await app.core.call('export.info', { course, section });
+      byPage = overview.unchecked > 0 ? await readingsToCheck() : undefined;
       info = overview;
       setAll(true, overview.pages);
-      // dialog.open: focus on the selected format.
+      if (wanted) {
+        wanted = false;
+        if (!empty) void run();
+      }
+      // Exportieren pressed again after a failure: the retry button is gone.
       await tick();
-      dialog?.querySelector<HTMLInputElement>('input[type="radio"]:checked')?.focus();
+      if (!dialog?.contains(document.activeElement) || document.activeElement === dialog) {
+        dialog?.querySelector<HTMLInputElement>('input[type="radio"]:checked')?.focus();
+      }
     } catch {
       failed = true;
+      wanted = false;
+    }
+  }
+
+  /** How many readings to check each page holds; `export.info` only knows the lecture's sum. */
+  async function readingsToCheck(): Promise<ReadonlyMap<DocId, number> | undefined> {
+    try {
+      const { blocks } = await app.core.call('typeset.get', { course, section });
+      // eslint-disable-next-line svelte/prefer-svelte-reactivity -- built once, then only read
+      const found = new Map<DocId, number>();
+      for (const b of blocks) if (toCheck(b)) found.set(b.page, (found.get(b.page) ?? 0) + 1);
+      return found;
+    } catch {
+      return undefined;
     }
   }
 
@@ -161,7 +196,12 @@
   }
 
   async function run() {
-    if (!info || busy) return;
+    if (busy) return;
+    if (!info) {
+      // Pressed before the pages are there: it runs as soon as they are.
+      wanted = !failed;
+      return;
+    }
     if (count === 0) {
       // field.invalid: the button stays enabled and says why nothing happens.
       tried = true;
@@ -251,7 +291,7 @@
   onkeydown={keydown}
 >
   <header class="head">
-    <h2 id="{uid}-title">{info ? m.export_title({ section: name }) : m.action_export()}</h2>
+    <h2 id="{uid}-title">{info ? m.export_title({ section: name }) : m.export_title_loading()}</h2>
     <IconButton
       label={labelOf(actionById('export.close'), locale)}
       icon="x"
@@ -266,11 +306,6 @@
     <div class="message" role="alert">
       <p>{m.error_generic()}</p>
       <Button variant="secondary" onclick={() => void load()}>{m.action_retry()}</Button>
-    </div>
-  {:else if !info}
-    <div class="skeleton" aria-hidden="true">
-      <span class="line"></span><span class="line"></span><span class="line"></span>
-      <span class="grid-skeleton"><span></span><span></span><span></span></span>
     </div>
   {:else if empty}
     <div class="message">
@@ -301,30 +336,43 @@
         {/each}
       </fieldset>
 
-      <section class="pages" aria-labelledby="{uid}-pages">
+      <section class="pages" aria-labelledby="{uid}-pages" aria-busy={info ? undefined : 'true'}>
         <h3 id="{uid}-pages" class="visually-hidden">{m.export_pages()}</h3>
-        <div class="all-row">
-          <label class="all">
-            <input
-              bind:this={all}
-              type="checkbox"
-              data-action="export.all"
-              data-place="context"
-              onchange={(event) => setAll(event.currentTarget.checked)}
-            />
-            <span class={['box', { on: count > 0 }]} aria-hidden="true">
-              {#if count > 0 && count === pages.length}
-                <Icon name="check" size="menu" />
-              {:else if count > 0}
-                <span class="mixed"></span>
-              {/if}
+        {#if !info}
+          <!-- Blocks in the place and size of Alle Seiten and the first pages. -->
+          <div class="pending" aria-hidden="true">
+            <div class="all-row"><span class="line"></span></div>
+            <ul class="grid">
+              {#each PENDING as i (i)}
+                <li class="thumb"><span class="tick"></span><span class="blank"></span></li>
+              {/each}
+            </ul>
+          </div>
+        {/if}
+        {#if pages.length > 1}
+          <div class="all-row">
+            <label class="all">
+              <input
+                bind:this={all}
+                type="checkbox"
+                data-action="export.all"
+                data-place="context"
+                onchange={(event) => setAll(event.currentTarget.checked)}
+              />
+              <span class={['box', { on: count > 0 }]} aria-hidden="true">
+                {#if count > 0 && count === pages.length}
+                  <Icon name="check" size="menu" />
+                {:else if count > 0}
+                  <span class="mixed"></span>
+                {/if}
+              </span>
+              <span>{m.export_all()}</span>
+            </label>
+            <span class="count" aria-live="polite">
+              {m.export_count({ selected: count, total: pages.length })}
             </span>
-            <span>{m.export_all()}</span>
-          </label>
-          <span class="count" aria-live="polite">
-            {m.export_count({ selected: count, total: pages.length })}
-          </span>
-        </div>
+          </div>
+        {/if}
         {#if tried && count === 0}
           <p class="error" role="alert">{m.export_none_selected()}</p>
         {/if}
@@ -347,17 +395,19 @@
                 }}
                 onkeydown={(event) => gridKey(event, i)}
               >
-                <span class="paper">
-                  <canvas
-                    use:paint={page.id}
-                    aria-hidden="true"
-                    style:aspect-ratio="1 / {ratio(page.id)}"
-                  ></canvas>
-                  <span class={['box', { on }]} aria-hidden="true">
+                <!-- The number stands over the sheet with its box, so the edge of the list never
+                     cuts it off. -->
+                <span class="tick" aria-hidden="true">
+                  <span class={['box', { on }]}>
                     {#if on}<Icon name="check" size="menu" />{/if}
                   </span>
+                  <span class="number">{page.number}</span>
                 </span>
-                <span class="number" aria-hidden="true">{page.number}</span>
+                <canvas
+                  use:paint={page.id}
+                  aria-hidden="true"
+                  style:aspect-ratio="1 / {ratio(page.id)}"
+                ></canvas>
               </button>
             </li>
           {/each}
@@ -370,7 +420,7 @@
         <div class="note" role="status">
           <p>{m.export_unchecked({ count: unchecked })}</p>
           <Button
-            variant="ghost"
+            variant="link"
             data-action="export.checkFirst"
             data-place="context"
             onclick={() => {
@@ -389,7 +439,7 @@
         data-action="export.run"
         data-place="context"
         aria-keyshortcuts="Control+Enter"
-        aria-busy={busy}
+        aria-busy={busy || wanted}
         onclick={() => void run()}
       >
         <Icon name="file-down" size="menu" />
@@ -426,7 +476,7 @@
     .sheet {
       width: clamp(var(--slideover-min), 40vw, var(--slideover-max));
       margin-inline-start: auto;
-      border-inline-start: 1px solid var(--border);
+      border-inline-start: 1px solid var(--float-edge);
       box-shadow: var(--shadow-3);
     }
 
@@ -481,9 +531,8 @@
     display: flex;
     align-items: center;
     gap: var(--space-12);
-    min-height: var(--row-two-line);
     border-radius: var(--radius-control);
-    padding: var(--space-8) var(--space-8);
+    padding: var(--space-8);
     cursor: pointer;
   }
 
@@ -611,7 +660,7 @@
   .thumb {
     display: grid;
     gap: var(--space-4);
-    justify-items: center;
+    justify-items: start;
     width: 100%;
     margin: 0;
     border: 0;
@@ -620,11 +669,6 @@
     background: none;
     color: var(--text);
     cursor: pointer;
-  }
-
-  .paper {
-    position: relative;
-    width: 100%;
   }
 
   canvas {
@@ -657,10 +701,11 @@
     color: var(--text-on-accent);
   }
 
-  .paper .box {
-    position: absolute;
-    top: var(--space-4);
-    inset-inline-end: var(--space-4);
+  .tick {
+    display: flex;
+    align-items: center;
+    gap: var(--space-8);
+    min-height: var(--space-24);
   }
 
   .number {
@@ -675,13 +720,21 @@
     border-top: 1px solid var(--border);
   }
 
+  /* One line: what happens, and the way out at its end, flush with the button below. */
   .note {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: var(--space-8);
+    gap: var(--space-16);
     font: var(--type-secondary);
+  }
+
+  .note p {
+    text-wrap: pretty;
+  }
+
+  .note :global(.button) {
+    flex: none;
   }
 
   .error {
@@ -700,31 +753,33 @@
     text-wrap: pretty;
   }
 
-  .skeleton {
+  .pending {
     display: grid;
-    align-content: start;
-    gap: var(--space-16);
-    padding: var(--space-16);
+    gap: var(--space-12);
     animation: appear 0s linear var(--motion-100) both;
   }
 
+  .pending .all-row {
+    min-height: var(--size-target);
+    padding-inline: var(--space-8);
+  }
+
   .line {
-    height: var(--row-one-line);
-    border-radius: var(--radius-control);
-    background: var(--surface);
+    width: 40%;
+    height: var(--space-12);
+    border-radius: var(--space-4);
+    background: var(--skeleton);
   }
 
-  .grid-skeleton {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: var(--space-12);
+  .pending .thumb {
+    cursor: default;
   }
 
-  .grid-skeleton span {
-    aspect-ratio: 1 / 1.414;
-    border: 1px solid var(--paper-edge);
+  .blank {
+    width: 100%;
+    aspect-ratio: 210 / 297;
     border-radius: var(--radius-paper);
-    background: var(--paper);
+    background: var(--skeleton);
   }
 
   @keyframes appear {

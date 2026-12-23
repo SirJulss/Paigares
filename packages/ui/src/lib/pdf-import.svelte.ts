@@ -131,8 +131,18 @@ class PdfImports {
     if (event.type !== 'file_dropped') return;
     const target = this.target;
     // Einstellungen and the trash take no file; the grant is left to expire.
-    if (!target || this.running) return;
-    void this.start(event.token, event.name, target);
+    if (!target) return;
+    if (this.running) this.#busy();
+    else void this.start(event.token, event.name, target);
+  }
+
+  /**
+   * A second PDF while one is on its way: nothing starts, and a toast says why (design round of
+   * 23 December 2026: the drop and "PDF importieren…" did nothing). The card keeps showing the
+   * import that runs.
+   */
+  #busy(): void {
+    toasts.show({ message: m.error_pdf_busy(), detail: m.error_pdf_busy_way() });
   }
 
   /** A file dragged over the window in a browser (the app's native side reports its own). */
@@ -146,7 +156,9 @@ class PdfImports {
    * (`drop.rejected`). The app's native side says so through `file_hover`.
    */
   droppedSeveral(): void {
-    if (this.target && !this.running) void this.#fail('', { kind: 'multiple' }, false);
+    if (!this.target) return;
+    if (this.running) this.#busy();
+    else void this.#fail('', { kind: 'multiple' }, false);
   }
 
   /**
@@ -154,7 +166,10 @@ class PdfImports {
    * Cancelling the dialog changes nothing and returns focus to `from`.
    */
   async choose(target: PdfTarget, from?: HTMLElement): Promise<void> {
-    if (this.running) return;
+    if (this.running) {
+      this.#busy();
+      return;
+    }
     this.#returnFocus = from;
     let chosen;
     try {
@@ -169,6 +184,11 @@ class PdfImports {
     }
     if (chosen.chosen === 'cancelled') {
       from?.focus();
+      return;
+    }
+    // A file dropped while the dialog was open is on its way.
+    if (this.running) {
+      this.#busy();
       return;
     }
     await this.start(chosen.token, chosen.name, target);

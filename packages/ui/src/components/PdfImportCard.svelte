@@ -1,26 +1,33 @@
 <!--
   The PDF import's card (docs/screens/pdf-import.md, "Anatomy of the surfaces"): the progress
-  card, in its place the error card, and for a drop in the Bibliothek the course chooser. At the
-  bottom end on medium and expanded widths, 360 px wide at most; full width above the bottom
-  edge (and the editor's bar) on phones. The page behind stays usable. It changes only with the
-  pen up: the controller writes its state at the lift (lib/pdf-import.svelte.ts).
+  card and in its place the error card (StatusCard, the same as the export's), and for a drop in
+  the Bibliothek the course chooser. The page behind stays usable. It changes only with the pen
+  up: the controller writes its state at the lift (lib/pdf-import.svelte.ts).
   A screen reader hears the progress at most once every 10 pages, and each error with its
   heading.
 -->
 <script lang="ts">
+  import type { DocId } from '@paigares/api';
   import { m } from '@paigares/i18n/messages';
+  import { tick } from 'svelte';
   import { actionById } from '../actions/registry';
   import { labelOf } from '../actions/run';
   import { formatNumber } from '../lib/format';
   import type { Locale } from '../lib/locale';
   import { pdfImports, type PdfFailure } from '../lib/pdf-import.svelte';
+  import { hashOf } from '../lib/router.svelte';
   import Button from './Button.svelte';
+  import StatusCard from './StatusCard.svelte';
 
   let { locale }: { locale: Locale } = $props();
 
   const card = $derived(pdfImports.card);
-  let active = $state(0);
+  const choosing = $derived(card?.kind === 'choosing');
+  /** The course the arrow keys stand on; none until a key is pressed, so none looks chosen. */
+  let active: number | undefined = $state();
   let list: HTMLUListElement | undefined = $state();
+  /** The course picked last: its row in the Bibliothek is where the work goes on. */
+  let picked: DocId | undefined;
 
   /** "Folien_Vorlesung_3_Automaten.pdf" → "Folien_Vorles…aten.pdf": the end stays. */
   function middle(name: string, max = 36): string {
@@ -83,155 +90,173 @@
     return m.pdf_progress({ done: step, total: card.total });
   });
 
-  // The chooser: the first row is active and the list has focus, so Enter picks it.
+  // The chooser takes the focus, so the arrow keys work at once. When it goes, so would the
+  // focus (code review of 23 December 2026: it fell to the document after Enter): it moves to the
+  // picked course in the Bibliothek, or back to where it was.
   $effect(() => {
-    if (card?.kind === 'choosing' && list) {
-      active = 0;
-      list.focus();
-    }
+    if (!choosing) return;
+    const before = document.activeElement as HTMLElement | null;
+    active = undefined;
+    picked = undefined;
+    list?.focus();
+    return () => {
+      const row = picked
+        ? document.querySelector<HTMLElement>(
+            `a[href="${hashOf({ name: 'course', course: picked })}"]`,
+          )
+        : null;
+      void tick().then(() => {
+        const at = document.activeElement;
+        if (!at || at === document.body) (row ?? before)?.focus();
+      });
+    };
   });
 
-  function keydown(event: KeyboardEvent) {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-      if (card?.kind === 'failed') pdfImports.dismiss();
-      else pdfImports.cancel();
-    }
+  function pick(course: DocId | undefined) {
+    if (course === undefined) return;
+    picked = course;
+    pdfImports.pick(course);
+  }
+
+  /** Steps to a course and brings it into view. */
+  async function step(to: number) {
+    active = to;
+    await tick();
+    document.getElementById(`pdf-choose-${to}`)?.scrollIntoView({ block: 'nearest' });
   }
 
   function chooserKey(event: KeyboardEvent) {
     if (card?.kind !== 'choosing') return;
     const last = card.courses.length - 1;
-    if (event.key === 'ArrowDown') active = Math.min(last, active + 1);
-    else if (event.key === 'ArrowUp') active = Math.max(0, active - 1);
-    else if (event.key === 'Home') active = 0;
-    else if (event.key === 'End') active = last;
+    if (event.key === 'ArrowDown') void step(active === undefined ? 0 : Math.min(last, active + 1));
+    else if (event.key === 'ArrowUp') {
+      void step(active === undefined ? last : Math.max(0, active - 1));
+    } else if (event.key === 'Home') void step(0);
+    else if (event.key === 'End') void step(last);
     else if (event.key === 'Enter' || event.key === ' ') {
-      pdfImports.pick(card.courses[active]?.id);
+      if (active !== undefined) pick(card.courses[active]?.id);
     } else return;
     event.preventDefault();
   }
+
+  function dialogKey(event: KeyboardEvent) {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    pdfImports.cancel();
+  }
 </script>
 
-{#if card}
-  <!-- Esc on the card closes it; its buttons are the controls. -->
-  <div
-    class={['card', card.kind]}
-    onkeydown={keydown}
-    role={card.kind === 'failed' ? 'alert' : 'group'}
-    aria-label={m.pdf_import_label()}
+{#snippet cancel()}
+  <Button
+    variant="ghost"
+    data-action="pdf.cancel"
+    data-place="context"
+    onclick={() => pdfImports.cancel()}
   >
-    {#if card.kind === 'reading'}
-      <p class="name">{middle(card.name)}</p>
-      <p class="line" aria-hidden="true">
-        {card.total === undefined
-          ? m.pdf_opening()
-          : m.pdf_progress({ done: card.done, total: card.total })}
-      </p>
-      <span class="visually-hidden" role="status">{spoken}</span>
-      <div class="track" aria-hidden="true">
-        <div class="fill" style:transform="scaleX({card.total ? card.done / card.total : 0})"></div>
-      </div>
-      <div class="buttons">
-        <Button
-          variant="ghost"
-          data-action="pdf.cancel"
-          data-place="context"
-          onclick={() => pdfImports.cancel()}
+    {labelOf(actionById('pdf.cancel'), locale)}
+  </Button>
+{/snippet}
+
+{#snippet again()}
+  <Button
+    variant="secondary"
+    data-action="pdf.retry"
+    data-place="context"
+    onclick={() => pdfImports.retry()}
+  >
+    {labelOf(actionById('pdf.retry'), locale)}
+  </Button>
+{/snippet}
+
+{#if card?.kind === 'reading'}
+  <StatusCard
+    label={m.pdf_import_label()}
+    title={middle(card.name)}
+    lines={[
+      card.total === undefined
+        ? m.pdf_opening()
+        : m.pdf_progress({ done: card.done, total: card.total }),
+    ]}
+    progress={{ part: card.total ? card.done / card.total : 0, spoken }}
+    onescape={() => pdfImports.cancel()}
+    buttons={cancel}
+  />
+{:else if card?.kind === 'failed'}
+  {@const text = lines(card.failure)}
+  <StatusCard
+    label={m.pdf_import_label()}
+    title={text.heading}
+    lines={text.body}
+    close={{ action: 'pdf.dismiss', run: () => pdfImports.dismiss() }}
+    onescape={() => pdfImports.dismiss()}
+    buttons={card.retry ? again : undefined}
+  />
+{:else if card?.kind === 'choosing'}
+  <!-- A question, so it stands where one looks: in the middle of the window, on a phone above the
+       foot. The page behind stays usable. -->
+  <div
+    class="chooser"
+    role="dialog"
+    tabindex="-1"
+    aria-labelledby="pdf-choose-title"
+    aria-describedby="pdf-choose-file"
+    onkeydown={dialogKey}
+  >
+    <p class="heading" id="pdf-choose-title">{m.pdf_choose_course_title()}</p>
+    <p class="line" id="pdf-choose-file">
+      {m.pdf_choose_course_file({ name: middle(card.name, 28), pages: card.pages })}
+    </p>
+    <ul
+      bind:this={list}
+      class="courses"
+      role="listbox"
+      tabindex="0"
+      aria-labelledby="pdf-choose-title"
+      aria-activedescendant={active === undefined ? undefined : `pdf-choose-${active}`}
+      onkeydown={chooserKey}
+    >
+      {#each card.courses as course, i (course.id)}
+        <!-- The listbox takes the keys; a click on a row picks it. -->
+        <!-- svelte-ignore a11y_click_events_have_key_events -->
+        <li
+          id="pdf-choose-{i}"
+          role="option"
+          aria-selected={i === active}
+          class={{ active: i === active }}
+          data-place="row"
+          onclick={() => pick(course.id)}
         >
-          {labelOf(actionById('pdf.cancel'), locale)}
-        </Button>
-      </div>
-    {:else if card.kind === 'failed'}
-      {@const text = lines(card.failure)}
-      <p class="heading">{text.heading}</p>
-      {#each text.body as line (line)}<p class="line">{line}</p>{/each}
-      <div class="buttons">
-        {#if card.retry}
-          <Button
-            variant="secondary"
-            data-action="pdf.retry"
-            data-place="context"
-            onclick={() => pdfImports.retry()}
-          >
-            {labelOf(actionById('pdf.retry'), locale)}
-          </Button>
-        {/if}
-        <Button
-          variant="ghost"
-          data-action="pdf.dismiss"
-          data-place="context"
-          onclick={() => pdfImports.dismiss()}
-        >
-          {labelOf(actionById('pdf.dismiss'), locale)}
-        </Button>
-      </div>
-    {:else}
-      <p class="heading" id="pdf-choose-title">{m.pdf_choose_course_title()}</p>
-      <p class="line">
-        {m.pdf_choose_course_file({ name: middle(card.name, 28), pages: card.pages })}
-      </p>
-      <ul
-        bind:this={list}
-        class="courses"
-        role="listbox"
-        tabindex="0"
-        aria-labelledby="pdf-choose-title"
-        aria-activedescendant="pdf-choose-{active}"
-        onkeydown={chooserKey}
-      >
-        {#each card.courses as course, i (course.id)}
-          <!-- The listbox takes the keys; a click on a row picks it. -->
-          <!-- svelte-ignore a11y_click_events_have_key_events -->
-          <li
-            id="pdf-choose-{i}"
-            role="option"
-            aria-selected={i === active}
-            class={{ active: i === active }}
-            data-place="row"
-            onclick={() => pdfImports.pick(course.id)}
-          >
-            {course.title}
-          </li>
-        {/each}
-      </ul>
-      <div class="buttons">
-        <Button
-          variant="ghost"
-          data-action="pdf.cancel"
-          data-place="context"
-          onclick={() => pdfImports.cancel()}
-        >
-          {labelOf(actionById('pdf.cancel'), locale)}
-        </Button>
-      </div>
-    {/if}
+          {course.title}
+        </li>
+      {/each}
+    </ul>
+    <div class="buttons">{@render cancel()}</div>
   </div>
 {/if}
 
 <style>
-  .card {
-    position: fixed;
-    right: max(var(--space-16), env(safe-area-inset-right));
-    bottom: calc(var(--space-16) + env(safe-area-inset-bottom));
-    z-index: var(--z-toast);
+  .chooser {
+    position: relative;
     display: grid;
     gap: var(--space-4);
-    width: min(calc(100vw - 2 * var(--space-16)), calc(var(--space-48) * 7.5));
-    border: 1px solid var(--border);
-    /* On a dark theme the edge is the strong border, as on every floating surface (Floating). */
-    border-color: light-dark(var(--border), var(--border-strong));
+    border: 1px solid var(--float-edge);
     border-radius: var(--radius-float);
-    padding: var(--space-12) var(--space-16) var(--space-8);
+    padding: var(--space-16) var(--space-16) var(--space-8);
     background: var(--surface-raised);
     color: var(--text);
-    box-shadow: var(--shadow-2);
+    box-shadow: var(--shadow-3);
+    pointer-events: auto;
+    /* What stands around the list: the card's own lines and buttons, and the window's margins. */
+    --around: calc(var(--space-64) * 3 + var(--space-24) * 2);
   }
 
-  /* The dark themes' top highlight on its own layer: light themes set --edge-highlight to none,
-     dark themes --shadow-2, and none cannot stand in a shadow list (elevation.test.ts). */
-  .card::after {
+  .chooser:focus {
+    outline: none;
+  }
+
+  /* The dark themes' top highlight on its own layer (elevation.test.ts). */
+  .chooser::after {
     position: absolute;
     inset: 0;
     border-radius: inherit;
@@ -240,30 +265,24 @@
     pointer-events: none;
   }
 
-  /* Phones: full width just above the bottom bar of the editor (and Kurs's foot action), in
-     thumb reach, clear of the bar. */
+  @media (min-width: 600px) and (min-height: 480px) {
+    .chooser {
+      position: fixed;
+      inset: 0;
+      width: calc(var(--space-64) * 7);
+      height: fit-content;
+      margin: auto;
+    }
+  }
+
   @media (max-width: 599px), (max-height: 479px) {
-    .card {
-      left: var(--space-16);
-      right: var(--space-16);
-      width: auto;
-    }
-
-    :global(body:has([data-bottom-bar])) .card {
-      bottom: calc(var(--bar-bottom) + var(--space-8) + env(safe-area-inset-bottom));
+    .chooser {
+      --around: calc(var(--space-64) * 3 + var(--space-24) * 2 + var(--bar-bottom));
     }
   }
 
-  .name,
   .heading {
-    overflow: hidden;
-    font: var(--type-label);
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .failed .heading {
-    white-space: normal;
+    font: var(--type-h3);
   }
 
   .line {
@@ -272,29 +291,22 @@
     font-variant-numeric: tabular-nums;
   }
 
-  .track {
-    height: var(--space-4);
-    margin-top: var(--space-8);
-    border-radius: var(--radius-round);
-    background: var(--border);
-    overflow: hidden;
-  }
-
-  .fill {
-    height: 100%;
-    background: var(--accent);
-    transform-origin: 0 50%;
-  }
-
   .buttons {
     display: flex;
     justify-content: flex-end;
-    gap: var(--space-8);
     margin-top: var(--space-4);
   }
 
+  /* The list grows until all courses fit. Where the window is too low it scrolls, and its height is
+     so many whole rows and a half: the cut row says that more follow. */
   .courses {
-    max-height: calc(var(--row-one-line) * 5);
+    --room: calc(100dvh - var(--around));
+
+    max-height: var(--room);
+    max-height: calc(
+      round(down, var(--room) - var(--row-one-line) / 2, var(--row-one-line)) +
+        var(--row-one-line) / 2
+    );
     margin: var(--space-8) calc(var(--space-16) * -1) 0;
     padding: 0;
     overflow-y: auto;
@@ -302,16 +314,16 @@
     border-block: 1px solid var(--border);
   }
 
-  .courses:focus-visible {
-    outline: var(--focus-width) solid var(--focus);
-    outline-offset: calc(var(--focus-width) * -1);
+  /* The row the keys stand on carries the focus ring; the list has no frame of its own. */
+  .courses:focus {
+    outline: none;
   }
 
   .courses li {
     display: flex;
     align-items: center;
     min-height: var(--row-one-line);
-    padding: 0 var(--space-16);
+    padding: var(--space-8) var(--space-16);
     font: var(--type-body);
     cursor: pointer;
   }
@@ -320,14 +332,18 @@
     border-top: 1px solid var(--border);
   }
 
-  .courses li.active {
-    background: var(--accent-soft);
-    color: var(--accent);
+  .courses:focus li.active {
+    outline: var(--focus-width) solid var(--focus);
+    outline-offset: calc(var(--focus-width) * -1);
   }
 
   @media (hover: hover) and (pointer: fine) {
-    .courses li:not(.active):hover {
+    .courses li:hover {
       background: var(--hover-overlay);
     }
+  }
+
+  .courses li:active {
+    background: var(--pressed-overlay);
   }
 </style>

@@ -70,6 +70,7 @@ async function choosePdf(page: Page): Promise<void> {
 
 const card = (page: Page) => page.locator('.card');
 const toast = (page: Page) => page.locator('.toast');
+const chooser = (page: Page) => page.getByRole('dialog', { name: 'In welchen Kurs?' });
 
 test.describe('"+" in the editor bar', () => {
   test('reads ‹ Kurs, Stift, Textmarker, Radierer, Lasso, Rückgängig, then +, Reinschrift, ⋮ at the end', async ({
@@ -158,7 +159,7 @@ test.describe('importing into the editor', () => {
     await newCourse(page);
     expect(await pagesOf(page)).toHaveLength(1);
     await choosePdf(page);
-    await expect(toast(page)).toContainText('12 Seiten in Vorlesung 1', { timeout: 15_000 });
+    await expect(toast(page)).toContainText('12 Seiten eingefügt', { timeout: 15_000 });
     // The empty first page takes the first slide; eleven more follow.
     await expect.poll(async () => (await pagesOf(page)).length).toBe(12);
     await expect(card(page)).toHaveCount(0);
@@ -192,7 +193,7 @@ test.describe('importing into the editor', () => {
     await hover(page, false, 1);
     await expect(hint).toHaveCount(0);
     await drop(page, 3);
-    await expect(toast(page)).toContainText('3 Seiten in Vorlesung 1', { timeout: 15_000 });
+    await expect(toast(page)).toContainText('3 Seiten eingefügt', { timeout: 15_000 });
     await expect.poll(async () => (await pagesOf(page)).length).toBe(3);
   });
 
@@ -237,7 +238,7 @@ test.describe('after the review', () => {
     await choosePdf(page);
     await expect(toast(page)).toContainText('12 Seiten', { timeout: 15_000 });
     await page.locator('[data-action="nav.back"]').click();
-    await expect(page.locator('[data-action="lecture.start"]')).toBeVisible();
+    await expect(page.locator('.newest .caption .title')).toBeVisible();
     await toast(page).getByRole('button', { name: 'Öffnen' }).click();
     await editorReady(page);
   });
@@ -302,14 +303,120 @@ test.describe('the progress card', () => {
   });
 });
 
+/** Holds the answers of `op` back by `ms` from now on, so a job runs long enough to look at. */
+function slow(page: Page, op: string, ms: number): Promise<void> {
+  return page.evaluate(
+    ([op, ms]) => {
+      const mock = (
+        globalThis as unknown as {
+          paigaresMock: { call: (name: string, args: unknown) => Promise<unknown> };
+        }
+      ).paigaresMock;
+      const call = mock.call.bind(mock);
+      mock.call = async (name, args) => {
+        if (name === op) await new Promise((resolve) => setTimeout(resolve, ms));
+        return call(name, args);
+      };
+    },
+    [op, ms] as const,
+  );
+}
+
+// Design round of 23 December 2026: a second PDF during an import was swallowed without a word,
+// while the drop label still invited it.
+test.describe('a second PDF while one is imported', () => {
+  test('“+” and a drop say that another import runs, and the label does not invite', async ({
+    page,
+  }) => {
+    const before = await openDemoLecture(page, 'demo');
+    await slow(page, 'pdf.import', 4000);
+    await choosePdf(page);
+    await expect(card(page)).toContainText('Seite 12 von 12', { timeout: 10_000 });
+
+    await choosePdf(page);
+    await expect(toast(page)).toContainText('Ein anderer Import läuft noch.');
+    await expect(toast(page)).toContainText('Versuche es gleich noch einmal.');
+    await toast(page).getByRole('button', { name: 'Schließen' }).click();
+    await expect(toast(page)).toHaveCount(0);
+
+    await hover(page, true);
+    const hint = page.locator('.drop-hint');
+    await expect(hint).toHaveText('Ein anderer Import läuft noch.');
+    expect(await hint.evaluate((el) => getComputedStyle(el).boxShadow)).toBe('none');
+    await hover(page, false, 1);
+    await drop(page, 2);
+    await expect(toast(page)).toContainText('Ein anderer Import läuft noch.');
+
+    // The first import goes on and ends; the second PDF added nothing.
+    await expect(toast(page)).toContainText('12 Seiten eingefügt', { timeout: 15_000 });
+    expect(await pagesOf(page)).toHaveLength(before + 12);
+  });
+});
+
+// Code review of 23 December 2026: the export's card lay over the import's.
+test.describe('the notices at the bottom edge', () => {
+  for (const [width, height] of [
+    [1280, 800],
+    [1920, 1080],
+    [412, 915],
+  ] as const) {
+    test(`the import, the export and a toast stand apart (${width} px)`, async ({ page }) => {
+      await openDemoLecture(page, 'export');
+      await slow(page, 'pdf.import', 6000);
+      await choosePdf(page);
+      await expect(card(page)).toContainText('Seite 12 von 12', { timeout: 10_000 });
+      await page.keyboard.press('Control+Shift+E');
+      await page.locator('dialog[open] [data-action="export.run"]').click();
+      await expect(card(page)).toHaveCount(2);
+      await choosePdf(page);
+      await expect(toast(page)).toBeVisible();
+      await page.setViewportSize({ width, height });
+      const boxes = await page.locator('.card, .toast').evaluateAll((els) =>
+        els.map((el) => {
+          const r = el.getBoundingClientRect();
+          return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+        }),
+      );
+      expect(boxes).toHaveLength(3);
+      for (const [i, a] of boxes.entries()) {
+        expect(a.top).toBeGreaterThanOrEqual(0);
+        expect(a.bottom).toBeLessThanOrEqual(height);
+        for (const b of boxes.slice(i + 1)) {
+          const apart =
+            a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top;
+          expect(apart, JSON.stringify([a, b])).toBe(true);
+        }
+      }
+      // Abbrechen of the import is reached, and stops it.
+      const first = page.getByRole('group', { name: 'PDF-Import' });
+      await first.getByRole('button', { name: 'Abbrechen' }).click();
+      await expect(first).toHaveCount(0, { timeout: 10_000 });
+    });
+  }
+
+  test('a toast with actions gives its text the whole width on a phone', async ({ page }) => {
+    await page.setViewportSize({ width: 412, height: 915 });
+    await page.goto('/?mock=demo');
+    await page.locator('.screen-row').first().click();
+    await expect(page.locator('.newest .caption .title')).toBeVisible();
+    await drop(page, 12);
+    await expect(toast(page)).toContainText('12 Seiten eingefügt', { timeout: 15_000 });
+    const text = await toast(page).locator('p').boundingBox();
+    const box = await toast(page).boundingBox();
+    const open = await toast(page).getByRole('button', { name: 'Öffnen' }).boundingBox();
+    expect(text?.width ?? 0).toBeGreaterThanOrEqual((box?.width ?? 0) - 24);
+    expect(open?.y ?? 0).toBeGreaterThanOrEqual((text?.y ?? 0) + (text?.height ?? 0) - 1);
+  });
+});
+
 test.describe('importing in Kurs and the Bibliothek', () => {
   test('Kurs › ⋮ › PDF importieren… makes the next lecture', async ({ page }) => {
     await newCourse(page);
     await page.locator('[data-action="nav.back"]').click();
-    await expect(page.locator('[data-action="lecture.start"]')).toBeVisible();
+    await expect(page.locator('.newest .caption .title')).toBeVisible();
     await page.locator('[data-action="more.open"]').click();
     await page.getByRole('menuitem', { name: /^PDF importieren…/ }).click();
-    await expect(toast(page)).toContainText('12 Seiten in Vorlesung 2', { timeout: 15_000 });
+    await expect(toast(page)).toContainText('12 Seiten eingefügt', { timeout: 15_000 });
     await toast(page).getByRole('button', { name: 'Öffnen' }).click();
     await editorReady(page);
     await expect(page.locator('h1#editor-title')).toHaveText('Vorlesung 2');
@@ -318,38 +425,94 @@ test.describe('importing in Kurs and the Bibliothek', () => {
   test('a drop in Kurs names the new lecture in its hint', async ({ page }) => {
     await newCourse(page);
     await page.locator('[data-action="nav.back"]').click();
-    await expect(page.locator('[data-action="lecture.start"]')).toBeVisible();
+    await expect(page.locator('.newest .caption .title')).toBeVisible();
     await hover(page, true);
     await expect(page.locator('.drop-hint')).toHaveText('PDF hier ablegen: neue Vorlesung');
     await hover(page, false, 1);
     await drop(page, 2);
-    await expect(toast(page)).toContainText('2 Seiten in Vorlesung 2', { timeout: 15_000 });
+    await expect(toast(page)).toContainText('2 Seiten eingefügt', { timeout: 15_000 });
+    await expect(page.locator('.newest .caption .title')).toHaveText('Vorlesung 2');
   });
 
-  test('a drop in the Bibliothek asks for the course; Enter takes the first', async ({ page }) => {
+  test('a drop in the Bibliothek asks for the course; the keys pick one', async ({ page }) => {
     await page.goto('/?mock=demo');
     await expect(page.locator('.screen-row').first()).toBeVisible();
     await drop(page, 2);
-    await expect(card(page)).toContainText('In welchen Kurs?', { timeout: 10_000 });
-    await expect(card(page)).toContainText('Folien.pdf, 2 Seiten');
-    const list = card(page).getByRole('listbox');
+    await expect(chooser(page)).toBeVisible({ timeout: 10_000 });
+    await expect(chooser(page)).toContainText('Folien.pdf, 2 Seiten');
+    const list = chooser(page).getByRole('listbox');
     await expect(list).toBeFocused();
+    // Nothing looks chosen before a key is pressed, and Enter alone picks nothing.
+    await expect(list.locator('[aria-selected="true"]')).toHaveCount(0);
+    await page.keyboard.press('Enter');
+    await expect(chooser(page)).toBeVisible();
+    await page.keyboard.press('ArrowDown');
     await expect(list.getByRole('option').first()).toHaveAttribute('aria-selected', 'true');
     const { violations } = await new AxeBuilder({ page })
-      .include('.card')
+      .include('.chooser')
       .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
       .analyze();
     expect(violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
     await page.keyboard.press('Enter');
-    await expect(toast(page)).toContainText(/2 Seiten in Vorlesung \d+/, { timeout: 15_000 });
+    await expect(toast(page)).toContainText('2 Seiten eingefügt', { timeout: 15_000 });
+  });
+
+  // Code review of 23 December 2026: the active course was out of view, and after Enter the
+  // focus fell to the document.
+  test('the course the keys stand on is in view, and focus goes on to it', async ({ page }) => {
+    // Low enough that the list scrolls.
+    await page.setViewportSize({ width: 1280, height: 480 });
+    await page.goto('/?mock=demo');
+    await expect(page.locator('.screen-row').first()).toBeVisible();
+    await drop(page, 2);
+    const options = chooser(page).getByRole('option');
+    await expect(options.first()).toBeVisible({ timeout: 10_000 });
+    const list = chooser(page).getByRole('listbox');
+    expect(await list.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+    await page.keyboard.press('End');
+    const inside = () =>
+      list.evaluate((el) => {
+        const row = el.querySelector('[aria-selected="true"]')?.getBoundingClientRect();
+        const box = el.getBoundingClientRect();
+        return row !== undefined && row.top >= box.top - 1 && row.bottom <= box.bottom + 1;
+      });
+    await expect.poll(inside).toBe(true);
+    const name = (await options.last().textContent())?.trim() ?? '';
+    await page.keyboard.press('Enter');
+    await expect(chooser(page)).toHaveCount(0);
+    await expect(page.locator('.screen-row').filter({ hasText: name })).toBeFocused();
+  });
+
+  test('the chooser shows all courses, in the middle; too many end in a cut row', async ({
+    page,
+  }) => {
+    await page.goto('/?mock=demo');
+    await expect(page.locator('.screen-row').first()).toBeVisible();
+    await drop(page, 2);
+    const list = chooser(page).getByRole('listbox');
+    await expect(list).toBeVisible({ timeout: 10_000 });
+    expect(await list.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(0);
+    const box = await chooser(page).boundingBox();
+    if (!box) throw new Error('no chooser');
+    expect(Math.abs(box.x + box.width / 2 - 640)).toBeLessThanOrEqual(1);
+    expect(Math.abs(box.y + box.height / 2 - 400)).toBeLessThanOrEqual(1);
+    // A low window: the last row that shows is cut in half.
+    await page.setViewportSize({ width: 1280, height: 500 });
+    const shown = await list.evaluate((el) => {
+      const row = el.querySelector('li')?.getBoundingClientRect().height ?? 1;
+      return { rows: el.clientHeight / row, scrolls: el.scrollHeight > el.clientHeight };
+    });
+    expect(shown.scrolls).toBe(true);
+    expect(Math.abs((shown.rows % 1) - 0.5)).toBeLessThanOrEqual(0.1);
   });
 
   test('Esc in the chooser imports nothing', async ({ page }) => {
     await page.goto('/?mock=demo');
     await expect(page.locator('.screen-row').first()).toBeVisible();
     await drop(page, 2);
-    await expect(card(page)).toContainText('In welchen Kurs?', { timeout: 10_000 });
+    await expect(chooser(page)).toBeVisible({ timeout: 10_000 });
     await page.keyboard.press('Escape');
+    await expect(chooser(page)).toHaveCount(0);
     await expect(card(page)).toHaveCount(0);
     await expect(toast(page)).toHaveCount(0);
   });
@@ -370,7 +533,7 @@ test.describe('error cards', () => {
     ['pdf-notpdf', 'Das ist keine PDF.', 'Paigares importiert hier nur PDFs.'],
     ['pdf-corrupt', 'Paigares kann diese PDF nicht lesen.', 'Öffne sie in einem PDF-Programm'],
     ['pdf-encrypted', 'Die PDF ist mit einem Passwort geschützt.', 'Entferne den Schutz'],
-    ['pdf-large', 'Die PDF ist zu groß', 'Die PDF hat 600 MB, erlaubt sind 256 MB.'],
+    ['pdf-large', 'Die PDF ist zu groß.', 'Die PDF hat 600 MB, erlaubt sind 256 MB.'],
     ['pdf-savefail', 'Paigares konnte die Seiten nicht speichern.', 'Gib Speicher frei'],
   ] as const;
   for (const [scenario, heading, line] of cases) {

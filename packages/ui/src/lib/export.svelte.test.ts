@@ -3,7 +3,7 @@
 // end of a job in a toast or an error card, never written while the pen is down.
 
 import type { ApiEvent, Backend, OpName, Req, Res, Topic } from '@paigares/api';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { app } from './app.svelte';
 import { exports, fileStem, savedText, type ExportRequest } from './export.svelte';
 import { toasts } from './toast.svelte';
@@ -69,6 +69,7 @@ describe('the job', () => {
   afterEach(() => {
     app.pen.set(false);
     toasts.dismiss();
+    vi.unstubAllGlobals();
   });
 
   it('asks for the file first and runs nothing when the dialog is closed', async () => {
@@ -200,5 +201,109 @@ describe('the job', () => {
       'Page 7 could not be drawn. The other pages were exported.',
     );
     expect(toasts.current?.error).toBe(true);
+  });
+
+  const file = () => ({
+    choice: 'target',
+    target: { kind: 'file', token: 't' },
+    name: 'x.pdf',
+  });
+  const memory = () => ({
+    choice: 'target',
+    target: { kind: 'memory', name: 'x.pdf' },
+    name: 'x.pdf',
+  });
+  const done = (job: string): ApiEvent => ({
+    type: 'export_done',
+    job,
+    format: 'ink_pdf',
+    name: 'x.pdf',
+    pages: 2,
+    skipped: [],
+    size: 10,
+  });
+
+  // Design round and code review of 23 December 2026.
+  it('says that an export runs already when a second one is started', async () => {
+    core.answers['export.choose'] = file;
+    core.answers['export.run'] = () => ({ job: 'j6' });
+    await exports.start(request);
+    core.calls = [];
+    expect(await exports.start(request)).toEqual({
+      error: 'An export is already running. Wait until it is done.',
+    });
+    expect(core.calls).toEqual([]);
+  });
+
+  it('is not ended by the export of another window, not even before its job has a name', async () => {
+    let answer: (value: unknown) => void = () => {};
+    core.answers['export.choose'] = file;
+    core.answers['export.run'] = () => new Promise((resolve) => (answer = resolve));
+    const started = exports.start(request);
+    await tick();
+    core.emit(done('other'));
+    // Its own first page, faster than the answer that names the job.
+    core.emit({ type: 'export_progress', job: 'j7', done: 1, total: 2 });
+    await tick();
+    expect(exports.phase).toMatchObject({ kind: 'running', done: 0 });
+    answer({ job: 'j7' });
+    await started;
+    await tick();
+    expect(exports.phase).toMatchObject({ kind: 'running', job: 'j7', done: 1 });
+    core.emit(done('other'));
+    await tick();
+    expect(exports.phase?.kind).toBe('running');
+    core.emit(done('j7'));
+    await tick();
+    expect(exports.phase).toBeUndefined();
+    expect(toasts.current?.message).toBe('PDF saved: x.pdf');
+  });
+
+  it('says that a file in memory is saved only once the browser has it', async () => {
+    let read: (value: unknown) => void = () => {};
+    let clicked = 0;
+    vi.stubGlobal('document', { createElement: () => ({ click: () => clicked++ }) });
+    core.answers['export.choose'] = memory;
+    core.answers['export.run'] = () => ({ job: 'j8' });
+    core.answers['export.read'] = () => new Promise((resolve) => (read = resolve));
+    await exports.start(request);
+    core.emit(done('j8'));
+    await tick();
+    expect(toasts.current).toBeUndefined();
+    expect(exports.phase?.kind).toBe('running');
+    read(new Uint8Array(10));
+    await tick();
+    expect(clicked).toBe(1);
+    expect(toasts.current?.message).toBe('PDF saved: x.pdf');
+    expect(exports.phase).toBeUndefined();
+  });
+
+  it('shows the error card when the download fails, and no toast', async () => {
+    core.answers['export.choose'] = memory;
+    core.answers['export.run'] = () => ({ job: 'j9' });
+    core.answers['export.read'] = () => {
+      throw new Error('gone');
+    };
+    await exports.start(request);
+    core.emit(done('j9'));
+    await tick();
+    expect(toasts.current).toBeUndefined();
+    expect(exports.phase).toMatchObject({ kind: 'failed', reason: 'other' });
+  });
+
+  it('stops the download with Abbrechen', async () => {
+    let read: (value: unknown) => void = () => {};
+    core.answers['export.choose'] = memory;
+    core.answers['export.run'] = () => ({ job: 'j10' });
+    core.answers['export.read'] = () => new Promise((resolve) => (read = resolve));
+    await exports.start(request);
+    core.emit(done('j10'));
+    await tick();
+    await exports.cancel();
+    expect(exports.phase).toBeUndefined();
+    read(new Uint8Array(4));
+    await tick();
+    expect(toasts.current).toBeUndefined();
+    expect(core.calls.filter((c) => c.op === 'export.read')).toHaveLength(1);
   });
 });
