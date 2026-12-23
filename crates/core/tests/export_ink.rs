@@ -27,16 +27,22 @@ type Seen = Arc<Mutex<Vec<Event>>>;
 const WINDOW: &str = "main";
 
 fn listen(w: &World) -> Seen {
+    listen_as(w, WINDOW).0
+}
+
+/// Subscribes the window `owner` to `exports`: what it hears, and the subscription's id.
+fn listen_as(w: &World, owner: &str) -> (Seen, u32) {
     let seen: Seen = Arc::default();
     let sink = seen.clone();
-    w.core
+    let id = w
+        .core
         .subscribe(
             vec![Topic::Exports],
-            Some(WINDOW.into()),
+            Some(owner.into()),
             Box::new(move |e| sink.lock().unwrap().push(e.clone())),
         )
         .unwrap();
-    seen
+    (seen, id)
 }
 
 /// Waits until an event of the job matches `pick`.
@@ -277,8 +283,12 @@ fn a_slide_that_never_comes_is_a_frame_after_the_wait() {
     assert!(took < Duration::from_secs(30), "{took:?}");
     let pdf = read_all(&w, job, size);
     assert!(!has_image(&pdf), "no picture: the frame instead");
-    // Too late: the job no longer takes it.
-    assert!(answer(&w, WINDOW, job, l.blob, 1, &png(1654, 930)).is_err());
+    // Too late: the job no longer takes it, and the window hears that it can stop.
+    let e = answer(&w, WINDOW, job, l.blob, 1, &png(1654, 930)).unwrap_err();
+    assert_eq!(
+        (e.code, key(&e)),
+        (ErrorCode::NotFound, "error.export_not_found")
+    );
 }
 
 #[test]
@@ -352,15 +362,9 @@ impl SaveDialog for Dialog {
     }
 }
 
-#[test]
-fn a_cancelled_job_leaves_no_file_behind() {
-    let dir = tempfile::tempdir().unwrap();
-    let out = tempfile::tempdir().unwrap();
-    let w = World::new();
-    w.core.set_export_slide_wait(Duration::from_secs(60));
-    let l = lecture(&w, dir.path());
-    let target = out.path().join("Algorithmen, Vorlesung 1, Handschrift.pdf");
-    w.core.set_save_dialog(Arc::new(Dialog(target.clone())));
+/// Asks where a handwriting PDF of the lecture goes; the dialog answers `path`.
+fn choose_file(w: &World, path: &Path) -> ExportTarget {
+    w.core.set_save_dialog(Arc::new(Dialog(path.to_owned())));
     let chosen: ExportChosen = w
         .core
         .run_as(
@@ -373,9 +377,81 @@ fn a_cancelled_job_leaves_no_file_behind() {
             None,
         )
         .unwrap();
-    let ExportChosen::Target { target: t, .. } = chosen else {
+    let ExportChosen::Target { target, .. } = chosen else {
         panic!("a target")
     };
+    target
+}
+
+/// A closed or reloaded window left its job waiting for slides nobody could send any more, the
+/// next export refused meanwhile, and a file full of frames at the end.
+#[test]
+fn closing_the_window_ends_its_job_without_a_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let w = World::new();
+    w.core.set_export_slide_wait(Duration::from_secs(60));
+    let l = lecture(&w, dir.path());
+    let target = choose_file(&w, &out.path().join("Handschrift.pdf"));
+    let seen = listen(&w);
+    let (other, _) = listen_as(&w, "other");
+    let t0 = Instant::now();
+    let job = run(&w, &l, ExportFormat::InkPdf, target);
+    slides_of(&seen, job);
+    w.core.release(WINDOW);
+    let Event::ExportFailed { reason, .. } = ended(&other, job) else {
+        panic!("the job went on")
+    };
+    assert_eq!(reason, ExportFailure::Cancelled);
+    assert!(t0.elapsed() < Duration::from_secs(30), "no wait");
+    assert_eq!(std::fs::read_dir(out.path()).unwrap().count(), 0);
+    // The reloaded window exports again at once.
+    let seen = listen(&w);
+    let job = run(&w, &l, ExportFormat::InkPdf, memory("x.pdf"));
+    slides_of(&seen, job);
+    answer(&w, WINDOW, job, l.blob, 1, &png(1654, 930)).unwrap();
+    assert!(matches!(ended(&seen, job), Event::ExportDone { .. }));
+}
+
+/// The job waited on for a window that no longer listened.
+#[test]
+fn the_wait_ends_when_the_window_stops_listening() {
+    let dir = tempfile::tempdir().unwrap();
+    let w = World::new();
+    w.core.set_export_slide_wait(Duration::from_secs(60));
+    let l = lecture(&w, dir.path());
+    let (seen, id) = listen_as(&w, WINDOW);
+    let (other, others) = listen_as(&w, "other");
+    let t0 = Instant::now();
+    let job = run(&w, &l, ExportFormat::InkPdf, memory("x.pdf"));
+    slides_of(&seen, job);
+    w.core.unsubscribe(id);
+    let Event::ExportDone { size, .. } = ended(&other, job) else {
+        panic!("the export failed")
+    };
+    assert!(t0.elapsed() < Duration::from_secs(30), "no wait");
+    assert!(!has_image(&read_all(&w, job, size)), "the frame instead");
+    // The window that listens keeps its pictures when another one stops listening.
+    let seen = listen(&w);
+    let job = run(&w, &l, ExportFormat::InkPdf, memory("x.pdf"));
+    slides_of(&seen, job);
+    w.core.unsubscribe(others);
+    answer(&w, WINDOW, job, l.blob, 1, &png(1654, 930)).unwrap();
+    let Event::ExportDone { size, .. } = ended(&seen, job) else {
+        panic!("the export failed")
+    };
+    assert!(has_image(&read_all(&w, job, size)));
+}
+
+#[test]
+fn a_cancelled_job_leaves_no_file_behind() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let w = World::new();
+    w.core.set_export_slide_wait(Duration::from_secs(60));
+    let l = lecture(&w, dir.path());
+    let target = out.path().join("Algorithmen, Vorlesung 1, Handschrift.pdf");
+    let t = choose_file(&w, &target);
     let seen = listen(&w);
     let job = run(&w, &l, ExportFormat::InkPdf, t);
     // The job waits for its slide: cancel it there.
@@ -391,21 +467,7 @@ fn a_cancelled_job_leaves_no_file_behind() {
     assert!(left.is_empty(), "nothing is left: {left:?}");
 
     // The same export again, not cancelled, writes the file.
-    let chosen: ExportChosen = w
-        .core
-        .run_as(
-            WINDOW,
-            &ExportChoose {
-                format: ExportFormat::InkPdf,
-                pages: 2,
-                name: "Algorithmen, Vorlesung 1, Handschrift".into(),
-            },
-            None,
-        )
-        .unwrap();
-    let ExportChosen::Target { target: t, .. } = chosen else {
-        panic!("a target")
-    };
+    let t = choose_file(&w, &target);
     let job = run(&w, &l, ExportFormat::InkPdf, t);
     slides_of(&seen, job);
     answer(&w, WINDOW, job, l.blob, 1, &png(827, 465)).unwrap();

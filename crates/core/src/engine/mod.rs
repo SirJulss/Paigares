@@ -1293,12 +1293,15 @@ impl Engine {
             owner,
             sink,
         });
+        // The owner's oldest subscription may have gone for this one.
+        self.export_unheard();
         Ok(id)
     }
 
     /// Ends a subscription; unknown ids are ignored.
     pub fn unsubscribe(&mut self, id: u32) {
         self.subs.retain(|s| s.id != id);
+        self.export_unheard();
     }
 
     /// Closes every session, subscription and file grant of a window (it closed or reloaded).
@@ -1306,6 +1309,7 @@ impl Engine {
         self.release_grants(owner);
         self.release_exports(owner);
         self.subs.retain(|s| s.owner.as_deref() != Some(owner));
+        self.export_unheard();
         self.sessions
             .retain(|_, s| s.owner.as_deref() != Some(owner));
     }

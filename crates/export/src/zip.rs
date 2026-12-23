@@ -1,4 +1,4 @@
-//! A zip archive of stored (uncompressed) files: the LaTeX project and, later, several PNG pages.
+//! A zip archive of stored (uncompressed) files: the LaTeX project and the images of several pages.
 //!
 //! Our own writer rather than a crate: an export needs only to write a handful of files, every
 //! unzip tool and Overleaf read stored entries, and the format of the local header, the central
@@ -39,10 +39,31 @@ fn name_ok(name: &str) -> bool {
 
 /// The archive of `files` (name, bytes), in the order given.
 pub fn stored(files: &[(String, Vec<u8>)]) -> Result<Vec<u8>, ZipError> {
-    let count = u16::try_from(files.len()).map_err(|_| ZipError::TooLarge)?;
-    let mut out = Vec::new();
-    let mut central = Vec::new();
+    let mut archive = Archive::default();
     for (name, bytes) in files {
+        archive.add(name, bytes)?;
+    }
+    archive.finish()
+}
+
+/// An archive written file by file, so a writer of many large files (the images export) never
+/// holds them all beside the archive.
+#[derive(Debug, Default)]
+pub struct Archive {
+    out: Vec<u8>,
+    central: Vec<u8>,
+    count: u16,
+}
+
+impl Archive {
+    /// Appends a file. After an error the archive is not to be used any more.
+    pub fn add(&mut self, name: &str, bytes: &[u8]) -> Result<(), ZipError> {
+        let Archive {
+            out,
+            central,
+            count,
+        } = self;
+        *count = count.checked_add(1).ok_or(ZipError::TooLarge)?;
         if !name_ok(name) {
             return Err(ZipError::BadName);
         }
@@ -83,20 +104,30 @@ pub fn stored(files: &[(String, Vec<u8>)]) -> Result<Vec<u8>, ZipError> {
         central.extend_from_slice(&0u32.to_le_bytes()); // external attributes
         central.extend_from_slice(&offset.to_le_bytes());
         central.extend_from_slice(name.as_bytes());
+        Ok(())
     }
-    let start = u32::try_from(out.len()).map_err(|_| ZipError::TooLarge)?;
-    let length = u32::try_from(central.len()).map_err(|_| ZipError::TooLarge)?;
-    out.extend_from_slice(&central);
-    out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes());
-    out.extend_from_slice(&count.to_le_bytes());
-    out.extend_from_slice(&count.to_le_bytes());
-    out.extend_from_slice(&length.to_le_bytes());
-    out.extend_from_slice(&start.to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes());
-    u32::try_from(out.len()).map_err(|_| ZipError::TooLarge)?;
-    Ok(out)
+
+    /// The archive with its central directory.
+    pub fn finish(self) -> Result<Vec<u8>, ZipError> {
+        let Archive {
+            mut out,
+            central,
+            count,
+        } = self;
+        let start = u32::try_from(out.len()).map_err(|_| ZipError::TooLarge)?;
+        let length = u32::try_from(central.len()).map_err(|_| ZipError::TooLarge)?;
+        out.extend_from_slice(&central);
+        out.extend_from_slice(&0x0605_4b50u32.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(&count.to_le_bytes());
+        out.extend_from_slice(&length.to_le_bytes());
+        out.extend_from_slice(&start.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        u32::try_from(out.len()).map_err(|_| ZipError::TooLarge)?;
+        Ok(out)
+    }
 }
 
 #[cfg(test)]
@@ -123,5 +154,25 @@ mod tests {
         assert!(stored(&[("../x".into(), vec![])]).is_err());
         assert!(stored(&[("/x".into(), vec![])]).is_err());
         assert_eq!(stored(&[]).unwrap().len(), 22);
+    }
+
+    #[test]
+    fn an_archive_written_file_by_file_is_the_same() {
+        let files = [
+            ("Seite 01.png".to_string(), vec![1u8; 300]),
+            ("Seite 02.png".to_string(), vec![2u8; 70_000]),
+        ];
+        let mut archive = Archive::default();
+        for (name, bytes) in &files {
+            archive.add(name, bytes).unwrap();
+        }
+        let zip = archive.finish().unwrap();
+        assert_eq!(zip, stored(&files).unwrap());
+        // The second file's entry in the central directory points at its header.
+        let start = 2 * (30 + 12) + 300 + 70_000;
+        let entry = &zip[start + 46 + 12..];
+        let at = u32::from_le_bytes(entry[42..46].try_into().unwrap()) as usize;
+        assert_eq!(at, 30 + 12 + 300);
+        assert_eq!(&zip[at..at + 4], b"PK\x03\x04");
     }
 }

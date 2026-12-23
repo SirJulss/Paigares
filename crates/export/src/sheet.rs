@@ -6,6 +6,7 @@
 //!
 //! Units are page units: a page is [`PAGE_WIDTH`] wide (A4: 210 mm), y grows downwards.
 
+use paigares_model::export::SLIDE_WIDTH_MAX;
 use paigares_model::ops::{PageBackground, PageRect};
 use paigares_model::{DocId, PaperFormat, PaperPattern};
 
@@ -229,9 +230,6 @@ pub fn slide_width(rect: PageRect) -> u32 {
     let (w, _) = pixels(rect.w.max(1.0), 1.0, 200.0);
     w.clamp(1, SLIDE_WIDTH_MAX)
 }
-
-/// The widest slide picture an export asks for: a slide over the full page width.
-pub const SLIDE_WIDTH_MAX: u32 = 1654;
 
 #[cfg(test)]
 mod tests {

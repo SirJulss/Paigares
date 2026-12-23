@@ -137,3 +137,33 @@ fn a_block_without_ink_keeps_its_text() {
         source.main
     );
 }
+
+/// Typst keeps the raster images it loads decoded until the PDF is written: 100 slides of an A4
+/// script took gigabytes. So it gets each picture inside an SVG, which it hands on as it is.
+#[test]
+fn a_slide_goes_in_through_an_svg_so_typst_never_holds_it_decoded() {
+    let mut bundle = common::bundle();
+    let mut png = Vec::new();
+    {
+        let mut e = png::Encoder::new(&mut png, 1654, 930);
+        e.set_color(png::ColorType::Rgb);
+        e.set_depth(png::BitDepth::Eight);
+        let rgb: Vec<u8> = (0..1654 * 930).flat_map(|_| [20u8, 40, 200]).collect();
+        let mut w = e.write_header().unwrap();
+        w.write_image_data(&rgb).unwrap();
+    }
+    let key = (paigares_model::Hash::of(b"%PDF"), 3);
+    bundle.slides.insert(key, png);
+    let source = study_source(&bundle, &BTreeSet::new());
+    let images: Vec<&str> = source.main.split("#image(\"").skip(1).collect();
+    assert!(images.iter().any(|i| i.starts_with("slides/")), "the slide");
+    for i in images {
+        let file = i.split('"').next().unwrap();
+        assert!(file.ends_with(".svg"), "Typst would decode {file}");
+    }
+    // The picture arrives in the PDF whole.
+    let out = study_pdf(&bundle, &TypstEngine::default(), &CancelToken::new()).unwrap();
+    let has = |needle: &[u8]| out.pdf.windows(needle.len()).any(|w| w == needle);
+    assert!(has(b"/Subtype/Image") || has(b"/Subtype /Image"));
+    assert!(has(b"/Width 1654") && has(b"/Height 930"));
+}

@@ -1126,10 +1126,10 @@ export type ExportRun = {
  * failed, or there is no renderer): its frame is drawn at once instead of after the wait.
  *
  * Only the window that started the job may answer, once per slide. Errors: `not_found`
- * `error.export_not_found` for a job that is not running or not the caller's; `bad_request`
- * `error.export_slide` (param `reason`: `not_wanted`, `not_png`, `size`) for a slide the job
- * did not ask for or already has, or a picture it cannot use; that slide is then drawn as its
- * frame.
+ * `error.export_not_found` for a job that is not running, not the caller's or no longer
+ * waiting for slides (the window stops rendering then); `bad_request` `error.export_slide`
+ * (param `reason`: `not_wanted`, `not_png`, `size`) for a slide the job did not ask for or
+ * already has, or a picture it cannot use; that slide is then drawn as its frame.
  */
 export type ExportSlide = {
   /**

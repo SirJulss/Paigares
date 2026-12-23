@@ -49,13 +49,17 @@ pub fn png_export(
         .to_string()
         .len()
         .max(2);
-    let mut files = Vec::with_capacity(bundle.pages.len());
+    // Each page goes into the archive before the next is drawn: one page in memory at a time.
+    let full = |e: zip::ZipError| ExportError::Image(e.to_string());
+    let mut archive = zip::Archive::default();
     for (i, page) in bundle.pages.iter().enumerate() {
         let name = format!("{} {:0digits$}.png", bundle.words.page(), page.number);
-        files.push((name, page_png(bundle, page, cancel)?));
+        archive
+            .add(&name, &page_png(bundle, page, cancel)?)
+            .map_err(full)?;
         progress(i as u32 + 1);
     }
-    zip::stored(&files).map_err(|e| ExportError::Image(e.to_string()))
+    archive.finish().map_err(full)
 }
 
 /// One page as a PNG.
@@ -246,10 +250,21 @@ fn draw_band(
     if r.y > bottom || r.y + r.h < top {
         return;
     }
-    let at = Transform::from_translate(r.x * s, (r.y - top) * s);
     match picture {
         Some(img) => {
-            let t = at.pre_scale(r.w * s / img.width() as f32, r.h * s / img.height() as f32);
+            // On whole pixels, as the editor draws it: a picture made for this resolution goes in
+            // pixel by pixel, without blur and without a half covered edge.
+            let row0 = (view.y * view.scale).round() as f32;
+            let (x0, x1) = ((r.x * s).round(), ((r.x + r.w) * s).round());
+            let (y0, y1) = ((r.y * s).round() - row0, ((r.y + r.h) * s).round() - row0);
+            let t = Transform::from_row(
+                (x1 - x0) / img.width() as f32,
+                0.0,
+                0.0,
+                (y1 - y0) / img.height() as f32,
+                x0,
+                y0,
+            );
             pm.draw_pixmap(
                 0,
                 0,

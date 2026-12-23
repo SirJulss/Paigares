@@ -13,6 +13,7 @@ use std::ops::Range;
 
 use paigares_model::BlockType;
 use paigares_model::ast::{Block, Content, Inline};
+use paigares_model::ops::PageRect;
 
 use crate::assemble::{exported, flows_on};
 use crate::bundle::{Bundle, Words};
@@ -33,7 +34,7 @@ pub const TEXT_WIDTH_MM: f32 = 170.0;
 pub struct StudySource {
     /// `main.typ`.
     pub main: String,
-    /// Files next to it (`ink/3.svg`, `slides/1.png`).
+    /// Files next to it (`ink/3.svg`, `slides/1.svg` and its picture `slides/1.png`).
     pub files: Vec<(String, Vec<u8>)>,
     /// The bytes of `main` each block wrote, by its index in the document.
     pub blocks: Vec<(Range<usize>, usize)>,
@@ -224,12 +225,16 @@ pub fn study_source(bundle: &Bundle, force_ink: &BTreeSet<usize>) -> StudySource
         match (typeset_text, &content) {
             (Some(text), _) => src.main.push_str(&text),
             (None, Content::Slide { background }) => {
-                let file = format!("slides/{i}.png");
                 let w = mm(background.rect.w);
                 let h = w * background.rect.h / background.rect.w.max(1.0);
                 match bundle.slides.get(&(background.blob, background.page)) {
                     Some(png) => {
-                        src.files.push((file.clone(), png.clone()));
+                        let (file, picture) = (format!("slides/{i}.svg"), format!("{i}.png"));
+                        src.files.push((format!("slides/{picture}"), png.clone()));
+                        src.files.push((
+                            file.clone(),
+                            slide_svg(&picture, background.rect).into_bytes(),
+                        ));
                         let _ = write!(src.main, "#image({}, width: {w:.1}mm)", typst_str(&file));
                     }
                     None => {
@@ -270,6 +275,17 @@ pub fn study_source(bundle: &Bundle, force_ink: &BTreeSet<usize>) -> StudySource
         src.blocks.push((start..end, i));
     }
     src
+}
+
+/// An SVG in the shape of a slide that shows the picture `png` beside it. Typst keeps every raster
+/// image it loads decoded until the PDF is written, 12 to 31 MB for an A4 page at 200 dpi, so a
+/// lecture of 100 slides took gigabytes. The picture inside an SVG stays the PNG it is until the
+/// PDF writer decodes it, one per thread, and keeps only the compressed data.
+fn slide_svg(png: &str, rect: PageRect) -> String {
+    let (w, h) = (rect.w.max(1.0), rect.h.max(1.0));
+    format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}"><image href="{png}" width="{w}" height="{h}" preserveAspectRatio="none"/></svg>"#
+    )
 }
 
 /// A study PDF and the blocks that went in as ink though they would be typeset.

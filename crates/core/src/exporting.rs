@@ -143,26 +143,34 @@ fn run_job(engine: Arc<Mutex<Engine>>, mut job: Prepared) {
             });
         }
     };
-    // Only a window that listens can render the slides; without one the job does not wait.
-    let listening = lock().listens(job.owner.as_deref(), &Topic::Exports);
     // A panic in a writer, or in the slides before it, ends the job like any failure, so the
     // next export can run.
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         // Slides first: the window renders them with pdf.js (`engine/slides.rs`). What does not
-        // come in time is drawn as a labelled frame.
-        if !job.wanted.is_empty() && listening {
-            lock().notify(Event::ExportSlides {
-                job: job.job,
-                slides: std::mem::take(&mut job.wanted),
-            });
+        // come in time is drawn as a labelled frame. Only a window that listens can render them;
+        // without one the job does not wait. The lock is held to ask, never while waiting.
+        let asked = !job.wanted.is_empty() && {
+            let engine = lock();
+            let listening = engine.listens(job.owner.as_deref(), &Topic::Exports);
+            if listening {
+                engine.notify(Event::ExportSlides {
+                    job: job.job,
+                    slides: std::mem::take(&mut job.wanted),
+                });
+            }
+            listening
+        };
+        if asked {
             // The core looked only at each header; whatever does not decode as a whole (it came
             // over IPC) becomes a frame here, off the lock, before a writer trips over it.
             job.bundle.slides = job
                 .slides
                 .wait(&job.cancel, job.slide_wait)
                 .into_iter()
-                .filter(|(_, png)| picture::decode_png(png).is_some())
+                .filter(|(_, png)| !job.cancel.is_cancelled() && picture::decode_png(png).is_some())
                 .collect();
+        } else {
+            job.slides.close();
         }
         if job.cancel.is_cancelled() {
             return Err(failed(ExportFailure::Cancelled, "error.cancelled"));
@@ -177,6 +185,14 @@ fn run_job(engine: Arc<Mutex<Engine>>, mut job: Prepared) {
     }))
     .unwrap_or_else(|_| Err(failed(ExportFailure::Other, "error.export_panicked")));
     let mut engine = lock();
+    // A cancel that came while the last bytes were made: a file is already in its place, but
+    // nothing in memory is kept for a window that gave the export up or closed.
+    let outcome = match (outcome, &job.destination) {
+        (Ok(_), Destination::Memory) if job.cancel.is_cancelled() => {
+            Err(failed(ExportFailure::Cancelled, "error.cancelled"))
+        }
+        (outcome, _) => outcome,
+    };
     match outcome {
         Ok(bytes) => {
             let size = bytes.len() as u64;

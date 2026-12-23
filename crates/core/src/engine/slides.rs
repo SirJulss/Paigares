@@ -1,12 +1,13 @@
-//! Slide pictures for an export (`docs/api/test3.md` §4, `export_slides` and `export.slide`).
+//! Slide pictures for an export (`docs/api/test3.md` §3, "Slides in exports").
 //!
 //! The core reads no PDF (plan, 19.12.2026), so it cannot draw a slide. A job that needs slides
 //! names them in the event `export_slides`; the window that started it renders each page with
 //! pdf.js at 200 dpi and hands the PNG over with `export.slide`. The job waits on its
 //! [`SlideInbox`] off the core's lock: until every slide came, until nothing came for
-//! [`SLIDE_WAIT_MS`] (a window that cannot render, a webview that hangs), or until the job is
-//! cancelled. Whatever is missing then is drawn as a labelled frame; an export never fails for
-//! want of a slide.
+//! [`SLIDE_WAIT_MS`] (a window that cannot render, a webview that hangs), until the window no
+//! longer listens to `exports`, or until the job is cancelled (also by its window closing).
+//! Whatever is missing then is drawn as a labelled frame; an export never fails for want of a
+//! slide.
 //!
 //! The browser core runs no job, so there the inbox only answers that no job runs.
 #![cfg_attr(not(feature = "native"), allow(dead_code))]
@@ -35,6 +36,8 @@ struct Inbox {
     got: BTreeMap<SlideKey, Option<Vec<u8>>>,
     /// When the last answer came (or the wait began).
     last: Option<Instant>,
+    /// No more pictures are taken: the wait ended, or nobody is left to answer.
+    closed: bool,
 }
 
 /// Where the pictures of one job arrive; shared by the job's thread and the core.
@@ -89,9 +92,13 @@ impl SlideInbox {
 
     /// Takes the answer for one slide: a PNG, or nothing for one that cannot be drawn. A slide
     /// is answered once; a picture that does not fit counts as nothing, so the job does not
-    /// wait for it, and is refused.
+    /// wait for it, and is refused. Once the wait is over every answer is `not_found`, so the
+    /// window stops rendering pictures nobody takes.
     pub(crate) fn put(&self, key: SlideKey, payload: &[u8]) -> Result<(), ApiError> {
         let mut inbox = self.lock();
+        if inbox.closed {
+            return Err(fail(ErrorCode::NotFound, "error.export_not_found"));
+        }
         let Some(want) = inbox.wanted.get(&key).copied() else {
             return Err(refused("not_wanted"));
         };
@@ -116,15 +123,21 @@ impl SlideInbox {
         result.map(|_| ())
     }
 
-    /// Waits for the pictures: until every slide is answered, until none came for `idle`, or
-    /// until `cancel`. Answers the pictures that came.
+    /// Ends the wait: nobody is left to answer. What came until now counts.
+    pub(crate) fn close(&self) {
+        self.lock().closed = true;
+        self.arrived.notify_all();
+    }
+
+    /// Waits for the pictures: until every slide is answered, until none came for `idle`, until
+    /// [`SlideInbox::close`] or until `cancel`. Answers the pictures that came.
     pub(crate) fn wait(&self, cancel: &CancelToken, idle: Duration) -> BTreeMap<SlideKey, Vec<u8>> {
         // The cancel token has no way to wake a waiter, so look at it a few times a second.
         const TICK: Duration = Duration::from_millis(100);
         let mut inbox = self.lock();
         inbox.last = Some(Instant::now());
         loop {
-            if cancel.is_cancelled() || inbox.got.len() >= inbox.wanted.len() {
+            if cancel.is_cancelled() || inbox.closed || inbox.got.len() >= inbox.wanted.len() {
                 break;
             }
             let since = inbox.last.map_or(Duration::ZERO, |t| t.elapsed());
@@ -138,9 +151,9 @@ impl SlideInbox {
                 .0;
         }
         // Later answers are refused: the job draws what it has.
-        let got = std::mem::take(&mut inbox.got);
-        inbox.wanted.clear();
-        got.into_iter()
+        inbox.closed = true;
+        std::mem::take(&mut inbox.got)
+            .into_iter()
             .filter_map(|(k, v)| v.map(|png| (k, png)))
             .collect()
     }
@@ -221,11 +234,13 @@ mod tests {
         assert!(got.is_empty());
         assert!(t0.elapsed() >= Duration::from_millis(200));
         assert!(t0.elapsed() < Duration::from_secs(2));
-        // After the wait, answers are refused.
-        assert!(
+        // After the wait, answers are refused as for a job that is gone, so the window stops.
+        assert_eq!(
             inbox
                 .put((Hash::from_bytes([7; 32]), 1), &png(1654, 930))
-                .is_err()
+                .unwrap_err()
+                .code,
+            ErrorCode::NotFound
         );
 
         let inbox = std::sync::Arc::new(SlideInbox::new(&[want(1), want(2)]));
@@ -240,6 +255,19 @@ mod tests {
         cancel.cancel();
         let got = waiter.join().unwrap();
         assert_eq!(got.len(), 1);
+        assert!(t0.elapsed() < Duration::from_secs(5));
+
+        // Closed: the wait ends at once with what came.
+        let inbox = std::sync::Arc::new(SlideInbox::new(&[want(1), want(2)]));
+        let i = inbox.clone();
+        let t0 = Instant::now();
+        let waiter =
+            std::thread::spawn(move || i.wait(&CancelToken::new(), Duration::from_secs(30)));
+        inbox
+            .put((Hash::from_bytes([7; 32]), 1), &png(1654, 930))
+            .unwrap();
+        inbox.close();
+        assert_eq!(waiter.join().unwrap().len(), 1);
         assert!(t0.elapsed() < Duration::from_secs(5));
 
         // Every answer in: no wait at all; an empty answer is a slide that cannot be drawn.
