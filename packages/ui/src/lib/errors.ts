@@ -1,8 +1,10 @@
 // The core answers with message keys (docs/api/test1.md §8); the UI says them in its language.
 // Keys this UI does not know become the general message, which says what is safe.
 
-import { BackendError } from '@paigares/api';
+import { BackendError, type ApiError } from '@paigares/api';
 import { m } from '@paigares/i18n/messages';
+import { formatBytes } from './format';
+import type { Locale } from './locale';
 
 /** The message for a failed call, in the UI language. */
 export function errorText(error: unknown): string {
@@ -22,8 +24,29 @@ export function errorText(error: unknown): string {
       return m.error_export_running();
     case 'error.reading_changed':
       return m.error_reading_changed();
+    case 'error.reading_empty':
+      return m.error_reading_empty();
+    case 'error.reading_no_text':
+      return m.error_reading_no_text();
     default:
       return m.error_generic();
+  }
+}
+
+/** Why the last download of the reading model ended without it (`no_model.error`). */
+export function modelErrorText(error: ApiError, locale: Locale): string {
+  const size = (name: string) => formatBytes(Number(error.params?.[name] ?? 0), locale);
+  switch (error.msg_key) {
+    case 'error.model_network':
+      return m.error_model_network();
+    case 'error.model_space':
+      return m.error_model_space({ needed: size('needed'), free: size('free') });
+    case 'error.model_hash':
+      return m.error_model_hash();
+    case 'error.model_write':
+      return m.error_model_write();
+    default:
+      return m.typeset_model_failed();
   }
 }
 

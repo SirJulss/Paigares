@@ -430,7 +430,7 @@ export const REGISTRY: readonly Action[] = [
     visibleWhen: inEditor,
   }),
   action({
-    // The command that loads the model, where the app cannot do it itself yet.
+    // The command that loads the model, where the app cannot do it itself.
     id: 'reader.copyCommand',
     label: both(m.action_copy_command, {}),
     scope: 'device',

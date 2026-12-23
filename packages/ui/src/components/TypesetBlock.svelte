@@ -633,7 +633,7 @@
         </div>
       {/if}
       {#if notice}
-        <p class="error" role="alert">{notice}</p>
+        <p class="error" role="alert" data-answer>{notice}</p>
       {/if}
       {#if offer > 0 && !editing}
         <button
@@ -641,6 +641,7 @@
           class="offer"
           data-action="block.sameFix"
           data-place="context"
+          data-answer
           onclick={onsamefix}
         >
           {m.same_fix_offer({ count: offer })}

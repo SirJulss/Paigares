@@ -986,7 +986,19 @@ export const STATES = [
     },
   })),
   {
-    // A core that cannot load the model names the command that does.
+    // The connection broke half way: the reason, and the way to go on.
+    screen: 'latex-panel',
+    name: 'latex-panel-model-fail',
+    query: '?mock=model-fail',
+    setup: async (page, size) => {
+      await openLecture(page);
+      await openPanel(page, size);
+      await page.locator('[data-action="reader.download"]').click();
+      await page.getByRole('button', { name: 'Erneut versuchen' }).waitFor();
+    },
+  },
+  {
+    // A device that cannot load the model names the command that does.
     screen: 'latex-panel',
     name: 'latex-panel-model-command',
     query: '?mock=no-download',

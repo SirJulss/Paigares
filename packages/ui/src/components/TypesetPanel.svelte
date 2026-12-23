@@ -56,7 +56,7 @@
   import { placeOf, type ActionContext } from '../actions/types';
   import { app } from '../lib/app.svelte';
   import { drafts } from '../lib/drafts.svelte';
-  import { errorText } from '../lib/errors';
+  import { errorText, modelErrorText } from '../lib/errors';
   import { formatBytes, formatDate, sectionName } from '../lib/format';
   import type { Locale } from '../lib/locale';
   import { offeredAlts } from '../lib/render-tex';
@@ -148,6 +148,8 @@
   const busy = new Set<string>();
   /** After a decision a block takes no other for this long: a double tap is one tap. */
   const DECIDED_MS = 600;
+  /** What stays free under an answer that is scrolled into view, in CSS pixels. */
+  const ANSWER_GAP = 8;
   /** The last announcement; `n` makes the same words news again for a screen reader. */
   let said = $state.raw({ text: '', n: 0 });
   let readAsFor: { block: Block; anchor: HTMLElement } | undefined = $state.raw();
@@ -155,6 +157,7 @@
   let held: string[][] = $state.raw([]);
   let root: HTMLElement | undefined = $state();
   let scroller: HTMLDivElement | undefined = $state();
+  let row: HTMLDivElement | undefined = $state();
   let lastOwnScroll = Number.NEGATIVE_INFINITY;
   let alive = true;
 
@@ -349,12 +352,29 @@
     if (after !== undefined && after !== before) scroller.scrollTop += after - before;
   }
 
+  /**
+   * The reader's state as the row says it. A download reports twice a second, so a screen reader
+   * hears of its start only; the button that started it is gone then, and the focus stays in the
+   * panel.
+   */
+  function showReader(status: ReaderStatus) {
+    const started = status.state === 'downloading' && reader?.state === 'no_model';
+    const pressed = document.activeElement;
+    const held = pressed !== null && row?.contains(pressed) === true;
+    reader = status;
+    if (started && readerRow) announce(readerRow.text);
+    if (!held) return;
+    void tick().then(() => {
+      if (!pressed.isConnected) root?.focus({ preventScroll: true });
+    });
+  }
+
   async function loadReader() {
     try {
       await gate.up();
       const status = await app.core.call('reader.status', {});
       await gate.up();
-      if (alive) reader = status;
+      if (alive) showReader(status);
     } catch {
       // Without an answer the panel shows no reader row; the blocks say what they are.
     }
@@ -372,7 +392,7 @@
         if (event.type === 'course_changed') reloadLater();
         if (event.type === 'reader_changed') {
           void gate.up().then(() => {
-            if (alive) reader = event.status;
+            if (alive) showReader(event.status);
           });
         }
       }),
@@ -454,6 +474,18 @@
     const bottom = top + el.getBoundingClientRect().height;
     if (top >= 0 && bottom <= scroller.clientHeight) return;
     scroller.scrollTop += top;
+  }
+
+  /**
+   * What the open block has to say after a decision stands at its end, below the edge of a low
+   * panel: it comes into view, unless the student scrolled since the decision (`since`).
+   */
+  async function showAnswer(since: number) {
+    await tick();
+    const el = scroller?.querySelector<HTMLElement>('[data-answer]');
+    if (!el || !scroller || gate.down || lastOwnScroll > since) return;
+    const hidden = el.getBoundingClientRect().bottom - scroller.getBoundingClientRect().bottom;
+    if (hidden > 0) scroller.scrollTop += hidden + ANSWER_GAP;
   }
 
   /** Whether the student scrolled the panel lately or works on a block: then it stays. */
@@ -613,6 +645,7 @@
       app.noteUndo(done.undo);
       return done.same_count;
     };
+    const since = performance.now();
     let saved = 0;
     try {
       let others = await save(b, anchor);
@@ -640,6 +673,7 @@
         offer = others > 0 ? { id, count: others, page: b.page, anchor } : undefined;
       }
       await reload();
+      await showAnswer(since);
       return undefined;
     } catch (error) {
       if (saved > 0) await reload();
@@ -658,12 +692,14 @@
     const id = idOf(b);
     const now = choicesFor(b);
     if (settling(id) || now.some((c) => c.chosen && c.text === text)) return;
+    const since = performance.now();
     const before = order;
     order = { id, texts: now.map((c) => c.text) };
     const error = await correct(b, same, text);
     if (!error) return;
     order = before;
     notice = { id, text: error };
+    await showAnswer(since);
   }
 
   /** The field: what went wrong stands under it, and the text stays. */
@@ -678,6 +714,7 @@
     const id = idOf(b);
     if (settling(id)) return;
     busy.add(id);
+    const since = performance.now();
     let failure: string | undefined;
     let count = 0;
     try {
@@ -707,11 +744,12 @@
     if (!failure) return;
     await gate.up();
     notice = { id, text: failure };
+    await showAnswer(since);
   }
 
   async function sameFix() {
     const o = offer;
-    if (!o) return;
+    if (!o || settling(o.id)) return;
     offer = undefined;
     try {
       const done = await command(() =>
@@ -860,6 +898,14 @@
         return { text: m.typeset_no_reader(), action: 'typeset.settings' };
       case 'no_model':
         if (manual) return { text: m.typeset_model_manual(), action: 'reader.copyCommand' };
+        // The last download ended early: why, and the same button goes on where it stopped.
+        if (reader.error) {
+          return {
+            text: modelErrorText(reader.error, locale),
+            action: 'reader.download',
+            label: m.action_retry(),
+          };
+        }
         return {
           text: m.typeset_model_needed(),
           action: 'reader.download',
@@ -880,8 +926,8 @@
   });
 
   /**
-   * Loads the model. A core that cannot do it yet names the command that does; only then the row
-   * shows it, and the focus goes to the button that copies it.
+   * Loads the model, or what is missing of it. A core that cannot do it here names the command
+   * that does; only then the row shows it, and the focus goes to the button that copies it.
    */
   async function downloadModel() {
     modelFailed = false;
@@ -991,7 +1037,12 @@
   </header>
 
   {#if readerRow}
-    <div class="status" role="status">
+    <div
+      bind:this={row}
+      class="status"
+      role="status"
+      aria-live={reader?.state === 'downloading' ? 'off' : undefined}
+    >
       <p>{readerRow.text}</p>
       {#if manual && readerRow.action === 'reader.copyCommand'}<code>{manual}</code>{/if}
       {#if readerRow.action}
