@@ -106,7 +106,11 @@ describe('the registry', () => {
       de: 'PDF importieren…',
       en: 'Import PDF…',
     });
-    expect(actionById('insert.pdf').label).toEqual({ de: 'PDF…', en: 'PDF…' });
+    // "+" runs it under this name while it is the one thing to add (editor.md).
+    expect(actionById('insert.pdf').label).toEqual({
+      de: 'PDF hinzufügen…',
+      en: 'Insert PDF…',
+    });
   });
 
   it('switches with 1 and 2 to the Stift and the Textmarker; 3 and 4 do nothing', () => {

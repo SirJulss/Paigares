@@ -197,22 +197,24 @@ test.describe('1280x800 with a mouse', () => {
     await expect(dialog.locator('.kind svg')).toHaveCount(0);
   });
 
-  test('the zoom buttons each have their own frame beside Seitenbreite', async ({ page }) => {
+  test('the zoom row reads −, the percentage, + and Seitenbreite, without frames', async ({
+    page,
+  }) => {
     await openLecture(page);
     await page.locator('[data-action="more.open"]').click();
     const menu = page.getByRole('menu');
-    // Round 2: the three are framed buttons of their own, the label one of them.
-    const boxes = [];
-    for (const id of ['zoom.out', 'zoom.fit', 'zoom.in']) {
+    // Round of 23 December 2026: they had the menu's only frames.
+    for (const id of ['zoom.out', 'zoom.in', 'zoom.fit']) {
       const item = menu.locator(`[data-action="${id}"]`);
-      const border = await item.evaluate((el) => getComputedStyle(el).borderTopWidth);
-      expect(border).toBe('1px');
-      boxes.push(await boxOf(item));
+      expect(await item.evaluate((el) => getComputedStyle(el).borderTopWidth), id).toBe('0px');
     }
-    const [out, fit, zoomIn] = boxes as [Box, Box, Box];
-    expect(fit.x - (out.x + out.width)).toBeGreaterThanOrEqual(8 - 0.5);
-    expect(zoomIn.x - (fit.x + fit.width)).toBeGreaterThanOrEqual(8 - 0.5);
+    const out = await boxOf(menu.locator('[data-action="zoom.out"]'));
+    const value = await boxOf(menu.locator('.row .value'));
+    const zoomIn = await boxOf(menu.locator('[data-action="zoom.in"]'));
+    const fit = await boxOf(menu.locator('[data-action="zoom.fit"]'));
+    // The percentage stands between its two buttons, so Seitenbreite does not read as its name.
+    expect(value.x).toBeGreaterThanOrEqual(out.x + out.width - 0.5);
+    expect(zoomIn.x).toBeGreaterThanOrEqual(value.x + value.width - 0.5);
+    expect(fit.x - (zoomIn.x + zoomIn.width)).toBeGreaterThanOrEqual(8 - 0.5);
   });
 });
-
-type Box = { x: number; y: number; width: number; height: number };

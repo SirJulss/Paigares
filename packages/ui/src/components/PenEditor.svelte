@@ -42,6 +42,8 @@
     wide?: boolean;
     /** A phone's popover: fill the popover, whose width the page's margins set. */
     fill?: boolean;
+    /** The inks as they land on this paper; the theme's own paper otherwise. */
+    paper?: 'light' | undefined;
   } & (
     | { pen: Pen; onpen: (pen: Pen) => void; highlighter?: never; onhighlighter?: never }
     | {
@@ -125,7 +127,8 @@
               checked={sameColour(option, colour)}
               onchange={() => pick(option)}
             />
-            <span class="dot" style:background={swatchToken(option)}></span>
+            <span class="dot" data-paper={props.paper} style:background={swatchToken(option)}
+            ></span>
           </label>
         {/each}
       </div>

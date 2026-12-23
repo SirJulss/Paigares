@@ -37,6 +37,30 @@ test('the Stift starts at the same x in a short and a long course name at 1280x8
   expect(Math.abs(short - long)).toBeLessThanOrEqual(0.5);
 });
 
+// Round of 23 December 2026: with the tools in place, "Interkulturelle Kommu…" stood cut beside an
+// empty bar. A longer name takes a second line in the same width.
+test('a long course name shows whole in the bar, on two lines', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Kurs anlegen' }).click();
+  await page.getByLabel('Name des Kurses').fill('Interkulturelle Kommunikation');
+  await page.getByLabel('Name des Kurses').press('Enter');
+  await editorReady(page);
+  const name = page.locator('.back-named .course-name');
+  const cut = await name.evaluate(
+    (el) => el.scrollWidth > el.clientWidth || el.scrollHeight > el.clientHeight,
+  );
+  expect(cut).toBe(false);
+  // Inside the bar.
+  const [text, bar] = [
+    await name.boundingBox(),
+    await page.locator('.bar[role="toolbar"]').boundingBox(),
+  ];
+  if (!text || !bar) throw new Error('no name');
+  expect(text.y).toBeGreaterThanOrEqual(bar.y);
+  expect(text.y + text.height).toBeLessThanOrEqual(bar.y + bar.height);
+});
+
 // The landscape pen tablet (1280x800, acceptance criterion 7): with touch or pen present every bar
 // target is 48 px (--size-target under any-pointer: coarse); with a mouse only it is 40 px.
 for (const touch of [true, false]) {

@@ -1,5 +1,5 @@
 // The PDF import (docs/screens/pdf-import.md) and "+" in the editor bar (editor.md, owner
-// decision 2 of 19 December 2026) against the MockBackend: "+" › PDF… in the editor, ⋮ › PDF
+// decision 2 of 19 December 2026) against the MockBackend: "+" in the editor, ⋮ › PDF
 // importieren… in Kurs, drops in the editor, Kurs and the Bibliothek, the drop hint, the
 // progress card, the result toast, every error card, and the slides under the ink.
 
@@ -7,6 +7,7 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import {
   calls,
+  count,
   dash,
   editorReady,
   hold,
@@ -65,7 +66,6 @@ async function openDemoLecture(page: Page, scenario: string): Promise<number> {
 
 async function choosePdf(page: Page): Promise<void> {
   await page.locator('[data-action="insert.sheet"]').click();
-  await page.getByRole('menu').getByRole('menuitem', { name: /PDF…/ }).click();
 }
 
 const card = (page: Page) => page.locator('.card');
@@ -91,7 +91,7 @@ test.describe('"+" in the editor bar', () => {
       'more.open',
     ]);
     const plus = page.locator('[data-action="insert.sheet"]');
-    await expect(plus).toHaveAccessibleName('Hinzufügen');
+    await expect(plus).toHaveAccessibleName('PDF hinzufügen…');
     // "+" and ⋮ sit at the trailing edge: Wiederholen appearing moves neither.
     const before = await plus.boundingBox();
     const stage = await page.locator('.stage').boundingBox();
@@ -109,31 +109,25 @@ test.describe('"+" in the editor bar', () => {
     }
   });
 
-  test('"+" opens a menu with PDF…; Esc closes it and returns focus; I opens it too', async ({
+  // Round of 23 December 2026: a menu of one row cost a tap for every PDF.
+  test('"+" and I open the file dialog directly while a PDF is the one thing to add', async ({
     page,
   }) => {
     await newCourse(page);
+    await probe(page);
     const plus = page.locator('[data-action="insert.sheet"]');
+    await expect(plus).not.toHaveAttribute('aria-haspopup', /./);
+    await cancelNextDialog(page);
     await plus.click();
-    const menu = page.getByRole('menu');
-    await expect(menu.getByRole('menuitem')).toHaveText([/^\s*PDF…/]);
-    const { violations } = await new AxeBuilder({ page })
-      .include('[role="menu"]')
-      .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
-      .analyze();
-    expect(violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
-    await page.keyboard.press('Escape');
-    await expect(menu).toHaveCount(0);
-    await expect(plus).toBeFocused();
-    await page.locator('body').click({ position: { x: 5, y: 790 }, force: true });
+    await expect.poll(() => count(page, 'pdf.choose')).toBe(1);
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    await cancelNextDialog(page);
     await page.keyboard.press('i');
-    await expect(page.getByRole('menu')).toBeVisible();
+    await expect.poll(() => count(page, 'pdf.choose')).toBe(2);
+    await expect(page.getByRole('menu')).toHaveCount(0);
   });
 
-  test('on a phone "+" is ⋮ › Hinzufügen…, which opens the same menu', async ({
-    browser,
-    baseURL,
-  }) => {
+  test('on a phone "+" is ⋮ › PDF hinzufügen…', async ({ browser, baseURL }) => {
     const page = await browser.newPage({
       baseURL: baseURL ?? '',
       viewport: { width: 412, height: 915 },
@@ -141,16 +135,19 @@ test.describe('"+" in the editor bar', () => {
       locale: 'de-DE',
     });
     await newCourse(page);
+    await probe(page);
     await expect(page.locator('.bar [data-action="insert.sheet"]')).toHaveCount(0);
     await page.locator('[data-action="more.open"]').click();
-    await page.getByRole('menuitem', { name: /^Hinzufügen…/ }).click();
-    await expect(page.getByRole('menuitem', { name: /^PDF…/ })).toBeVisible();
+    await cancelNextDialog(page);
+    await page.getByRole('menuitem', { name: /^PDF hinzufügen…/ }).click();
+    await expect.poll(() => count(page, 'pdf.choose')).toBe(1);
+    await expect(page.getByRole('menu')).toHaveCount(0);
     await page.close();
   });
 });
 
 test.describe('importing into the editor', () => {
-  test('"+" › PDF… appends the slides; Öffnen shows the first, Rückgängig takes all back', async ({
+  test('"+" appends the slides; Öffnen shows the first, Rückgängig takes all back', async ({
     page,
   }) => {
     const errors: string[] = [];

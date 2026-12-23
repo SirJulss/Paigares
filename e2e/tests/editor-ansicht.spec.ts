@@ -44,7 +44,7 @@ for (const viewport of [
       const ids = await menu
         .locator('[data-action]')
         .evaluateAll((els) => els.map((el) => el.getAttribute('data-action')));
-      expect(ids.slice(0, 4)).toEqual(['view.pages', 'zoom.out', 'zoom.fit', 'zoom.in']);
+      expect(ids.slice(0, 4)).toEqual(['view.pages', 'zoom.out', 'zoom.in', 'zoom.fit']);
       await expect(menu.getByRole('menuitem', { name: /^Seitenübersicht/ })).toBeVisible();
       await expect(menu.getByRole('menuitem', { name: 'Verkleinern' })).toBeVisible();
       await expect(menu.getByRole('menuitem', { name: 'Seitenbreite' })).toBeVisible();

@@ -192,9 +192,10 @@ export const REGISTRY: readonly Action[] = [
     visibleWhen: canWrite,
   }),
   action({
-    // The "+" popover's PDF entry: the import of pdf-import.md, appended to this lecture.
+    // The PDF of "+": the import of pdf-import.md, appended to this lecture. While it is the only
+    // thing to add, "+" and its row in ⋮ run it directly, under this name (editor.md).
     id: 'insert.pdf',
-    label: both(m.insert_pdf, {}),
+    label: both(m.action_insert_pdf, {}),
     icon: 'file-input',
     scope: 'lecture',
     frequency: 'W',
