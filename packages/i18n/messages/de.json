@@ -53,7 +53,6 @@
   "action_lectures_newer": "Neuere zeigen",
   "action_lectures_older": "Ältere zeigen",
   "action_mark": "Markieren",
-  "action_model_download": "Modell laden",
   "action_more": "Mehr",
   "action_move_to_page": "Auf Seite verschieben…",
   "action_nav_back": "Zurück",
@@ -109,6 +108,7 @@
   "block_ink": "Handschrift dieses Blocks",
   "block_parse_error": "Diese Lesart lässt sich nicht setzen.",
   "block_reading": "wird gelesen",
+  "block_slide": "Folie {number}",
   "block_type_code": "Code",
   "block_type_definition": "Definition",
   "block_type_example": "Beispiel",
@@ -639,8 +639,9 @@
       }
     }
   ],
+  "typeset_model_command": "paigares models fetch --data <Datenordner>",
   "typeset_model_loading": "Das Modell wird geladen: {done} von {size}.",
-  "typeset_model_needed": "Zum Lesen braucht dieses Gerät ein Modell ({size}).",
+  "typeset_model_needed": "Zum Lesen braucht dieses Gerät ein Modell ({size}). Lade es im Terminal mit diesem Befehl:",
   "typeset_no_reader": "Kein Gerät liest deine Handschrift gerade. Die Blöcke warten.",
   "typeset_nothing_to_check": "Nichts mehr zu prüfen.",
   "typeset_server_offline": "Der Heimserver ist nicht erreichbar. Die Blöcke werden gelesen, sobald er antwortet.",

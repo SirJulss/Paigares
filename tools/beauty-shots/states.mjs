@@ -828,6 +828,35 @@ export const STATES = [
     },
   },
   {
+    // Two handwritten lines set as one paragraph, the second one expanded.
+    screen: 'latex-panel',
+    name: 'latex-panel-paragraph',
+    setup: async (page, size) => {
+      await openLecture(page);
+      await openPanel(page, size);
+      const line = page.locator('[data-key-scope="panel"] [data-line] + [data-line]').first();
+      await line.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+      await line.click();
+      await page.waitForTimeout(200);
+    },
+  },
+  {
+    // PDF slides as figures between the readings.
+    screen: 'latex-panel',
+    name: 'latex-panel-slides',
+    setup: async (page, size) => {
+      await openLecture(page);
+      await dropDeck(page, 3);
+      await page.locator('.toast').waitFor({ timeout: 15_000 });
+      await page.locator('.toast .close').click();
+      await openPanel(page, size);
+      const slide = page.locator('[data-key-scope="panel"] canvas.slide').first();
+      await slide.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+      await page.locator('[data-key-scope="panel"] canvas.slide[data-painted]').first().waitFor();
+      await page.waitForTimeout(400);
+    },
+  },
+  {
     screen: 'latex-panel',
     name: 'latex-panel-edit',
     setup: async (page, size) => {

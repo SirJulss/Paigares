@@ -412,15 +412,6 @@ export const REGISTRY: readonly Action[] = [
     visibleWhen: inEditor,
   }),
   action({
-    id: 'typeset.download',
-    label: both(m.action_model_download, {}),
-    scope: 'device',
-    frequency: 'R',
-    priority: 6,
-    placement: everywhere('context'),
-    visibleWhen: inEditor,
-  }),
-  action({
     id: 'typeset.reload',
     label: both(m.action_retry, {}),
     scope: 'lecture',

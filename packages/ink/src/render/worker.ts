@@ -49,6 +49,7 @@ async function run(): Promise<void> {
       for (const _ of render.paint(ctx, job)) {
         // A worker never pauses inside a job.
       }
+      job.picture?.close();
       const image = canvas.transferToImageBitmap();
       scope.postMessage({ type: 'painted', key, rev: painted, image }, [image]);
       await breathe();

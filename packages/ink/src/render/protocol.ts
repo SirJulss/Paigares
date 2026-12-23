@@ -37,6 +37,12 @@ export interface PaintJob {
   h: number;
   /** Paint only this page (a thumbnail), without the desk between pages. */
   page?: number;
+  /**
+   * The picture under the ink of `page`, brought along for this job alone: the renderer keeps
+   * the pictures of the pages near the view only. A copy goes to a worker, so the engine can ask
+   * again after a renderer change.
+   */
+  picture?: ImageBitmap;
 }
 
 /** Engine to renderer. Every message that changes what tiles show carries the new `rev`. */

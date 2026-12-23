@@ -71,6 +71,8 @@ export interface CannedReading {
   /** Confidence per token; one below 75 makes the reading uncertain. */
   tok_conf: number[];
   alts: Alt[];
+  /** The line goes on with the paragraph of the line before it (`Block.continues`). */
+  continues?: boolean;
 }
 
 const math = (tex: string, alts: string[] = []): CannedReading => ({
@@ -94,6 +96,12 @@ const text = (
   },
   tok_conf: [99, 97, 98, 99],
   alts: alts.map((t, i) => ({ text: t, conf: 28 - 8 * i })),
+});
+
+/** The next handwritten line of the paragraph before it. */
+const more = (pieces: (string | { tex: string })[]): CannedReading => ({
+  ...text('paragraph', pieces),
+  continues: true,
 });
 
 type Language = 'de' | 'en';
@@ -129,6 +137,8 @@ const READINGS: Readonly<Record<Language, readonly CannedReading[]>> = {
     ]),
     math('\\sum_{i=1}^{n} i = \\frac{n(n+1)}{2}', ['\\sum_{i=1}^{m} i = \\frac{n(n+1)}{2}']),
     text('remark', ['NEA und DEA erkennen dieselben Sprachen.']),
+    text('paragraph', ['Die Potenzmengenkonstruktion macht aus jedem NEA']),
+    more(['einen DEA, dessen Zustände Teilmengen von ', { tex: 'Q' }, ' sind.']),
   ],
   en: [
     text('heading', ['Finite automata']),
@@ -155,6 +165,8 @@ const READINGS: Readonly<Record<Language, readonly CannedReading[]>> = {
     ]),
     math('\\sum_{i=1}^{n} i = \\frac{n(n+1)}{2}', ['\\sum_{i=1}^{m} i = \\frac{n(n+1)}{2}']),
     text('remark', ['NFAs and DFAs recognise the same languages.']),
+    text('paragraph', ['The powerset construction turns every NFA into']),
+    more(['a DFA whose states are subsets of ', { tex: 'Q' }, '.']),
   ],
 };
 

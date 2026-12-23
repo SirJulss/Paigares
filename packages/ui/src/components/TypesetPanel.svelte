@@ -66,7 +66,9 @@
     blocksOfStrokes,
     checkList,
     correctable,
+    paragraphsOf,
     READ_AS,
+    slideOf,
     sourceOf,
     type Crop,
   } from '../lib/typeset';
@@ -144,6 +146,11 @@
     const fresh = remaining.filter((b) => !checkOrder.includes(idOf(b)));
     return [...kept, ...fresh];
   });
+  /**
+   * What the list shows: handwritten lines of one paragraph as one paragraph, and in the check
+   * list every reading for itself.
+   */
+  const paragraphs = $derived(checking ? shown.map((b) => [b]) : paragraphsOf(shown));
   const highlighted = $derived(
     lasso ? blocksOfStrokes(blocks, lasso.page, lasso.ids) : new Set<string>(),
   );
@@ -154,6 +161,13 @@
     if (checking && checkOrder.length === 0) checkOrder = remaining.map(idOf);
     if (!checking && checkOrder.length > 0) checkOrder = [];
   });
+
+  /** What a slide's picture depends on beside the slide: the ink of its page. */
+  const inkOf = (slide: Block) =>
+    blocks
+      .filter((b) => b.page === slide.page && b.region)
+      .map((b) => b.region)
+      .join(' ');
 
   // ----- loading -----
 
@@ -194,8 +208,19 @@
     return loading;
   }
 
-  /** Runs a write that changes the blocks without moving the block at the top of the view. */
+  /**
+   * Runs a write that changes the blocks without moving the block at the top of the view. A line
+   * that is confirmed joins its paragraph, and a button may go with the question it answered: the
+   * focus then goes to the block, so a keyboard keeps its place.
+   */
   async function anchored(write: () => void) {
+    const focused = document.activeElement;
+    const face =
+      focused && scroller?.contains(focused)
+        ? focused.closest('li')?.querySelector<HTMLElement>('button[data-block]')
+        : undefined;
+    const beside = paragraphs.find((p) => p[0]?.key === face?.dataset['block']);
+    const held = beside?.find((b) => idOf(b) === openId) ?? beside?.[0];
     const box = scroller?.getBoundingClientRect();
     const first = box
       ? [...(scroller?.querySelectorAll<HTMLElement>('[data-key]') ?? [])].find(
@@ -206,6 +231,10 @@
     const before = first?.getBoundingClientRect().top;
     write();
     await tick();
+    if (held && !focused?.isConnected) {
+      const now = blocks.find((b) => idOf(b) === idOf(held));
+      if (now) faceOf(now)?.focus({ preventScroll: true });
+    }
     if (!scroller || !key || before === undefined) return;
     const after = scroller
       .querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`)
@@ -215,6 +244,7 @@
 
   async function loadReader() {
     try {
+      await gate.up();
       const status = await app.core.call('reader.status', {});
       await gate.up();
       if (alive) reader = status;
@@ -228,7 +258,7 @@
     void loadReader();
     const stops = [
       app.core.events([{ topic: 'course', course }, { topic: 'reader' }], (event) => {
-        if (event.type === 'readings_changed' && event.section === section) void reload();
+        if (event.type === 'readings_changed' && event.section === section) readingsArrived();
         // New ink makes new blocks to read. A course change comes with every stroke, so the
         // document is read once the writing pauses, never between two strokes (the core's queue
         // belongs to the ink then).
@@ -244,10 +274,6 @@
       provide('block.previous', () => step(-1)),
       provide('block.edit', () => editFocused()),
       provide('typeset.settings', () => router.go({ name: 'settings' })),
-      provide('typeset.download', async () => {
-        await gate.up();
-        await app.core.call('reader.download', {}).catch(() => {});
-      }),
       provide('typeset.reload', () => {
         failed = false;
         void reload();
@@ -256,6 +282,7 @@
     return () => {
       alive = false;
       clearTimeout(pauseTimer);
+      clearTimeout(readingsTimer);
       stops.forEach((stop) => stop());
       onselect(undefined);
     };
@@ -274,11 +301,40 @@
     }, PAUSE_MS);
   }
 
+  /** How long the panel collects news of the reader before it reads the document again. */
+  const READINGS_MS = 200;
+  let readingsTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /**
+   * The reader tells every block it starts, reads or gives up on (docs/api/test3.md §4), so its
+   * events come in bursts: the first one opens a short wait, the others share its one reload. The
+   * wait never grows, so readings also show while the reader keeps working.
+   */
+  function readingsArrived() {
+    readingsTimer ??= setTimeout(() => {
+      readingsTimer = undefined;
+      void reload();
+    }, READINGS_MS);
+  }
+
+  /**
+   * Back in the window: the model may have been downloaded meanwhile, in a terminal. The core
+   * looks for it when it is asked (docs/api/test3.md §3).
+   */
+  function windowFocused() {
+    if (reader?.state === 'no_model' || reader?.state === 'off') void loadReader();
+  }
+
   // ----- linking with the page -----
 
   /** The block element of `b`, if it is shown. */
   function elementOf(b: Block): HTMLElement | null | undefined {
     return scroller?.querySelector<HTMLElement>(`[data-key="${CSS.escape(b.key)}"]`);
+  }
+
+  /** The button of the block or paragraph that shows `b`. */
+  function faceOf(b: Block): HTMLElement | null | undefined {
+    return elementOf(b)?.closest('li')?.querySelector<HTMLElement>('button[data-block]');
   }
 
   function scrollToBlock(b: Block) {
@@ -348,15 +404,16 @@
 
   /** J and K: the next or previous block, expanded and marked on the page. */
   function step(by: 1 | -1) {
-    const all = faces();
-    const at = all.indexOf(document.activeElement as HTMLElement);
-    const openAt = shown.findIndex((b) => idOf(b) === openId);
-    const from = at >= 0 ? at : openAt;
-    const next = Math.min(all.length - 1, Math.max(0, from + by));
+    const focused = (document.activeElement as HTMLElement | null)?.dataset['block'];
+    const lines = paragraphs.find((p) => p[0]?.key === focused);
+    const open = shown.find((b) => idOf(b) === openId);
+    // From the block with focus; inside a paragraph from its expanded line.
+    const from = lines && !(open && lines.includes(open)) ? lines[0] : open;
+    const next = Math.min(shown.length - 1, Math.max(0, (from ? shown.indexOf(from) : -1) + by));
     const b = shown[next];
     if (!b) return;
-    all[next]?.focus();
     if (idOf(b) !== openId) toggle(b);
+    faceOf(b)?.focus();
     scrollToBlock(b);
   }
 
@@ -544,7 +601,7 @@
     if (event.key === 'Escape' && open) {
       event.preventDefault();
       event.stopPropagation();
-      const face = elementOf(open)?.querySelector<HTMLElement>('button[data-block]');
+      const face = faceOf(open);
       toggle(open);
       face?.focus();
       return;
@@ -562,14 +619,21 @@
 
   // ----- the reader's row -----
 
-  const readerRow = $derived.by(() => {
+  interface ReaderRow {
+    text: string;
+    /** What to type in a terminal: the app does not download the model itself yet. */
+    command?: string;
+    action?: string;
+  }
+
+  const readerRow = $derived.by((): ReaderRow | undefined => {
     switch (reader?.state) {
       case 'off':
         return { text: m.typeset_no_reader(), action: 'typeset.settings' };
       case 'no_model':
         return {
           text: m.typeset_model_needed({ size: formatBytes(reader.size, locale) }),
-          action: 'typeset.download',
+          command: m.typeset_model_command(),
         };
       case 'downloading':
         return {
@@ -577,15 +641,16 @@
             done: formatBytes(reader.done, locale),
             size: formatBytes(reader.size, locale),
           }),
-          action: undefined,
         };
       case 'offline':
-        return { text: m.typeset_server_offline(), action: undefined };
+        return { text: m.typeset_server_offline() };
       default:
         return undefined;
     }
   });
 </script>
+
+<svelte:window onfocus={windowFocused} />
 
 <section
   class={['panel', mode]}
@@ -623,6 +688,7 @@
   {#if readerRow}
     <div class="status" role="status">
       <p>{readerRow.text}</p>
+      {#if readerRow.command}<code>{readerRow.command}</code>{/if}
       {#if readerRow.action}
         {@const action = actionById(readerRow.action)}
         <Button
@@ -693,21 +759,24 @@
           <p class="message done">{m.typeset_nothing_to_check()}</p>
         {/if}
         <ul class="blocks" aria-label={m.typeset_blocks_label()}>
-          {#each shown as block (block.key)}
+          {#each paragraphs as lines (lines[0]?.key)}
+            {@const open = lines.find((b) => idOf(b) === openId)}
+            {@const block = open ?? (lines[0] as Block)}
             {@const id = idOf(block)}
             <TypesetBlock
-              {block}
+              {lines}
+              {open}
               {locale}
               {gate}
               {crop}
               watch={nearby}
-              expanded={openId === id}
-              selected={highlighted.has(block.key)}
-              editing={editingId === id}
+              ink={slideOf(block) ? inkOf(block) : ''}
+              selected={highlighted}
+              editing={open !== undefined && editingId === id}
               canWrite={canWrite && correctable(block)}
               offer={offer?.id === id ? offer.count : 0}
               notice={notice?.id === id ? notice.text : undefined}
-              ontoggle={() => toggle(block)}
+              ontoggle={toggle}
               onalt={(text) => void pick(block, text)}
               onaccept={() => void accept(block)}
               onedit={() => (editingId = id)}
@@ -775,6 +844,17 @@
     background: var(--bg);
     color: var(--text);
     font: var(--type-secondary);
+  }
+
+  /* The command wraps inside the row and can be selected, to take it into a terminal. */
+  .status code {
+    max-width: 100%;
+    border-radius: var(--radius-paper);
+    padding: var(--space-4) var(--space-8);
+    background: var(--surface);
+    font: var(--type-code);
+    overflow-wrap: anywhere;
+    user-select: text;
   }
 
   .count {

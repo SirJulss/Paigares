@@ -74,7 +74,7 @@ describe('typeset.get', () => {
     expect(new Set(d.blocks.map((b) => b.status))).toEqual(new Set(['read', 'uncertain']));
     for (const b of d.blocks) {
       expect(b.content.kind === 'math' || b.content.kind === 'text').toBe(true);
-      expect(b.origin).toMatchObject({ model: 'qwen3.5-2b-q8_0', corrected: false });
+      expect(b.origin).toMatchObject({ model: 'qwen3-vl-2b-q4', corrected: false });
     }
   });
 
@@ -442,7 +442,7 @@ describe('the reader', () => {
     const { api, course, doc } = await demo();
     expect(await api.call('reader.status', {})).toEqual({
       state: 'ready',
-      model: 'qwen3.5-2b-q8_0',
+      model: 'qwen3-vl-2b-q4',
       server: false,
     });
     // Review of PR 49: the setting changed the reader's state without an event.
@@ -465,7 +465,7 @@ describe('the reader', () => {
 
   it.each([
     ['no-reader', { state: 'off' }],
-    ['no-model', { state: 'no_model', model: 'qwen3.5-2b-q8_0', size: 2_680_000_000 }],
+    ['no-model', { state: 'no_model', model: 'qwen3-vl-2b-q4', size: 1_552_463_168 }],
     ['reader-offline', { state: 'offline' }],
   ] as const)('%s: the blocks wait as ink', async (scenario, status) => {
     const { api, session, doc } = await demo(scenario);

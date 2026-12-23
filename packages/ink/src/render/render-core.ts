@@ -150,7 +150,7 @@ export class RenderCore {
     const oy = Math.round(job.y * job.scale);
     for (const page of pages) {
       drawPaper(ctx, themeOf(page), this.#paper, page, job.x, job.y, job.scale, job.w, job.h);
-      const image = this.#backdrops.get(page.page);
+      const image = job.picture ?? this.#backdrops.get(page.page);
       const at = page.backdrop;
       if (image && at) {
         // The picture over the paper and under all ink, on whole device pixels.
