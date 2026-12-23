@@ -86,7 +86,7 @@
   });
 </script>
 
-<span class={['wrap', { held, used }]} onpointerleave={() => (used = false)}>
+<span class={['wrap', { held, used }]}>
   <button
     bind:this={ref}
     type="button"
@@ -104,7 +104,10 @@
     }}
     onpointerup={() => press.up()}
     onpointercancel={() => press.cancel()}
-    onpointerleave={() => press.cancel()}
+    onpointerleave={() => {
+      press.cancel();
+      used = false;
+    }}
     oncontextmenu={(event) => {
       // A long touch opens no context menu; it shows the name.
       if (held || ('pointerType' in event && event.pointerType === 'touch')) {

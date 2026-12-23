@@ -220,7 +220,7 @@ Filled in after the round; evidence in `docs/reviews/pdf-import/<date>/`. Tier: 
 
 | Date | Loop | Tier (bar) | Minimalismus | Gesamtwirkung hell | Gesamtwirkung dunkel | Praktikabilität | Zu viel? | Result | Evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| | 1 | rare (8) | | | | | | | |
+| 23 December 2026 | 3 | rare (8) | 9 | 8 | 8 | 8 | Nein | pass (uncalibrated; rare tier, bar 8; open points become issues) | [docs/reviews/pdf-import/2026-12-23/](../reviews/pdf-import/2026-12-23/summary.md) |
 
 ## Changes to other specs
 

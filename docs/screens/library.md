@@ -5,7 +5,7 @@
 | Id | `library` |
 | Milestone | Test 1 (20 December 2026); the first-start state exists since the M0 scaffold |
 | Scope tier | v1 (plan, "Umfang": Kurs, Termin, Semester); Test 1 builds the course list and the first start |
-| Spec status | built; the official beauty round has not run |
+| Spec status | built; last beauty round 23 December 2026, all scores at the bar of 9 |
 | Depends on | none |
 
 ## Job
@@ -119,6 +119,7 @@ Budget row 5 (UI action p95 ≤ 100 ms): opening a course is one `course.get`. R
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 13 December 2026 | 3 | 8 (412x915) | 8 (412x915) | 8 (412x915) | 8 (1280x800) | Nein | blocked (frequent tier, bar 9, uncalibrated) | [docs/reviews/library/2026-12-13/](../reviews/library/2026-12-13/summary.md) |
 | 13 December 2026 (fresh round) | 3 | 8 (all viewports) | 8 (800x1280), 9 (others) | 8 (800x1280), 9 (others) | 8 (all viewports) | Nein | pass with the owner's written exception ([decision](../reviews/library/2026-12-13-2/decision.md)), frequent tier, uncalibrated | [docs/reviews/library/2026-12-13-2/](../reviews/library/2026-12-13-2/summary.md) |
+| 23 December 2026 | 3 | 9 | 9 | 9 | 9 | Nein | pass (uncalibrated) | [docs/reviews/library/2026-12-23/](../reviews/library/2026-12-23/summary.md) |
 
 ## Open questions
 

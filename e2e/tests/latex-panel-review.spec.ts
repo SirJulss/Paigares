@@ -536,6 +536,25 @@ test.describe('the second rating of 23 December 2026', () => {
     expect((await calls(page)).map((c) => c.op)).toContain('reading.correct_same');
   });
 
+  // On the phone the sheet covers the bar's undo: the decided entry itself is the way back.
+  test('a decided entry opens again and gives the replaced reading back', async ({ page }) => {
+    await page.setViewportSize({ width: 412, height: 915 });
+    await openLectureToCheck(page);
+    await openPanel(page);
+    await firstToCheck(page);
+    const choices = open(page).locator('[data-action="block.alt"]');
+    await expect(open(page).locator('.reading')).toContainText('3');
+    await expect(choices.filter({ hasText: '3) = q' })).toHaveCount(0);
+    await choices.first().click();
+    const decided = saidBy(page, '3 Lesarten korrigiert.');
+    await expect(decided).toHaveCount(1);
+    await page.waitForTimeout(700);
+    await decided.locator('button.face').click();
+    await expect(open(page).locator('.where')).toContainText('3×');
+    await choices.filter({ hasText: '3) = q' }).click();
+    await expect(decided).toHaveCount(1);
+  });
+
   test('a double tap decides one entry of the check list, not two', async ({ page }) => {
     const lecture = await openLectureToCheck(page);
     await openPanel(page);

@@ -282,7 +282,7 @@ Filled in after the round; evidence in `docs/reviews/latex-panel/<date>/`. Tier:
 
 | Date | Loop | Tier (bar) | Minimalismus | Gesamtwirkung hell | Gesamtwirkung dunkel | Praktikabilität | Zu viel? | Result | Evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| | 1 | frequent (9) | | | | | | | |
+| 23 December 2026 | 3 | frequent (9) | 8 to 9 | 8 | 8 | 8 | Nein | pass with a written exception ([decision](../reviews/latex-panel/2026-12-23/decision.md)), uncalibrated; open points become issues | [docs/reviews/latex-panel/2026-12-23/](../reviews/latex-panel/2026-12-23/summary.md) |
 
 ## Skills run
 
