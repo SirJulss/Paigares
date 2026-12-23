@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use paigares_doc::loro::LoroValue;
 use paigares_doc::notebook::{PageEntry, SectionEntry, TrashEntry};
 use paigares_doc::value::{id_key, map_set, to_value};
-use paigares_doc::{DocKind, key, library, new_page_at, notebook, private};
+use paigares_doc::{DocKind, key, library, new_page_at, notebook, page, private};
 use paigares_model::ops::{
     Applied, CourseCreate, CourseCreated, CourseRename, CourseSetPaper, CourseTrash, Event,
     IDS_MAX, InkDelta, Location, PageRev, PageTrash, Paper, PositionSet, Prefs, PrefsSet, Purged,
@@ -552,11 +552,48 @@ impl Engine {
         self.purge(None, &due)
     }
 
-    /// At the start: deletes documents no course of the library owns (an undone creation, with
-    /// the journal that could bring it back gone) and purges courses that are due.
+    /// Whether a page holds ink. A page that cannot be read counts as written: when in doubt it
+    /// stays.
+    pub(crate) fn has_ink(&mut self, page_id: DocId) -> bool {
+        let doc = match self.docs.get(&page_id) {
+            Some(loaded) => Ok(loaded.doc.clone()),
+            None => self.load_checked(page_id),
+        };
+        doc.map_or(true, |d| {
+            !paigares_doc::value::map_entries(&d, page::INK).is_empty()
+        })
+    }
+
+    /// Whether a leftover may be deleted: only this device ever wrote it, and it holds no ink
+    /// (a course: none of its pages here does). Ink is never deleted because nothing lists
+    /// its page: the entry may be gone because another device undid the creation of the
+    /// course, section or page without knowing of the ink, and before this rule the sweep took
+    /// the only copy of what was written (found by the sync property; plan, I4).
+    fn leftover(&mut self, doc: DocId) -> bool {
+        let Some(meta) = self.catalogue.get(&doc).copied() else {
+            return false;
+        };
+        let written = match meta.kind {
+            DocKind::Page => self.has_ink(doc),
+            DocKind::Notebook => {
+                let pages: Vec<DocId> = self
+                    .catalogue
+                    .values()
+                    .filter(|m| m.parent == Some(doc))
+                    .map(|m| m.id)
+                    .collect();
+                pages.into_iter().any(|p| self.has_ink(p))
+            }
+            DocKind::Library | DocKind::Private => true,
+        };
+        !written && self.only_mine(doc)
+    }
+
+    /// At the start: deletes empty documents no course of the library owns (an undone creation,
+    /// with the journal that could bring it back gone) and purges courses that are due.
     pub(crate) fn sweep_library(&mut self) -> Result<(), ApiError> {
         let lib = self.library()?;
-        let orphans: Vec<DocId> = self
+        let mut orphans: Vec<(bool, DocId)> = self
             .catalogue
             .values()
             .filter(|m| match m.kind {
@@ -564,11 +601,13 @@ impl Engine {
                 DocKind::Page => m.parent.is_none_or(|p| library::course(&lib, p).is_none()),
                 _ => false,
             })
-            .map(|m| m.id)
+            .map(|m| (m.kind == DocKind::Notebook, m.id))
             .collect();
-        for doc in orphans {
+        // Pages first: a course goes only when no page of it with ink is left here.
+        orphans.sort_unstable();
+        for (_, doc) in orphans {
             // A document from another device waits for its course to arrive by sync.
-            if self.only_mine(doc) {
+            if self.leftover(doc) {
                 self.delete_doc(doc);
             }
         }
@@ -583,8 +622,8 @@ impl Engine {
         self.purge(None, &due)
     }
 
-    /// On a course's first use in a run: deletes page documents its index does not list and
-    /// purges its sections and pages that are due.
+    /// On a course's first use in a run: deletes empty page documents its index does not list
+    /// and purges its sections and pages that are due.
     pub(crate) fn sweep_course(
         &mut self,
         course: DocId,
@@ -598,7 +637,7 @@ impl Engine {
             .collect();
         for doc in orphans {
             // A page from another device waits for its index entry to arrive by sync.
-            if self.only_mine(doc) {
+            if self.leftover(doc) {
                 self.delete_doc(doc);
             }
         }

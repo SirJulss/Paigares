@@ -233,6 +233,9 @@ pub struct Client {
     /// Documents the server rejected in this process, with the reason: they stay local until
     /// the app is updated (architecture §6.9).
     blocked: BTreeMap<DocId, String>,
+    /// Documents the device's library or a course lists and the device does not hold
+    /// ([`Client::want`]): joined on every connection until they are here.
+    wanted: BTreeSet<DocId>,
 }
 
 impl Client {
@@ -259,6 +262,7 @@ impl Client {
             waiting: BTreeSet::new(),
             no_room: BTreeSet::new(),
             blocked: BTreeMap::new(),
+            wanted: BTreeSet::new(),
         }
     }
 
@@ -371,7 +375,40 @@ impl Client {
                 return false;
             }
         }
+        // A document asked for because something lists it: the server has answered, and what
+        // it has of it is here (nothing, when the server does not have it either).
+        for doc in &self.wanted {
+            if self.blocked.contains_key(doc) || self.no_room.contains(doc) {
+                continue;
+            }
+            if store.version(*doc).is_some() {
+                continue;
+            }
+            match self.links.get(doc) {
+                Some(link) if link.joined => {
+                    if link.peer.as_ref().is_some_and(|peer| !peer.is_empty()) {
+                        return false;
+                    }
+                }
+                _ => return false,
+            }
+        }
         true
+    }
+
+    /// The device's library or one of its courses lists `doc`, and the device does not hold
+    /// it (it deleted its copy as a leftover, and another device brought the entry back): asks
+    /// the server for it, now and on every later connection until it is here.
+    pub fn want(&mut self, doc: DocId, store: &mut dyn Replicas, now: u64) -> Vec<Frame> {
+        if store.version(doc).is_some() {
+            self.wanted.remove(&doc);
+            return Vec::new();
+        }
+        self.wanted.insert(doc);
+        if self.phase != Phase::Open {
+            return Vec::new();
+        }
+        self.join(doc, store, now).into_iter().collect()
     }
 
     /// Joins `doc`, or queues it while [`JOIN_WINDOW`] joins are open or the server asked
@@ -474,6 +511,7 @@ impl Client {
     /// more, and the change round no longer waits for it to catch up, which it never would.
     /// A later change from another device joins it again.
     fn forget(&mut self, doc: DocId, store: &mut dyn Replicas) {
+        self.wanted.remove(&doc);
         self.links.remove(&doc);
         self.joining.remove(&doc);
         self.to_join.remove(&doc);
@@ -622,6 +660,10 @@ impl Client {
                 self.round = Some(round);
                 out.push(ask);
                 for doc in store.held() {
+                    out.extend(self.join(doc, store, now));
+                }
+                self.wanted.retain(|doc| store.version(*doc).is_none());
+                for doc in self.wanted.clone() {
                     out.extend(self.join(doc, store, now));
                 }
             }

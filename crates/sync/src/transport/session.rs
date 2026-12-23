@@ -67,6 +67,11 @@ pub trait Device: Replicas + Send + 'static {
     fn now_ms(&mut self) -> u64;
     /// Documents saved since the last call; asked after [`Link::changed`].
     fn take_changed(&mut self) -> Vec<DocId>;
+    /// Documents the device's library or courses list and the device does not hold, found
+    /// since the last call ([`Client::want`]).
+    fn take_missing(&mut self) -> Vec<DocId> {
+        Vec::new()
+    }
     /// The change cursor moved: persist it.
     fn cursor_moved(&mut self, cursor: Cursor);
     /// The connection's state changed.
@@ -394,6 +399,10 @@ impl<D: Device> Session<D> {
         let now = self.device.now_ms();
         // Frames waiting for the socket, and whether some were handed over but not flushed.
         let mut queue: VecDeque<Frame> = self.client.connect(now).into();
+        // Noted now, joined once the server has welcomed the device.
+        for doc in self.device.take_missing() {
+            queue.extend(self.client.want(doc, &mut self.device, now));
+        }
         let mut unflushed = false;
         // When the socket last took a frame while some waited.
         let mut progress = Instant::now();
@@ -458,6 +467,9 @@ impl<D: Device> Session<D> {
                         let mut frames = Vec::new();
                         for doc in self.device.take_changed() {
                             frames.extend(self.client.changed(doc, &mut self.device, now));
+                        }
+                        for doc in self.device.take_missing() {
+                            frames.extend(self.client.want(doc, &mut self.device, now));
                         }
                         frames
                     }
