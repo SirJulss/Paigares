@@ -139,12 +139,8 @@ struct Back {
 
 /// One write of an import to a key of a root map.
 struct MapWrite {
-    /// Who wrote it.
-    peer: u64,
-    /// Its place among that peer's ops.
-    counter: i32,
-    /// The change it came in (an index into the import's changes): one commit is never split
-    /// over two changes.
+    /// The change it came in (an index into the import's changes): it has one peer, and one
+    /// commit is never split over two changes.
     change: usize,
     map: String,
     key: String,
@@ -152,8 +148,8 @@ struct MapWrite {
     set: bool,
 }
 
-/// The writes to root maps that `main` got since `from` (an import). `None` when the history
-/// cannot be read.
+/// The writes to root maps that `main` got since `from` (an import), one change after the
+/// other, each in the order of its ops. `None` when the history cannot be read.
 fn map_writes(main: &LoroDoc, from: &VersionVector) -> Option<Vec<MapWrite>> {
     use paigares_doc::loro::{ContainerID, JsonMapOp, JsonOpContent};
     let json = main
@@ -173,8 +169,6 @@ fn map_writes(main: &LoroDoc, from: &VersionVector) -> Option<Vec<MapWrite>> {
                 JsonMapOp::Delete { key } => (key.clone(), false),
             };
             writes.push(MapWrite {
-                peer: c.id.peer,
-                counter: op.counter,
                 change,
                 map: name.to_string(),
                 key,
@@ -189,11 +183,13 @@ fn map_writes(main: &LoroDoc, from: &VersionVector) -> Option<Vec<MapWrite>> {
 /// the import holds no removal of the entry.
 ///
 /// A removal is judged by what the removing device did, never by this device's own trash:
-/// `purge` takes an entry out and then, in the same commit, its trash key (a page's own, or
-/// its lecture's when the lecture is purged), and has done so in every build. Undoing a
-/// creation removes the entry and no trash key after it. So a removal is "for good" when the
-/// same peer, in the same change, removes a trash key of the entry later on, without writing
-/// the entry again in between.
+/// `purge` takes an entry out and then, in the same commit, its trash key, and has done so in
+/// every build; when a lecture is purged, its pages go out first, then the lecture's entry and
+/// the lecture's trash key. Undoing a creation removes the entry and no trash key after it. So
+/// a removal is "for good" when the same peer, in the same change, removes the trash key of
+/// the entry while the entry is out, or, for a page, the trash key of its lecture while both
+/// are out. The lecture's trash key alone says nothing about a page: taking a lecture back
+/// from the trash removes that key too.
 ///
 /// Any such removal in the import keeps the entry gone, also when a removal by an undo comes
 /// later in Loro's order: its device did not know of the deletion. Everything else brings the
@@ -206,28 +202,30 @@ fn removed_in_trash(writes: &[MapWrite], back: &Back, kind: DocKind) -> Option<b
         DocKind::Library => library::TRASH,
         _ => notebook::TRASH,
     };
-    let is_entry = |w: &MapWrite| w.map == back.map && w.key == back.key;
-    let is_trash_key = |w: &MapWrite| {
-        w.map == trash && (w.key == back.key || back.section.as_ref() == Some(&w.key))
-    };
-    let mut removals = writes.iter().filter(|w| is_entry(w) && !w.set).peekable();
-    removals.peek()?;
-    let for_good = removals.any(|removal| {
-        let same_run = |w: &&MapWrite| {
-            w.peer == removal.peer && w.change == removal.change && w.counter > removal.counter
-        };
-        let written_again = writes
-            .iter()
-            .filter(same_run)
-            .filter(|w| is_entry(w) && w.set)
-            .map(|w| w.counter)
-            .min();
-        writes
-            .iter()
-            .filter(same_run)
-            .any(|w| is_trash_key(w) && !w.set && written_again.is_none_or(|at| w.counter < at))
-    });
-    Some(for_good)
+    let mut removed = false;
+    // The entry, and the lecture of a page, are out: as the peer's change goes along. `writes`
+    // holds one change after the other, each in the order of its ops.
+    let (mut entry_out, mut lecture_out) = (false, false);
+    let mut change = None;
+    for w in writes {
+        if change != Some(w.change) {
+            change = Some(w.change);
+            (entry_out, lecture_out) = (false, false);
+        }
+        if w.map == back.map && w.key == back.key {
+            entry_out = !w.set;
+            removed |= entry_out;
+        } else if w.map == notebook::SECTIONS && back.section.as_ref() == Some(&w.key) {
+            lecture_out = !w.set;
+        } else if w.map == trash && !w.set && entry_out {
+            let own = w.key == back.key;
+            let lecture = lecture_out && back.section.as_ref() == Some(&w.key);
+            if own || lecture {
+                return Some(true);
+            }
+        }
+    }
+    removed.then_some(false)
 }
 
 impl Engine {
