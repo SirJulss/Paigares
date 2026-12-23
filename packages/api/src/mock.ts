@@ -395,6 +395,8 @@ export class MockBackend implements Backend {
   /** PDFs `pdf.import` can read, by path, and the stored blobs. */
   /** Granted files by token, oldest first (insertion order). */
   readonly #grants = new Map<string, MockFile>();
+  /** The pages `pdf.import` made (the core knows them by their derived ids). */
+  #slidePages = new Set<DocId>();
   /** What the next `pdf.choose` answers (`chooseNext`); else the scenario's file. */
   #nextChoice: MockFile | 'cancel' | undefined;
   readonly #blobs = new Map<string, Uint8Array>();
@@ -517,9 +519,9 @@ export class MockBackend implements Backend {
 
   async call<K extends OpName>(name: K, args: Req<K>): Promise<Res<K>> {
     if (this.#latency > 0) await new Promise((r) => setTimeout(r, this.#latency));
-    // The slow deck of the `pdf` scenario: every read and the import itself take their time, so
+    // The slow deck of the `pdf` scenario: every read and the copy of the file take their time, so
     // the progress card shows (pdf-import.md, "States").
-    const slow = this.#scenario === 'pdf' ? { 'pdf.read': 400, 'pdf.import': 1500 } : {};
+    const slow = this.#scenario === 'pdf' ? { 'pdf.read': 400, 'pdf.store': 1500 } : {};
     const wait = (slow as Partial<Record<string, number>>)[name] ?? 0;
     if (wait > 0) await new Promise((r) => setTimeout(r, wait));
     if (!(name in OPS)) {
@@ -893,6 +895,53 @@ export class MockBackend implements Backend {
       const start = Math.min(offset, bytes.length);
       return bytes.slice(start, Math.min(bytes.length, start + Math.min(len, BLOB_READ_MAX)));
     },
+    'pdf.store': ({ token }) => {
+      // The copy is where a full disk shows.
+      if (this.#scenario === 'pdf-savefail') throw fail('storage_full', 'error.storage_full');
+      const file = this.#granted(token);
+      const blob = standInHash(file.bytes);
+      this.#blobs.set(blob, file.bytes);
+      return { blob };
+    },
+    'pdf.remove': ({ session, course, section, blob, lecture }) => {
+      const s = this.#session(session);
+      const sec = this.#liveSection(course, section);
+      const live = this.#livePages(section);
+      const empty = (p: PageRow) => (this.#ink.get(p.id)?.size ?? 0) === 0;
+      const showing = live.filter((p) => p.background?.blob === blob);
+      if (showing.length === 0) {
+        return { trashed: [], kept: [], lecture_trashed: false, undo: undoState(s) };
+      }
+      const now = this.#now();
+      const whole =
+        lecture && live.every((p) => empty(p) && (!p.background || p.background.blob === blob));
+      if (whole) {
+        this.#tx(session, true, (put) => put('section', section, { ...sec, trashed_at: now }));
+        return { trashed: [], kept: [], lecture_trashed: true, undo: undoState(s) };
+      }
+      // As the core: a page the import made and nobody wrote on goes, any other only loses
+      // the slide behind it.
+      const trashed = showing.filter((p) => this.#slidePages.has(p.id) && empty(p));
+      const kept = showing.filter((p) => !trashed.includes(p));
+      const left = live.map((p) => p.id);
+      this.#tx(session, true, (put) => {
+        for (const p of trashed) {
+          const at = left.indexOf(p.id);
+          left.splice(at, 1);
+          put('page', p.id, { ...p, trashed_at: now, trashed_number: at + 1 });
+        }
+        for (const p of kept) {
+          const { background: _, ...plain } = p;
+          put('page', p.id, plain);
+        }
+      });
+      return {
+        trashed: trashed.map((p) => p.id),
+        kept: kept.map((p) => p.id),
+        lecture_trashed: false,
+        undo: undoState(s),
+      };
+    },
     'pdf.import': ({ session, course, section, new_lecture, token, pages: sizes }) => {
       const s = this.#session(session);
       if (this.#scenario === 'pdf-savefail') throw fail('storage_full', 'error.storage_full');
@@ -929,6 +978,7 @@ export class MockBackend implements Backend {
           pdf_pages: backgrounds.length,
           pages: showing.map((p) => p.id),
           created: 0,
+          already: true,
           undo: undoState(s),
         };
       }
@@ -969,10 +1019,18 @@ export class MockBackend implements Backend {
           order += 1;
           put('page', id, { ...this.#newPage(id, course, section, order, now), background: bg });
           pages.push(id);
+          this.#slidePages.add(id);
           created += 1;
         }
       });
-      return { blob: pdf.blob, pdf_pages: backgrounds.length, pages, created, undo: undoState(s) };
+      return {
+        blob: pdf.blob,
+        pdf_pages: backgrounds.length,
+        pages,
+        created,
+        already: false,
+        undo: undoState(s),
+      };
     },
     'blob.read': ({ blob, offset, len }) => {
       const bytes = this.#blobs.get(blob);

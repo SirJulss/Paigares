@@ -476,8 +476,9 @@ impl Core {
     /// for moments (`pdf.read`, `pdf.import`), or waits for the person in a dialog
     /// (`pdf.choose`). [`CoreHandle`] runs these off the core's queue.
     pub fn runs_alone(request: &Request) -> bool {
-        use paigares_model::pdf::{PdfImport, PdfRead};
+        use paigares_model::pdf::{PdfImport, PdfRead, PdfStore};
         request.name == PdfImport::NAME
+            || request.name == PdfStore::NAME
             || request.name == PdfRead::NAME
             || Self::waits_for_person(request)
             || Self::waits_for_network(request)
@@ -517,7 +518,14 @@ impl Core {
         self.engine().exports.slide_wait = Some(wait);
     }
 
-    /// Whether a `pdf.import` runs now; another one is refused at once.
+    /// Whether a call copies a file into the blob store (`pdf.store`, `pdf.import`):
+    /// [`CoreHandle`] gives it a thread of its own, one at a time.
+    pub fn copies_a_file(request: &Request) -> bool {
+        use paigares_model::pdf::{PdfImport, PdfStore};
+        request.name == PdfImport::NAME || request.name == PdfStore::NAME
+    }
+
+    /// Whether a `pdf.import` or a `pdf.store` runs now; another one is refused at once.
     pub fn import_running(&self) -> bool {
         self.importing.load(std::sync::atomic::Ordering::SeqCst)
     }
@@ -538,6 +546,9 @@ impl Core {
             "export.choose" => self.export_choose(request),
             name if name == <paigares_model::pdf::PdfRead as Operation>::NAME => {
                 self.pdf_read(request)
+            }
+            name if name == <paigares_model::pdf::PdfStore as Operation>::NAME => {
+                self.pdf_store(request)
             }
             _ => self.pdf_import(request),
         }
@@ -572,37 +583,77 @@ impl Core {
         Ok(Reply::Bytes(bytes))
     }
 
-    /// `pdf.import` in three parts: check and mark the grant busy (engine), copy the file into
-    /// the blob store (no engine, a fixed buffer), write the pages (engine, one step). One
-    /// import at a time: another one meanwhile is refused at once. See `engine/pdf.rs`.
-    fn pdf_import(&self, request: &Request) -> Result<Reply, ApiError> {
-        use paigares_model::pdf::PdfImport;
+    /// Takes the one place an import or a copy has; `None` while another one runs.
+    fn import_slot(&self) -> Option<impl Drop + '_> {
         use std::sync::atomic::Ordering;
-        let name = PdfImport::NAME;
-        let args: PdfImport = Self::args(request)?;
-        let owner = request.owner.as_deref();
-        if self
-            .importing
-            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-            .is_err()
-        {
-            return Err(ApiError::new(ErrorCode::Conflict).with_key("error.pdf_import_running"));
-        }
         struct Running<'a>(&'a std::sync::atomic::AtomicBool);
         impl Drop for Running<'_> {
             fn drop(&mut self) {
                 self.0.store(false, Ordering::SeqCst);
             }
         }
-        let _running = Running(&self.importing);
-        let (opened, sink) =
-            self.alone(name, |e| Ok((e.pdf_check(&args, owner)?, e.blob_sink())))?;
-        let done = sink
+        self.importing
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .ok()
+            .map(|_| Running(&self.importing))
+    }
+
+    /// `pdf.store`: the copy of an import ahead of it. Marks the grant busy (engine), copies
+    /// the file into the blob store (no engine, a fixed buffer), notes the blob in the grant
+    /// (engine). Nothing a stroke needs is held while the file is copied, hashed and synced.
+    fn pdf_store(&self, request: &Request) -> Result<Reply, ApiError> {
+        use paigares_model::pdf::{PdfStore, PdfStored};
+        let name = PdfStore::NAME;
+        let args: PdfStore = Self::args(request)?;
+        let owner = request.owner.as_deref();
+        let Some(_running) = self.import_slot() else {
+            return Err(ApiError::new(ErrorCode::Conflict).with_key("error.pdf_import_running"));
+        };
+        let (opened, sink) = self.alone(name, |e| {
+            Ok((e.pdf_store_check(&args.token, owner)?, e.blob_sink()))
+        })?;
+        let copied = sink
             .ok_or_else(|| {
                 ApiError::new(ErrorCode::NotImplemented).with_key("error.not_implemented")
             })
-            .and_then(|sink| engine::copy_pdf(&opened, sink.as_ref()))
-            .and_then(|blob| self.alone(name, |e| e.pdf_commit(&args, owner, blob)));
+            .and_then(|sink| engine::copy_pdf(&opened, sink.as_ref()));
+        let stored = self.alone(name, |e| {
+            match &copied {
+                Ok(blob) => e.pdf_stored(&args.token, *blob),
+                Err(_) => e.pdf_unbusy(&args.token),
+            }
+            Ok(())
+        });
+        let blob = copied?;
+        stored?;
+        serde_json::to_value(PdfStored { blob })
+            .map(Reply::Json)
+            .map_err(engine::internal)
+    }
+
+    /// `pdf.import` in three parts: check and mark the grant busy (engine), copy the file into
+    /// the blob store (no engine, a fixed buffer), write the pages (engine, one step). A file
+    /// `pdf.store` copied is not copied again. One import at a time: another one meanwhile is
+    /// refused at once. See `engine/pdf.rs`.
+    fn pdf_import(&self, request: &Request) -> Result<Reply, ApiError> {
+        use paigares_model::pdf::PdfImport;
+        let name = PdfImport::NAME;
+        let args: PdfImport = Self::args(request)?;
+        let owner = request.owner.as_deref();
+        let Some(_running) = self.import_slot() else {
+            return Err(ApiError::new(ErrorCode::Conflict).with_key("error.pdf_import_running"));
+        };
+        let ((opened, stored), sink) =
+            self.alone(name, |e| Ok((e.pdf_check(&args, owner)?, e.blob_sink())))?;
+        let blob = match stored {
+            Some(blob) => Ok(blob),
+            None => sink
+                .ok_or_else(|| {
+                    ApiError::new(ErrorCode::NotImplemented).with_key("error.not_implemented")
+                })
+                .and_then(|sink| engine::copy_pdf(&opened, sink.as_ref())),
+        };
+        let done = blob.and_then(|blob| self.alone(name, |e| e.pdf_commit(&args, owner, blob)));
         let done = match done {
             Ok(done) => done,
             Err(e) => {

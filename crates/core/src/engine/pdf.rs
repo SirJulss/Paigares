@@ -14,6 +14,12 @@
 //! writes the pages in one step. A refused import stores nothing; a crash or a lecture that went
 //! to the trash between the copy and the commit leaves an unused blob, which the blob GC
 //! (architecture §5.2) collects.
+//!
+//! The window does the copy ahead with `pdf.store` (`Core::pdf_store`: [`Engine::pdf_store_check`],
+//! [`copy_pdf`], [`Engine::pdf_stored`]), so that no stroke waits behind it: the grant remembers
+//! its blob, and the `pdf.import` that follows is only the check and the commit. What the
+//! lecture looks like (which page is its blank first page) is read in the commit, never before
+//! the copy. `pdf.remove` ([`Engine::pdf_remove`]) takes slides back without the person's pages.
 
 use std::collections::VecDeque;
 use std::io::{Read, Seek, SeekFrom};
@@ -25,11 +31,12 @@ use paigares_doc::{DocKind, key, notebook, page};
 use paigares_model::ops::{Event, PageBackground, first_page_id};
 use paigares_model::pdf::{
     BLOB_READ_MAX, BlobRead, FILE_GRANTS_MAX, FileToken, PDF_BYTES_MAX, PdfFileInfo, PdfImport,
-    PdfImported, PdfRead, pdf_page_id, slide_backgrounds,
+    PdfImported, PdfRead, PdfRemove, PdfRemoved, pdf_page_id, slide_backgrounds,
 };
 use paigares_model::wire::Binary;
 use paigares_model::{ApiError, DocId, ErrorCode, Hash, SectionId, SectionKind};
 
+use super::write::value;
 use super::{Engine, fail, internal, storage};
 use crate::backing::BlobSink;
 use crate::journal::Slot;
@@ -60,8 +67,10 @@ pub(crate) struct Grant {
     token: FileToken,
     window: String,
     file: DroppedFile,
-    /// An import of it is running (between `pdf_check` and its end).
+    /// An import or a copy of it is running (between `pdf_check` and its end).
     busy: bool,
+    /// The blob `pdf.store` copied it to: the import that follows does not copy again.
+    stored: Option<Hash>,
 }
 
 /// The granted files, oldest first.
@@ -257,6 +266,7 @@ impl Engine {
             window: window.to_owned(),
             file,
             busy: false,
+            stored: None,
         });
         while self.grants.len() > FILE_GRANTS_MAX {
             match self.grants.iter().position(|g| !g.busy) {
@@ -325,11 +335,14 @@ impl Engine {
     /// The first part of `pdf.import`: everything that can be checked before the file is
     /// copied, so a refused import stores nothing. Marks the grant busy, so no second import
     /// copies it; [`Engine::pdf_unbusy`] or the commit end that.
+    ///
+    /// Answers the file and, when `pdf.store` copied it already and the blob is still there, its
+    /// blob: then nothing is left to copy.
     pub(crate) fn pdf_check(
         &mut self,
         a: &PdfImport,
         owner: Option<&str>,
-    ) -> Result<Arc<Opened>, ApiError> {
+    ) -> Result<(Arc<Opened>, Option<Hash>), ApiError> {
         self.session(a.session)?;
         slide_backgrounds(Hash::of(b""), &a.pages).map_err(page_error)?;
         if !(a.new_lecture && self.section_missing(a.course, a.section)?) {
@@ -337,8 +350,34 @@ impl Engine {
         }
         let grant = self.grant(&a.token, owner)?;
         let opened = Self::opened(grant)?;
+        let stored = grant.stored;
+        let stored = match stored {
+            Some(blob) if self.backing.blob_has(&blob).map_err(storage)? => Some(blob),
+            _ => None,
+        };
+        self.grant(&a.token, owner)?.busy = true;
+        Ok((opened, stored))
+    }
+
+    /// The first part of `pdf.store`: the granted file, marked busy until [`Engine::pdf_stored`]
+    /// or [`Engine::pdf_unbusy`].
+    pub(crate) fn pdf_store_check(
+        &mut self,
+        token: &str,
+        owner: Option<&str>,
+    ) -> Result<Arc<Opened>, ApiError> {
+        let grant = self.grant(token, owner)?;
+        let opened = Self::opened(grant)?;
         grant.busy = true;
         Ok(opened)
+    }
+
+    /// The end of `pdf.store`: the grant remembers its blob and can be imported.
+    pub(crate) fn pdf_stored(&mut self, token: &str, blob: Hash) {
+        if let Some(g) = self.grants.iter_mut().find(|g| g.token == token) {
+            g.busy = false;
+            g.stored = Some(blob);
+        }
     }
 
     /// Ends a failed import: its grant can be imported again.
@@ -384,6 +423,7 @@ impl Engine {
                 pdf_pages,
                 pages: showing,
                 created: 0,
+                already: true,
                 undo: self.undo_state(a.session),
             });
         }
@@ -460,6 +500,98 @@ impl Engine {
             pdf_pages,
             pages: plan.into_iter().map(|(id, _, _)| id).collect(),
             created,
+            already: false,
+            undo: self.undo_state(a.session),
+        })
+    }
+
+    /// `pdf.remove`: the slides of `blob` leave the lecture in one step. A page the import made
+    /// and that holds no ink goes to the trash; any other page only loses its background.
+    pub(crate) fn pdf_remove(&mut self, a: PdfRemove) -> Result<PdfRemoved, ApiError> {
+        self.session(a.session)?;
+        let (nb, _) = self.live_section(a.course, a.section)?;
+        let live = Self::live_pages(&nb, a.section);
+        let empty = |e: &Engine, id: &DocId| e.catalogue.get(id).is_none_or(|m| m.strokes == 0);
+        let slide = |id: DocId| notebook::background(&nb, id).filter(|bg| bg.blob == a.blob);
+        let showing: Vec<(DocId, PageBackground)> = live
+            .iter()
+            .filter_map(|(id, _)| slide(*id).map(|bg| (*id, bg)))
+            .collect();
+        if showing.is_empty() {
+            return Ok(PdfRemoved {
+                trashed: Vec::new(),
+                kept: Vec::new(),
+                lecture_trashed: false,
+                undo: self.undo_state(a.session),
+            });
+        }
+        let now = self.env.now_ms();
+        // The lecture the import made, with nothing in it but empty pages and empty slides.
+        let whole = a.lecture
+            && live.iter().all(|(id, _)| {
+                empty(self, id) && notebook::background(&nb, *id).is_none_or(|bg| bg.blob == a.blob)
+            });
+        if whole {
+            let entry = notebook::TrashEntry { at: now, n: None };
+            self.step(a.session, |e, txn| {
+                e.set(
+                    txn,
+                    slot(a.course, notebook::TRASH, id_key(a.section.0)),
+                    Some(value(&entry)?),
+                )
+            })?;
+            return Ok(PdfRemoved {
+                trashed: Vec::new(),
+                kept: Vec::new(),
+                lecture_trashed: true,
+                undo: self.undo_state(a.session),
+            });
+        }
+        let mut trashed = Vec::new();
+        let mut kept = Vec::new();
+        for (id, bg) in &showing {
+            if *id == pdf_page_id(a.section, &a.blob, bg.page) && empty(self, id) {
+                trashed.push(*id);
+            } else {
+                kept.push(*id);
+            }
+        }
+        // The number a page had among the live pages when it went, as `page.trash` notes it.
+        let mut left: Vec<DocId> = live.iter().map(|(id, _)| *id).collect();
+        let mut entries = Vec::with_capacity(trashed.len());
+        for id in &trashed {
+            let at = left.iter().position(|p| p == id).unwrap_or(0);
+            left.remove(at);
+            entries.push((
+                *id,
+                notebook::TrashEntry {
+                    at: now,
+                    n: Some(at as u32 + 1),
+                },
+            ));
+        }
+        self.step(a.session, |e, txn| {
+            for (id, entry) in &entries {
+                e.set(
+                    txn,
+                    slot(a.course, notebook::TRASH, id_key(id.0)),
+                    Some(value(entry)?),
+                )?;
+            }
+            for id in &kept {
+                e.set(txn, slot(*id, key::META, page::BG), None)?;
+                e.set(
+                    txn,
+                    slot(a.course, notebook::BACKGROUNDS, id_key(id.0)),
+                    None,
+                )?;
+            }
+            Ok(())
+        })?;
+        Ok(PdfRemoved {
+            trashed,
+            kept,
+            lecture_trashed: false,
             undo: self.undo_state(a.session),
         })
     }
