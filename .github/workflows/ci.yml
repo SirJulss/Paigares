@@ -275,8 +275,13 @@ jobs:
           PR_BODY: ${{ github.event.pull_request.body }}
         run: bash .github/scripts/regression-proof.sh
 
+  # One job per browser, side by side: the suite in both on one runner took most of the lane's time.
   pr-e2e:
-    name: pr-e2e
+    name: pr-e2e (${{ matrix.browser }})
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ github.event_name == 'pull_request' && 15 || 30 }}
     outputs:
@@ -290,10 +295,6 @@ jobs:
       - id: gate
         name: Paths
         run: bash .github/scripts/changed.sh pr-e2e
-
-      - id: image
-        name: Paths of the server image
-        run: bash .github/scripts/changed.sh image
 
       # The UI build and the ink bench compile crates/ink/wasm (packages/ink/scripts/build-wasm.mjs).
       - name: Rust toolchain with wasm32 (for the ink engine in the UI build)
@@ -325,11 +326,11 @@ jobs:
         if: steps.gate.outputs.run == 'true'
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+          key: playwright-${{ runner.os }}-${{ matrix.browser }}-${{ steps.playwright.outputs.version }}
 
-      - name: Browsers (Chromium, WebKit)
+      - name: Browser
         if: steps.gate.outputs.run == 'true'
-        run: pnpm --filter @paigares/e2e exec playwright install --with-deps chromium webkit
+        run: pnpm --filter @paigares/e2e exec playwright install --with-deps ${{ matrix.browser }}
 
       # The UI imports the ink engine's WASM module, a build product that is not committed. The UI
       # build makes it too, but here it is built first, outside the web server's start timeout.
@@ -337,30 +338,47 @@ jobs:
         if: steps.gate.outputs.run == 'true'
         run: pnpm --filter @paigares/ink build
 
-      - name: End-to-end tests (Chromium, WebKit)
+      - name: End-to-end tests
         if: steps.gate.outputs.run == 'true'
-        run: pnpm run e2e
+        run: pnpm run e2e --project=${{ matrix.browser }}
 
       # Budget rows 1, 2 and 12 of the ink engine in Chromium (packages/ink/bench), alone on the
       # runner after the e2e tests. It uses the Chromium installed above (same Playwright version).
       - name: Ink engine bench (rows 1, 2 and 12)
-        if: steps.gate.outputs.run == 'true'
+        if: steps.gate.outputs.run == 'true' && matrix.browser == 'chromium'
         run: pnpm --filter @paigares/ink bench
 
       - name: Keep the Playwright report
         if: failure() && steps.gate.outputs.run == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.browser }}
           path: |
             e2e/playwright-report/
             e2e/test-results/
           retention-days: 14
           if-no-files-found: ignore
 
-      # Only when deploy/Dockerfile or its helpers change; the lab builds the image every night.
+  # Only when deploy/Dockerfile, its helpers or this file change; the lab builds the image every
+  # night.
+  server-image:
+    name: server-image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      ran: ${{ steps.gate.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - id: gate
+        name: Paths
+        run: bash .github/scripts/changed.sh image
+
       - name: Server image builds and reports healthy
-        if: steps.image.outputs.run == 'true'
+        if: steps.gate.outputs.run == 'true'
         run: |
           docker build -f deploy/Dockerfile -t paigares:ci .
           docker run -d --name paigares-ci paigares:ci
@@ -374,7 +392,7 @@ jobs:
           docker image ls paigares:ci --format 'Image size: {{.Size}}'
 
       - name: Server log
-        if: failure() && steps.image.outputs.run == 'true'
+        if: failure() && steps.gate.outputs.run == 'true'
         run: docker logs paigares-ci || true
 
   desktop:
@@ -382,7 +400,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest, macos-latest]
+        # Intel: the Apple silicon runners had no capacity on 23 December 2026, and a job without a
+        # runner after 15 minutes counts as cancelled. The release build stays on `macos-latest`.
+        os: [ubuntu-24.04, windows-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     # 40 minutes on a pull request: a changed Cargo.lock builds its new crates without the cache
     # of main (Typst on Windows and macOS takes more than 20 minutes).
@@ -654,7 +674,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [pr-fast, pr-e2e, desktop, android]
+    needs: [pr-fast, pr-e2e, server-image, desktop, android]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

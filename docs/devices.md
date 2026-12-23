@@ -11,7 +11,7 @@ The devices R1 to R8 that budgets and acceptance runs refer to (plan, "Geräte u
 | R3 | An Android tablet with an active pen | Writing on Android | Camera latency at its refresh rate, S Pen button, palm rejection, edge gestures | The owner borrows one for SP-INK-ANDROID, the M1 exit and the release |
 | R4 | A 4 GB Android: an emulator on R7, plus a real 4 GB phone if there is one | Memory budget, low-memory kills, renderer loss | Nightly emulator suite (API 29 up to the current API) | Only the emulator |
 | R5 | A Windows device with a pen | WebView2 with Delegated Ink Trail or `desynchronized` | Camera latency, pen buttons, forced colours | The owner borrows one for SP-INK-ANDROID and the release; in between, CI runners check that it works |
-| R6 | macOS, mouse only, in CI | Build and mouse smoke test | `macos-latest` runner with WebdriverIO | – |
+| R6 | macOS, mouse only, in CI | Build and mouse smoke test | `macos-15-intel` runner with WebdriverIO | – |
 | R7 | The owner's home server, also the lab | Sync server, mode (a) worker, nightly lab | Recognition budget (row 10, assumes ≥ 8 threads), soak runs, emulators | –; with fewer than 8 threads, row 10 needs a GPU or R1 as the worker (ADR-0012) |
 | R8 | An iPad with Pencil through the web UI | Browser target | Pen in Safari (SP-IPAD) | Playwright with WebKit stands in |
 
