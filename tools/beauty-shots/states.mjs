@@ -11,7 +11,8 @@ const BOGUS = '00000000000000000000000000';
 async function openCourse(page, which = 0) {
   if (which instanceof RegExp) await page.getByRole('link', { name: which }).first().click();
   else await page.locator('.screen-row').nth(which).click();
-  await page.locator('[data-action="lecture.start"]').first().waitFor();
+  // The header is there before the course is; its sheets are not.
+  await page.locator('[data-thumb]:not([data-thumb="loading"])').first().waitFor();
 }
 
 /** The demo course with one lecture and no ink (packages/api/src/demo.ts). */
@@ -161,6 +162,29 @@ async function openExport(page) {
   await page.waitForTimeout(400);
 }
 
+/** The course after a lecture was started today: its main action is Weiterschreiben. */
+async function courseToday(page) {
+  await blankLecture(page);
+  await page.locator('[data-action="nav.back"]').click();
+  await page.locator('[data-action="lecture.continue"]').waitFor();
+  await thumbsPainted(page);
+}
+
+/** Holds back the core's answer to `op` for `ms`, so a job runs long enough for a shot. */
+async function slowCall(page, op, ms) {
+  await page.evaluate(
+    ([name, wait]) => {
+      const mock = globalThis.paigaresMock;
+      const call = mock.call.bind(mock);
+      mock.call = async (o, args) => {
+        if (o === name) await new Promise((resolve) => setTimeout(resolve, wait));
+        return call(o, args);
+      };
+    },
+    [op, ms],
+  );
+}
+
 /** A lecture without ink: Mitschreiben in the first course. */
 async function blankLecture(page) {
   await openCourse(page);
@@ -207,6 +231,26 @@ export const STATES = [
     setup: async (page) => {
       await page.locator('[data-action="more.open"]').click();
       await page.locator('[role="menu"] [data-action="course.create"]').click();
+    },
+  },
+  {
+    // Kurs anlegen with an empty name: the message under the field.
+    screen: 'library',
+    name: 'library-create-invalid',
+    setup: async (page) => {
+      await page.locator('[data-action="more.open"]').click();
+      await page.locator('[role="menu"] [data-action="course.create"]').click();
+      await page.locator('form.create input').press('Enter');
+      await page.locator('form.create .error').waitFor();
+    },
+  },
+  {
+    // A PDF held over the list: the page is dimmed and the label says what comes next.
+    screen: 'library',
+    name: 'library-drop',
+    setup: async (page) => {
+      await page.locator('.screen-row').first().waitFor();
+      await hoverFile(page);
     },
   },
   {
@@ -284,6 +328,20 @@ export const STATES = [
     },
   },
   {
+    // The newest lecture is from today: Weiterschreiben, and Neue Vorlesung in ⋮.
+    screen: 'course',
+    name: 'course-today',
+    setup: courseToday,
+  },
+  {
+    screen: 'course',
+    name: 'course-today-menu',
+    setup: async (page) => {
+      await courseToday(page);
+      await page.locator('[data-action="more.open"]').click();
+    },
+  },
+  {
     screen: 'course',
     name: 'course-rename',
     setup: async (page) => {
@@ -325,7 +383,7 @@ export const STATES = [
       await openLecture(page, ONE_LECTURE);
       await page.locator('[data-action="more.open"]').click();
       await page.locator('[role="menu"] [data-action="lecture.trash"]').click();
-      await page.locator('[data-action="lecture.start"]').first().waitFor();
+      await page.locator('main .empty').waitFor();
       await page.locator('[data-action="more.open"]').focus();
     },
   },
@@ -529,7 +587,7 @@ export const STATES = [
     setup: async (page) => {
       await page.locator('.screen-row').first().waitFor();
       await dropDeck(page, 30);
-      await page.locator('.card [role="listbox"]').waitFor({ timeout: 15_000 });
+      await page.locator('.chooser [role="listbox"]').waitFor({ timeout: 15_000 });
     },
   },
   {
@@ -545,6 +603,47 @@ export const STATES = [
       await page
         .locator('.card', { hasText: /(Seite|Page) \d+ (von|of) 30/ })
         .waitFor({ timeout: 20_000 });
+    },
+  },
+  {
+    // A second PDF while one is imported: the toast says so, the card goes on.
+    screen: 'pdf-import',
+    name: 'pdf-import-busy',
+    setup: async (page) => {
+      await openLecture(page);
+      await slowCall(page, 'pdf.import', 20_000);
+      await choosePdf(page);
+      await page.locator('.card').waitFor({ timeout: 15_000 });
+      await choosePdf(page);
+      await page.locator('.toast').waitFor();
+    },
+  },
+  {
+    // A PDF held over the window while one is imported: the label does not invite.
+    screen: 'pdf-import',
+    name: 'pdf-import-drop-busy',
+    setup: async (page) => {
+      await openLecture(page);
+      await slowCall(page, 'pdf.import', 20_000);
+      await choosePdf(page);
+      await page.locator('.card').waitFor({ timeout: 15_000 });
+      await hoverFile(page);
+    },
+  },
+  {
+    // An import and an export at once: two cards of one kind, one above the other.
+    screen: 'pdf-import',
+    name: 'pdf-import-and-export',
+    query: '?mock=export',
+    settle: 100,
+    setup: async (page) => {
+      await openLecture(page);
+      await slowCall(page, 'pdf.import', 20_000);
+      await choosePdf(page);
+      await page.locator('.card').waitFor({ timeout: 15_000 });
+      await openExport(page);
+      await page.locator('[data-action="export.run"]').click();
+      await page.locator('.card').nth(1).waitFor();
     },
   },
   {
@@ -592,6 +691,17 @@ export const STATES = [
     },
   },
   { screen: 'settings', name: 'settings-ready', query: '?mock=demo#/settings', setup: async () => {} },
+  {
+    // Under the first screen: Handschrift lesen and what comes after it.
+    screen: 'settings',
+    name: 'settings-reading',
+    query: '?mock=demo#/settings',
+    setup: async (page) => {
+      await page
+        .locator('#reading')
+        .evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    },
+  },
   {
     screen: 'settings',
     name: 'settings-pen',
@@ -1004,6 +1114,22 @@ export const STATES = [
       await openExport(page);
       await page.locator('dialog[open] [data-action="export.run"]').click();
       await page.locator('.card').waitFor();
+    },
+  },
+  {
+    // A second export while one runs: the surface stays and says why.
+    screen: 'export',
+    name: 'export-running',
+    query: '?mock=export',
+    setup: async (page) => {
+      await openLecture(page, 0);
+      await slowCall(page, 'export.read', 20_000);
+      await openExport(page);
+      await page.locator('dialog[open] [data-action="export.run"]').click();
+      await page.locator('.card').waitFor();
+      await openExport(page);
+      await page.locator('dialog[open] [data-action="export.run"]').click();
+      await page.locator('dialog[open] .foot .error').waitFor();
     },
   },
   {
