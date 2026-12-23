@@ -30,7 +30,7 @@ Skills: `vectorlab-ux-skills:page-patterns`, `vectorlab-ux-skills:surfaces`.
      Each explanation fits on one line at every width; what happens to unchecked readings stands once, in the note.
 
      The last format used is preselected (remembered per device); the first time it is the Lern-PDF. Abgabe-PDF appears only on an Übungsblatt (0.6), LaTeX-PDF only with a home server running `latexd` (mode a; later than Test 3).
-  3. **Seiten:** at the top the checkbox "Alle Seiten" (tri-state: checked, mixed, empty; design round of 23 December 2026, before "Alles exportieren") and to its trailing side the count "12 von 12 Seiten", both only for more than one page. Below it the page thumbnails in a grid (3 columns in the slide-over, 2 on compact), each the page's thumbnail and over it a row with its checkbox and its number, so the footer never cuts a number off; tapping the thumbnail toggles it; all pages are selected when the surface opens. Shift-click selects a range. The grid scrolls inside the surface; above 50 pages it stays one grid (thumbnails are not list rows, E3 does not apply), painted lazily as they scroll into view.
+  3. **Seiten:** at the top the checkbox "Alles exportieren" (the owner's words; tri-state: checked, mixed, empty) and to its trailing side the count "12 von 12 Seiten", both only for more than one page. Below it the page thumbnails in a grid (3 columns in the slide-over, 2 on compact), each the page's thumbnail and over it a row with its checkbox and its number, so the footer never cuts a number off; tapping the thumbnail toggles it; all pages are selected when the surface opens. Shift-click selects a range. The grid scrolls inside the surface; above 50 pages it stays one grid (thumbnails are not list rows, E3 does not apply), painted lazily as they scroll into view.
   4. **Note**, only when it matters (P7): for the Lern-PDF and the LaTeX project, and only when one of the chosen pages has unchecked readings: "3 Lesarten sind ungeprüft und erscheinen als Handschrift." (their number on the chosen pages) and in the same line Zuerst prüfen, which closes the surface and opens the Reinschrift panel filtered to the uncertain blocks (`latex-panel.md`).
   5. **Footer** (stays visible while the grid scrolls): the primary button, named for what it does: "PDF exportieren" (both PDFs), "12 Bilder exportieren" (PNG; "Bild exportieren" for one page), "LaTeX-Projekt exportieren".
 - **Narrow line:** compact is a full-screen sheet with the same order; the format list stays one column; the thumbnails are 2 columns; the footer sits above the safe area.
@@ -65,7 +65,7 @@ Unconfirmed readings export as ink in every format until the student confirms th
 
 | Concept | What it looks like | For | Against |
 | --- | --- | --- | --- |
-| A, thumbnails with "Alle Seiten" on top | the owner's request: a grid of page thumbnails with checkboxes, all selected, the tri-state "Alle Seiten" above | the student sees which page is which; one tap removes a page | the slide-over needs height; many pages scroll |
+| A, thumbnails with "Alles exportieren" on top | the owner's request: a grid of page thumbnails with checkboxes, all selected, the tri-state "Alles exportieren" above | the student sees which page is which; one tap removes a page | the slide-over needs height; many pages scroll |
 | B, a range field | "Seiten: 1–12" as text, like a print dialog | compact; fast with a keyboard | numbers instead of pages; not what the owner asked for |
 | C, choose on the page | the export starts from a lasso or from the Seitenübersicht's own selection | no extra grid | two places to learn; no overview of the whole lecture |
 
@@ -90,7 +90,7 @@ Skills: `ui-ux-behaves:ui-ux` with `ui-ux-dialog`, `ui-ux-form`, `ui-ux-passive`
 | | `import.cancel` (same behaviour) | Abbrechen | the card closes; no file remains; no toast |
 | Errors | `action.failed` | writing failed (disk full, no permission) | error card: "Die Datei ließ sich nicht speichern." and "Deine Notizen sind unverändert. Wähle einen anderen Ordner oder gib Speicher frei." with Erneut versuchen (the save dialog again; the typeset result is kept for the retry) |
 | | `action.failed` | typesetting failed as a whole (Typst error, 30 s limit) | "Das Lern-PDF ließ sich nicht erstellen." and "Exportiere die Seiten als Handschrift-PDF." with Als Handschrift-PDF exportieren |
-| | `action.failed` | a page could not be drawn | "Seite 7 ließ sich nicht zeichnen. Die übrigen Seiten sind exportiert." in the success toast's place (stays) |
+| | `action.failed` | the slide of a page could not be drawn; the page is in the file with a labelled frame in the slide's place | "Die Folie auf Seite 7 fehlt im Export. Deine Handschrift ist drin." in the success toast's place (stays) |
 | Offline | `status.offline` | none for these formats: they run on the device | – |
 
 Rules to check: the export never interrupts writing (P5); the only modal is the surface the student opened; the toast never takes focus; errors say what is safe and give one way out.
@@ -121,7 +121,7 @@ Skills: `design:ux-copy`, then `unslop:unslop` on both languages. Proposed keys 
 | `export_png`, `export_png_hint` | Bild (PNG); Eine Bilddatei pro Seite. | Image (PNG); One image file per page. | |
 | `export_latex`, `export_latex_hint` | LaTeX-Projekt; ZIP mit LaTeX-Dateien für Overleaf. | LaTeX project; ZIP with LaTeX files for Overleaf. | the glossary avoids "TeX" as a word (`main.tex`) |
 | `export_pages` | Seiten | Pages | group label |
-| `export_all` | Alle Seiten | All pages | tri-state checkbox, only for more than one page |
+| `export_all` | Alles exportieren | Export everything | tri-state checkbox, only for more than one page |
 | `export_empty` | In Vorlesung {number} steht noch nichts. Schreib zuerst etwas, dann kannst du sie exportieren. | Lecture {number} is still empty. Write something first, then you can export it. | `page.empty` |
 | `export_count` | {selected} von {total} Seiten | {selected} of {total} pages | |
 | `export_page` | Seite {n} | Page {n} | over each thumbnail, beside its checkbox; the checkbox's accessible name |
@@ -142,7 +142,7 @@ Skills: `design:ux-copy`, then `unslop:unslop` on both languages. Proposed keys 
 | `error_export_typeset` | Das Lern-PDF ließ sich nicht erstellen. | The study PDF could not be made. | |
 | `error_export_typeset_way` | Exportiere die Seiten als Handschrift-PDF. | Export the pages as a handwriting PDF. | |
 | `action_export_ink_instead` | Als Handschrift-PDF exportieren | Export as handwriting PDF | |
-| `error_export_page` | Seite {n} ließ sich nicht zeichnen. Die übrigen Seiten sind exportiert. | Page {n} could not be drawn. The other pages were exported. | |
+| `error_export_page` | Die Folie auf Seite {n} fehlt im Export. Deine Handschrift ist drin. | The slide on page {n} is missing from the export. Your handwriting is in it. | plural for several slides |
 | `export_file_lecture` | {course}, Vorlesung {number} | {course}, lecture {number} | file name stem; the kind follows the section |
 
 Checks: du-form; buttons name the result ("PDF exportieren"); no "OK"; no middle dots; the kind, never "Termin".
@@ -153,7 +153,7 @@ Checks: du-form; buttons name the result ("PDF exportieren"); no "OK"; no middle
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `export.open` | Exportieren… / Export… | file-down | Mod+Shift+E | W | menu | menu | menu | editor, from Test 3 |
 | `export.format` | (the four formats) | – | arrow keys | W | content | content | content | open |
-| `export.all` | Alle Seiten / All pages | – | Mod+A in the grid | W | content | content | content | open, more than one page |
+| `export.all` | Alles exportieren / Export everything | – | Mod+A in the grid | W | content | content | content | open, more than one page |
 | `export.page` | Seite {n} / Page {n} | – | Space | W | row | row | row | open |
 | `export.run` | PDF exportieren / … | file-down | Mod+Enter | W | content | content | content | open |
 | `export.checkFirst` | Zuerst prüfen / Check first | – | – | W | content | content | content | the note shows |
@@ -161,7 +161,7 @@ Checks: du-form; buttons name the result ("PDF exportieren"); no "OK"; no middle
 | `export.cancel` | Abbrechen / Cancel | x | Esc on the card | W | context | context | context | an export runs |
 | `export.retry` | Erneut versuchen / Try again | rotate-cw | – | R | context | context | context | after a write failure |
 
-Controls on the surface: Schließen, Alle Seiten, the primary button, and Zuerst prüfen when it shows: 3 to 4; the four formats are content choices of one radio group and the thumbnails list content (both `data-place="row"`), as the Stift popover's options are. A modal surface is a context surface (≤ 6); all its actions are W and R, so the rare tier. Built (20 December 2026): each format row and "Alle Seiten" is one full-width target, its input stretched over the row.
+Controls on the surface: Schließen, Alles exportieren, the primary button, and Zuerst prüfen when it shows: 3 to 4; the four formats are content choices of one radio group and the thumbnails list content (both `data-place="row"`), as the Stift popover's options are. A modal surface is a context surface (≤ 6); all its actions are W and R, so the rare tier. Built (20 December 2026): each format row and "Alles exportieren" is one full-width target, its input stretched over the row.
 
 ## States
 
@@ -170,7 +170,7 @@ Controls on the surface: Schließen, Alle Seiten, the primary button, and Zuerst
 | Ready, Lern-PDF | demo lecture, ⋮ › Exportieren… | `export-ready` |
 | Ready, Bild (PNG), 3 pages unselected | uncheck 3 | `export-png-mixed` |
 | Note about unchecked readings | demo with uncertain readings | `export-unchecked` |
-| Nothing selected | uncheck Alle Seiten, press the button | `export-none` |
+| Nothing selected | uncheck Alles exportieren, press the button | `export-none` |
 | Thumbnails loading | `latency=1500` | `export-loading` |
 | Empty lecture | a lecture without ink, ⋮ › Exportieren… | `export-empty` |
 | Progress card | `?mock=export&latency=1500` | `export-progress` |
@@ -184,14 +184,14 @@ Controls on the surface: Schließen, Alle Seiten, the primary button, and Zuerst
 ## Acceptance criteria
 
 1. Given lecture 8 with 12 pages, ⋮ › Exportieren… opens the surface with the last format selected, all 12 thumbnails checked and "12 von 12 Seiten".
-2. Unchecking page 3 sets Alle Seiten to mixed and the count to "11 von 12 Seiten"; checking Alle Seiten selects all 12 again. A lecture with one page shows neither.
+2. Unchecking page 3 sets Alles exportieren to mixed and the count to "11 von 12 Seiten"; checking Alles exportieren selects all 12 again. A lecture with one page shows neither.
 3. Bild (PNG) with 3 pages selected writes one ZIP with three PNG files of 1654 × 2339 px each, light paper with its pattern, ink and images as on the page; with 1 page it writes one PNG.
 4. The Handschrift-PDF of the selected pages contains exactly those pages in order, with slides and placed images under the ink.
 5. An unconfirmed reading appears as ink in the Lern-PDF and the LaTeX project; after Übernehmen in the panel it appears as LaTeX.
 6. The save dialog comes before the export; cancelling it writes nothing and returns focus to the button.
 7. While an export runs, the student writes on the page; no frame on the pen path exceeds budget row 4, and the card does not repaint while the pen is down.
 8. Abbrechen leaves no file behind. A write failure, a typeset failure and an undrawable page each show their message with what is safe and one way out; the notes are untouched.
-9. With the keyboard alone: Mod+Shift+E opens, arrow keys pick the format, Tab reaches Alle Seiten and the grid, arrow keys move in the grid, Space toggles, Mod+Enter exports, Esc closes and returns focus to ⋮.
+9. With the keyboard alone: Mod+Shift+E opens, arrow keys pick the format, Tab reaches Alles exportieren and the grid, arrow keys move in the grid, Space toggles, Mod+Enter exports, Esc closes and returns focus to ⋮.
 10. A screen reader announces the count when it changes (polite), each thumbnail as "Seite 3, ausgewählt", and the saved toast.
 11. At 360, 412, 800, 1280 and 1920 px nothing scrolls sideways; targets are 48 dp on touch and pen, 40 px with a mouse only; axe finds nothing serious or critical, light and dark.
 
@@ -209,14 +209,14 @@ Filled in after the round; evidence in `docs/reviews/export/<date>/`. Tier: rare
 
 ## Skills run
 
-Before a screen (CLAUDE.md §4): `vectorlab-ux-skills:page-patterns` and `vectorlab-ux-skills:surfaces` (slide-over by the plan, although `surfaces` would route a longer task to a page; one modal, nothing stacked), `ui-ux-behaves:ui-ux` with `ui-ux-dialog`, `ui-ux-form`, `ui-ux-passive` and `ui-ux-active`, `ui-design-review:ui-compare` (UXKIN not connected: conventions only), `design:ux-copy` and `unslop:unslop` on both languages (cut: a summary line above the button, "Fertig" in the toast; kept the owner's "Alles exportieren", until the design round of 23 December 2026 made it "Alle Seiten").
+Before a screen (CLAUDE.md §4): `vectorlab-ux-skills:page-patterns` and `vectorlab-ux-skills:surfaces` (slide-over by the plan, although `surfaces` would route a longer task to a page; one modal, nothing stacked), `ui-ux-behaves:ui-ux` with `ui-ux-dialog`, `ui-ux-form`, `ui-ux-passive` and `ui-ux-active`, `ui-design-review:ui-compare` (UXKIN not connected: conventions only), `design:ux-copy` and `unslop:unslop` on both languages (cut: a summary line above the button, "Fertig" in the toast; kept the owner's "Alles exportieren", until the design round of 23 December 2026 made it "Alles exportieren").
 
 ## Open questions
 
 Decided on 19 December 2026: the owner took this spec's recommendations as defaults. Each stays "default, owner may change"; none is asked again.
 
 1. **Course-wide export** comes with 0.6, from the Kurs screen's ⋮, when the Abgabe-PDF brings the sheets. Default, owner may change.
-2. **Wording of the select-all checkbox:** "Alle Seiten" since the design round of 23 December 2026, because the heading and the button already say "exportieren"; before, the owner's words "Alles exportieren".
+2. **Wording of the select-all checkbox:** "Alles exportieren", the owner's words (plan, 19 December 2026). The design round of 23 December 2026 proposed "Alle Seiten", because the heading and the button already say "exportieren"; the owner's words stay unless the owner changes them.
 3. **PNG resolution:** 200 dpi (an A4 page at 1654 × 2339 px, about 0.3 to 1 MB), no choice on the surface. Default, owner may change.
 4. **Lern-PDF in phone width** comes after Test 3, as one option row that appears only for the Lern-PDF. Default, owner may change.
 5. **No "Ordner öffnen"** after saving: it needs Tauri's opener plugin, which the plan's capabilities do not have. Default, owner may change.

@@ -12,7 +12,7 @@ test.use({ locale: 'de-DE', viewport: { width: 1280, height: 800 } });
 
 const sheet = (page: Page) => page.getByRole('dialog', { name: /exportieren/ });
 const thumbs = (page: Page) => sheet(page).getByRole('checkbox', { name: /^Seite / });
-const all = (page: Page) => sheet(page).getByRole('checkbox', { name: 'Alle Seiten' });
+const all = (page: Page) => sheet(page).getByRole('checkbox', { name: 'Alles exportieren' });
 const run = (page: Page) => sheet(page).locator('[data-action="export.run"]');
 const card = (page: Page) => page.locator('.card');
 
@@ -37,7 +37,7 @@ test.describe('the surface (criteria 1, 2, 5)', () => {
     await expect(sheet(page).getByText('3 von 3 Seiten')).toBeVisible();
     await expect(all(page)).toBeChecked();
 
-    // One page off: Alle Seiten is mixed.
+    // One page off: Alles exportieren is mixed.
     await thumbs(page).nth(1).click();
     await expect(sheet(page).getByText('2 von 3 Seiten')).toBeVisible();
     expect(await all(page).evaluate((el) => (el as HTMLInputElement).indeterminate)).toBe(true);
@@ -124,7 +124,7 @@ test.describe('the surface (criteria 1, 2, 5)', () => {
     );
   });
 
-  test('one page has no “Alle Seiten” and no count', async ({ page }) => {
+  test('one page has no “Alles exportieren” and no count', async ({ page }) => {
     await page.goto('/?mock=demo');
     await page.locator('.screen-row').first().click();
     await page.getByRole('link', { name: /^Vorlesung 2, / }).click();

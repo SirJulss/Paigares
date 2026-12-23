@@ -2,7 +2,7 @@
   Exportieren (docs/screens/export.md): a slide-over from the trailing edge on medium and
   expanded, a full-screen sheet on compact; modal, Esc and Schließen close it and focus returns
   to ⋮. From top to bottom: the heading with Schließen, the format (Lern-PDF, Handschrift-PDF,
-  Bild (PNG), LaTeX-Projekt; the last one used is chosen), the pages ("Alle Seiten" on top,
+  Bild (PNG), LaTeX-Projekt; the last one used is chosen), the pages ("Alles exportieren" on top,
   tri-state, with the count, where there is more than one, then the thumbnails, all selected), the
   note about unchecked readings of the chosen pages with Zuerst prüfen where a format would show
   them as handwriting, and the footer with the button named for what it does. While the pages
@@ -99,7 +99,7 @@
         : m.action_export_pdf(),
   );
 
-  // The tri-state of Alle Seiten: checked, mixed, empty.
+  // The tri-state of Alles exportieren: checked, mixed, empty.
   $effect(() => {
     if (!all) return;
     all.checked = count > 0 && count === pages.length;
@@ -344,7 +344,7 @@
       <section class="pages" aria-labelledby="{uid}-pages" aria-busy={info ? undefined : 'true'}>
         <h3 id="{uid}-pages" class="visually-hidden">{m.export_pages()}</h3>
         {#if !info}
-          <!-- Blocks in the place and size of Alle Seiten and the first pages. -->
+          <!-- Blocks in the place and size of Alles exportieren and the first pages. -->
           <div class="pending" aria-hidden="true">
             <div class="all-row"><span class="line"></span></div>
             <ul class="grid">

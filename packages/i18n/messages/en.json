@@ -197,8 +197,8 @@
       "declarations": ["input count", "input pages", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "Page {pages} could not be drawn. The other pages were exported.",
-        "countPlural=other": "Pages {pages} could not be drawn. The other pages were exported."
+        "countPlural=one": "The slide on page {pages} is missing from the export. Your handwriting is in it.",
+        "countPlural=other": "The slides on pages {pages} are missing from the export. Your handwriting is in it."
       }
     }
   ],
@@ -255,7 +255,7 @@
   "error_title_empty": "Give the course a name.",
   "error_title_invalid": "The name contains characters that are not allowed. Remove tabs and line breaks.",
   "error_title_too_long": "The name is too long. Use at most {max} characters.",
-  "export_all": "All pages",
+  "export_all": "Export everything",
   "export_count": [
     {
       "declarations": ["input total", "input selected", "local totalPlural = total: plural"],
@@ -357,6 +357,16 @@
     }
   ],
   "lecture_page_open": "Page {page} of lecture {lecture}",
+  "library_count": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} course",
+        "countPlural=other": "{count} courses"
+      }
+    }
+  ],
   "library_empty_body": "Create a course for each lecture series.",
   "library_empty_local": "Your notes are saved on this device.",
   "library_empty_title": "No courses yet",
