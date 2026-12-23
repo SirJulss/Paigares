@@ -57,7 +57,7 @@ Test 1 has no reading mode (it needs the Reinschrift), so the editor is in write
 - **Reinschrift is in ⋮ on compact** until the phone's reading mode has its spec (open question 2): with it in the bar, 8 controls of 48 dp plus the gaps overflow a 360 px phone.
 - **"+" is in ⋮ on compact** (the plan's compact ⋮ already holds "Hinzufügen"): with "+" in the bar, compact would have 8 controls with Wiederholen, and 8 targets of 48 dp plus the gaps overflow a 360 px phone. Default, owner may change: placing images is a desk and tablet job.
 - Lasso, Seitenübersicht and zoom are in ⋮. While the Lasso is the tool and nothing is selected, ⋮ shows the pressed look (accent background; its description "Lasso ist an"), so the bar says which tool is active. Once a selection exists, the selection toolbar starts with the Lasso, pressed (pressing it ends the selection and returns to the tool used before), and ⋮ is plain again: one pressed Lasso on screen, not two.
-- **Reinschrift on compact** (⋮ › Reinschrift) opens the panel full screen (E2: on compact a panel becomes a sheet). Its header has only Schließen; Vollbild does not exist there. The phone's reading mode of the plan (Reinschrift first, bottom bar Schreiben, Inhalt, Suchen, Foto, Mehr) is a screen of its own, specified once Test 3 brings the Reinschrift (open question 2).
+- **Reinschrift on compact** (⋮ › Reinschrift) opens the panel full screen (E2: on compact a panel becomes a sheet). Its header has "7 Lesarten prüfen" and Schließen; Vollbild does not exist there. The page and the bar behind it are inert, Esc closes it, and the focus returns to ⋮. The phone's reading mode of the plan (Reinschrift first, bottom bar Schreiben, Inhalt, Suchen, Foto, Mehr) is a screen of its own, specified once Test 3 brings the Reinschrift (open question 2).
 - The toast sits 8 dp above the bottom bar.
 
 ### Popovers and surfaces
@@ -123,7 +123,7 @@ Single-letter shortcuts work only while the page has focus and can be switched o
 | Mod+−, Mod+0, Mod+= | Verkleinern, Seitenbreite, Vergrößern | |
 | Mod+C, Mod+V, Delete | Kopieren, Einfügen, Löschen | the selection, also a selected image |
 | Arrow keys, Shift+arrow keys | move a selection or a placed image by 1 mm or 10 mm | |
-| Enter, Esc | end the placement of an image | Esc also closes any popover and returns focus; with the panel in Vollbild, Esc returns to Beides |
+| Enter, Esc | end the placement of an image | Esc also closes any popover and returns focus; with the panel in Vollbild, Esc returns to Beides; on phones Esc closes its sheet |
 | **Mod+O** | "+" › PDF… | `pdf-import.md` (Test 2: ⋮ › PDF importieren…) |
 | **Mod+Shift+E** | Exportieren… | `export.md`; not Mod+E, which browsers use for the address bar |
 | Mod+K, Mod+F | Suchen | `search.md` |
@@ -160,7 +160,7 @@ Skill: `ui-ux-behaves:ui-ux` with `ui-ux-active`, `ui-ux-passive` and `ui-ux-dia
 | | `insert.tooLarge` | over the core's limit | toast (stays): "Das Bild hat {size}, erlaubt sind {limit}." and "Verkleinere es und füge es erneut hinzu." Nothing was added |
 | | `insert.unreadable` | a broken image file | toast (stays): "Paigares kann dieses Bild nicht lesen." Nothing was added |
 | | `insert.saveFailed` | the store could not write | toast (stays): "Das Bild ließ sich nicht speichern. Es wurde nichts hinzugefügt." with Erneut versuchen. The ink is untouched |
-| Reinschrift button | `panel.open`, `panel.close` | tap, V | the panel slides in from the right (200 ms, `transform` only; instant with reduced motion) or out; the button shows the pressed state while open; focus stays where it was (on the button when it was pressed by tap or key) |
+| Reinschrift button | `panel.open`, `panel.close` | tap, V | the panel slides in from the right, on medium from below (200 ms, `transform` only; instant with reduced motion) or out; the button shows the pressed state while open; focus stays where it was (on the button when it was pressed by tap or key) |
 
 P5: toasts wait while the pen is down and 2 s after; the UI writes nothing to the DOM while the pen is down (the panel included). The toast's region is fixed and exists before the text, so nothing moves when a toast appears.
 
@@ -266,13 +266,15 @@ and `budget.test.ts` lists it next to `course.create`. When the "+" popover gain
 | Width class | Controls at rest | Budget |
 | --- | --- | --- |
 | Compact | 6, 7 with Wiederholen (also from Test 3: "+" and Reinschrift are in ⋮) | ≤ 8 |
-| Medium | until Test 3: 7, 8 with Wiederholen; from Test 3: 9, 10 with Wiederholen; with the panel open plus its 2 (Vollbild, Schließen); below 720 dp the open panel is a full-screen sheet with only Schließen, covering the bar (1 control) | ≤ 12 |
+| Medium | until Test 3: 7, 8 with Wiederholen; from Test 3: 9, 10 with Wiederholen; with the panel open below the page plus its 2 ("7 Lesarten prüfen", Vollbild); in Vollbild the bar keeps 4, 5 with Wiederholen | ≤ 12 |
 | Expanded | as medium | ≤ 12 |
 | Selection toolbar; Stift popover; Textmarker popover; eraser popover; "+" popover; ⋮ | 4 (5 on compact with the Lasso); 1 control + content choices; content choices; content choices; 2 content choices; 11 from Test 3 (view block 4, Suchen, Einfügen, Exportieren…, Mit dem Finger schreiben, two trash entries, Einstellungen); 14 on compact (plus Lasso, Hinzufügen… and Reinschrift) | ≤ 6 (menus exempt) |
 
-The panel's count line "7 Lesarten prüfen" is a list row of the panel (content, `data-place="row"`), so the widest resting state is 12: 10 in the bar with Wiederholen and the panel's Vollbild and Schließen.
+"7 Lesarten prüfen" is a control of the panel's header, so the widest resting state is 12: 10 in the bar with Wiederholen, "7 Lesarten prüfen" and Vollbild.
 
-Two closing routes: with the panel open, the pressed Reinschrift button and the panel's Schließen both close it. The owner asked for both (decision 4); the button is a toggle with a pressed state, Schließen is the panel's own way out (`dialog.sidePanel`), and their labels and functions differ, so `budget.ts`'s route rule does not flag them.
+One closing route in sight (design round of 23 December 2026): with the panel open, the pressed Reinschrift button closes it. Schließen is only in the sheet on phones, which covers the bar.
+
+Vollbild hides Stift, Textmarker, Radierer, Lasso and "+" (`onPage` in `registry.ts`): there is no page to write on. Their keys do nothing there either.
 
 | Gesture | Action | Visible substitute |
 | --- | --- | --- |
@@ -325,7 +327,7 @@ Two closing routes: with the panel open, the pressed Reinschrift button and the 
 14. While an image is being placed, a pen-down outside it starts a stroke that is saved; no stroke is lost and the image stays where it was.
 15. A placed image lies under the ink: a stroke across it is visible and erasing the stroke leaves the image; the eraser never removes the image; the Lasso selects it and Löschen removes it (Rückgängig brings it back).
 16. A dropped or chosen file that is neither a PDF nor PNG, JPEG or WebP (one message naming all four), a drop of several files (also an image with a PDF; nothing added), a file over the limit, a broken file and a write failure each show their own message; nothing is added and no ink changes.
-17. With the panel open, the widest bar (10 with Wiederholen) and the panel's Vollbild and Schließen add up to 12 controls at rest, and `checkBudgets` passes with the one new exception for `insert.sheet`.
+17. With the panel open, the widest bar (10 with Wiederholen) and the panel's "7 Lesarten prüfen" and Vollbild add up to 12 controls at rest, and `checkBudgets` passes with the one new exception for `insert.sheet`.
 18. With focus in a text field (the panel's LaTeX field, the search field), pressing 1, 2, E, L, I, V, F or G types the character and switches no tool, opens nothing and toggles nothing; in the LaTeX field only Enter, Shift+Enter and Esc act.
 19. While the pen drags an image or writes outside it during a placement, no DOM node changes and no core call happens until the lift; at the lift the placement ends and is one journal step.
 20. A new lecture's first screen shows its paper grid at one scale: from the first frame no tile of another zoom stands beside it, and after a zoom the new tiles appear together. On a dark theme every popover, sheet, the ⋮ menu and the selection toolbar has an edge of at least 3:1 against the paper.
