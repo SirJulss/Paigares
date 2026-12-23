@@ -1340,7 +1340,7 @@
   .line {
     height: var(--space-16);
     border-radius: var(--radius-control);
-    background: var(--surface);
+    background: var(--skeleton);
   }
 
   .line.title {

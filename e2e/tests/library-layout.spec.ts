@@ -1,6 +1,6 @@
 // Bibliothek layout from the beauty rounds of 13 and 23 December 2026 (docs/screens/library.md):
 // one create form for the first start and the list with its buttons under the field, messages and
-// the form on the page's text edge without a frame, and no count line.
+// the form on the page's text edge without a frame, and the count line next to its list.
 
 import { expect, test, type Page } from '@playwright/test';
 
@@ -134,8 +134,9 @@ for (const size of sizes) {
         }),
       );
 
-      // The frame's top edge stays where it was, and no line counts what one sees.
-      await expect(page.getByText(/^\d+ Kurse$/)).toHaveCount(0);
+      // The count line stands above the list, and the frame's top edge stays where it was.
+      const count = await page.getByText('7 Kurse', { exact: true }).boundingBox();
+      expect((readyFrame?.y ?? 0) - ((count?.y ?? 0) + (count?.height ?? 0))).toBeCloseTo(8, 0);
       expect(readyFrame?.y).toBeCloseTo(loadingFrame?.y ?? -1, 0);
       // Each skeleton row has the place and the height of the row that replaces it (dividers
       // included).
@@ -156,14 +157,17 @@ test.describe('Bibliothek on a phone, 412 × 915 with touch', () => {
     await expect(rows).toHaveCount(7);
     const title = await page.getByRole('heading', { level: 1 }).boundingBox();
     const first = await rows.first().boundingBox();
-    // No empty band between the title and the list; the newest course is the first row.
-    expect((first?.y ?? 0) - ((title?.y ?? 0) + (title?.height ?? 0))).toBeLessThanOrEqual(40);
+    const count = await page.getByText('7 Kurse', { exact: true }).boundingBox();
+    // No empty band between the title, the count line and the list; the newest course is the
+    // first row.
+    expect((count?.y ?? 0) - ((title?.y ?? 0) + (title?.height ?? 0))).toBeLessThanOrEqual(40);
+    expect((first?.y ?? 0) - ((count?.y ?? 0) + (count?.height ?? 0))).toBeLessThanOrEqual(16);
     await expect(rows.first()).toContainText('Theoretische Informatik');
 
-    // The empty state's message starts where the list does.
+    // The empty state's message starts where the count line does.
     await page.goto('/?mock=empty');
     const message = await page.getByRole('heading', { name: 'Noch keine Kurse' }).boundingBox();
-    expect(Math.abs((message?.y ?? 0) - (first?.y ?? 0))).toBeLessThanOrEqual(48);
+    expect(Math.abs((message?.y ?? 0) - (count?.y ?? 0))).toBeLessThanOrEqual(48);
   });
 
   // Fresh round, loop 2: from ⋮ the existing names stay visible under the form while naming.

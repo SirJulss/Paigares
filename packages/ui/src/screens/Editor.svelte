@@ -2234,8 +2234,7 @@
     z-index: var(--z-menu);
     display: flex;
     gap: var(--space-4);
-    border: 1px solid var(--border);
-    border-color: light-dark(var(--border), var(--border-strong));
+    border: 1px solid var(--float-edge);
     border-radius: var(--radius-float);
     padding: var(--space-4);
     background: var(--surface-raised);

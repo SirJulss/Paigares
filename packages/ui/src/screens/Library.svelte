@@ -1,7 +1,8 @@
 <!--
   Bibliothek (docs/screens/library.md). Pattern 1, List / Index, with exception E3 of
-  .ux-profile.md: no pagination below 50 rows. The rows sit in the L1 list frame; the first
-  start, an error and Kurs anlegen, an inline form (one field), stand on the page without one.
+  .ux-profile.md: a count line, no pagination below 50 rows. The rows sit in the L1 list frame;
+  the first start, an error and Kurs anlegen, an inline form (one field), stand on the page
+  without one.
   ⋮ holds Kurs anlegen (once courses exist), Papierkorb and Einstellungen.
   Behaves: table.loading (skeleton after 100 ms), table.empty, table.ready, table.loadError.
 -->
@@ -127,8 +128,9 @@
       </div>
     </section>
   {:else if library.loading}
-    <!-- The skeleton rows have the rows' height and dividers, so the list does not move when it
-         arrives. -->
+    <!-- The count line's place is kept and the skeleton rows have the rows' height and dividers,
+         so the list does not move when it arrives. -->
+    <p class="screen-count" aria-hidden="true">&nbsp;</p>
     <section class="screen-frame list" aria-busy="true" aria-label={m.library_list_label()}>
       {#if library.slow}
         <ul aria-hidden="true">
@@ -178,6 +180,7 @@
         <CourseCreateForm oncancel={() => void cancelCreate()} />
       </section>
     {/if}
+    <p class="screen-count" aria-live="polite">{m.library_count({ count: courses.length })}</p>
     <section class="screen-frame list" aria-label={m.library_list_label()}>
       <ul>
         {#each courses as course (course.id)}

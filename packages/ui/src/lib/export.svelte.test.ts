@@ -178,7 +178,7 @@ describe('the job', () => {
     expect(toasts.current?.error).toBe(true);
   });
 
-  it('says the file is saved, or which pages could not be drawn', async () => {
+  it('says the file is saved, or which slides are missing from it', async () => {
     core.answers['export.choose'] = () => ({
       choice: 'target',
       target: { kind: 'file', token: 't' },
@@ -198,7 +198,7 @@ describe('the job', () => {
     await tick();
     expect(exports.phase).toBeUndefined();
     expect(toasts.current?.message).toBe(
-      'Page 7 could not be drawn. The other pages were exported.',
+      'The slide on page 7 is missing from the export. Your handwriting is in it.',
     );
     expect(toasts.current?.error).toBe(true);
   });

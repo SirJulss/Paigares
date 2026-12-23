@@ -197,8 +197,8 @@
       "declarations": ["input count", "input pages", "local countPlural = count: plural"],
       "selectors": ["countPlural"],
       "match": {
-        "countPlural=one": "Seite {pages} ließ sich nicht zeichnen. Die übrigen Seiten sind exportiert.",
-        "countPlural=other": "Seiten {pages} ließen sich nicht zeichnen. Die übrigen Seiten sind exportiert."
+        "countPlural=one": "Die Folie auf Seite {pages} fehlt im Export. Deine Handschrift ist drin.",
+        "countPlural=other": "Die Folien auf den Seiten {pages} fehlen im Export. Deine Handschrift ist drin."
       }
     }
   ],
@@ -255,7 +255,7 @@
   "error_title_empty": "Gib dem Kurs einen Namen.",
   "error_title_invalid": "Der Name enthält Zeichen, die nicht erlaubt sind. Entferne Tabulatoren und Zeilenumbrüche.",
   "error_title_too_long": "Der Name ist zu lang. Erlaubt sind höchstens {max} Zeichen.",
-  "export_all": "Alle Seiten",
+  "export_all": "Alles exportieren",
   "export_count": [
     {
       "declarations": ["input total", "input selected", "local totalPlural = total: plural"],
@@ -357,6 +357,16 @@
     }
   ],
   "lecture_page_open": "Seite {page} von Vorlesung {lecture}",
+  "library_count": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "{count} Kurs",
+        "countPlural=other": "{count} Kurse"
+      }
+    }
+  ],
   "library_empty_body": "Lege für jede Vorlesungsreihe einen Kurs an.",
   "library_empty_local": "Deine Notizen werden auf diesem Gerät gespeichert.",
   "library_empty_title": "Noch keine Kurse",
