@@ -54,6 +54,21 @@ impl Rng {
     }
 }
 
+/// The number of cases of a property that runs a fixed count through `TestRunner` because one
+/// case is slow (CLAUDE.md, "Property tests"): `default`, or what the variable `var` asks for
+/// in a longer run. The value is taken as it is, with no upper limit.
+pub fn fixed_cases(var: &str, default: u32) -> u32 {
+    cases_from(std::env::var(var).ok().as_deref(), default)
+}
+
+/// [`fixed_cases`] for a variable set to `set` (`None`: not set). A value that is no number,
+/// or 0, counts as not set, so a typo never turns a property off.
+pub fn cases_from(set: Option<&str>, default: u32) -> u32 {
+    set.and_then(|v| v.trim().parse::<u32>().ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(default)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

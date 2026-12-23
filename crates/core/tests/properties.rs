@@ -11,8 +11,9 @@
 //!   page's summary matches its ink.
 //!
 //! One case takes tens of milliseconds (two cores, dozens of commands), so the properties run a
-//! fixed number of cases through `TestRunner` (CLAUDE.md, "Property tests"). `PROPTEST_CASES`
-//! above the default raises the count for a longer local run; it never lowers it.
+//! fixed number of cases through `TestRunner` (CLAUDE.md, "Property tests"), not scaled by
+//! `PROPTEST_CASES`: the nightly 100,000 would take hours here. Longer runs set `CORE_CASES`,
+//! which is taken as it is, with no upper limit.
 
 mod support;
 
@@ -30,13 +31,24 @@ use proptest::prelude::*;
 use proptest::test_runner::{Config, TestCaseError, TestRunner};
 use support::World;
 
-const CASES: u32 = 64;
+/// Cases per run: what a pull request ran before, when `PROPTEST_CASES=256` set the count.
+const CASES: u32 = 256;
 
 fn cases() -> u32 {
-    std::env::var("PROPTEST_CASES")
-        .ok()
-        .and_then(|v| v.parse::<u32>().ok())
-        .map_or(CASES, |n| n.clamp(CASES, 4096))
+    paigares_testkit::fixed_cases("CORE_CASES", CASES)
+}
+
+/// Issue 43: the count was clamped to 4096, so no long run ever ran longer than that.
+#[test]
+fn a_long_run_gets_the_cases_it_asks_for() {
+    use paigares_testkit::cases_from;
+    assert_eq!(cases_from(None, CASES), CASES);
+    assert_eq!(cases_from(Some("100000"), CASES), 100_000);
+    assert_eq!(cases_from(Some("1000000"), CASES), 1_000_000);
+    assert_eq!(cases_from(Some("8"), CASES), 8);
+    assert_eq!(cases_from(Some(""), CASES), CASES);
+    assert_eq!(cases_from(Some("0"), CASES), CASES);
+    assert_eq!(cases_from(Some("many"), CASES), CASES);
 }
 
 fn runner() -> TestRunner {
