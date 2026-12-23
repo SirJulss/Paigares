@@ -710,11 +710,15 @@
     max-width: 65ch;
   }
 
-  /* On a phone both labels wrap: the two settings need more room between them than their own
-     lines have. */
+  /* On a phone both labels wrap and fill their rows: the two settings need more room between
+     them than their own lines have, and the heading its 8 px. */
   @media (max-width: 599px) {
     .rows {
       gap: var(--space-16);
+    }
+
+    .section > .rows {
+      margin-top: var(--space-8);
     }
   }
 

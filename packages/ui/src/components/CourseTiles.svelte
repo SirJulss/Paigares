@@ -586,11 +586,11 @@
 
   /* The caption spans the row: its bars are as long as the text they stand for. */
   .caption .title.bar::before {
-    width: 20%;
+    width: calc(var(--space-64) * 1.5);
   }
 
   .caption .meta.bar::before {
-    width: 28%;
+    width: calc(var(--space-64) * 2);
   }
 
   .grid.compact {

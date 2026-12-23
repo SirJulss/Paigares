@@ -301,6 +301,12 @@
     margin-top: var(--space-4);
   }
 
+  /* Abbrechen has no frame, so its text ends where the lines above it do. */
+  .buttons > :global(.ghost:last-child) {
+    margin-inline-end: calc(var(--space-8) * -1);
+    padding-inline: var(--space-8);
+  }
+
   /* The list grows until all courses fit. Where the window is too low it scrolls, and its height is
      so many whole rows and a half: the cut row says that more follow. */
   .courses {
