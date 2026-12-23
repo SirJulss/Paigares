@@ -66,6 +66,10 @@
         return { heading: m.error_pdf_encrypted(), body: [m.error_pdf_encrypted_way()] };
       case 'save':
         return { heading: m.error_pdf_save(), body: [m.error_pdf_save_way()] };
+      case 'expired':
+        return { heading: m.error_pdf_expired(), body: [m.error_pdf_expired_way()] };
+      case 'failed':
+        return { heading: m.error_generic(), body: [m.error_pdf_busy_way()] };
       case 'no_course':
         return { heading: m.error_pdf_no_course(), body: [] };
       case 'busy':

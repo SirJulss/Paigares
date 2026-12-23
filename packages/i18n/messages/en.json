@@ -161,6 +161,8 @@
   "error_pdf_busy_way": "Try again in a moment.",
   "error_pdf_encrypted": "The PDF is protected with a password.",
   "error_pdf_encrypted_way": "Remove the protection and import it again.",
+  "error_pdf_expired": "Paigares can no longer read the file.",
+  "error_pdf_expired_way": "Choose it again or drop it again.",
   "error_pdf_multiple": "Drop one PDF at a time.",
   "error_pdf_no_course": "Create a course first.",
   "error_pdf_not_pdf": "That is not a PDF.",
@@ -426,6 +428,7 @@
   "theme_light": "Light theme",
   "toast_course_trashed": "“{name}” moved to trash.",
   "toast_lecture_trashed": "Lecture {number} moved to trash.",
+  "toast_pdf_already": "This PDF is already in lecture {number}.",
   "toast_pdf_imported": [
     {
       "declarations": ["input count", "input number", "local countPlural = count: plural"],

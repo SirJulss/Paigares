@@ -23,8 +23,23 @@ describe('the error card of an import', () => {
     expect(failureOf(error('storage_full', 'error.storage_full'))).toEqual({ kind: 'save' });
     // Another window's import: not a broken file (review of 20 December 2026).
     expect(failureOf(error('conflict', 'error.pdf_import_running'))).toEqual({ kind: 'busy' });
-    expect(failureOf(error('not_found', 'error.file_token'))).toEqual({ kind: 'unreadable' });
-    expect(failureOf(new Error('anything else'))).toEqual({ kind: 'unreadable' });
+    expect(failureOf(error('conflict', 'error.file_busy'))).toEqual({ kind: 'busy' });
+  });
+
+  // Review of PR 100, finding 17: the card said "save the PDF again in a PDF program" for a
+  // grant that had expired, and "free up space" for any internal error.
+  it('gives no advice that is untrue', () => {
+    // The grant is gone or the file went away: the PDF itself may be fine.
+    expect(failureOf(error('not_found', 'error.file_token'))).toEqual({ kind: 'expired' });
+    expect(failureOf(error('not_found', 'error.pdf_unreadable'))).toEqual({ kind: 'expired' });
+    // Only a full disk is helped by freeing space.
+    expect(failureOf(error('storage_full', 'error.storage_full'))).toEqual({ kind: 'save' });
+    expect(failureOf(error('internal', 'error.internal'))).toEqual({ kind: 'failed' });
+    expect(failureOf(error('unavailable', 'error.unavailable'))).toEqual({ kind: 'failed' });
+    expect(failureOf(error('conflict', 'error.in_trash'))).toEqual({ kind: 'failed' });
+    expect(failureOf(new Error('anything else'))).toEqual({ kind: 'failed' });
+    // Sizes pdf.js reported that the core does not take: this PDF cannot become pages.
+    expect(failureOf(error('bad_request', 'error.pdf_page_size'))).toEqual({ kind: 'unreadable' });
   });
 });
 

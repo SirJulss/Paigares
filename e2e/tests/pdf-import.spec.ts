@@ -7,6 +7,8 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import {
   calls,
+  core,
+  count,
   dash,
   editorReady,
   hold,
@@ -14,7 +16,9 @@ import {
   newCourse,
   pagesOf,
   path,
+  placeOf,
   probe,
+  saved,
   setFaults,
 } from './editor-probe';
 
@@ -66,6 +70,14 @@ async function openDemoLecture(page: Page, scenario: string): Promise<number> {
 async function choosePdf(page: Page): Promise<void> {
   await page.locator('[data-action="insert.sheet"]').click();
   await page.getByRole('menu').getByRole('menuitem', { name: /PDF…/ }).click();
+}
+
+/** The pages of the lecture in the editor with their slides, as the core has them. */
+async function slidesOf(page: Page): Promise<{ id: string; strokes: number; slide: boolean }[]> {
+  const list = await core<{
+    pages: { id: string; strokes: number; background?: object | null }[];
+  }>(page, 'page.list', placeOf(page));
+  return list.pages.map((p) => ({ id: p.id, strokes: p.strokes, slide: Boolean(p.background) }));
 }
 
 const card = (page: Page) => page.locator('.card');
@@ -242,29 +254,186 @@ test.describe('after the review', () => {
     await editorReady(page);
   });
 
-  test('Rückgängig after a stroke on a slide takes every slide page, the first one too', async ({
+  // Review of PR 100, finding 2: this test used to ask for the opposite, that the page the
+  // person wrote on goes to the trash with the slides.
+  test('Rückgängig after a stroke on a slide keeps the page written on, without its slide', async ({
     page,
     browserName,
   }) => {
     test.skip(browserName !== 'chromium', 'pen input through CDP');
     const cdp = await page.context().newCDPSession(page);
     await newCourse(page);
+    const [own] = await pagesOf(page);
     await choosePdf(page);
     await expect(toast(page)).toContainText('12 Seiten', { timeout: 15_000 });
     const stage = await page.locator('.stage').boundingBox();
     if (!stage) throw new Error('no stage');
-    // A newer step: a stroke on the first slide.
+    // A newer step: a stroke on the first slide, which sits on the lecture's own first page.
     await path(cdp, dash(stage.x + stage.width * 0.3, stage.y + 300));
     await expect.poll(async () => (await pagesOf(page))[0]?.strokes).toBe(1);
+    await probe(page);
     await toast(page).getByRole('button', { name: 'Rückgängig' }).click();
-    await expect.poll(async () => (await pagesOf(page)).length).toBe(0);
-    // The editor follows: no slide page is left on the screen, only the empty page.
-    await expect(page.locator('[data-sheet]')).toHaveCount(1);
+    // The eleven empty slide pages go; the page with the stroke stays and loses the slide.
+    await expect.poll(() => slidesOf(page)).toEqual([{ id: own?.id, strokes: 1, slide: false }]);
+    expect(await count(page, 'page.trash')).toBe(0);
+    expect(await count(page, 'section.trash')).toBe(0);
+    // The editor follows: the slide is gone from the paper, the stroke is not.
+    await expect
+      .poll(() => pixel(page, stage.x + stage.width / 2, stage.y + 10), { timeout: 10_000 })
+      .not.toBe('rgb(46, 112, 107)');
+    // One step: Rückgängig in the bar brings the slides back behind the stroke.
+    await page.locator('[data-action="edit.undo"]').click();
+    await expect.poll(async () => (await slidesOf(page)).filter((p) => p.slide).length).toBe(12);
+    expect((await slidesOf(page))[0]).toEqual({ id: own?.id, strokes: 1, slide: true });
+  });
+
+  // Review of PR 100, finding 18.
+  test('the same PDF again says that it is there already, and offers no Rückgängig', async ({
+    page,
+  }) => {
+    await newCourse(page);
+    await choosePdf(page);
+    await expect(toast(page)).toContainText('12 Seiten in Vorlesung 1', { timeout: 15_000 });
+    await choosePdf(page);
+    await expect(toast(page)).toContainText('Diese PDF ist schon in Vorlesung 1.', {
+      timeout: 15_000,
+    });
+    await expect(toast(page)).not.toContainText('12 Seiten');
+    await expect(toast(page).getByRole('button', { name: 'Rückgängig' })).toHaveCount(0);
+    await expect(toast(page).getByRole('button', { name: 'Öffnen' })).toBeVisible();
+    expect(await pagesOf(page)).toHaveLength(12);
+  });
+});
+
+/** Waits until the UI has called `op` (the probe is installed). */
+async function called(page: Page, op: string): Promise<void> {
+  await expect.poll(() => count(page, op), { timeout: 15_000 }).toBeGreaterThan(0);
+}
+
+test.describe('writing while a PDF is saved', () => {
+  test.beforeEach(({ browserName }) => {
+    test.skip(browserName !== 'chromium', 'pen input through CDP');
+  });
+
+  // Review of PR 100, finding 1 (P0): the save queue was held for the whole copy of the file.
+  // With the copy at 5 s, four strokes written meanwhile reached the core only after it.
+  test('strokes reach the core while the file is copied, and keep their page', async ({ page }) => {
+    const cdp = await page.context().newCDPSession(page);
+    await newCourse(page);
+    const [own] = await pagesOf(page);
+    const stage = await page.locator('.stage').boundingBox();
+    if (!stage) throw new Error('no stage');
+    // A large file on a slow disk: the copy takes 5 s, however it is asked for.
+    await probe(page, { slow: { 'pdf.store': 5000, 'pdf.import': 5000 } });
+    await choosePdf(page);
+    await expect(card(page)).toContainText('Seite 12 von 12', { timeout: 15_000 });
+    await page.waitForTimeout(300);
+    const started = Date.now();
+    for (let i = 0; i < 4; i++) {
+      await path(cdp, dash(stage.x + stage.width * 0.3, stage.y + 200 + i * 40));
+    }
+    // Saved while the copy runs, long before it ends.
+    await expect.poll(() => saved(page), { timeout: 2500 }).toEqual([4]);
+    expect(Date.now() - started).toBeLessThan(4000);
+    expect(await count(page, 'ink.add')).toBe(4);
+    await expect(card(page)).toBeVisible();
+    // The import ends; the page written on meanwhile took no slide, the slides follow it.
+    await expect(toast(page)).toContainText('12 Seiten', { timeout: 20_000 });
+    const pages = await slidesOf(page);
+    expect(pages).toHaveLength(13);
+    expect(pages[0]).toEqual({ id: own?.id, strokes: 4, slide: false });
+    expect(pages.slice(1).every((p) => p.slide && p.strokes === 0)).toBe(true);
+    // The page in view is still the one written on: no slide was laid behind its strokes.
+    expect(await pixel(page, stage.x + stage.width / 2, stage.y + 10)).not.toBe(
+      'rgb(46, 112, 107)',
+    );
+  });
+
+  // Review of PR 100, finding 2: Abbrechen while the file was saved put the person's own
+  // page in the trash, with the strokes written meanwhile (12 `page.trash`, no page left).
+  test('Abbrechen while the file is copied adds nothing and trashes nothing', async ({ page }) => {
+    const cdp = await page.context().newCDPSession(page);
+    await newCourse(page);
+    const [own] = await pagesOf(page);
+    const stage = await page.locator('.stage').boundingBox();
+    if (!stage) throw new Error('no stage');
+    await probe(page, { slow: { 'pdf.store': 3000, 'pdf.import': 3000 } });
+    await choosePdf(page);
+    await expect(card(page)).toContainText('Seite 12 von 12', { timeout: 15_000 });
+    await page.waitForTimeout(300);
+    for (let i = 0; i < 2; i++) {
+      await path(cdp, dash(stage.x + stage.width * 0.3, stage.y + 200 + i * 40));
+    }
+    await card(page).getByRole('button', { name: 'Abbrechen' }).click();
+    await expect(card(page)).toHaveCount(0);
+    // Long enough for the copy to end, and for anything that would follow it.
+    await page.waitForTimeout(4000);
+    expect(await slidesOf(page)).toEqual([{ id: own?.id, strokes: 2, slide: false }]);
+    expect(await count(page, 'page.trash')).toBe(0);
+    expect(await count(page, 'section.trash')).toBe(0);
+    expect(await count(page, 'pdf.remove')).toBe(0);
+    await expect(toast(page)).toHaveCount(0);
+  });
+
+  // Review of PR 100, finding 9: the cancel was looked at only between two answers, so a read
+  // that never answered kept the import running, and no other import started until a restart.
+  test('Abbrechen ends an import whose file read hangs, and the next import works', async ({
+    page,
+  }) => {
+    await newCourse(page);
+    await probe(page, { slow: { 'pdf.read': 600_000 } });
+    await choosePdf(page);
+    await called(page, 'pdf.read');
+    await expect(card(page)).toContainText('PDF wird geöffnet');
+    await card(page).getByRole('button', { name: 'Abbrechen' }).click();
+    await expect(card(page)).toHaveCount(0);
+    await setFaults(page, {});
+    await choosePdf(page);
+    await expect(toast(page)).toContainText('12 Seiten in Vorlesung 1', { timeout: 15_000 });
+    expect(await pagesOf(page)).toHaveLength(12);
+  });
+
+  // Review of PR 100, finding 6: the editor the import started in was gone and the one that
+  // showed the lecture was never told (a blank lecture), and Öffnen did nothing.
+  test('an import that ends after the lecture was left and opened again shows there, and Öffnen goes to its first page', async ({
+    page,
+  }) => {
+    const cdp = await page.context().newCDPSession(page);
+    await newCourse(page);
+    const stage = await page.locator('.stage').boundingBox();
+    if (!stage) throw new Error('no stage');
+    // A stroke first, so the slides start on the second page.
+    await path(cdp, dash(stage.x + stage.width * 0.3, stage.y + 200));
+    await expect.poll(() => saved(page)).toEqual([1]);
+    const { course, section } = placeOf(page);
+    await probe(page, { slow: { 'pdf.store': 2500 } });
+    await choosePdf(page);
+    await called(page, 'pdf.store');
+    // Leave for the course and come back while the file is copied.
+    await page.locator('[data-action="nav.back"]').click();
+    await expect(page.locator('[data-action="lecture.start"]')).toBeVisible();
+    await page.goto(`/#/course/${course}/lecture/${section}`);
+    await editorReady(page);
+    await expect(toast(page)).toContainText('12 Seiten in Vorlesung 1', { timeout: 15_000 });
+    // The editor that shows the lecture now has the slides: the paper grew by twelve pages
+    // (the page written on, the twelve slides, and the empty page after the last one).
+    await expect(page.locator('[data-sheet]')).toHaveCount(14, { timeout: 10_000 });
+    // The view is on the page written on; the first slide is the page after it.
+    expect(await pixel(page, stage.x + stage.width / 2, stage.y + 10)).not.toBe(
+      'rgb(46, 112, 107)',
+    );
+    await toast(page).getByRole('button', { name: 'Öffnen' }).click();
+    // The first slide's teal band is at the top of the view.
+    await expect
+      .poll(() => pixel(page, stage.x + stage.width / 2, stage.y + 10), { timeout: 10_000 })
+      .toBe('rgb(46, 112, 107)');
   });
 });
 
 test.describe('the progress card', () => {
-  test('counts the pages, is a status, and Abbrechen adds nothing', async ({ page }) => {
+  test('counts the pages, is a status, and Abbrechen while it reads adds nothing', async ({
+    page,
+  }) => {
     const before = await openDemoLecture(page, 'pdf');
     await choosePdf(page);
     await expect(card(page)).toContainText('Folien_VL3.pdf');
@@ -275,11 +444,16 @@ test.describe('the progress card', () => {
       .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
       .analyze();
     expect(violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
+    await probe(page);
     await card(page).getByRole('button', { name: 'Abbrechen' }).click();
     await expect(card(page)).toHaveCount(0);
     await page.waitForTimeout(500);
     expect(await pagesOf(page)).toHaveLength(before);
     await expect(toast(page)).toHaveCount(0);
+    // Nothing was stored, written or taken back. Abbrechen while the file is saved:
+    // 'writing while a PDF is saved'.
+    const after = (await calls(page)).map((c) => c.op);
+    expect(after.filter((op) => /^(pdf\.(store|import|remove)|page\.trash)$/.test(op))).toEqual([]);
   });
 
   test('does not change while the pen is down, and the stroke is saved', async ({
@@ -293,12 +467,18 @@ test.describe('the progress card', () => {
     if (!stage) throw new Error('no stage');
     await choosePdf(page);
     await expect(card(page)).toContainText(/Seite \d+ von 30/, { timeout: 10_000 });
+    const inked = async () => (await saved(page)).reduce((sum, n) => sum + n, 0);
+    const before = await inked();
     await probe(page);
     await hold(page, cdp, stage.x + stage.width * 0.3, stage.y + 300, 1200);
     expect(await mutations(page)).toEqual([]);
     expect((await calls(page)).filter((c) => c.down).map((c) => c.op)).toEqual([]);
+    // The stroke is in the core, sent at its lift.
+    await expect.poll(inked, { timeout: 5000 }).toBe(before + 1);
+    expect((await calls(page)).filter((c) => c.op === 'ink.add')).toHaveLength(1);
     // The card catches up after the lift, and the import ends.
     await expect(toast(page)).toContainText('30 Seiten', { timeout: 20_000 });
+    expect(await inked()).toBe(before + 1);
   });
 });
 
@@ -415,12 +595,83 @@ test.describe('slides under the ink', () => {
         .toBe('rgb(46, 112, 107)');
       if (browserName === 'chromium') {
         const cdp = await page.context().newCDPSession(page);
+        // Where the stroke will lie, on the slide: the slide's light body before, with dark
+        // ink in it after.
+        const around = { x: stage.x + stage.width * 0.2 + 20, y: stage.y + 292, size: 20 };
+        expect(await darkest(page, around)).toBeGreaterThan(600);
         await path(cdp, dash(stage.x + stage.width * 0.2, stage.y + 300));
         await expect.poll(async () => (await pagesOf(page))[0]?.strokes).toBe(1);
+        // The ink is over the slide, and stays there once the tiles are painted again: a
+        // slide painted over the ink would show only the slide here. Slide pages take the
+        // light ink set in both themes, so the ink is dark.
+        await expect.poll(() => darkest(page, around), { timeout: 10_000 }).toBeLessThan(330);
+        await page.waitForTimeout(1000);
+        expect(await darkest(page, around)).toBeLessThan(330);
       }
     });
   }
 });
+
+// Review of PR 100, finding 11: pdf.js's modern build calls `Map.getOrInsertComputed` and its
+// kin, which the webviews of the app do not have (WebKitGTK 2.4x, Safari 16, Chrome 111). There
+// every PDF failed with "Paigares kann diese PDF nicht lesen."
+test.describe('a webview without the newest JavaScript', () => {
+  test('opens a PDF and draws its slides', async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'the worker is wrapped through a blob module');
+    await page.addInitScript(() => {
+      // Takes the methods away, here and in every worker (pdf.js parses and draws in workers).
+      const strip =
+        'for (const C of [Map, WeakMap]) for (const name of ["getOrInsertComputed", "getOrInsert"]) delete C.prototype[name];';
+      new Function(strip)();
+      const module = (source: string) =>
+        URL.createObjectURL(new Blob([source], { type: 'text/javascript' }));
+      const Real = Worker;
+      globalThis.Worker = class extends Real {
+        constructor(url: string | URL, options?: WorkerOptions) {
+          const real = JSON.stringify(new URL(url, location.href).href);
+          // Imports run in order: first the module that strips, then the real worker.
+          super(module(`import ${JSON.stringify(module(strip))};\nimport ${real};`), options);
+        }
+      };
+    });
+    await newCourse(page);
+    expect(await page.evaluate(() => 'getOrInsertComputed' in Map.prototype)).toBe(false);
+    await choosePdf(page);
+    await expect(toast(page)).toContainText('12 Seiten in Vorlesung 1', { timeout: 15_000 });
+    const stage = await page.locator('.stage').boundingBox();
+    if (!stage) throw new Error('no stage');
+    await expect
+      .poll(() => pixel(page, stage.x + stage.width / 2, stage.y + 10), { timeout: 10_000 })
+      .toBe('rgb(46, 112, 107)');
+  });
+});
+
+/** The darkest pixel of a square of the screen: the sum of its red, green and blue. */
+async function darkest(
+  page: Page,
+  square: { x: number; y: number; size: number },
+): Promise<number> {
+  const clip = { x: square.x, y: square.y, width: square.size, height: square.size };
+  const png = await page.screenshot({ clip });
+  return page.evaluate(
+    async (bytes) => {
+      const image = await createImageBitmap(
+        new Blob([new Uint8Array(bytes)], { type: 'image/png' }),
+      );
+      const canvas = new OffscreenCanvas(image.width, image.height);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return -1;
+      ctx.drawImage(image, 0, 0);
+      const data = ctx.getImageData(0, 0, image.width, image.height).data;
+      let least = 765;
+      for (let i = 0; i < data.length; i += 4) {
+        least = Math.min(least, (data[i] ?? 0) + (data[i + 1] ?? 0) + (data[i + 2] ?? 0));
+      }
+      return least;
+    },
+    [...png],
+  );
+}
 
 /** The colour of one screen pixel, from a screenshot of it. */
 async function pixel(page: Page, x: number, y: number): Promise<string> {

@@ -161,6 +161,8 @@
   "error_pdf_busy_way": "Versuche es gleich noch einmal.",
   "error_pdf_encrypted": "Die PDF ist mit einem Passwort geschützt.",
   "error_pdf_encrypted_way": "Entferne den Schutz und importiere sie erneut.",
+  "error_pdf_expired": "Paigares kann die Datei nicht mehr lesen.",
+  "error_pdf_expired_way": "Wähle sie noch einmal aus oder lege sie erneut ab.",
   "error_pdf_multiple": "Lege eine PDF nach der anderen ab.",
   "error_pdf_no_course": "Lege zuerst einen Kurs an.",
   "error_pdf_not_pdf": "Das ist keine PDF.",
@@ -426,6 +428,7 @@
   "theme_light": "Helles Thema",
   "toast_course_trashed": "„{name}“ liegt im Papierkorb.",
   "toast_lecture_trashed": "Vorlesung {number} liegt im Papierkorb.",
+  "toast_pdf_already": "Diese PDF ist schon in Vorlesung {number}.",
   "toast_pdf_imported": [
     {
       "declarations": ["input count", "input number", "local countPlural = count: plural"],
