@@ -552,9 +552,14 @@ impl Engine {
         self.purge(None, &due)
     }
 
-    /// Whether a page holds ink. A page that cannot be read counts as written: when in doubt it
-    /// stays.
+    /// Whether a page holds ink. The stroke count the catalogue keeps answers for a written
+    /// page without reading it. A count of 0 is not trusted (a device paired by a build before
+    /// issue 47 was fixed has 0 for written pages), so such a page is read; one that cannot be
+    /// read counts as written: when in doubt it stays.
     pub(crate) fn has_ink(&mut self, page_id: DocId) -> bool {
+        if self.catalogue.get(&page_id).is_some_and(|m| m.strokes > 0) {
+            return true;
+        }
         let doc = match self.docs.get(&page_id) {
             Some(loaded) => Ok(loaded.doc.clone()),
             None => self.load_checked(page_id),

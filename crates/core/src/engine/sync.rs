@@ -139,87 +139,95 @@ struct Back {
 
 /// One write of an import to a key of a root map.
 struct MapWrite {
-    /// Its place among the writes: Lamport time, then peer, as Loro orders them.
-    at: (u32, u64),
+    /// Who wrote it.
+    peer: u64,
+    /// Its place among that peer's ops.
+    counter: i32,
+    /// The change it came in (an index into the import's changes): one commit is never split
+    /// over two changes.
+    change: usize,
     map: String,
     key: String,
     /// Set, or removed.
     set: bool,
 }
 
-/// The writes to root maps that `main` got since `from` (an import), in Loro's order. `None`
-/// when the history cannot be read.
+/// The writes to root maps that `main` got since `from` (an import). `None` when the history
+/// cannot be read.
 fn map_writes(main: &LoroDoc, from: &VersionVector) -> Option<Vec<MapWrite>> {
     use paigares_doc::loro::{ContainerID, JsonMapOp, JsonOpContent};
     let json = main
         .export_json_updates_without_peer_compression(from, &main.oplog_vv())
         .ok()?;
     let mut writes = Vec::new();
-    for change in &json.changes {
-        for op in &change.ops {
+    for (change, c) in json.changes.iter().enumerate() {
+        for op in &c.ops {
             let ContainerID::Root { name, .. } = &op.container else {
                 continue;
             };
             let JsonOpContent::Map(write) = &op.content else {
                 continue;
             };
-            let lamport = change
-                .lamport
-                .checked_add(u32::try_from(op.counter.checked_sub(change.id.counter)?).ok()?)?;
             let (key, set) = match write {
                 JsonMapOp::Insert { key, .. } => (key.clone(), true),
                 JsonMapOp::Delete { key } => (key.clone(), false),
             };
             writes.push(MapWrite {
-                at: (lamport, change.id.peer),
+                peer: c.id.peer,
+                counter: op.counter,
+                change,
                 map: name.to_string(),
                 key,
                 set,
             });
         }
     }
-    writes.sort_by_key(|w| w.at);
     Some(writes)
 }
 
-/// Whether the write that took the entry `back` out found it in the trash: then it was
-/// deleted for good (`purge` removes an entry before its trash key, in one change), and not
-/// taken back by undoing its creation. The trash keys start as they were before the import
-/// and follow the import's writes in order; the last removal of the entry decides, so
-/// "created, to the trash, out of the trash again, creation undone" in one import is an
-/// undone creation. `None` when the import holds no removal of the entry.
-fn removed_in_trash(
-    writes: &[MapWrite],
-    back: &Back,
-    kind: DocKind,
-    before: &Entries,
-) -> Option<bool> {
+/// Whether one of the import's removals of the entry `back` deleted it for good. `None` when
+/// the import holds no removal of the entry.
+///
+/// A removal is judged by what the removing device did, never by this device's own trash:
+/// `purge` takes an entry out and then, in the same commit, its trash key (a page's own, or
+/// its lecture's when the lecture is purged), and has done so in every build. Undoing a
+/// creation removes the entry and no trash key after it. So a removal is "for good" when the
+/// same peer, in the same change, removes a trash key of the entry later on, without writing
+/// the entry again in between.
+///
+/// Any such removal in the import keeps the entry gone, also when a removal by an undo comes
+/// later in Loro's order: its device did not know of the deletion. Everything else brings the
+/// entry back, on the safe side: a removal with no trash key after it, and a purge whose
+/// trash key arrives in a later import (commits are not split, so that should not happen).
+/// What this device itself moved to the trash is not looked at: the entry comes back and is
+/// still in its trash.
+fn removed_in_trash(writes: &[MapWrite], back: &Back, kind: DocKind) -> Option<bool> {
     let trash = match kind {
         DocKind::Library => library::TRASH,
         _ => notebook::TRASH,
     };
-    // A page is also in the trash when its lecture is.
-    let keys: Vec<&String> = std::iter::once(&back.key).chain(&back.section).collect();
-    let mut set: BTreeSet<&String> = keys
-        .iter()
-        .copied()
-        .filter(|k| before.contains_key(&(trash, (*k).clone())))
-        .collect();
-    let mut verdict = None;
-    for w in writes {
-        if w.map == trash {
-            if let Some(k) = keys.iter().copied().find(|k| **k == w.key) {
-                if w.set {
-                    set.insert(k);
-                } else {
-                    set.remove(k);
-                }
-            }
-        } else if w.map == back.map && w.key == back.key && !w.set {
-            verdict = Some(!set.is_empty());
-        }
-    }
-    verdict
+    let is_entry = |w: &MapWrite| w.map == back.map && w.key == back.key;
+    let is_trash_key = |w: &MapWrite| {
+        w.map == trash && (w.key == back.key || back.section.as_ref() == Some(&w.key))
+    };
+    let mut removals = writes.iter().filter(|w| is_entry(w) && !w.set).peekable();
+    removals.peek()?;
+    let for_good = removals.any(|removal| {
+        let same_run = |w: &&MapWrite| {
+            w.peer == removal.peer && w.change == removal.change && w.counter > removal.counter
+        };
+        let written_again = writes
+            .iter()
+            .filter(same_run)
+            .filter(|w| is_entry(w) && w.set)
+            .map(|w| w.counter)
+            .min();
+        writes
+            .iter()
+            .filter(same_run)
+            .any(|w| is_trash_key(w) && !w.set && written_again.is_none_or(|at| w.counter < at))
+    });
+    Some(for_good)
 }
 
 impl Engine {
@@ -498,12 +506,12 @@ impl Engine {
             let mut back = self.unlisted_ink(doc, head.kind, &before, &entries(&main, head.kind));
             if !back.is_empty() {
                 // Only now, when something would come back, the history of the import is read:
-                // an entry removed while it was in the trash was deleted for good.
+                // an entry its remover deleted for good stays gone.
                 let writes = map_writes(&main, &from);
                 back.retain(|b| {
                     !writes
                         .as_deref()
-                        .and_then(|w| removed_in_trash(w, b, head.kind, &before))
+                        .and_then(|w| removed_in_trash(w, b, head.kind))
                         .unwrap_or(false)
                 });
                 // A lecture comes back only for a page that does.
@@ -542,12 +550,13 @@ impl Engine {
     /// candidates to be written back. Whether each comes back is decided from the history of
     /// the import ([`removed_in_trash`]):
     ///
-    /// - removed while it was not in the trash: another device undid the creation while it
-    ///   did not know of the ink (an undo takes a creation back only while it is empty, as far
-    ///   as that device sees). The entry is written again, so the ink stays where its owner
-    ///   finds it, on every device.
-    /// - removed while it was in the trash: its owner deleted it for good, and it stays gone,
-    ///   also when "to the trash" and "delete for good" arrive in one import.
+    /// - removed by a purge: its owner deleted it for good, and it stays gone, also when "to
+    ///   the trash" and "delete for good" arrive in one import, and also when an undo of its
+    ///   creation by a device that was away arrives with it.
+    /// - removed otherwise: another device undid the creation while it did not know of the ink
+    ///   (an undo takes a creation back only while it is empty, as far as that device sees).
+    ///   The entry is written again, so the ink stays where its owner finds it, on every
+    ///   device: in the list, or in the trash if this device had moved it there.
     fn unlisted_ink(
         &mut self,
         doc: DocId,
@@ -624,8 +633,15 @@ impl Engine {
                         let Some(page) = parse_id_key(&k).map(DocId) else {
                             continue;
                         };
-                        if self.catalogue.contains_key(&page) && self.has_ink(page) {
-                            kept.extend(section_of(&v));
+                        // Only pages of a lecture that went are looked at.
+                        let Some(section) = section_of(&v) else {
+                            continue;
+                        };
+                        if gone_sections.iter().any(|(k, _)| *k == section)
+                            && self.catalogue.contains_key(&page)
+                            && self.has_ink(page)
+                        {
+                            kept.insert(section);
                         }
                     }
                 }
