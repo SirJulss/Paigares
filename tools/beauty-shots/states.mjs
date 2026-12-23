@@ -154,6 +154,17 @@ async function firstToCheck(page) {
   await page.waitForTimeout(200);
 }
 
+/** The first uncertain block of the document, expanded; with `text`, the first that shows it. */
+async function uncertainBlock(page, text = '') {
+  const block = page
+    .locator('[data-key-scope="panel"] li[data-status="uncertain"]', { hasText: text })
+    .first()
+    .locator('button[data-block]');
+  await block.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  await block.click();
+  await page.waitForTimeout(200);
+}
+
 /** ⋮ › Exportieren… and its thumbnails. */
 async function openExport(page) {
   await menuEntry(page, 'export.open');
@@ -819,12 +830,35 @@ export const STATES = [
     },
   },
   {
+    // One decision for the three identical readings: said in its place, the count goes down.
+    screen: 'latex-panel',
+    name: 'latex-panel-check-decided',
+    setup: async (page, size) => {
+      await openLecture(page);
+      await openPanel(page, size);
+      await firstToCheck(page);
+      await page.locator('[data-key-scope="panel"] [data-action="block.alt"]').first().click();
+      await page.locator('[data-key-scope="panel"] .settled').waitFor();
+    },
+  },
+  {
     screen: 'latex-panel',
     name: 'latex-panel-block',
     setup: async (page, size) => {
       await openLecture(page);
       await openPanel(page, size);
       await firstToCheck(page);
+    },
+  },
+  {
+    screen: 'latex-panel',
+    name: 'latex-panel-read-as',
+    setup: async (page, size) => {
+      await openLecture(page);
+      await openPanel(page, size);
+      await uncertainBlock(page);
+      await page.locator('[data-key-scope="panel"] [data-action="block.readAs"]').click();
+      await page.locator('[role="menu"]').waitFor();
     },
   },
   {
@@ -885,7 +919,8 @@ export const STATES = [
     setup: async (page, size) => {
       await openLecture(page);
       await openPanel(page, size);
-      await firstToCheck(page);
+      // In the document, not in the check list: there the three are one entry.
+      await uncertainBlock(page, '3)');
       await page.locator('[data-key-scope="panel"] [data-action="block.alt"]').first().click();
       await page.locator('[data-action="block.sameFix"]').waitFor();
     },
@@ -893,11 +928,24 @@ export const STATES = [
   {
     screen: 'latex-panel',
     name: 'latex-panel-fullscreen',
-    only: (size) => size.width >= 720,
+    only: (size) => size.width >= 600,
     setup: async (page, size) => {
       await openLecture(page);
       await openPanel(page, size);
       await page.keyboard.press('f');
+    },
+  },
+  {
+    // No page beside it: the open block shows its handwriting itself.
+    screen: 'latex-panel',
+    name: 'latex-panel-fullscreen-block',
+    only: (size) => size.width >= 600,
+    setup: async (page, size) => {
+      await openLecture(page);
+      await openPanel(page, size);
+      await page.keyboard.press('f');
+      await uncertainBlock(page);
+      await page.locator('[data-key-scope="panel"] .source canvas[data-painted]').first().waitFor();
     },
   },
   {
@@ -937,6 +985,18 @@ export const STATES = [
       await page.waitForTimeout(400);
     },
   })),
+  {
+    // A core that cannot load the model names the command that does.
+    screen: 'latex-panel',
+    name: 'latex-panel-model-command',
+    query: '?mock=no-download',
+    setup: async (page, size) => {
+      await openLecture(page);
+      await openPanel(page, size);
+      await page.locator('[data-action="reader.download"]').click();
+      await page.locator('[data-action="reader.copyCommand"]').waitFor();
+    },
+  },
 
   // Export (export.md)
   {
