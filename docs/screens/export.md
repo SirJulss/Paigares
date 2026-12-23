@@ -58,7 +58,8 @@ Unconfirmed readings export as ink in every format until the student confirms th
 ### Progress
 
 - The export runs in a worker or in the core, never on the pen path. Once the file name is chosen, the surface closes and the status card of `pdf-import.md` takes over at the bottom end of the window ("Vorlesung 8 exportieren", "Seite 4 von 12", a 4 px bar, Abbrechen; `StatusCard.svelte`, the same component as for the import, with the same width, ✕, button row and Esc; both cards stand one above the other), so the student can keep writing. The card does not repaint while the pen is down.
-- **Abbrechen** stops the export and removes the half-written file; nothing else changes; no toast.
+- **Slides** are drawn by the window, not by the core (`docs/api/test3.md` §3, "Slides in exports"): before the first page the job asks for each slide of the chosen pages once, and the window draws them one after the other with pdf.js, 1654 px wide over the full page (200 dpi), also while it is hidden. Nothing is drawn or handed over while the pen is down. A slide that cannot be drawn, that takes longer than 8 s, or that ended the window twice before (`lib/draw-guard.ts`) becomes a labelled frame, and the message at the end names its page. All slides of one export take at most 96 MiB; text slides stay far below it, a long scan gets narrower.
+- **Abbrechen** stops the export and removes the half-written file, and the window stops drawing slides; nothing else changes; no toast.
 - Typesetting a formula that Typst rejects is not an error: it goes into the PDF as a KaTeX SVG (plan, "Erkennung, Satz und Export"), and the block joins the uncertain list.
 
 ### Three concepts for the page selection (CLAUDE.md, "An open design question")
@@ -186,10 +187,10 @@ Controls on the surface: Schließen, Alles exportieren, the primary button, and 
 1. Given lecture 8 with 12 pages, ⋮ › Exportieren… opens the surface with the last format selected, all 12 thumbnails checked and "12 von 12 Seiten".
 2. Unchecking page 3 sets Alles exportieren to mixed and the count to "11 von 12 Seiten"; checking Alles exportieren selects all 12 again. A lecture with one page shows neither.
 3. Bild (PNG) with 3 pages selected writes one ZIP with three PNG files of 1654 × 2339 px each, light paper with its pattern, ink and images as on the page; with 1 page it writes one PNG.
-4. The Handschrift-PDF of the selected pages contains exactly those pages in order, with slides and placed images under the ink.
+4. The Handschrift-PDF of the selected pages contains exactly those pages in order, with slides and placed images under the ink. The core gets one picture per slide of the chosen pages, in order, 1654 px wide over the full page; a slide without a picture is a frame, and the message names its page.
 5. An unconfirmed reading appears as ink in the Lern-PDF and the LaTeX project; after Übernehmen in the panel it appears as LaTeX.
 6. The save dialog comes before the export; cancelling it writes nothing and returns focus to the button.
-7. While an export runs, the student writes on the page; no frame on the pen path exceeds budget row 4, and the card does not repaint while the pen is down.
+7. While an export runs, the student writes on the page; no frame on the pen path exceeds budget row 4, the card does not repaint while the pen is down, and no slide is drawn or handed over then.
 8. Abbrechen leaves no file behind. A write failure, a typeset failure and an undrawable page each show their message with what is safe and one way out; the notes are untouched.
 9. With the keyboard alone: Mod+Shift+E opens, arrow keys pick the format, Tab reaches Alles exportieren and the grid, arrow keys move in the grid, Space toggles, Mod+Enter exports, Esc closes and returns focus to ⋮.
 10. A screen reader announces the count when it changes (polite), each thumbnail as "Seite 3, ausgewählt", and the saved toast.

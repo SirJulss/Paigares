@@ -5,7 +5,17 @@
 
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { calls, core, hold, mutations, probe } from './editor-probe';
+import {
+  calls,
+  core,
+  count,
+  hold,
+  mutations,
+  newCourse,
+  placeOf,
+  probe,
+  setFaults,
+} from './editor-probe';
 import { blocksOf, openLectureToCheck, panelOf } from './typeset-probe';
 
 test.use({ locale: 'de-DE', viewport: { width: 1280, height: 800 } });
@@ -363,6 +373,214 @@ test.describe('the job (criteria 7, 8)', () => {
       'Theoretische Informatik, Vorlesung 8, Handschrift.pdf',
     );
     await expect(page.locator('.toast')).toContainText('PDF gespeichert');
+  });
+});
+
+test.describe('slides (docs/api/test3.md, "Slides in exports")', () => {
+  interface Mock {
+    call: (op: string, args: object) => Promise<unknown>;
+    demoPdf(pages: number, options?: { pad?: number }): Uint8Array;
+    chooseNext(choice: { name: string; bytes: Uint8Array }): void;
+  }
+  /** A slide as the window handed it to the core. */
+  interface Sent {
+    page: number;
+    width: number;
+    height: number;
+    bytes: number;
+    /** The colour of its top edge: the teal band of a demo slide (demo-pdf.ts). */
+    top: number[];
+  }
+  const toast = (page: Page) => page.locator('.toast');
+
+  /** A new lecture of `slides` demo slides (16:9), the card and the toast of its import gone. */
+  async function lectureOfSlides(page: Page, slides: number): Promise<void> {
+    await newCourse(page);
+    await page.evaluate((n) => {
+      const mock = (globalThis as unknown as { paigaresMock: Mock }).paigaresMock;
+      // 9 MB: more than the first read brings (4 MiB), so the later slides need reads of their
+      // own.
+      mock.chooseNext({
+        name: 'Folien.pdf',
+        bytes: mock.demoPdf(n, { pad: Math.ceil(9e6 / n) }),
+      });
+    }, slides);
+    await page.locator('[data-action="insert.sheet"]').click();
+    await expect(toast(page)).toContainText(`${slides} Seiten`, { timeout: 20_000 });
+    await toast(page).getByRole('button', { name: 'Öffnen' }).click();
+    await expect(page.locator('[data-tiles]')).toHaveAttribute('data-tiles', 'ready');
+    // What the window sends as `export.slide`, read back as pictures.
+    await page.evaluate(() => {
+      const w = globalThis as unknown as { paigaresMock: Mock; sentSlides: Promise<Sent>[] };
+      const call = w.paigaresMock.call.bind(w.paigaresMock);
+      w.sentSlides = [];
+      w.paigaresMock.call = (op, args) => {
+        if (op === 'export.slide') {
+          const { page, payload } = args as { page: number; payload: Uint8Array<ArrayBuffer> };
+          const picture = async (): Promise<Sent> => {
+            if (payload.length === 0) return { page, width: 0, height: 0, bytes: 0, top: [] };
+            const image = await createImageBitmap(new Blob([payload], { type: 'image/png' }));
+            const canvas = new OffscreenCanvas(1, 1);
+            const ctx = canvas.getContext('2d');
+            ctx?.drawImage(image, -Math.round(image.width / 2), -10);
+            const top = [...(ctx?.getImageData(0, 0, 1, 1).data ?? [])].slice(0, 3);
+            const { width, height } = image;
+            return { page, width, height, bytes: payload.length, top };
+          };
+          w.sentSlides.push(picture());
+        }
+        return call(op, args);
+      };
+    });
+  }
+  const sent = (page: Page): Promise<Sent[]> =>
+    page.evaluate(() =>
+      Promise.all((globalThis as unknown as { sentSlides: Promise<Sent>[] }).sentSlides),
+    );
+  /** ⋮ › Exportieren…, Handschrift-PDF, and the button. */
+  async function exportInk(page: Page): Promise<void> {
+    await openExport(page);
+    await sheet(page)
+      .getByRole('radio', { name: /Handschrift-PDF/ })
+      .check();
+    await run(page).click();
+  }
+
+  test('the core gets one picture per slide, in order, 1654 pixels wide', async ({ page }) => {
+    await lectureOfSlides(page, 4);
+    const file = page.waitForEvent('download', { timeout: 30_000 });
+    await exportInk(page);
+    await file;
+    await expect(toast(page)).toContainText('PDF gespeichert');
+    const slides = await sent(page);
+    expect(slides.map(({ page, width, height }) => [page, width, height])).toEqual(
+      [1, 2, 3, 4].map((n) => [n, 1654, 930]),
+    );
+    for (const { top } of slides) expect(top).toEqual([46, 112, 107]);
+    // The guard against slides that end the window has nothing left to remember.
+    expect(await page.evaluate(() => Object.keys(localStorage))).not.toContainEqual(
+      expect.stringContaining('paigares-drawing:'),
+    );
+  });
+
+  test('only the slides of the chosen pages are drawn', async ({ page }) => {
+    await lectureOfSlides(page, 3);
+    await openExport(page);
+    const last = (await thumbs(page).count()) - 1;
+    await all(page).uncheck();
+    await thumbs(page).nth(last).click();
+    await thumbs(page)
+      .nth(last - 2)
+      .click();
+    const file = page.waitForEvent('download', { timeout: 30_000 });
+    await run(page).click();
+    await file;
+    expect((await sent(page)).map((s) => s.page)).toEqual([1, 3]);
+  });
+
+  test('Abbrechen in the middle stops the drawing, and the next export draws again', async ({
+    page,
+  }) => {
+    await lectureOfSlides(page, 6);
+    let downloads = 0;
+    page.on('download', () => (downloads += 1));
+    await probe(page, { slow: { 'export.slide': 400 } });
+    await exportInk(page);
+    await expect.poll(() => count(page, 'export.slide'), { timeout: 20_000 }).toBeGreaterThan(1);
+    await card(page).getByRole('button', { name: 'Abbrechen' }).click();
+    await expect(card(page)).toHaveCount(0);
+    const drawn = await count(page, 'export.slide');
+    expect(drawn).toBeLessThan(6);
+    await page.waitForTimeout(1500);
+    expect(await count(page, 'export.slide')).toBe(drawn);
+    expect(downloads).toBe(0);
+    await expect(toast(page)).toHaveCount(0);
+
+    await setFaults(page, {});
+    const file = page.waitForEvent('download', { timeout: 30_000 });
+    await exportInk(page);
+    await file;
+    expect((await sent(page)).slice(-6).map((s) => [s.page, s.width])).toEqual(
+      [1, 2, 3, 4, 5, 6].map((n) => [n, 1654]),
+    );
+  });
+
+  test('a slide that cannot be drawn is a frame, the others come, and the result names its page', async ({
+    page,
+  }) => {
+    await lectureOfSlides(page, 4);
+    await openExport(page);
+    // The browser gives no picture for the second slide, as when its memory runs out.
+    await page.evaluate(() => {
+      const toBlob = HTMLCanvasElement.prototype.toBlob;
+      let n = 0;
+      HTMLCanvasElement.prototype.toBlob = function (done, ...rest) {
+        if (++n === 2) done(null);
+        else toBlob.call(this, done, ...rest);
+      };
+    });
+    const file = page.waitForEvent('download', { timeout: 30_000 });
+    await run(page).click();
+    await file;
+    const slides = await sent(page);
+    expect(slides.map((s) => s.page)).toEqual([1, 2, 3, 4]);
+    expect(slides.map((s) => s.width)).toEqual([1654, 0, 1654, 1654]);
+    const { pages } = await core<{ pages: { background?: { page: number } }[] }>(
+      page,
+      'page.list',
+      placeOf(page),
+    );
+    const number = pages.findIndex((p) => p.background?.page === 2) + 1;
+    await expect(toast(page)).toContainText(
+      `Die Folie auf Seite ${number} fehlt im Export. Deine Handschrift ist drin.`,
+    );
+  });
+
+  test('a slide whose drawing ended the window twice is left out of the export too', async ({
+    page,
+  }) => {
+    await lectureOfSlides(page, 3);
+    await openExport(page);
+    // The marks two draws left that never came to an end (lib/draw-guard.ts).
+    const { pages } = await core<{ pages: { background?: { blob: string; page: number } }[] }>(
+      page,
+      'page.list',
+      placeOf(page),
+    );
+    const second = pages.findIndex((p) => p.background?.page === 2);
+    await page.evaluate(
+      (key) => localStorage.setItem(`paigares-drawing:${key}`, `2 ${Date.now()}`),
+      `${pages[second]?.background?.blob}#2`,
+    );
+    const file = page.waitForEvent('download', { timeout: 30_000 });
+    await run(page).click();
+    await file;
+    expect((await sent(page)).map((s) => s.width)).toEqual([1654, 0, 1654]);
+    await expect(toast(page)).toContainText(`Die Folie auf Seite ${second + 1} fehlt im Export.`);
+  });
+
+  test('no slide is drawn or handed over while the pen is down', async ({ page, browserName }) => {
+    test.skip(browserName !== 'chromium', 'pen input through CDP');
+    await lectureOfSlides(page, 12);
+    const cdp = await page.context().newCDPSession(page);
+    const stage = await page.locator('.stage').boundingBox();
+    if (!stage) throw new Error('no stage');
+    await probe(page, { slow: { 'export.slide': 400, 'blob.read': 100 } });
+    const file = page.waitForEvent('download', { timeout: 40_000 });
+    await exportInk(page);
+    await expect(card(page)).toBeVisible();
+    await expect.poll(() => count(page, 'export.slide'), { timeout: 20_000 }).toBeGreaterThan(0);
+    await hold(page, cdp, stage.x + 300, stage.y + 300, 1500);
+    const during = await calls(page);
+    expect(during.filter((c) => c.down).map((c) => c.op)).toEqual([]);
+    expect(during.filter((c) => c.op === 'export.slide').length).toBeLessThan(12);
+    expect(await mutations(page)).toEqual([]);
+    // After the lift the rest follows, and the export ends with every slide.
+    await file;
+    expect((await sent(page)).map((s) => [s.page, s.width])).toEqual(
+      Array.from({ length: 12 }, (_, i) => [i + 1, 1654]),
+    );
+    await expect(toast(page)).toContainText('PDF gespeichert');
   });
 });
 

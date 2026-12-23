@@ -6,7 +6,7 @@ import { BackendError } from './backend';
 import { demoBackend } from './demo';
 import { IdGenerator } from './id';
 import { MOCK_SCENARIOS, MockBackend, type MockScenario } from './mock';
-import type { ApiEvent, Block, DocId, SectionId } from './model';
+import type { ApiEvent, Block, DocId, SectionId, SlideWanted } from './model';
 import { encodeSyntheticStroke } from './stroke';
 import { contentOf, differingSpan, segment, sourceOf } from './typeset-demo';
 import { encodeInkBatch } from './wire';
@@ -842,6 +842,133 @@ describe('export', () => {
     vi.useRealTimers();
     const ink = await run('export-typesetfail', 'ink_pdf');
     expect(ink.events.at(-1)).toMatchObject({ type: 'export_done', format: 'ink_pdf' });
+  });
+
+  describe('of slides (docs/api/test3.md §3)', () => {
+    /** A lecture of slides of these sizes; its export not started. */
+    async function slides(sizes: { w: number; h: number }[], listen = true) {
+      const api = new MockBackend({ now: () => NOW });
+      const { session } = await api.call('session.open', {});
+      const course = ids.next() as DocId;
+      const section = ids.next() as SectionId;
+      await api.call('course.create', { session, id: course, section, title: 'Folien' });
+      const token = api.dropPdf('Folien.pdf', api.demoPdf(sizes.length));
+      await api.call('pdf.import', {
+        session,
+        course,
+        section,
+        token,
+        pages: sizes,
+        new_lecture: false,
+      } as never);
+      const pages = (await api.call('page.list', { course, section })).pages.map((p) => p.id);
+      const events: ApiEvent[] = [];
+      if (listen) api.events([{ topic: 'exports' }], (e) => events.push(e));
+      vi.useFakeTimers();
+      const { target } = await chosen(api, 'ink_pdf', pages.length);
+      const start = (which = pages) =>
+        api.call('export.run', { course, section, pages: which, format: 'ink_pdf', target });
+      return { api, pages, events, start };
+    }
+    /** The head of a PNG of this size: what the core looks at when a picture arrives. */
+    function png(w: number, h: number): Uint8Array {
+      const bytes = new Uint8Array(33);
+      bytes.set([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82]);
+      new DataView(bytes.buffer).setUint32(16, w);
+      new DataView(bytes.buffer).setUint32(20, h);
+      return bytes;
+    }
+    const wide = { w: 960, h: 540 };
+    const asked = (events: ApiEvent[]): SlideWanted[] =>
+      events.flatMap((e) => (e.type === 'export_slides' ? e.slides : []));
+
+    it('asks for each slide once, in order, and draws the pages when all are there', async () => {
+      const { api, events, start, pages } = await slides([wide, { w: 720, h: 540 }]);
+      const { job } = await start();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(events.map((e) => e.type)).toEqual(['export_slides']);
+      const [a, b] = asked(events);
+      expect(asked(events)).toEqual([
+        { blob: a?.blob, page: 1, width: 1654, height: 930 },
+        { blob: a?.blob, page: 2, width: 1654, height: 1241 },
+      ]);
+      const blob = must(a).blob;
+      expect(await api.call('export.slide', { job, blob, page: 1, payload: png(1654, 930) })).toBe(
+        null,
+      );
+      // Not one page is drawn before the last slide came.
+      await vi.advanceTimersByTimeAsync(9000);
+      expect(events).toHaveLength(1);
+      await api.call('export.slide', { job, blob, page: must(b).page, payload: png(827, 620) });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(events.at(-1)).toMatchObject({
+        type: 'export_done',
+        pages: pages.length,
+        skipped: [],
+      });
+    });
+
+    it('names the pages whose slide is only a frame: empty, refused, or never answered', async () => {
+      const { api, events, start } = await slides([wide, wide, wide, wide]);
+      const { job } = await start();
+      await vi.advanceTimersByTimeAsync(100);
+      const blob = must(asked(events)[0]).blob;
+      const answer = (page: number, payload: Uint8Array, of = job) =>
+        api.call('export.slide', { job: of, blob, page, payload });
+      await answer(1, png(1654, 930));
+      await answer(2, new Uint8Array(0));
+      const refused = [
+        await rejects(answer(1, png(1654, 930))),
+        await rejects(answer(9, png(1654, 930))),
+        await rejects(answer(3, png(1654, 1654))),
+      ];
+      expect(refused.map((e) => [e.code, e.msgKey, e.params['reason']])).toEqual([
+        ['bad_request', 'error.export_slide', 'not_wanted'],
+        ['bad_request', 'error.export_slide', 'not_wanted'],
+        ['bad_request', 'error.export_slide', 'size'],
+      ]);
+      expect((await rejects(answer(4, png(1654, 930), ids.next()))).code).toBe('not_found');
+      // Slide 4 never comes: 10 s after the last answer the job goes on without it.
+      await vi.advanceTimersByTimeAsync(9900);
+      expect(events).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1000);
+      const { pages } = events.at(-1) as { pages: number };
+      const before = pages - 4;
+      expect(events.at(-1)).toMatchObject({
+        type: 'export_done',
+        skipped: [before + 2, before + 3, before + 4],
+      });
+      expect((await rejects(answer(4, png(1654, 930)))).code).toBe('not_found');
+    });
+
+    it('waits for nobody when no window listens, and asks for no slide that is not chosen', async () => {
+      const silent = await slides([wide], false);
+      const { job } = await silent.start();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(
+        (await silent.api.call('export.read', { job, offset: 0, len: 10 })).length,
+      ).toBeGreaterThan(0);
+      vi.useRealTimers();
+
+      const { events, start, pages } = await slides([wide, wide]);
+      await start([must(pages.at(-1))]);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(asked(events).map((s) => s.page)).toEqual([2]);
+    });
+
+    it('ends with Abbrechen while it waits', async () => {
+      const { api, events, start } = await slides([wide, wide]);
+      const { job } = await start();
+      await vi.advanceTimersByTimeAsync(100);
+      const blob = must(asked(events)[0]).blob;
+      await api.call('export.cancel', { job });
+      expect(
+        (await rejects(api.call('export.slide', { job, blob, page: 1, payload: png(1654, 930) })))
+          .code,
+      ).toBe('not_found');
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(events.map((e) => e.type)).toEqual(['export_slides', 'export_failed']);
+    });
   });
 
   it('checks the pages of an export', async () => {

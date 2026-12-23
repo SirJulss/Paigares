@@ -10,6 +10,8 @@ interface FakePage {
   cleanup: ReturnType<typeof vi.fn>;
   /** The render task of the page's last `render`. */
   task: { onContinue: ((next: () => void) => void) | null; finish: () => void } | undefined;
+  /** What the last `render` was asked for. */
+  asked: { intent?: string; viewport: { width: number } } | undefined;
 }
 
 interface FakeDoc {
@@ -55,7 +57,7 @@ vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => {
         if (doc.destroyed) return new Promise(() => {});
         let page = doc.pages.get(index);
         if (!page) {
-          page = { cleanup: vi.fn(() => true), task: undefined };
+          page = { cleanup: vi.fn(() => true), task: undefined, asked: undefined };
           doc.pages.set(index, page);
         }
         const own = page;
@@ -66,7 +68,8 @@ vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => {
           }),
           getTextContent: () => Promise.resolve({ items: [] }),
           cleanup: own.cleanup,
-          render: () => {
+          render: (params: NonNullable<FakePage['asked']>) => {
+            own.asked = params;
             let finish = (): void => {};
             const promise = new Promise<void>((resolve) => {
               finish = resolve;
@@ -192,6 +195,46 @@ describe('what a page holds (finding 13)', () => {
     const doc = await PdfDocument.open(source());
     await doc.text(1);
     expect(fake.docs[0]?.pages.get(1)?.cleanup).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the export's slide pictures", () => {
+  it('are drawn as for print, so a hidden window draws them too, at the dots per inch asked for', async () => {
+    const { PdfDocument } = await load();
+    const png = new Uint8Array([137, 80, 78, 71]);
+    vi.stubGlobal('document', {
+      createElement: () => ({
+        width: 0,
+        height: 0,
+        toBlob: (done: (blob: Blob) => void, type: string) => done(new Blob([png], { type })),
+      }),
+    });
+    const doc = await PdfDocument.open(source());
+    // The stand-in's page is 800 points wide.
+    const drawing = doc.renderPagePng(1, (1654 / 800) * 72);
+    await tick();
+    const page = fake.docs[0]?.pages.get(1);
+    // pdf.js waits for an animation frame between the pieces of a page drawn for display, and a
+    // hidden window gets none.
+    expect(page?.asked?.intent).toBe('print');
+    expect(Math.round(page?.asked?.viewport.width ?? 0)).toBe(1654);
+    page?.task?.finish();
+    expect(await drawing).toEqual(png);
+    // The editor's own pictures stay as they are.
+    const shown = doc.render(2, 400);
+    await tick();
+    expect(fake.docs[0]?.pages.get(2)?.asked?.intent).toBe('display');
+    fake.docs[0]?.pages.get(2)?.task?.finish();
+    await shown;
+  });
+
+  it('can be got ready before the first PDF opens', async () => {
+    const { PdfDocument } = await load();
+    await PdfDocument.prepare();
+    expect(started).toContain('parser');
+    expect(PdfDocument.stats().open).toBe(0);
+    await PdfDocument.open(source());
+    expect(started).toEqual(['parser', 'renderer']);
   });
 });
 

@@ -1,7 +1,7 @@
 // PDFs through pdf.js (ADR-0041: the core never parses a PDF, pdf.js in the webview does). One
 // module for everyone who reads a PDF in the UI: the import (page count, page sizes and the text
 // of every page), the editor's slide backgrounds and the export's slide pictures
-// (`renderPage`, `renderPagePng`).
+// (`render`, `renderPagePng`).
 //
 // pdf.js parses in its own worker and, where the webview has OffscreenCanvas, draws in a second
 // one; the main thread only shows the result. The bytes come in ranges from a `PdfSource`: the
@@ -206,6 +206,14 @@ export class PdfDocument {
   }
 
   /**
+   * Loads pdf.js and starts its workers, so that the first PDF opens without waiting for them:
+   * for a caller that has only so long (the export's slides).
+   */
+  static async prepare(): Promise<void> {
+    startWorkers(await pdfjs());
+  }
+
+  /**
    * Opens a PDF. Fails with {@link PdfOpenError}: `encrypted` for a PDF that asks for a
    * password, `unreadable` for anything pdf.js cannot read (not a PDF, broken, truncated).
    */
@@ -356,7 +364,7 @@ export class PdfDocument {
    * picture keeps the page's aspect ratio. `signal` cancels a render that is no longer wanted.
    */
   async render(index: number, width: number, signal?: AbortSignal): Promise<ImageBitmap> {
-    const canvas = await this.#draw(index, width, signal);
+    const canvas = await this.#draw(index, width, signal, 'display');
     try {
       return await createImageBitmap(canvas);
     } finally {
@@ -365,7 +373,16 @@ export class PdfDocument {
     }
   }
 
-  async #draw(index: number, width: number, signal?: AbortSignal): Promise<HTMLCanvasElement> {
+  /**
+   * `print` draws a page without waiting for animation frames, which a hidden window does not
+   * get: where pdf.js draws on the main thread, a page for `display` would never be done there.
+   */
+  async #draw(
+    index: number,
+    width: number,
+    signal: AbortSignal | undefined,
+    intent: 'display' | 'print',
+  ): Promise<HTMLCanvasElement> {
     signal?.throwIfAborted();
     await this.#ready?.();
     signal?.throwIfAborted();
@@ -378,7 +395,7 @@ export class PdfDocument {
     canvas.width = Math.max(1, Math.round(viewport.width));
     canvas.height = Math.max(1, Math.round(viewport.height));
     // pdf.js paints the page white under its content, as on paper.
-    const task = page.render({ canvas, viewport });
+    const task = page.render({ canvas, viewport, intent });
     const ready = this.#ready;
     if (ready) {
       // Where pdf.js draws on the main thread it does so in pieces: the next one waits for the
@@ -404,11 +421,11 @@ export class PdfDocument {
 
   /**
    * Page `index` (from 1) as a PNG at `dpi` dots per inch (the export's slides: 200 dpi), for
-   * the core to embed. Answers the PNG's bytes.
+   * the core to embed, also while the window is hidden. Answers the PNG's bytes.
    */
   async renderPagePng(index: number, dpi: number, signal?: AbortSignal): Promise<Uint8Array> {
     const size = await this.pageSize(index);
-    const canvas = await this.#draw(index, (size.w / 72) * dpi, signal);
+    const canvas = await this.#draw(index, (size.w / 72) * dpi, signal, 'print');
     try {
       const blob = await new Promise<Blob | null>((resolve) =>
         canvas.toBlob((b) => resolve(b), 'image/png'),

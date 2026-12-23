@@ -1,12 +1,14 @@
 // The editor's slides (docs/screens/pdf-import.md): the pictures under the ink of pages with a
 // PDF background. The ink engine asks for a page's picture in its idle time; this module opens
 // the PDF through `blob.read` (in ranges, never a path) and lets pdf.js draw the page. A few
-// PDFs stay open while the editor shows their pages.
+// PDFs stay open while the editor shows their pages. The slides of an export are drawn here too
+// (docs/screens/export.md), one PDF open at a time.
 
 import { LIMITS, type Backend, type Hash, type PageBackground } from '@paigares/api';
 import { PdfDocument, PdfOpenError, type BackdropSource, type PdfSource } from '@paigares/ink';
 import { app } from './app.svelte';
 import { drawGuard } from './draw-guard';
+import type { SlideRenderer } from './export-slides';
 
 /** PDFs kept open at once: a lecture usually shows one deck, rarely two. */
 const OPEN_MAX = 3;
@@ -154,5 +156,69 @@ export function slidePictures(
       for (const doc of open.values()) void doc.then((d) => d.close()).catch(() => {});
       open.clear();
     },
+  };
+}
+
+/**
+ * Draws the slides of one export (`lib/export-slides.ts`): a page of a stored PDF as a PNG, as
+ * wide as asked for. One PDF is open at a time, for as long as the slides come from it. The pen
+ * gate holds as for the editor's slides, and so does the guard: a slide whose drawing ended the
+ * window is left out, here and there, and the export shows its frame.
+ */
+export function exportSlides(
+  penUp: () => Promise<void> = () => app.pen.up(),
+  core?: Backend,
+): SlideRenderer {
+  let open: { blob: Hash; doc: Promise<PdfDocument>; over: AbortController } | undefined;
+
+  const close = async (): Promise<void> => {
+    const gone = open;
+    open = undefined;
+    gone?.over.abort(new Error('the export needs this PDF no more'));
+    await gone?.doc.then((d) => d.close()).catch(() => {});
+  };
+
+  const documentOf = async (blob: Hash): Promise<PdfDocument> => {
+    if (open?.blob !== blob) {
+      await close();
+      const over = new AbortController();
+      // Nothing is read for a PDF nobody needs any more, also when the pen held the read back.
+      const ready = async () => {
+        await penUp();
+        over.signal.throwIfAborted();
+      };
+      const doc = blobSource(blob, core ?? app.core, ready).then((source) =>
+        PdfDocument.open(source, { ready, signal: over.signal }),
+      );
+      const mine = { blob, doc, over };
+      open = mine;
+      // A read that failed may pass: the next slide opens the PDF afresh. A file that is broken
+      // itself stays, so it is not read again for every slide.
+      doc.catch((error: unknown) => {
+        if (open === mine && !(error instanceof PdfOpenError && error.permanent)) open = undefined;
+      });
+    }
+    return open.doc;
+  };
+
+  return {
+    ready: () => PdfDocument.prepare(),
+    async render(blob, page, width, signal) {
+      const doc = await documentOf(blob);
+      signal.throwIfAborted();
+      const key = `${blob}#${page}`;
+      if (!drawGuard.begin(key)) return undefined;
+      try {
+        const { w } = await doc.pageSize(page);
+        return await doc.renderPagePng(page, (width / w) * 72, signal);
+      } catch (error) {
+        // The document saw a failed read and answers nothing any more.
+        if (error instanceof PdfOpenError) await close();
+        throw error;
+      } finally {
+        drawGuard.end(key);
+      }
+    },
+    close,
   };
 }
