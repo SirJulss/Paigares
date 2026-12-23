@@ -9,12 +9,6 @@
 import json from '@paigares/design/themes.json';
 import { expect, test } from 'vitest';
 
-/** Lists that loop 2 of the editor bar fixes on its own branch; remove each once it is fixed. */
-const PENDING = new Set([
-  'components/Floating.svelte .floating',
-  'screens/Editor.svelte .selection',
-]);
-
 const sources = import.meta.glob<string>(['../**/*.svelte', '../**/*.css'], {
   query: '?raw',
   import: 'default',
@@ -82,7 +76,6 @@ test('the guard reads the styles and knows the elevation tokens', () => {
 
 test('no box-shadow list has a member that is none in some theme', () => {
   const invalid: string[] = [];
-  const pendingSeen = new Set<string>();
   for (const [path, text] of Object.entries(sources)) {
     const file = path.replace(/^\.\.\//, '');
     for (const { selector, value } of boxShadows(cssOf(path, text))) {
@@ -92,16 +85,9 @@ test('no box-shadow list has a member that is none in some theme', () => {
         const token = /^var\(\s*--([a-z0-9-]+)\s*\)$/.exec(part)?.[1];
         const themes = token ? noneIn.get(token) : undefined;
         if (!themes) continue;
-        const key = `${file} ${selector}`;
-        if (PENDING.has(key)) {
-          pendingSeen.add(key);
-          continue;
-        }
-        invalid.push(`${key}: ${value} (--${token} is none in ${themes.join(', ')})`);
+        invalid.push(`${file} ${selector}: ${value} (--${token} is none in ${themes.join(', ')})`);
       }
     }
   }
   expect(invalid).toEqual([]);
-  // A fixed list leaves PENDING, so the exception cannot hide a new one.
-  expect([...PENDING].filter((key) => !pendingSeen.has(key))).toEqual([]);
 });
