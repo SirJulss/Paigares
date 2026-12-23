@@ -58,6 +58,7 @@
   import { errorText } from '../lib/errors';
   import { formatBytes, formatDate, sectionName } from '../lib/format';
   import type { Locale } from '../lib/locale';
+  import { offeredAlts } from '../lib/render-tex';
   import { router } from '../lib/router.svelte';
   import { typingIn } from '../lib/shortcut';
   import {
@@ -594,7 +595,7 @@
     // 1 to 3 pick an alternative of the open block, only here (never the Stift).
     if (/^[1-3]$/.test(event.key) && !event.ctrlKey && !event.metaKey && !event.altKey) {
       event.preventDefault();
-      const alt = open?.alts.filter((a) => a.text !== '')[Number(event.key) - 1];
+      const alt = open && offeredAlts(open)[Number(event.key) - 1];
       if (open && alt && canWrite) void pick(open, alt.text);
       return;
     }
