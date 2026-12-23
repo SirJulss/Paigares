@@ -195,6 +195,27 @@ test.describe('the Stift and the Textmarker', () => {
     // Esc closes it and returns focus.
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);
+    await expect(marker(page)).toBeFocused();
+  });
+
+  // Round of 23 December 2026: the popover does not trap the focus, and once Tab had left it, Esc
+  // no longer reached it.
+  test('Esc closes the popover also after the focus has left it', async ({ page }) => {
+    await newCourse(page);
+    await stift(page).click();
+    const dialog = page.getByRole('dialog', { name: 'Stift anpassen' });
+    await expect(dialog).toBeVisible();
+    await expect
+      .poll(() => dialog.evaluate((el) => el.contains(document.activeElement)))
+      .toBe(true);
+    await page.keyboard.press('Shift+Tab');
+    await expect
+      .poll(() => dialog.evaluate((el) => el.contains(document.activeElement)))
+      .toBe(false);
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(stift(page)).toBeFocused();
   });
 
   test('each keeps its own kind, colour and width when the other changes', async ({ page }) => {
