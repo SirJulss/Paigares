@@ -97,7 +97,16 @@
       if (panel?.contains(target) || trigger?.contains(target)) return;
       onclose('outside');
     };
+    // Tab leaves a panel that does not trap the focus, and Esc still belongs to it: it closes, and
+    // the focus goes back to the trigger as from inside.
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.preventDefault();
+      if (restoreFocus) trigger?.focus();
+      onclose('escape');
+    };
     document.addEventListener('pointerdown', outside, true);
+    document.addEventListener('keydown', escape);
     addEventListener('resize', measure);
     void tick().then(() => {
       measure();
@@ -111,6 +120,7 @@
     });
     return () => {
       document.removeEventListener('pointerdown', outside, true);
+      document.removeEventListener('keydown', escape);
       removeEventListener('resize', measure);
       // By the time this runs the panel may already be out of the document, and the focus it
       // held has fallen to the body: give it back to the trigger in that case too.
