@@ -1,7 +1,9 @@
 // PdfDocument against a stand-in for pdf.js that keeps pdf.js's own rules: a document takes the
 // first renderer worker no other open document uses and draws on the main thread when there is
 // none (display/renderer_worker_proxy, `RendererWorker.create`), and a page holds what it
-// loaded until `cleanup()`. Review of PR 100: findings 8, 10, 12 and 13.
+// loaded until `cleanup()`. Review of PR 100: findings 8, 10, 12 and 13. A document that was
+// given no `worker` takes the one of the `workerPort`, which every other such document shares,
+// and destroys it with itself (display/api, `PDFDocumentLoadingTask.destroy`).
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PdfSource } from './pdf';
@@ -29,6 +31,11 @@ const fake = vi.hoisted(() => ({
   /** What the next `getDocument` fails with. */
   failWith: undefined as unknown,
   options: { workerPort: null as object | null, rendererPorts: [] as object[] },
+  /** pdf.js's parser workers by their port. */
+  parsers: new Map<
+    object | null,
+    { destroyed: boolean; _pendingDestroy?: boolean; destroy(): void }
+  >(),
 }));
 
 vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => {
@@ -37,7 +44,35 @@ vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => {
     abort(): void {}
   }
   class PasswordException extends Error {}
-  const getDocument = (params: { range: FakeDoc['range']; maxImageSize?: number }) => {
+  class PDFWorker {
+    destroyed = false;
+    _pendingDestroy?: boolean;
+    readonly #port: object | null;
+    constructor(port: object | null) {
+      this.#port = port;
+      fake.parsers.set(port, this);
+    }
+    static create({ port }: { port: object | null }) {
+      const shared = fake.parsers.get(port);
+      if (shared?._pendingDestroy) {
+        throw new Error('PDFWorker.create - the worker is being destroyed.');
+      }
+      return shared ?? new PDFWorker(port);
+    }
+    destroy(): void {
+      this.destroyed = true;
+      fake.parsers.delete(this.#port);
+    }
+  }
+  const turn = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const getDocument = (params: {
+    range: FakeDoc['range'];
+    maxImageSize?: number;
+    worker?: PDFWorker;
+  }) => {
+    // Only a worker pdf.js looked up itself goes with the document.
+    const own = params.worker ? undefined : PDFWorker.create({ port: fake.options.workerPort });
+    const worker = params.worker ?? own;
     const port = fake.options.rendererPorts.find((p) => !fake.used.has(p));
     if (port) fake.used.add(port);
     const doc: FakeDoc = {
@@ -81,17 +116,28 @@ vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => {
         });
       },
     };
+    // Two turns: the parser answers later than a document that closes meanwhile is gone.
+    const opening = turn()
+      .then(turn)
+      .then(() => {
+        if (worker?.destroyed) throw new Error('Worker was destroyed');
+        if (failure !== undefined) throw failure as Error;
+        return proxy;
+      });
     return {
-      promise: failure === undefined ? Promise.resolve(proxy) : Promise.reject(failure),
-      destroy: () => {
+      promise: opening,
+      destroy: async () => {
         doc.destroyed = true;
+        if (own) own._pendingDestroy = true;
+        await turn();
         if (port) fake.used.delete(port);
-        return Promise.resolve();
+        own?.destroy();
       },
     };
   };
   return {
     GlobalWorkerOptions: fake.options,
+    PDFWorker,
     PDFDataRangeTransport,
     PasswordException,
     getDocument,
@@ -120,6 +166,7 @@ beforeEach(() => {
   fake.failWith = undefined;
   fake.options.workerPort = null;
   fake.options.rendererPorts = [];
+  fake.parsers.clear();
   vi.stubGlobal('Worker', function FakeWorker(url: URL | string) {
     started.push(String(url).includes('renderer') ? 'renderer' : 'parser');
   });
@@ -163,8 +210,9 @@ describe('renderer workers (finding 12)', () => {
     for (let i = 0; i < 5; i++) {
       fake.failWith = new Error('not a PDF');
       await expect(PdfDocument.open(source())).rejects.toBeInstanceOf(PdfOpenError);
+      // pdf.js tears the document down a moment after it failed.
+      await tick();
     }
-    await tick();
     expect(PdfDocument.stats()).toEqual({ open: 0, renderers: 1 });
     await PdfDocument.open(source());
     expect(fake.docs.at(-1)?.port).toBeDefined();
@@ -174,6 +222,33 @@ describe('renderer workers (finding 12)', () => {
     const { PdfDocument } = await load();
     for (let i = 0; i < 6; i++) await PdfDocument.open(source());
     expect(started.filter((s) => s === 'renderer').length).toBe(4);
+  });
+});
+
+describe('the parser worker every PDF of the window shares', () => {
+  // The way back from the editor: it closes its PDFs while the lecture's preview opens the same
+  // file. The preview stayed blank, because the closing PDF took pdf.js's worker with it.
+  it('opens a PDF while another one closes', async () => {
+    const { PdfDocument } = await load();
+    const editor = await PdfDocument.open(source());
+    const closing = editor.close();
+    const preview = await PdfDocument.open(source());
+    await closing;
+    await expect(preview.pageSize(1)).resolves.toEqual({ w: 800, h: 600 });
+    expect(PdfDocument.stats().open).toBe(1);
+  });
+
+  it('keeps a PDF opening when another one closes meanwhile', async () => {
+    const { PdfDocument } = await load();
+    const editor = await PdfDocument.open(source());
+    const opening = PdfDocument.open(source());
+    while (fake.docs.length < 2) await Promise.resolve();
+    const closing = editor.close();
+    const preview = await opening;
+    await closing;
+    await expect(preview.pageSize(1)).resolves.toEqual({ w: 800, h: 600 });
+    // One parser for the window, as before.
+    expect(started.filter((s) => s === 'parser').length).toBe(1);
   });
 });
 
