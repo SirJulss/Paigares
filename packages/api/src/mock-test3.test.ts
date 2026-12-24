@@ -317,6 +317,35 @@ describe('corrections', () => {
     expect(again.same_count).toBe(0);
   });
 
+  it('decides several blocks in one undo step, all of them or none', async () => {
+    const { api, session, doc } = await demo();
+    const wrong = '\\delta(q_0, 3) = q_0';
+    const shown = async () => {
+      const blocks = (await doc()).blocks;
+      return places.map((p) => must(blocks.find((b) => b.strokes.includes(p.anchor))));
+    };
+    const places = (await doc()).blocks
+      .filter((b) => sourceOf(b.content) === wrong)
+      .map((b) => ({ page: b.page, anchor: must(b.strokes[0]) }));
+    expect(places).toHaveLength(3);
+    const [first, ...others] = places as [(typeof places)[0], ...typeof places];
+
+    await api.call('reading.accept', { session, ...first, text: wrong, others });
+    expect((await shown()).map((b) => b.status)).toEqual(Array(3).fill('confirmed'));
+    await api.call('edit.undo', { session });
+    expect((await shown()).map((b) => b.status)).toEqual(Array(3).fill('uncertain'));
+
+    const done = await api.call('reading.correct', { session, ...first, text: 'x', others });
+    expect(done.same_count).toBe(0);
+    expect((await shown()).map((b) => sourceOf(b.content))).toEqual(['x', 'x', 'x']);
+    await api.call('edit.undo', { session });
+
+    await api.call('reading.correct', { session, ...must(others[1]), text: 'y' });
+    const e = await rejects(api.call('reading.accept', { session, ...first, text: wrong, others }));
+    expect(e.msgKey).toBe('error.reading_changed');
+    expect((await shown()).map((b) => b.status)).toEqual(['uncertain', 'uncertain', 'confirmed']);
+  });
+
   it('reads a block as another type', async () => {
     const { api, session, doc } = await demo();
     const block = must((await doc()).blocks.find((b) => b.block_type === 'math'));

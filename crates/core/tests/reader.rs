@@ -493,6 +493,7 @@ fn a_correction_is_never_overwritten() {
                 page: c.page,
                 anchor,
                 text: "Endliche Automaten".into(),
+                others: vec![],
             },
             None,
         )

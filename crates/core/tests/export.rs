@@ -108,6 +108,7 @@ fn lecture(w: &World) -> CourseCreated {
                 page: c.page,
                 anchor: a,
                 text: r"\int_0^1 x^2 \, dx = \frac{1}{3}".into(),
+                others: vec![],
             },
             None,
         )

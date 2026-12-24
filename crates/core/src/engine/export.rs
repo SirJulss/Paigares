@@ -492,7 +492,9 @@ impl Engine {
         wanted: &mut InkWanted,
     ) -> Result<Option<PageInk>, ApiError> {
         let id = wanted.page;
-        if wanted.at.is_some() && self.version_now(id) == wanted.at {
+        // Deleted for good meanwhile: the job was started with it and keeps what it fetched.
+        let gone = !self.catalogue.contains_key(&id);
+        if wanted.at.is_some() && (gone || self.version_now(id) == wanted.at) {
             return Ok(None);
         }
         let doc = self.peek(id)?;

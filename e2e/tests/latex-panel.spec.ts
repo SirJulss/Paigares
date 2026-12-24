@@ -943,6 +943,17 @@ test.describe('the reader and the states (criterion 12)', () => {
     await expect(page).toHaveURL(/#\/settings/);
   });
 
+  test('with "Aus" the panel names the setting, not a missing device', async ({ page }) => {
+    await openLectureToCheck(page, 'mock=no-reader');
+    await openPanel(page);
+    await panelOf(page).getByRole('button', { name: 'Einstellungen öffnen' }).click();
+    await page.getByRole('radio', { name: 'Aus', exact: true }).click();
+    await page.goBack();
+    await expect(
+      panelOf(page).getByText('Handschrift lesen ist aus. Die Blöcke warten.'),
+    ).toBeVisible();
+  });
+
   test('a missing model: one button loads it, and the blocks are read', async ({ page }) => {
     await openLectureToCheck(page, 'mock=no-model');
     await openPanel(page);

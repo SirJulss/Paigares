@@ -729,6 +729,7 @@
   "typeset_program_missing": "Zum Lesen deiner Handschrift fehlt ein Programm.",
   "typeset_server_offline": "Der Heimserver ist nicht erreichbar. Die Blöcke werden gelesen, sobald er antwortet.",
   "typeset_title": "Reinschrift",
+  "typeset_reader_off": "Handschrift lesen ist aus. Die Blöcke warten.",
   "typeset_to_check": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],

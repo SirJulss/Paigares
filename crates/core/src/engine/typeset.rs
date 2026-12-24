@@ -30,11 +30,13 @@ use paigares_ink::Tool;
 use paigares_model::ast::{BlockStatus, Content, Doc, DocCourse, DocSection, TypesetGet};
 use paigares_model::ops::{Applied, PageBackground};
 use paigares_model::reading::{
-    Anchor, Correction, CorrectionOp, READING_TEXT_MAX, ReadingAccept, ReadingCorrect,
+    Anchor, BlockAt, Correction, CorrectionOp, READING_TEXT_MAX, ReadingAccept, ReadingCorrect,
     ReadingCorrectSame, ReadingCorrected, ReadingCorrectedSame, ReadingSetType, ReadingV1,
     RegionHash,
 };
-use paigares_model::{ApiError, BlockType, CorrectionId, DocId, ErrorCode, SectionId, StrokeId};
+use paigares_model::{
+    ApiError, BlockType, CorrectionId, DocId, ErrorCode, SectionId, SessionId, StrokeId,
+};
 
 use super::read::section_ref;
 use super::{Engine, Txn, fail, internal};
@@ -482,29 +484,67 @@ impl Engine {
         })
     }
 
+    /// The blocks a decision is for, each of them once: the one it names and the `others`.
+    fn decided(
+        &mut self,
+        page: DocId,
+        anchor: StrokeId,
+        others: &[BlockAt],
+    ) -> Result<Vec<(DocId, Assembled)>, ApiError> {
+        let mut out: Vec<(DocId, Assembled)> = Vec::new();
+        for at in std::iter::once(&BlockAt { page, anchor }).chain(others) {
+            let block = self.block_at(at.page, at.anchor)?;
+            takes_text(&block)?;
+            if !out.iter().any(|(_, b)| b.block.key == block.block.key) {
+                out.push((at.page, block));
+            }
+        }
+        Ok(out)
+    }
+
+    /// Gives `blocks` the person's `text`, in one step. A block that is confirmed with this
+    /// text already stays as it is.
+    fn settle(
+        &mut self,
+        session: SessionId,
+        blocks: &[(DocId, Assembled)],
+        text: &str,
+    ) -> Result<(), ApiError> {
+        let open: Vec<_> = blocks
+            .iter()
+            .filter(|(_, b)| {
+                b.correction.is_none()
+                    || b.block.status != BlockStatus::Confirmed
+                    || b.block.content.source() != text
+            })
+            .collect();
+        if open.is_empty() {
+            return Ok(());
+        }
+        self.step(session, |e, txn| {
+            for (page_id, block) in open {
+                let text = text.to_owned();
+                e.put_correction(txn, *page_id, block, CorrectionOp::Reading { text })?;
+            }
+            Ok(())
+        })?;
+        Ok(())
+    }
+
     pub(crate) fn reading_accept(&mut self, a: ReadingAccept) -> Result<Applied, ApiError> {
         self.session(a.session)?;
-        let block = self.block_at(a.page, a.anchor)?;
-        takes_text(&block)?;
-        // A reading that cannot be typeset is edited, never confirmed as it is.
-        let typeset = matches!(
-            block.block.content,
-            Content::Text { .. } | Content::Math { .. }
-        );
-        if !typeset || block.block.status == BlockStatus::ParseError {
-            return Err(fail(ErrorCode::Conflict, "error.reading_missing"));
+        let blocks = self.decided(a.page, a.anchor, &a.others)?;
+        for (_, Assembled { block, .. }) in &blocks {
+            // A reading that cannot be typeset is edited, never confirmed as it is.
+            let typeset = matches!(block.content, Content::Text { .. } | Content::Math { .. });
+            if !typeset || block.status == BlockStatus::ParseError {
+                return Err(fail(ErrorCode::Conflict, "error.reading_missing"));
+            }
+            if block.content.source() != a.text {
+                return Err(fail(ErrorCode::Conflict, "error.reading_changed"));
+            }
         }
-        let shown = block.block.content.source();
-        if shown != a.text {
-            return Err(fail(ErrorCode::Conflict, "error.reading_changed"));
-        }
-        // Confirmed already: the person's own text for the ink as it is.
-        let settled = block.correction.is_some() && block.block.status == BlockStatus::Confirmed;
-        if !settled {
-            self.step(a.session, |e, txn| {
-                e.put_correction(txn, a.page, &block, CorrectionOp::Reading { text: shown })
-            })?;
-        }
+        self.settle(a.session, &blocks, &a.text)?;
         Ok(self.applied(a.session, &[], false))
     }
 
@@ -517,8 +557,15 @@ impl Engine {
                 .with_param("max", READING_TEXT_MAX));
         }
         self.session(a.session)?;
-        let block = self.block_at(a.page, a.anchor)?;
-        takes_text(&block)?;
+        let blocks = self.decided(a.page, a.anchor, &a.others)?;
+        let block = &blocks[0].1;
+        let kind = region_kind(block.block.block_type);
+        if blocks
+            .iter()
+            .any(|(_, b)| region_kind(b.block.block_type) != kind)
+        {
+            return Err(fail(ErrorCode::Conflict, "error.reading_changed"));
+        }
         // An empty text would stand for the handwriting and show nothing.
         if blank(block.block.block_type, &a.text) {
             return Err(fail(ErrorCode::BadRequest, "error.reading_empty"));
@@ -526,19 +573,14 @@ impl Engine {
         let same_count = match &block.machine {
             Some(replaced) if *replaced != a.text => {
                 let nb = self.live_page(a.page)?.nb;
-                self.same_readings(&nb, replaced, &block)?.len() as u32
+                self.same_readings(&nb, replaced, block)?
+                    .iter()
+                    .filter(|(_, s)| !blocks.iter().any(|(_, b)| b.block.key == s.block.key))
+                    .count() as u32
             }
             _ => 0,
         };
-        let unchanged = block.correction.is_some()
-            && block.block.status == BlockStatus::Confirmed
-            && block.block.content.source() == a.text;
-        if !unchanged {
-            let text = a.text.clone();
-            self.step(a.session, |e, txn| {
-                e.put_correction(txn, a.page, &block, CorrectionOp::Reading { text })
-            })?;
-        }
+        self.settle(a.session, &blocks, &a.text)?;
         Ok(ReadingCorrected {
             same_count,
             undo: self.undo_state(a.session),

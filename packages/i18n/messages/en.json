@@ -729,6 +729,7 @@
   "typeset_program_missing": "A program needed to read your handwriting is missing.",
   "typeset_server_offline": "The home server can’t be reached. The blocks will be read once it answers.",
   "typeset_title": "Typeset",
+  "typeset_reader_off": "Reading your handwriting is off. The blocks are waiting.",
   "typeset_to_check": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],

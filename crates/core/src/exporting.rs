@@ -426,7 +426,7 @@ mod tests {
 
     use paigares_model::ops::{
         Applied, CourseCreate, InkAdd, InkErase, InkMoveToPage, InkTransform, Matrix, NewPage,
-        SessionOpen,
+        PageTrash, Purged, SessionOpen, TrashPurge, TrashRef,
     };
     use paigares_model::wire::{InkBatch, InkRecord};
     use paigares_model::{CoreRole, Id, IdGenerator, SectionId, SessionId, StrokeId};
@@ -638,5 +638,25 @@ mod tests {
         l.fetch(&mut job);
         let lines: Vec<usize> = job.bundle.pages.iter().map(|p| p.lines.len()).collect();
         assert_eq!(lines, [4, 2]);
+    }
+
+    /// Regression (review of #165): the second look at the pages found one deleted for good, and
+    /// the export ended without a file.
+    #[test]
+    fn a_page_deleted_for_good_during_the_fetch_stays_in_the_file() {
+        let l = Lecture::new();
+        let mut job = l.prepare(ExportFormat::InkPdf, "Analysis.pdf");
+        for i in 0..2 {
+            let page = job.ink[i].page;
+            let ink = l.core.engine().export_ink(&mut job.ink[i]).unwrap();
+            put_ink(&mut job.bundle, page, ink.unwrap());
+        }
+        let (session, page) = (l.session, l.pages[1]);
+        let _: Applied = l.core.run(&PageTrash { session, page }, None).unwrap();
+        let targets = vec![TrashRef::Page { page }];
+        let _: Purged = l.core.run(&TrashPurge { session, targets }, None).unwrap();
+        l.fetch(&mut job);
+        let lines: Vec<usize> = job.bundle.pages.iter().map(|p| p.lines.len()).collect();
+        assert_eq!(lines, [3, 3]);
     }
 }

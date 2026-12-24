@@ -489,17 +489,14 @@ test.describe('the second rating of 23 December 2026', () => {
     await expect(open(page).locator('button[data-block]')).toBeFocused();
   });
 
-  test('a decision for three places comes back step by step, open each time', async ({ page }) => {
+  test('a decision for three places comes back with one press, open', async ({ page }) => {
     const lecture = await openLectureToCheck(page);
     await openPanel(page);
     const before = await toCheckOf(page, lecture);
     await firstToCheck(page);
     await page.keyboard.press('1');
     await expect(saidBy(page, '3 Lesarten korrigiert.')).toHaveCount(1);
-    // The core's step for the two others, then the one that was tapped.
-    await page.keyboard.press('Control+z');
-    await expect(open(page).locator('.where')).toContainText('2×');
-    await expect(saidBy(page, 'Lesart korrigiert.')).toHaveCount(1);
+    // One tap decided three blocks, one press takes them back.
     await page.keyboard.press('Control+z');
     await expect(open(page).locator('.where')).toContainText('3×');
     await expect(open(page)).toHaveCount(1);
