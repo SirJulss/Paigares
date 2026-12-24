@@ -6,7 +6,8 @@
   reading with "Stimmt so" under it, then the other readings as a list to choose from, then LaTeX
   bearbeiten and Lesen als…. LaTeX bearbeiten turns the reading into a monospace field in the same
   box, with the live preview under it: Enter saves, Shift+Enter adds a line, Esc leaves without
-  saving. Nothing is saved until the source parses.
+  saving. Nothing is saved until the source parses. The field opens with the word or sign selected
+  that was tapped (lib/place.ts); a double tap goes straight there (TypesetPanel).
 
   Every handwritten line is a block of its own (docs/api/test3.md §2). Lines that go on with one
   paragraph (`paragraphsOf`) are set as one paragraph here: the tap opens the line under the pen,
@@ -29,6 +30,7 @@
   import { drafts } from '../lib/drafts.svelte';
   import type { Locale } from '../lib/locale';
   import type { PenGate } from '../lib/ink-saver';
+  import { pointAt, type Point } from '../lib/place';
   import { renderPieces, renderSource, type TexSource } from '../lib/render-tex';
   import {
     confirmable,
@@ -75,7 +77,8 @@
     crop: Crop | undefined;
     /** Watches the canvas: `near` says whether it is close to the view, to paint it lazily. */
     watch: (node: Element, near: (near: boolean) => void) => () => void;
-    ontoggle: (line: Block) => void;
+    /** A tap on a line, with the glyph under it. */
+    ontoggle: (line: Block, point?: Point) => void;
     onalt: (text: string) => void;
     onaccept: () => void;
     onedit: () => void;
@@ -183,8 +186,8 @@
   let readAs: HTMLButtonElement | undefined = $state();
   let alive = true;
 
-  // The field takes the focus when it opens, with the caret at the end or where it was; it
-  // closes back onto the block.
+  // The field takes the focus when it opens, with the tapped place selected, else the caret at the
+  // end or where it was; it closes back onto the block.
   let wasEditing = false;
   $effect(() => {
     if (!editing && wasEditing && expanded) void tick().then(() => face?.focus());
@@ -194,13 +197,29 @@
   function opened(node: HTMLTextAreaElement) {
     const mine = draft;
     const at = Math.min(mine?.caret ?? node.value.length, node.value.length);
+    const spot = mine?.spot ?? { start: at, end: at };
     node.focus();
-    node.setSelectionRange(at, at);
+    if (mine?.spot) show(node, mine.spot.end);
+    node.setSelectionRange(spot.start, spot.end);
+    if (mine) mine.spot = undefined;
     return {
       destroy() {
         if (mine) mine.caret = node.selectionStart;
       },
     };
+  }
+
+  /** Scrolls a long field so that the line of `at` is in its middle: a selection does not. */
+  function show(node: HTMLTextAreaElement, at: number) {
+    if (node.scrollHeight <= node.clientHeight) return;
+    const { value } = node;
+    const { height } = node.style;
+    node.value = value.slice(0, at);
+    node.style.height = '0';
+    const bottom = node.scrollHeight;
+    node.value = value;
+    node.style.height = height;
+    node.scrollTop = bottom - node.clientHeight / 2;
   }
 
   /** The field is as tall as its text, up to the height its style allows. */
@@ -228,6 +247,14 @@
       [...el.getClientRects()].some((r) => event.clientY <= r.bottom),
     );
     return lines[at] ?? lines.at(-1) ?? block;
+  }
+
+  /** A tap opens or closes the line under it. */
+  function tapped(event: MouseEvent) {
+    const line = lineOf(event);
+    if (event.detail === 0) return ontoggle(line);
+    const drawn = face?.querySelector(`[data-line="${CSS.escape(line.key)}"]`);
+    ontoggle(line, (drawn && pointAt(drawn, event.clientX, event.clientY)) ?? undefined);
   }
 
   function errorMessage(error: MathError): string {
@@ -510,7 +537,7 @@
     aria-controls={expanded && !slide ? `${uid}-tools` : undefined}
     data-block={lines[0]?.key}
     data-place="row"
-    onclick={(event) => ontoggle(lineOf(event))}
+    onclick={tapped}
   >
     {#if same.length > 0}{@render where()}{/if}
     {#if slide}

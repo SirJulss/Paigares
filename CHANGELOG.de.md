@@ -101,3 +101,4 @@ Wichtige Änderungen an Paigares, neueste zuerst: die deutsche Fassung von `CHAN
 - Linux: Eine Geste mit zwei Fingern auf dem Touchpad oder auf der Leiste vergrößert nicht mehr das ganze Fenster, wodurch die Leiste bis zum Neustart aus dem Bild geriet. Auf dem Touchpad zoomt und bewegt sie jetzt die Seite.
 - Neben dem schwebenden Stift gehen die Finger der anderen Hand, zwei Finger zoomen, und ein kurzer Tipp drückt einen Knopf; nur die aufliegende Hand bleibt ohne Wirkung.
 - Der Mauszeiger verschwindet, solange du den Stift benutzt, und kommt zurück, wenn du die Maus bewegst.
+- Korrigieren, wo es falsch ist: Tippst du in der Reinschrift auf ein Wort oder Zeichen, öffnet „LaTeX bearbeiten“ mit genau dieser Stelle markiert; zweimal tippen führt direkt hinein.

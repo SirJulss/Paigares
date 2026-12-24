@@ -22,7 +22,8 @@ export interface SourceSpan {
 /** The class KaTeX puts on an uncertain token; the panel styles it with the dotted underline. */
 export const UNSURE_CLASS = 'pg-unsure';
 
-const BASE = {
+/** What every formula is set with. */
+export const BASE = {
   output: 'htmlAndMathml',
   throwOnError: true,
   strict: 'ignore',

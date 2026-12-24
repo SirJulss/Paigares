@@ -63,6 +63,7 @@
   import { cannotReadHere, errorText, modelErrorText } from '../lib/errors';
   import { formatBytes, formatDate, sectionName } from '../lib/format';
   import type { Locale } from '../lib/locale';
+  import { spotIn, type Point } from '../lib/place';
   import { offeredAlts } from '../lib/render-tex';
   import { router } from '../lib/router.svelte';
   import { copyText } from '../lib/server';
@@ -79,6 +80,7 @@
     correctable,
     heldEntries,
     idOf,
+    isCode,
     paragraphsOf,
     READ_AS,
     slideOf,
@@ -91,6 +93,7 @@
   import IconButton from './IconButton.svelte';
   import Menu, { type MenuItem } from './Menu.svelte';
   import TypesetBlock from './TypesetBlock.svelte';
+  import type { SourceSpan } from '@paigares/preview';
   import '@paigares/preview/style';
 
   interface Props {
@@ -616,8 +619,13 @@
   /** Whether a tap or a key may not decide anything about the block yet. */
   const settling = (id: string) => deciding(id) || justMoved();
 
-  function toggle(b: Block) {
+  /** What the last tap on a block was on, as it was drawn: "LaTeX bearbeiten" opens there. */
+  let pointed: { block: Block; point: Point } | undefined;
+
+  function toggle(b: Block, point?: Point) {
     const id = idOf(b);
+    pointed = point && { block: b, point };
+    if (tap) tap.block = b;
     if (deciding(id)) return;
     notice = undefined;
     order = undefined;
@@ -632,6 +640,20 @@
     openId = id;
     if (offer?.id !== id) offer = undefined;
     onselect(b, true);
+  }
+
+  /** Opens the field of a block, with the place that was tapped selected. */
+  function edit(b: Block) {
+    let spot: SourceSpan | undefined;
+    if (pointed && idOf(pointed.block) === idOf(b)) {
+      const { block: drawn, point } = pointed;
+      // A reading that arrived since the tap has other glyphs.
+      if (sourceOf(drawn.content) === sourceOf(b.content)) {
+        const unsure = drawn.status === 'uncertain' ? drawn.uncertain : [];
+        spot = spotIn(drawn.content, point, unsure, isCode(drawn.block_type));
+      }
+    }
+    drafts.open(b, spot);
   }
 
   function faces(): HTMLElement[] {
@@ -660,7 +682,7 @@
       shown.find((x) => idOf(x) === openId) ?? shown.find((x) => x.key === focused) ?? undefined;
     if (!b || !correctable(b)) return;
     if (idOf(b) !== openId) toggle(b);
-    drafts.open(b);
+    edit(b);
   }
 
   /** Opens the check list on its first entry, or goes back to the whole document. */
@@ -939,11 +961,45 @@
     };
   }
 
-  /** The second tap of a double tap would press what the check list has moved under the finger. */
+  /** Two taps on one place within this time are a double tap. */
+  const DOUBLE_MS = 500;
+  const DOUBLE_PX = 24;
+  /** The last tap in the document, and the block it opened or closed. */
+  let tap: { time: number; x: number; y: number; block?: Block } | undefined;
+
+  /**
+   * Every tap in the document, before it arrives. The second tap of a double tap on a block edits
+   * that block at the tapped place. It never reaches what lies under the finger by then: the
+   * first tap has opened or closed a block and moved the others, and the check list moves on.
+   */
   function tapped(event: Event) {
-    if (!justMoved()) return;
-    event.preventDefault();
-    event.stopPropagation();
+    const stop = () => {
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    // A key that presses a button has no place.
+    if (!(event instanceof MouseEvent) || event.detail === 0) {
+      tap = undefined;
+      if (justMoved()) stop();
+      return;
+    }
+    const { clientX: x, clientY: y, timeStamp: time } = event;
+    const again =
+      tap && time - tap.time < DOUBLE_MS && Math.hypot(x - tap.x, y - tap.y) < DOUBLE_PX;
+    const twice = again ? tap?.block : undefined;
+    tap = twice || justMoved() ? undefined : { time, x, y };
+    if (twice || justMoved()) stop();
+    if (twice) write(idOf(twice));
+  }
+
+  /** Straight into the field of a block, whether the first tap opened the block or closed it. */
+  function write(id: string) {
+    const b = shown.find((x) => idOf(x) === id);
+    if (!b || !canWrite || !correctable(b) || deciding(id)) return;
+    const here = pointed;
+    if (openId !== id) toggle(b);
+    pointed = here;
+    edit(b);
   }
 
   function keydown(event: Event) {
@@ -1259,7 +1315,7 @@
               ontoggle={toggle}
               onalt={(text) => void pick(block, same, text)}
               onaccept={() => void accept(block, same)}
-              onedit={() => drafts.open(block)}
+              onedit={() => edit(block)}
               oncancel={() => drafts.drop(id)}
               onsave={(text) => saveField(block, same, text)}
               onreadas={(anchor) => (readAsFor = { block, anchor })}
