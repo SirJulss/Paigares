@@ -191,9 +191,7 @@ repository, so it also names parts that are not in the app.
 source = "https://github.com/typst/typst/blob/v0.15.1/NOTICE"
 texts = ["licenses/texts/typst/NOTICE", "licenses/texts/typst/LPPL-1.3c.txt"]
 belongs-to = ["crate typst-library 0.15.1"]
-pending = """
-the translated words that typst-library took from Babel (LPPL 1.3 or later) and cleveref (LPPL 1.2 \
-or later); LPPL is not on the list"""
+approved = "LPPL for the translated words typst-library took from Babel and cleveref on 24.12.2026"
 
 [[component]]
 name = "Hyphenation patterns in hypher 0.1.8"
@@ -208,9 +206,7 @@ goes-to = "`crates/hypher/tries`"
 source = "https://github.com/typst/hypher/tree/v0.1.8/patterns, https://github.com/hyphenation/tex-hyphen"
 texts = ["licenses/texts/typst/hypher-patterns.txt"]
 belongs-to = ["crate hypher 0.1.8"]
-pending = """
-the English patterns allow copies "with or without modification" if their notice stays; that notice \
-(FSFAP) is not on the list"""
+approved = "FSFAP for the English patterns on 24.12.2026"
 
 [[component]]
 name = "Citation styles and locales in hayagriva 0.10.1"
@@ -222,7 +218,7 @@ Language project, unmodified.
 source = "https://github.com/citation-style-language/styles, https://github.com/citation-style-language/locales"
 texts = ["licenses/texts/typst/CC-BY-SA-3.0.txt"]
 belongs-to = ["crate hayagriva 0.10.1"]
-pending = "CC-BY-SA-3.0 is not on the list"
+approved = "CC-BY-SA-3.0 for these unmodified files on 24.12.2026"
 
 [[component]]
 name = "Syntax definitions in two-face 0.4.5"
@@ -235,9 +231,9 @@ themes are not in the app.
 source = "https://github.com/CosmicHorrorDev/two-face"
 texts = ["licenses/texts/two-face-syntaxes.md"]
 belongs-to = ["crate two-face 0.4.5"]
-pending = """
-some definitions are only under WTFPL, the Unlicense or the permissive terms of Sublime Text's \
-default packages, which are not on the list"""
+approved = """
+WTFPL, the Unlicense and the permissive terms of Sublime Text's default packages for these syntax \
+definitions on 24.12.2026"""
 
 [[component]]
 name = "llama-server of llama.cpp and its libraries (Linux packages)"
@@ -254,9 +250,9 @@ goes-to = "`/usr/lib/<product name>/llama/` in the deb, rpm and Arch packages"
 source = "https://github.com/ggml-org/llama.cpp"
 texts = ["licenses/texts/llama-server.txt"]
 belongs-to = ["llama.cpp e73bdeb3436c60a96ed02f8649078298ee5deea1"]
-pending = """
-miniaudio (MIT-0 by choice), base64.hpp (Unlicense), SHA-1 and SHA-256 (public domain) are under \
-terms that are not on the list"""
+approved = """
+MIT-0 for miniaudio, the Unlicense for base64.hpp and public domain for SHA-1 and SHA-256 on \
+24.12.2026"""
 
 # --- Remarks on packages the generator finds by itself --------------------------------------------
 

@@ -10,8 +10,8 @@
 # - the loader finds every library, and outside of that directory only the ones that
 #   crates/app/tauri.llama.json declares as dependencies;
 # - it runs and is the commit of models/manifest.toml;
-# - it finds its CPU backends beside itself, started from another directory.
-# It also says how large each package is (docs/budgets.md, row 14).
+# - it finds its CPU backends beside itself, started from another directory;
+# - it is not larger than budget row 14 allows (docs/budgets.md, ADR-0052).
 #
 # Needs dpkg-deb for .deb and bsdtar for .rpm.
 set -euo pipefail
@@ -24,6 +24,9 @@ die() {
   echo "::error::$package: $*" >&2
   exit 1
 }
+
+# What a Linux package may weigh to download, in bytes: 50 MB.
+limit=50000000
 
 # The size of what comes in, in MB with one digit.
 mb() {
@@ -77,9 +80,12 @@ for package in "$@"; do
   backend="$(grep -o "loaded CPU backend from .*" <<<"$devices")" || die "loads no CPU backend: $devices"
   [ "$(dirname "${backend#loaded CPU backend from }")" = "$dir" ] || die "$backend, which is not beside it"
 
-  # Budget row 14 limits what is downloaded, so the run says it for every package.
+  # The run says for every package how close it is.
   size=""
-  [ ! -f "$package" ] || size="$(mb <"$package") MB to download, "
+  if [ -f "$package" ]; then
+    size="$(mb <"$package") MB to download, "
+    [ "$(wc -c <"$package")" -le "$limit" ] || die "${size}the limit is $((limit / 1000000)) MB (docs/budgets.md, row 14)"
+  fi
   echo "::notice::$(basename "$package"): ${size}llama-server ${commit::7} is" \
     "$(tar -C "$dir" -cz . | mb) MB of it (gzip), $(du -sm "$dir" | cut -f1) MiB installed;" \
     "on this processor it takes $(basename "$backend")"
