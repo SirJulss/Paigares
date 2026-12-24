@@ -120,7 +120,7 @@ getrandom = "0.4.4"
 tokio = "1.54.2"
 tower = "0.5.3"
 # The sync test's WebSocket client; the same crate axum's `ws` feature uses (ADR-0043).
-tokio-tungstenite = "0.29.0"
+tokio-tungstenite = "0.30.0"
 # `next` and `send` on that client's stream; already in the tree through axum.
 futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
 # The app's sync transport (ADR-0046): HTTP/1.1 requests on connections of our own (hyper and
