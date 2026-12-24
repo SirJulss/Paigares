@@ -878,6 +878,17 @@ describe('export', () => {
       new DataView(bytes.buffer).setUint32(20, h);
       return bytes;
     }
+    /** The head of a JPEG of this size, with the application data a canvas writes before it. */
+    function jpeg(w: number, h: number): Uint8Array {
+      const size = [h >> 8, h & 255, w >> 8, w & 255];
+      const parts = [3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1];
+      return new Uint8Array(
+        [
+          [0xff, 0xd8, 0xff, 0xe0, 0, 16, 74, 70, 73, 70, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0],
+          [0xff, 0xc0, 0, 17, 8, ...size, ...parts, 0xff, 0xd9],
+        ].flat(),
+      );
+    }
     const wide = { w: 960, h: 540 };
     const asked = (events: ApiEvent[]): SlideWanted[] =>
       events.flatMap((e) => (e.type === 'export_slides' ? e.slides : []));
@@ -897,9 +908,9 @@ describe('export', () => {
         null,
       );
       // Not one page is drawn before the last slide came.
-      await vi.advanceTimersByTimeAsync(9000);
+      await vi.advanceTimersByTimeAsync(90_000);
       expect(events).toHaveLength(1);
-      await api.call('export.slide', { job, blob, page: must(b).page, payload: png(827, 620) });
+      await api.call('export.slide', { job, blob, page: must(b).page, payload: jpeg(827, 620) });
       await vi.advanceTimersByTimeAsync(1000);
       expect(events.at(-1)).toMatchObject({
         type: 'export_done',
@@ -909,7 +920,7 @@ describe('export', () => {
     });
 
     it('names the pages whose slide is only a frame: empty, refused, or never answered', async () => {
-      const { api, events, start } = await slides([wide, wide, wide, wide]);
+      const { api, events, start } = await slides([wide, wide, wide, wide, wide, wide]);
       const { job } = await start();
       await vi.advanceTimersByTimeAsync(100);
       const blob = must(asked(events)[0]).blob;
@@ -921,22 +932,26 @@ describe('export', () => {
         await rejects(answer(1, png(1654, 930))),
         await rejects(answer(9, png(1654, 930))),
         await rejects(answer(3, png(1654, 1654))),
+        await rejects(answer(5, jpeg(1654, 1654))),
+        await rejects(answer(6, new TextEncoder().encode('GIF89a'))),
       ];
       expect(refused.map((e) => [e.code, e.msgKey, e.params['reason']])).toEqual([
         ['bad_request', 'error.export_slide', 'not_wanted'],
         ['bad_request', 'error.export_slide', 'not_wanted'],
         ['bad_request', 'error.export_slide', 'size'],
+        ['bad_request', 'error.export_slide', 'size'],
+        ['bad_request', 'error.export_slide', 'format'],
       ]);
       expect((await rejects(answer(4, png(1654, 930), ids.next()))).code).toBe('not_found');
-      // Slide 4 never comes: 10 s after the last answer the job goes on without it.
-      await vi.advanceTimersByTimeAsync(9900);
+      // Slide 4 never comes: 120 s after the last answer the job goes on without it.
+      await vi.advanceTimersByTimeAsync(119_900);
       expect(events).toHaveLength(1);
       await vi.advanceTimersByTimeAsync(1000);
       const { pages } = events.at(-1) as { pages: number };
-      const before = pages - 4;
+      const before = pages - 6;
       expect(events.at(-1)).toMatchObject({
         type: 'export_done',
-        skipped: [before + 2, before + 3, before + 4],
+        skipped: [2, 3, 4, 5, 6].map((page) => before + page),
       });
       expect((await rejects(answer(4, png(1654, 930)))).code).toBe('not_found');
     });
@@ -966,7 +981,7 @@ describe('export', () => {
         (await rejects(api.call('export.slide', { job, blob, page: 1, payload: png(1654, 930) })))
           .code,
       ).toBe('not_found');
-      await vi.advanceTimersByTimeAsync(20_000);
+      await vi.advanceTimersByTimeAsync(200_000);
       expect(events.map((e) => e.type)).toEqual(['export_slides', 'export_failed']);
     });
   });

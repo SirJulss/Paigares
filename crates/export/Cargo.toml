@@ -19,6 +19,7 @@ pdf = [
     "dep:krilla",
     "dep:skrifa",
     "dep:png",
+    "dep:zune-jpeg",
     "paigares-geom/raster",
 ]
 
@@ -35,6 +36,7 @@ typst-pdf = { workspace = true, optional = true }
 krilla = { workspace = true, optional = true }
 skrifa = { workspace = true, optional = true }
 png = { workspace = true, optional = true }
+zune-jpeg = { workspace = true, optional = true }
 
 [dev-dependencies]
 proptest.workspace = true

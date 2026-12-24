@@ -79,7 +79,7 @@ struct Img {
 
 impl Img {
     fn of(png: &[u8]) -> Img {
-        let p = paigares_export::picture::decode_png(png).expect("a PNG");
+        let p = paigares_export::picture::decode(png).expect("a PNG");
         Img {
             w: p.width,
             h: p.height,
@@ -295,6 +295,31 @@ fn a_slide_picture_or_its_frame() {
         .filter(|&(x, y)| img.at(x, y)[1] < 180)
         .count();
     assert!(label > 30, "the label \"Folie 4\": {label} dark pixels");
+}
+
+#[test]
+fn a_slide_that_comes_as_a_jpeg_is_drawn_as_well() {
+    let bg = PageBackground {
+        blob: Hash::of(b"slides.pdf"),
+        page: 4,
+        rect: PageRect {
+            x: 0.0,
+            y: 0.0,
+            w: 1000.0,
+            h: 562.5,
+        },
+    };
+    let mut b = bundle(
+        PaperPattern::Blank,
+        PaperFormat::A4,
+        vec![page(1, vec![], Some(bg))],
+    );
+    let jpeg = include_bytes!("fixtures/slides/canvas.jpg").to_vec();
+    b.slides = BTreeMap::from([((bg.blob, bg.page), jpeg)]);
+    let img = Img::of(&png(&b));
+    let (blue, red) = (img.at(200.0, 140.0), img.at(200.0, 420.0));
+    assert!(blue[2] > 190 && blue[0] < 30, "top left: {blue:?}");
+    assert!(red[0] > 190 && red[2] < 30, "bottom left: {red:?}");
 }
 
 /// A slide over the full width is 1653.5 pixels wide: scaled to that, its text went soft and its

@@ -167,7 +167,7 @@ fn run_job(engine: Arc<Mutex<Engine>>, mut job: Prepared) {
                 .slides
                 .wait(&job.cancel, job.slide_wait)
                 .into_iter()
-                .filter(|(_, png)| !job.cancel.is_cancelled() && picture::decode_png(png).is_some())
+                .filter(|(_, bytes)| !job.cancel.is_cancelled() && picture::decode(bytes).is_some())
                 .collect();
         } else {
             job.slides.close();

@@ -209,3 +209,43 @@ fn a_slide_goes_in_through_an_svg_so_typst_never_holds_it_decoded() {
     assert!(has(b"/Subtype/Image") || has(b"/Subtype /Image"));
     assert!(has(b"/Width 1654") && has(b"/Height 930"));
 }
+
+/// A slide that came as a JPEG stays one: the study PDF and the LaTeX project get its bytes as
+/// they are, in a file whose name says what it is.
+#[test]
+fn a_slide_that_comes_as_a_jpeg_stays_one_in_both_writers() {
+    let jpeg = include_bytes!("fixtures/slides/canvas.jpg").to_vec();
+    let mut bundle = common::bundle();
+    let key = (paigares_model::Hash::of(b"%PDF"), 3);
+    bundle.slides.insert(key, jpeg.clone());
+    let source = study_source(&bundle, &BTreeSet::new());
+    assert!(
+        source
+            .files
+            .iter()
+            .any(|(name, bytes)| name.ends_with(".jpg") && *bytes == jpeg),
+        "the picture beside the SVG"
+    );
+    let out = study_pdf(&bundle, &TypstEngine::default(), &CancelToken::new()).unwrap();
+    assert!(
+        out.pdf.windows(jpeg.len()).any(|w| w == jpeg),
+        "the JPEG's bytes in the PDF"
+    );
+    let files = project(&bundle).files;
+    let (name, _) = files
+        .iter()
+        .find(|(_, bytes)| *bytes == jpeg)
+        .expect("the picture in the project");
+    assert!(
+        name.starts_with("figures/folie-") && name.ends_with(".jpg"),
+        "{name}"
+    );
+    let shown = format!("{{{name}}}");
+    assert!(
+        files
+            .iter()
+            .filter(|(n, _)| n.ends_with(".tex"))
+            .any(|(_, tex)| std::str::from_utf8(tex).unwrap().contains(&shown)),
+        "{shown}"
+    );
+}

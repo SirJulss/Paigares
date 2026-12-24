@@ -36,6 +36,7 @@ use crate::ExportError;
 use crate::bundle::Bundle;
 use crate::ink::{self, InkLine};
 use crate::label::{Seg, label};
+use crate::picture;
 use crate::sheet::{self, DOT_RADIUS, InkPage, PAGE_WIDTH, RULE_WIDTH, Rgb, light};
 
 /// A4 in points.
@@ -214,14 +215,14 @@ fn fill(rgb: Rgb, alpha: f32) -> Fill {
 
 /// The slide pictures of an export, decoded once each.
 struct Images<'a> {
-    pngs: &'a BTreeMap<(Hash, u32), Vec<u8>>,
+    slides: &'a BTreeMap<(Hash, u32), Vec<u8>>,
     made: BTreeMap<(Hash, u32), Option<Image>>,
 }
 
 impl<'a> Images<'a> {
-    fn new(pngs: &'a BTreeMap<(Hash, u32), Vec<u8>>) -> Self {
+    fn new(slides: &'a BTreeMap<(Hash, u32), Vec<u8>>) -> Self {
         Images {
-            pngs,
+            slides,
             made: BTreeMap::new(),
         }
     }
@@ -231,8 +232,14 @@ impl<'a> Images<'a> {
         self.made
             .entry(key)
             .or_insert_with(|| {
-                let png = self.pngs.get(&key)?;
-                Image::from_png(png.clone().into(), true).ok()
+                let bytes = self.slides.get(&key)?;
+                let data = bytes.clone().into();
+                // A JPEG goes into the file as it is.
+                if picture::is_jpeg(bytes) {
+                    Image::from_jpeg(data, true).ok()
+                } else {
+                    Image::from_png(data, true).ok()
+                }
             })
             .clone()
     }

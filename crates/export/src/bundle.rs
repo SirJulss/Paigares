@@ -127,7 +127,7 @@ pub struct Bundle {
     pub doc: Option<Doc>,
     /// The strokes of the blocks, by page and stroke.
     pub ink: BTreeMap<(DocId, StrokeId), InkLine>,
-    /// Slides as PNG at 200 dpi, by PDF and page (plan, 20.12.2026: slides export as images).
+    /// Slides as PNG or JPEG at 200 dpi, by PDF and page (plan, 20.12.2026: slides export as images).
     pub slides: BTreeMap<(Hash, u32), Vec<u8>>,
     /// The words of the labels.
     pub words: Words,

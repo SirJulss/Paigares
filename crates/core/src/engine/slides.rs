@@ -2,7 +2,7 @@
 //!
 //! The core reads no PDF (plan, 19.12.2026), so it cannot draw a slide. A job that needs slides
 //! names them in the event `export_slides`; the window that started it renders each page with
-//! pdf.js at 200 dpi and hands the PNG over with `export.slide`. The job waits on its
+//! pdf.js at 200 dpi and hands the PNG or JPEG over with `export.slide`. The job waits on its
 //! [`SlideInbox`] off the core's lock: until every slide came, until nothing came for
 //! [`SLIDE_WAIT_MS`] (a window that cannot render, a webview that hangs), until the window no
 //! longer listens to `exports`, or until the job is cancelled (also by its window closing).
@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+use paigares_export::picture;
 use paigares_model::export::{ExportSlide, SLIDE_WAIT_MS, SLIDE_WIDTH_MAX, SlideWanted};
 use paigares_model::{ApiError, CancelToken, ErrorCode, Hash};
 
@@ -32,7 +33,7 @@ const SLIDE_HEIGHT_MAX: u32 = SLIDE_WIDTH_MAX * 8 + 16;
 #[derive(Default)]
 struct Inbox {
     wanted: BTreeMap<SlideKey, SlideWanted>,
-    /// An answer per slide: the PNG, or `None` for one that cannot be drawn.
+    /// An answer per slide: the picture, or `None` for one that cannot be drawn.
     got: BTreeMap<SlideKey, Option<Vec<u8>>>,
     /// When the last answer came (or the wait began).
     last: Option<Instant>,
@@ -50,17 +51,6 @@ pub(crate) struct SlideInbox {
 /// Why a picture is refused.
 fn refused(reason: &str) -> ApiError {
     fail(ErrorCode::BadRequest, "error.export_slide").with_param("reason", reason)
-}
-
-/// Width and height of a PNG from its header, without decoding it.
-fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
-    const SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
-    if bytes.len() < 33 || &bytes[..8] != SIGNATURE || &bytes[12..16] != b"IHDR" {
-        return None;
-    }
-    let w = u32::from_be_bytes(bytes[16..20].try_into().ok()?);
-    let h = u32::from_be_bytes(bytes[20..24].try_into().ok()?);
-    Some((w, h))
 }
 
 /// Whether a picture of `w` × `h` pixels fits the slide asked for: not wider, not empty, its
@@ -90,7 +80,7 @@ impl SlideInbox {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Takes the answer for one slide: a PNG, or nothing for one that cannot be drawn. A slide
+    /// Takes the answer for one slide: a PNG or JPEG, or nothing for one that cannot be drawn. A slide
     /// is answered once; a picture that does not fit counts as nothing, so the job does not
     /// wait for it, and is refused. Once the wait is over every answer is `not_found`, so the
     /// window stops rendering pictures nobody takes.
@@ -108,8 +98,9 @@ impl SlideInbox {
         let result = if payload.is_empty() {
             Ok(None)
         } else {
-            match png_size(payload) {
-                None => Err(refused("not_png")),
+            // Only the header: the job decodes the picture, off the core's lock.
+            match picture::size(payload) {
+                None => Err(refused("format")),
                 Some((w, h)) if !fits(&want, w, h) => Err(refused("size")
                     .with_param("width", w)
                     .with_param("height", h)),
@@ -154,7 +145,7 @@ impl SlideInbox {
         inbox.closed = true;
         std::mem::take(&mut inbox.got)
             .into_iter()
-            .filter_map(|(k, v)| v.map(|png| (k, png)))
+            .filter_map(|(k, v)| v.map(|picture| (k, picture)))
             .collect()
     }
 }
@@ -209,7 +200,7 @@ mod tests {
             "once"
         );
         assert!(inbox.put(key(9), &png(1654, 930)).is_err(), "not asked for");
-        // Narrower is fine when the shape holds (a PNG over the payload's limit).
+        // Narrower is fine when the shape holds (a picture over the payload's limit).
         assert!(inbox.put(key(2), &png(1158, 651)).is_ok());
         // Another shape, or wider, is refused and counts as answered.
         assert!(inbox.put(key(3), &png(1654, 1200)).is_err());
@@ -217,13 +208,24 @@ mod tests {
         assert_eq!(got.len(), 2);
         assert!(!got.contains_key(&key(3)));
         let inbox = SlideInbox::new(&[want(1)]);
-        assert!(inbox.put(key(1), b"GIF89a").is_err());
+        let e = inbox.put(key(1), b"GIF89a").unwrap_err();
+        assert_eq!(e.params["reason"], "format".into());
         assert!(
             inbox.put(key(1), &png(2000, 1125)).is_err(),
             "answered already"
         );
         let inbox = SlideInbox::new(&[want(1)]);
         assert!(inbox.put(key(1), &png(2000, 1125)).is_err(), "too wide");
+        // A JPEG, 96 × 54, is measured by the same rules.
+        let jpeg = include_bytes!("../../../export/tests/fixtures/slides/canvas.jpg");
+        let square = SlideWanted {
+            height: 1654,
+            ..want(2)
+        };
+        let inbox = SlideInbox::new(&[want(1), square]);
+        assert!(inbox.put(key(1), jpeg).is_ok());
+        let e = inbox.put(key(2), jpeg).unwrap_err();
+        assert_eq!(e.params["reason"], "size".into());
     }
 
     #[test]

@@ -640,6 +640,32 @@ fn a_slide_picture_lies_under_the_ink_and_paper_shows_below_it() {
     );
 }
 
+/// A JPEG from a canvas, 96 × 54 pixels: blue, white, red and black quarters.
+const SLIDE_JPEG: &[u8] = include_bytes!("fixtures/slides/canvas.jpg");
+
+/// A scan as a JPEG is a seventh of its PNG: decoded into the PDF it would be larger than both.
+#[test]
+fn a_slide_that_comes_as_a_jpeg_goes_into_the_pdf_as_it_is() {
+    let bg = slide_bg();
+    let mut b = bundle(
+        paper(PaperPattern::Blank, PaperFormat::A4),
+        vec![page(1, vec![], Some(bg))],
+    );
+    b.slides = BTreeMap::from([((bg.blob, bg.page), SLIDE_JPEG.to_vec())]);
+    let bytes = pdf(&b);
+    assert!(
+        bytes.windows(SLIDE_JPEG.len()).any(|w| w == SLIDE_JPEG),
+        "the JPEG's bytes"
+    );
+    let Some(img) = render(&bytes, 1, 40) else {
+        return skip("rendering");
+    };
+    let (blue, red) = (img.rgb(200.0, 140.0), img.rgb(200.0, 420.0));
+    assert!(blue[2] > 160 && blue[0] < 80, "top left: {blue:?}");
+    assert!(red[0] > 160 && red[2] < 80, "bottom left: {red:?}");
+    assert!(img.dark(800.0, 420.0), "bottom right");
+}
+
 #[test]
 fn a_slide_without_its_picture_is_a_labelled_frame() {
     let bg = slide_bg();

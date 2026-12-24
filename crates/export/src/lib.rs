@@ -28,7 +28,6 @@ pub mod inkpdf;
 #[cfg(feature = "pdf")]
 pub mod label;
 pub mod latex;
-#[cfg(feature = "pdf")]
 pub mod picture;
 pub mod sheet;
 pub mod study;
@@ -122,7 +121,7 @@ pub enum ExportError {
 pub struct TypesetDoc {
     /// The generated source (Typst or LaTeX, by engine).
     pub source: String,
-    /// The files it includes (ink as SVG, slides as PNG), by path relative to it.
+    /// The files it includes (ink as SVG, slides as PNG or JPEG), by path relative to it.
     pub files: Vec<(String, Vec<u8>)>,
 }
 

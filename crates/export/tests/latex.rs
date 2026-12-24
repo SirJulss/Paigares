@@ -115,6 +115,11 @@ fn the_project_compiles_with_pdflatex_and_lualatex() {
         r"\begin{align}x&=1\end{align}",
         ".",
     );
+    // A slide that came as a JPEG.
+    bundle.slides.insert(
+        (paigares_model::Hash::of(b"%PDF"), 3),
+        include_bytes!("fixtures/slides/canvas.jpg").to_vec(),
+    );
     let p = project(&bundle);
     for engine in ["pdflatex", "lualatex"] {
         if let Ok(keep) = std::env::var("PAIGARES_KEEP_TEX") {

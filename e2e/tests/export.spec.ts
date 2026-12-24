@@ -5,6 +5,7 @@
 
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { photoPdf } from '../photo-pdf';
 import {
   calls,
   core,
@@ -388,23 +389,31 @@ test.describe('slides (docs/api/test3.md, "Slides in exports")', () => {
     width: number;
     height: number;
     bytes: number;
+    /** `png` or `jpeg`, by its first bytes. */
+    kind: string;
     /** The colour of its top edge: the teal band of a demo slide (demo-pdf.ts). */
     top: number[];
   }
   const toast = (page: Page) => page.locator('.toast');
 
-  /** A new lecture of `slides` demo slides (16:9), the card and the toast of its import gone. */
-  async function lectureOfSlides(page: Page, slides: number): Promise<void> {
+  /**
+   * A new lecture of `slides` demo slides (16:9), or of the pages of `pdf`, the card and the toast
+   * of its import gone.
+   */
+  async function lectureOfSlides(page: Page, slides: number, pdf?: Uint8Array): Promise<void> {
     await newCourse(page);
-    await page.evaluate((n) => {
-      const mock = (globalThis as unknown as { paigaresMock: Mock }).paigaresMock;
-      // 9 MB: more than the first read brings (4 MiB), so the later slides need reads of their
-      // own.
-      mock.chooseNext({
-        name: 'Folien.pdf',
-        bytes: mock.demoPdf(n, { pad: Math.ceil(9e6 / n) }),
-      });
-    }, slides);
+    await page.evaluate(
+      ([n, own]) => {
+        const mock = (globalThis as unknown as { paigaresMock: Mock }).paigaresMock;
+        // 9 MB: more than the first read brings (4 MiB), so the later slides need reads of their
+        // own.
+        mock.chooseNext({
+          name: 'Folien.pdf',
+          bytes: own ? new Uint8Array(own) : mock.demoPdf(n, { pad: Math.ceil(9e6 / n) }),
+        });
+      },
+      [slides, pdf && [...pdf]] as const,
+    );
     await page.locator('[data-action="insert.sheet"]').click();
     await expect(toast(page)).toContainText(`${slides} Seiten`, { timeout: 20_000 });
     await toast(page).getByRole('button', { name: 'Öffnen' }).click();
@@ -418,14 +427,16 @@ test.describe('slides (docs/api/test3.md, "Slides in exports")', () => {
         if (op === 'export.slide') {
           const { page, payload } = args as { page: number; payload: Uint8Array<ArrayBuffer> };
           const picture = async (): Promise<Sent> => {
-            if (payload.length === 0) return { page, width: 0, height: 0, bytes: 0, top: [] };
-            const image = await createImageBitmap(new Blob([payload], { type: 'image/png' }));
+            if (payload.length === 0)
+              return { page, width: 0, height: 0, bytes: 0, kind: '', top: [] };
+            const kind = payload[0] === 0x89 ? 'png' : payload[0] === 0xff ? 'jpeg' : 'other';
+            const image = await createImageBitmap(new Blob([payload], { type: `image/${kind}` }));
             const canvas = new OffscreenCanvas(1, 1);
             const ctx = canvas.getContext('2d');
             ctx?.drawImage(image, -Math.round(image.width / 2), -10);
             const top = [...(ctx?.getImageData(0, 0, 1, 1).data ?? [])].slice(0, 3);
             const { width, height } = image;
-            return { page, width, height, bytes: payload.length, top };
+            return { page, width, height, bytes: payload.length, kind, top };
           };
           w.sentSlides.push(picture());
         }
@@ -461,6 +472,24 @@ test.describe('slides (docs/api/test3.md, "Slides in exports")', () => {
     expect(await page.evaluate(() => Object.keys(localStorage))).not.toContainEqual(
       expect.stringContaining('paigares-drawing:'),
     );
+  });
+
+  test('a slide that is a photo comes as a JPEG in full width, the text slide as a PNG', async ({
+    page,
+  }) => {
+    await lectureOfSlides(page, 2, photoPdf());
+    const file = page.waitForEvent('download', { timeout: 30_000 });
+    await exportInk(page);
+    await file;
+    await expect(toast(page)).toContainText('PDF gespeichert');
+    const [text, photo] = await sent(page);
+    expect(text).toMatchObject({ page: 1, width: 1654, height: 930, kind: 'png' });
+    expect(text?.top).toEqual([46, 112, 107]);
+    expect(photo).toMatchObject({ page: 2, width: 1654, height: 930, kind: 'jpeg' });
+    expect(photo?.bytes).toBeLessThan(2 * 1024 * 1024);
+    const [r = 0, g = 0, b = 0] = photo?.top ?? [];
+    expect(g - r).toBeGreaterThan(40);
+    expect(b - r).toBeGreaterThan(35);
   });
 
   test('only the slides of the chosen pages are drawn', async ({ page }) => {

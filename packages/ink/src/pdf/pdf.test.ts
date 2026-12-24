@@ -286,7 +286,7 @@ describe("the export's slide pictures", () => {
     });
     const doc = await PdfDocument.open(source());
     // The stand-in's page is 800 points wide.
-    const drawing = doc.renderPagePng(1, (1654 / 800) * 72);
+    const drawing = doc.renderPagePicture(1, (1654 / 800) * 72);
     await tick();
     const page = fake.docs[0]?.pages.get(1);
     // pdf.js waits for an animation frame between the pieces of a page drawn for display, and a
@@ -301,6 +301,97 @@ describe("the export's slide pictures", () => {
     expect(fake.docs[0]?.pages.get(2)?.asked?.intent).toBe('display');
     fake.docs[0]?.pages.get(2)?.task?.finish();
     await shown;
+  });
+
+  const KB = 1024;
+  /**
+   * The picture chosen for a page whose PNG and JPEGs have these sizes: its type and quality, and
+   * what was encoded on the way.
+   */
+  async function chosen(png: number, jpegs: Record<number, number>, bytes?: number) {
+    const { PdfDocument } = await load();
+    const encoded: string[] = [];
+    vi.stubGlobal('document', {
+      createElement: () => ({
+        width: 0,
+        height: 0,
+        toBlob: (done: (blob: Blob) => void, type: string, quality?: number) => {
+          encoded.push(quality === undefined ? type : `${type} ${quality}`);
+          const size = type === 'image/png' ? png : (jpegs[quality ?? 1] ?? 0);
+          const data = new Uint8Array(size);
+          data[0] = encoded.length;
+          done(new Blob([data], { type }));
+        },
+      }),
+    });
+    const doc = await PdfDocument.open(source());
+    const drawing = doc.renderPagePicture(1, 200, bytes);
+    await tick();
+    fake.docs.at(-1)?.pages.get(1)?.task?.finish();
+    const picture = await drawing;
+    return { picture: encoded[(picture[0] ?? 0) - 1], size: picture.length, encoded };
+  }
+
+  it('stay PNG where that is small, and become JPEG where it is far smaller', async () => {
+    // Sizes as measured at 200 dpi (plan, 24.12.2026). A page of text.
+    expect(await chosen(864 * KB, {})).toMatchObject({
+      picture: 'image/png',
+      encoded: ['image/png'],
+    });
+    // A scanned page.
+    expect(await chosen(7642 * KB, { 0.85: 1161 * KB, 0.7: 749 * KB })).toMatchObject({
+      picture: 'image/jpeg 0.85',
+      encoded: ['image/png', 'image/jpeg 0.85'],
+    });
+    // Small print: as large in both, and only the PNG is exact.
+    expect(await chosen(1303 * KB, { 0.85: 1203 * KB })).toMatchObject({ picture: 'image/png' });
+  });
+
+  it('give up quality before the export has to give up pixels', async () => {
+    const scan = { 0.85: 1161 * KB, 0.7: 749 * KB };
+    expect(await chosen(7642 * KB, scan, 983 * KB)).toMatchObject({
+      picture: 'image/jpeg 0.7',
+      size: 749 * KB,
+    });
+    // Nothing fits: the smallest there is, so the export knows how much narrower to go.
+    expect(await chosen(7642 * KB, scan, 500 * KB)).toMatchObject({ picture: 'image/jpeg 0.7' });
+    expect(await chosen(1303 * KB, { 0.85: 1339 * KB, 0.7: 1017 * KB }, 983 * KB)).toMatchObject({
+      picture: 'image/jpeg 0.7',
+    });
+    // Also a small PNG gives way when the export has many slides.
+    expect(await chosen(864 * KB, { 0.85: 841 * KB, 0.7: 642 * KB }, 700 * KB)).toMatchObject({
+      picture: 'image/jpeg 0.7',
+    });
+  });
+
+  it('are encoded only while the pen is up', async () => {
+    const { PdfDocument } = await load();
+    let down = false;
+    const waiting: (() => void)[] = [];
+    const up = () => (down ? new Promise<void>((r) => waiting.push(r)) : Promise.resolve());
+    const encoded: string[] = [];
+    vi.stubGlobal('document', {
+      createElement: () => ({
+        width: 0,
+        height: 0,
+        toBlob: (done: (blob: Blob) => void, type: string) => {
+          encoded.push(type);
+          // The pen comes down while the page is encoded.
+          down = true;
+          done(new Blob([new Uint8Array(type === 'image/png' ? 4096 * KB : KB)], { type }));
+        },
+      }),
+    });
+    const doc = await PdfDocument.open(source(), { ready: up });
+    const drawing = doc.renderPagePicture(1, 200);
+    await tick();
+    fake.docs[0]?.pages.get(1)?.task?.finish();
+    await vi.waitFor(() => expect(waiting).toHaveLength(1));
+    expect(encoded).toEqual(['image/png']);
+    down = false;
+    waiting.splice(0).forEach((go) => go());
+    expect((await drawing).length).toBe(KB);
+    expect(encoded).toEqual(['image/png', 'image/jpeg']);
   });
 
   it('can be got ready before the first PDF opens', async () => {

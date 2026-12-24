@@ -4250,6 +4250,7 @@ dependencies = [
  "typst-layout",
  "typst-pdf",
  "unicode-normalization",
+ "zune-jpeg",
 ]
 
 [[package]]

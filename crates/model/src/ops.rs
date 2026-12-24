@@ -1801,7 +1801,7 @@ api! {
     command "export.cancel" ExportCancel => (), no_undo;
     /// Reads bytes of a finished export kept in memory.
     query_bin "export.read" ExportRead => Binary, no_undo;
-    /// Hands a running export the picture of a slide it asked for (PNG payload).
+    /// Hands a running export the picture of a slide it asked for (PNG or JPEG payload).
     command_bin "export.slide" ExportSlide => (), no_undo;
 
     /// Reads the device's home server and the state of the connection.

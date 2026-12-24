@@ -1,14 +1,16 @@
 // Slide pictures for an export (docs/api/test3.md §3, "Slides in exports"). The core reads no
 // PDF (plan, 19.12.2026), so a job that has slides names them in `export_slides`, and the window
-// that started it renders each page with pdf.js and hands the PNG over with `export.slide`.
+// that started it renders each page with pdf.js and hands the picture over with `export.slide`: a
+// PNG, or a JPEG for a scan or a photo.
 //
 // This is the thin layer between the event and the renderer: one slide after the other, each
 // only while the pen is up (CLAUDE.md §3), and an empty answer for a slide that cannot be drawn,
 // so the core draws its frame at once instead of waiting. Three limits hold here:
-// - the bytes of one call and of all slides of one export: a picture above its share is drawn
-//   narrower;
+// - the bytes of one call and of all slides of one export: a picture above its share goes down in
+//   quality first and is drawn narrower then;
 // - the time for one slide: the core stops waiting for every slide that is left once none came
-//   for 10 s, so a slide that hangs is given up before that and costs only itself.
+//   for 120 s, so a slide that hangs is given up before that and costs only itself. The time the
+//   pen is down does not count, as nothing is drawn then.
 // The renderer itself (pdf.js, `lib/slides.ts`) is set from outside with `useSlideRenderer`;
 // without one every slide is answered empty and the export shows frames.
 
@@ -25,14 +27,16 @@ export interface SlideRenderer {
   /** Loads what drawing needs, before the core begins to wait for the first slide. */
   ready(): Promise<void>;
   /**
-   * Page `page` (from 1) of the PDF `blob` as the editor shows it, `width` pixels wide, as PNG
-   * bytes; `undefined` when it cannot. `signal` gives the picture up.
+   * Page `page` (from 1) of the PDF `blob` as the editor shows it, `width` pixels wide, as the
+   * bytes of a PNG or a JPEG; `undefined` when it cannot. `signal` gives the picture up. `bytes`
+   * is what the picture should take; when it cannot at this width, it is as small as it gets.
    */
   render(
     blob: Hash,
     page: number,
     width: number,
     signal: AbortSignal,
+    bytes: number,
   ): Promise<Uint8Array | undefined>;
   /** The export needs no further slide: frees what is open. */
   close(): Promise<void>;
@@ -41,7 +45,7 @@ export interface SlideRenderer {
 /** What answering needs: the core's `export.slide`, the pen's lift, and who draws. */
 export interface SlideAnswerDeps {
   /** `export.slide` with the picture as the payload; empty for a slide that cannot be drawn. */
-  answer: (job: JobId, blob: Hash, page: number, png: Uint8Array) => Promise<void>;
+  answer: (job: JobId, blob: Hash, page: number, picture: Uint8Array) => Promise<void>;
   /** Resolves when the pen is up (at once when it is). */
   penUp: () => Promise<void>;
   /** Who draws; closed after the last slide. Without one every slide becomes its frame. */
@@ -53,20 +57,23 @@ export interface SlideAnswerDeps {
 /** Room for the call's arguments beside the picture in one frame. */
 const ARGS_ROOM = 4096;
 
-/** The largest PNG one `export.slide` carries. */
-export const SLIDE_PNG_MAX = FRAME_PAYLOAD_MAX - ARGS_ROOM;
+/** The largest picture one `export.slide` carries. */
+export const SLIDE_PICTURE_MAX = FRAME_PAYLOAD_MAX - ARGS_ROOM;
 
 /**
- * The bytes of all slides of one export together. Text slides stay far below it (an A4 page full
- * of text is 0.7 MB as PNG); a scanned page is 6.5 MB, so a long scan gets narrower.
+ * The bytes of all slides of one export together. An A4 page of text has 0.7 to 0.9 MB as PNG, a
+ * scanned one 0.75 to 1.2 MB as JPEG, so a scan of 130 pages keeps its 200 dpi.
  */
 export const SLIDES_BYTES_MAX = 96 * 1024 * 1024;
 
-/** How long one slide may take, in ms: less than the core waits for the next one (10 s). */
-export const SLIDE_TIME_MAX = 8000;
+/**
+ * How long one slide may take with the pen up, in ms: less than the core waits for the next one
+ * (120 s). It is counted in steps, each after the pen lifted.
+ */
+export const SLIDE_TIME_MAX = 30_000;
+const TIME_STEP = 1000;
 
-/** The least a next try is narrower when a PNG is too large, and how many tries there are. */
-const NARROWER = 0.7;
+/** How often a slide is drawn when its picture is too large. */
 const TRIES = 4;
 
 let make: (() => SlideRenderer) | undefined;
@@ -79,6 +86,28 @@ export function useSlideRenderer(renderer: (() => SlideRenderer) | undefined): v
 /** A renderer for one export, if there is one. */
 export function slideRenderer(): SlideRenderer | undefined {
   return make?.();
+}
+
+/** Calls `stop` after `SLIDE_TIME_MAX` with the pen up. The answer ends the count. */
+function countTime(penUp: () => Promise<void>, stop: () => void): () => void {
+  let left = SLIDE_TIME_MAX;
+  let over = false;
+  let timer: ReturnType<typeof setTimeout>;
+  const step = () => {
+    timer = setTimeout(() => {
+      left -= TIME_STEP;
+      if (left <= 0) stop();
+      else
+        void penUp().then(() => {
+          if (!over) step();
+        });
+    }, TIME_STEP);
+  };
+  step();
+  return () => {
+    over = true;
+    clearTimeout(timer);
+  };
 }
 
 /**
@@ -100,27 +129,28 @@ async function picture(
     own.signal.addEventListener('abort', () => resolve(undefined), { once: true }),
   );
   given?.addEventListener('abort', stop, { once: true });
-  const timer = setTimeout(stop, SLIDE_TIME_MAX);
+  let end: (() => void) | undefined;
   let best: Uint8Array = new Uint8Array(0);
   let width = slide.width;
   try {
     for (let i = 0; i < TRIES && width >= 1; i++) {
       await Promise.race([penUp(), stopped]);
       if (own.signal.aborted) break;
-      const png = await Promise.race([
-        renderer.render(slide.blob, slide.page, width, own.signal),
+      end ??= countTime(penUp, stop);
+      const drawn = await Promise.race([
+        renderer.render(slide.blob, slide.page, width, own.signal, share),
         stopped,
       ]);
-      if (!png || png.length === 0) break;
-      if (png.length <= most) best = png;
-      if (png.length <= share) break;
+      if (!drawn || drawn.length === 0) break;
+      if (drawn.length <= most) best = drawn;
+      if (drawn.length <= share) break;
       // The bytes go with the pixels, so the width that fits is known after one try.
-      width = Math.floor(width * Math.min(NARROWER, Math.sqrt(share / png.length) * 0.95));
+      width = Math.floor(width * Math.sqrt(share / drawn.length) * 0.95);
     }
   } catch {
     // pdf.js cannot draw it: a wider picture that came before still counts.
   } finally {
-    clearTimeout(timer);
+    end?.();
     given?.removeEventListener('abort', stop);
   }
   return best;
@@ -142,16 +172,16 @@ export async function answerSlides(
   try {
     for (const [i, slide] of slides.entries()) {
       if (signal?.aborted) return;
-      const most = Math.min(SLIDE_PNG_MAX, room);
+      const most = Math.min(SLIDE_PICTURE_MAX, room);
       const share = Math.min(most, room / (slides.length - i));
-      const png = renderer
+      const bytes = renderer
         ? await picture(renderer, slide, penUp, share, most, signal)
         : new Uint8Array(0);
       await penUp();
       if (signal?.aborted) return;
       try {
-        await answer(job, slide.blob, slide.page, png);
-        room -= png.length;
+        await answer(job, slide.blob, slide.page, bytes);
+        room -= bytes.length;
       } catch (error) {
         if (BackendError.from(error).code === 'not_found') return;
       }

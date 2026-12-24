@@ -1,6 +1,6 @@
 //! The handwriting PDF as an export job, and the slide pictures every export gets from the UI
 //! (`docs/api/test3.md` §3 and §4: `export_slides`, `export.slide`): the job names the slides,
-//! the window that started it answers with PNGs, a slide that does not come is a labelled frame
+//! the window that started it answers with PNGs or JPEGs, a slide that does not come is a labelled frame
 //! after the wait, a cancelled job leaves no file, and only the window that started a job can
 //! answer it.
 
@@ -614,7 +614,7 @@ fn images_of_two_pages_are_a_zip_of_pngs_with_the_slide() {
             .position(|x| x == b"IEND\xaeB`\x82")
             .unwrap()
             + 8;
-        let img = paigares_export::picture::decode_png(&rest[..end]).unwrap();
+        let img = paigares_export::picture::decode(&rest[..end]).unwrap();
         assert_eq!((img.width, img.height), (1654, 2339), "{name}");
         if name == "Seite 01.png" {
             // The slide's blue in the middle of its top half.
@@ -623,6 +623,65 @@ fn images_of_two_pages_are_a_zip_of_pngs_with_the_slide() {
             assert_eq!(&img.rgba[i..i + 3], &[20, 40, 200], "the slide on page 1");
         }
     }
+}
+
+/// A scan or a photo comes as a JPEG: every format takes it, the PDFs and the LaTeX project as it
+/// is.
+#[test]
+fn a_slide_that_comes_as_a_jpeg_is_in_every_format() {
+    // 96 × 54 pixels in the slide's shape: blue, white, red and black quarters.
+    let jpeg = include_bytes!("../../export/tests/fixtures/slides/canvas.jpg");
+    let holds = |file: &[u8], part: &[u8]| file.windows(part.len()).any(|x| x == part);
+    let dir = tempfile::tempdir().unwrap();
+    let w = World::new();
+    w.core.set_export_slide_wait(Duration::from_secs(60));
+    let l = lecture(&w, dir.path());
+    let seen = listen(&w);
+    for (format, name) in [
+        (ExportFormat::InkPdf, "x.pdf"),
+        (ExportFormat::StudyPdf, "x.pdf"),
+        (ExportFormat::TexZip, "x.zip"),
+        (ExportFormat::Png, "x.zip"),
+    ] {
+        let job = run(&w, &l, format, memory(name));
+        slides_of(&seen, job);
+        answer(&w, WINDOW, job, l.blob, 1, jpeg).unwrap();
+        let Event::ExportDone { size, skipped, .. } = ended(&seen, job) else {
+            panic!("the export failed")
+        };
+        assert!(skipped.is_empty(), "{format:?}: {skipped:?}");
+        let file = read_all(&w, job, size);
+        match format {
+            ExportFormat::InkPdf | ExportFormat::StudyPdf => {
+                assert!(
+                    holds(&file, jpeg) && holds(&file, b"/DCTDecode"),
+                    "{format:?}"
+                );
+            }
+            ExportFormat::TexZip => assert!(holds(&file, b".jpg"), "{format:?}"),
+            _ => {
+                let start = file.windows(4).position(|x| x == b"\x89PNG").unwrap();
+                let img = paigares_export::picture::decode(&file[start..]).unwrap();
+                let at = (140 * 1654 + 330) * 4;
+                let [r, _, b] = img.rgba[at..at + 3] else {
+                    panic!("a pixel")
+                };
+                assert!(b > 190 && r < 30, "the slide's blue quarter: {r} {b}");
+            }
+        }
+    }
+    // Its header is right, but the tables its data needs are gone: the job notices.
+    let mut broken = jpeg.to_vec();
+    let table = broken.windows(2).position(|x| x == [0xFF, 0xDB]).unwrap();
+    broken.drain(table..table + 69);
+    let job = run(&w, &l, ExportFormat::InkPdf, memory("x.pdf"));
+    slides_of(&seen, job);
+    answer(&w, WINDOW, job, l.blob, 1, &broken).unwrap();
+    let Event::ExportDone { size, skipped, .. } = ended(&seen, job) else {
+        panic!("the export failed")
+    };
+    assert_eq!(skipped, vec![1], "page 1 has only the frame of its slide");
+    assert!(!has_image(&read_all(&w, job, size)));
 }
 
 /// Review of the images export: a file chosen for one PNG got a zip of two pages.

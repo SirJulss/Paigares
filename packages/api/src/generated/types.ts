@@ -1136,15 +1136,19 @@ export type ExportRun = {
 };
 
 /**
- * Hands an export the picture of a slide it asked for in `export_slides`: a PNG as the
- * payload, at most `width` pixels wide (narrower when the PNG would not fit the 4 MiB of a
- * payload) and of the slide's shape. An empty payload says the slide cannot be drawn (pdf.js
- * failed, or there is no renderer): its frame is drawn at once instead of after the wait.
+ * Hands an export the picture of a slide it asked for in `export_slides`: a PNG or a JPEG as the
+ * payload, at most `width` pixels wide (narrower when it would not fit the 4 MiB of a payload)
+ * and of the slide's shape. A JPEG has 8 bits, grey or YCbCr, baseline in one scan or
+ * progressive, and no Exif orientation but upright: the PDFs and the LaTeX project get its bytes
+ * as they are.
+ *
+ * An empty payload says the slide cannot be drawn (pdf.js failed, or there is no renderer): its
+ * frame is drawn at once instead of after the wait.
  *
  * Only the window that started the job may answer, once per slide. Errors: `not_found`
  * `error.export_not_found` for a job that is not running, not the caller's or no longer
  * waiting for slides (the window stops rendering then); `bad_request` `error.export_slide`
- * (param `reason`: `not_wanted`, `not_png`, `size`) for a slide the job did not ask for or
+ * (param `reason`: `not_wanted`, `format`, `size`) for a slide the job did not ask for or
  * already has, or a picture it cannot use; that slide is then drawn as its frame.
  */
 export type ExportSlide = {
