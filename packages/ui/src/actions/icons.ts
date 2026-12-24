@@ -1,4 +1,4 @@
-// The Lucide 1.91.0 icons (ISC) the UI uses: canonical names from lucide-static. The build turns
+// The Lucide icons (ISC) the UI uses: canonical names from lucide-static. The build turns
 // this list into one module of SVG shapes (vite-plugins.ts, `iconSet`), so only these ship; one
 // family, 24 px in bars, 20 px in menus, stroke 1.75 (ux-design §8.11).
 

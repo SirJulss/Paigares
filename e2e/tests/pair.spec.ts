@@ -318,19 +318,25 @@ test.describe('Mit Heimserver verbinden, wide', () => {
       await page.goto('/?mock=demo&latency=500#/pair');
       const button = page.locator('main .foot button');
       const widths = new Set<number>();
-      const measure = async () => widths.add(Math.round((await button.boundingBox())?.width ?? 0));
+      // Text and width in one step: a busy state lasts 500 ms, and a slow browser measured the
+      // button after it was gone.
+      const measure = async (text?: string) => {
+        const width = await page.waitForFunction((wanted) => {
+          const el = document.querySelector('main .foot button');
+          if (!el || (wanted && el.textContent?.trim() !== wanted)) return null;
+          return el.getBoundingClientRect().width || null;
+        }, text);
+        widths.add(Math.round((await width.jsonValue()) ?? 0));
+      };
       await expect(button).toBeVisible();
       await measure();
       await address(page).fill('http://127.0.0.1:8795');
       await button.click();
-      await expect(button).toHaveText('Prüft …');
-      await measure();
-      await expect(button).toHaveText('Mit Zuhause verbinden');
-      await measure();
+      await measure('Prüft …');
+      await measure('Mit Zuhause verbinden');
       await code(page).fill('K7QM-4XPA');
       await button.click();
-      await expect(button).toHaveText('Verbindet …');
-      await measure();
+      await measure('Verbindet …');
       expect([...widths]).toHaveLength(1);
     });
   }
