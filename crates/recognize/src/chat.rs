@@ -8,7 +8,7 @@ use paigares_model::{Lang, RegionKind};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::cleanup::{clean_latex, clean_reading, tidy_spacing};
+use crate::cleanup::{clean_latex, clean_reading, plain_commands, tidy_spacing};
 use crate::http::{self, Endpoint, HttpError, Request, SseLines};
 use crate::manifest::PromptSet;
 use crate::{Alt, CropJob, Reading, RecError, token_cap};
@@ -306,7 +306,7 @@ fn percent(logprob: f64) -> u8 {
 }
 
 fn clean(raw: &str, kind: RegionKind, formula_model: bool) -> String {
-    if formula_model {
+    let cleaned = if formula_model {
         let m = clean_latex(&tidy_spacing(raw));
         if m.is_empty() {
             String::new()
@@ -315,7 +315,8 @@ fn clean(raw: &str, kind: RegionKind, formula_model: bool) -> String {
         }
     } else {
         clean_reading(raw, kind)
-    }
+    };
+    plain_commands(&cleaned, kind)
 }
 
 /// Whether a runner-up can stand in for the chosen token while the tokens after it stay. The
@@ -718,6 +719,34 @@ mod tests {
         assert_eq!(
             interpret(&r, RegionKind::Math, true, 5).unwrap().text,
             "$x^{2}+1$"
+        );
+    }
+
+    /// Regression (golden page, 62 lines through the whole core): the alphabet
+    /// `\Sigma = \{0, 1\}` came back as `\sum = \{0,1\}`, and `A \land 1 = A` with the raw
+    /// sign, which pdfLaTeX cannot set in a formula.
+    #[test]
+    fn a_reading_has_its_signs_as_commands_and_sigma_as_a_letter() {
+        let read = |text: &str, kind| {
+            let r = RawReply {
+                text: text.into(),
+                ..RawReply::default()
+            };
+            interpret(&r, kind, false, 5).unwrap().text
+        };
+        assert_eq!(
+            read(r"$\sum = \{0,1\}$", RegionKind::Math),
+            r"$\Sigma = \{0,1\}$"
+        );
+        assert_eq!(read("A ∧ 1 = A", RegionKind::Math), r"A \land 1 = A");
+        assert_eq!(
+            read(r"$\sum_{i=1}^{n} a_i b_i$", RegionKind::Math),
+            r"$\sum_{i=1}^{n} a_i b_i$",
+            "a sum stays a sum"
+        );
+        assert_eq!(
+            read(r"Es gilt $w ∈ \sum^*$ für Σ.", RegionKind::Line),
+            r"Es gilt $w \in \Sigma^*$ für Σ."
         );
     }
 }
