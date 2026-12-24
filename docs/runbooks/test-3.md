@@ -49,7 +49,7 @@ After that, no network is needed for reading.
 | 4 | Open the Reinschrift, tap a block | Its strokes light up on the page | |
 | 5 | Correct a wrong reading: tap the block, take one of **Andere Lesarten**, or **LaTeX bearbeiten**, then **Übernehmen** | "Lesart korrigiert."; Rückgängig takes it back | |
 | 6 | "… Lesarten prüfen" in the panel, **Stimmt so** on a right one | "Lesart bestätigt.", and the next one opens | |
-| 7 | Editor: **+** › **PDF…**, or drop a PDF on the window | The slides come after the last page, with room to write; the toast offers Rückgängig | |
+| 7 | Editor: press **+** and choose a PDF, or drop one on the window | The slides come after the last page, with room to write; the toast offers Rückgängig | |
 | 8 | **⋮** › **Exportieren…** › Lern-PDF › **PDF exportieren** | A reading that is still unsure appears as your handwriting, everything else is set | |
 | 9 | The same with Handschrift-PDF, Bild (PNG) and LaTeX-Projekt | The files open; the ZIP compiles in Overleaf | |
 | 10 | Close the app, open it again, write a line | The line is read without anything loaded again | |
@@ -83,9 +83,9 @@ Einstellungen › Schreiben › Handschrift lesen says what the reader does. Go 
 | --- | --- | --- |
 | "Zum Lesen fehlt noch das Modell (1,6 GB)." | The model is not there or not complete | Section 3 again. The panel names the reason of a failed download |
 | "Das Modell startet." | llama-server loads the model | Wait a minute. If it stays, look at the log below |
-| "Zum Lesen fehlt das Programm llama-server. …" | The package is incomplete | Install it again; the first command below shows whether the program is there |
-| "Das Programm zum Lesen funktioniert nicht: …" | The program is there but keeps failing; the line names the reason | The two commands below |
-| "Deine Handschrift wird nicht gelesen." | **Aus** is chosen | Choose **Automatisch** |
+| "Zum Lesen deiner Handschrift fehlt das Programm llama-server. …" | The package is incomplete | Install it again; the first command below shows whether the program is there |
+| "Deine Handschrift wird nicht gelesen: …" | The program is there but keeps failing; the line names the reason | The two commands below |
+| "Deine Handschrift wird nicht gelesen.", nothing after it | **Aus** is chosen | Choose **Automatisch** |
 | "Dieses Gerät liest deine Handschrift.", but a block says "Diese Handschrift ließ sich nicht lesen." | The reader runs; this line was too hard | Tap the block, **Erneut lesen**, or write its LaTeX yourself |
 
 ```sh
