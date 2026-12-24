@@ -627,6 +627,8 @@ pub struct TextLine {
     pub bullet: Option<usize>,
     /// Underlined or written clearly larger than the lines around it.
     pub heading: bool,
+    /// A heading by its size alone, not underlined.
+    pub large_only: bool,
     /// Whether a new paragraph starts with it.
     pub starts_paragraph: bool,
     /// The box of the whole line.
@@ -641,7 +643,12 @@ struct Line {
 /// Groups glyphs into lines with Mathboard's joining rules, plus a baseline guard: a stroke whose
 /// middle lies more than 0.6 S under a line's baseline, with its top not above it, is on the next
 /// line, even when a descender of the line above reaches down to it.
-fn group_lines(c: &Ctx<'_>, glyphs: &[usize]) -> Vec<Line> {
+fn group_lines(
+    c: &Ctx<'_>,
+    glyphs: &[usize],
+    bars: &BTreeSet<usize>,
+    enclosed: &[Vec<usize>],
+) -> Vec<Line> {
     let s = c.s;
     struct G {
         group: Group,
@@ -655,7 +662,7 @@ fn group_lines(c: &Ctx<'_>, glyphs: &[usize]) -> Vec<Line> {
         if h(b) <= 1.3 * s && h(b) >= 0.25 * s {
             g.bottoms.push(b[3]);
         }
-        if board::is_bar(b, s) {
+        if board::is_bar(b, s) || bars.contains(&fi) {
             g.group.bars.push(b);
         }
     };
@@ -672,7 +679,7 @@ fn group_lines(c: &Ctx<'_>, glyphs: &[usize]) -> Vec<Line> {
                 bars: g.group.bars.clone(),
             })
             .collect();
-        let targets: Vec<usize> = board::join_targets(&plain, b, s)
+        let targets: Vec<usize> = board::join_targets(&plain, b, s, bars.contains(&fi))
             .into_iter()
             .filter(|&t| {
                 let g = &groups[t];
@@ -713,6 +720,33 @@ fn group_lines(c: &Ctx<'_>, glyphs: &[usize]) -> Vec<Line> {
         }
         add_to(&mut groups[first], fi);
     }
+    let absorb = |groups: &mut Vec<G>, i: usize, j: usize| {
+        let o = groups.remove(j);
+        let g = &mut groups[if j < i { i - 1 } else { i }];
+        g.ids.extend(o.ids);
+        g.bottoms.extend(o.bottoms);
+        g.group.bars.extend(o.group.bars);
+        g.group.bx = union(g.group.bx, o.group.bx);
+    };
+    // What a pair of tall brackets encloses is one group: the columns of a matrix stand further
+    // apart than letters do, and its rows are not lines.
+    for members in enclosed {
+        let mut first: Option<usize> = None;
+        let mut i = 0;
+        while i < groups.len() {
+            if !groups[i].ids.iter().any(|fi| members.contains(fi)) {
+                i += 1;
+                continue;
+            }
+            match first {
+                None => {
+                    first = Some(i);
+                    i += 1;
+                }
+                Some(f) => absorb(&mut groups, f, i),
+            }
+        }
+    }
     // Groups on one baseline and close together are one line.
     let base = |g: &G| {
         if g.bottoms.is_empty() {
@@ -721,28 +755,108 @@ fn group_lines(c: &Ctx<'_>, glyphs: &[usize]) -> Vec<Line> {
             median(&g.bottoms)
         }
     };
-    'again: loop {
-        for i in 0..groups.len() {
-            for j in i + 1..groups.len() {
-                let (a, b) = (&groups[i], &groups[j]);
-                let (ab, bb) = (a.group.bx, b.group.bx);
-                let gap = -ov_x(ab, bb);
-                let same_base = (base(a) - base(b)).abs() <= 0.45 * s;
-                let small_inside = (h(bb) <= 0.6 * s || h(ab) <= 0.6 * s)
-                    && ov_y(ab, bb) > 0.0
-                    && (cen(ab)[1] - cen(bb)[1]).abs() <= 0.5 * s;
-                if (same_base || small_inside) && ov_y(ab, bb) > 0.0 && gap <= 3.0 * s {
-                    let o = groups.remove(j);
-                    let g = &mut groups[i];
-                    g.ids.extend(o.ids);
-                    g.bottoms.extend(o.bottoms);
-                    g.group.bars.extend(o.group.bars);
-                    g.group.bx = union(g.group.bx, o.group.bx);
-                    continue 'again;
+    // A small group right above or below a stroke of a line belongs to that line: the limit over
+    // a sum, an accent, a dot that the joining rules left alone. Twice: before the groups of a
+    // line are merged (two dots far apart are still two small groups then) and after. The measure
+    // is the host's own glyph height where that is smaller than S, so a word of a small hand is
+    // never taken for a mark of the line above it.
+    let own_size = |g: &G| {
+        let hs: Vec<f64> = g
+            .ids
+            .iter()
+            .map(|&fi| c.b(fi))
+            .filter(|&k| !board::is_flat(k) && w(k).max(h(k)) >= 4.0)
+            .map(h)
+            .collect();
+        if hs.is_empty() { s } else { median(&hs).min(s) }
+    };
+    for pass in 0..2 {
+        'orphans: loop {
+            for i in 0..groups.len() {
+                let gb = groups[i].group.bx;
+                if h(gb) > 0.8 * s || w(gb) > 2.0 * s {
+                    continue;
+                }
+                let reach = [gb[0] - 0.3 * s, gb[1], gb[2] + 0.3 * s, gb[3]];
+                let mut best: Option<(f64, usize)> = None;
+                for (j, o) in groups.iter().enumerate() {
+                    if j == i {
+                        continue;
+                    }
+                    let m = own_size(o);
+                    let fits = h(gb) <= 0.8 * m && w(gb) <= 2.0 * m;
+                    if !fits && pass == 0 {
+                        continue;
+                    }
+                    // Two small groups are one glyph only when they touch or one is a dot.
+                    let small = h(o.group.bx) <= 0.8 * s && w(o.group.bx) <= 2.0 * s;
+                    let dot = w(gb).max(h(gb)) <= 0.35 * m;
+                    let limit = if !small || dot { 0.5 } else { 0.15 } * m;
+                    for &fi in &o.ids {
+                        let k = c.b(fi);
+                        // A dot sits over its letter: a descender of the line above that
+                        // comes down beside it is not its host.
+                        if ov_x(k, reach) <= 0.0 || dot && k[1] < gb[1] {
+                            continue;
+                        }
+                        // A limit may be larger than a letter of the line: once the lines are
+                        // merged, what is still alone, centred under or over a stroke taller
+                        // than the line's letters (a sum or product sign, an integral) and
+                        // small against it, is its limit.
+                        let limit_of = h(k) >= 1.3 * m
+                            && h(gb) <= 0.6 * h(k)
+                            && w(gb) <= 3.0 * w(k)
+                            && (cen(gb)[0] - cen(k)[0]).abs() <= 0.5 * w(k) + 0.25 * s;
+                        if !fits && !limit_of {
+                            continue;
+                        }
+                        let d = (k[1] - gb[3]).max(gb[1] - k[3]).max(0.0);
+                        if d <= limit && best.is_none_or(|(bd, _)| d < bd) {
+                            best = Some((d, j));
+                        }
+                    }
+                }
+                if let Some((_, j)) = best {
+                    absorb(&mut groups, j, i);
+                    continue 'orphans;
                 }
             }
+            break;
         }
-        break;
+        if pass == 1 {
+            break;
+        }
+        'again: loop {
+            for i in 0..groups.len() {
+                for j in i + 1..groups.len() {
+                    let (a, b) = (&groups[i], &groups[j]);
+                    let (ab, bb) = (a.group.bx, b.group.bx);
+                    let gap = -ov_x(ab, bb);
+                    let same_base = (base(a) - base(b)).abs() <= 0.45 * s;
+                    let level = (cen(ab)[1] - cen(bb)[1]).abs() <= 0.5 * s;
+                    let small_inside = (h(bb) <= 0.6 * s || h(ab) <= 0.6 * s) && level;
+                    // Two groups close together of which one lies mostly within the height of the
+                    // other are on one line whatever their baselines: "A =" before a matrix, a sum
+                    // sign with its limit before its summand. A group that lies wholly over or
+                    // under a part of the other must cover it and be covered by it: a line under
+                    // a group that already reaches down into it (the long tail of a letter of the
+                    // line above) stays a line of its own.
+                    let past = |p: B, q: B| p[0] < q[0] - 0.5 * s || p[2] > q[2] + 0.5 * s;
+                    let side_by_side = h(ab).min(h(bb)) > 0.6 * s
+                        && ov_y(ab, bb) >= 0.6 * h(ab).min(h(bb))
+                        && gap <= 1.5 * s
+                        && (past(ab, bb) && past(bb, ab) || ov_y(ab, bb) >= 0.6 * h(ab).max(h(bb)));
+                    if (same_base || small_inside || side_by_side)
+                        && ov_y(ab, bb) > 0.0
+                        && gap <= 3.0 * s
+                    {
+                        absorb(&mut groups, i, j);
+                        continue 'again;
+                    }
+                }
+            }
+            break;
+        }
     }
     groups
         .into_iter()
@@ -772,8 +886,132 @@ pub fn writing_size_of(boxes: &[B], fallback: f64) -> f64 {
 /// What one band holds.
 pub struct BandResult {
     pub units: Vec<Unit>,
-    /// Strokes that serve as fraction bars in the writing.
+    /// Strokes that make their line a formula: fraction bars, the tall brackets of a matrix and
+    /// lines drawn over writing (a negation, a complement).
     pub bars: BTreeSet<usize>,
+}
+
+/// From this height on, in writing sizes, a stroke or a group is taller than a line of writing:
+/// a bracket around rows, a matrix, a fraction.
+const TALL: f64 = 1.8;
+
+/// How a tall stroke can serve as a delimiter.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Delim {
+    /// `(`, `[`, `{`: its ends point to the right.
+    Open,
+    /// `)`, `]`, `}`.
+    Close,
+    /// `|`.
+    Bar,
+}
+
+/// Whether a stroke is a tall delimiter, and which: taller than a line, much taller than wide,
+/// drawn in one go. Its ends lie right of its middle (opening), left of it (closing) or on it.
+fn delimiter(f: &Feat, s: f64) -> Option<Delim> {
+    if f.closed.is_some() || f.h < TALL * s || f.h < 2.5 * f.w || f.len > 1.8 * f.h {
+        return None;
+    }
+    let (y0, y1) = (f.bx[1] + f.h / 3.0, f.bx[3] - f.h / 3.0);
+    let mid: Vec<f64> = f
+        .pts
+        .iter()
+        .filter(|p| p[1] >= y0 && p[1] <= y1)
+        .map(|p| p[0])
+        .collect();
+    if mid.is_empty() {
+        return None;
+    }
+    let mid_x = mid.iter().sum::<f64>() / mid.len() as f64;
+    let bulge = (f.first()[0] + f.last()[0]) / 2.0 - mid_x;
+    Some(if bulge >= 0.08 * s {
+        Delim::Open
+    } else if bulge <= -0.08 * s {
+        Delim::Close
+    } else {
+        Delim::Bar
+    })
+}
+
+/// Pairs of tall delimiters with rows of writing between them: the brackets of a matrix or a
+/// column vector, the bars of a determinant. An opening bracket takes the nearest closing one of its
+/// height, a bar the nearest bar. Round and square brackets may be 8 S tall and 12 S apart (four
+/// rows, four columns); bars only 5 S and 8 S, since two long vertical lines are more often a
+/// drawing. Returns each pair with the glyphs it encloses.
+fn bracket_pairs(
+    c: &Ctx<'_>,
+    cands: &[usize],
+    glyphs: &[usize],
+) -> Vec<(usize, usize, Vec<usize>)> {
+    let s = c.s;
+    let mut ds: Vec<(usize, Delim)> = cands
+        .iter()
+        .filter_map(|&fi| Some((fi, delimiter(&c.f[fi], s)?)))
+        .filter(|&(fi, d)| c.f[fi].h <= if d == Delim::Bar { 5.0 } else { 8.0 } * s)
+        .collect();
+    ds.sort_by(|a, b| {
+        c.b(a.0)[0]
+            .total_cmp(&c.b(b.0)[0])
+            .then(c.f[a.0].id.cmp(&c.f[b.0].id))
+    });
+    let mut used = vec![false; ds.len()];
+    let mut out = Vec::new();
+    for i in 0..ds.len() {
+        let (l, kind) = ds[i];
+        if used[i] || kind == Delim::Close {
+            continue;
+        }
+        let lb = c.b(l);
+        let want = if kind == Delim::Open {
+            Delim::Close
+        } else {
+            Delim::Bar
+        };
+        let reach = if kind == Delim::Bar { 8.0 } else { 12.0 } * s;
+        for j in i + 1..ds.len() {
+            let (r, rk) = ds[j];
+            let rb = c.b(r);
+            if used[j] || rk != want || ov_y(lb, rb) < 0.75 * h(lb).max(h(rb)) {
+                continue;
+            }
+            let gap = rb[0] - lb[2];
+            if gap > reach {
+                break;
+            }
+            if gap < 0.5 * s {
+                continue;
+            }
+            let zone = [
+                lb[0],
+                lb[1].min(rb[1]) - 0.2 * s,
+                rb[2],
+                lb[3].max(rb[3]) + 0.2 * s,
+            ];
+            let inside: Vec<usize> = glyphs
+                .iter()
+                .copied()
+                .filter(|&g| g != l && g != r && in_box(cen(c.b(g)), zone))
+                .collect();
+            // Rows between them: two glyphs one above the other. Two tall letters of a line of
+            // text, or the bars of |x|, enclose one row and need no help to stay together.
+            let solid: Vec<B> = inside
+                .iter()
+                .map(|&g| c.b(g))
+                .filter(|&x| !board::is_flat(x) && w(x).max(h(x)) >= 0.35 * s)
+                .collect();
+            let rows = solid
+                .iter()
+                .any(|&a| solid.iter().any(|&b| ov_x(a, b) > 0.0 && b[1] >= a[3]));
+            if !rows {
+                continue;
+            }
+            used[i] = true;
+            used[j] = true;
+            out.push((l, r, inside));
+            break;
+        }
+    }
+    out
 }
 
 /// Sorts every stroke of a band into one unit (`analyzeBand`).
@@ -816,6 +1054,8 @@ pub fn analyze_band(feats: &mut [Feat], s: f64) -> BandResult {
     let mut units: Vec<Unit> = Vec::new();
     let mut taken: BTreeSet<usize> = BTreeSet::new();
     let mut bars: BTreeSet<usize> = BTreeSet::new();
+    let mut overlines: Vec<(usize, Vec<usize>)> = Vec::new();
+    let mut fractions: Vec<Vec<usize>> = Vec::new();
 
     // 1. Tables.
     let others: Vec<usize> = long.iter().chain(&glyphs).copied().collect();
@@ -930,18 +1170,38 @@ pub fn analyze_band(feats: &mut [Feat], s: f64) -> BandResult {
             .map(|(_, v)| v.clone())
             .unwrap_or_default()
     };
-    // Short flat straight strokes among the writing may be underlines too.
+    // Tall brackets in pairs go with the writing they enclose.
+    let delim_src: Vec<usize> = hosts.iter().chain(&glyph_pool).copied().collect();
+    let pairs = bracket_pairs(&c, &delim_src, &delim_src);
+    // Brackets and whatever they enclose are writing, a closed 0 or O among it too.
+    let paired: BTreeSet<usize> = pairs
+        .iter()
+        .flat_map(|(l, r, inside)| inside.iter().copied().chain([*l, *r]))
+        .filter(|g| !glyph_pool.contains(g))
+        .collect();
+    let brackets: Vec<usize> = pairs.iter().flat_map(|&(l, r, _)| [l, r]).collect();
+    // Short flat straight strokes among the writing may be underlines too, and shorter ones the
+    // bar of a small fraction.
     let flat_glyphs: Vec<usize> = glyph_pool
         .iter()
         .copied()
         .filter(|&fi| {
             let f = &c.f[fi];
-            f.w >= 1.2 * s && f.h <= 0.3 * s && is_straight(f, s)
+            f.w >= 0.5 * s && f.h <= 0.3 * s && is_straight(f, s)
         })
         .collect();
     for f in hosts.iter().chain(&flat_glyphs).copied() {
         let b = c.b(f);
         let is_flat_glyph = flat_glyphs.contains(&f);
+        if paired.contains(&f) {
+            if !is_flat_glyph {
+                glyph_pool.push(f);
+                glyph_pool.extend(heads(f));
+            }
+            continue;
+        }
+        // Shorter than an underline: only ever a fraction bar.
+        let short = is_flat_glyph && c.f[f].w < 1.2 * s;
         let dir = if is_flat_glyph {
             Some(Dir::H)
         } else {
@@ -986,34 +1246,151 @@ pub fn analyze_band(feats: &mut [Feat], s: f64) -> BandResult {
                 let x = gb(g);
                 x[0] >= b[0] - 0.5 * s && x[2] <= b[2] + 0.5 * s
             };
-            // A fraction bar has writing just above and just below, none of it reaching past
-            // the bar's ends.
-            let up = band(&|x| x[3] <= b[1] + 0.3 * s && x[3] >= b[1] - 0.9 * s);
-            let dn = band(&|x| x[1] >= b[3] - 0.3 * s && x[1] <= b[3] + 0.9 * s);
-            if !up.is_empty()
-                && !dn.is_empty()
-                && up.iter().all(|&g| within(g))
-                && dn.iter().all(|&g| within(g))
+            // A fraction bar has writing just above and just below it. A row that runs on past
+            // the bar's ends on the same baseline is a line of text over or under an underline
+            // instead; what stands beside the bar on its own level ("Z =" before it, "· 100"
+            // after it) or off the row's baseline (the limits of a sum) is neither.
+            let solid = |x: B| !board::is_flat(x) && w(x).max(h(x)) >= 0.35 * s;
+            let over = |x: B| {
+                let cx = cen(x)[0];
+                cx >= b[0] - 0.25 * s && cx <= b[2] + 0.25 * s
+            };
+            let reach = if short { 0.7 } else { 0.9 } * s;
+            // Above or below: what crosses the bar (the head of an arrow on its shaft) is neither.
+            let up_row = band(&|x| {
+                x[3] <= b[1] + 0.3 * s && x[3] >= b[1] - reach && cen(x)[1] <= mid_y - 0.1 * s
+            });
+            let dn_row = band(&|x| {
+                x[1] >= b[3] - 0.3 * s && x[1] <= b[3] + reach && cen(x)[1] >= mid_y + 0.1 * s
+            });
+            let straddles = |x: B| x[1] <= mid_y - 0.15 * s && x[3] >= mid_y + 0.15 * s;
+            // What stands beside the bar on its level: a sum sign, say, whose limits lie on the
+            // rows of the fraction without being part of them.
+            let beside: Vec<B> = glyph_pool
+                .iter()
+                .map(|&g| gb(g))
+                .filter(|&x| solid(x) && !over(x) && straddles(x))
+                .collect();
+            let own = |row: &[usize]| -> Vec<usize> {
+                row.iter().copied().filter(|&g| over(gb(g))).collect()
+            };
+            let part = |row: &[usize]| -> Option<bool> {
+                let own: Vec<B> = own(row).into_iter().map(gb).collect();
+                if own.is_empty() {
+                    return None;
+                }
+                let bottoms: Vec<f64> = own.iter().filter(|&&x| solid(x)).map(|x| x[3]).collect();
+                if bottoms.is_empty() {
+                    return Some(false);
+                }
+                let base = median(&bottoms);
+                let runs_past = row.iter().any(|&g| {
+                    let x = gb(g);
+                    !within(g)
+                        && solid(x)
+                        && (x[3] - base).abs() <= 0.3 * s
+                        && !straddles(x)
+                        && !beside
+                            .iter()
+                            .any(|k| x[2] >= k[0] - 0.75 * s && x[0] <= k[2] + 0.75 * s)
+                });
+                // A descender of the line above or a tall letter of the line below reaches into
+                // the bar's range alone: every such glyph has a neighbour on its own level that
+                // does not.
+                let poking = own.iter().filter(|&&x| solid(x)).all(|&x| {
+                    glyph_pool.iter().any(|&g| {
+                        let k = gb(g);
+                        g != f
+                            && !row.contains(&g)
+                            && solid(k)
+                            && -ov_x(k, x) <= s
+                            && ov_y(k, x) >= 0.5 * h(k).min(h(x))
+                            && !straddles(k)
+                    })
+                });
+                (!runs_past && !poking).then_some(true)
+            };
+            // The parts of a short bar stand alone: with writing on their level beside them
+            // they are the descender of the line above and a letter of the line below.
+            let alone = |row: &[usize]| {
+                let ext = union_all(own(row).into_iter().map(gb).filter(|&x| solid(x)));
+                !glyph_pool.iter().any(|&g| {
+                    let x = gb(g);
+                    g != f
+                        && solid(x)
+                        && !over(x)
+                        && x[2] >= b[0] - 1.5 * s
+                        && x[0] <= b[2] + 1.5 * s
+                        && ov_y(x, ext) >= 0.5 * h(x)
+                        && !straddles(x)
+                })
+            };
+            if let (Some(up), Some(dn)) = (part(&up_row), part(&dn_row))
+                && (!short || (up && dn && alone(&up_row) && alone(&dn_row)))
             {
                 bars.insert(f);
+                let mut members = own(&up_row);
+                members.extend(own(&dn_row));
+                members.push(f);
+                fractions.push(members);
                 if !is_flat_glyph {
                     glyph_pool.push(f);
                     glyph_pool.extend(heads(f));
                 }
                 continue;
             }
+            if short {
+                continue;
+            }
+            // An underline has writing over it; the upper stroke of a wide equals sign is none.
             let line: Vec<usize> = glyph_pool
                 .iter()
                 .copied()
                 .filter(|&g| {
                     let x = gb(g);
-                    g != f && x[3] <= b[1] + 0.3 * s && x[3] >= b[1] - 1.2 * s && ov_x(x, b) > 0.0
+                    g != f
+                        && solid(x)
+                        && x[3] <= b[1] + 0.3 * s
+                        && x[3] >= b[1] - 1.2 * s
+                        && ov_x(x, b) > 0.0
                 })
                 .collect();
-            if !line.is_empty() && !midline {
+            let underline = !line.is_empty() && !midline && {
                 let lb = union_all(line.iter().map(|&g| gb(g)));
-                if ov_x(lb, b) >= 0.4 * w(lb).min(w(b)) && w(lb) >= 0.8 * s {
-                    underlines.push(f);
+                ov_x(lb, b) >= 0.4 * w(lb).min(w(b)) && w(lb) >= 0.8 * s
+            };
+            // An overline: writing right under the line along most of it, and nearer than what
+            // is above it. It goes with the line it covers and makes it a formula.
+            let under: Vec<usize> = glyph_pool
+                .iter()
+                .copied()
+                .filter(|&g| {
+                    let x = gb(g);
+                    g != f && x[1] >= b[3] - 0.3 * s && x[1] <= b[3] + 0.6 * s && over(x)
+                })
+                .collect();
+            if !midline && under.iter().any(|&g| solid(gb(g))) {
+                let spans: Vec<[f64; 2]> = under
+                    .iter()
+                    .map(|&g| [gb(g)[0].max(b[0]), gb(g)[2].min(b[2])])
+                    .filter(|iv| iv[1] > iv[0])
+                    .collect();
+                let covered: f64 = merge_intervals(&spans, 0.6 * s)
+                    .iter()
+                    .map(|iv| iv[1] - iv[0])
+                    .sum();
+                let below = under
+                    .iter()
+                    .map(|&g| gb(g)[1])
+                    .fold(f64::INFINITY, f64::min)
+                    - b[3];
+                let above = b[1]
+                    - line
+                        .iter()
+                        .map(|&g| gb(g)[3])
+                        .fold(f64::NEG_INFINITY, f64::max);
+                if covered >= 0.6 * w(b) && (!underline || below < above) {
+                    overlines.push((f, under));
                     taken.insert(f);
                     if is_flat_glyph {
                         glyph_pool.retain(|&x| x != f);
@@ -1022,6 +1399,15 @@ pub fn analyze_band(feats: &mut [Feat], s: f64) -> BandResult {
                     continue;
                 }
             }
+            if underline {
+                underlines.push(f);
+                taken.insert(f);
+                if is_flat_glyph {
+                    glyph_pool.retain(|&x| x != f);
+                }
+                glyph_pool.extend(heads(f));
+                continue;
+            }
             if is_flat_glyph {
                 continue;
             }
@@ -1029,6 +1415,23 @@ pub fn analyze_band(feats: &mut [Feat], s: f64) -> BandResult {
             continue;
         }
         if c.f[f].closed.is_some() {
+            // A closed stroke with nothing in it, as tall as the writing beside it, is a letter
+            // or a digit (O, D, 0) of a hand that writes them larger than its small letters.
+            let letter = inside_n == 0
+                && glyph_pool.iter().any(|&g| {
+                    let x = gb(g);
+                    g != f
+                        && !board::is_flat(x)
+                        && h(x) >= 0.6 * h(b)
+                        && h(x) <= 1.7 * h(b)
+                        && ov_y(x, b) >= 0.5 * h(x).min(h(b))
+                        && -ov_x(x, b) <= 2.5 * s
+                });
+            if letter {
+                glyph_pool.push(f);
+                glyph_pool.extend(heads(f));
+                continue;
+            }
             seeds.push(f);
             seeds.extend(heads(f));
             continue;
@@ -1069,7 +1472,33 @@ pub fn analyze_band(feats: &mut [Feat], s: f64) -> BandResult {
         .copied()
         .filter(|fi| !taken.contains(fi))
         .collect();
-    let mut lines = group_lines(&c, &pool5);
+    // What must stay together whatever the distances: a fraction bar with what stands right
+    // above and below it, a pair of brackets with what it encloses.
+    let mut enclosed: Vec<Vec<usize>> = pairs
+        .iter()
+        .map(|(l, r, inside)| {
+            let mut m = inside.clone();
+            m.extend([*l, *r]);
+            m
+        })
+        .collect();
+    enclosed.append(&mut fractions);
+    let mut lines = group_lines(&c, &pool5, &bars, &enclosed);
+    bars.extend(brackets.iter().copied());
+    // An overline joins the line it covers.
+    for (f, under) in &overlines {
+        let host = lines
+            .iter_mut()
+            .max_by_key(|l| under.iter().filter(|g| l.ids.contains(g)).count());
+        if let Some(l) = host
+            && under.iter().any(|g| l.ids.contains(g))
+        {
+            l.ids.push(*f);
+            l.ids.sort_by_key(|&fi| c.f[fi].id);
+            l.bx = union(l.bx, c.b(*f));
+            taken.remove(f);
+        }
+    }
 
     // 6. Edge labels: small lines near a graph's edges.
     for (gu, g) in graph_units.iter_mut().zip(graphs.iter_mut()) {
@@ -1174,6 +1603,7 @@ pub fn analyze_band(feats: &mut [Feat], s: f64) -> BandResult {
     if !lost.is_empty() {
         units.push(Unit::Drawing(lost));
     }
+    bars.extend(overlines.iter().map(|(f, _)| *f));
     BandResult { units, bars }
 }
 
@@ -1229,6 +1659,7 @@ fn text_lines(
                 line: TextLine {
                     ids: l.ids.clone(),
                     heading: !ul.is_empty(),
+                    large_only: false,
                     underlines: ul,
                     bullet,
                     starts_paragraph: false,
@@ -1253,6 +1684,7 @@ fn text_lines(
         } else {
             l.size >= 1.4 * s
         };
+        l.line.large_only = big && !l.line.heading;
         l.line.heading = l.line.heading || big;
     }
     // Paragraphs: a blank line's worth of space, a heading, or a change of frame starts one.

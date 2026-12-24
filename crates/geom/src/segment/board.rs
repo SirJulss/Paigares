@@ -140,11 +140,12 @@ pub struct Group {
 }
 
 /// The indices of the groups a stroke with box `sbox` joins, in `groups` order (the first one
-/// survives a merge).
-pub fn join_targets(groups: &[Group], sbox: B, s: f64) -> Vec<usize> {
+/// survives a merge). `bar`: the stroke is a fraction bar although it is shorter than
+/// [`is_bar`] asks (the bar of 1/T).
+pub fn join_targets(groups: &[Group], sbox: B, s: f64, bar: bool) -> Vec<usize> {
     let rx = REACH_X * s;
     let ry = REACH_Y * s;
-    let zone = is_bar(sbox, s).then(|| bar_zone(sbox, s));
+    let zone = (bar || is_bar(sbox, s)).then(|| bar_zone(sbox, s));
     let small = sbox[3] - sbox[1] <= SCRIPT_H * s;
     let mut near: Vec<usize> = Vec::new();
     let mut strong: Vec<usize> = Vec::new();
@@ -214,11 +215,14 @@ mod tests {
             bars: vec![[0.0, 0.0, 90.0, 4.0]],
         }];
         // Below the bar, beyond the vertical reach, but in its zone.
-        assert_eq!(join_targets(&groups, [30.0, 20.0, 50.0, 36.0], s), vec![0]);
+        assert_eq!(
+            join_targets(&groups, [30.0, 20.0, 50.0, 36.0], s, false),
+            vec![0]
+        );
         let groups = [Group {
             bx: [0.0, 0.0, 90.0, 30.0],
             bars: vec![],
         }];
-        assert!(join_targets(&groups, [30.0, 60.0, 50.0, 80.0], s).is_empty());
+        assert!(join_targets(&groups, [30.0, 60.0, 50.0, 80.0], s, false).is_empty());
     }
 }

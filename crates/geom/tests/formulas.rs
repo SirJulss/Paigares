@@ -1,0 +1,373 @@
+//! Formulas reach the reading model as one block: fractions, matrices, overlines, sums with
+//! limits. The fixture holds 80 synthetic lecture formulas and 8 text lines (Hershey fonts, no real
+//! handwriting); the tests lay them out as on a lecture page, alone and between lines of text.
+
+mod synth;
+
+use std::collections::BTreeSet;
+
+use paigares_geom::KERNEL;
+use paigares_geom::segment::{Block, segment};
+use paigares_ink::geom::P2;
+use paigares_model::{BlockType, StrokeId};
+use synth::{Stroke, views};
+
+const FIXTURE: &str = include_str!("fixtures/golden-formulas.txt");
+/// The ruling of a lecture page, in page units.
+const RULING: f64 = 47.6;
+/// The blank space between two lines of text written on neighbouring rulings.
+const NO_LINE_LEFT: f64 = 21.6;
+/// The blank space when one ruling is left empty.
+const ONE_LINE_LEFT: f64 = NO_LINE_LEFT + RULING;
+
+struct Item {
+    id: String,
+    formula: bool,
+    /// Strokes in page units, the item's box starting at the origin.
+    strokes: Vec<Vec<P2>>,
+}
+
+fn items() -> Vec<Item> {
+    let mut out: Vec<Item> = Vec::new();
+    for line in FIXTURE.lines().filter(|l| !l.starts_with('#')) {
+        if let Some(head) = line.strip_prefix("@ ") {
+            let (id, kind) = head.split_once(' ').expect("id and kind");
+            out.push(Item {
+                id: id.to_owned(),
+                formula: kind == "formula",
+                strokes: Vec::new(),
+            });
+            continue;
+        }
+        let n: Vec<f64> = line
+            .split(' ')
+            .map(|v| v.parse::<f64>().expect("a number"))
+            .collect();
+        let (mut x, mut y) = (0.0, 0.0);
+        let pts = n
+            .chunks(2)
+            .map(|d| {
+                x += d[0];
+                y += d[1];
+                P2 {
+                    x: x / 10.0,
+                    y: y / 10.0,
+                }
+            })
+            .collect();
+        out.last_mut().expect("an item first").strokes.push(pts);
+    }
+    out
+}
+
+fn item<'a>(all: &'a [Item], id: &str) -> &'a Item {
+    all.iter()
+        .find(|i| i.id == id)
+        .unwrap_or_else(|| panic!("{id} is in the fixture"))
+}
+
+/// A page in the making: every placed item with the numbers of its strokes.
+#[derive(Default)]
+struct Page {
+    strokes: Vec<Stroke>,
+    placed: Vec<(String, bool, BTreeSet<StrokeId>)>,
+}
+
+impl Page {
+    /// Places an item with its top left corner at (`x`, `y`), scaled by `scale`; returns the
+    /// bottom of its box.
+    fn put(&mut self, it: &Item, x: f64, y: f64, scale: f64) -> f64 {
+        let mut ids = BTreeSet::new();
+        let mut bottom = y;
+        for s in &it.strokes {
+            let pts: Vec<P2> = s
+                .iter()
+                .map(|p| P2 {
+                    x: x + p.x * scale,
+                    y: y + p.y * scale,
+                })
+                .collect();
+            bottom = pts.iter().map(|p| p.y).fold(bottom, f64::max);
+            let stroke = Stroke {
+                n: self.strokes.len() as u64 + 1,
+                pts,
+            };
+            ids.insert(stroke.id());
+            self.strokes.push(stroke);
+        }
+        self.placed.push((it.id.clone(), it.formula, ids));
+        bottom
+    }
+
+    fn cut(&self) -> Vec<Block> {
+        segment(&views(&self.strokes), KERNEL)
+    }
+}
+
+/// Two lines of text, the formula, two lines of text: the text on the ruling, `gap` blank space
+/// above and below the formula, everything scaled by `scale`.
+fn lecture_page(all: &[Item], formula: &Item, n: usize, gap: f64, scale: f64) -> Page {
+    let texts: Vec<&Item> = all.iter().filter(|i| !i.formula).collect();
+    let text = |k: usize| texts[(n + k) % texts.len()];
+    let mut page = Page::default();
+    let (left, indent) = (60.0 * scale, 160.0 * scale);
+    let mut y = 60.0 * scale;
+    page.put(text(0), left, y, scale);
+    y += RULING * scale;
+    y = page.put(text(1), left, y, scale) + gap * scale;
+    y = page.put(formula, indent, y, scale) + gap * scale;
+    page.put(text(2), left, y, scale);
+    y += RULING * scale;
+    page.put(text(3), left, y, scale);
+    page
+}
+
+/// The blocks that hold strokes of the placed item `k`.
+fn blocks_of<'a>(page: &Page, blocks: &'a [Block], k: usize) -> Vec<&'a Block> {
+    blocks
+        .iter()
+        .filter(|b| b.strokes.iter().any(|s| page.placed[k].2.contains(s)))
+        .collect()
+}
+
+/// Whether the placed item `k` is exactly one block that holds nothing else.
+fn one_block(page: &Page, blocks: &[Block], k: usize) -> bool {
+    let mine = blocks_of(page, blocks, k);
+    mine.len() == 1 && mine[0].strokes.len() == page.placed[k].2.len()
+}
+
+/// The formula `id` between text, with no line and with one line left blank around it, is one
+/// formula block, and every line of text around it stays a paragraph line of its own.
+fn assert_one_formula(all: &[Item], id: &str) {
+    for gap in [NO_LINE_LEFT, ONE_LINE_LEFT] {
+        let page = lecture_page(all, item(all, id), 0, gap, 1.0);
+        let blocks = page.cut();
+        let types: Vec<BlockType> = blocks_of(&page, &blocks, 2)
+            .iter()
+            .map(|b| b.block_type)
+            .collect();
+        assert!(
+            one_block(&page, &blocks, 2),
+            "{id} with {gap} blank around it is cut into {types:?}"
+        );
+        assert_eq!(types, [BlockType::Math], "{id} with {gap} blank around it");
+        for k in [0, 1, 3, 4] {
+            assert!(one_block(&page, &blocks, k), "text line {k} beside {id}");
+            assert_eq!(
+                blocks_of(&page, &blocks, k)[0].block_type,
+                BlockType::Paragraph,
+                "text line {k} beside {id}"
+            );
+        }
+    }
+}
+
+/// Regression: the bar of a fraction after "Z =" was taken for an underline, so the numerator
+/// became a heading, "Z =" a formula and the denominator a paragraph.
+#[test]
+fn a_fraction_after_an_equals_sign_is_one_formula() {
+    let all = items();
+    // Z = K·p·t / (100·360); x_BE = K_f / (p − k_v); A = (AK − RW) / n; E = (Δx/x) / (Δp/p).
+    for id in ["F073", "F064", "F071", "F077"] {
+        assert_one_formula(&all, id);
+    }
+    // With a factor after the fraction: ROI = G/K · 100; L_1 = LM/kVb · 100.
+    for id in ["F066", "F078"] {
+        assert_one_formula(&all, id);
+    }
+}
+
+/// Regression: a bar shorter than an underline (1/T) left its numerator alone.
+#[test]
+fn a_small_fraction_is_one_formula() {
+    let all = items();
+    for id in ["F040", "F072"] {
+        assert_one_formula(&all, id);
+    }
+}
+
+/// A short flat stroke is a fraction bar only between a numerator and a denominator: the shaft
+/// of an arrow with its head on it is none, so `δ: Q × Σ → Q` is typed as before.
+#[test]
+fn an_arrow_is_no_fraction_bar() {
+    let all = items();
+    let mut page = Page::default();
+    page.put(item(&all, "T001"), 60.0, 60.0, 1.0);
+    page.put(item(&all, "F045"), 160.0, 60.0 + RULING, 1.0);
+    page.put(item(&all, "T005"), 60.0, 60.0 + 2.0 * RULING, 1.0);
+    let blocks = page.cut();
+    assert!(one_block(&page, &blocks, 1));
+    assert_eq!(
+        blocks_of(&page, &blocks, 1)[0].block_type,
+        BlockType::Paragraph
+    );
+}
+
+/// Fractions side by side on one line are one formula, not one block per part.
+#[test]
+fn fractions_in_a_row_are_one_formula() {
+    let all = items();
+    let mut page = Page::default();
+    // k = K/x, then f = 1/T, then Z = K·p·t / (100·360), their bars on one height.
+    let mut x = 160.0;
+    let mut ids = BTreeSet::new();
+    for (id, y) in [("F072", 100.0), ("F040", 100.0), ("F073", 97.0)] {
+        let it = item(&all, id);
+        page.put(it, x, y, 1.0);
+        ids.extend(page.placed.last().expect("placed").2.iter().copied());
+        let right = it.strokes.iter().flatten().map(|p| p.x).fold(0.0, f64::max);
+        x += right + 28.0;
+    }
+    page.put(item(&all, "T001"), 60.0, 100.0 - RULING, 1.0);
+    page.put(item(&all, "T005"), 60.0, 100.0 + 2.0 * RULING, 1.0);
+    let blocks = page.cut();
+    let formula: Vec<&Block> = blocks
+        .iter()
+        .filter(|b| b.strokes.iter().any(|s| ids.contains(s)))
+        .collect();
+    assert_eq!(formula.len(), 1, "one block for the three fractions");
+    assert_eq!(formula[0].block_type, BlockType::Math);
+    assert_eq!(
+        formula[0].strokes.len(),
+        ids.len(),
+        "and nothing else in it"
+    );
+    assert_eq!(blocks.len(), 3, "the text lines above and below stay");
+}
+
+/// Regression: a matrix was cut between its columns and its rows became lines of their own.
+#[test]
+fn a_matrix_between_brackets_is_one_formula() {
+    let all = items();
+    // A = (1 2; 3 4); a product of a matrix and a column vector; a column of three; the 3×3
+    // identity; det(...) = 5.
+    for id in ["F001", "F011", "F014", "F016", "F017"] {
+        assert_one_formula(&all, id);
+    }
+}
+
+/// Regression: a line over writing became a sketch, and the reading lost the negation.
+#[test]
+fn an_overline_belongs_to_its_formula() {
+    let all = items();
+    // ¬(A ∧ B) = ¬A ∨ ¬B, its dual, and a bar over two bars.
+    for id in ["F021", "F022", "F032"] {
+        assert_one_formula(&all, id);
+    }
+}
+
+/// Regression: the limit over a sum sign was a block of its own.
+#[test]
+fn a_sum_keeps_its_limits() {
+    let all = items();
+    for id in ["F019", "F068"] {
+        assert_one_formula(&all, id);
+    }
+}
+
+/// Regression of the first cut of kernel 2: a letter with a long tail (a script Z) reaches down
+/// into the next line and takes its first word along, as kernel 1 did; the rest of that line
+/// lies under the group then, not beside it, and stays a block of its own. Forty lines stay at
+/// least forty blocks.
+#[test]
+fn a_tail_into_the_next_line_does_not_merge_the_lines() {
+    let fonts = synth::Fonts::load();
+    let mut pen = synth::Pen::new(&fonts, 19);
+    for n in 0..40 {
+        pen.text(
+            &format!("Zeile {n} hier"),
+            60.0,
+            60.0 + 70.0 * f64::from(n),
+            synth::T,
+        );
+    }
+    let blocks = segment(&views(&pen.strokes), KERNEL);
+    assert!(blocks.len() >= 40, "{} blocks", blocks.len());
+}
+
+/// A line drawn under a line of text stays its underline when the next line follows closely: it
+/// is no overline of that line and no fraction bar between the two.
+#[test]
+fn an_underline_with_text_right_below_makes_a_heading() {
+    let all = items();
+    for gap in [14.0, NO_LINE_LEFT, 30.0] {
+        let mut page = Page::default();
+        let bottom = page.put(item(&all, "T021"), 60.0, 60.0, 1.0);
+        let n = page.strokes.len() as u64 + 1;
+        let line: Vec<P2> = (0..=40)
+            .map(|k| P2 {
+                x: 62.0 + f64::from(k) * 12.0,
+                y: bottom + 4.0 + f64::from(k % 3) * 0.2,
+            })
+            .collect();
+        let underline = Stroke { n, pts: line };
+        let underline_id = underline.id();
+        page.strokes.push(underline);
+        page.put(item(&all, "T025"), 60.0, bottom + 5.0 + gap, 1.0);
+        let blocks = page.cut();
+        assert_eq!(blocks.len(), 2, "{gap}: {blocks:?}");
+        assert_eq!(blocks[0].block_type, BlockType::Heading, "{gap}");
+        assert!(blocks[0].strokes.contains(&underline_id), "{gap}");
+        assert_eq!(blocks[0].strokes.len(), page.placed[0].2.len() + 1, "{gap}");
+        assert_eq!(blocks[1].block_type, BlockType::Paragraph, "{gap}");
+    }
+}
+
+/// How many of the 80 formulas are not exactly one block, and how many text lines around them
+/// are not exactly one paragraph line, for one layout.
+fn count(all: &[Item], gap: Option<f64>, scale: f64) -> (usize, usize) {
+    let (mut formulas, mut texts) = (0, 0);
+    for (n, f) in all.iter().filter(|i| i.formula).enumerate() {
+        let Some(gap) = gap else {
+            let mut page = Page::default();
+            page.put(f, 160.0 * scale, 60.0 * scale, scale);
+            formulas += usize::from(!one_block(&page, &page.cut(), 0));
+            continue;
+        };
+        let page = lecture_page(all, f, n, gap, scale);
+        let blocks = page.cut();
+        formulas += usize::from(!one_block(&page, &blocks, 2));
+        texts += [0, 1, 3, 4]
+            .iter()
+            .filter(|&&k| {
+                !one_block(&page, &blocks, k)
+                    || blocks_of(&page, &blocks, k)[0].block_type != BlockType::Paragraph
+            })
+            .count();
+    }
+    (formulas, texts)
+}
+
+/// The count over the whole fixture, so a later change cannot lose a class of formula unseen.
+/// Kernel 1 cut 14 of the 80 formulas into pieces at the size they were written in (15 between
+/// text, where one text line in eight lost a dot to a block of its own). The limits for larger
+/// writing are what kernel 2 reaches, not a goal: there the page's writing size (the median
+/// glyph, mostly small letters) is small against capitals and digits, so a 0 counts as a drawn
+/// circle and near things as far.
+#[test]
+fn the_golden_formulas_are_one_block_each() {
+    let all = items();
+    assert_eq!(all.iter().filter(|i| i.formula).count(), 80);
+    let mut table = String::new();
+    let mut failed = Vec::new();
+    for (scale, limit) in [
+        (0.7, 0),
+        (0.85, 0),
+        (1.0, 0),
+        (1.15, 2),
+        (1.3, 8),
+        (1.6, 26),
+    ] {
+        for gap in [None, Some(NO_LINE_LEFT), Some(ONE_LINE_LEFT)] {
+            let (formulas, texts) = count(&all, gap, scale);
+            table.push_str(&format!(
+                "scale {scale} gap {gap:?}: {formulas} formulas, {texts} text lines\n"
+            ));
+            if formulas > limit || texts > 0 {
+                failed.push((scale, gap, formulas, texts));
+            }
+        }
+    }
+    println!("{table}");
+    assert!(failed.is_empty(), "{failed:?}\n{table}");
+}
