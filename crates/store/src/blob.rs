@@ -46,6 +46,145 @@ impl FsBlobStore {
     }
 }
 
+/// Half-transferred blobs: `.part/<owner>/<64 hex digits>`, one file per owner and hash, grown
+/// piece by piece and turned into a blob only when its bytes match its name. An owner is who
+/// brings the pieces: a device id on the server, `download` on a device. Its name is used as a
+/// directory name, so it must be made of letters, digits, `-` and `_`.
+impl FsBlobStore {
+    fn part_dir(&self, owner: &str) -> Result<PathBuf, StoreError> {
+        let plain = !owner.is_empty()
+            && owner.len() <= 64
+            && owner
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+        if !plain {
+            return Err(
+                io::Error::new(io::ErrorKind::InvalidInput, "owner of a partial blob").into(),
+            );
+        }
+        Ok(self.root.join(".part").join(owner))
+    }
+
+    /// How many bytes of `hash` the owner has brought so far.
+    pub fn part_len(&self, owner: &str, hash: &Hash) -> Result<u64, StoreError> {
+        match fs::metadata(self.part_dir(owner)?.join(hash.to_string())) {
+            Ok(m) => Ok(m.len()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(0),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Appends `bytes` at `offset`, which must be where the partial file ends; answers its
+    /// length afterwards. With another offset nothing is written and the length says where to
+    /// go on.
+    pub fn part_append(
+        &self,
+        owner: &str,
+        hash: &Hash,
+        offset: u64,
+        bytes: &[u8],
+    ) -> Result<u64, StoreError> {
+        let dir = self.part_dir(owner)?;
+        let have = self.part_len(owner, hash)?;
+        if have != offset {
+            return Ok(have);
+        }
+        create_private_dir(&dir)?;
+        let mut options = fs::OpenOptions::new();
+        options.append(true).create(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(dir.join(hash.to_string()))?;
+        file.write_all(bytes)?;
+        file.sync_data()?;
+        Ok(have + bytes.len() as u64)
+    }
+
+    /// Ends a partial file: it becomes the blob `hash` when its bytes hash to that, and is
+    /// deleted either way. Answers whether it matched.
+    pub fn part_finish(&self, owner: &str, hash: &Hash) -> Result<bool, StoreError> {
+        let path = self.part_dir(owner)?.join(hash.to_string());
+        let stored = match File::open(&path) {
+            Ok(mut file) => self.put(Some(*hash), &mut file),
+            Err(e) => Err(e.into()),
+        };
+        let _ = fs::remove_file(&path);
+        match stored {
+            Ok(_) => Ok(true),
+            Err(StoreError::HashMismatch { .. }) => Ok(false),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Drops what the owner brought of `hash`.
+    pub fn part_drop(&self, owner: &str, hash: &Hash) -> Result<(), StoreError> {
+        match fs::remove_file(self.part_dir(owner)?.join(hash.to_string())) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        }
+    }
+
+    /// The owner's partial files: how many, and their bytes together.
+    pub fn part_usage(&self, owner: &str) -> Result<(usize, u64), StoreError> {
+        let entries = match fs::read_dir(self.part_dir(owner)?) {
+            Ok(e) => e,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((0, 0)),
+            Err(e) => return Err(e.into()),
+        };
+        let mut usage = (0, 0);
+        for entry in entries {
+            let meta = entry?.metadata()?;
+            if meta.is_file() {
+                usage.0 += 1;
+                usage.1 += meta.len();
+            }
+        }
+        Ok(usage)
+    }
+
+    /// Deletes every partial file that nobody wrote to for `older_than`; answers how many.
+    pub fn part_sweep(&self, older_than: std::time::Duration) -> Result<usize, StoreError> {
+        let owners = match fs::read_dir(self.root.join(".part")) {
+            Ok(e) => e,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(0),
+            Err(e) => return Err(e.into()),
+        };
+        let mut gone = 0;
+        for owner in owners {
+            let owner = owner?.path();
+            let Ok(files) = fs::read_dir(&owner) else {
+                continue;
+            };
+            for file in files {
+                let file = file?;
+                let old = file
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| t.elapsed().ok())
+                    .is_some_and(|age| age >= older_than);
+                if old && fs::remove_file(file.path()).is_ok() {
+                    gone += 1;
+                }
+            }
+        }
+        Ok(gone)
+    }
+
+    /// The size of a stored blob.
+    pub fn len(&self, hash: &Hash) -> Result<Option<u64>, StoreError> {
+        match fs::metadata(self.path(hash)) {
+            Ok(m) if m.is_file() => Ok(Some(m.len())),
+            Ok(_) => Ok(None),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+}
+
 impl BlobStore for FsBlobStore {
     fn put(&self, expect: Option<Hash>, src: &mut dyn Read) -> Result<BlobMeta, StoreError> {
         let tmp = self.tmp_path();
@@ -189,6 +328,61 @@ mod tests {
         assert_eq!(store.state(&Hash::of(b"photo")), BlobState::Missing);
         assert!(store.open(&Hash::of(b"photo")).unwrap().is_none());
         assert_eq!(fs::read_dir(dir.path().join(".tmp")).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_partial_file_grows_in_order_and_becomes_a_blob_only_with_its_hash() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = FsBlobStore::open(dir.path()).unwrap();
+        let bytes: Vec<u8> = (0..10_000u32).map(|i| (i % 251) as u8).collect();
+        let hash = Hash::of(&bytes);
+        assert_eq!(store.part_len("dev", &hash).unwrap(), 0);
+        assert_eq!(
+            store.part_append("dev", &hash, 0, &bytes[..4000]).unwrap(),
+            4000
+        );
+        // A piece at the wrong place writes nothing and says where to go on.
+        assert_eq!(
+            store.part_append("dev", &hash, 0, &bytes[..4000]).unwrap(),
+            4000
+        );
+        assert_eq!(
+            store
+                .part_append("dev", &hash, 9000, &bytes[9000..])
+                .unwrap(),
+            4000
+        );
+        assert_eq!(store.part_usage("dev").unwrap(), (1, 4000));
+        assert_eq!(store.part_usage("other").unwrap(), (0, 0));
+        assert_eq!(store.state(&hash), BlobState::Missing, "not a blob yet");
+        assert_eq!(
+            store
+                .part_append("dev", &hash, 4000, &bytes[4000..])
+                .unwrap(),
+            10_000
+        );
+        assert!(store.part_finish("dev", &hash).unwrap());
+        assert_eq!(store.len(&hash).unwrap(), Some(10_000));
+        assert_eq!(store.part_usage("dev").unwrap(), (0, 0));
+
+        // Other bytes under that name never become the blob.
+        let wrong = Hash::of(b"another file");
+        store.part_append("dev", &wrong, 0, &bytes).unwrap();
+        assert!(!store.part_finish("dev", &wrong).unwrap());
+        assert_eq!(store.state(&wrong), BlobState::Missing);
+        assert_eq!(store.part_usage("dev").unwrap(), (0, 0));
+        assert_eq!(fs::read_dir(dir.path().join(".tmp")).unwrap().count(), 0);
+
+        assert!(store.part_append("../up", &hash, 0, b"x").is_err());
+        store.part_append("dev", &wrong, 0, b"left behind").unwrap();
+        assert_eq!(
+            store
+                .part_sweep(std::time::Duration::from_secs(3600))
+                .unwrap(),
+            0
+        );
+        assert_eq!(store.part_sweep(std::time::Duration::ZERO).unwrap(), 1);
+        assert_eq!(store.part_usage("dev").unwrap(), (0, 0));
     }
 
     /// Blobs are the owner's alone, like the rest of the data folder.

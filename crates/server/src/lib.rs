@@ -16,7 +16,8 @@
 //! code for a device token), `POST /api/v1/pair/code` (a paired device asks for a code to
 //! show), `GET /api/v1/devices` and `POST /api/v1/devices/revoke` (a paired device lists and
 //! removes the account's devices), `GET /api/v1/sync` (the WebSocket of a paired device,
-//! [`sync`]) and `GET /livez`. The command line reaches the running server through its administration
+//! [`sync`]), `GET` and `PUT /api/v1/blobs/<hash>` with `GET /api/v1/blobs/<hash>/upload` (a
+//! paired device fetches and brings PDF files in pieces, [`blobs`]) and `GET /livez`. The command line reaches the running server through its administration
 //! socket ([`admin`]) for `user`, `pair` and `device`; `import-v03`, `backup`, `verify` and
 //! `restore` work on a data directory.
 //!
@@ -27,6 +28,7 @@
 //! `localhost`.
 
 pub mod admin;
+pub mod blobs;
 pub mod config;
 pub mod instance;
 pub mod sync;
@@ -158,6 +160,13 @@ pub fn router(state: Arc<AppState>) -> Router {
             post(device_revoke).layer(DefaultBodyLimit::max(PAIR_BODY_MAX)),
         )
         .route("/api/v1/sync", get(sync::upgrade))
+        .route(
+            "/api/v1/blobs/{hash}",
+            get(blobs::download)
+                .put(blobs::upload)
+                .layer(DefaultBodyLimit::max(blobs::UPLOAD_BODY_MAX)),
+        )
+        .route("/api/v1/blobs/{hash}/upload", get(blobs::upload_state))
         .route("/livez", get(livez))
         .fallback(not_found)
         .layer(middleware::from_fn(same_server))

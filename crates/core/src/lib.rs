@@ -31,6 +31,8 @@
 mod backing;
 #[cfg(feature = "native")]
 pub mod backup;
+#[cfg(feature = "native")]
+mod blobs;
 mod bounds;
 #[cfg(feature = "native")]
 mod choosing;
@@ -60,8 +62,8 @@ use paigares_model::wire::{Binary, InkBatch};
 use paigares_model::{ApiError, CoreRole, ErrorCode, RecognitionMode, WebMode};
 
 pub use backing::{
-    Backing, BackingError, DocMeta, FoundHit, FoundPage, HitPlace, HitWhat, IndexDoc, IndexSource,
-    IndexState, MemoryBacking, PdfLine, Rank, SearchArgs, StoredDoc, Write,
+    Backing, BackingError, BlobSink, DocMeta, FoundHit, FoundPage, HitPlace, HitWhat, IndexDoc,
+    IndexSource, IndexState, MemoryBacking, PdfLine, Rank, SearchArgs, StoredDoc, Write,
 };
 #[cfg(feature = "native")]
 pub use env::SystemEnv;

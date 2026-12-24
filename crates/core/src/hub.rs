@@ -23,11 +23,12 @@ use std::sync::Arc;
 
 use paigares_doc::loro::{ExportMode, LoroDoc};
 use paigares_doc::validate::{Invalid, check_doc};
-use paigares_model::{ApiError, DocId, Role, UserId};
+use paigares_doc::{DocKind, notebook};
+use paigares_model::{ApiError, DocId, Hash, Role, UserId};
 use paigares_sync::validate::{Limits, Rejection, check_batch};
 use paigares_sync::{Author, HubStore, Imported, Source, VersionVector};
 
-use crate::backing::{Backing, BackingError, DocMeta, Write};
+use crate::backing::{Backing, BackingError, BlobSink, DocMeta, Write};
 use crate::engine::internal;
 use crate::env::Env;
 use accounts::{Accounts, PEERS_KEY, decode_peers, encode_peers};
@@ -81,6 +82,9 @@ pub struct HubCore {
     bound: HashMap<u64, UserId>,
     tick: u64,
     accounts: Accounts,
+    /// The blobs each course names, with the `hub_seq` they were read at
+    /// ([`HubCore::blob_referenced`]).
+    blob_refs: HashMap<DocId, (u64, Vec<Hash>)>,
 }
 
 impl std::fmt::Debug for HubCore {
@@ -133,6 +137,7 @@ impl HubCore {
             bound,
             tick: 0,
             accounts,
+            blob_refs: HashMap::new(),
         })
     }
 
@@ -158,6 +163,40 @@ impl HubCore {
     /// The person a Loro peer is bound to, if it sent a batch.
     pub fn bound(&self, peer: u64) -> Option<UserId> {
         self.bound.get(&peer).copied()
+    }
+
+    /// The blob store as a handle that works without the hub, so that a transfer never runs
+    /// under the hub's lock; `None` for storage without blobs.
+    pub fn blobs(&mut self) -> Option<Arc<dyn BlobSink>> {
+        self.backing.blob_sink()
+    }
+
+    /// Whether a course on this hub shows `hash` as the background of one of its pages (the
+    /// trash included): only such a blob may be read. What the courses name is read from the
+    /// documents themselves and kept per course until the course changes, so the answer cannot
+    /// drift from them; a course that does not load names nothing.
+    pub fn blob_referenced(&mut self, hash: &Hash) -> bool {
+        let stale: Vec<(DocId, u64)> = self
+            .catalogue
+            .values()
+            .filter(|m| m.kind == DocKind::Notebook)
+            .filter(|m| {
+                self.blob_refs
+                    .get(&m.id)
+                    .is_none_or(|(seq, _)| *seq != m.hub_seq)
+            })
+            .map(|m| (m.id, m.hub_seq))
+            .collect();
+        for (id, seq) in stale {
+            let blobs = match self.load(id) {
+                Ok(d) => notebook::background_blobs(&d.doc),
+                Err(_) => Vec::new(),
+            };
+            self.blob_refs.insert(id, (seq, blobs));
+        }
+        self.blob_refs
+            .values()
+            .any(|(_, blobs)| blobs.binary_search(hash).is_ok())
     }
 
     /// Every document held, by id.

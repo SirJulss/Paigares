@@ -88,6 +88,8 @@ struct Inner {
     state: Option<ServerState>,
     last_synced: Option<u64>,
     link: Option<Link>,
+    /// The worker that moves PDF files beside the connection (`crate::blobs`).
+    transfers: Option<crate::blobs::Transfers>,
     /// Counts the connections started; a report from an earlier one is ignored.
     generation: u64,
     /// Whether [`Core::server_start`] read what is saved.
@@ -483,11 +485,43 @@ impl Device for CoreDevice {
         if changed {
             let status = server.status();
             let _ = self.with(|e| save(e, None, Some(Event::ServerChanged { status })));
+            // Connected, or no longer: the files go on, or wait.
+            let signal = server.inner().transfers.as_ref().map(|t| t.signal());
+            if let Some(signal) = signal {
+                signal.wake();
+            }
         }
     }
 
     fn alive(&mut self) -> bool {
         self.engine.strong_count() > 0 && self.server.strong_count() > 0
+    }
+}
+
+/// The home server as the blob worker reaches it: only while this connection is up, at the
+/// address resolved and checked afresh, as for every connection.
+struct BlobReach {
+    server: Weak<ServerLink>,
+    generation: u64,
+}
+
+impl crate::blobs::Reach for BlobReach {
+    fn server(&mut self) -> Option<(Target, String)> {
+        let server = self.server.upgrade()?;
+        let (saved, token) = {
+            let inner = server.inner();
+            if inner.generation != self.generation || inner.state != Some(ServerState::Connected) {
+                return None;
+            }
+            (inner.saved.clone()?, inner.token.clone()?)
+        };
+        let target = resolve(
+            server.resolver.as_ref(),
+            &saved.address,
+            saved.fingerprint.as_deref(),
+        )
+        .ok()?;
+        Some((target, token))
     }
 }
 
@@ -614,9 +648,24 @@ impl Core {
         match transport::spawn(connect, config, saved.cursor, timing, device) {
             Ok(link) => {
                 let waker = link.waker();
-                self.engine()
-                    .on_changed(Some(Box::new(move || waker.changed())));
-                server.inner().link = Some(link);
+                // The files of the documents travel beside the connection.
+                let transfers = crate::blobs::Transfers::spawn(
+                    Arc::downgrade(&self.engine),
+                    BlobReach {
+                        server: Arc::downgrade(server),
+                        generation,
+                    },
+                );
+                let signal = transfers.as_ref().map(|t| t.signal());
+                self.engine().on_changed(Some(Box::new(move || {
+                    waker.changed();
+                    if let Some(signal) = &signal {
+                        signal.wake();
+                    }
+                })));
+                let mut inner = server.inner();
+                inner.link = Some(link);
+                inner.transfers = transfers;
             }
             // No thread to be had: offline until `server.retry` or the next start.
             Err(_) => {
@@ -640,12 +689,15 @@ impl Core {
 
     /// Ends the sync connection and waits for its thread. The caller holds `lifecycle`.
     fn link_stop(&self) {
-        let link = {
+        let (link, transfers) = {
             let mut inner = self.server.inner();
             inner.generation += 1;
-            inner.link.take()
+            (inner.link.take(), inner.transfers.take())
         };
         self.engine().on_changed(None);
+        if let Some(transfers) = transfers {
+            transfers.stop();
+        }
         if let Some(link) = link {
             link.stop();
         }
@@ -971,8 +1023,14 @@ impl Drop for Core {
     fn drop(&mut self) {
         // The connection's thread holds the core weakly and ends by itself; stopping it here
         // only makes that prompt. Never joined: a drop must not wait for the network.
-        let link = self.server.inner().link.take();
+        let (link, transfers) = {
+            let mut inner = self.server.inner();
+            (inner.link.take(), inner.transfers.take())
+        };
         drop(link);
+        if let Some(transfers) = transfers {
+            transfers.stop();
+        }
         // The read loop ends with its core: its thread, the scheduler's, and llama-server. A
         // running job is cancelled, which closes its connection; nothing here waits for a model.
         self.reader.stop();

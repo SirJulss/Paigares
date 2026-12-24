@@ -30,6 +30,7 @@
 mod clock;
 mod frame;
 
+pub mod blob;
 pub mod client;
 pub mod hub;
 pub mod link;
