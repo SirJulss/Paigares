@@ -140,6 +140,11 @@ fn formulas_typed_with_unicode_signs_compile() {
     let mut bundle = common::bundle();
     common::confirm_math(&mut bundle, "Y = ¬(A ∧ B) ∨ (x₁₀ ≤ y²) → ℝ");
     common::confirm_math(&mut bundle, "∀n ≥ n₀: f(n) ∈ O(n²), δ: Q × Σ → Q, α ≠ β");
+    // A Greek letter inside `\text{...}` stopped pdfLaTeX as well.
+    common::confirm_math(
+        &mut bundle,
+        r"f(x) = \begin{cases} 1 & \text{für α ≤ x₁, κ > 0} \\ 0 & \mbox{falls $β ≠ 0$} \end{cases}",
+    );
     common::confirm_inline_math(&mut bundle, "Es gilt ", "w ∈ Σ* ∖ L, (255)₁₀ = (FF)₁₆", ".");
     let p = project(&bundle);
     let lecture = file(&p.files, "vorlesung-08.tex");
@@ -148,6 +153,12 @@ fn formulas_typed_with_unicode_signs_compile() {
         "{lecture}"
     );
     assert!(lecture.contains(r"\(w \in \Sigma* \setminus L, (255)_{10} = (FF)_{16}\)"));
+    // Said here as well, because not every machine that runs this has TeX.
+    assert!(
+        lecture.contains(r"\text{für $\alpha$ $\leq$ x$_{1}$, $\kappa$ > 0}")
+            && lecture.contains(r"\mbox{falls $\beta \neq 0$}"),
+        "{lecture}"
+    );
     assert!(p.as_ink.is_empty(), "{:?}", p.as_ink);
     for engine in ["pdflatex", "lualatex"] {
         compiles(engine, &p.files);
