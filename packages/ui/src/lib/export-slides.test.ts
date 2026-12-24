@@ -2,7 +2,7 @@ import { BackendError, type Hash, type JobId, type SlideWanted } from '@paigares
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   SLIDES_BYTES_MAX,
-  SLIDE_PNG_MAX,
+  SLIDE_PICTURE_MAX,
   SLIDE_TIME_MAX,
   answerSlides,
   slideRenderer,
@@ -84,22 +84,39 @@ describe('answerSlides', () => {
     expect(t.sent).toEqual([{ page: 1, bytes: 5 }]);
   });
 
-  it('renders narrower when the PNG is too large for one call', async () => {
+  it('renders narrower when the picture is too large for one call, by what is too much', async () => {
     const widths: number[] = [];
     const t = deps((_b, _p, width) => {
       widths.push(width);
-      return Promise.resolve(new Uint8Array(width > 1000 ? SLIDE_PNG_MAX + 1 : 100));
+      return Promise.resolve(new Uint8Array(Math.round(width * width * 1.6)));
     });
     await answerSlides(t.deps, job, [slide(1)]);
-    expect(widths).toEqual([1654, 1157, 809]);
-    expect(t.sent).toEqual([{ page: 1, bytes: 100 }]);
+    // 4.4 MB for the 4.2 MB of one call: a little narrower is enough.
+    expect(widths).toEqual([1654, 1537]);
+    expect(t.sent).toEqual([{ page: 1, bytes: Math.round(1537 * 1537 * 1.6) }]);
+  });
+
+  it('tells the renderer what a picture should take: its share of the export', async () => {
+    const asked: number[] = [];
+    const t = deps((_b, _p, _w, _s, bytes) => {
+      asked.push(bytes);
+      return Promise.resolve(new Uint8Array(1000));
+    });
+    await answerSlides(t.deps, job, [slide(1)]);
+    expect(asked).toEqual([SLIDE_PICTURE_MAX]);
+    asked.length = 0;
+    const many = Array.from({ length: 100 }, (_, i) => slide(i + 1));
+    await answerSlides(t.deps, job, many);
+    expect(asked[0]).toBeCloseTo(SLIDES_BYTES_MAX / 100);
+    // What the light ones before it saved is there for the last ones.
+    expect(asked.at(-1)).toBe(SLIDE_PICTURE_MAX);
   });
 
   it('answers empty when pdf.js fails or stays too large', async () => {
     const t = deps((_b, page) =>
       page === 1
         ? Promise.reject(new Error('broken PDF'))
-        : Promise.resolve(new Uint8Array(SLIDE_PNG_MAX + 1)),
+        : Promise.resolve(new Uint8Array(SLIDE_PICTURE_MAX + 1)),
     );
     await answerSlides(t.deps, job, [slide(1), slide(2)]);
     expect(t.sent).toEqual([
@@ -130,16 +147,16 @@ describe('answerSlides', () => {
   it('asks for the pen again before every narrower try', async () => {
     const t = deps((_b, _p, width) => {
       t.log.push(`draw ${width}`);
-      return Promise.resolve(new Uint8Array(width > 1000 ? SLIDE_PNG_MAX + 1 : 100));
+      return Promise.resolve(new Uint8Array(width > 1500 ? SLIDE_PICTURE_MAX + 1 : 100));
     });
     await answerSlides(t.deps, job, [slide(1)]);
     expect(t.log).toEqual([
       'up',
       'draw 1654',
       'up',
-      'draw 1157',
+      'draw 1571',
       'up',
-      'draw 809',
+      'draw 1492',
       'up',
       'answer 1',
     ]);
@@ -210,8 +227,36 @@ describe('answerSlides', () => {
       { page: 1, bytes: 0 },
       { page: 2, bytes: 7 },
     ]);
-    // Under the 10 s the core waits (`SLIDE_WAIT_MS`).
-    expect(SLIDE_TIME_MAX).toBeLessThan(10_000);
+    // Under the 120 s the core waits (`SLIDE_WAIT_MS`).
+    expect(SLIDE_TIME_MAX).toBeLessThan(120_000);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('does not count the time the pen rests on the page', async () => {
+    vi.useFakeTimers();
+    let down = false;
+    let lift = (): void => {};
+    let done = (_png: Uint8Array): void => {};
+    let given: AbortSignal | undefined;
+    const t = deps((_b, _p, _w, signal) => {
+      given = signal;
+      return new Promise((resolve) => (done = resolve));
+    });
+    const penUp = () =>
+      down ? new Promise<void>((resolve) => (lift = resolve)) : Promise.resolve();
+    const all = answerSlides({ ...t.deps, penUp }, job, [slide(1)]);
+    await vi.advanceTimersByTimeAsync(SLIDE_TIME_MAX / 2);
+    // The hand stays on the page for a minute; pdf.js waits for it, too.
+    down = true;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(given?.aborted).toBe(false);
+    down = false;
+    lift();
+    await vi.advanceTimersByTimeAsync(SLIDE_TIME_MAX / 4);
+    expect(given?.aborted).toBe(false);
+    done(new Uint8Array(9));
+    await all;
+    expect(t.sent).toEqual([{ page: 1, bytes: 9 }]);
     expect(vi.getTimerCount()).toBe(0);
   });
 

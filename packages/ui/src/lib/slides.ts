@@ -160,8 +160,8 @@ export function slidePictures(
 }
 
 /**
- * Draws the slides of one export (`lib/export-slides.ts`): a page of a stored PDF as a PNG, as
- * wide as asked for. One PDF is open at a time, for as long as the slides come from it. The pen
+ * Draws the slides of one export (`lib/export-slides.ts`): a page of a stored PDF as a PNG or
+ * JPEG, as wide as asked for. One PDF is open at a time, for as long as the slides come from it. The pen
  * gate holds as for the editor's slides, and so does the guard: a slide whose drawing ended the
  * window is left out, here and there, and the export shows its frame.
  */
@@ -203,14 +203,14 @@ export function exportSlides(
 
   return {
     ready: () => PdfDocument.prepare(),
-    async render(blob, page, width, signal) {
+    async render(blob, page, width, signal, bytes) {
       const doc = await documentOf(blob);
       signal.throwIfAborted();
       const key = `${blob}#${page}`;
       if (!drawGuard.begin(key)) return undefined;
       try {
         const { w } = await doc.pageSize(page);
-        return await doc.renderPagePng(page, (width / w) * 72, signal);
+        return await doc.renderPagePicture(page, (width / w) * 72, bytes, signal);
       } catch (error) {
         // The document saw a failed read and answers nothing any more.
         if (error instanceof PdfOpenError) await close();

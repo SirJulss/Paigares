@@ -17,7 +17,7 @@ use paigares_model::ast::{Block, Content, Inline};
 use crate::assemble::{exported, flows_on};
 use crate::bundle::{Bundle, Words};
 use crate::study::plain;
-use crate::{conv, ink};
+use crate::{conv, ink, picture};
 
 /// Escapes text for LaTeX text mode. Every special character becomes a command or an escaped
 /// character; control characters (including newlines) become spaces, so the result is always a
@@ -1111,15 +1111,19 @@ pub fn project(bundle: &Bundle) -> Project {
             (Some(t), _) => body.push_str(&t),
             (None, Content::Slide { background }) => {
                 match bundle.slides.get(&(background.blob, background.page)) {
-                    Some(png) => {
-                        let file = format!("figures/{}-{}.png", words.slide().to_lowercase(), i);
+                    Some(bytes) => {
+                        let file = format!(
+                            "figures/{}-{i}.{}",
+                            words.slide().to_lowercase(),
+                            picture::extension(bytes)
+                        );
                         needs.graphics = true;
                         let _ = writeln!(
                             body,
                             "\\par\\noindent\\includegraphics[width={:.2}cm]{{{file}}}",
                             cm(background.rect.w, background.rect.h)
                         );
-                        figures.push((file, png.clone()));
+                        figures.push((file, bytes.clone()));
                     }
                     None => {
                         let _ = writeln!(

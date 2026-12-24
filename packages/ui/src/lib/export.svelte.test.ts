@@ -343,10 +343,10 @@ describe('the job', () => {
       render = (_blob, page) => Promise.resolve(new Uint8Array([page]));
       useSlideRenderer(() => ({
         ready: () => ready(),
-        render: (blob, page, width, signal) => {
+        render: (blob, page, width, signal, bytes) => {
           drawn.push({ page, width });
           signals.push(signal);
-          return render(blob, page, width, signal);
+          return render(blob, page, width, signal, bytes);
         },
         close: () => {
           closed += 1;

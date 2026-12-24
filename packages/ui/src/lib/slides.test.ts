@@ -18,8 +18,8 @@ const pdf = vi.hoisted(() => ({
   /** Opened and not closed yet, and the most of them at once. */
   open: 0,
   openMost: 0,
-  /** What `renderPagePng` was asked: page, dpi. */
-  pngs: [] as { page: number; dpi: number }[],
+  /** What `renderPagePicture` was asked: page, dpi, bytes. */
+  pictures: [] as { page: number; dpi: number; bytes: number | undefined }[],
   prepared: 0,
 }));
 
@@ -41,10 +41,10 @@ vi.mock('@paigares/ink', async (original) => {
       return {
         // A 4:3 slide.
         pageSize: () => Promise.resolve({ w: 720, h: 540 }),
-        async renderPagePng(page: number, dpi: number, signal?: AbortSignal) {
+        async renderPagePicture(page: number, dpi: number, bytes?: number, signal?: AbortSignal) {
           await source.read(1024, 16);
           signal?.throwIfAborted();
-          pdf.pngs.push({ page, dpi });
+          pdf.pictures.push({ page, dpi, bytes });
           const failure = pdf.renderFails.shift();
           if (failure !== undefined) throw failure;
           return new Uint8Array([page]);
@@ -110,7 +110,7 @@ beforeEach(() => {
   pdf.closed = 0;
   pdf.open = 0;
   pdf.openMost = 0;
-  pdf.pngs = [];
+  pdf.pictures = [];
   pdf.prepared = 0;
 });
 
@@ -230,21 +230,24 @@ describe('a slide that fails', () => {
 
 describe('the slides of an export', () => {
   const up = () => Promise.resolve();
+  /** What a picture may take. */
+  const ROOM = 4_000_000;
 
   it('are drawn at the width asked for, from one open PDF at a time', async () => {
     const { core } = fakeCore();
     const slides = exportSlides(up, core);
     await slides.ready();
     expect(pdf.prepared).toBe(1);
-    expect(await slides.render('a', 1, 1654, signal())).toEqual(new Uint8Array([1]));
-    expect(await slides.render('a', 2, 827, signal())).toEqual(new Uint8Array([2]));
+    expect(await slides.render('a', 1, 1654, signal(), ROOM)).toEqual(new Uint8Array([1]));
+    expect(await slides.render('a', 2, 827, signal(), ROOM)).toEqual(new Uint8Array([2]));
     // 720 points are 10 inches.
-    expect(pdf.pngs.map((p) => [p.page, Math.round(p.dpi * 10) / 10])).toEqual([
+    expect(pdf.pictures.map((p) => [p.page, Math.round(p.dpi * 10) / 10])).toEqual([
       [1, 165.4],
       [2, 82.7],
     ]);
+    expect(pdf.pictures.map((p) => p.bytes)).toEqual([ROOM, ROOM]);
     expect(pdf.opened).toBe(1);
-    await slides.render('b', 1, 1654, signal());
+    await slides.render('b', 1, 1654, signal(), ROOM);
     expect(pdf.opened).toBe(2);
     expect(pdf.openMost).toBe(1);
     await slides.close();
@@ -256,7 +259,7 @@ describe('the slides of an export', () => {
     const pen = gate();
     const slides = exportSlides(pen.up, core);
     pen.set(true);
-    const picture = slides.render('a', 1, 1654, signal());
+    const picture = slides.render('a', 1, 1654, signal(), ROOM);
     await tick();
     expect(state.reads).toBe(0);
     pen.set(false);
@@ -268,13 +271,13 @@ describe('the slides of an export', () => {
     const slides = exportSlides(up, core);
     const began = vi.spyOn(drawGuard, 'begin').mockReturnValueOnce(false);
     const ended = vi.spyOn(drawGuard, 'end');
-    expect(await slides.render('a', 3, 1654, signal())).toBeUndefined();
+    expect(await slides.render('a', 3, 1654, signal(), ROOM)).toBeUndefined();
     // The editor's key, so what one of them learned the other knows.
     expect(began).toHaveBeenCalledWith('a#3');
-    expect(pdf.pngs).toEqual([]);
+    expect(pdf.pictures).toEqual([]);
     expect(ended).not.toHaveBeenCalled();
     // The next slide goes on, marked while it is drawn.
-    expect(await slides.render('a', 4, 1654, signal())).toBeDefined();
+    expect(await slides.render('a', 4, 1654, signal(), ROOM)).toBeDefined();
     expect(ended).toHaveBeenCalledWith('a#4');
     began.mockRestore();
     ended.mockRestore();
@@ -285,10 +288,10 @@ describe('the slides of an export', () => {
     const slides = exportSlides(up, core);
     const ended = vi.spyOn(drawGuard, 'end');
     pdf.renderFails = [new Error('a broken page')];
-    await expect(slides.render('a', 1, 1654, signal())).rejects.toThrow('a broken page');
+    await expect(slides.render('a', 1, 1654, signal(), ROOM)).rejects.toThrow('a broken page');
     expect(ended).toHaveBeenCalledWith('a#1');
     ended.mockRestore();
-    expect(await slides.render('a', 2, 1654, signal())).toBeDefined();
+    expect(await slides.render('a', 2, 1654, signal(), ROOM)).toBeDefined();
     expect(pdf.opened).toBe(1);
   });
 
@@ -297,18 +300,18 @@ describe('the slides of an export', () => {
     const slides = exportSlides(up, core);
     // A read failed while the page was drawn: this document answers nothing any more.
     pdf.renderFails = [new PdfOpenError('unreadable', new Error('busy'), 'read')];
-    await expect(slides.render('a', 1, 1654, signal())).rejects.toThrow();
+    await expect(slides.render('a', 1, 1654, signal(), ROOM)).rejects.toThrow();
     expect(pdf.open).toBe(0);
-    expect(await slides.render('a', 2, 1654, signal())).toBeDefined();
+    expect(await slides.render('a', 2, 1654, signal(), ROOM)).toBeDefined();
     expect(pdf.opened).toBe(2);
     await slides.close();
 
     const { core: other, state } = fakeCore();
     const broken = exportSlides(up, other);
     pdf.openFails = [new PdfOpenError('unreadable')];
-    await expect(broken.render('b', 1, 1654, signal())).rejects.toThrow();
+    await expect(broken.render('b', 1, 1654, signal(), ROOM)).rejects.toThrow();
     const reads = state.reads;
-    await expect(broken.render('b', 2, 1654, signal())).rejects.toThrow();
+    await expect(broken.render('b', 2, 1654, signal(), ROOM)).rejects.toThrow();
     expect(state.reads).toBe(reads);
     await broken.close();
   });
@@ -319,7 +322,7 @@ describe('the slides of an export', () => {
     const slides = exportSlides(pen.up, core);
     const stop = new AbortController();
     pen.set(true);
-    const picture = slides.render('a', 1, 1654, stop.signal);
+    const picture = slides.render('a', 1, 1654, stop.signal, ROOM);
     picture.catch(() => {});
     await tick();
     stop.abort();
@@ -328,6 +331,6 @@ describe('the slides of an export', () => {
     await closing;
     await expect(picture).rejects.toThrow();
     expect(pdf.open).toBe(0);
-    expect(pdf.pngs).toEqual([]);
+    expect(pdf.pictures).toEqual([]);
   });
 });

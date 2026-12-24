@@ -18,7 +18,7 @@ ADR-0041 decided that the core never parses a PDF: the UI loads the file with pd
 
 ## Decision
 
-- `pdfjs-dist` 6.5.438, pinned exactly in `packages/ink`, used only through `packages/ink/src/pdf/pdf.ts` (`PdfDocument`): open from a `PdfSource` (the core's `pdf.read` for a granted file, `blob.read` for a stored PDF, in 256 KiB ranges), page sizes and text for the import, and `render` and `renderPagePng` for the editor's slides and the export's slide pictures. Nothing else imports pdf.js.
+- `pdfjs-dist` 6.5.438, pinned exactly in `packages/ink`, used only through `packages/ink/src/pdf/pdf.ts` (`PdfDocument`): open from a `PdfSource` (the core's `pdf.read` for a granted file, `blob.read` for a stored PDF, in 256 KiB ranges), page sizes and text for the import, and `render` and `renderPagePicture` for the editor's slides and the export's slide pictures. Nothing else imports pdf.js.
 - pdf.js is loaded when the first PDF opens, so it stays out of the app's start. It parses in its own module worker and, where the webview has OffscreenCanvas, draws in its renderer worker; otherwise on the main thread. The editor asks for a slide only while the pen is up and the window is idle, and aborts what it no longer needs.
 - Within the app's CSP: no fetch from the page (`connect-src` has no `'self'`), so pdf.js gets no URL for standard fonts, CMaps or its wasm image decoders. Fonts a PDF does not embed come from the system (`useSystemFonts`). JPEG 2000 and JBIG2 images may not draw; such a slide shows without them. No `eval`.
 - The optional `@napi-rs/canvas` of the npm package is for Node only and never bundled.

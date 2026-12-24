@@ -131,7 +131,7 @@ class Exports {
       total: request.pages.length,
     };
     try {
-      // The core waits 10 s for a slide: pdf.js, which loads with the first PDF, comes before.
+      // The core's wait for a slide should not hold pdf.js, which loads with the first PDF.
       // Without it the slides are frames.
       if (request.slides) {
         await renderer?.ready().catch(() => {});

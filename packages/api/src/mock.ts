@@ -1302,7 +1302,7 @@ export class MockBackend implements Backend {
         run.timer = setTimeout(step, tick);
       };
       // The slides first, as in the core: they are asked for once each, and the job goes on when
-      // all are answered or none came for 10 s. Without a window that listens it does not wait.
+      // all are answered or none came for 120 s. Without a window that listens it does not wait.
       const wanted = slidesWanted(chosen.flatMap((p) => p.background ?? []));
       const listening = [...this.#subs].some((s) => s.topics.has('exports'));
       const begin = (): void => {
@@ -2389,7 +2389,7 @@ const DOWNLOAD_STEP_MS = 500;
 const READING_TEXT_MAX = 16 * 1024;
 const EXPORT_NAME_MAX = 200;
 const SLIDE_WIDTH_MAX = 1654;
-const SLIDE_WAIT_MS = 10_000;
+const SLIDE_WAIT_MS = 120_000;
 /** The formats that show readings (`ExportFormat::is_typeset`), as far as the surface offers them. */
 const TYPESET_FORMATS: readonly ExportFormat[] = [
   'study_pdf',
@@ -2417,12 +2417,27 @@ function slidesWanted(backgrounds: PageBackground[]): SlideWanted[] {
   return [...wanted.values()];
 }
 
-/** Why the core refuses a slide's picture, from the PNG's header (`SlideInbox::put`). */
-function pictureFault(bytes: Uint8Array, want: SlideWanted): 'not_png' | 'size' | undefined {
-  const head = [137, 80, 78, 71, 13, 10, 26, 10];
-  if (bytes.length < 33 || head.some((b, i) => bytes[i] !== b)) return 'not_png';
+/** Width and height of a PNG or a JPEG from its header (`picture::size` in crates/export). */
+function pictureSize(bytes: Uint8Array): [number, number] | undefined {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const [w, h] = [view.getUint32(16), view.getUint32(20)];
+  const png = [137, 80, 78, 71, 13, 10, 26, 10];
+  if (bytes.length >= 33 && png.every((b, i) => bytes[i] === b)) {
+    return [view.getUint32(16), view.getUint32(20)];
+  }
+  if (bytes[0] !== 0xff || bytes[1] !== 0xd8) return undefined;
+  // One segment after the other, up to the frame header (baseline or progressive).
+  for (let at = 2; at + 9 <= bytes.length && bytes[at] === 0xff; at += 2 + view.getUint16(at + 2)) {
+    const marker = bytes[at + 1];
+    if (marker === 0xc0 || marker === 0xc2) return [view.getUint16(at + 7), view.getUint16(at + 5)];
+  }
+  return undefined;
+}
+
+/** Why the core refuses a slide's picture, from its header (`SlideInbox::put`). */
+function pictureFault(bytes: Uint8Array, want: SlideWanted): 'format' | 'size' | undefined {
+  const size = pictureSize(bytes);
+  if (!size) return 'format';
+  const [w, h] = size;
   const expected = (w * want.height) / want.width;
   const fits = w > 0 && w <= want.width && Math.abs(h - expected) <= expected * 0.02 + 1.5;
   return fits ? undefined : 'size';

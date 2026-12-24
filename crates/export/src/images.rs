@@ -80,7 +80,7 @@ pub fn page_png(
             bundle
                 .slides
                 .get(&(bg.blob, bg.page))
-                .and_then(|png| picture::decode_png(png))
+                .and_then(|bytes| picture::decode(bytes))
                 .and_then(pixmap_of),
         )
     });

@@ -214,7 +214,7 @@ export interface Api {
   'export.cancel': { req: ExportCancel; res: null };
   /** Reads bytes of a finished export kept in memory. */
   'export.read': { req: ExportRead; res: Binary };
-  /** Hands a running export the picture of a slide it asked for (PNG payload). */
+  /** Hands a running export the picture of a slide it asked for (PNG or JPEG payload). */
   'export.slide': { req: WithPayload<ExportSlide>; res: null };
   /** Reads the device's home server and the state of the connection. */
   'server.status': { req: ServerStatusGet; res: ServerStatus };

@@ -1,7 +1,7 @@
 // PDFs through pdf.js (ADR-0041: the core never parses a PDF, pdf.js in the webview does). One
 // module for everyone who reads a PDF in the UI: the import (page count, page sizes and the text
 // of every page), the editor's slide backgrounds and the export's slide pictures
-// (`render`, `renderPagePng`).
+// (`render`, `renderPagePicture`).
 //
 // pdf.js parses in its own worker and, where the webview has OffscreenCanvas, draws in a second
 // one; the main thread only shows the result. The bytes come in ranges from a `PdfSource`: the
@@ -47,6 +47,19 @@ export const PDF_CHUNK = 256 * 1024;
  * ask for gigabytes and end the window (security review of 23 December 2026).
  */
 export const PDF_IMAGE_MAX = 72_000_000;
+
+/**
+ * A page's PNG up to this many bytes is taken as it is. At 200 dpi an A4 page of text has
+ * 0.7 to 0.9 MB, one of small print 1.3 MB, a scan or a photo 6.5 to 7.8 MB (plan, 24.12.2026).
+ */
+const PNG_ENOUGH = 1024 * 1024;
+
+/**
+ * The qualities of the JPEG that stands in for a larger PNG, best first. At 0.85 the letters of a
+ * scan keep 99.8 % of the contrast of their edges, at 0.7 still 99 %; as a PNG of no more bytes
+ * the page would be about 630 px wide and keep less than a third.
+ */
+const JPEG_QUALITIES = [0.85, 0.7];
 
 /** A page's size as shown (crop box and rotation applied), in points. */
 export interface PdfPageSize {
@@ -428,18 +441,42 @@ export class PdfDocument {
   }
 
   /**
-   * Page `index` (from 1) as a PNG at `dpi` dots per inch (the export's slides: 200 dpi), for
-   * the core to embed, also while the window is hidden. Answers the PNG's bytes.
+   * Page `index` (from 1) as a picture at `dpi` dots per inch (the export's slides: 200 dpi), for
+   * the core to embed, also while the window is hidden. Answers the bytes of a PNG, which keeps
+   * text exact, or of a JPEG where a large PNG shrinks to half or less (scans, photos, colour
+   * gradients). `bytes` is what the picture should take: above it a JPEG of lower quality comes
+   * first, as that costs less sharpness than fewer pixels, and else the smallest there is.
    */
-  async renderPagePng(index: number, dpi: number, signal?: AbortSignal): Promise<Uint8Array> {
+  async renderPagePicture(
+    index: number,
+    dpi: number,
+    bytes = Infinity,
+    signal?: AbortSignal,
+  ): Promise<Uint8Array> {
     const size = await this.pageSize(index);
     const canvas = await this.#draw(index, (size.w / 72) * dpi, signal, 'print');
-    try {
+    const encode = async (type: string, quality?: number): Promise<Blob> => {
+      // Encoding may run on the main thread, so it waits for the pen like the drawing.
+      await this.#ready?.();
+      signal?.throwIfAborted();
       const blob = await new Promise<Blob | null>((resolve) =>
-        canvas.toBlob((b) => resolve(b), 'image/png'),
+        canvas.toBlob(resolve, type, quality),
       );
-      if (!blob) throw new Error('the page could not be encoded as PNG');
-      return new Uint8Array(await blob.arrayBuffer());
+      if (!blob) throw new Error('the page could not be encoded');
+      return blob;
+    };
+    try {
+      const png = await encode('image/png');
+      let best = png;
+      if (png.size > Math.min(PNG_ENOUGH, bytes)) {
+        for (const quality of JPEG_QUALITIES) {
+          const jpeg = await encode('image/jpeg', quality);
+          if (png.size <= bytes && jpeg.size * 2 > png.size) break;
+          if (jpeg.size < best.size) best = jpeg;
+          if (best.size <= bytes) break;
+        }
+      }
+      return new Uint8Array(await best.arrayBuffer());
     } finally {
       canvas.width = 0;
       canvas.height = 0;
