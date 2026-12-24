@@ -49,7 +49,7 @@ Open with the owner (plan, "Entscheidungen beim Bau", SP-PDF): the text font, th
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | UX-TNUM | M0 | Does Atkinson Hyperlegible Next have tabular figures? | The `tnum` feature exists in the font | Counters in boxes of fixed width | Nothing | UX S2 | open |
 | UX-GLARE | M1 | Which paper tone works in a lecture hall? | The owner's glare test over 2 lectures | Papier "Hell" becomes the default | 2 lectures with the current build | UX S9 | open |
-| UX-2FTAP | M1 | Does the two-finger tap for undo fire by mistake? | < 1 false trigger per 90 min | The gesture is off by default; the button stays | Lectures with the current build | UX S3 | open |
+| UX-2FTAP | M1 | Does the two-finger tap for undo fire by mistake? | < 1 false trigger per 90 min | The gesture is off by default; the button stays | Lectures with the current build | UX S3 | decided 24 December 2026: the owner's palm undid steps several times in the first try on R1, so the gesture is off by default; the detection is stricter since, for those who switch it on |
 | UX-SNAP | M1 | Hold-to-snap: which hold time between 450 and 600 ms? | < 1 false snap per page | The gesture is off; "Formen glätten" stays | Lectures with the current build | UX S4 | open |
 | UX-DELAY | M3 | How long to wait after pen-up before reading, between 1.0 and 2.5 s? | The shortest wait with ≤ 0.3 aborted jobs per line | 1.5 s | Lectures with the M3 build | none | open |
 | UX-CAMERA | M4 | A CameraX plugin instead of the system camera? | Board photo in ≤ 3 taps | The system camera through `<input capture>` | Board photos in a lecture with R2 | UX S1 | open |

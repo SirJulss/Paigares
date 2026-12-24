@@ -5,6 +5,7 @@
 // contract from the page's MockBackend (`globalThis.paigaresMock`, set by src/lib/connect.ts).
 
 import { expect, test, type CDPSession, type Page } from '@playwright/test';
+import { core } from './editor-probe';
 
 const COURSE = 'Theoretische Informatik';
 
@@ -264,7 +265,12 @@ test.describe('with touch alone', () => {
     await expect.poll(() => strokes(page, pageId)).toBe(1);
     await page.waitForTimeout(300);
 
-    // Two fingers undo, three redo.
+    // Off until the person switches the gesture on (UX-2FTAP).
+    await fingerTap(page, cdp, 2);
+    await page.waitForTimeout(300);
+    expect(await strokes(page, pageId)).toBe(1);
+    // Then two fingers undo, three redo.
+    await core(page, 'prefs.set', { gestures: { two_finger_undo: true, barrel_erase: true } });
     await fingerTap(page, cdp, 2);
     await expect.poll(() => strokes(page, pageId)).toBe(0);
     await fingerTap(page, cdp, 3);

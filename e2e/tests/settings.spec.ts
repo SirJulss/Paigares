@@ -326,11 +326,12 @@ test.describe('Einstellungen, a refused change', () => {
   test('a switch, a theme and the language go back', async ({ page }) => {
     await page.goto('/?mock=demo#/settings');
     const taps = page.getByRole('switch', { name: /^Mit zwei Fingern tippen/ });
-    await expect(taps).toBeChecked();
+    // Off until the person switches it on: a palm can look like the tap (UX-2FTAP).
+    await expect(taps).not.toBeChecked();
     await refusePrefs(page, 3);
     await taps.click();
     await expect(page.getByRole('alert')).toHaveText(REFUSED);
-    await expect(taps).toBeChecked();
+    await expect(taps).not.toBeChecked();
 
     const theme = page.getByLabel('Helles Thema');
     const before = await theme.inputValue();

@@ -84,7 +84,7 @@ The form controls are the rows of the Settings pattern (list content); they carr
 1. Choosing Dunkel sets `data-theme="paigares-dark"` at once and survives a reload.
 2. Choosing a dark theme variant changes its swatch and, while dark, the whole app.
 3. Choosing English stores the choice and reloads into English.
-4. Turning off the tap gesture stops two-finger undo in the editor.
+4. The tap gesture is off at first (UX-2FTAP: a palm can look like it). Turning it on brings two-finger undo to the editor, turning it off stops it.
 5. When `prefs.set` fails, every control (the segmented controls, Stiftart, Farbe, Breite, the switches, the theme fields) shows the stored value again and the message stands under it.
 6. Handschrift lesen: choosing Aus stores `reader: "off"`, and the line under it follows `reader_changed` without a reload.
 7. Keyboard alone reaches every control in reading order; arrow keys move within radio groups.

@@ -305,7 +305,7 @@ export function defaultPrefs(): Prefs {
     pen: { kind: 'fountain', ink: 'ink', width: 240 },
     highlighter: { colour: 'yellow', width: 2400 },
     eraser: { mode: 'stroke', size: 'medium' },
-    gestures: { two_finger_undo: true, barrel_erase: true },
+    gestures: { two_finger_undo: false, barrel_erase: true },
     handedness: 'right',
     finger_mode: 'auto',
     pen_helper: 'auto',

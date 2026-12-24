@@ -851,7 +851,8 @@ pub struct EraserPrefs {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct Gestures {
-    /// Two-finger tap undoes, three-finger tap redoes.
+    /// Two-finger tap undoes, three-finger tap redoes. Off until the person switches it on: a
+    /// palm that settles on the screen can look like the tap (UX-2FTAP).
     pub two_finger_undo: bool,
     /// The pen's eraser end and barrel button erase.
     pub barrel_erase: bool,
@@ -860,7 +861,7 @@ pub struct Gestures {
 impl Default for Gestures {
     fn default() -> Gestures {
         Gestures {
-            two_finger_undo: true,
+            two_finger_undo: false,
             barrel_erase: true,
         }
     }
@@ -1982,7 +1983,7 @@ mod tests {
         assert_eq!(v["appearance"], "auto");
         assert_eq!(
             v["gestures"],
-            json!({"two_finger_undo": true, "barrel_erase": true})
+            json!({"two_finger_undo": false, "barrel_erase": true})
         );
         let round: Prefs = serde_json::from_value(serde_json::to_value(&prefs).unwrap()).unwrap();
         assert_eq!(round, prefs);

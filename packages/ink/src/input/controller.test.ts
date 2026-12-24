@@ -456,6 +456,36 @@ describe('taps', () => {
     expect(off.take()).toEqual([]);
   });
 
+  // Seen on R1 on 24 December 2026: a palm that settles without the pen near took steps back.
+  it('a palm that settles in several contacts is no tap', () => {
+    // One contact is too large to count, whether it lands first or last.
+    for (const large of [0, 1, 2]) {
+      const { controller, take } = setup({ penSeen: true });
+      for (const i of [0, 1, 2]) {
+        const size = i === large ? { width: 60, height: 48 } : { width: 14, height: 12 };
+        const at = { x: 500 + 40 * i, y: 600, time: 10 * i, ...size };
+        controller.batch(batch('touch', 'down', 5 + i, [at], { contactSize: true }));
+      }
+      for (const i of [0, 1, 2]) controller.batch(touch('up', 5 + i, 500 + 40 * i, 600, 120 + i));
+      expect(take(), `contact ${large} is large`).toEqual([]);
+    }
+    // Contacts come and go: the third lands after the first has lifted.
+    const { controller, take } = setup({ penSeen: true });
+    controller.batch(touch('down', 5, 500, 600, 0));
+    controller.batch(touch('down', 6, 540, 610, 30));
+    controller.batch(touch('up', 5, 500, 600, 80));
+    controller.batch(touch('down', 7, 570, 640, 100));
+    controller.batch(touch('up', 6, 540, 610, 150));
+    controller.batch(touch('up', 7, 570, 640, 200));
+    expect(take()).toEqual([]);
+    // The next group counts again.
+    controller.batch(touch('down', 5, 100, 100, 1000));
+    controller.batch(touch('down', 6, 160, 100, 1020));
+    controller.batch(touch('up', 5, 100, 100, 1100));
+    controller.batch(touch('up', 6, 160, 100, 1110));
+    expect(take()).toEqual(['tap 2']);
+  });
+
   it('a palm next to the pen is no tap', () => {
     const { controller, take } = setup({ penSeen: true });
     controller.batch(pen('hover', 400, 400, 0));

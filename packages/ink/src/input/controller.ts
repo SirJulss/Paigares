@@ -6,6 +6,9 @@
 // 2. While the pen is in range and for 500 ms after, every touch is dropped. The exception is a
 //    touch of the free hand more than 60 mm from the tip. Contacts over 35 px never count.
 // 3. Without a pen one finger writes and two scroll.
+//    A group of touches with such a contact in it is a palm and no tap, and so is one that
+//    another touch joins after one has lifted: a hand that settles does both, two fingers
+//    that tap do neither.
 // 4. If the screen rotates during a stroke, the stroke ends before the rotation
 //    ({@link InputController.endStroke}; the engine listens for the rotation).
 //
@@ -151,7 +154,10 @@ export class InputController {
   /** Start of the current group of accepted touches; a tap is judged when the last one lifts. */
   #sessionStart = 0;
   #sessionMax = 0;
+  /** This group is no tap: a finger moved, or it is a palm that settles. */
   #sessionMoved = false;
+  /** One of the group has lifted. */
+  #sessionLifted = false;
   /** Navigation started: the slop is exceeded or the tap time is over. */
   #navigating = false;
   /** Centre and spread of the navigating fingers at the last step. */
@@ -465,13 +471,18 @@ export class InputController {
         const rejected =
           contactSize(batch) > MAX_CONTACT_PX || this.touchBlocked(x0, y0, time) || this.#penDown;
         const touch: Touch = { id, x, y, x0, y0, rejected };
+        const palm = [...this.#touches.values()].some((t) => t.rejected);
         this.#touches.set(id, touch);
-        if (rejected) return;
+        if (rejected) {
+          this.#sessionMoved = true;
+          return;
+        }
         const count = this.#accepted().length;
         if (count === 1) {
           this.#sessionStart = time;
           this.#sessionMax = 1;
-          this.#sessionMoved = false;
+          this.#sessionMoved = palm;
+          this.#sessionLifted = false;
           this.#navigating = false;
           if (this.#fingersWrite() && !this.#stroke) {
             this.#stroke = { pointerId: id, kind: 'touch', role: 'draw', time };
@@ -479,6 +490,7 @@ export class InputController {
           }
         } else {
           this.#sessionMax = Math.max(this.#sessionMax, count);
+          if (this.#sessionLifted) this.#sessionMoved = true;
           // A second finger turns writing into scrolling.
           if (this.#stroke?.kind === 'touch') {
             this.#stroke = undefined;
@@ -517,6 +529,7 @@ export class InputController {
           else this.#act.strokeCancel();
           return;
         }
+        this.#sessionLifted = true;
         if (batch.phase === 'cancel') this.#sessionMoved = true;
         if (Math.hypot(x - touch.x0, y - touch.y0) >= TAP_SLOP_PX) this.#sessionMoved = true;
         if (this.#accepted().length === 0) {
