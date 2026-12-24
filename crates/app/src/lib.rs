@@ -42,6 +42,8 @@
 pub mod closing;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod recovery;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub mod samples;
 
 use std::path::PathBuf;
 
@@ -236,6 +238,11 @@ fn library_dir(platform: PathBuf, dev_build: bool) -> PathBuf {
     let mut name = platform.file_name().unwrap_or_default().to_owned();
     name.push("-dev-build");
     platform.with_file_name(name)
+}
+
+/// The app's configuration and its built-in UI, compiled in once.
+fn context() -> tauri::Context {
+    tauri::generate_context!()
 }
 
 /// Opens the core on `data_dir` (tests, [`DATA_DIR_ENV`]) or the platform's data directory and
@@ -450,7 +457,7 @@ pub fn run() {
             Ok(())
         })
         .register_uri_scheme_protocol("pg", |_ctx, request| pg_respond(&request))
-        .build(tauri::generate_context!());
+        .build(context());
     match result {
         // The process ends without dropping the core, so the reader is told: llama-server and
         // the model in its memory must not outlive the app.

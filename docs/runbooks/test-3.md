@@ -75,6 +75,16 @@ The last line shows a code. It is valid for 10 minutes and one device.
 | 13 | Write a line, look at Einstellungen › Heimserver | "Verbunden mit Paigares, zuletzt synchronisiert …" | |
 | 14 | `docker stop paigares-test`, write, `docker start paigares-test` | Writing goes on; the status says that the server is not reachable, and catches up afterwards | |
 
+### Samples of your handwriting
+
+With these the agents measure how well the reader reads *your* writing. The sheets to copy and solve are made from `docs/research/handwriting/`. Write them into a course of their own, for example "Schriftproben", correct what was read wrong in the solved ones, close the app, then:
+
+```sh
+paigares-next --samples ~/schriftproben.zip --course Schriftproben
+```
+
+The file holds that course: your lines as images and strokes, what was read and what you corrected, without times, pen pressure or titles. Without `--course` it holds only the lines you confirmed or corrected, of all courses. Nothing is sent anywhere; an existing file is never replaced. Give it to the agent in the chat, never to the public repository.
+
 ## 5. When nothing is read
 
 Einstellungen › Schreiben › Handschrift lesen says what the reader does. Go by that line:

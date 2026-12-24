@@ -51,6 +51,8 @@ mod native;
 #[cfg(feature = "native")]
 mod reader;
 #[cfg(feature = "native")]
+mod samples;
+#[cfg(feature = "native")]
 mod server;
 pub mod sync;
 
@@ -92,6 +94,8 @@ pub use paigares_recognize::{Recognizer, SchedulerConfig};
 pub use paigares_sync::transport::Timing as SyncTiming;
 #[cfg(feature = "native")]
 pub use reader::{ReaderLoad, ReaderTiming};
+#[cfg(feature = "native")]
+pub use samples::SampleCounts;
 #[cfg(feature = "native")]
 pub use server::TOKEN_FILE;
 

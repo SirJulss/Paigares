@@ -56,6 +56,19 @@ pub(crate) struct PageBlocks {
     pub blocks: Vec<Assembled>,
 }
 
+/// A page of [`crate::Core::samples`]: its blocks and what their crops are made of.
+#[cfg(feature = "native")]
+pub(crate) struct SamplePage {
+    /// The course it is of, counted from 1; its title stays out.
+    pub course: u32,
+    /// The strokes as stored.
+    pub strokes: Vec<super::reader::RawStroke>,
+    /// Their centre lines, sorted by id.
+    pub ink: Vec<InkStroke>,
+    pub readings: Vec<(RegionHash, ReadingV1)>,
+    pub blocks: Vec<Assembled>,
+}
+
 /// Most pages whose blocks are kept: about 11 KB for a full page. With one more, the page asked
 /// for longest ago goes.
 const MADE_MAX: usize = 512;
@@ -387,6 +400,42 @@ impl Engine {
                 page: page_id,
                 blocks,
             });
+        }
+        Ok(out)
+    }
+
+    /// The pages of [`crate::Core::samples`]: of the course with the title `course`, or of all
+    /// courses that are not in the trash.
+    #[cfg(feature = "native")]
+    pub(crate) fn sample_pages(
+        &mut self,
+        course: Option<&str>,
+    ) -> Result<Vec<SamplePage>, ApiError> {
+        let mut courses = self.library_list()?.courses;
+        if let Some(title) = course {
+            let wanted = title.trim().to_lowercase();
+            courses.retain(|c| c.title.trim().to_lowercase() == wanted);
+            if courses.is_empty() {
+                return Err(crate::samples::course_missing());
+            }
+        }
+        let mut out = Vec::new();
+        for (c, number) in courses.iter().zip(1u32..) {
+            let nb = self.notebook(c.id)?;
+            for (page_id, page_number) in Self::course_pages(&nb) {
+                let blocks = self.blocks_of(page_id, page_number)?;
+                let Some(snapshot) = self.reader_snapshot(page_id) else {
+                    continue;
+                };
+                let doc = self.peek(page_id)?;
+                out.push(SamplePage {
+                    course: number,
+                    ink: self.ink_strokes(page_id, &doc),
+                    strokes: snapshot.strokes,
+                    readings: snapshot.readings,
+                    blocks,
+                });
+            }
         }
         Ok(out)
     }
