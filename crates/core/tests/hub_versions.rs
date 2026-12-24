@@ -111,4 +111,13 @@ fn a_device_that_connects_is_answered_without_loading_a_document() {
     let mut hub = open(&backing);
     let held = hub.held();
     assert_eq!(versions(&mut hub, held), ours);
+
+    // Too few of them for a group of their own: the next change notes them along the way.
+    w.write(s, c.page);
+    assert_eq!(send(&w, &mut hub), [Imported::Applied { changed: true }]);
+    let mut hub = open(&backing);
+    let loads = backing.loads();
+    let held = hub.held();
+    versions(&mut hub, held);
+    assert_eq!(backing.loads(), loads, "no document is read again");
 }
