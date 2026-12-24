@@ -95,10 +95,21 @@ export const PENCIL_OPACITY = 0.75;
 const TAP_PX = 6;
 /** The mouse has to move this far to bring its cursor back, in CSS px. */
 const MOUSE_SLOP_PX = 4;
+/**
+ * And for this long, in ms: WebKitGTK reports a pen that comes near as a mouse, a little before
+ * the pen helper says that it is one.
+ */
+const MOUSE_RUN_MS = 100;
+/** Mouse moves further apart than this are not one movement, in ms. */
+const MOUSE_GAP_MS = 300;
 /** How long after a touch a mouse move is the browser's echo of it, in ms. */
 const TOUCH_MOUSE_MS = 500;
 /** Wheel events closer together than this are one drag on the trackpad, in ms. */
 const WHEEL_RUN_MS = 200;
+/** A wheel step that zooms by less than this is a pinch on a trackpad, in CSS px. */
+const WHEEL_NOTCH_PX = 40;
+/** How much later than the fingers' lift their last wheel events may say they were, in ms. */
+const WHEEL_LATE_MS = 8;
 /** A tap picks strokes within this distance of their ink, in CSS px. */
 const PICK_PX = 12;
 /** The reach of a selection handle around its corner, in CSS px (a 48 px target). */
@@ -339,13 +350,22 @@ export class InkEngine {
   #viewFrame: number | undefined;
   /** A pen hid the mouse cursor; where the mouse was when it moved again. */
   #cursorHidden = false;
-  #mouseAt: { x: number; y: number } | undefined;
+  /** The mouse's movement that may bring the cursor back: where and when it began. */
+  #mouseRun: { x: number; y: number; since: number; last: number } | undefined;
   /** How the fingers and the wheel move the page, and whether they pushed it aside. */
   readonly #move = new PageMove();
   /** The time of the last wheel event. */
   #wheelTime = Number.NEGATIVE_INFINITY;
   /** The time of the last one that zoomed. */
   #wheelZoom = Number.NEGATIVE_INFINITY;
+  /** The wheel's zoom is a pinch on a trackpad; the timer sees its end. */
+  #wheelPinch = false;
+  #wheelTimer: ReturnType<typeof setTimeout> | undefined;
+  /** When fingers last lifted from the trackpad, where the platform tells. */
+  #wheelEnd = Number.NEGATIVE_INFINITY;
+  /** The page moves by itself: the next frame, and the time of the last one. */
+  #rollFrame: number | undefined;
+  #rollTime = 0;
   /** The zoom a pinch asks for, before it is clamped to 0.25 to 6. */
   #pinchZoom = 1;
   /** The host's box in client px and the device pixel ratio. */
@@ -477,6 +497,7 @@ export class InkEngine {
     this.#detach.push(
       this.#source.attach(host, {
         batch: (batch) => this.#input(batch),
+        scrollEnd: (time) => this.#wheelLifted(time),
         caps: (caps: InputCaps) => this.#emit('caps', caps),
       }),
     );
@@ -500,13 +521,19 @@ export class InkEngine {
     const onMouse = (e: PointerEvent) => {
       // Dragging with the pen on the bar or the panel arrives as a mouse with its button down.
       if (!this.#cursorHidden || e.pointerType !== 'mouse' || e.buttons !== 0) return;
-      if (e.timeStamp - touched < TOUCH_MOUSE_MS) return;
-      if (!this.#controller.penSilent(e.timeStamp)) {
-        this.#mouseAt = undefined;
+      const echo = e.timeStamp - touched < TOUCH_MOUSE_MS;
+      if (echo || !this.#controller.penSilent(e.timeStamp)) {
+        this.#mouseRun = undefined;
         return;
       }
-      const from = (this.#mouseAt ??= { x: e.clientX, y: e.clientY });
-      if (Math.hypot(e.clientX - from.x, e.clientY - from.y) < MOUSE_SLOP_PX) return;
+      let run = this.#mouseRun;
+      if (!run || e.timeStamp - run.last > MOUSE_GAP_MS) {
+        run = { x: e.clientX, y: e.clientY, since: e.timeStamp, last: e.timeStamp };
+        this.#mouseRun = run;
+      }
+      run.last = e.timeStamp;
+      if (e.timeStamp - run.since < MOUSE_RUN_MS) return;
+      if (Math.hypot(e.clientX - run.x, e.clientY - run.y) < MOUSE_SLOP_PX) return;
       this.#cursorHidden = false;
       this.#emit('cursor', { hidden: false });
     };
@@ -1423,6 +1450,8 @@ export class InkEngine {
   }
 
   #setView(view: ViewState, now = false): void {
+    this.#stopRolling();
+    this.#move.settle();
     this.#view = this.#clamp(view);
     this.#showView(now);
   }
@@ -1437,6 +1466,44 @@ export class InkEngine {
     const win = this.#host.ownerDocument.defaultView;
     if (!win) this.#showView();
     else this.#viewFrame ??= win.requestAnimationFrame(() => this.#showView());
+  }
+
+  /**
+   * The fingers are gone since `time` (page clock): the page rolls on after a flick, and goes
+   * back into its bounds after a pinch. Who asked for less motion gets both at once.
+   */
+  #letGo(time = Number.POSITIVE_INFINITY): void {
+    this.#stopRolling();
+    this.#move.letGo(time);
+    if (!this.#move.rolls) return;
+    const win = this.#host.ownerDocument.defaultView;
+    if (!win || win.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      this.#setView(this.#view);
+      return;
+    }
+    this.#rollTime = win.performance.now();
+    this.#rollFrame = win.requestAnimationFrame((now) => this.#roll(win, now));
+  }
+
+  #roll(win: Window, now: number): void {
+    // A window that was away for a while goes on where it was.
+    const ms = Math.min(50, Math.max(0, now - this.#rollTime));
+    this.#rollTime = now;
+    this.#view = this.#move.roll(this.#view, ms, this.#limits());
+    this.#rollFrame = this.#move.rolls
+      ? win.requestAnimationFrame((next) => this.#roll(win, next))
+      : undefined;
+    this.#showView();
+  }
+
+  /** The page stands where it is seen. */
+  #stopRolling(): void {
+    this.#move.stop();
+    if (this.#wheelTimer !== undefined) clearTimeout(this.#wheelTimer);
+    this.#wheelTimer = undefined;
+    if (this.#rollFrame === undefined) return;
+    this.#host.ownerDocument.defaultView?.cancelAnimationFrame(this.#rollFrame);
+    this.#rollFrame = undefined;
   }
 
   /** Brings the screen to the view. */
@@ -1515,20 +1582,46 @@ export class InkEngine {
     e.preventDefault();
     if (this.#penDown) return;
     const lines = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? this.#height : 1;
-    if (e.timeStamp - this.#wheelTime > WHEEL_RUN_MS) this.#move.rail.start();
-    this.#wheelTime = e.timeStamp;
+    const time = e.timeStamp;
+    // What the fingers did before they lifted may arrive after the word that they did.
+    if (time > this.#wheelEnd + WHEEL_LATE_MS) this.#stopRolling();
+    if (time - this.#wheelTime > WHEEL_RUN_MS) this.#move.start();
+    this.#wheelTime = time;
+    const zooms = time - this.#wheelZoom < WHEEL_RUN_MS;
     if (e.ctrlKey || e.metaKey) {
-      // Pinch on a trackpad arrives as ctrl + wheel.
-      this.#wheelZoom = e.timeStamp;
+      // A pinch on a trackpad arrives as Ctrl and many small steps of the wheel. It holds the
+      // page like two fingers on the screen; under a mouse's few large ones it stays in the
+      // middle.
+      if (!zooms) this.#wheelPinch = Math.abs(e.deltaY * lines) < WHEEL_NOTCH_PX;
+      this.#wheelZoom = time;
       const factor = Math.exp(-e.deltaY * lines * 0.0025);
-      this.#moveView(zoomAround(this.#view, factor, e.clientX - this.#left, e.clientY - this.#top));
+      const [x, y] = [e.clientX - this.#left, e.clientY - this.#top];
+      this.#moveView(
+        this.#wheelPinch
+          ? this.#move.zoom(this.#view, factor, x, y, this.#limits(), time)
+          : zoomAround(this.#view, factor, x, y),
+      );
     } else {
       // What a pinch on a trackpad drifts follows the fingers and pushes nothing aside.
-      const zooms = e.timeStamp - this.#wheelZoom < WHEEL_RUN_MS;
-      const pinch = zooms ? { spread: Infinity, zooms } : undefined;
+      const pinch = zooms ? { spread: Infinity, zooms: this.#wheelPinch } : undefined;
       const [dx, dy] = [-e.deltaX * lines, -e.deltaY * lines];
-      this.#moveView(this.#move.pan(this.#view, dx, dy, this.#limits(), pinch));
+      this.#moveView(this.#move.pan(this.#view, dx, dy, this.#limits(), time, pinch));
     }
+    // Nobody says that the pinch has ended: it has once the wheel is quiet.
+    if (this.#wheelPinch && time - this.#wheelZoom < WHEEL_RUN_MS) {
+      if (this.#wheelTimer !== undefined) clearTimeout(this.#wheelTimer);
+      this.#wheelTimer = setTimeout(() => this.#letGo(), WHEEL_RUN_MS);
+    }
+  }
+
+  /**
+   * Two fingers lifted from a trackpad that scrolled (`time` on the page clock). Only the Linux
+   * helper says so: macOS and Windows go on sending wheel events of their own instead.
+   */
+  #wheelLifted(time: number): void {
+    this.#wheelEnd = time;
+    if (this.#penDown || this.#wheelTimer !== undefined) return;
+    this.#letGo(time);
   }
 
   // ----- input -----
@@ -1552,25 +1645,28 @@ export class InkEngine {
       strokeMove: (batch) => this.#strokeMove(batch),
       strokeEnd: (batch) => this.#strokeEnd(batch, false),
       strokeCancel: () => this.#strokeEnd(undefined, true),
-      pan: (dx, dy, pinch) =>
-        this.#moveView(this.#move.pan(this.#view, dx, dy, this.#limits(), pinch)),
+      navHold: () => this.#stopRolling(),
       navStart: (from) => {
-        if (from) this.#move.rail.start(from.dx, from.dy);
-        else this.#move.rail.goOn();
+        if (from) this.#move.start(from.dx, from.dy);
+        else this.#move.goOn();
         this.#pinchZoom = this.#view.zoom;
       },
-      zoom: (factor, x, y) => {
+      pan: (dx, dy, time, pinch) =>
+        this.#moveView(this.#move.pan(this.#view, dx, dy, this.#limits(), time, pinch)),
+      zoom: (factor, x, y, time) => {
         // The pinch is followed unclamped, so the zoom does not drift at its limits.
         this.#pinchZoom *= factor;
         const to = clampZoom(this.#pinchZoom) / this.#view.zoom;
-        this.#moveView(zoomAround(this.#view, to, x - this.#left, y - this.#top));
+        const [px, py] = [x - this.#left, y - this.#top];
+        this.#moveView(this.#move.zoom(this.#view, to, px, py, this.#limits(), time));
       },
+      navEnd: (time) => this.#letGo(time),
       tap: (fingers) => this.#emit('gesture', { action: fingers === 2 ? 'undo' : 'redo' }),
       penSeen: () => this.#later(() => this.#emit('penSeen', {})),
       hover: (at) => {
         if (!at || this.#cursorHidden) return;
         this.#cursorHidden = true;
-        this.#mouseAt = undefined;
+        this.#mouseRun = undefined;
         this.#emit('cursor', { hidden: true });
       },
     };
@@ -1581,7 +1677,9 @@ export class InkEngine {
     const rect = this.#host.getBoundingClientRect();
     this.#left = rect.left;
     this.#top = rect.top;
-    // A scroll that waits for its frame is shown first: the stroke is drawn over what is seen.
+    // The page stands still under the pen. A scroll that waits for its frame is shown first:
+    // the stroke is drawn over what is seen.
+    this.#stopRolling();
     if (this.#viewFrame !== undefined) this.#showView();
     this.#penDown = true;
     // The contact has a session from here on, whatever fails below: its lift looks for one,
@@ -2749,6 +2847,7 @@ export class InkEngine {
     this.#closing.abort();
     if (this.#backdropTimer !== undefined) clearTimeout(this.#backdropTimer);
     this.#backdropTimer = undefined;
+    this.#stopRolling();
     if (this.#viewFrame !== undefined) {
       this.#host.ownerDocument.defaultView?.cancelAnimationFrame(this.#viewFrame);
       this.#viewFrame = undefined;

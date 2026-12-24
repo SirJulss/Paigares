@@ -261,9 +261,11 @@ function setup(
   }
   const batches: SampleBatch[] = [];
   const caps: InputCaps[] = [];
+  const lifts: number[] = [];
   const detach = source.attach(target as unknown as HTMLElement, {
     batch: (b) => batches.push(b),
     caps: (c) => caps.push(c),
+    scrollEnd: (time) => lifts.push(time),
   });
   /** A helper message at helper time `at` (page time = at − 4000). */
   const send = (phase: number, flags = 6, n = 1, tool = 0, at = t + 4000, x = 10, y = 20) => {
@@ -294,8 +296,11 @@ function setup(
     visible: () => doc.dispatchEvent(new Event('visibilitychange')),
     batches,
     caps,
+    /** When fingers lifted from the touchpad, on the page clock. */
+    lifts,
     calls,
     send,
+    raw: (message: number[]) => onMessage?.(message),
     fire,
     advance,
     detach,
@@ -641,6 +646,15 @@ describe('linux helper source', () => {
     };
     expect(await drag(true)).toBeGreaterThan(0);
     expect(await drag(false)).toBe(0);
+  });
+
+  it('tells the engine when fingers lift from the touchpad, and learns no pen from it', async () => {
+    const s = setup();
+    await tick();
+    s.raw([1, 7, 0, 0, 0, s.now() + 4000 - 3, s.now() + 4000, 0]);
+    expect(s.lifts).toEqual([s.now() - 3]);
+    expect(s.batches).toHaveLength(0);
+    expect(s.source.caps.pen).toBe(false);
   });
 
   it(`turns the helper off after ${MAX_DEGRADED} missed contacts`, async () => {

@@ -745,6 +745,57 @@ test('the pen helper measures its clock once: a lecture opened again subscribes 
   );
 });
 
+test('fingers that lift from the touchpad let the page roll out', async () => {
+  await withDataDir((dir) =>
+    withApp(dir, async (app) => {
+      // The channel the editor hands the pen plugin: its number is in the body of `subscribe`.
+      await app.session.execute(
+        `const send = window.fetch;
+         const at = 'ipc://localhost/' + encodeURIComponent('plugin:paigares-pen|subscribe');
+         window.fetch = function (input, init) {
+           const url = String(input instanceof Request ? input.url : input);
+           if (url.startsWith(at)) {
+             const body = init.body;
+             const text = typeof body === 'string' ? body : new TextDecoder().decode(body);
+             window.__penChannel = Number(/__CHANNEL__:(\\d+)/.exec(text)[1]);
+           }
+           return send.call(this, input, init);
+         };
+         return true;`,
+      );
+      await createCourse(app, COURSE);
+      await waitFor(
+        'the subscription',
+        () => app.session.execute<number>(`return window.__penChannel ?? 0;`),
+        (n) => n > 0,
+      );
+      // Two fingers scroll by 14 px every 10 ms and lift: the plugin says so on the channel.
+      const [lifted, rested] = await app.session.executeAsync<[number, number]>(
+        `return (async () => {
+           const sheet = document.querySelector('[data-sheet]');
+           const top = () => sheet.getBoundingClientRect().top;
+           const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+           const on = document.elementFromPoint(500, 400);
+           for (let i = 0; i < 25; i++) {
+             on.dispatchEvent(new WheelEvent('wheel', {
+               deltaY: 14, clientX: 500, clientY: 400, bubbles: true, cancelable: true,
+             }));
+             await wait(10);
+           }
+           const tauri = window.__TAURI_INTERNALS__;
+           const now = await tauri.invoke('plugin:paigares-pen|now');
+           tauri.runCallback(window.__penChannel, { message: [1, 7, 0, 0, 0, now, now, 0], index: 0 });
+           await new Promise((done) => requestAnimationFrame(done));
+           const from = top();
+           await wait(1500);
+           return [from, top()];
+         })();`,
+      );
+      assert.ok(rested < lifted - 60, `rolled from ${lifted} to ${rested}`);
+    }),
+  );
+});
+
 type Pixels = (x: number, y: number) => [number, number, number];
 
 /**

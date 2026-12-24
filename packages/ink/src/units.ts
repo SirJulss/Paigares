@@ -62,7 +62,8 @@ export const ASIDE_KEEP = 1 / 4;
 /**
  * Keeps the column on screen. A page that fits into the host's width is centred, with the same
  * desk on both sides whatever the zoom; a wider one cannot leave the host and shows at most
- * `slack` units of desk beside it. Once the person has pushed the page to the side (`aside`) it
+ * `slack` units of desk beside it, less while it is hardly wider, so that it does not jump where
+ * the one becomes the other. Once the person has pushed the page to the side (`aside`) it
  * stays there at every zoom, and only leaves the screen up to {@link ASIDE_KEEP}. Vertically the
  * view stops at the first and last page, with `slack` units of desk.
  */
@@ -85,11 +86,30 @@ export function clampView(
   } else if (visibleW >= PAGE_WIDTH - 1e-6) {
     x = (PAGE_WIDTH - visibleW) / 2;
   } else {
-    x = Math.min(PAGE_WIDTH + slack - visibleW, Math.max(-slack, view.x));
+    const desk = Math.min(slack, PAGE_WIDTH - visibleW);
+    x = Math.min(PAGE_WIDTH + desk - visibleW, Math.max(-desk, view.x));
   }
   const maxY = Math.max(-slack, limits.columnHeight + slack - visibleH);
   const y = Math.min(maxY, Math.max(-slack, view.y));
   return { x, y, zoom };
+}
+
+/**
+ * The bounds of a page that two fingers hold: it goes where they go, and only a share of
+ * {@link ASIDE_KEEP} stays on the screen, across and down.
+ */
+export function clampHeld(view: ViewState, limits: ViewLimits): ViewState {
+  const zoom = clampZoom(view.zoom);
+  const s = scaleOf(zoom);
+  const within = (at: number, size: number, visible: number) => {
+    const keep = Math.min(size, visible) * ASIDE_KEEP;
+    return Math.min(size - keep, Math.max(keep - visible, at));
+  };
+  return {
+    x: within(view.x, PAGE_WIDTH, limits.width / s),
+    y: within(view.y, limits.columnHeight, limits.height / s),
+    zoom,
+  };
 }
 
 /** The view after zooming by `factor` around a point of the host (CSS px from its corner). */

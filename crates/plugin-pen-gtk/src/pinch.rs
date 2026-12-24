@@ -59,6 +59,21 @@ pub(crate) fn keep_page_size(view: &gtk::Widget) -> bool {
     gesture.is_some()
 }
 
+/// Calls `lifted` when fingers that scrolled on the touchpad lift. GTK says so with a scroll
+/// event that goes nowhere; WebKitGTK rolls its own lists out from it and tells the page
+/// nothing, so the paper, which the page moves itself, stood still at once.
+pub(crate) fn on_scroll_end(view: &gtk::Widget, lifted: impl Fn() + 'static) {
+    view.connect_event(move |_, ev| {
+        if ev
+            .downcast_ref::<gdk::EventScroll>()
+            .is_some_and(gdk::EventScroll::is_stop)
+        {
+            lifted();
+        }
+        glib::Propagation::Proceed
+    });
+}
+
 /// What this event adds: the scale it reports counts from the start of the pinch. Only an update
 /// carries one. On Wayland the end of every pinch says 1 (GDK's `gesture_pinch_end`), which would
 /// take the whole zoom back.
