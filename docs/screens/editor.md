@@ -282,7 +282,8 @@ Vollbild hides Stift, Textmarker, Radierer, Lasso and "+" (`onPage` in `registry
 
 | Gesture | Action | Visible substitute |
 | --- | --- | --- |
-| Pinch, ctrl + wheel | zoom 0.25–6 | ⋮ › Vergrößern, Verkleinern |
+| Pinch (touchscreen, trackpad), ctrl + wheel | zoom 0.25–6; the window itself never zooms | ⋮ › Vergrößern, Verkleinern |
+| Drag to the side (fingers, trackpad) | the page leaves the middle and stays there, at every zoom | ⋮ › Seitenbreite brings it back |
 | Two-finger tap (off by default, Einstellungen › Gesten) | Rückgängig | Rückgängig |
 | Three-finger tap (with the same switch) | Wiederholen | Wiederholen |
 | Eraser end, barrel button | erase | Radierer |

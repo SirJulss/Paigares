@@ -56,13 +56,22 @@ export function fitWidthZoom(hostWidth: number, margin = 0): number {
   return clampZoom((hostWidth - 2 * margin) / (PAGE_WIDTH * PX_PER_UNIT));
 }
 
+/** The share of the screen, or of a page narrower than it, that a page pushed aside keeps. */
+export const ASIDE_KEEP = 1 / 4;
+
 /**
  * Keeps the column on screen. A page that fits into the host's width is centred, with the same
  * desk on both sides whatever the zoom; a wider one cannot leave the host and shows at most
- * `slack` units of desk beside it. Vertically the view stops at the first and last page, with
- * `slack` units of desk.
+ * `slack` units of desk beside it. Once the person has pushed the page to the side (`aside`) it
+ * stays there at every zoom, and only leaves the screen up to {@link ASIDE_KEEP}. Vertically the
+ * view stops at the first and last page, with `slack` units of desk.
  */
-export function clampView(view: ViewState, limits: ViewLimits, slack = 24): ViewState {
+export function clampView(
+  view: ViewState,
+  limits: ViewLimits,
+  aside = false,
+  slack = 24,
+): ViewState {
   const zoom = clampZoom(view.zoom);
   const s = scaleOf(zoom);
   const visibleW = limits.width / s;
@@ -70,7 +79,10 @@ export function clampView(view: ViewState, limits: ViewLimits, slack = 24): View
   let x: number;
   // The tolerance is for a page fitted exactly: its width divided by the scale may come out a
   // rounding error below the page width.
-  if (visibleW >= PAGE_WIDTH - 1e-6) {
+  if (aside) {
+    const keep = Math.min(PAGE_WIDTH, visibleW) * ASIDE_KEEP;
+    x = Math.min(PAGE_WIDTH - keep, Math.max(keep - visibleW, view.x));
+  } else if (visibleW >= PAGE_WIDTH - 1e-6) {
     x = (PAGE_WIDTH - visibleW) / 2;
   } else {
     x = Math.min(PAGE_WIDTH + slack - visibleW, Math.max(-slack, view.x));

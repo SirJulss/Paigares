@@ -63,6 +63,7 @@ ADR-0001 to ADR-0033 follow the ADR list in [architecture §14](../design/archit
 | [0050](0050-pdfjs-in-the-ui.md) | pdf.js in the UI for PDF slides | Accepted | |
 | [0051](0051-blobs-over-http-in-pieces.md) | PDF files travel over HTTP in pieces, beside the sync connection | Accepted | |
 | [0052](0052-linux-packages-with-the-reader.md) | Linux packages up to 50 MB, with the reading program | Accepted | |
+| [0053](0053-tiles-ahead-of-the-view.md) | Tiles ahead of the view, and a coarse picture under them | Accepted | |
 
 Every spike of the plan settles at least one ADR; [`docs/spikes.md`](../spikes.md) has the exit criteria, fallbacks and what each spike needs from the owner.
 
@@ -75,7 +76,7 @@ Every spike of the plan settles at least one ADR; [`docs/spikes.md`](../spikes.m
 
 ## Writing a new ADR
 
-- Take the next free number (ADR-0053), name the file `NNNN-short-title.md`, use the format of the existing records and add it to the index above.
+- Take the next free number (ADR-0054), name the file `NNNN-short-title.md`, use the format of the existing records and add it to the index above.
 - Label the pull request `adr`.
 - A spike result is recorded in the existing ADR, not in a new one.
 - Raising a performance ceiling in [`docs/budgets.md`](../budgets.md) needs an ADR (process §2).
