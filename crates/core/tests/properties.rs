@@ -1128,6 +1128,8 @@ fn undo_stays_in_its_window(sequence: &[Op]) -> Result<(), TestCaseError> {
     let mut d = Driver::new(Options::default(), true);
     // Which window last changed each facet.
     let mut writer: HashMap<Facet, u8> = HashMap::new();
+    // Every value each window has given each facet.
+    let mut gave: HashSet<(Facet, u8, String)> = HashSet::new();
     let mut before = d.facets();
     for op in sequence {
         d.run(op);
@@ -1158,6 +1160,17 @@ fn undo_stays_in_its_window(sequence: &[Op]) -> Result<(), TestCaseError> {
         let keys: BTreeSet<&Facet> = before.keys().chain(after.keys()).collect();
         for facet in keys {
             let (old, new) = (before.get(facet), after.get(facet));
+            // A stroke a window brings back with an undo of its own comes back written by that
+            // window, with its place and its style. Where that is a value the window itself had
+            // given the stroke, the value is its own again, and it may take it back: another
+            // window had changed it in between and taken that change back.
+            if undoing
+                && matches!(facet, Facet::Xf(..) | Facet::Style(..))
+                && old.is_none()
+                && new.is_some_and(|v| gave.contains(&(facet.clone(), window, v.clone())))
+            {
+                writer.insert(facet.clone(), window);
+            }
             if old == new || (facet.dependent() && (old.is_none() || new.is_none())) {
                 continue;
             }
@@ -1184,6 +1197,9 @@ fn undo_stays_in_its_window(sequence: &[Op]) -> Result<(), TestCaseError> {
                 );
             }
             writer.insert(facet.clone(), window);
+            if let Some(v) = new {
+                gave.insert((facet.clone(), window, v.clone()));
+            }
         }
         before = after;
     }
@@ -1197,6 +1213,46 @@ fn i10_undo_never_touches_another_windows_change() {
             undo_stays_in_its_window(&sequence)
         })
         .unwrap();
+}
+
+/// Found by the property on the CI's Windows machine (24 December 2026). The second window moves
+/// a stroke, the first moves it on and takes that back, so the stroke lies where the second
+/// window put it. The second window erases it, takes that back and takes back its own move. That
+/// is what its person asked for; the property took the first window for the last writer.
+#[test]
+fn i10_a_window_takes_back_its_move_after_it_brought_the_stroke_back() {
+    let sequence = [
+        Op::Course(0),
+        Op::Add {
+            s: 0,
+            page: 0,
+            n: 3,
+            xf: false,
+        },
+        Op::Transform {
+            s: 1,
+            page: 0,
+            pick: 45,
+            m: 0,
+        },
+        Op::Transform {
+            s: 0,
+            page: 0,
+            pick: 0,
+            m: 0,
+        },
+        Op::Undo(0),
+        Op::Erase {
+            s: 1,
+            page: 0,
+            pick: 0,
+            pieces: false,
+        },
+        Op::Undo(1),
+        Op::Retry(0),
+        Op::Undo(1),
+    ];
+    undo_stays_in_its_window(&sequence).unwrap();
 }
 
 /// Found on CI: window 1 erases a stroke window 0 had moved, window 0 sends its add again (a
