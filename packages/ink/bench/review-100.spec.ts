@@ -458,7 +458,8 @@ test('a slide whose picture is on its way when the pen comes down arrives after 
       })),
     );
   });
-  await page.waitForFunction(() => (window.bench?.slides?.running ?? 0) > 0);
+  // By its call and not by `running`: a picture of the slides before may still be on its way.
+  await page.waitForFunction(() => (window.bench?.slides?.calls.length ?? 0) > 0);
   const id = nextPointer++;
   await pen(page, id, { down: [300, 300], moves: line(300, 300, 500, 300, 40) });
   // The picture is done by now (40 frames), but nothing reaches the renderer under the pen,
