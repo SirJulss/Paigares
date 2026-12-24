@@ -13,7 +13,7 @@ use paigares_model::ast::{Block, BlockStatus, Content, Doc, TypesetGet};
 use paigares_model::ops::*;
 use paigares_model::pdf::{PdfImport, PdfPageSize};
 use paigares_model::reading::{
-    Alt, READING_TEXT_MAX, READING_VERSION, ReadBy, ReadingAccept, ReadingCorrect,
+    Alt, BlockAt, READING_TEXT_MAX, READING_VERSION, ReadBy, ReadingAccept, ReadingCorrect,
     ReadingCorrectSame, ReadingCorrected, ReadingCorrectedSame, ReadingSetType, ReadingV1,
     RegionHash,
 };
@@ -188,6 +188,7 @@ fn accepting_confirms_what_the_person_saw_with_undo() {
                 page: c.page,
                 anchor: a,
                 text: text.to_owned(),
+                others: vec![],
             },
             None,
         )
@@ -249,6 +250,7 @@ fn commands_name_a_block_by_one_of_its_strokes() {
                     page: page_id,
                     anchor,
                     text: String::new(),
+                    others: vec![],
                 },
                 None,
             )
@@ -278,6 +280,7 @@ fn commands_name_a_block_by_one_of_its_strokes() {
                 page: c.page,
                 anchor: a,
                 text: "x".repeat(READING_TEXT_MAX + 1),
+                others: vec![],
             },
             None,
         )
@@ -304,6 +307,7 @@ fn a_correction_stays_shown_and_goes_stale_when_its_ink_changes() {
                 page: c.page,
                 anchor: b,
                 text: r"\frac{1}{2}".into(),
+                others: vec![],
             },
             None,
         )
@@ -350,6 +354,7 @@ fn a_correction_stays_shown_and_goes_stale_when_its_ink_changes() {
                 page: c.page,
                 anchor: b,
                 text: r"\frac{1}{2}".into(),
+                others: vec![],
             },
             None,
         )
@@ -434,6 +439,7 @@ fn the_same_misreading_is_corrected_across_the_course_in_one_step() {
                 page: c.page,
                 anchor: first,
                 text: r"$\varepsilon$-Umgebung".into(),
+                others: vec![],
             },
             None,
         )
@@ -479,6 +485,112 @@ fn the_same_misreading_is_corrected_across_the_course_in_one_step() {
     );
 }
 
+/// Regression (issue 110): an entry of "Zu prüfen" that stands for several blocks was decided
+/// block by block, so Rückgängig took as many presses to take one tap back.
+#[test]
+fn a_decision_for_several_blocks_is_one_undo_step() {
+    let w = World::new();
+    let s = w.session();
+    let c = w.course(s, "Analysis");
+    let mut at = vec![BlockAt {
+        page: c.page,
+        anchor: w.write(s, c.page),
+    }];
+    let mut sections = vec![c.section];
+    for _ in 0..3 {
+        let more: SectionCreated = w
+            .core
+            .run(
+                &SectionCreate {
+                    session: s,
+                    id: SectionId(w.id()),
+                    course: c.course,
+                },
+                None,
+            )
+            .unwrap();
+        at.push(BlockAt {
+            page: more.page,
+            anchor: w.write(s, more.page),
+        });
+        sections.push(more.section.id);
+    }
+    for (at, section) in at.iter().zip(&sections) {
+        let region = only(&typeset(&w, c.course, *section)).region.unwrap();
+        read_by_sync(&w, at.page, region, &reading("Satz 3", vec![99, 40], 5));
+    }
+    let shown = |w: &World| -> Vec<(BlockStatus, String)> {
+        sections
+            .iter()
+            .map(|section| {
+                let doc = typeset(w, c.course, *section);
+                (only(&doc).status, only(&doc).content.source())
+            })
+            .collect()
+    };
+    let unsure = vec![(BlockStatus::Uncertain, "Satz 3".to_owned()); 4];
+    assert_eq!(shown(&w), unsure);
+    let mut confirmed = unsure.clone();
+    for block in &mut confirmed[..3] {
+        block.0 = BlockStatus::Confirmed;
+    }
+
+    // The block itself among the others counts once.
+    let accept = |others: &[BlockAt]| {
+        w.core.run(
+            &ReadingAccept {
+                session: s,
+                page: at[0].page,
+                anchor: at[0].anchor,
+                text: "Satz 3".into(),
+                others: others.to_vec(),
+            },
+            None,
+        )
+    };
+    accept(&at[..3]).unwrap();
+    assert_eq!(shown(&w), confirmed);
+    w.undo(s);
+    assert_eq!(shown(&w), unsure, "one press takes the tap back");
+
+    // Three of the four are corrected; the fourth is what the course still has.
+    let correct = |others: &[BlockAt]| -> Result<ReadingCorrected, _> {
+        w.core.run(
+            &ReadingCorrect {
+                session: s,
+                page: at[0].page,
+                anchor: at[0].anchor,
+                text: "Satz 8".into(),
+                others: others.to_vec(),
+            },
+            None,
+        )
+    };
+    assert_eq!(correct(&at[1..3]).unwrap().same_count, 1);
+    for block in &mut confirmed[..3] {
+        block.1 = "Satz 8".into();
+    }
+    assert_eq!(shown(&w), confirmed);
+    w.undo(s);
+    assert_eq!(shown(&w), unsure);
+
+    // One of them reads otherwise by now: none is confirmed.
+    let region = only(&typeset(&w, c.course, sections[2])).region.unwrap();
+    read_by_sync(&w, at[2].page, region, &reading("Satz 5", vec![99, 40], 9));
+    let before = shown(&w);
+    assert_eq!(before[2].1, "Satz 5");
+    assert_eq!(key(&accept(&at[1..]).unwrap_err()), "error.reading_changed");
+    let gone = BlockAt {
+        page: at[1].page,
+        anchor: at[0].anchor,
+    };
+    assert_eq!(
+        key(&correct(&[at[1], gone]).unwrap_err()),
+        "error.block_not_found"
+    );
+    assert_eq!(shown(&w), before, "all of them or none");
+}
+
 /// Review of the first build: a reading that cannot be typeset could be confirmed as it is,
 /// and then exported as a broken formula.
 #[test]
@@ -512,6 +624,7 @@ fn a_reading_that_cannot_be_typeset_is_not_confirmed() {
                 page: c.page,
                 anchor: a,
                 text: r"\frac{1}{".into(),
+                others: vec![],
             },
             None,
         )
@@ -565,6 +678,7 @@ fn the_same_correction_stays_within_its_kind() {
                 page: c.page,
                 anchor: text,
                 text: "$x^2$".into(),
+                others: vec![],
             },
             None,
         )
@@ -648,6 +762,7 @@ fn accepting_settles_a_stale_block_whatever_the_other_clock_said() {
                 page: c.page,
                 anchor: b,
                 text: "y".into(),
+                others: vec![],
             },
             None,
         )
@@ -666,6 +781,7 @@ fn correct(w: &World, s: SessionId, c: &CourseCreated, anchor: StrokeId, text: &
                 page: c.page,
                 anchor,
                 text: text.into(),
+                others: vec![],
             },
             None,
         )
@@ -742,6 +858,7 @@ fn a_drawing_takes_no_text_until_it_is_read_as_something_else() {
                     page: c.page,
                     anchor: a,
                     text: text.into(),
+                    others: vec![],
                 },
                 None,
             );

@@ -32,6 +32,7 @@ import type {
   ApiEvent,
   Applied,
   Block,
+  BlockAt,
   BlockType,
   CourseSummary,
   Doc,
@@ -1127,47 +1128,55 @@ export class MockBackend implements Backend {
       };
       return doc;
     },
-    'reading.accept': ({ session, page, anchor, text }) => {
-      const block = this.#blockAt(page, anchor);
-      if (!isRead(block.block_type)) throw fail('conflict', 'error.reading_no_text');
-      const shown = sourceOf(block.content);
-      if (shown === '') throw fail('conflict', 'error.reading_missing');
-      // The person confirms what they saw, not what arrived since.
-      if (shown !== text) throw fail('conflict', 'error.reading_changed');
-      const key = correctionKey(block);
-      const before = this.#corrections.get(key);
-      return this.#applied(session, (put) =>
-        put('correction', key, {
-          ...before,
-          page,
-          text,
-          replaced: before?.replaced ?? text,
-          region: block.region ?? '',
-          at: this.#now(),
-        }),
-      );
+    'reading.accept': ({ session, page, anchor, text, others }) => {
+      const blocks = this.#decided(page, anchor, others);
+      for (const block of blocks) {
+        const shown = sourceOf(block.content);
+        if (shown === '') throw fail('conflict', 'error.reading_missing');
+        // The person confirms what they saw, not what arrived since.
+        if (shown !== text) throw fail('conflict', 'error.reading_changed');
+      }
+      return this.#applied(session, (put) => {
+        for (const block of blocks) {
+          const key = correctionKey(block);
+          const before = this.#corrections.get(key);
+          put('correction', key, {
+            ...before,
+            page: block.page,
+            text,
+            replaced: before?.replaced ?? text,
+            region: block.region ?? '',
+            at: this.#now(),
+          });
+        }
+      });
     },
-    'reading.correct': ({ session, page, anchor, text }) => {
+    'reading.correct': ({ session, page, anchor, text, others }) => {
       const s = this.#session(session);
       if (new TextEncoder().encode(text).length > READING_TEXT_MAX) {
         throw fail('bad_request', 'error.reading_too_long');
       }
       const block = this.#blockAt(page, anchor);
-      if (!isRead(block.block_type)) throw fail('conflict', 'error.reading_no_text');
+      const blocks = this.#decided(page, anchor, others);
+      const formula = block.block_type === 'math';
+      if (blocks.some((b) => (b.block_type === 'math') !== formula)) {
+        throw fail('conflict', 'error.reading_changed');
+      }
       if (isBlank(block.block_type, text)) throw fail('bad_request', 'error.reading_empty');
       const replaced = this.#replacedBy(block);
-      const key = correctionKey(block);
-      const before = this.#corrections.get(key);
-      this.#tx(session, true, (put) =>
-        put('correction', key, {
-          ...before,
-          page,
-          text,
-          replaced,
-          region: block.region ?? '',
-          at: this.#now(),
-        }),
-      );
+      this.#tx(session, true, (put) => {
+        for (const b of blocks) {
+          const key = correctionKey(b);
+          put('correction', key, {
+            ...this.#corrections.get(key),
+            page: b.page,
+            text,
+            replaced: this.#replacedBy(b),
+            region: b.region ?? '',
+            at: this.#now(),
+          });
+        }
+      });
       const same = replaced === text ? [] : this.#sameReadings(block, replaced);
       return { same_count: same.length, undo: undoState(s) };
     },
@@ -1592,6 +1601,17 @@ export class MockBackend implements Backend {
       : undefined;
     if (!block) throw fail('not_found', 'error.block_not_found');
     return block;
+  }
+
+  /** The blocks a decision is for, each of them once. */
+  #decided(page: DocId, anchor: StrokeId, others: readonly BlockAt[] = []): Block[] {
+    const blocks = new Map<string, Block>();
+    for (const at of [{ page, anchor }, ...others]) {
+      const block = this.#blockAt(at.page, at.anchor);
+      if (!isRead(block.block_type)) throw fail('conflict', 'error.reading_no_text');
+      blocks.set(correctionKey(block), block);
+    }
+    return [...blocks.values()];
   }
 
   /** The source a correction of `block` replaces: what the model read there. */

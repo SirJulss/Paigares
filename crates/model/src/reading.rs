@@ -427,6 +427,16 @@ impl Correction {
 // Operations: readings
 // ---------------------------------------------------------------------------------------------
 
+/// One block, as a command names it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct BlockAt {
+    /// The page.
+    pub page: DocId,
+    /// The block: its smallest member stroke, as in [`ReadingAccept`].
+    pub anchor: StrokeId,
+}
+
 /// Confirms the reading a block shows (Übernehmen): stores it as a `reading` correction with the
 /// shown text, so the block counts as confirmed and exports as typeset text. One undo step.
 ///
@@ -451,6 +461,11 @@ pub struct ReadingAccept {
     pub anchor: StrokeId,
     /// The source text the block showed ([`crate::ast::Content::source`]).
     pub text: String,
+    /// More blocks the same decision is for, with it in one undo step: an entry of "Zu prüfen"
+    /// stands for every block that shows the same reading. All of them or none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<BlockAt>>", optional))]
+    pub others: Vec<BlockAt>,
 }
 
 /// Corrects the reading of a block: by picking an alternative or after "LaTeX bearbeiten". The
@@ -458,7 +473,9 @@ pub struct ReadingAccept {
 ///
 /// Errors: `not_found` `error.block_not_found` as for [`ReadingAccept`]; `bad_request`
 /// `error.reading_too_long` above [`READING_TEXT_MAX`] bytes, `error.reading_empty` for a text
-/// that shows nothing; `conflict` `error.reading_no_text` as for [`ReadingAccept`].
+/// that shows nothing; `conflict` `error.reading_no_text` as for [`ReadingAccept`], and
+/// `error.reading_changed` when one of `others` is of another kind than the block by now, so
+/// that a text never lands in a formula.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ReadingCorrect {
@@ -470,13 +487,19 @@ pub struct ReadingCorrect {
     pub anchor: StrokeId,
     /// The corrected text.
     pub text: String,
+    /// More blocks the same decision is for, with it in one undo step: an entry of "Zu prüfen"
+    /// stands for every block that shows the same reading. All of them or none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<BlockAt>>", optional))]
+    pub others: Vec<BlockAt>,
 }
 
 /// What `reading.correct` did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub struct ReadingCorrected {
-    /// Other blocks of the course that show the reading this correction replaced: the UI offers
+    /// Blocks of the course beside the corrected ones that show the reading this correction
+    /// replaced: the UI offers
     /// "Auch die {count} gleichen Lesarten im Kurs korrigieren" when it is above 0.
     pub same_count: u32,
     /// The session's undo state.
@@ -912,6 +935,7 @@ mod tests {
             page: DocId(Id::from_u128(3)),
             anchor: stroke(1),
             text: "x^2".to_owned(),
+            others: vec![],
         };
         assert_eq!(
             serde_json::to_value(&accept).unwrap(),

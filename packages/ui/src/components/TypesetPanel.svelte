@@ -44,6 +44,7 @@
   import {
     BackendError,
     type Block,
+    type BlockAt,
     type BlockType,
     type Doc,
     type DocId,
@@ -719,11 +720,17 @@
     announce(text);
   }
 
+  /** The blocks an entry stands for besides `b`, as a command names them. */
+  function othersOf(b: Block, same: readonly Block[]): BlockAt[] {
+    return same.flatMap((x) => {
+      const anchor = anchorOf(x);
+      return x === b || !anchor ? [] : [{ page: x.page, anchor }];
+    });
+  }
+
   /**
-   * Saves `text` as the reading of `b`, and of the identical readings its entry stands for:
-   * with the core's one step for the same mistake when these are all the course has, else one by
-   * one, so nothing changes that the entry did not show. Answers what to say when it failed,
-   * with the pen up.
+   * Saves `text` as the reading of `b`, and of the identical readings its entry stands for: all
+   * of them in one undo step, or none. Answers what to say when it failed, with the pen up.
    */
   async function correct(
     b: Block,
@@ -734,47 +741,31 @@
     const id = idOf(b);
     if (!anchor || busy.has(id)) return undefined;
     busy.add(id);
-    const rest = same.filter((x) => x !== b);
-    const save = async (of: Block, at: StrokeId) => {
+    const others = othersOf(b, same);
+    const since = performance.now();
+    try {
       const done = await command(() =>
-        app.core.call('reading.correct', { session: app.session, page: of.page, anchor: at, text }),
+        app.core.call('reading.correct', {
+          session: app.session,
+          page: b.page,
+          anchor,
+          text,
+          others,
+        }),
       );
       await gate.up();
       app.noteUndo(done.undo);
-      return done.same_count;
-    };
-    const since = performance.now();
-    let saved = 0;
-    try {
-      let others = await save(b, anchor);
-      saved = 1;
-      if (rest.length > 0 && others === rest.length) {
-        const done = await command(() =>
-          app.core.call('reading.correct_same', { session: app.session, page: b.page, anchor }),
-        );
-        await gate.up();
-        app.noteUndo(done.undo);
-        saved += done.count;
-        others = 0;
-      } else {
-        for (const of of rest) {
-          const at = anchorOf(of);
-          if (!at) continue;
-          others = await save(of, at);
-          saved += 1;
-        }
-      }
       drafts.drop(id);
       // Another block may be open by now: the offer belongs to this one.
       if (openId === id) {
-        offer = others > 0 ? { id, count: others, page: b.page, anchor } : undefined;
+        offer =
+          done.same_count > 0 ? { id, count: done.same_count, page: b.page, anchor } : undefined;
       }
-      settle(b, same, 'corrected', saved);
+      settle(b, same, 'corrected', 1 + others.length);
       await reload();
       await showAnswer(since);
       return undefined;
     } catch (error) {
-      if (saved > 0) await reload();
       await gate.up();
       return correctionError(error);
     } finally {
@@ -807,31 +798,31 @@
     if (error && draft) draft.error = error;
   }
 
-  /** "Stimmt so": the shown reading is right, for every handwriting the entry stands for. */
+  /**
+   * "Stimmt so": the shown reading is right, for every handwriting the entry stands for, in one
+   * undo step.
+   */
   async function accept(b: Block, same: readonly Block[]) {
+    const anchor = anchorOf(b);
     const id = idOf(b);
-    if (settling(id)) return;
+    if (!anchor || settling(id)) return;
     busy.add(id);
+    const others = othersOf(b, same);
     const since = performance.now();
     let failure: string | undefined;
-    let count = 0;
     try {
-      for (const of of same.length > 0 ? same : [b]) {
-        const anchor = anchorOf(of);
-        if (!anchor) continue;
-        const done = await command(() =>
-          app.core.call('reading.accept', {
-            session: app.session,
-            page: of.page,
-            anchor,
-            text: sourceOf(of.content),
-          }),
-        );
-        await gate.up();
-        app.noteUndo(done.undo);
-        count += 1;
-      }
-      settle(b, same, 'accepted', count);
+      const done = await command(() =>
+        app.core.call('reading.accept', {
+          session: app.session,
+          page: b.page,
+          anchor,
+          text: sourceOf(b.content),
+          others,
+        }),
+      );
+      await gate.up();
+      app.noteUndo(done.undo);
+      settle(b, same, 'accepted', 1 + others.length);
     } catch (error) {
       // A reading that arrived since is never confirmed unseen: show it, say so.
       failure = correctionError(error);
@@ -1012,7 +1003,10 @@
     if (cannotReadHere(reader)) return { text: m.reader_not_here() };
     switch (reader?.state) {
       case 'off':
-        return { text: m.typeset_no_reader(), action: 'typeset.settings' };
+        return {
+          text: app.prefs?.reader === 'off' ? m.typeset_reader_off() : m.typeset_no_reader(),
+          action: 'typeset.settings',
+        };
       case 'no_model':
         if (manual) return { text: m.typeset_model_manual(), action: 'reader.copyCommand' };
         // The last download ended early: why, and the same button goes on where it stopped.

@@ -507,10 +507,18 @@ fn best_reading<'a>(
 }
 
 /// Up to [`ALTS_MAX`] alternatives, best first, without the shown text and without repeats.
-fn alternatives(shown: &str, candidates: impl IntoIterator<Item = Alt>) -> Vec<Alt> {
+fn alternatives(
+    block_type: BlockType,
+    shown: &str,
+    candidates: impl IntoIterator<Item = Alt>,
+) -> Vec<Alt> {
     let mut out: Vec<Alt> = Vec::new();
     for alt in candidates {
-        if alt.text != shown && !out.iter().any(|a| a.text == alt.text) {
+        // One that shows nothing could be tapped and then not be saved.
+        if alt.text != shown
+            && !out.iter().any(|a| a.text == alt.text)
+            && !blank(block_type, &alt.text)
+        {
             out.push(alt);
         }
         if out.len() == ALTS_MAX {
@@ -749,7 +757,7 @@ fn block_of(
                 .chain(r.alts.iter().cloned())
             })
             .collect::<Vec<_>>();
-        block.alts = alternatives(text, candidates);
+        block.alts = alternatives(block_type, text, candidates);
         return Assembled {
             block,
             machine,
@@ -778,8 +786,9 @@ fn block_of(
         at: r.at,
         corrected: false,
     });
-    block.alts = alternatives(&r.text, r.alts.iter().cloned());
-    if r.text.trim().is_empty() {
+    block.alts = alternatives(block_type, &r.text, r.alts.iter().cloned());
+    if blank(block_type, &r.text) {
+        // White space or an empty formula (`$ $`): it would leave a gap where the ink was.
         block.status = BlockStatus::Unreadable;
     } else if let Some(content) = content_of(block_type, &r.text) {
         block.content = content;

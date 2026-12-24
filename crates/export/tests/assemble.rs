@@ -269,6 +269,20 @@ fn a_blank_correction_leaves_the_block_as_ink() {
     assert!(blank(BlockType::Code, "\n\n"));
 }
 
+/// Regression (issue 110): an empty formula of the model was set, and the line was a gap in the
+/// Reinschrift and in the PDF.
+#[test]
+fn a_blank_reading_leaves_the_block_as_ink() {
+    let strokes = vec![stroke(1, 100.0)];
+    let hash = region(&strokes, &ids(&strokes), BlockType::Paragraph);
+    for text in ["", " \n", "$$", "$ $ "] {
+        let read = (hash, reading(text, "a", T0, vec![99]));
+        let b = blocks(&strokes, &[read], &[]);
+        assert_eq!(b[0].status, BlockStatus::Unreadable, "{text:?}");
+        assert_eq!(exported(&b[0]), Content::Ink, "{text:?}");
+    }
+}
+
 #[test]
 fn a_type_correction_reads_the_block_as_a_formula() {
     let strokes = vec![stroke(1, 100.0), stroke(2, 100.0)];

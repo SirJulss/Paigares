@@ -420,6 +420,20 @@ export type Block = {
 };
 
 /**
+ * One block, as a command names it.
+ */
+export type BlockAt = {
+  /**
+   * The page.
+   */
+  page: DocId;
+  /**
+   * The block: its smallest member stroke, as in [`ReadingAccept`].
+   */
+  anchor: StrokeId;
+};
+
+/**
  * Where a block stands between ink and typeset text.
  */
 export type BlockStatus =
@@ -2721,6 +2735,11 @@ export type ReadingAccept = {
    * The source text the block showed ([`crate::ast::Content::source`]).
    */
   text: string;
+  /**
+   * More blocks the same decision is for, with it in one undo step: an entry of "Zu prüfen"
+   * stands for every block that shows the same reading. All of them or none.
+   */
+  others?: Array<BlockAt>;
 };
 
 /**
@@ -2729,7 +2748,9 @@ export type ReadingAccept = {
  *
  * Errors: `not_found` `error.block_not_found` as for [`ReadingAccept`]; `bad_request`
  * `error.reading_too_long` above [`READING_TEXT_MAX`] bytes, `error.reading_empty` for a text
- * that shows nothing; `conflict` `error.reading_no_text` as for [`ReadingAccept`].
+ * that shows nothing; `conflict` `error.reading_no_text` as for [`ReadingAccept`], and
+ * `error.reading_changed` when one of `others` is of another kind than the block by now, so
+ * that a text never lands in a formula.
  */
 export type ReadingCorrect = {
   /**
@@ -2748,6 +2769,11 @@ export type ReadingCorrect = {
    * The corrected text.
    */
   text: string;
+  /**
+   * More blocks the same decision is for, with it in one undo step: an entry of "Zu prüfen"
+   * stands for every block that shows the same reading. All of them or none.
+   */
+  others?: Array<BlockAt>;
 };
 
 /**
@@ -2776,7 +2802,8 @@ export type ReadingCorrectSame = {
  */
 export type ReadingCorrected = {
   /**
-   * Other blocks of the course that show the reading this correction replaced: the UI offers
+   * Blocks of the course beside the corrected ones that show the reading this correction
+   * replaced: the UI offers
    * "Auch die {count} gleichen Lesarten im Kurs korrigieren" when it is above 0.
    */
   same_count: number;

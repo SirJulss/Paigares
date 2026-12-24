@@ -87,12 +87,14 @@ fn requests(w: &World) -> Vec<(&'static str, Value)> {
             page: c.page,
             anchor,
             text: r"\frac{1}{3}".into(),
+            others: vec![],
         }),
         entry(&ReadingCorrect {
             session: s,
             page: c.page,
             anchor,
             text: r"\frac{1}{2}".into(),
+            others: vec![],
         }),
         entry(&ReadingCorrectSame {
             session: s,
