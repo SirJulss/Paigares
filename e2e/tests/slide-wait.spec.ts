@@ -102,7 +102,7 @@ for (const scheme of ['light', 'dark'] as const) {
 
     // The home server does not have the file either: nothing is promised.
     await away(page, 'error.blob_not_on_server');
-    await expect(note).toContainText('Der Heimserver hat die PDF dieser Folie noch nicht.', {
+    await expect(note).toContainText('Der Heimserver hat die PDF dieser Folie nicht.', {
       timeout: 40_000,
     });
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/slide-wait-not-on-server-${scheme}.png` });
@@ -157,7 +157,7 @@ test.describe('on a phone', () => {
     const notes = page.locator('.slide-note');
     await expect(notes).toHaveCount(2, { timeout: 10_000 });
     for (const note of await notes.all()) {
-      await expect(note).toHaveText(/^Der Heimserver hat die PDF dieser Folie noch nicht\./);
+      await expect(note).toHaveText(/^Der Heimserver hat die PDF dieser Folie nicht\./);
       // Its letters are on the screen, not only in the page's source.
       expect(sum(await darkest(page, await boxOf(note)))).toBeLessThan(450);
     }
