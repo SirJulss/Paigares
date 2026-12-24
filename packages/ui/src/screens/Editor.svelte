@@ -151,6 +151,7 @@
   let pages: Pages | undefined = $state.raw();
   /** The pictures of this editor's slides; their PDFs close with the editor. */
   /** Why the PDF of a slide is not on this device, by blob; empty when every file is here. */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping; `slideNote` is what is rendered
   const slideWaits = new Map<string, SlideWait>();
   const slides = slidePictures(undefined, undefined, (blob, why) => {
     if (slideWaits.get(blob) === why) return;
