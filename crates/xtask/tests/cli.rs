@@ -9,19 +9,16 @@ fn xtask(args: &[&str]) -> std::process::Output {
         .expect("xtask runs")
 }
 
-/// Regression: the stubs exited 0, so `cargo xtask licenses` in CI would have passed without
+/// Regression: the stubs exited 0, so a CI step that called one would have passed without
 /// checking anything.
 #[test]
 fn milestone_m1_tasks_fail_until_they_exist() {
-    for args in [&["licenses"][..], &["sprite"]] {
-        let out = xtask(args);
-        assert_eq!(out.status.code(), Some(2), "{args:?}");
-        assert_eq!(
-            String::from_utf8_lossy(&out.stderr).trim(),
-            "not implemented yet (milestone M1)",
-            "{args:?}"
-        );
-    }
+    let out = xtask(&["sprite"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr).trim(),
+        "not implemented yet (milestone M1)"
+    );
 }
 
 #[test]
@@ -51,4 +48,15 @@ fn codegen_rejects_unknown_arguments() {
     let out = xtask(&["codegen", "--frobnicate"]);
     assert!(!out.status.success());
     assert_ne!(out.status.code(), Some(0));
+}
+
+/// `licenses --strict` without `--check` would write the file and pass: a usage error instead.
+/// The real check needs the sources of every crate and is a step of its own in pr-fast.
+#[test]
+fn licenses_takes_strict_only_with_check() {
+    for args in [&["licenses", "--strict"][..], &["licenses", "--frobnicate"]] {
+        let out = xtask(args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(out.stdout.is_empty(), "{args:?}");
+    }
 }

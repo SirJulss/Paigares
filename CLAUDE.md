@@ -29,6 +29,7 @@ Rules for agents working in this repository. Paigares 1.0 is a pen-first, offlin
 | `tools/` | `behave-audit`, and from M0 and M1 `latency`, `devicecheck`, `beauty-shots` v2, `synth` |
 | `lab/`, `deploy/`, `fuzz/` | Nightly lab on R7; compose, image and server config; cargo-fuzz targets |
 | `spikes/` | Code of finished spikes, kept as a record; never built, linted or shipped |
+| `licenses/` | What `cargo xtask licenses` cannot read from a manifest: ported code, fonts, the npm packages in the UI, licence texts |
 | `models/manifest.toml` | Models and llama-server runtimes, pinned by hash, with licences |
 | `docs/plan.md` | The plan (German) |
 | `docs/design/` | The drafts, their two reviews and the research reports; history, never edited |
@@ -113,7 +114,7 @@ Read `.ux-profile.md` before any UI work; its exceptions (trash is not destructi
 - PDF text font: NewCM10-Book (GUST Font License), not NewCM10-Regular (GPL-3.0 with font exception). CI downloads it from CTAN, pinned by SHA-256. If Book turns out not to be under GUST, the PDF uses Libertinus Serif (OFL).
 - Nothing GPL or LGPL in a bundle: no CeTZ, no AppImage; TeX Live only in the optional `latexd` container. rustls uses `rustls-platform-verifier`, never `webpki-roots`.
 - Model weights trained on non-commercial data are never bundled or mirrored; they are an opt-in download behind a licence notice (ADR-0013).
-- `cargo deny check`, the npm licence script and `cargo xtask licenses` (from M1, also for fonts and the model manifest; until then it exits with code 2) are the gate. Ported code keeps its notice (`THIRD_PARTY_NOTICES.md`).
+- `cargo deny check`, the npm licence script and `cargo xtask licenses` (crates, npm packages, fonts, ported code, data inside crates, the model manifest) are the gate. `cargo xtask licenses` also writes `THIRD_PARTY_NOTICES.md`, which every package carries; never edit that file by hand. Ported code, fonts and data that no manifest names get an entry in `licenses/extra.toml`, a new npm package in the UI a line in `licenses/npm.json`. A licence the owner has not decided on is `pending` there: pull requests pass, a release does not.
 
 ## 7. Language and privacy
 
@@ -131,6 +132,7 @@ cargo fmt --all --check
 cargo xtask themes --check          # theme tokens and the contrast gate
 cargo deny check                    # licences, advisories, bans, sources
 pnpm install
+cargo xtask licenses                # writes THIRD_PARTY_NOTICES.md (--check compares); run it after a dependency change
 pnpm run build && pnpm run test     # the Svelte UI and its packages, Vitest
 pnpm run check && pnpm run lint     # svelte-check and tsc; ESLint and Prettier
 pnpm run i18n:check                 # German and English key parity, glossary

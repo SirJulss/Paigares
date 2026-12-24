@@ -8,6 +8,9 @@
 # compiled into paigares-recognize (include_str!)
 !models/manifest.toml
 !deploy/healthcheck.sh
+# the notices the image carries
+!LICENSE
+!THIRD_PARTY_NOTICES.md
 crates/app/gen/
 **/target/
 **/node_modules/

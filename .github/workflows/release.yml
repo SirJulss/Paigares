@@ -144,6 +144,17 @@ jobs:
           tool: cargo-deny@0.22.3
           fallback: none
 
+      # The notices name the npm packages in the UI, with the licence texts from node_modules.
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - name: JavaScript dependencies
+        run: pnpm install --frozen-lockfile
+
       - name: Owner decisions are made (licences, themes, notices)
         run: bash .github/scripts/release-gates.sh
 

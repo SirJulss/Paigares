@@ -1,0 +1,17 @@
+{
+  "about": "The npm packages whose code or files end up in the built UI, and what for. The build of packages/ui fails when it bundles one that is missing here (vite-plugins.ts, bundledPackages); cargo xtask licenses puts each with its licence text into THIRD_PARTY_NOTICES.md.",
+  "bundled": {
+    "@fontsource-variable/atkinson-hyperlegible-mono": "the code font",
+    "@fontsource-variable/atkinson-hyperlegible-next": "the UI font",
+    "@inlang/paraglide-js": "the runtime it writes next to the compiled messages (packages/i18n/paraglide)",
+    "@noble/hashes": "BLAKE3 for the files the UI sends to the core",
+    "@tauri-apps/api": "calls from the UI to the app",
+    "clsx": "class names, used by Svelte",
+    "esm-env": "build flags, used by Svelte",
+    "katex": "formulas of the Reinschrift, with their fonts",
+    "lucide-static": "the icons named in packages/ui/src/actions/icons.ts, inlined at build time",
+    "pdfjs-dist": "reads and draws imported PDFs",
+    "svelte": "the runtime of the UI",
+    "vite": "its helper that loads parts of the UI on demand"
+  }
+}

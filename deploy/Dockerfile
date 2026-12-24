@@ -60,6 +60,8 @@ RUN set -eux; \
 
 COPY --from=build /out/paigares /usr/local/bin/paigares
 COPY --chmod=0755 deploy/healthcheck.sh /usr/local/bin/paigares-healthcheck
+# The licences of the binary ask for their notices in every copy.
+COPY --chmod=0644 LICENSE THIRD_PARTY_NOTICES.md /usr/share/doc/paigares/
 
 USER 10001:10001
 WORKDIR /data

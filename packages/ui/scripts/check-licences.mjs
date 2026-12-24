@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // @ts-check
-// Licence gate for the JavaScript that ships: the production dependencies of the UI and of the
-// preview it will load. Development tools (Vite, Playwright, axe-core) are not bundled and are
-// not checked here; cargo-deny covers the Rust side with the same list (deny.toml).
+// Licence gate for the JavaScript that ships: the production dependencies of the UI and of every
+// workspace package it uses. Development tools (Playwright, axe-core) are not bundled and are not
+// checked here; cargo-deny covers the Rust side with the same list (deny.toml). What the build
+// takes from a development dependency (the Lucide icons) is in licenses/npm.json, which
+// `cargo xtask licenses` checks.
 //
 //   node scripts/check-licences.mjs     exit 1 when a shipped package has another licence
 
@@ -27,7 +29,8 @@ const ALLOWED = new Set([
 /** Named exceptions, package name to its exact licence field. None ships in the UI today. */
 const EXCEPTIONS = new Map(/** @type {[string, string][]} */ ([]));
 
-const PACKAGES = ['@paigares/ui', '@paigares/preview'];
+/** The three dots are for the workspace packages below: pdf.js, for one, comes through ink. */
+const PACKAGES = ['@paigares/ui...'];
 
 /** @param {string} licence */
 function allowed(licence) {

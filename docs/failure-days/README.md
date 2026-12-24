@@ -17,7 +17,7 @@ The plan's minimum is: kill while saving, a full disk, a broken SQLite page, pac
 
 ## The same day
 
-- A dependency and licence audit with `engineering:tech-debt` (`cargo deny check`, the npm licence script, `cargo xtask licenses` from M1).
+- A dependency and licence audit with `engineering:tech-debt` (`cargo deny check`, the npm licence script, `cargo xtask licenses`).
 - A look at the mutation-testing report (`model`, `core` and `sync` must stay ≥ 80 %).
 
 ## Report template

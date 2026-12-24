@@ -40,6 +40,10 @@
     "shortDescription": "Lecture notes by pen, typeset in LaTeX",
     "longDescription": "A notebook for computer science lectures and their maths. You write with a pen; Paigares keeps every stroke and derives a typeset LaTeX view from it. Notes stay on your devices and sync through your own home server.",
     "copyright": "MIT License",
+    "resources": {
+      "../../LICENSE": "LICENSE",
+      "../../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md"
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

@@ -4,11 +4,13 @@
 //!   `packages/design/generated/themes.{css,json}`; `--check` compares instead of writing.
 //! - `codegen`: writes the TypeScript of the API contract (`crates/model`, ts-rs and the `api!`
 //!   list) to `packages/api/src/generated/`; `--check` fails while those files are stale.
-//! - `licenses`, `sprite`: arrive in milestone M1. Until then they fail with exit code 2, so a CI
-//!   step that calls one can never pass by accident; each joins pr-fast together with its
-//!   implementation.
+//! - `licenses`: checks the licence of everything we ship and writes `THIRD_PARTY_NOTICES.md`;
+//!   `--check` compares instead of writing (exit code 3: only out of date).
+//! - `sprite`: arrives in milestone M1. Until then it fails with exit code 2, so a CI step that
+//!   calls it can never pass by accident; it joins pr-fast together with its implementation.
 
 mod codegen;
+mod licenses;
 mod themes;
 
 use std::path::PathBuf;
@@ -48,10 +50,15 @@ enum Task {
         #[arg(long)]
         check: bool,
     },
-    /// Licence report for bundled fonts, the model manifest and npm packages (milestone M1).
+    /// Check the licence of everything we ship and write THIRD_PARTY_NOTICES.md (needs
+    /// `pnpm install`).
     Licenses {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true, hide = true)]
-        args: Vec<String>,
+        /// Write nothing; exit with 3 when the file is out of date, with 1 on a licence problem.
+        #[arg(long)]
+        check: bool,
+        /// With --check: also fail while the owner has to decide about a component.
+        #[arg(long, requires = "check")]
+        strict: bool,
     },
     /// Build the Lucide icon sprite (milestone M1).
     Sprite {
@@ -62,6 +69,10 @@ enum Task {
 
 /// Exit code of a task that does not exist yet: a gate that cannot check anything must fail.
 const NOT_IMPLEMENTED: u8 = 2;
+
+/// Exit code of `licenses --check` when every licence is fine and only the file is out of date: a
+/// pull request may pass with that (Dependabot cannot run the generator), a release may not.
+const STALE: u8 = 3;
 
 /// The repository root: this crate lives in `crates/xtask`.
 fn repo_root() -> PathBuf {
@@ -99,7 +110,20 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
-        Task::Licenses { .. } | Task::Sprite { .. } => {
+        Task::Licenses { check, strict } => {
+            match licenses::run(&repo_root(), &licenses::Options { check, strict }) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(licenses::Failure::Problem(e)) => {
+                    eprintln!("error: {e}");
+                    ExitCode::FAILURE
+                }
+                Err(licenses::Failure::Stale(e)) => {
+                    eprintln!("error: {e}");
+                    ExitCode::from(STALE)
+                }
+            }
+        }
+        Task::Sprite { .. } => {
             eprintln!("not implemented yet (milestone M1)");
             ExitCode::from(NOT_IMPLEMENTED)
         }
