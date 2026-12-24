@@ -133,6 +133,27 @@ fn the_project_compiles_with_pdflatex_and_lualatex() {
     }
 }
 
+/// Regression (issue 128): corrections typed with Unicode maths signs, in a formula of its own
+/// and inside a line of text, compile with both engines.
+#[test]
+fn formulas_typed_with_unicode_signs_compile() {
+    let mut bundle = common::bundle();
+    common::confirm_math(&mut bundle, "Y = ¬(A ∧ B) ∨ (x₁₀ ≤ y²) → ℝ");
+    common::confirm_math(&mut bundle, "∀n ≥ n₀: f(n) ∈ O(n²), δ: Q × Σ → Q, α ≠ β");
+    common::confirm_inline_math(&mut bundle, "Es gilt ", "w ∈ Σ* ∖ L, (255)₁₀ = (FF)₁₆", ".");
+    let p = project(&bundle);
+    let lecture = file(&p.files, "vorlesung-08.tex");
+    assert!(
+        lecture.contains(r"Y = \neg(A \land B) \lor (x_{10} \leq y^{2}) \rightarrow \mathbb{R}"),
+        "{lecture}"
+    );
+    assert!(lecture.contains(r"\(w \in \Sigma* \setminus L, (255)_{10} = (FF)_{16}\)"));
+    assert!(p.as_ink.is_empty(), "{:?}", p.as_ink);
+    for engine in ["pdflatex", "lualatex"] {
+        compiles(engine, &p.files);
+    }
+}
+
 /// The project of a lecture with nothing but this text: the course's title and the text of one
 /// block.
 fn only_text(title: &str, block: BlockType, text: &str) -> Vec<(String, Vec<u8>)> {
