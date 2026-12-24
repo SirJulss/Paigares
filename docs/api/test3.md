@@ -31,7 +31,7 @@ Readings and corrections are synced data of the page document (ADR-0011), plain 
 
 `typeset.get {course, section}` answers `Doc {course: {id, title}, section: {id, kind, number, date}, blocks}`: the blocks of the section in page order, top to bottom. The Reinschrift panel renders it with KaTeX; the exports walk the same blocks.
 
-`Block {key, page, page_number, block_type, bbox, strokes, region?, status, content, tok_conf, uncertain, alts, origin?, continues?}`:
+`Block {key, page, page_number, block_type, bbox, strokes, region?, status, content, tok_conf, uncertain, alts, origin?, continues?, lead?, code?}`:
 
 | Field | Meaning |
 | --- | --- |
@@ -45,6 +45,10 @@ Readings and corrections are synced data of the page document (ADR-0011), plain 
 | `alts` | Up to 3 alternatives `{text, conf}`, best first |
 | `origin` | `{model?, at, corrected}`: where the shown text comes from |
 | `continues` | `true` when this handwritten line goes on with the paragraph of the block before it; absent otherwise. Every handwritten line is a block of its own, so the reader reads line by line; the panel and the writers set a line with `continues` and the block before it as one paragraph, joined by a space, as long as both are text and export as typeset (`paigares_export::assemble::flows_on`). A line that is still ink keeps its place between the text |
+| `lead` | How many code units at the start of the block's first formula are the number of a task ("2", "13)") and no part of the formula; absent without one. The panel and the writers set it apart: "2   f(x)", never "2f(x)". The source keeps it, so a correction edits it too |
+| `code` | This line of text reads as program code, indented this many steps; absent for other text. It is set in the code font, one line per handwritten line |
+
+**Order and arrangement** (`paigares_export::arrange`, one rule for the panel and both writers): the blocks come page by page, top to bottom. A number that stands alone comes before what it numbers, also when that is taller and starts above it. A number at the start of a line is a task number when the numbers of the lecture count up with it (1, 2, 3) or a parenthesis closes it; before a formula it must also stand apart in the ink, else it stays a factor. In the exports a task number hangs at the left of its item with everything below it that is indented; formulas side by side stay on one line, steps of a calculation are aligned at their relation sign, and lines of code become one listing, indented by their braces or by where they start. No block changes its type, its strokes or its region for this, so nothing is read again.
 
 The source text of a block is the LaTeX of a formula, or for text the pieces in order with inline formulas in `$…$`; a correction edits it.
 

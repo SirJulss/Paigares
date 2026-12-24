@@ -15,7 +15,8 @@ use paigares_model::BlockType;
 use paigares_model::ast::{Block, Content, Inline};
 use paigares_model::ops::PageRect;
 
-use crate::assemble::{exported, flows_on};
+use crate::arrange::{Group, Placed, Set, arrange, body, formula, groups, steps};
+use crate::assemble::exported;
 use crate::bundle::{Bundle, Words};
 use paigares_model::CancelToken;
 
@@ -105,6 +106,72 @@ fn inlines(pieces: &[Inline]) -> Option<String> {
     }
     Some(out)
 }
+
+/// A formula in the running line, in display style.
+fn beside(tex: &str) -> Option<String> {
+    let code = conv::convert(&format!(r"\displaystyle {tex}"), false).ok()?;
+    Some(format!("${}$", code.trim()))
+}
+
+/// A group of blocks as one piece of markup (`crate::arrange`), without its number; `None` when a
+/// part of it goes in as ink and each block has to be set on its own. One piece per block where
+/// the blocks are pieces of a line or a paragraph, else one for all.
+fn together(
+    blocks: &[Placed],
+    group: &Group,
+    words: Words,
+    counter: &mut u32,
+) -> Option<Vec<String>> {
+    let members = &blocks[group.members.clone()];
+    match &group.set {
+        Set::Lines | Set::Row => {
+            let in_line = group.label.is_some() || group.set == Set::Row;
+            let set = |p: &Placed| match body(p) {
+                Content::Math { tex, .. } if in_line => beside(&tex),
+                c => typeset(&p.block, &c, words, counter),
+            };
+            members.iter().map(set).collect()
+        }
+        Set::Steps => {
+            let rows: Option<Vec<String>> = members.iter().map(|p| formula(&body(p))).collect();
+            let rows = rows?;
+            let rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+            let code = conv::convert(&steps(&rows)?, true).ok()?;
+            Some(vec![format!("$ {code} $")])
+        }
+        Set::Code(code) => Some(vec![format!(
+            "#raw({}, block: {})",
+            typst_str(code),
+            members.len() > 1
+        )]),
+    }
+}
+
+/// How the markup of a group with a number, or inside an item, begins and ends: the number
+/// hangs in the margin of its item, and everything below it starts where its text does.
+fn frame(group: &Group) -> (String, &'static str) {
+    if let Some(label) = &group.label {
+        let running = match &group.set {
+            Set::Lines | Set::Row => true,
+            Set::Steps => false,
+            Set::Code(_) => group.members.len() == 1,
+        };
+        let name = if running { "pgline" } else { "pgitem" };
+        (format!("#{name}({})[", typst_str(label)), "]")
+    } else if group.inside {
+        ("#pginside[".to_owned(), "]")
+    } else {
+        (String::new(), "")
+    }
+}
+
+/// Numbered items for [`frame`].
+const ITEMS: &str = "\
+#let pgin(body) = { show math.equation.where(block: true): set align(start); body }
+#let pgline(n, body) = par(hanging-indent: 2em, [#box(width: 2em, n)#body])
+#let pgitem(n, body) = grid(columns: (2em, 1fr), n, pgin(body))
+#let pginside(body) = pad(left: 2em, pgin(body))
+";
 
 /// The markup of one block, `None` when it must go in as ink instead.
 fn typeset(block: &Block, content: &Content, words: Words, counter: &mut u32) -> Option<String> {
@@ -204,6 +271,7 @@ pub fn study_source(bundle: &Bundle, force_ink: &BTreeSet<usize>) -> StudySource
          #show raw.where(block: true): block.with(fill: luma(246), inset: 0.6em, width: 100%)\n",
     );
     main.push_str(conv::PRELUDE);
+    main.push_str(ITEMS);
     main.push('\n');
     let _ = writeln!(
         main,
@@ -212,80 +280,118 @@ pub fn study_source(bundle: &Bundle, force_ink: &BTreeSet<usize>) -> StudySource
         typst_str(&words.date(doc.section.date))
     );
     let mut counter = 0u32;
-    // The block before this one, when it was set as text: a line may go on with it.
-    let mut above: Option<&Block> = None;
-    for (i, block) in doc.blocks.iter().enumerate() {
-        let content = exported(block);
-        let typeset_text = if force_ink.contains(&i) {
+    let blocks = arrange(&doc.blocks);
+    for group in groups(&blocks, |p| force_ink.contains(&p.at)) {
+        let (open, close) = frame(&group);
+        let members = &blocks[group.members.clone()];
+        let before = counter;
+        let text = if members.iter().any(|p| force_ink.contains(&p.at)) {
             None
         } else {
-            typeset(block, &content, words, &mut counter)
+            together(&blocks, &group, words, &mut counter)
         };
-        // A handwritten line that goes on with the paragraph above it: one line break, which
-        // Typst sets as a space, instead of the blank line that starts a paragraph.
-        if typeset_text.is_some() && above.is_some_and(|above| flows_on(above, block)) {
-            src.main.pop();
-        }
-        above = typeset_text.is_some().then_some(block);
-        let start = src.main.len();
-        if typeset_text.is_none() && matches!(content, Content::Math { .. } | Content::Text { .. })
-        {
-            src.as_ink.push(i);
-        }
-        match (typeset_text, &content) {
-            (Some(text), _) => src.main.push_str(&text),
-            (None, Content::Slide { background }) => {
-                let w = mm(background.rect.w, background.rect.h);
-                let h = w * background.rect.h / background.rect.w.max(1.0);
-                match bundle.slides.get(&(background.blob, background.page)) {
-                    Some(bytes) => {
-                        let file = format!("slides/{i}.svg");
-                        let picture = format!("{i}.{}", picture::extension(bytes));
-                        src.files.push((format!("slides/{picture}"), bytes.clone()));
-                        src.files.push((
-                            file.clone(),
-                            slide_svg(&picture, background.rect).into_bytes(),
-                        ));
-                        let _ = write!(src.main, "#image({}, width: {w:.1}mm)", typst_str(&file));
-                    }
-                    None => {
-                        let label = format!("{} {}", words.slide(), background.page);
-                        let _ = write!(
-                            src.main,
-                            "#rect(width: {w:.1}mm, height: {h:.1}mm, stroke: 0.5pt + luma(170))[#align(center + horizon)[#text(fill: luma(110))[#{}]]]",
-                            typst_str(&label)
-                        );
-                    }
+        src.main.push_str(&open);
+        if let Some(pieces) = text {
+            for (n, piece) in pieces.iter().enumerate() {
+                if n > 0 {
+                    // Typst sets one line break as a space: the lines stay one paragraph.
+                    let row = group.set == Set::Row;
+                    src.main.push_str(if row { " #h(2em) " } else { "\n" });
                 }
+                let start = src.main.len();
+                src.main.push_str(piece);
+                let range = start..src.main.len();
+                // One piece per block, or one for all of them.
+                let of = if pieces.len() == members.len() {
+                    &members[n..=n]
+                } else {
+                    members
+                };
+                src.blocks.extend(of.iter().map(|p| (range.clone(), p.at)));
             }
-            (None, _) => {
-                let lines: Vec<ink::InkLine> = bundle.lines(block).into_iter().cloned().collect();
-                if !lines.is_empty() {
-                    let frame = ink::frame(block.bbox);
-                    let file = format!("ink/{i}.svg");
-                    src.files
-                        .push((file.clone(), ink::svg(&lines, frame).into_bytes()));
-                    let _ = write!(
-                        src.main,
-                        "#image({}, width: {:.1}mm)",
-                        typst_str(&file),
-                        mm(frame.w, frame.h)
-                    );
-                } else if matches!(content, Content::Math { .. } | Content::Text { .. }) {
-                    // No ink to show: the source as plain text rather than nothing.
-                    let _ = write!(
-                        src.main,
-                        "#raw({}, block: true)",
-                        typst_str(&content.source())
-                    );
-                }
+        } else {
+            counter = before;
+            for p in members {
+                single(bundle, p, force_ink, &mut counter, &mut src);
             }
         }
-        let end = src.main.len();
+        src.main.push_str(close);
         src.main.push_str("\n\n");
-        src.blocks.push((start..end, i));
     }
     src
+}
+
+/// One block on its own: typeset, or as the picture of its slide or its ink.
+fn single(
+    bundle: &Bundle,
+    Placed { at, block, .. }: &Placed,
+    force_ink: &BTreeSet<usize>,
+    counter: &mut u32,
+    src: &mut StudySource,
+) {
+    let (i, words) = (*at, bundle.words);
+    let content = exported(block);
+    let typeset_text = if force_ink.contains(&i) {
+        None
+    } else {
+        typeset(block, &content, words, counter)
+    };
+    let start = src.main.len();
+    if typeset_text.is_none() && matches!(content, Content::Math { .. } | Content::Text { .. }) {
+        src.as_ink.push(i);
+    }
+    match (typeset_text, &content) {
+        (Some(text), _) => src.main.push_str(&text),
+        (None, Content::Slide { background }) => {
+            let w = mm(background.rect.w, background.rect.h);
+            let h = w * background.rect.h / background.rect.w.max(1.0);
+            match bundle.slides.get(&(background.blob, background.page)) {
+                Some(bytes) => {
+                    let file = format!("slides/{i}.svg");
+                    let picture = format!("{i}.{}", picture::extension(bytes));
+                    src.files.push((format!("slides/{picture}"), bytes.clone()));
+                    src.files.push((
+                        file.clone(),
+                        slide_svg(&picture, background.rect).into_bytes(),
+                    ));
+                    let _ = write!(src.main, "#image({}, width: {w:.1}mm)", typst_str(&file));
+                }
+                None => {
+                    let label = format!("{} {}", words.slide(), background.page);
+                    let _ = write!(
+                        src.main,
+                        "#rect(width: {w:.1}mm, height: {h:.1}mm, stroke: 0.5pt + luma(170))[#align(center + horizon)[#text(fill: luma(110))[#{}]]]",
+                        typst_str(&label)
+                    );
+                }
+            }
+        }
+        (None, _) => {
+            let lines: Vec<ink::InkLine> = bundle.lines(block).into_iter().cloned().collect();
+            if !lines.is_empty() {
+                let frame = ink::frame(block.bbox);
+                let file = format!("ink/{i}.svg");
+                src.files
+                    .push((file.clone(), ink::svg(&lines, frame).into_bytes()));
+                let _ = write!(
+                    src.main,
+                    "#image({}, width: {:.1}mm)",
+                    typst_str(&file),
+                    mm(frame.w, frame.h)
+                );
+            } else if matches!(content, Content::Math { .. } | Content::Text { .. }) {
+                // No ink to show: the source as plain text rather than nothing.
+                let _ = write!(
+                    src.main,
+                    "#raw({}, block: true)",
+                    typst_str(&content.source())
+                );
+            }
+        }
+    }
+    let end = src.main.len();
+    src.main.push_str("\n\n");
+    src.blocks.push((start..end, i));
 }
 
 /// An SVG in the shape of a slide that shows the file `picture` beside it. Typst keeps every raster

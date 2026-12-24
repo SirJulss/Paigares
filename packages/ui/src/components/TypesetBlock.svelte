@@ -369,7 +369,7 @@
     const draw = (next: Block) =>
       renderPieces(
         node,
-        contentPieces(next.content, next.status === 'uncertain' ? next.uncertain : []),
+        contentPieces(next.content, next.status === 'uncertain' ? next.uncertain : [], next.lead),
         {
           display: next.content.kind === 'math' && next.content.display,
           code: isCode(next.block_type),
@@ -515,7 +515,8 @@
   class={[
     'block',
     head,
-    { expanded, editing, selected: !flows && selected.has(block.key), ink, code: isCode(head) },
+    { expanded, editing, selected: !flows && selected.has(block.key), ink },
+    { code: isCode(head) || block.code !== undefined },
   ]}
   data-key={flows ? undefined : block.key}
   data-status={block.status}
@@ -545,7 +546,10 @@
     {:else if ink && !said}
       {@render picture(block, m.block_ink(), block.status === 'parse_error')}
     {:else if !said}
-      <span class={['typeset', head === 'heading' && 'heading']}>
+      <span
+        class={['typeset', head === 'heading' && 'heading']}
+        style:--depth={block.code || undefined}
+      >
         {#if runIn}<strong class="run-in">{runIn}.</strong>{/if}
         {#each lines as line, i (line.key)}
           {i > 0 ? ' ' : ''}<span
@@ -838,6 +842,24 @@
     font: var(--type-code);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+  }
+
+  /* A line of code that stands inside another. */
+  .code .typeset {
+    padding-inline-start: calc(var(--depth, 0) * var(--space-24));
+  }
+
+  /* A task number is no part of its formula: "2   f(x)", never "2f(x)". */
+  .reading :global(.pg-number) {
+    display: inline-block;
+    min-inline-size: var(--space-24);
+    margin-inline-end: var(--space-8);
+  }
+
+  .reading :global(.pg-number ~ .katex-display) {
+    display: inline-block;
+    max-inline-size: 100%;
+    vertical-align: middle;
   }
 
   .run-in {

@@ -268,7 +268,7 @@ describe('the pieces of a block', () => {
         { kind: 'text', inlines: [{ kind: 'text', text: 'kostet 5$ pro \\Monat' }] },
         [],
       ),
-    ).toEqual([{ math: false, text: 'kostet 5$ pro \\Monat', spans: [] }]);
+    ).toEqual([{ math: false, text: 'kostet 5$ pro \\Monat', spans: [], at: 0 }]);
   });
 
   it('move the uncertain spans of the source into each piece', () => {
@@ -282,14 +282,35 @@ describe('the pieces of a block', () => {
       ],
     };
     expect(contentPieces(content, [{ start: 2, end: 8 }])).toEqual([
-      { math: false, text: 'Ein ', spans: [{ start: 2, end: 4 }] },
-      { math: true, text: 'M', spans: [{ start: 0, end: 1 }] },
-      { math: false, text: ' mit Q', spans: [{ start: 0, end: 1 }] },
+      { math: false, text: 'Ein ', spans: [{ start: 2, end: 4 }], at: 0 },
+      { math: true, text: 'M', spans: [{ start: 0, end: 1 }], at: 5 },
+      { math: false, text: ' mit Q', spans: [{ start: 0, end: 1 }], at: 7 },
     ]);
     expect(
       contentPieces({ kind: 'math', tex: '\\delta(q, 3)', display: true }, [
         { start: 10, end: 11 },
       ]),
-    ).toEqual([{ math: true, text: '\\delta(q, 3)', spans: [{ start: 10, end: 11 }] }]);
+    ).toEqual([{ math: true, text: '\\delta(q, 3)', spans: [{ start: 10, end: 11 }], at: 0 }]);
+  });
+
+  it('set a task number apart from the formula it stands before', () => {
+    // "2   f(x) = 1" was drawn as "2f(x) = 1", twice f(x).
+    const tex = '2 f(x) = 1';
+    expect(contentPieces({ kind: 'math', tex, display: true }, [{ start: 0, end: 4 }], 1)).toEqual([
+      { math: false, text: '2', spans: [{ start: 0, end: 1 }], at: 0, number: true },
+      { math: true, text: 'f(x) = 1', spans: [{ start: 0, end: 2 }], at: 2 },
+    ]);
+    const line = {
+      kind: 'text' as const,
+      inlines: [
+        { kind: 'math' as const, tex: '13) \\quad w = xyz' },
+        { kind: 'math' as const, tex: '|y| > 1' },
+      ],
+    };
+    expect(contentPieces(line, [], 3).map((p) => [p.text, p.at])).toEqual([
+      ['13)', 1],
+      ['w = xyz', 11],
+      ['|y| > 1', 20],
+    ]);
   });
 });

@@ -147,18 +147,26 @@ export function renderPieces(
   const all = options.unsure && pieces.every((p) => p.spans.length === 0);
   const holder = document.createElement('span');
   if (all) holder.classList.add(UNSURE_CLASS);
+  const own = pieces.filter((p) => !p.number);
   for (const piece of pieces) {
+    if (piece.number) {
+      const number = document.createElement('span');
+      number.className = 'pg-number';
+      appendText(number, piece.text, all ? [] : piece.spans, options.unsureLabel, false);
+      holder.append(number);
+      continue;
+    }
     if (!piece.math) {
       appendText(holder, piece.text, all ? [] : piece.spans, options.unsureLabel, options.code);
       continue;
     }
-    const display = options.display && pieces.length === 1;
+    const display = options.display && own.length === 1;
     const spans = all ? [] : piece.spans;
     if (!appendMath(holder, piece.text, display, spans, false, options.unsureLabel)) {
       ok = false;
       const raw = document.createElement('span');
       raw.className = 'pg-bad';
-      raw.textContent = pieces.length === 1 ? piece.text : `$${piece.text}$`;
+      raw.textContent = own.length === 1 ? piece.text : `$${piece.text}$`;
       holder.append(raw);
     }
   }

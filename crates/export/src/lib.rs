@@ -17,6 +17,7 @@
 //!
 //! The seams are [`Exporter`] and [`Typesetter`]. The LaTeX escaper in [`latex`] is fuzzed later.
 
+pub mod arrange;
 pub mod assemble;
 pub mod bundle;
 pub mod conv;

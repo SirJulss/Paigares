@@ -14,7 +14,8 @@ use std::fmt::Write as _;
 use paigares_model::BlockType;
 use paigares_model::ast::{Block, Content, Inline};
 
-use crate::assemble::{exported, flows_on};
+use crate::arrange::{self, Group, Placed, Set, arrange, body, groups, steps};
+use crate::assemble::exported;
 use crate::bundle::{Bundle, Words};
 use crate::study::plain;
 use crate::{conv, ink, picture};
@@ -1118,48 +1119,117 @@ struct Needs {
     defines: BTreeSet<&'static str>,
 }
 
+/// A formula as LaTeX takes it, `None` when it must not go in.
+fn formula(tex: &str, needs: &mut Needs) -> Option<String> {
+    let tex = math(tex)?;
+    if !math_safe(&tex) {
+        return None;
+    }
+    needs.math = true;
+    math_packages(&tex, needs);
+    Some(tex.trim().to_owned())
+}
+
+/// Code as `lstlisting` takes it: characters it does not know become `?`. `beside` a number its
+/// first line stands on the line of `\item`.
+fn listing(code: &str, beside: bool) -> String {
+    // Nothing but the exact end line ends a listing.
+    let code: String = code
+        .replace(r"\end{lstlisting}", r"\end {lstlisting}")
+        .chars()
+        .map(|c| match c {
+            '\n' | '\t' | ' '..='~' | 'ä' | 'ö' | 'ü' | 'Ä' | 'Ö' | 'Ü' | 'ß' => c,
+            _ => '?',
+        })
+        .collect();
+    let (start, up) = if beside {
+        ("\\leavevmode\n", r"[aboveskip=-0.75\baselineskip]")
+    } else {
+        ("", "")
+    };
+    format!("{start}\\begin{{lstlisting}}{up}\n{code}\n\\end{{lstlisting}}\n")
+}
+
+/// A group of blocks as one piece of text (`crate::arrange`); `None` when a part of it goes in as
+/// ink and each block has to be set on its own.
+fn together(blocks: &[Placed], group: &Group, needs: &mut Needs) -> Option<String> {
+    let members = &blocks[group.members.clone()];
+    // In an item formulas start at the left, beside the number or below its text.
+    let item = group.label.is_some() || group.inside;
+    let beside = |tex: &str| {
+        if own_environment(tex) {
+            display(tex)
+        } else {
+            format!(r"\(\displaystyle {tex}\)")
+        }
+    };
+    match &group.set {
+        Set::Lines => {
+            let mut out = String::new();
+            for p in members {
+                match body(p) {
+                    Content::Math { tex, .. } if item => {
+                        out.push_str(&beside(&formula(&tex, needs)?));
+                        out.push('\n');
+                    }
+                    content => out.push_str(&typeset(&p.block, &content, needs)?),
+                }
+            }
+            Some(out)
+        }
+        Set::Row => {
+            let parts: Option<Vec<String>> = members
+                .iter()
+                .map(|p| match body(p) {
+                    Content::Math { tex, .. } => Some(beside(&formula(&tex, needs)?)),
+                    c => Some(typeset(&p.block, &c, needs)?.trim_end().to_owned()),
+                })
+                .collect();
+            Some(format!("{}\n", parts?.join(" \\qquad\n")))
+        }
+        Set::Steps => {
+            let rows: Option<Vec<String>> = members
+                .iter()
+                .map(|p| formula(&arrange::formula(&body(p))?, needs))
+                .collect();
+            let rows = rows?;
+            let tex = steps(&rows.iter().map(String::as_str).collect::<Vec<_>>())?;
+            if !math_safe(&tex) {
+                return None;
+            }
+            Some(if item {
+                let tex = tex.replacen(r"\begin{aligned}", r"\begin{aligned}[t]", 1);
+                format!("\\(\\displaystyle\n{tex}\n\\)\n")
+            } else {
+                display(&tex)
+            })
+        }
+        Set::Code(code) if members.len() == 1 => {
+            Some(format!("\\texttt{{{}}}\n", set_text(code, needs)))
+        }
+        Set::Code(code) => {
+            needs.code = true;
+            Some(listing(code, group.label.is_some()))
+        }
+    }
+}
+
 /// The body of a block, `None` when it goes in as ink.
 fn typeset(block: &Block, content: &Content, needs: &mut Needs) -> Option<String> {
     let env = environment(block.block_type);
     let body = match content {
-        Content::Math { tex, .. } => {
-            let tex = &math(tex)?;
-            if !math_safe(tex) {
-                return None;
-            }
-            needs.math = true;
-            math_packages(tex, needs);
-            display(tex)
-        }
+        Content::Math { tex, .. } => display(&formula(tex, needs)?),
         Content::Text { inlines } => {
             if matches!(block.block_type, BlockType::Code | BlockType::Pseudocode) {
-                let mut code: String = inlines
+                let code: String = inlines
                     .iter()
                     .map(|p| match p {
                         Inline::Text { text } => text.clone(),
                         Inline::Math { tex } => format!("${tex}$"),
                     })
                     .collect();
-                // Nothing but the exact end line ends a listing.
-                code = code.replace(r"\end{lstlisting}", r"\end {lstlisting}");
-                let code: String = code
-                    .chars()
-                    .map(|c| {
-                        if c == '\n'
-                            || c == '\t'
-                            || (' '..='~').contains(&c)
-                            || "äöüÄÖÜß".contains(c)
-                        {
-                            c
-                        } else {
-                            '?'
-                        }
-                    })
-                    .collect();
                 needs.code = true;
-                return Some(format!(
-                    "\\begin{{lstlisting}}\n{code}\n\\end{{lstlisting}}\n"
-                ));
+                return Some(listing(&code, false));
             }
             let mut out = String::new();
             for piece in inlines {
@@ -1282,6 +1352,71 @@ fn main_tex(bundle: &Bundle, needs: &Needs, section_file: &str, title: &str) -> 
     out
 }
 
+/// One block on its own: typeset, or as the figure of its slide or its ink.
+fn single(
+    bundle: &Bundle,
+    i: usize,
+    block: &Block,
+    needs: &mut Needs,
+    body: &mut String,
+    figures: &mut Vec<(String, Vec<u8>)>,
+    as_ink: &mut Vec<usize>,
+) {
+    let words = bundle.words;
+    let content = exported(block);
+    let typeset_text = typeset(block, &content, needs);
+    if typeset_text.is_none() && matches!(content, Content::Math { .. } | Content::Text { .. }) {
+        as_ink.push(i);
+    }
+    match (typeset_text, &content) {
+        (Some(t), _) => body.push_str(&t),
+        (None, Content::Slide { background }) => {
+            match bundle.slides.get(&(background.blob, background.page)) {
+                Some(bytes) => {
+                    let file = format!(
+                        "figures/{}-{i}.{}",
+                        words.slide().to_lowercase(),
+                        picture::extension(bytes)
+                    );
+                    needs.graphics = true;
+                    let _ = writeln!(
+                        body,
+                        "\\par\\noindent\\includegraphics[width={:.2}cm]{{{file}}}",
+                        cm(background.rect.w, background.rect.h)
+                    );
+                    figures.push((file, bytes.clone()));
+                }
+                None => {
+                    let _ = writeln!(
+                        body,
+                        "\\par\\noindent\\fbox{{{} {}}}",
+                        text(words.slide()),
+                        background.page
+                    );
+                }
+            }
+        }
+        (None, _) => {
+            let lines: Vec<ink::InkLine> = bundle.lines(block).into_iter().cloned().collect();
+            if !lines.is_empty() {
+                let frame = ink::frame(block.bbox);
+                let file = format!("figures/ink-{i}.pdf");
+                needs.graphics = true;
+                let _ = writeln!(
+                    body,
+                    "\\par\\noindent\\includegraphics[width={:.2}cm]{{{file}}}",
+                    cm(frame.w, frame.h)
+                );
+                figures.push((file, ink::pdf(&lines, frame)));
+            } else if matches!(content, Content::Math { .. } | Content::Text { .. }) {
+                // No ink to show: the source as plain text rather than nothing.
+                let source = set_text(&content.source(), needs);
+                let _ = writeln!(body, "\\texttt{{{source}}}");
+            }
+        }
+    }
+}
+
 /// The LaTeX project of a bundle: `main.tex`, one file for the section, and its figures.
 pub fn project(bundle: &Bundle) -> Project {
     let mut project = Project::default();
@@ -1304,69 +1439,40 @@ pub fn project(bundle: &Bundle) -> Project {
         doc.section.number,
         text(&words.date(doc.section.date))
     );
-    // The block before this one, when it was set as text: a line may go on with it.
-    let mut above: Option<&Block> = None;
-    for (i, block) in doc.blocks.iter().enumerate() {
-        let content = exported(block);
-        let typeset_text = typeset(block, &content, &mut needs);
-        if typeset_text.is_none() && matches!(content, Content::Math { .. } | Content::Text { .. })
-        {
-            project.as_ink.push(i);
+    let blocks = arrange(&doc.blocks);
+    // Whether a list of numbered items is open.
+    let mut list = false;
+    for group in groups(&blocks, |_| false) {
+        if group.label.is_some() && !list {
+            body.push_str("\\begin{enumerate}\n");
+            list = true;
+        } else if list && group.label.is_none() && !group.inside {
+            body.push_str("\\end{enumerate}\n\n");
+            list = false;
         }
-        // A handwritten line that goes on with the paragraph above it: without the blank line
-        // that starts a paragraph, so TeX sets both as one.
-        if typeset_text.is_some() && above.is_some_and(|above| flows_on(above, block)) {
-            body.pop();
+        if let Some(label) = &group.label {
+            let _ = writeln!(body, "\\item[{}]", text(label));
         }
-        above = typeset_text.is_some().then_some(block);
-        match (typeset_text, &content) {
-            (Some(t), _) => body.push_str(&t),
-            (None, Content::Slide { background }) => {
-                match bundle.slides.get(&(background.blob, background.page)) {
-                    Some(bytes) => {
-                        let file = format!(
-                            "figures/{}-{i}.{}",
-                            words.slide().to_lowercase(),
-                            picture::extension(bytes)
-                        );
-                        needs.graphics = true;
-                        let _ = writeln!(
-                            body,
-                            "\\par\\noindent\\includegraphics[width={:.2}cm]{{{file}}}",
-                            cm(background.rect.w, background.rect.h)
-                        );
-                        figures.push((file, bytes.clone()));
-                    }
-                    None => {
-                        let _ = writeln!(
-                            body,
-                            "\\par\\noindent\\fbox{{{} {}}}",
-                            text(words.slide()),
-                            background.page
-                        );
-                    }
-                }
-            }
-            (None, _) => {
-                let lines: Vec<ink::InkLine> = bundle.lines(block).into_iter().cloned().collect();
-                if !lines.is_empty() {
-                    let frame = ink::frame(block.bbox);
-                    let file = format!("figures/ink-{i}.pdf");
-                    needs.graphics = true;
-                    let _ = writeln!(
-                        body,
-                        "\\par\\noindent\\includegraphics[width={:.2}cm]{{{file}}}",
-                        cm(frame.w, frame.h)
-                    );
-                    figures.push((file, ink::pdf(&lines, frame)));
-                } else if matches!(content, Content::Math { .. } | Content::Text { .. }) {
-                    // No ink to show: the source as plain text rather than nothing.
-                    let source = set_text(&content.source(), &mut needs);
-                    let _ = writeln!(body, "\\texttt{{{source}}}");
-                }
-            }
+        if let Some(t) = together(&blocks, &group, &mut needs) {
+            body.push_str(&t);
+            body.push('\n');
+            continue;
         }
-        body.push('\n');
+        for p in &blocks[group.members.clone()] {
+            single(
+                bundle,
+                p.at,
+                &p.block,
+                &mut needs,
+                &mut body,
+                &mut figures,
+                &mut project.as_ink,
+            );
+            body.push('\n');
+        }
+    }
+    if list {
+        body.push_str("\\end{enumerate}\n");
     }
     // Before the preamble, which says what the title needs too.
     let title = set_text(&doc.course.title, &mut needs);

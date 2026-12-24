@@ -272,6 +272,16 @@ pub struct Block {
     /// a line of a paragraph.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub continues: Option<bool>,
+    /// How many code units at the start of the block's first formula are the number of a task
+    /// ("2", "13)") and not part of the formula; absent without one. They are shown apart from it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub lead: Option<u32>,
+    /// This line of text reads as program code, indented this many steps; absent for other text.
+    /// It is set in the code font, one line per handwritten line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub code: Option<u32>,
 }
 
 #[cfg(test)]
@@ -309,6 +319,8 @@ mod tests {
                 corrected: false,
             }),
             continues: None,
+            lead: None,
+            code: None,
         }
     }
 
@@ -335,6 +347,8 @@ mod tests {
         assert_eq!(serde_json::from_value::<Block>(v).unwrap(), b);
         let line = Block {
             continues: Some(true),
+            lead: None,
+            code: None,
             ..b.clone()
         };
         let v = serde_json::to_value(&line).unwrap();

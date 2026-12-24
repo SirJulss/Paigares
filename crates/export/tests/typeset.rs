@@ -106,6 +106,19 @@ fn a_lecture_becomes_a_study_pdf() {
 }
 
 #[test]
+fn a_numbered_sheet_compiles_and_a_rejected_part_becomes_ink() {
+    let mut bundle = common::bundle();
+    common::numbered(&mut bundle);
+    let out = study_pdf(&bundle, &TypstEngine::default(), &CancelToken::new()).unwrap();
+    assert!(out.as_ink.is_empty(), "{:?}", out.as_ink);
+    // One step of a calculation as ink: the others stay typeset, and the number stays.
+    let n = bundle.doc.as_ref().unwrap().blocks.len();
+    let source = study_source(&bundle, &BTreeSet::from([n - 3]));
+    assert!(source.main.contains("#pgline(\"4\")[$"), "{}", source.main);
+    assert!(!source.main.contains("5y = 25"));
+}
+
+#[test]
 fn a_formula_typst_rejects_becomes_ink() {
     let mut bundle = common::bundle();
     // A formula the converter takes but Typst cannot lay out: a confirmed block.

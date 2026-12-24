@@ -299,35 +299,53 @@ export interface ContentPiece {
   text: string;
   /** The uncertain spans inside this piece, from its start. */
   spans: { start: number; end: number }[];
+  /** Where the piece starts in the block's source ({@link sourceOf}). */
+  at: number;
+  /** The task number a formula starts with: it stands apart from it (`Block.lead`). */
+  number?: true;
 }
+
+/** Blanks between a task number and its formula. */
+const BLANKS = /^(?:\s|~|\\q?quad(?![a-zA-Z])|\\[ ,;:])*/;
 
 /**
  * The pieces of a block's content in reading order, with the uncertain spans of its source
  * (`Block.uncertain`, UTF-16 offsets into {@link sourceOf}) moved into each piece. Built from the
  * content itself, never by parsing the source again: a `$` or a backslash in plain text stays
- * text (review of #63).
+ * text (review of #63). `lead` code units at the start of the first formula are a task number
+ * (`Block.lead`) and come as a piece of their own.
  */
 export function contentPieces(
   content: Content,
   spans: readonly { start: number; end: number }[],
+  lead = 0,
 ): ContentPiece[] {
   const within = (at: number, length: number) =>
     spans
       .map((s) => ({ start: Math.max(s.start, at) - at, end: Math.min(s.end, at + length) - at }))
       .filter((s) => s.end > s.start);
-  if (content.kind === 'math') {
-    return [{ math: true, text: content.tex, spans: within(0, content.tex.length) }];
-  }
-  if (content.kind !== 'text') return [];
   const out: ContentPiece[] = [];
+  const push = (math: boolean, text: string, at: number, number?: true) =>
+    out.push({ math, text, spans: within(at, text.length), at, ...(number && { number }) });
+  const formula = (tex: string, at: number) => {
+    if (out.length > 0 || lead <= 0 || lead >= tex.length) return void push(true, tex, at);
+    const from = lead + (BLANKS.exec(tex.slice(lead))?.[0].length ?? 0);
+    push(false, tex.slice(0, lead), at, true);
+    push(true, tex.slice(from), at + from);
+  };
+  if (content.kind === 'math') {
+    formula(content.tex, 0);
+    return out;
+  }
+  if (content.kind !== 'text') return out;
   let at = 0;
   for (const inline of content.inlines) {
     if (inline.kind === 'text') {
-      out.push({ math: false, text: inline.text, spans: within(at, inline.text.length) });
+      push(false, inline.text, at);
       at += inline.text.length;
     } else {
       // `$…$` in the source: the formula starts one code unit in.
-      out.push({ math: true, text: inline.tex, spans: within(at + 1, inline.tex.length) });
+      formula(inline.tex, at + 1);
       at += inline.tex.length + 2;
     }
   }

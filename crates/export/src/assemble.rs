@@ -38,7 +38,7 @@ use paigares_model::reading::{
 };
 use paigares_model::{BlockType, CorrectionId, DocId, Lang, RegionKind, StrokeId};
 
-use crate::conv;
+use crate::{arrange, conv};
 
 pub use paigares_geom::{CROP_POLICY, region_kind};
 
@@ -597,6 +597,8 @@ pub fn assemble_page(
                 alts: Vec::new(),
                 origin: None,
                 continues: None,
+                lead: None,
+                code: None,
             },
             machine: None,
             correction: None,
@@ -609,6 +611,10 @@ pub fn assemble_page(
             let (starts, signs) = (cut.starts_paragraph, cut.signs);
             let mut block = block_of(input, settings, &boxes, cut);
             block.signs = signs;
+            let ink: Vec<PageRect> = (block.block.strokes.iter())
+                .filter_map(|s| boxes.get(s).map(|k| k.bbox))
+                .collect();
+            block.block.lead = arrange::set_apart(&block.block.content, &ink);
             (block, starts)
         })
         .collect();
@@ -691,6 +697,8 @@ fn block_of(
         alts: Vec::new(),
         origin: None,
         continues: None,
+        lead: None,
+        code: None,
     };
     let reading = kind.and_then(|_| best_reading(input.readings, region, settings.model_rank));
     let machine = reading.map(|r| r.text.clone());

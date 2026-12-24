@@ -283,3 +283,66 @@ fn lines_of_one_paragraph_flow_together() {
     let (range, _) = &source.blocks[n - 4];
     assert_eq!(&source.main[range.clone()], "#\"und seine zweite.\"");
 }
+
+/// Regression (24 December 2026): "2   f(x) = x²" was set as twice f(x), and lines of code ran
+/// together in one paragraph.
+#[test]
+fn a_numbered_sheet_keeps_its_numbers_beside_its_formulas() {
+    let mut bundle = common::bundle();
+    common::numbered(&mut bundle);
+    let p = project(&bundle);
+    assert_eq!(p.as_ink, project(&common::bundle()).as_ink);
+    let lecture = file(&p.files, "vorlesung-08.tex");
+    let sheet = &lecture[lecture.find(r"\begin{enumerate}").expect("a list")..];
+    assert_eq!(
+        sheet,
+        r"\begin{enumerate}
+\item[1]
+Ein Baum hat eine Wurzel.
+
+\item[2]
+\(\displaystyle f(x) = x^2\)
+
+\item[3]
+\leavevmode
+\begin{lstlisting}[aboveskip=-0.75\baselineskip]
+for (int i = 0; i < 3; i++) {
+    print(i);
+}
+\end{lstlisting}
+
+\item[4]
+\(\displaystyle
+\begin{aligned}[t]
+5y - 4 &= 21 \\
+5y &= 25
+\end{aligned}
+\)
+
+\item[5]
+\texttt{return a;}
+
+\end{enumerate}
+
+Danach geht es ohne Nummer weiter.
+
+"
+    );
+    for engine in ["pdflatex", "lualatex"] {
+        compiles(engine, &p.files);
+    }
+
+    let source = study_source(&bundle, &Default::default());
+    for line in [
+        "#pgline(\"1\")[#\"Ein Baum hat eine Wurzel.\"]",
+        "#pgline(\"2\")[$",
+        "#pgitem(\"3\")[#raw(\"for (int i = 0; i < 3; i++) {\\n    print(i);\\n}\", block: true)]",
+        "#pgitem(\"4\")[$",
+        "#pgline(\"5\")[#raw(\"return a;\", block: false)]",
+        "\n\n#\"Danach geht es ohne Nummer weiter.\"",
+    ] {
+        assert!(source.main.contains(line), "{line}\n{}", source.main);
+    }
+    // Every block still has its place in the source, for Typst's errors.
+    assert_eq!(source.blocks.len(), bundle.doc.unwrap().blocks.len());
+}

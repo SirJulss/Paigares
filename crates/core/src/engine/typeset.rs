@@ -22,6 +22,7 @@ use std::collections::{BTreeSet, HashMap};
 use paigares_doc::loro::{LoroDoc, LoroValue, VersionVector};
 use paigares_doc::page;
 use paigares_doc::value::{as_bytes, map_entries, map_get, parse_id_key};
+use paigares_export::arrange::arrange;
 use paigares_export::assemble::{
     Assembled, DEFAULT_LANG, GeomSegmenter, InkStroke, PageInput, ReaderView, Segmenter, Settings,
     assemble_page, blank, region_kind,
@@ -529,6 +530,7 @@ impl Engine {
             let page = self.page_blocks(page_id, number, background)?;
             blocks.extend(page.into_iter().map(|a| a.block));
         }
+        let blocks = arrange(&blocks).into_iter().map(|p| p.block).collect();
         Ok(Doc {
             course,
             section,

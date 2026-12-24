@@ -650,7 +650,10 @@
       // A reading that arrived since the tap has other glyphs.
       if (sourceOf(drawn.content) === sourceOf(b.content)) {
         const unsure = drawn.status === 'uncertain' ? drawn.uncertain : [];
-        spot = spotIn(drawn.content, point, unsure, isCode(drawn.block_type));
+        spot = spotIn(drawn.content, point, unsure, {
+          code: isCode(drawn.block_type),
+          lead: drawn.lead,
+        });
       }
     }
     drafts.open(b, spot);

@@ -106,22 +106,19 @@ export function pointAt(root: Element, x: number, y: number): Point | undefined 
 
 /**
  * Where `point` lies in the source of `content` (`sourceOf`), in UTF-16 code units. `uncertain`
- * are the parts that were underlined when it was drawn (`Block.uncertain`).
+ * are the parts that were underlined when it was drawn (`Block.uncertain`), `lead` is its task
+ * number (`Block.lead`).
  */
 export function spotIn(
   content: Content,
   point: Point,
   uncertain: readonly SourceSpan[] = [],
-  code = false,
+  { code = false, lead = 0 }: { code?: boolean; lead?: number | undefined } = {},
 ): SourceSpan | undefined {
-  let at = 0;
   let formula = 0;
   let glyph = 0;
-  for (const piece of contentPieces(content, uncertain)) {
-    const inline = piece.math && content.kind === 'text';
-    // `$…$` in the source: the formula starts one code unit in.
-    const start = at + (inline ? 1 : 0);
-    at = start + piece.text.length + (inline ? 1 : 0);
+  for (const piece of contentPieces(content, uncertain, lead)) {
+    const start = piece.at;
     if (piece.math) {
       if (formula++ !== point.formula) continue;
       const display = content.kind === 'math' && content.display;

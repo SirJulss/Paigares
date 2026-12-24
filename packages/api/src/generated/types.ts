@@ -417,6 +417,16 @@ export type Block = {
    * a line of a paragraph.
    */
   continues?: boolean | null;
+  /**
+   * How many code units at the start of the block's first formula are the number of a task
+   * ("2", "13)") and not part of the formula; absent without one. They are shown apart from it.
+   */
+  lead?: number;
+  /**
+   * This line of text reads as program code, indented this many steps; absent for other text.
+   * It is set in the code font, one line per handwritten line.
+   */
+  code?: number;
 };
 
 /**

@@ -88,6 +88,8 @@ fn block(n: u64, block_type: BlockType, status: BlockStatus, content: Content, y
             corrected: true,
         }),
         continues: None,
+        lead: None,
+        code: None,
     }
 }
 
@@ -244,6 +246,38 @@ pub fn confirm_math(bundle: &mut Bundle, tex: &str) {
         1200.0,
     ));
     bundle.ink.insert((page(), sid(n)), line(n, 1200.0));
+}
+
+/// Adds the lines of a numbered exercise sheet at the end, as the assembly hands them over: a
+/// number, `lead` set where one stands apart from its formula, at `x` (page units).
+pub fn numbered(bundle: &mut Bundle) {
+    let math = |tex: &str| Content::Math {
+        tex: tex.into(),
+        display: true,
+    };
+    let lines = [
+        (80.0, text("1 Ein Baum hat eine Wurzel."), None),
+        (80.0, math("2 f(x) = x^2"), Some(1)),
+        (80.0, text("3 for (int i = 0; i < 3; i++) {"), None),
+        (160.0, text("print(i);"), None),
+        (120.0, text("}"), None),
+        (80.0, math(r"4 \quad 5y - 4 = 21"), Some(1)),
+        (120.0, math("5y = 25"), None),
+        (80.0, text("5 return a;"), None),
+        (80.0, text("Danach geht es ohne Nummer weiter."), None),
+    ];
+    let doc = bundle.doc.as_mut().unwrap();
+    for (i, (x, content, lead)) in lines.into_iter().enumerate() {
+        let kind = match content {
+            Content::Math { .. } => BlockType::Math,
+            _ => BlockType::Paragraph,
+        };
+        let y = 1300.0 + 50.0 * i as f32;
+        let mut b = block(i as u64 + 220, kind, BlockStatus::Read, content, y);
+        b.bbox.x = x;
+        b.lead = lead;
+        doc.blocks.push(b);
+    }
 }
 
 /// Adds a confirmed text block at the end.
