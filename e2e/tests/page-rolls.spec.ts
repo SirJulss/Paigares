@@ -62,6 +62,24 @@ const frames = (page: Page): Promise<Box[]> =>
       }),
   );
 
+/** The pen, by CDP. */
+const pen = (
+  cdp: CDPSession,
+  type: 'mousePressed' | 'mouseMoved' | 'mouseReleased',
+  x: number,
+  y: number,
+) =>
+  cdp.send('Input.dispatchMouseEvent', {
+    type,
+    x,
+    y,
+    pointerType: 'pen',
+    button: 'left',
+    buttons: type === 'mouseReleased' ? 0 : 1,
+    clickCount: 1,
+    force: 0.5,
+  });
+
 test('a page that is flicked rolls on and comes to rest', async ({ page }) => {
   const cdp = await open(page);
   await flick(cdp);
@@ -77,25 +95,90 @@ test('a page that is flicked rolls on and comes to rest', async ({ page }) => {
 test('the pen stops a page that rolls, and writes where it touches', async ({ page }) => {
   const cdp = await open(page);
   await flick(cdp);
-  const pen = (type: 'mousePressed' | 'mouseMoved' | 'mouseReleased', x: number, y: number) =>
-    cdp.send('Input.dispatchMouseEvent', {
-      type,
-      x,
-      y,
-      pointerType: 'pen',
-      button: 'left',
-      buttons: type === 'mouseReleased' ? 0 : 1,
-      clickCount: 1,
-      force: 0.5,
-    });
-  await pen('mousePressed', 500, 400);
+  await pen(cdp, 'mousePressed', 500, 400);
   const under = await sheet(page);
-  for (let i = 1; i <= 12; i++) await pen('mouseMoved', 500 + 10 * i, 400 + (i % 2));
+  for (let i = 1; i <= 12; i++) await pen(cdp, 'mouseMoved', 500 + 10 * i, 400 + (i % 2));
   await page.waitForTimeout(150);
   expect(await sheet(page)).toEqual(under);
-  await pen('mouseReleased', 620, 400);
+  await pen(cdp, 'mouseReleased', 620, 400);
   await page.waitForTimeout(150);
   expect(await sheet(page)).toEqual(under);
+});
+
+/** Two fingers on the left zoom the page out, which takes it out of the middle; they stay. */
+async function hold(page: Page, cdp: CDPSession): Promise<void> {
+  const at = (t: number) => [
+    { x: 160, y: 300 },
+    { x: 360 - 60 * t, y: 420 - 60 * t },
+  ];
+  await touch(cdp, 'touchStart', at(0));
+  for (let i = 1; i <= 25; i++) await touch(cdp, 'touchMove', at(i / 25));
+  await page.waitForTimeout(100);
+}
+
+const outOfTheMiddle = (box: Box) => Math.abs(box.x + box.width / 2 - 640);
+
+test('a page held by the other hand stays under the pen that writes, also when that hand lifts', async ({
+  page,
+}) => {
+  const cdp = await open(page);
+  await hold(page, cdp);
+  const held = await sheet(page);
+  expect(outOfTheMiddle(held)).toBeGreaterThan(20);
+  await pen(cdp, 'mousePressed', 800, 400);
+  for (let i = 1; i <= 5; i++) await pen(cdp, 'mouseMoved', 800 + 10 * i, 400 + (i % 2));
+  await touch(cdp, 'touchEnd', []);
+  await page.waitForTimeout(200);
+  expect(await sheet(page)).toEqual(held);
+  for (let i = 6; i <= 12; i++) await pen(cdp, 'mouseMoved', 800 + 10 * i, 400 + (i % 2));
+  await pen(cdp, 'mouseReleased', 920, 400);
+  await page.waitForTimeout(300);
+  expect(await sheet(page)).toEqual(held);
+  // Once the pen rests, the page goes back to its place.
+  await expect.poll(async () => outOfTheMiddle(await sheet(page))).toBeLessThan(1.5);
+});
+
+test('a stroke that catches the page on its way back lets it go on once the pen rests', async ({
+  page,
+}) => {
+  const cdp = await open(page);
+  await hold(page, cdp);
+  await touch(cdp, 'touchEnd', []);
+  await pen(cdp, 'mousePressed', 800, 400);
+  const caught = await sheet(page);
+  for (let i = 1; i <= 8; i++) await pen(cdp, 'mouseMoved', 800 + 10 * i, 400 + (i % 2));
+  await pen(cdp, 'mouseReleased', 880, 400);
+  expect(await sheet(page)).toEqual(caught);
+  await expect.poll(async () => outOfTheMiddle(await sheet(page))).toBeLessThan(1.5);
+});
+
+test('a scroll right after a pinch on the trackpad leaves the page in its place', async ({
+  page,
+}) => {
+  await open(page);
+  const wheel = (deltaY: number, ctrlKey: boolean) =>
+    page.evaluate(
+      ([by, ctrl]) =>
+        document.elementFromPoint(300, 400)?.dispatchEvent(
+          new WheelEvent('wheel', {
+            deltaY: by,
+            ctrlKey: ctrl,
+            clientX: 300,
+            clientY: 400,
+            bubbles: true,
+            cancelable: true,
+          }),
+        ),
+      [deltaY, ctrlKey] as const,
+    );
+  for (let i = 0; i < 12; i++) await wheel(8, true);
+  expect(outOfTheMiddle(await sheet(page))).toBeGreaterThan(20);
+  await page.waitForTimeout(120);
+  for (let i = 0; i < 20; i++) {
+    await wheel(30, false);
+    await page.waitForTimeout(16);
+  }
+  await expect.poll(async () => outOfTheMiddle(await sheet(page))).toBeLessThan(1.5);
 });
 
 test('who asked for less motion gets none after the lift', async ({ page }) => {

@@ -196,6 +196,11 @@ export class PageMove {
     return this.#homing || this.#vx !== 0 || this.#vy !== 0;
   }
 
+  /** Fingers that zoomed may have left the page out of its bounds: {@link letGo} is owed. */
+  get held(): boolean {
+    return this.#held;
+  }
+
   /** Back to the middle, with the next {@link clamp}. */
   centre(): void {
     this.#aside = false;

@@ -93,6 +93,21 @@ test('the mouse cursor goes with the pen and comes back with the mouse', async (
   await expect.poll(cursor).not.toContain('none');
 });
 
+test('short nudges of the mouse bring its cursor back too', async ({ page }) => {
+  await newCourse(page);
+  await editorReady(page);
+  const cdp = await page.context().newCDPSession(page);
+  await hover(cdp, 600, 400);
+  const cursor = () => page.evaluate(() => getComputedStyle(document.body).cursor);
+  await expect.poll(cursor).toBe('none');
+  await page.waitForTimeout(700);
+  for (let i = 0; i < 6; i++) {
+    await page.mouse.move(610 + 6 * i, 400);
+    await page.waitForTimeout(320);
+  }
+  await expect.poll(cursor).not.toBe('none');
+});
+
 test('a hand that comes down and a pen that comes near do not flash the cursor', async ({
   page,
 }) => {

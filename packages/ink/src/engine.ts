@@ -100,8 +100,8 @@ const MOUSE_SLOP_PX = 4;
  * the pen helper says that it is one.
  */
 const MOUSE_RUN_MS = 100;
-/** Mouse moves further apart than this are not one movement, in ms. */
-const MOUSE_GAP_MS = 300;
+/** The most that the time between two mouse moves counts as moving, in ms. */
+const MOUSE_STEP_MS = 30;
 /** How long after a touch a mouse move is the browser's echo of it, in ms. */
 const TOUCH_MOUSE_MS = 500;
 /** Wheel events closer together than this are one drag on the trackpad, in ms. */
@@ -110,6 +110,8 @@ const WHEEL_RUN_MS = 200;
 const WHEEL_NOTCH_PX = 40;
 /** How much later than the fingers' lift their last wheel events may say they were, in ms. */
 const WHEEL_LATE_MS = 8;
+/** A page held out of its bounds goes back once the pen has been up for this long, in ms. */
+const PEN_REST_MS = 1000;
 /** A tap picks strokes within this distance of their ink, in CSS px. */
 const PICK_PX = 12;
 /** The reach of a selection handle around its corner, in CSS px (a 48 px target). */
@@ -350,17 +352,20 @@ export class InkEngine {
   #viewFrame: number | undefined;
   /** A pen hid the mouse cursor; where the mouse was when it moved again. */
   #cursorHidden = false;
-  /** The mouse's movement that may bring the cursor back: where and when it began. */
-  #mouseRun: { x: number; y: number; since: number; last: number } | undefined;
+  /** The mouse's movement since the pen's last word: where it began, and how long it moved. */
+  #mouseRun: { x: number; y: number; moved: number; last: number } | undefined;
   /** How the fingers and the wheel move the page, and whether they pushed it aside. */
   readonly #move = new PageMove();
   /** The time of the last wheel event. */
   #wheelTime = Number.NEGATIVE_INFINITY;
   /** The time of the last one that zoomed. */
   #wheelZoom = Number.NEGATIVE_INFINITY;
-  /** The wheel's zoom is a pinch on a trackpad; the timer sees its end. */
+  /** The wheel's zoom is a pinch on a trackpad. */
   #wheelPinch = false;
-  #wheelTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Fingers are on the page. */
+  #fingers = false;
+  /** Lets go of a page that is held out of its bounds, where nobody says that it is let go. */
+  #letGoTimer: ReturnType<typeof setTimeout> | undefined;
   /** When fingers last lifted from the trackpad, where the platform tells. */
   #wheelEnd = Number.NEGATIVE_INFINITY;
   /** The page moves by itself: the next frame, and the time of the last one. */
@@ -526,13 +531,15 @@ export class InkEngine {
         this.#mouseRun = undefined;
         return;
       }
-      let run = this.#mouseRun;
-      if (!run || e.timeStamp - run.last > MOUSE_GAP_MS) {
-        run = { x: e.clientX, y: e.clientY, since: e.timeStamp, last: e.timeStamp };
-        this.#mouseRun = run;
-      }
+      const run = (this.#mouseRun ??= {
+        x: e.clientX,
+        y: e.clientY,
+        moved: 0,
+        last: e.timeStamp,
+      });
+      run.moved += Math.min(MOUSE_STEP_MS, e.timeStamp - run.last);
       run.last = e.timeStamp;
-      if (e.timeStamp - run.since < MOUSE_RUN_MS) return;
+      if (run.moved < MOUSE_RUN_MS) return;
       if (Math.hypot(e.clientX - run.x, e.clientY - run.y) < MOUSE_SLOP_PX) return;
       this.#cursorHidden = false;
       this.#emit('cursor', { hidden: false });
@@ -1470,9 +1477,11 @@ export class InkEngine {
 
   /**
    * The fingers are gone since `time` (page clock): the page rolls on after a flick, and goes
-   * back into its bounds after a pinch. Who asked for less motion gets both at once.
+   * back into its bounds after a pinch. Who asked for less motion gets both at once. Under a
+   * pen that writes the page stays: it goes back after the stroke ({@link #strokeEnd}).
    */
   #letGo(time = Number.POSITIVE_INFINITY): void {
+    if (this.#penDown) return;
     this.#stopRolling();
     this.#move.letGo(time);
     if (!this.#move.rolls) return;
@@ -1483,6 +1492,14 @@ export class InkEngine {
     }
     this.#rollTime = win.performance.now();
     this.#rollFrame = win.requestAnimationFrame((now) => this.#roll(win, now));
+  }
+
+  /** Lets go of a page that is still held after `ms` in which nothing touches it. */
+  #letGoLater(ms: number): void {
+    clearTimeout(this.#letGoTimer);
+    this.#letGoTimer = undefined;
+    if (!this.#move.held || this.#fingers) return;
+    this.#letGoTimer = setTimeout(() => this.#letGo(), ms);
   }
 
   #roll(win: Window, now: number): void {
@@ -1499,8 +1516,8 @@ export class InkEngine {
   /** The page stands where it is seen. */
   #stopRolling(): void {
     this.#move.stop();
-    if (this.#wheelTimer !== undefined) clearTimeout(this.#wheelTimer);
-    this.#wheelTimer = undefined;
+    clearTimeout(this.#letGoTimer);
+    this.#letGoTimer = undefined;
     if (this.#rollFrame === undefined) return;
     this.#host.ownerDocument.defaultView?.cancelAnimationFrame(this.#rollFrame);
     this.#rollFrame = undefined;
@@ -1607,11 +1624,8 @@ export class InkEngine {
       const [dx, dy] = [-e.deltaX * lines, -e.deltaY * lines];
       this.#moveView(this.#move.pan(this.#view, dx, dy, this.#limits(), time, pinch));
     }
-    // Nobody says that the pinch has ended: it has once the wheel is quiet.
-    if (this.#wheelPinch && time - this.#wheelZoom < WHEEL_RUN_MS) {
-      if (this.#wheelTimer !== undefined) clearTimeout(this.#wheelTimer);
-      this.#wheelTimer = setTimeout(() => this.#letGo(), WHEEL_RUN_MS);
-    }
+    // Nobody says that a pinch has ended: it has once the wheel is quiet.
+    if (!this.#move.rolls) this.#letGoLater(WHEEL_RUN_MS);
   }
 
   /**
@@ -1620,8 +1634,7 @@ export class InkEngine {
    */
   #wheelLifted(time: number): void {
     this.#wheelEnd = time;
-    if (this.#penDown || this.#wheelTimer !== undefined) return;
-    this.#letGo(time);
+    if (!this.#fingers) this.#letGo(time);
   }
 
   // ----- input -----
@@ -1645,7 +1658,10 @@ export class InkEngine {
       strokeMove: (batch) => this.#strokeMove(batch),
       strokeEnd: (batch) => this.#strokeEnd(batch, false),
       strokeCancel: () => this.#strokeEnd(undefined, true),
-      navHold: () => this.#stopRolling(),
+      navHold: () => {
+        this.#fingers = true;
+        this.#stopRolling();
+      },
       navStart: (from) => {
         if (from) this.#move.start(from.dx, from.dy);
         else this.#move.goOn();
@@ -1660,13 +1676,17 @@ export class InkEngine {
         const [px, py] = [x - this.#left, y - this.#top];
         this.#moveView(this.#move.zoom(this.#view, to, px, py, this.#limits(), time));
       },
-      navEnd: (time) => this.#letGo(time),
+      navEnd: (time) => {
+        this.#fingers = false;
+        this.#letGo(time);
+      },
       tap: (fingers) => this.#emit('gesture', { action: fingers === 2 ? 'undo' : 'redo' }),
       penSeen: () => this.#later(() => this.#emit('penSeen', {})),
       hover: (at) => {
-        if (!at || this.#cursorHidden) return;
-        this.#cursorHidden = true;
+        if (!at) return;
         this.#mouseRun = undefined;
+        if (this.#cursorHidden) return;
+        this.#cursorHidden = true;
         this.#emit('cursor', { hidden: true });
       },
     };
@@ -1799,6 +1819,8 @@ export class InkEngine {
     } finally {
       // Whatever went wrong above, the pen is up: nobody waits for a lift that already happened.
       this.#penDown = false;
+      // A page that the stroke caught on its way back goes on once the pen rests.
+      this.#letGoLater(PEN_REST_MS);
       this.#liftDone();
     }
   }

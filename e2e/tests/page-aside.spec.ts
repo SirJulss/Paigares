@@ -34,6 +34,7 @@ async function rest(page: Page) {
   await expect
     .poll(async () => {
       const was = at;
+      await page.waitForTimeout(100);
       at = await corner(page);
       return at.x === was.x && at.y === was.y;
     })

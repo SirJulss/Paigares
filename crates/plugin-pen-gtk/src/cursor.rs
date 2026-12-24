@@ -1,10 +1,10 @@
 //! The mouse cursor under a pen that comes back. Wayland asks a client to set a tablet tool's
-//! cursor each time the tool comes near. GDK 3 sets it only when it is another one than last
-//! time (`gdk_wayland_device_set_window_cursor`), so the compositor shows whatever it shows by
-//! itself. On niri that is the arrow once a hand has touched the screen, because a touch takes
-//! the mouse off its window: the palm came down, the pen came near, and the cursor that the page
-//! had hidden stood under its tip for a moment (the owner's second test on R1, 24 December
-//! 2026).
+//! cursor each time the tool comes near. GDK 3 forgets the tool's cursor when it leaves
+//! (`tablet_tool_handle_proximity_out`) and sets one again only when the window under it or that
+//! window's cursor changes. Until then the compositor shows whatever it shows by itself. On niri
+//! that is the arrow once a hand has touched the screen, because a touch takes the mouse off its
+//! window: the palm came down, the pen came near, and the cursor that the page had hidden stood
+//! under its tip for a moment (the owner's second test on R1, 24 December 2026).
 
 #![expect(
     unsafe_code,
@@ -15,7 +15,7 @@ use gtk::gdk;
 use gtk::glib::translate::ToGlibPtr;
 use gtk::prelude::*;
 
-/// Makes GDK say which cursor `device` has over `window`, whatever it said before. The pen has
+/// Makes GDK say which cursor `device` has over `window`, even if it finds nothing changed. The pen has
 /// a device of its own only on Wayland; elsewhere it moves the mouse's, and nothing is done.
 /// Returns whether it was said.
 pub(crate) fn say_again(window: &gdk::Window, device: &gdk::Device) -> bool {
