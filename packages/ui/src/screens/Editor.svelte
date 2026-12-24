@@ -1844,7 +1844,7 @@
   {/if}
 
   {#if slideNote && ready && !pageCovered}
-    <!-- The slide of this page waits for its PDF (ADR-0052): said on the page, not as an error. -->
+    <!-- The slide of this page waits for its PDF (ADR-0051): said on the page, not as an error. -->
     <p
       class="slide-note"
       role="status"

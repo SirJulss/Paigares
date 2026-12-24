@@ -1,4 +1,4 @@
-//! The PDF files of a device and its home server (`paigares_sync::blob`, ADR-0052): a worker
+//! The PDF files of a device and its home server (`paigares_sync::blob`, ADR-0051): a worker
 //! thread beside the sync connection that fetches the blobs this device lacks and brings the
 //! ones the server lacks, in pieces.
 //!

@@ -1069,7 +1069,7 @@ async fn two_devices_with_megabytes_for_each_other_converge() {
     server.stop().await;
 }
 
-// ----- PDF files beside the documents (`paigares_sync::blob`, ADR-0052) -----
+// ----- PDF files beside the documents (`paigares_sync::blob`, ADR-0051) -----
 
 use paigares_model::Hash;
 use paigares_model::backup::{BackupCreate, BackupVerify};

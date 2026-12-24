@@ -1,5 +1,5 @@
 //! Blobs (PDF files) beside the documents (plan "Sync, Server und Zusammenarbeit", "Blobs";
-//! ADR-0052): what both ends of a transfer agree on. Blobs do not travel in frames. A device
+//! ADR-0051): what both ends of a transfer agree on. Blobs do not travel in frames. A device
 //! brings and fetches them over HTTP with its device token, in pieces of at most
 //! [`BLOB_PIECE_BYTES`], so neither end ever holds a whole file in memory and a transfer goes
 //! on where it stopped:

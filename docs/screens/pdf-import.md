@@ -84,6 +84,7 @@ Skills: `ui-ux-behaves:ui-ux` with `ui-ux-passive`, `ui-ux-active` and `ui-ux-di
 | | `import.again` | the same PDF into a lecture that shows it | the toast "Diese PDF ist schon in Vorlesung 9." with Öffnen, without Rückgängig; nothing was added |
 | Errors | `import.expired` | the granted file is gone (the grant was used or pushed out, the file moved) | "Paigares kann die Datei nicht mehr lesen." and "Wähle sie noch einmal aus oder lege sie erneut ab." |
 | | `import.failed` | anything else went wrong | the general message ("Das hat nicht geklappt. Deine Notizen sind auf diesem Gerät sicher.") with Erneut versuchen; "Gib Speicher frei" only for a full disk |
+| Page | `slide.waiting` | the editor shows a slide page whose PDF is not on this device (the pages came from the home server before their file; ADR-0051) | in place of blank paper, a note in the middle of the slide's place, in the form of the page indicator: "Die Folie wird vom Heimserver geladen.", or "Der Heimserver hat die PDF dieser Folie noch nicht. Sie kommt, sobald das Gerät verbunden ist, auf dem sie importiert wurde.", or without a home server in reach "Die PDF dieser Folie ist nicht auf diesem Gerät." No spinner, no button, not an error; the pen writes through it. When the file arrives the slide is drawn and the note goes, without leaving the lecture |
 
 Rules to check: while the pen is down nothing here interrupts or repaints (P5); no dialog (everything is reversible: Abbrechen before the end, Rückgängig after); errors state what is safe and offer one way out (P7); the file's content is never logged, and the file name stays out of crash reports.
 
@@ -112,6 +113,9 @@ Skills: `design:ux-copy`, then an `unslop:unslop` pass on both languages. Propos
 | `pdf_drop_library` | PDF hier ablegen, dann Kurs wählen | Drop the PDF here, then choose the course | drop hint, Bibliothek |
 | `pdf_choose_course_title` | In welchen Kurs? | Into which course? | chooser heading |
 | `pdf_choose_course_file` | {name}, {pages} Seiten | {name}, {pages} pages | plural |
+| `slide_wait_fetching` | Die Folie wird vom Heimserver geladen. | Loading the slide from the home server. | note on a slide page whose PDF is on its way |
+| `slide_wait_not_on_server` | Der Heimserver hat die PDF dieser Folie noch nicht. Sie kommt, sobald das Gerät verbunden ist, auf dem sie importiert wurde. | The home server doesn’t have this slide’s PDF yet. It arrives once the device it was imported on is connected. | promises nothing the server cannot give |
+| `slide_wait_missing` | Die PDF dieser Folie ist nicht auf diesem Gerät. | This slide’s PDF isn’t on this device. | no home server in reach, or none paired |
 | `pdf_opening` | PDF wird geöffnet | Opening PDF | progress, before the page count is known |
 | `pdf_progress` | Seite {done} von {total} | Page {done} of {total} | progress |
 | `action_pdf_cancel` | Abbrechen | Cancel | existing key |
