@@ -24,6 +24,8 @@ pub mod map;
 
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "linux")]
+mod pinch;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -219,6 +221,11 @@ fn on_webview_ready<R: Runtime>(webview: Webview<R>) {
                 }
             }
         });
+        if !pinch::keep_page_size(gtk::prelude::Cast::upcast_ref(&wv)) {
+            eprintln!(
+                "paigares: WebKitGTK zooms the page by itself; two fingers may enlarge the window"
+            );
+        }
         let helper = linux::attach(
             gtk::prelude::Cast::upcast_ref(&wv),
             Arc::clone(&shared.enabled),
