@@ -7,6 +7,7 @@
 //! replicas catch up from the main replica before their next write, and undo leaves keys whose
 //! last writer is now another device (ADR-0038, rule 2).
 
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use paigares_doc::loro::{ExportMode, LoroDoc, LoroValue, VersionVector};
@@ -445,12 +446,18 @@ impl Engine {
     }
 
     /// The main replica of a document for one look at it: from memory, or loaded and checked
-    /// without being kept there.
-    fn peek(&mut self, doc: DocId) -> Result<LoroDoc, ApiError> {
-        match self.docs.get(&doc) {
-            Some(loaded) => Ok(loaded.doc.clone()),
-            None => self.load_checked(doc),
+    /// without being kept there. A version nobody knew is remembered, so the next look can do
+    /// without the document.
+    pub(super) fn peek(&mut self, doc: DocId) -> Result<LoroDoc, ApiError> {
+        if let Some(loaded) = self.docs.get(&doc) {
+            return Ok(loaded.doc.clone());
         }
+        let stored = self.load_checked(doc)?;
+        if let Entry::Vacant(unknown) = self.versions.entry(doc) {
+            unknown.insert(stored.oplog_vv());
+            self.unnoted.insert(doc);
+        }
+        Ok(stored)
     }
 
     /// What the holder of `since` lacks of `doc`.
@@ -548,7 +555,6 @@ impl Engine {
                         doc: main.clone(),
                         used: self.tick,
                         bounds: HashMap::new(),
-                        blocks: None,
                     },
                 );
                 self.batch.writes.push(Write::Create {
@@ -929,6 +935,7 @@ impl Engine {
             .map(|m| (m.id, m))
             .collect();
         self.docs.clear();
+        self.made = super::typeset::Made::default();
         for s in self.sessions.values_mut() {
             s.replicas.clear();
             s.journal = Journal::default();

@@ -6,6 +6,7 @@ mod support;
 
 use std::sync::{Arc, Mutex};
 
+use paigares_core::{BackingError, Core, Options, Request};
 use paigares_doc::loro::{ExportMode, LoroDoc};
 use paigares_doc::{ensure_peer, page};
 use paigares_model::ast::{Block, BlockStatus, Content, Doc, TypesetGet};
@@ -16,10 +17,12 @@ use paigares_model::reading::{
     ReadingCorrectSame, ReadingCorrected, ReadingCorrectedSame, ReadingSetType, ReadingV1,
     RegionHash,
 };
+use paigares_model::wire::{InkBatch, InkRecord};
 use paigares_model::{
-    BlockType, DocId, ErrorCode, Lang, RegionKind, SectionId, SessionId, StrokeId,
+    BlockType, CoreRole, DocId, ErrorCode, Lang, RegionKind, SectionId, SessionId, StrokeId,
 };
 use paigares_sync::{Imported, Source, VersionVector};
+use paigares_testkit::Rng;
 use support::{World, key};
 
 fn typeset(w: &World, course: DocId, section: SectionId) -> Doc {
@@ -885,4 +888,166 @@ fn a_page_shows_its_new_number_and_slide_without_new_ink() {
         numbers(&typeset(&w, c.course, c.section)),
         [(pages[1].id, 1)]
     );
+}
+
+/// A lecture of more pages than stay in memory: the panel asks for all of it after every pause,
+/// and only the page that changed is read again.
+#[test]
+fn a_lecture_longer_than_memory_is_not_read_again() {
+    let w = World::with(Options {
+        max_loaded_pages: 4,
+        ..Options::default()
+    });
+    let s = w.session();
+    let c = w.course(s, "Analysis");
+    let new = Some(NewPage {
+        course: c.course,
+        section: c.section,
+    });
+    let pages: Vec<DocId> = (0..12)
+        .map(|_| {
+            let page = DocId(w.id());
+            w.add_to(s, page, new, vec![w.stroke(100.0, 200.0)])
+                .unwrap();
+            page
+        })
+        .collect();
+    let first = typeset(&w, c.course, c.section);
+    assert_eq!(first.blocks.len(), 12);
+
+    let loads = w.backing.loads();
+    assert_eq!(typeset(&w, c.course, c.section), first);
+    assert_eq!(w.backing.loads(), loads, "nothing changed");
+
+    w.add(s, pages[0], vec![w.stroke(100.0, 700.0)]).unwrap();
+    assert_eq!(typeset(&w, c.course, c.section).blocks.len(), 13);
+    assert!(w.backing.loads() <= loads + 1, "only the page written on");
+}
+
+/// Whatever happens to a lecture, what the panel gets is what an engine that kept nothing makes
+/// of the same storage. Three pages stay in memory of up to eight.
+#[test]
+fn kept_blocks_are_those_of_the_stored_pages() {
+    let options = Options {
+        max_loaded_pages: 3,
+        ..Options::default()
+    };
+    for seed in 0..12 {
+        let w = World::with(options);
+        let mut rng = Rng::new(seed);
+        let s = w.session();
+        let c = w.course(s, "Analysis");
+        let new = Some(NewPage {
+            course: c.course,
+            section: c.section,
+        });
+        let mut pages: Vec<DocId> = Vec::new();
+        for step in 0..60 {
+            let pick = |rng: &mut Rng, of: usize| (rng.next_u64() % of as u64) as usize;
+            let what = pick(&mut rng, 10);
+            let y = 100.0 + 90.0 * pick(&mut rng, 12) as f64;
+            if pages.is_empty() || (what == 0 && pages.len() < 8) {
+                let page = DocId(w.id());
+                if w.add_to(s, page, new, vec![w.stroke(100.0, y)]).is_ok() {
+                    pages.push(page);
+                }
+                continue;
+            }
+            let page = pages[pick(&mut rng, pages.len())];
+            // Pages an undo took away answer an error; the lecture is compared all the same.
+            let ids = w
+                .core
+                .ink(&InkPage { page })
+                .map(|b| b.records.iter().map(|r| r.id).collect::<Vec<_>>())
+                .unwrap_or_default();
+            match what {
+                0..=3 => {
+                    let _ = w.add(s, page, vec![w.stroke(100.0, y)]);
+                }
+                4 if !ids.is_empty() => {
+                    let one = ids[pick(&mut rng, ids.len())];
+                    w.erase(s, page, vec![one], Vec::new()).unwrap();
+                }
+                5 if !ids.is_empty() => {
+                    let to = pages[pick(&mut rng, pages.len())];
+                    let _ = w.core.run(
+                        &InkMoveToPage {
+                            session: s,
+                            from: page,
+                            to,
+                            ids: vec![ids[0]],
+                            matrix: Matrix([1.0, 0.0, 0.0, 1.0, 0.0, 40.0]),
+                        },
+                        None,
+                    );
+                }
+                6 | 7 => {
+                    w.undo(s);
+                }
+                8 => {
+                    w.redo(s);
+                }
+                9 if !ids.is_empty() => {
+                    // The storage refuses a save: the group is taken back.
+                    let full = BackingError::Other("full".into());
+                    w.backing.fail_apply(1, full);
+                    w.add(s, page, vec![w.stroke(100.0, y)]).unwrap_err();
+                }
+                _ => {}
+            }
+            let fresh = Core::with(
+                CoreRole::Device,
+                Box::new(w.backing.copy()),
+                w.env.clone(),
+                options,
+            )
+            .unwrap();
+            let get = TypesetGet {
+                course: c.course,
+                section: c.section,
+            };
+            // An undo can take the course away as well: then both say so.
+            assert_eq!(
+                w.core.run(&get, None),
+                fresh.run(&get, None),
+                "seed {seed}, step {step}, action {what}"
+            );
+        }
+    }
+}
+
+/// The panel asks in the same group as a stroke whose save fails. The next stroke gets the
+/// version the lost one had, so nothing made of that version may be shown.
+#[test]
+fn blocks_of_a_group_that_was_not_saved_are_forgotten() {
+    let w = World::new();
+    let s = w.session();
+    let c = w.course(s, "Analysis");
+    let get = TypesetGet {
+        course: c.course,
+        section: c.section,
+    };
+    let add = |r: InkRecord| Request {
+        payload: InkBatch {
+            page: c.page,
+            rev: 0,
+            records: vec![r],
+        }
+        .encode(),
+        ..Request::json("ink.add", serde_json::json!({"session": s, "page": c.page}))
+    };
+    let ask = Request::json("typeset.get", serde_json::to_value(&get).unwrap());
+    w.write(s, c.page);
+
+    let full = BackingError::Full("no space".into());
+    w.backing.fail_apply(1, full);
+    let lost = w.core.group(&[add(w.stroke(100.0, 700.0)), ask]);
+    assert!(lost.iter().all(Result::is_err));
+
+    let kept = w.stroke(100.0, 1100.0);
+    let id = kept.id;
+    w.core.group(&[add(kept)]).remove(0).unwrap();
+    let doc = typeset(&w, c.course, c.section);
+    assert_eq!(doc.blocks.len(), 2);
+    assert_eq!(doc.blocks[1].strokes, [id]);
 }

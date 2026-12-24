@@ -21,6 +21,8 @@ native = [
 ]
 # The later offline web app: the core in a browser worker (wasm32), storage through OPFS.
 web = []
+# Checks that only tests pay for (`engine/typeset.rs`: kept blocks against new ones).
+testing = []
 
 [dependencies]
 paigares-ink.workspace = true
@@ -44,6 +46,7 @@ serde_json.workspace = true
 libc.workspace = true
 
 [dev-dependencies]
+paigares-core = { workspace = true, features = ["testing"] }
 png.workspace = true
 paigares-store = { workspace = true, features = ["testing"] }
 paigares-testkit.workspace = true
