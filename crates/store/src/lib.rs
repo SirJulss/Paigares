@@ -30,7 +30,7 @@ use std::io::{Read, Seek};
 
 use paigares_model::{DocId, Hash, UserId};
 
-pub use blob::FsBlobStore;
+pub use blob::{Appended, FsBlobStore, PartCaps};
 #[cfg(any(test, feature = "testing"))]
 pub use db::create_at_schema;
 pub use db::{Db, SCHEMA_VERSION, SchemaObject, expected_schema};
@@ -40,10 +40,34 @@ pub use search::{
     RankKey, SearchHit, SearchPage, SearchQuery, SearchState,
 };
 
+/// What anything large that is written beside the notes leaves free on the disk (a model, a
+/// PDF in transfer): the ink that is written next must always fit.
+pub const DISK_RESERVE: u64 = 256 << 20;
+
+/// Free space said for a directory and everything below it, in place of the system's answer.
+static PRETENDED: std::sync::Mutex<Vec<(std::path::PathBuf, u64)>> =
+    std::sync::Mutex::new(Vec::new());
+
 /// The bytes this user may still write to the disk `dir` is on; `None` when the system does not
 /// say.
 pub fn free_space(dir: &std::path::Path) -> Option<u64> {
+    let pretended = PRETENDED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, free)) = pretended.iter().find(|(under, _)| dir.starts_with(under)) {
+        return Some(*free);
+    }
+    drop(pretended);
     fs4::available_space(dir).ok()
+}
+
+/// For tests of a full disk: [`free_space`] answers `free` for `dir` and everything below it,
+/// until `None` gives the question back to the system.
+#[doc(hidden)]
+pub fn pretend_free_space(dir: &std::path::Path, free: Option<u64>) {
+    let mut pretended = PRETENDED.lock().unwrap_or_else(|e| e.into_inner());
+    pretended.retain(|(under, _)| under != dir);
+    if let Some(free) = free {
+        pretended.push((dir.to_owned(), free));
+    }
 }
 
 /// Position of an update in a document's local log.
@@ -136,6 +160,12 @@ pub enum StoreError {
         /// The hash of the received bytes.
         actual: Hash,
     },
+    /// Writing would leave less than [`DISK_RESERVE`] free on the disk.
+    #[error("the disk is nearly full: {free} bytes free")]
+    NoRoom {
+        /// The bytes free now.
+        free: u64,
+    },
     /// SQLite could not switch the database to WAL (for example on a network file system), so
     /// a crash could lose more than the last stroke.
     #[error("the database cannot use WAL journaling (journal mode {0})")]
@@ -165,6 +195,7 @@ impl StoreError {
                 e.sqlite_error_code() == Some(rusqlite::ffi::ErrorCode::DiskFull)
             }
             StoreError::Io(e) => e.kind() == std::io::ErrorKind::StorageFull,
+            StoreError::NoRoom { .. } => true,
             _ => false,
         }
     }

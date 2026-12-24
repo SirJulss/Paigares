@@ -12,7 +12,7 @@ use paigares_store::{
 
 use crate::backing::{
     Backing, BackingError, BlobSink, DocMeta, FoundHit, FoundPage, HitPlace, HitWhat, IndexDoc,
-    IndexSource, IndexState, Rank, SearchArgs, StoredDoc, Write,
+    IndexSource, IndexState, PartAppended, Rank, SearchArgs, StoredDoc, Write,
 };
 
 /// A replica's SQLite database as the core's storage, with its blobs in `blobs/` next to it.
@@ -384,11 +384,17 @@ impl BlobSink for LazyBlobs {
         hash: &Hash,
         offset: u64,
         bytes: &[u8],
-    ) -> Result<u64, BackingError> {
+        caps: Option<(usize, u64)>,
+    ) -> Result<PartAppended, BackingError> {
         let store = self
             .store(true)?
             .ok_or_else(|| BackingError::Other("no blob store".into()))?;
-        store.part_append(owner, hash, offset, bytes).map_err(error)
+        let caps = caps.map(|(files, bytes)| paigares_store::PartCaps { files, bytes });
+        match store.part_append(owner, hash, offset, bytes, caps) {
+            Ok(paigares_store::Appended::Len(len)) => Ok(PartAppended::Len(len)),
+            Ok(paigares_store::Appended::OverCaps) => Ok(PartAppended::OverCaps),
+            Err(e) => Err(error(e)),
+        }
     }
 
     fn part_finish(&self, owner: &str, hash: &Hash) -> Result<bool, BackingError> {

@@ -130,6 +130,8 @@ struct Wire {
     addr: SocketAddr,
     up: Arc<AtomicBool>,
     cut: Arc<tokio::sync::Notify>,
+    /// Connections relayed so far.
+    opened: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Wire {
@@ -139,6 +141,8 @@ impl Wire {
         let up = Arc::new(AtomicBool::new(true));
         let cut = Arc::new(tokio::sync::Notify::new());
         let (up2, cut2) = (up.clone(), cut.clone());
+        let opened = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let opened2 = opened.clone();
         tokio::spawn(async move {
             loop {
                 let Ok((mut near, _)) = listener.accept().await else {
@@ -147,6 +151,7 @@ impl Wire {
                 if !up2.load(Ordering::SeqCst) {
                     continue;
                 }
+                opened2.fetch_add(1, Ordering::SeqCst);
                 let cut = cut2.clone();
                 tokio::spawn(async move {
                     let Ok(mut far) = TcpStream::connect(server).await else {
@@ -159,7 +164,12 @@ impl Wire {
                 });
             }
         });
-        Wire { addr, up, cut }
+        Wire {
+            addr,
+            up,
+            cut,
+            opened,
+        }
     }
 
     fn url(&self) -> String {
@@ -1564,5 +1574,267 @@ async fn a_file_no_course_shows_any_more_is_not_fetched() {
     let answer = blocking(move || transport::fetch_piece(&t, &path, &token, 0).unwrap());
     assert_eq!(answer.status, 404, "and no longer hands it out");
     drop((laptop, tablet));
+    server.stop().await;
+}
+
+// ----- Review of PR 151 -----
+
+/// The one unfinished upload of a device on the server: its partial file.
+fn part_on_server(server: &Path, hash: &Hash) -> PathBuf {
+    let parts = server.join("blobs").join(".part");
+    let device = std::fs::read_dir(&parts).unwrap().next().unwrap().unwrap();
+    device.path().join(hash.to_string())
+}
+
+/// Finding 1. The server stopped after the last piece was appended and before the bytes were
+/// checked. Its state then says "not stored, every byte here", the device sends an empty
+/// piece, and the server used to refuse that form for all but an empty blob, for ever.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_upload_whose_bytes_are_all_there_is_finished_by_an_empty_piece() {
+    let (dir, server, _account) = setup().await;
+    let (laptop, _course) = paired(dir.path(), &server).await;
+    let token = App::token(&dir.path().join("laptop"));
+    let t = target(&server);
+    // A file no course names, so the laptop's own worker leaves it alone.
+    let bytes = pdf_of(BLOB_PIECE_BYTES + 5_000, 8);
+    let (hash, size) = (Hash::of(&bytes), bytes.len() as u64);
+    let put = |from: u64, piece: &[u8]| {
+        let (t, token, path, piece) = (t.clone(), token.clone(), blob_path(&hash), piece.to_vec());
+        blocking(move || transport::bring_piece(&t, &path, &token, from, size, piece).unwrap())
+    };
+    assert_eq!(put(0, &bytes[..BLOB_PIECE_BYTES]).status, 200);
+    // The last piece reached the disk; the server went down before it looked at the whole.
+    let part = part_on_server(&server.data, &hash);
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&part)
+        .unwrap();
+    std::io::Write::write_all(&mut file, &bytes[BLOB_PIECE_BYTES..]).unwrap();
+    drop(file);
+    let (addr, data) = (server.addr.to_string(), server.data.clone());
+    server.stop().await;
+    let server = Server::start(&data, &addr).await;
+
+    let finished = put(size, &[]);
+    assert_eq!(
+        finished.status,
+        200,
+        "{:?}",
+        String::from_utf8_lossy(&finished.body)
+    );
+    let stands: BlobUpload = serde_json::from_slice(&finished.body).unwrap();
+    assert!(stands.stored);
+    assert_eq!(std::fs::read(on_server(&data, &hash)).unwrap(), bytes);
+    assert!(!part.exists());
+    drop(laptop);
+    server.stop().await;
+}
+
+/// Finding 1, on the device: a partial download that holds every byte (the app stopped
+/// before it checked them) is finished, not fetched again. Here fetching again could not
+/// work at all, because the server's copy went bad meanwhile.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_download_whose_bytes_are_all_here_is_finished_without_fetching() {
+    let (dir, server, _account) = setup().await;
+    let (laptop, course) = paired(dir.path(), &server).await;
+    let pdf = pdf_of(300_000, 9);
+    let blob = blocking(|| laptop.import(dir.path(), &course, &pdf));
+    eventually("the server holds the file", || {
+        on_server(&server.data, &blob).is_file()
+    })
+    .await;
+    let shown = blocking(|| laptop.pair_code()).unwrap();
+    drop(laptop);
+    std::fs::write(on_server(&server.data, &blob), vec![0u8; pdf.len()]).unwrap();
+
+    let tablet_dir = dir.path().join("tablet");
+    let parts = tablet_dir.join("blobs").join(".part").join("download");
+    std::fs::create_dir_all(&parts).unwrap();
+    std::fs::write(parts.join(blob.to_string()), &pdf).unwrap();
+    let tablet = App::open(&tablet_dir, 2);
+    blocking(|| tablet.connect(&server.url(), &shown.code)).unwrap();
+    eventually("the tablet shows the slide from the bytes it had", || {
+        tablet.slide(blob) == Ok(pdf[..64].to_vec())
+    })
+    .await;
+    assert_eq!(std::fs::read(on_server(&tablet_dir, &blob)).unwrap(), pdf);
+    drop(tablet);
+    server.stop().await;
+}
+
+/// Finding 2. A transfer leaves room on the disk for the ink that is written next: the
+/// server refuses a piece that would not (507, nothing written), a device pauses its
+/// download and keeps saving strokes, and both go on when there is room again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_transfer_never_fills_the_disk() {
+    use paigares_core::{DISK_RESERVE, pretend_free_space};
+    let (dir, server, _account) = setup().await;
+    let (laptop, course) = paired(dir.path(), &server).await;
+    let token = App::token(&dir.path().join("laptop"));
+    let t = target(&server);
+
+    // The server's disk is down to its reserve.
+    pretend_free_space(&server.data, Some(DISK_RESERVE + 1_000));
+    let bytes = pdf_of(40_000, 10);
+    let hash = Hash::of(&bytes);
+    let put = || {
+        let (t, token, path, piece) = (t.clone(), token.clone(), blob_path(&hash), bytes.clone());
+        let size = bytes.len() as u64;
+        blocking(move || transport::bring_piece(&t, &path, &token, 0, size, piece).unwrap())
+    };
+    assert_eq!(put().status, 507);
+    assert!(
+        !server.data.join("blobs").join(".part").exists() || {
+            std::fs::read_dir(server.data.join("blobs").join(".part"))
+                .unwrap()
+                .flatten()
+                .all(|d| std::fs::read_dir(d.path()).unwrap().count() == 0)
+        }
+    );
+    pretend_free_space(&server.data, None);
+    assert_eq!(put().status, 200);
+
+    // The tablet's disk is down to its reserve when a file is to come.
+    let pdf = pdf_of(500_000, 11);
+    let blob = blocking(|| laptop.import(dir.path(), &course, &pdf));
+    eventually("the server holds the file", || {
+        on_server(&server.data, &blob).is_file()
+    })
+    .await;
+    let tablet_dir = dir.path().join("tablet");
+    let tablet = App::open(&tablet_dir, 2);
+    pretend_free_space(&tablet_dir, Some(DISK_RESERVE + 1_000));
+    let shown = blocking(|| laptop.pair_code()).unwrap();
+    blocking(|| tablet.connect(&server.url(), &shown.code)).unwrap();
+    eventually("the tablet has the course and waits for the file", || {
+        tablet.courses() == vec!["Analysis"]
+            && tablet.slide(blob) == Err("error.blob_on_its_way".into())
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(
+        !on_server(&tablet_dir, &blob).exists(),
+        "no byte of the file while the disk is that full"
+    );
+    let parts = tablet_dir.join("blobs").join(".part").join("download");
+    assert!(!parts.join(blob.to_string()).exists());
+    // Writing goes on.
+    assert_eq!(tablet.write(course.page, 2).len(), 2);
+    pretend_free_space(&tablet_dir, None);
+    eventually("the file arrives once there is room", || {
+        tablet.slide(blob).is_ok()
+    })
+    .await;
+    drop((laptop, tablet));
+    server.stop().await;
+}
+
+/// Finding 4. The token is checked before the body of an upload is read: a stranger who
+/// announces 4 MiB and sends nothing is answered at once, not when the bytes have come.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_upload_without_a_token_is_refused_before_its_body_is_read() {
+    let (_dir, server, _account) = setup().await;
+    let hash = Hash::of(b"anything");
+    let mut stream = TcpStream::connect(server.addr).await.unwrap();
+    let head = format!(
+        "PUT {} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer pgd_wrong\r\n\
+         Content-Type: application/octet-stream\r\nContent-Length: {BLOB_PIECE_BYTES}\r\n\r\n",
+        blob_path(&hash),
+        server.addr
+    );
+    tokio::io::AsyncWriteExt::write_all(&mut stream, head.as_bytes())
+        .await
+        .unwrap();
+    let mut answer = [0u8; 12];
+    let read = tokio::io::AsyncReadExt::read_exact(&mut stream, &mut answer);
+    tokio::time::timeout(Duration::from_secs(5), read)
+        .await
+        .expect("the answer does not wait for the body")
+        .unwrap();
+    assert_eq!(&answer, b"HTTP/1.1 401");
+    server.stop().await;
+}
+
+/// Finding 5. The server's copy of a file is spoiled. The device fetches it once, finds that
+/// the bytes are not what the name says, keeps nothing, and does not fetch it again on this
+/// connection; it used to fetch the whole file again after every pause.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_spoiled_file_on_the_server_is_fetched_once() {
+    let (dir, server, _account) = setup().await;
+    let (laptop, course) = paired(dir.path(), &server).await;
+    let pdf = pdf_of(200_000, 12);
+    let blob = blocking(|| laptop.import(dir.path(), &course, &pdf));
+    eventually("the server holds the file", || {
+        on_server(&server.data, &blob).is_file()
+    })
+    .await;
+    let shown = blocking(|| laptop.pair_code()).unwrap();
+    drop(laptop);
+    std::fs::write(on_server(&server.data, &blob), vec![0u8; pdf.len()]).unwrap();
+
+    let wire = Wire::to(server.addr).await;
+    let tablet_dir = dir.path().join("tablet");
+    let tablet = App::open(&tablet_dir, 2);
+    blocking(|| tablet.connect(&wire.url(), &shown.code)).unwrap();
+    eventually("the tablet found the file spoiled", || {
+        tablet.slide(blob) == Err("error.blob_not_on_server".into())
+    })
+    .await;
+    eventually("the tablet is in sync", || {
+        tablet.status().last_synced.is_some()
+    })
+    .await;
+    let before = wire.opened.load(Ordering::SeqCst);
+    // Longer than the first two pauses (2 s and 4 s) of a round that is tried again.
+    tokio::time::sleep(Duration::from_secs(7)).await;
+    assert_eq!(
+        wire.opened.load(Ordering::SeqCst),
+        before,
+        "nothing was asked of the server again"
+    );
+    assert!(!on_server(&tablet_dir, &blob).exists());
+    assert!(
+        !tablet_dir
+            .join("blobs/.part/download")
+            .join(blob.to_string())
+            .exists()
+    );
+    drop(tablet);
+    server.stop().await;
+}
+
+/// A `Range` that ends at the largest number there is must not overflow the arithmetic.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_range_to_the_end_of_all_numbers_is_just_a_range() {
+    let (dir, server, _account) = setup().await;
+    let (laptop, course) = paired(dir.path(), &server).await;
+    let pdf = pdf_of(10_000, 13);
+    let blob = blocking(|| laptop.import(dir.path(), &course, &pdf));
+    eventually("the server holds the file", || {
+        on_server(&server.data, &blob).is_file()
+    })
+    .await;
+    let token = App::token(&dir.path().join("laptop"));
+    let mut stream = TcpStream::connect(server.addr).await.unwrap();
+    let head = format!(
+        "GET {} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {token}\r\n\
+         Range: bytes=0-18446744073709551615\r\nConnection: close\r\n\r\n",
+        blob_path(&blob),
+        server.addr
+    );
+    tokio::io::AsyncWriteExt::write_all(&mut stream, head.as_bytes())
+        .await
+        .unwrap();
+    let mut answer = Vec::new();
+    tokio::io::AsyncReadExt::read_to_end(&mut stream, &mut answer)
+        .await
+        .unwrap();
+    assert!(
+        answer.starts_with(b"HTTP/1.1 206"),
+        "{:?}",
+        String::from_utf8_lossy(&answer[..40])
+    );
+    assert!(answer.ends_with(&pdf[pdf.len() - 100..]));
+    drop(laptop);
     server.stop().await;
 }
