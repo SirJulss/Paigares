@@ -955,7 +955,12 @@ for (const dpr of [1, 1.25, 1.5, 2, 3]) {
               (c): c is HTMLElement => c instanceof HTMLElement && c.style.transform !== '',
             );
             const ratio = devicePixelRatio;
-            const tiles = [...(stage?.querySelectorAll('canvas') ?? [])].map((c) => {
+            // What waits beside the screen, and the coarse picture behind a complete screen, take
+            // no part in the frame.
+            const shown = [...(stage?.querySelectorAll('canvas') ?? [])].filter((c) =>
+              c.checkVisibility({ visibilityProperty: true }),
+            );
+            const tiles = shown.map((c) => {
               const r = c.getBoundingClientRect();
               const edges = [r.left, r.top, r.right, r.bottom].map((v) => v * ratio);
               // Layout keeps lengths in 1/64 CSS px, so an edge can miss the device pixel by a
