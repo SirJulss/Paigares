@@ -121,6 +121,8 @@ export interface InkEvents {
   pen: { down: boolean };
   /** The first pen contact or hover on this device: store `pen_seen`. */
   penSeen: Record<string, never>;
+  /** The pen came near and the mouse cursor is in the way, or the mouse moves again. */
+  cursor: { hidden: boolean };
   /** A two-finger tap (undo) or three-finger tap (redo). */
   gesture: { action: 'undo' | 'redo' };
   /** The visible area changed. */

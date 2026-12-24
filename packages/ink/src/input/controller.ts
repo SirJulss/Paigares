@@ -3,8 +3,12 @@
 // rejection of the plan ("Was die App kann › Schreiben › Handfläche"):
 //
 // 1. After the first pen contact fingers never draw; they scroll and zoom.
-// 2. While the pen is in range and for 500 ms after, every touch is dropped. The exception is a
-//    touch of the free hand more than 60 mm from the tip. Contacts over 35 px never count.
+// 2. While the pen touches the screen and for 500 ms after, every touch is dropped. The
+//    exception is a touch of the free hand more than 60 mm from the tip. While the pen only
+//    hovers (and for 500 ms after it left), a touch is dropped where the writing hand rests:
+//    beside and below the tip. Two fingers that spread or close there by 8 mm are no palm, and
+//    fingers that move the page together go on until the pen touches it. Contacts over 35 px
+//    never count.
 // 3. Without a pen one finger writes and two scroll.
 //    A group of touches with such a contact in it is a palm and no tap, and so is one that
 //    another touch joins after one has lifted: a hand that settles does both, two fingers
@@ -29,6 +33,17 @@ import { mmToPx } from '../units';
 export const PALM_QUIET_MS = 500;
 /** A touch further than this from the pen tip may be the free hand, in CSS px (60 mm). */
 export const FREE_HAND_PX = mmToPx(60);
+/**
+ * How far the writing hand reaches past the tip of a hovering pen, in CSS px: towards the free
+ * hand (25 mm), and above the tip for a right-hander (15 mm). A left-hander's hand may lie above
+ * the line it writes.
+ */
+export const PALM_BESIDE_PX = mmToPx(25);
+export const PALM_ABOVE_PX = mmToPx(15);
+/** Two fingers next to a hovering pen are a pinch once their distance changed by this (8 mm). */
+export const PINCH_NEAR_PX = mmToPx(8);
+/** A press on a button shorter than this is a tap and no resting hand, in ms. */
+export const PRESS_MS = 500;
 /** A contact wider or taller than this never counts, in CSS px. */
 export const MAX_CONTACT_PX = 35;
 /** A tap lasts less than this, in ms, and moves less than {@link TAP_SLOP_PX}. */
@@ -97,8 +112,10 @@ interface Touch {
   /** Where it landed. */
   x0: number;
   y0: number;
-  /** Dropped for good: a palm, too large, or landed next to the pen. */
+  /** Dropped: a palm, too large, or landed next to the pen. */
   rejected: boolean;
+  /** Dropped only because a hovering pen is close: with a second one it may still pinch. */
+  maybe: boolean;
 }
 
 function last(batch: SampleBatch, field: number): number {
@@ -135,6 +152,8 @@ export class InputController {
   #penY = 0;
   /** Time of the last pen sample or of its leaving; touches are dropped until 500 ms later. */
   #penTime = Number.NEGATIVE_INFINITY;
+  /** When the pen last touched the screen. */
+  #inkTime = Number.NEGATIVE_INFINITY;
   /** Whether this source reports a hovering pen; without hover the pen leaves range at `up`. */
   #hoverSeen = false;
   #penSeenTold = false;
@@ -199,14 +218,44 @@ export class InputController {
     return this.#penDown;
   }
 
+  /** Whether the pen is in range at `time` or left less than 500 ms ago. */
+  penNear(time: number): boolean {
+    return this.#penInRange || time - this.#penTime < PALM_QUIET_MS;
+  }
+
+  /** Whether the pen has said nothing for 500 ms at `time`, wherever it is. */
+  penSilent(time: number): boolean {
+    return time - this.#penTime >= PALM_QUIET_MS;
+  }
+
+  /** Whether the pen touches the screen or did less than 500 ms before `time`. */
+  #writes(time: number): boolean {
+    return this.#penDown || time - this.#inkTime < PALM_QUIET_MS;
+  }
+
   /**
-   * Whether a touch at (x, y) at `time` is dropped by rule 2: the pen is in range or left less
-   * than 500 ms ago, and the touch is not the free hand far from the tip. The app uses the same
-   * test for touches outside the canvas ({@link guardTouches}).
+   * Whether a touch at (x, y) at `time` is dropped by rule 2. The app uses the same test for
+   * touches outside the canvas ({@link guardTouches}).
    */
   touchBlocked(x: number, y: number, time: number): boolean {
-    if (!this.#penInRange && time - this.#penTime >= PALM_QUIET_MS) return false;
-    return !this.#freeHand(x, y);
+    if (!this.penNear(time)) return false;
+    return this.#writes(time) ? !this.#freeHand(x, y) : this.#underHand(x, y);
+  }
+
+  /**
+   * Whether a touch that lasted from `from` to `to` is a tap on a button although the pen
+   * hovers over it: short, and the pen was not writing. A resting hand stays longer.
+   */
+  isPress(from: number, to: number): boolean {
+    return to - from < PRESS_MS && !this.#writes(from) && !this.#writes(to);
+  }
+
+  /** Where the writing hand can rest while the pen hovers. */
+  #underHand(x: number, y: number): boolean {
+    const right = this.#cfg.handedness === 'right';
+    const beside = right ? this.#penX - x : x - this.#penX;
+    if (beside > PALM_BESIDE_PX) return false;
+    return !right || this.#penY - y <= PALM_ABOVE_PX;
   }
 
   #freeHand(x: number, y: number): boolean {
@@ -316,7 +365,9 @@ export class InputController {
     this.#penTime = time;
     this.#penInRange = true;
     if (!this.#cfg.penSeen) this.#cfg = { ...this.#cfg, penSeen: true };
-    this.#dropTouchesNearPen();
+    const writes = batch.phase !== 'hover';
+    if (writes) this.#inkTime = time;
+    this.#dropTouchesNearPen(writes);
 
     const eraserEnd = batch.kind === 'eraser' || (batch.buttons & Buttons.eraser) !== 0;
     switch (batch.phase) {
@@ -392,12 +443,19 @@ export class InputController {
     return this.#stroke?.kind === 'pen' && this.#stroke.pointerId !== batch.pointerId;
   }
 
-  /** The pen came into range: every finger on the screen is a palm unless it is the free hand. */
-  #dropTouchesNearPen(): void {
+  /**
+   * The pen is here: fingers on the screen are a palm unless they are the free hand. Two that
+   * move the page go on while the pen only hovers.
+   */
+  #dropTouchesNearPen(writes: boolean): void {
     let changed = false;
+    const moving = !writes && this.#navigating && this.#accepted().length === 2;
     for (const t of this.#touches.values()) {
-      if (t.rejected || this.#freeHand(t.x, t.y)) continue;
+      if (writes) t.maybe = false;
+      if (t.rejected || moving) continue;
+      if (writes ? this.#freeHand(t.x, t.y) : !this.#underHand(t.x, t.y)) continue;
       t.rejected = true;
+      t.maybe = !writes;
       changed = true;
       if (this.#stroke?.kind === 'touch' && this.#stroke.pointerId === t.id) {
         this.#stroke = undefined;
@@ -468,9 +526,10 @@ export class InputController {
       case 'down': {
         const x0 = first(batch, SampleField.x);
         const y0 = first(batch, SampleField.y);
-        const rejected =
-          contactSize(batch) > MAX_CONTACT_PX || this.touchBlocked(x0, y0, time) || this.#penDown;
-        const touch: Touch = { id, x, y, x0, y0, rejected };
+        const large = contactSize(batch) > MAX_CONTACT_PX;
+        const rejected = large || this.touchBlocked(x0, y0, time) || this.#penDown;
+        const maybe = rejected && !large && !this.#writes(time);
+        const touch: Touch = { id, x, y, x0, y0, rejected, maybe };
         const palm = [...this.#touches.values()].some((t) => t.rejected);
         this.#touches.set(id, touch);
         if (rejected) {
@@ -502,13 +561,15 @@ export class InputController {
       }
       case 'move': {
         const touch = this.#touches.get(id);
-        if (!touch || touch.rejected) return;
+        if (!touch || (touch.rejected && !touch.maybe)) return;
         if (contactSize(batch) > MAX_CONTACT_PX) {
           this.#reject(touch);
           return;
         }
         touch.x = x;
         touch.y = y;
+        if ([...this.#touches.values()].some((t) => t.maybe)) this.#takePinch(time);
+        if (touch.rejected) return;
         if (this.#stroke?.kind === 'touch' && this.#stroke.pointerId === id) {
           this.#act.strokeMove(batch);
           return;
@@ -555,8 +616,34 @@ export class InputController {
     }
   }
 
+  /**
+   * Two touches next to a hovering pen, and no third one: a pinch once their distance changed
+   * far enough. A hand that settles or slides keeps its shape.
+   */
+  #takePinch(time: number): void {
+    const [a, b, more] = this.#touches.values();
+    if (!a || !b || more) return;
+    if ((a.rejected && !a.maybe) || (b.rejected && !b.maybe)) return;
+    const was = Math.hypot(a.x0 - b.x0, a.y0 - b.y0);
+    const now = Math.hypot(a.x - b.x, a.y - b.y);
+    if (Math.abs(now - was) < PINCH_NEAR_PX) return;
+    for (const t of [a, b]) {
+      t.rejected = false;
+      t.maybe = false;
+    }
+    if (this.#stroke?.kind === 'touch') {
+      this.#stroke = undefined;
+      this.#act.strokeCancel();
+    }
+    this.#sessionStart = time;
+    this.#sessionMax = 2;
+    this.#sessionMoved = true;
+    this.#resetNav();
+  }
+
   #reject(touch: Touch): void {
     touch.rejected = true;
+    touch.maybe = false;
     this.#sessionMoved = true;
     if (this.#stroke?.kind === 'touch' && this.#stroke.pointerId === touch.id) {
       this.#stroke = undefined;
@@ -633,14 +720,26 @@ export class InputController {
 
 /**
  * Applies rule 2 to the rest of the app: while the controller drops touches, touch input on
- * `root` (buttons, lists) is stopped before it reaches its target. Returns the function that
- * removes the listeners. Call it once for the app's root element.
+ * `root` (buttons, lists) is stopped before it reaches its target. A short press on something
+ * that takes clicks counts all the same while the pen only hovers
+ * ({@link InputController.isPress}). Touches on `canvas` pass: the controller hears those itself
+ * and may still find a pinch in them. Returns the function that removes the listeners. Call it
+ * once for the app's root element.
  */
-export function guardTouches(root: HTMLElement, controller: InputController): () => void {
+export function guardTouches(
+  root: HTMLElement,
+  controller: InputController,
+  canvas?: HTMLElement,
+): () => void {
+  let pressed: { id: number; time: number } | undefined;
   const stop = (e: Event) => {
     const p = e as PointerEvent;
-    if (p.pointerType !== 'touch') return;
+    if (p.pointerType !== 'touch' || canvas?.contains(e.target as Node | null)) return;
+    if (e.type === 'pointerdown') pressed = { id: p.pointerId, time: p.timeStamp };
     if (!controller.touchBlocked(p.clientX, p.clientY, p.timeStamp)) return;
+    if (e.type === 'click' && pressed?.id === p.pointerId) {
+      if (controller.isPress(pressed.time, p.timeStamp)) return;
+    }
     e.preventDefault();
     e.stopImmediatePropagation();
   };

@@ -377,18 +377,24 @@ export class TileLayer {
     if (!tile) {
       tile = this.#create({ key, ix, iy, scale: this.#scale, rank }, this.#stage);
       if (!tile) return undefined;
-      if (hidden || rank !== SCREEN) tile.canvas.style.visibility = 'hidden';
+      if (hidden) tile.canvas.style.visibility = 'hidden';
+      if (rank !== SCREEN) this.#aside(tile, true);
       this.#tiles.set(key, tile);
       jobs.push(this.#job(tile));
       return tile;
     }
-    if (!hidden) tile.canvas.style.visibility = rank === SCREEN ? '' : 'hidden';
+    if (rank !== tile.rank) this.#aside(tile, rank !== SCREEN);
     const sooner = rank < tile.rank && tile.applied < 0;
     tile.rank = rank;
     tile.seen = this.#clock;
     // It waits behind the screen's tiles and is one of them now.
     if (sooner) jobs.push(this.#job(tile));
     return tile;
+  }
+
+  /** Tiles that wait beside the screen take no part in the frames until they come into view. */
+  #aside(tile: Tile, aside: boolean): void {
+    tile.canvas.style.display = aside ? 'none' : '';
   }
 
   /** The tiles around the screen, the ones the view moves to first. */
