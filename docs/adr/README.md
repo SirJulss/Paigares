@@ -61,6 +61,7 @@ ADR-0001 to ADR-0033 follow the ADR list in [architecture §14](../design/archit
 | [0048](0048-tiny-skia-for-crops-and-png.md) | `tiny-skia` for the reader's crops and the PNG export | Accepted | |
 | [0049](0049-pdf-file-dialog.md) | "Datei wählen": the PDF file dialog from Rust | Accepted | |
 | [0050](0050-pdfjs-in-the-ui.md) | pdf.js in the UI for PDF slides | Accepted | |
+| [0051](0051-blobs-over-http-in-pieces.md) | PDF files travel over HTTP in pieces, beside the sync connection | Accepted | |
 
 Every spike of the plan settles at least one ADR; [`docs/spikes.md`](../spikes.md) has the exit criteria, fallbacks and what each spike needs from the owner.
 
@@ -73,7 +74,7 @@ Every spike of the plan settles at least one ADR; [`docs/spikes.md`](../spikes.m
 
 ## Writing a new ADR
 
-- Take the next free number (ADR-0051), name the file `NNNN-short-title.md`, use the format of the existing records and add it to the index above.
+- Take the next free number (ADR-0052), name the file `NNNN-short-title.md`, use the format of the existing records and add it to the index above.
 - Label the pull request `adr`.
 - A spike result is recorded in the existing ADR, not in a new one.
 - Raising a performance ceiling in [`docs/budgets.md`](../budgets.md) needs an ADR (process §2).

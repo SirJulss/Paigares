@@ -1091,7 +1091,7 @@ async function waitForServer(app: App, state: 'connected' | 'offline'): Promise<
 // Issue 65. `crates/server/tests/app_sync.rs` shows the same with two cores; here it is the app
 // itself on both ends of the real server, through the screens a person uses: two devices, each
 // with its own data directory and D-Bus session.
-test('two apps synchronise over a home server: writing, both offline, and the trash', async (t) => {
+test('two apps synchronise over a home server: slides, writing, both offline, and the trash', async (t) => {
   const kind = await pointerKind(t);
   t.diagnostic(`writing with: ${kind}`);
   const dirs = { server: freshDataDir(), laptop: freshDataDir(), tablet: freshDataDir() };
@@ -1100,10 +1100,17 @@ test('two apps synchronise over a home server: writing, both offline, and the tr
     const server = await HomeServer.start(dirs.server, join(SHOTS, 'home-server.log'));
     cleanUp.push(() => server.stop());
     await server.cli('user', 'add', '--name', 'Test');
+    // The file the first device's "+" picks (crates/app, PICK_PDF_ENV).
+    const pdf = join(dirs.laptop, 'Folien.pdf');
+    mkdirSync(dirs.laptop, { recursive: true });
+    writeFileSync(pdf, slidePdf(3));
     const device = async (dir: string): Promise<App> => {
       const bus = await SessionBus.start();
       cleanUp.push(() => bus.stop());
-      const app = await App.start(dir, { DBUS_SESSION_BUS_ADDRESS: bus.address });
+      const app = await App.start(dir, {
+        DBUS_SESSION_BUS_ADDRESS: bus.address,
+        PAIGARES_TEST_PDF: pdf,
+      });
       cleanUp.push(() => app.stop());
       return app;
     };
@@ -1118,8 +1125,31 @@ test('two apps synchronise over a home server: writing, both offline, and the tr
     await laptop.fill('Code', code);
     await connectHomeServer(laptop);
 
-    // It has a course with two strokes before the second device joins.
+    // It has a course with slides and two strokes before the second device joins. The PDF
+    // goes to the home server beside the documents (ADR-0051).
     const at = await createCourse(laptop, COURSE);
+    await laptop.act('insert.sheet');
+    await waitFor(
+      'three slide pages on the first device',
+      () => laptop.core<SlideList>('page.list', { course: at.course, section: at.section }),
+      (l) => l.pages.length === 3 && l.pages.every((p) => p.background),
+      30_000,
+    );
+    await waitFor(
+      'the slide on the first device',
+      () => slideDrawn(laptop),
+      (s) => s.drawn,
+      30_000,
+    );
+    // The result toast lies over the lower part of the screen: closed, as its ✕ does.
+    await laptop.session.execute(
+      `document.querySelector('.toast button:last-of-type')?.click(); return true;`,
+    );
+    await waitFor(
+      'the import toast to close',
+      () => laptop.session.execute<number>(`return document.querySelectorAll('.toast').length;`),
+      (n) => n === 0,
+    );
     await writeStroke(t, laptop, at, 0.1);
     await writeStroke(t, laptop, at, 0.15);
 
@@ -1152,6 +1182,15 @@ test('two apps synchronise over a home server: writing, both offline, and the tr
     await tablet.pressHref(`/lecture/${at.section}`);
     assert.deepEqual(await place(tablet), at);
     await tablet.editorReady();
+    // The PDF came over the home server: the second device draws the slide under the ink,
+    // in the lecture it has open, without a restart.
+    await waitFor(
+      'the slide on the second device',
+      () => slideDrawn(tablet),
+      (s) => s.drawn,
+      60_000,
+    );
+    await shot(tablet, '14b-the-slide-on-the-second-device');
     await waitForInk(tablet, 0.1);
     await waitForInk(tablet, 0.15);
 

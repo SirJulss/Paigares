@@ -1,4 +1,4 @@
-// A page whose slide waits for its PDF (ADR-0052), in the app against the MockBackend: the
+// A page whose slide waits for its PDF (ADR-0051), in the app against the MockBackend: the
 // device has the pages from its home server, the file is not here yet. The page says so in
 // place of blank paper, in words that fit what is known, the pen still writes on it, and the
 // slide shows by itself once the file is here.

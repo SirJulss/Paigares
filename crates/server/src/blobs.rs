@@ -1,4 +1,4 @@
-//! The blob routes (`paigares_sync::blob`, ADR-0052): a paired device fetches and brings the
+//! The blob routes (`paigares_sync::blob`, ADR-0051): a paired device fetches and brings the
 //! PDF files its documents show, in pieces, with its device token.
 //!
 //! The hub's lock is held only to check the token and to ask whether a course shows the blob;
