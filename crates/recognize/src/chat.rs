@@ -360,6 +360,11 @@ fn swappable(chosen: &[u8], other: &[u8]) -> bool {
 /// would have gone on (`Kult` for `Kultur`; a space where the reading closes a set). In a formula
 /// dollar signs and white space in front mean nothing, except the space between a command and a
 /// letter (`\ne g` is not `\neg`).
+///
+/// One case says nothing at all and is left out: where the token opens a formula with a dollar
+/// sign and its first sign (`$\`), a runner-up of nothing but dollar signs opens one too, only in
+/// another way or in more tokens. Against a token without a dollar sign it counts: there the model
+/// wavers between a formula and plain signs, which come out differently.
 fn reads_on(tokens: &[Token], kind: RegionKind) -> Vec<u8> {
     let math = kind == RegionKind::Math;
     // The bytes without what means nothing in front of them.
@@ -404,7 +409,20 @@ fn reads_on(tokens: &[Token], kind: RegionKind) -> Vec<u8> {
                 })
                 .map(|(_, logprob)| logprob.exp())
                 .sum();
-            percent((token.logprob.exp() + same).min(1.0).ln())
+            let opens = !own.is_empty() && dollar(&token.bytes[..text(&token.bytes)]);
+            let unsaid: f64 = token
+                .top
+                .iter()
+                .filter(|(bytes, logprob)| {
+                    opens
+                        && logprob.is_finite()
+                        && !bytes.is_empty()
+                        && bytes.iter().all(|b| *b == b'$')
+                })
+                .map(|(_, logprob)| logprob.exp())
+                .sum();
+            let said = token.logprob.exp() + same;
+            percent((said / (1.0 - unsaid).max(said)).ln())
         })
         .collect()
 }
@@ -735,8 +753,13 @@ mod tests {
                 rest("begin{pmatrix} 1 \\\\ 2 \\end{pmatrix}$"),
             ]
         };
-        let style = dollars(0.54, &[("$$\\", 0.40), ("$", 0.05)]);
+        let style = dollars(0.54, &[("$$\\", 0.40), ("$A", 0.05)]);
         assert_eq!(conf(RegionKind::Math, style), (94, false));
+        // Only dollar signs: what would follow is not said.
+        let open = dollars(0.54, &[("$$", 0.30), ("$", 0.10), ("$A", 0.06)]);
+        assert_eq!(conf(RegionKind::Math, open), (90, false));
+        let other = dollars(0.54, &[("$$", 0.20), ("$A", 0.26)]);
+        assert_eq!(conf(RegionKind::Math, other), (68, true));
         let double = vec![tok("$", 0.54, &[("$$", 0.40)]), rest("x + 1$")];
         assert_eq!(conf(RegionKind::Math, double), (94, false));
         let space = vec![tok("A", 0.68, &[(" A", 0.32)]), rest(" = 1")];

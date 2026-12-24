@@ -127,14 +127,14 @@ Counted again on the recorded replies of the 270 crops above, both sizes togethe
 
 | | Bare probability, 75 % | Reads on, 80 % |
 | --- | --- | --- |
-| Right formulas that are unsure (79) | 35 | 27 |
+| Right formulas that are unsure (79) | 35 | 26 |
 | Wrong formulas that are unsure (81) | 62 | 64 |
 | Other right readings that are unsure (328) | 29 | 29 |
 | Other wrong readings that are unsure (52) | 40 | 39 |
 
 - They are not all the same wrong formulas: two that were caught are sure now (a matrix read as one line, which the check against the ink's brackets catches, and a missing fraction at 81 %), four others are caught because of the higher threshold.
-- Leaving out a runner-up of nothing but a dollar sign or a space would bring the false alarms down to 19, but two more wrong formulas would be sure (`F ≈ Q` for `F \subseteq Q`, a set without its braces). A wrong formula that looks right is worse than a right one that is unsure, so it counts against the token.
-- The threshold was picked on the same synthetic crops, so the owner's handwriting may ask for another one. The target of SP-MODELS (90 % of the errors at 20 % false alarms) is not reached for formulas: 79 % at 34 %.
+- Leaving out every runner-up of nothing but a dollar sign or a space would bring the false alarms down to 19, but two more wrong formulas would be sure (`F ≈ Q` for `F \subseteq Q`, a set without its braces). A wrong formula that looks right is worse than a right one that is unsure, so it counts against the token. It is left out only where the token itself opens the formula (`$\` with the runner-up `$$`): both open one. That changes one of the formula readings above and halves the false alarms for matrices (42 to 19 of the 67 right ones in the plan's entry on issue 154).
+- The threshold was picked on the same synthetic crops, so the owner's handwriting may ask for another one. The target of SP-MODELS (90 % of the errors at 20 % false alarms) is not reached for formulas: 79 % at 33 %.
 - A check that doubts a reading for another reason (its length, a sign of the ink it lost) lowers it to 74, so an app from before this change sees it as unsure too. Readings stored before keep their numbers: some stay unsure until they are read again, and a few between 75 and 80 % become unsure. An older app shows a new reading between 75 and 80 % as sure.
 
 ## Spike
