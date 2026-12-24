@@ -240,6 +240,11 @@ fn library_dir(platform: PathBuf, dev_build: bool) -> PathBuf {
     platform.with_file_name(name)
 }
 
+/// Said instead of tao's panic when GTK finds no display, as over SSH.
+#[cfg(target_os = "linux")]
+pub const NO_SCREEN: &str = "Paigares found no screen for its window. Start it in the session on \
+                             the computer itself, not over SSH.";
+
 /// The app's configuration and its built-in UI, compiled in once.
 fn context() -> tauri::Context {
     tauri::generate_context!()

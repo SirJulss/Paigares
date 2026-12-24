@@ -13,5 +13,10 @@ fn main() {
     unsafe {
         paigares_app_lib::prepare_webkit_env();
     }
+    #[cfg(target_os = "linux")]
+    if gtk::init().is_err() {
+        eprintln!("{}", paigares_app_lib::NO_SCREEN);
+        std::process::exit(1);
+    }
     paigares_app_lib::run();
 }

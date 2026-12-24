@@ -36,6 +36,8 @@ tauri-plugin-opener.workspace = true
 # cannot break the Android build (and the android lane's path filter can leave it out).
 [target.'cfg(target_os = "linux")'.dependencies]
 tauri-plugin-paigares-pen.workspace = true
+# Whether there is a screen at all (`src/main.rs`).
+gtk.workspace = true
 # The signal that the page's process has ended (`src/recovery.rs`).
 webkit2gtk.workspace = true
 
