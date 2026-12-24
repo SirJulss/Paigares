@@ -548,6 +548,7 @@ impl Engine {
                         doc: main.clone(),
                         used: self.tick,
                         bounds: HashMap::new(),
+                        blocks: None,
                     },
                 );
                 self.batch.writes.push(Write::Create {

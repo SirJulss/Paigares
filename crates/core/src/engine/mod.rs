@@ -113,6 +113,8 @@ struct Loaded {
     used: u64,
     /// Pages: the box of each stroke's points, so a summary never decodes a stroke twice.
     bounds: HashMap<StrokeId, Bounds>,
+    /// Pages: the blocks made of it last, for as long as nothing they come from changes.
+    blocks: Option<typeset::MadeBlocks>,
 }
 
 /// An editing session: one window.
@@ -716,6 +718,7 @@ impl Engine {
                 doc: doc.clone(),
                 used: self.tick,
                 bounds: HashMap::new(),
+                blocks: None,
             },
         );
         Ok(doc)
@@ -1080,6 +1083,7 @@ impl Engine {
                             doc: main.clone(),
                             used: self.tick,
                             bounds: HashMap::new(),
+                            blocks: None,
                         },
                     );
                     self.batch.touched.insert(*doc);

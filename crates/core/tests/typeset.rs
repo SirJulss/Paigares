@@ -10,6 +10,7 @@ use paigares_doc::loro::{ExportMode, LoroDoc};
 use paigares_doc::{ensure_peer, page};
 use paigares_model::ast::{Block, BlockStatus, Content, Doc, TypesetGet};
 use paigares_model::ops::*;
+use paigares_model::pdf::{PdfImport, PdfPageSize};
 use paigares_model::reading::{
     Alt, READING_TEXT_MAX, READING_VERSION, ReadBy, ReadingAccept, ReadingCorrect,
     ReadingCorrectSame, ReadingCorrected, ReadingCorrectedSame, ReadingSetType, ReadingV1,
@@ -817,5 +818,71 @@ fn a_stored_correction_without_a_text_leaves_the_block_as_ink() {
     assert_eq!(
         (block.status, block.content.source().as_str()),
         (BlockStatus::Confirmed, "Beweis")
+    );
+}
+
+/// The core keeps the blocks of a page while it is in memory. What they show of the course, the
+/// page's number and its slide, changes without a stroke on the page.
+#[test]
+fn a_page_shows_its_new_number_and_slide_without_new_ink() {
+    let dir = tempfile::tempdir().unwrap();
+    let w = World::new();
+    let s = w.session();
+    let c = w.course(s, "Algorithmen");
+    let slides = |doc: &Doc| {
+        doc.blocks
+            .iter()
+            .filter(|b| matches!(b.content, Content::Slide { .. }))
+            .count()
+    };
+    assert_eq!(slides(&typeset(&w, c.course, c.section)), 0);
+    // A slide goes onto the blank first page.
+    let path = dir.path().join("Folie.pdf");
+    std::fs::write(
+        &path,
+        paigares_import_v03::synth::tiny_pdf(&[(960, 540), (960, 540)]),
+    )
+    .unwrap();
+    let token = w.core.grant_file(path, "main");
+    w.core
+        .run_as(
+            "main",
+            &PdfImport {
+                session: s,
+                course: c.course,
+                section: c.section,
+                new_lecture: false,
+                token,
+                pages: vec![PdfPageSize { w: 960.0, h: 540.0 }; 2],
+            },
+            None,
+        )
+        .unwrap();
+    assert_eq!(slides(&typeset(&w, c.course, c.section)), 2);
+    let pages = w.pages(c.course, c.section).pages;
+    let numbers = |doc: &Doc| {
+        doc.blocks
+            .iter()
+            .map(|b| (b.page, b.page_number))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        numbers(&typeset(&w, c.course, c.section)),
+        [(pages[0].id, 1), (pages[1].id, 2)]
+    );
+    // The first page goes to the trash: the second is page 1 from now on.
+    let _: Applied = w
+        .core
+        .run(
+            &PageTrash {
+                session: s,
+                page: pages[0].id,
+            },
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        numbers(&typeset(&w, c.course, c.section)),
+        [(pages[1].id, 1)]
     );
 }
