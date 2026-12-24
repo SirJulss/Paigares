@@ -392,9 +392,14 @@ export class TileLayer {
     return tile;
   }
 
-  /** Tiles that wait beside the screen take no part in the frames until they come into view. */
+  /**
+   * Tiles that wait beside the screen are invisible until they come into view. Never by
+   * `display: none`: WebKitGTK (2.52.6, 2.54.3) shows a canvas empty that it had shown before,
+   * once it leaves the rendering and comes back, until something is drawn into it. The page
+   * was blank after scrolling down and up (the owner's third test on R1, 24 December 2026).
+   */
   #aside(tile: Tile, aside: boolean): void {
-    tile.canvas.style.display = aside ? 'none' : '';
+    tile.canvas.style.visibility = aside ? 'hidden' : '';
   }
 
   /** The tiles around the screen, the ones the view moves to first. */

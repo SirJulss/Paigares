@@ -20,7 +20,7 @@ The owner's first test on R1 (24 December 2026): "when I zoom in and move, you s
 
 - Tiles are painted while the view moves, one ring around the screen and two in the direction of the movement. What is on the screen comes first, then the ring, then the coarse picture. A tile the view has passed before its turn is dropped.
 - Under the tiles lies a coarse picture of the pages around the view, at one scale for every zoom. It shows only where a sharp tile is missing.
-- Tiles beside the screen and the coarse picture behind a complete screen take no part in a frame (`display: none`, `visibility: hidden`).
+- Tiles beside the screen and the coarse picture behind a complete screen are invisible (`visibility: hidden`). Never `display: none`: WebKitGTK (2.52.6 and 2.54.3) shows a canvas empty that it had shown before, once the canvas or an element around it leaves the rendering and comes back, until something is drawn into it. The first version did that, and the page was blank after scrolling down and up (owner's third test on R1, the same day). It costs about 6 % of the frame time in the software renderer of the build machine.
 - The tiles may hold 96 MiB, 48 MiB on phones; a quarter of it is the coarse picture.
 - The view changes at most once per frame, whatever the fingers report.
 
