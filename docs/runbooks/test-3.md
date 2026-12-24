@@ -45,7 +45,7 @@ After that, no network is needed for reading.
 | --- | --- | --- | --- |
 | 1 | Write five lines, words and formulas mixed, as in a lecture | A line is read about 1.5 s after you stop, or when you begin the next one. The first line after a start waits longer, because the model has to load | |
 | 2 | Keep writing while it reads | The line follows the pen as without the reader. Note a lag, a loud fan or a hot laptop | |
-| 3 | Note how long a line takes until its LaTeX stands in the panel | Seconds per line, on battery and on the charger. The container of the agents (4 cores, no GPU) takes about 4 s, and about 8 s with the instructions your processor has | |
+| 3 | Note how long a line takes until its LaTeX stands in the panel | Seconds per line, on battery and on the charger. The agents' container (4 cores, no GPU) takes about 4 s; with only the instructions your processor has it took 5 to 8 s there | |
 | 4 | Open the Reinschrift, tap a block | Its strokes light up on the page | |
 | 5 | Correct a wrong reading: tap the block, take one of **Andere Lesarten**, or **LaTeX bearbeiten**, then **Übernehmen** | "Lesart korrigiert."; Rückgängig takes it back | |
 | 6 | "… Lesarten prüfen" in the panel, **Stimmt so** on a right one | "Lesart bestätigt.", and the next one opens | |
