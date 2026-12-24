@@ -6,7 +6,7 @@
 //! would keep only one of them with its content. A plain value is last-writer-wins by Lamport
 //! clock, which is what the plan asks for.
 
-use loro::{LoroDoc, LoroValue, ValueOrContainer};
+use loro::{ContainerType, LoroDoc, LoroValue, ValueOrContainer};
 use paigares_model::Id;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -55,6 +55,22 @@ pub fn map_entries(doc: &LoroDoc, map: &str) -> Vec<(String, LoroValue)> {
         }
     });
     out
+}
+
+/// The names of the root maps a document has, sorted, also those this build does not know.
+pub fn root_maps(doc: &LoroDoc) -> Vec<String> {
+    let LoroValue::Map(roots) = doc.get_value() else {
+        return Vec::new();
+    };
+    let mut names: Vec<String> = roots
+        .iter()
+        .filter(|(_, v)| {
+            matches!(v, LoroValue::Container(id) if id.container_type() == ContainerType::Map)
+        })
+        .map(|(name, _)| name.to_string())
+        .collect();
+    names.sort_unstable();
+    names
 }
 
 /// The number of keys of the root map `map`.

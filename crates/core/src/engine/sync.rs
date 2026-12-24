@@ -12,7 +12,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use paigares_doc::loro::{ExportMode, LoroDoc, LoroValue, VersionVector};
 use paigares_doc::validate::{Invalid, check_update};
 use paigares_doc::value::{
-    as_str, from_value, id_key, map_entries, map_get, map_set, parse_id_key,
+    as_str, from_value, id_key, map_entries, map_get, map_set, parse_id_key, root_maps,
 };
 use paigares_doc::{
     DocKind, ensure_peer, header, key, library, new_doc, notebook, page, page_notebook, private,
@@ -30,6 +30,12 @@ use crate::sync::{Account, Imported};
 /// The root maps of a document kind, `meta` first.
 fn maps(kind: DocKind) -> impl Iterator<Item = &'static str> {
     std::iter::once(key::META).chain(kind.containers().iter().copied())
+}
+
+/// The root maps of `doc` that hold its content: all but `meta` and `peers`.
+fn content_maps(doc: &LoroDoc) -> impl Iterator<Item = String> {
+    let maps = root_maps(doc).into_iter();
+    maps.filter(|m| m != key::META && m != key::PEERS)
 }
 
 type Entries = HashMap<(&'static str, String), LoroValue>;
@@ -725,18 +731,18 @@ impl Engine {
         let mut fresh: Vec<(DocId, DocKind, Option<DocId>, LoroDoc)> = Vec::new();
 
         let lib = library::new_library(account.user, now).map_err(internal)?;
-        // `IMPORTED` with them: the 0.3 import skips what it lists, and without it a second run
-        // after pairing brought every notebook again (issue 47).
-        for map in [library::COURSES, library::TRASH, library::IMPORTED] {
-            for (k, v) in map_entries(&old_lib, map) {
-                map_set(&lib, map, &k, Some(&v)).map_err(internal)?;
+        // Every map a document has moves, whatever its kind lists: a list written by hand forgot
+        // the courses of the 0.3 import (issue 47) and the slides of a course.
+        for map in content_maps(&old_lib) {
+            for (k, v) in map_entries(&old_lib, &map) {
+                map_set(&lib, &map, &k, Some(&v)).map_err(internal)?;
             }
         }
         fresh.push((account.library, DocKind::Library, None, lib));
         let private_doc = private::new_private(account.user, now).map_err(internal)?;
-        for map in [private::PREFS, private::POSITIONS] {
-            for (k, v) in map_entries(&old_private, map) {
-                map_set(&private_doc, map, &k, Some(&v)).map_err(internal)?;
+        for map in content_maps(&old_private) {
+            for (k, v) in map_entries(&old_private, &map) {
+                map_set(&private_doc, &map, &k, Some(&v)).map_err(internal)?;
             }
         }
         fresh.push((account.private, DocKind::Private, None, private_doc));
@@ -754,8 +760,9 @@ impl Engine {
         for meta in others {
             let d = self.doc(meta.id)?;
             let copy = new_doc(meta.kind).map_err(internal)?;
-            for map in maps(meta.kind) {
-                for (k, v) in map_entries(&d, map) {
+            let meta_map = std::iter::once(key::META.to_owned());
+            for map in meta_map.chain(content_maps(&d)) {
+                for (k, v) in map_entries(&d, &map) {
                     if map == key::META && (k == key::KIND || k == key::SCHEMA) {
                         continue;
                     }
@@ -765,7 +772,7 @@ impl Engine {
                         }
                         _ => v,
                     };
-                    map_set(&copy, map, &k, Some(&v)).map_err(internal)?;
+                    map_set(&copy, &map, &k, Some(&v)).map_err(internal)?;
                 }
             }
             if let Some(schema) = map_get(&d, key::META, key::SCHEMA) {

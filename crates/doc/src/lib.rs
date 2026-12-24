@@ -118,7 +118,14 @@ impl DocKind {
     pub const fn containers(self) -> &'static [&'static str] {
         match self {
             DocKind::Library => &["courses", "trash", "inbox", "imported"],
-            DocKind::Notebook => &["sections", "page_index", "trash", "tray", "cards"],
+            DocKind::Notebook => &[
+                "sections",
+                "page_index",
+                "trash",
+                "backgrounds",
+                "tray",
+                "cards",
+            ],
             DocKind::Page => &[
                 "ink",
                 "ink_author",
@@ -308,6 +315,21 @@ mod tests {
             !DocKind::Page.containers().contains(&"marks"),
             "marks are private"
         );
+    }
+
+    #[test]
+    fn root_maps_name_what_a_document_has() {
+        let doc = library::new_library(paigares_model::UserId(Id::from_u128(1)), 1_797_400_000_000)
+            .unwrap();
+        value::map_set(&doc, library::COURSES, "a", Some(&true.into())).unwrap();
+        // A map of a newer version, which this build does not know.
+        value::map_set(&doc, "later", "b", Some(&1.into())).unwrap();
+        doc.commit();
+        assert_eq!(value::root_maps(&doc), ["courses", "later", "meta"]);
+        let copy = LoroDoc::new();
+        copy.import(&doc.export(ExportMode::Snapshot).unwrap())
+            .unwrap();
+        assert_eq!(value::root_maps(&copy), ["courses", "later", "meta"]);
     }
 
     #[test]
