@@ -4,6 +4,8 @@
 //! ([`paigares_sync::validate::check_batch`]: shape, page limits, peer binding, `ink_author`),
 //! then imported, saved with the next `hub_seq` in one atomic write, and only then
 //! acknowledged. Documents load on first use and at most 256 stay in memory (plan, "Pflege").
+//! The version of each is noted in the same write, so a device that connects is answered
+//! without loading what it already has.
 //!
 //! The account, pairing and devices are here too ([`accounts`], commands of
 //! [`paigares_model::hub`]). Test 2 has one account, so every document is the owner's; access
@@ -11,20 +13,20 @@
 //!
 //! What survives a restart: the documents with their `hub_seq`, the account, the devices with
 //! their token hashes, and the peer table (which person each Loro peer is bound to), saved in
-//! the same write as the batch that bound the peer. What does not need to: the version vector
-//! of each document follows from the document itself, and a client's version vector is
-//! learned again from its `Join` on every connection. Pairing codes and the failure counts of
+//! the same write as the batch that bound the peer. What does not need to: a client's version
+//! vector is learned again from its `Join` on every connection. Pairing codes and the failure counts of
 //! the exchange live in memory; a restart voids the codes, as in 0.3.
 
 mod accounts;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use paigares_doc::loro::{ExportMode, LoroDoc};
 use paigares_doc::validate::{Invalid, check_doc};
 use paigares_doc::{DocKind, notebook};
 use paigares_model::{ApiError, DocId, Hash, Role, UserId};
+use paigares_sync::link::{decode_vv, encode_vv};
 use paigares_sync::validate::{Limits, Rejection, check_batch};
 use paigares_sync::{Author, HubStore, Imported, Source, VersionVector};
 
@@ -85,7 +87,15 @@ pub struct HubCore {
     /// The blobs each course names, with the `hub_seq` they were read at
     /// ([`HubCore::blob_referenced`]).
     blob_refs: HashMap<DocId, (u64, Vec<Hash>)>,
+    /// The version of documents as they are stored, for those the hub knows it of.
+    versions: HashMap<DocId, VersionVector>,
+    /// Documents whose entry in `versions` the storage has not noted yet.
+    unnoted: BTreeSet<DocId>,
 }
+
+/// Most versions worked out by loading a document that wait to be noted in the storage: an
+/// older database notes them in a few groups when the first device connects.
+const UNNOTED_MAX: usize = 64;
 
 impl std::fmt::Debug for HubCore {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -114,6 +124,13 @@ impl HubCore {
             .map(|m| (m.id, m))
             .collect();
         let head = catalogue.values().map(|m| m.hub_seq).max().unwrap_or(0);
+        let versions = backing
+            .versions()
+            .map_err(internal)?
+            .into_iter()
+            .filter(|(id, _)| catalogue.contains_key(id))
+            .filter_map(|(id, vv)| Some((id, decode_vv(&vv)?)))
+            .collect();
         let accounts = Accounts::load(backing.as_mut())?;
         let bound = match backing.kv_get(PEERS_KEY).map_err(internal)? {
             Some(bytes) => decode_peers(&bytes)
@@ -138,6 +155,8 @@ impl HubCore {
             tick: 0,
             accounts,
             blob_refs: HashMap::new(),
+            versions,
+            unnoted: BTreeSet::new(),
         })
     }
 
@@ -235,6 +254,7 @@ impl HubCore {
                 }
             }
             check_doc(&doc, Some(meta.kind)).map_err(|e| format!("document {id}: {e}"))?;
+            self.note(id, doc.oplog_vv());
             self.evict();
             self.docs.insert(
                 id,
@@ -252,6 +272,42 @@ impl HubCore {
             .ok_or_else(|| format!("document {id} is not loaded"))?;
         entry.used = tick;
         Ok(entry)
+    }
+
+    /// The version of a document just read from the storage: remembered when it was not known,
+    /// corrected when the noted one was wrong (a wrong one would keep the hub from sending or
+    /// asking for what it leaves out).
+    fn note(&mut self, id: DocId, is: VersionVector) {
+        if self.versions.get(&id) == Some(&is) {
+            return;
+        }
+        if self.versions.insert(id, is).is_some() {
+            eprintln!(
+                "paigares-core: the version noted for document {id} was not that of the stored \
+                 document; corrected"
+            );
+        }
+        self.unnoted.insert(id);
+        if self.unnoted.len() >= UNNOTED_MAX {
+            self.flush_versions();
+        }
+    }
+
+    /// Writes the versions waiting in `unnoted`. A failure only leaves them waiting.
+    fn flush_versions(&mut self) {
+        let writes: Vec<Write> = self
+            .unnoted
+            .iter()
+            .filter_map(|doc| {
+                Some(Write::Version {
+                    doc: *doc,
+                    vv: encode_vv(self.versions.get(doc)?),
+                })
+            })
+            .collect();
+        if writes.is_empty() || self.backing.apply(writes).is_ok() {
+            self.unnoted.clear();
+        }
     }
 
     fn evict(&mut self) {
@@ -335,6 +391,11 @@ impl HubCore {
             at: now,
         });
         writes.push(Write::HubSeq { doc, seq });
+        let version = main.oplog_vv();
+        writes.push(Write::Version {
+            doc,
+            vv: encode_vv(&version),
+        });
         // A peer is bound in the same write as its first batch, so a restart never forgets a
         // binding that a stored change relies on.
         let fresh: Vec<u64> = checked
@@ -354,9 +415,13 @@ impl HubCore {
         if let Err(e) = self.backing.apply(writes) {
             // The replica in memory ran ahead of the disk: read it again next time.
             self.docs.remove(&doc);
+            self.versions.remove(&doc);
+            self.unnoted.remove(&doc);
             return Ok(Imported::Failed(storage(e)));
         }
         self.head = seq;
+        self.versions.insert(doc, version);
+        self.unnoted.remove(&doc);
         for p in checked.peers {
             self.bound.entry(p).or_insert(author.user);
         }
@@ -414,6 +479,9 @@ impl Source for HubCore {
     fn version(&mut self, doc: DocId) -> Option<VersionVector> {
         if !self.catalogue.contains_key(&doc) {
             return None;
+        }
+        if let Some(vv) = self.versions.get(&doc) {
+            return Some(vv.clone());
         }
         self.load(doc).ok().map(|d| d.doc.oplog_vv())
     }
