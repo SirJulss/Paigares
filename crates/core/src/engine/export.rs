@@ -7,10 +7,12 @@
 //! - `export.choose`: where the app has a save dialog (`Core::set_save_dialog`), it opens it and
 //!   grants the chosen file as a single-use token (ADR-0017: the UI never names a path);
 //!   otherwise the file stays in memory.
-//! - `export.run`: checks the request and gathers what the writer needs under the core's lock
-//!   ([`Engine::export_prepare`]); the job then runs on a thread of its own (`Core::export_run`),
-//!   so the person keeps writing, and reports with `export_progress`, `export_done` and
-//!   `export_failed`. One export runs at a time.
+//! - `export.run`: checks the request and gathers what the writer needs, except the ink, under
+//!   the core's lock ([`Engine::export_prepare`]); the job then runs on a thread of its own
+//!   (`Core::export_run`), so the person keeps writing. It fetches the ink page by page
+//!   ([`Engine::export_ink`]) and holds the lock only to copy one page's strokes, never to
+//!   decode them. It reports with `export_progress`, `export_done` and `export_failed`. One
+//!   export runs at a time.
 //! - `export.cancel`, `export.read`: stop a job; read the newest export kept in memory.
 //!
 //! The formats this build writes are the study PDF, the LaTeX project, the handwriting PDF and
@@ -21,14 +23,13 @@
 //! `not_implemented`, so most of this module is unused there.
 #![cfg_attr(not(feature = "native"), allow(dead_code))]
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use paigares_doc::page;
 use paigares_export::bundle::{Bundle, Words};
-use paigares_export::ink::InkLine;
 use paigares_export::sheet::InkPage;
 use paigares_model::ast::TypesetGet;
 use paigares_model::export::{
@@ -38,7 +39,7 @@ use paigares_model::export::{
 use paigares_model::ops::{Event, Language, Topic};
 use paigares_model::pdf::{BLOB_READ_MAX, FileToken};
 use paigares_model::wire::Binary;
-use paigares_model::{ApiError, CancelToken, DocId, ErrorCode, ExportFormat, JobId};
+use paigares_model::{ApiError, CancelToken, DocId, ErrorCode, ExportFormat, JobId, StrokeId};
 
 use super::read::section_ref;
 use super::slides::{SLIDE_WAIT, SlideInbox, SlideKey};
@@ -75,7 +76,10 @@ pub(crate) struct Prepared {
     pub format: ExportFormat,
     pub pages: u32,
     pub name: String,
+    /// What the writer draws from, still without its ink.
     pub bundle: Bundle,
+    /// The strokes the job fetches before it writes, page by page.
+    pub ink: Vec<InkWanted>,
     pub destination: Destination,
     pub cancel: CancelToken,
     /// The window that asked; only it reads the export kept in memory.
@@ -87,6 +91,20 @@ pub(crate) struct Prepared {
     pub slide_pages: Vec<(u32, SlideKey)>,
     /// How long the job waits for the next picture.
     pub slide_wait: Duration,
+}
+
+/// The ink an export needs of one page: the strokes of its blocks, or all of them.
+pub(crate) struct InkWanted {
+    pub page: DocId,
+    pub strokes: Option<BTreeSet<StrokeId>>,
+}
+
+/// The ink of one page as it is stored, not decoded yet.
+pub(crate) struct PageInk {
+    /// The strokes in the order they were written.
+    pub strokes: Vec<(StrokeId, page::StoredStroke)>,
+    /// The lowest point of the page's ink (`PageSummary::ink_bottom`).
+    pub bottom: f32,
 }
 
 /// A file the save dialog chose, granted once to the window that asked.
@@ -302,7 +320,7 @@ impl Engine {
                 Some((*number, (bg.blob, bg.page)))
             })
             .collect();
-        let bundle = self.export_bundle(&a, &chosen)?;
+        let (bundle, ink) = self.export_bundle(&a, &chosen)?;
         let wanted = bundle.slides_wanted();
         let job = JobId(self.new_id());
         let cancel = CancelToken::new();
@@ -312,6 +330,7 @@ impl Engine {
             pages: chosen.len() as u32,
             name,
             bundle,
+            ink,
             destination,
             cancel,
             owner: owner.map(str::to_owned),
@@ -348,13 +367,14 @@ impl Engine {
             .map(|(_, inbox)| inbox.clone())
     }
 
-    /// What the writer of `a.format` draws from: the typeset document of the chosen pages and
-    /// the strokes of its blocks, or for the handwriting formats the pages with all their ink.
+    /// What the writer of `a.format` draws from, and the ink the job adds to it: the typeset
+    /// document of the chosen pages and the strokes of its blocks, or for the handwriting
+    /// formats the pages with all their ink.
     fn export_bundle(
         &mut self,
         a: &ExportRun,
         chosen: &BTreeSet<DocId>,
-    ) -> Result<Bundle, ApiError> {
+    ) -> Result<(Bundle, Vec<InkWanted>), ApiError> {
         let words = match self.device_prefs.language {
             Language::En => Words::En,
             Language::De | Language::System => Words::De,
@@ -367,77 +387,56 @@ impl Engine {
             section: a.section,
         })?;
         doc.blocks.retain(|b| chosen.contains(&b.page));
-        let mut wanted: HashMap<DocId, BTreeSet<paigares_model::StrokeId>> = HashMap::new();
+        let mut wanted: BTreeMap<DocId, BTreeSet<StrokeId>> = BTreeMap::new();
         for b in &doc.blocks {
             wanted.entry(b.page).or_default().extend(b.strokes.iter());
         }
-        let mut ink = BTreeMap::new();
-        for (page_id, strokes) in wanted {
-            let pdoc = self.doc(page_id)?;
-            for id in strokes {
-                let Some(stored) = page::stroke(&pdoc, id) else {
-                    continue;
-                };
-                let Ok(stroke) = paigares_ink::decode(&stored.stroke) else {
-                    continue;
-                };
-                let style = stored.style.unwrap_or_default();
-                ink.insert(
-                    (page_id, id),
-                    InkLine {
-                        colour: style.colour.unwrap_or(stroke.colour),
-                        width: style.width,
-                        xf: stored.xf,
-                        stroke,
-                    },
-                );
-            }
-        }
-        Ok(Bundle {
-            doc: Some(doc),
+        let ink = wanted
+            .into_iter()
+            .filter(|(_, strokes)| !strokes.is_empty())
+            .map(|(page, strokes)| InkWanted {
+                page,
+                strokes: Some(strokes),
+            })
+            .collect();
+        Ok((
+            Bundle {
+                doc: Some(doc),
+                words,
+                ..Bundle::default()
+            },
             ink,
-            slides: BTreeMap::new(),
-            words,
-            ..Bundle::default()
-        })
+        ))
     }
 
-    /// The chosen pages of the section in its order, each with its slide and all its strokes in
-    /// the order written, for the handwriting PDF and the images.
+    /// The chosen pages of the section in its order, each with its slide and without its ink,
+    /// for the handwriting PDF and the images.
     fn export_pages(
         &mut self,
         a: &ExportRun,
         chosen: &BTreeSet<DocId>,
         words: Words,
-    ) -> Result<Bundle, ApiError> {
+    ) -> Result<(Bundle, Vec<InkWanted>), ApiError> {
         let (nb, entry) = self.live_section(a.course, a.section)?;
-        let mut pages = Vec::with_capacity(chosen.len());
-        for ((id, _), number) in Self::live_pages(&nb, a.section).into_iter().zip(1u32..) {
-            if !chosen.contains(&id) {
-                continue;
-            }
-            let pdoc = self.doc(id)?;
-            let lines = page::strokes(&pdoc)
-                .into_iter()
-                .filter_map(|(_, stored)| {
-                    let stroke = paigares_ink::decode(&stored.stroke).ok()?;
-                    let style = stored.style.unwrap_or_default();
-                    Some(InkLine {
-                        colour: style.colour.unwrap_or(stroke.colour),
-                        width: style.width,
-                        xf: stored.xf,
-                        stroke,
-                    })
-                })
-                .collect();
-            pages.push(InkPage {
+        let pages: Vec<InkPage> = Self::live_pages(&nb, a.section)
+            .into_iter()
+            .zip(1u32..)
+            .filter(|((id, _), _)| chosen.contains(id))
+            .map(|((id, _), number)| InkPage {
                 id,
                 number,
-                ink_bottom: self.catalogue.get(&id).map_or(0.0, |m| m.ink_bottom),
+                ink_bottom: 0.0,
                 background: paigares_doc::notebook::background(&nb, id),
-                lines,
-            });
-        }
+                lines: Vec::new(),
+            })
+            .collect();
+        let ink = pages
+            .iter()
+            .map(|p| InkWanted {
+                page: p.id,
+                strokes: None,
+            })
+            .collect();
         let section = section_ref(a.section, &entry);
         let title = format!(
             "{}, {} {}",
@@ -445,12 +444,36 @@ impl Engine {
             words.section(section.kind),
             section.number
         );
-        Ok(Bundle {
-            words,
-            paper: paigares_doc::notebook::paper(&nb),
-            pages,
-            title: Some(title),
-            ..Bundle::default()
+        Ok((
+            Bundle {
+                words,
+                paper: paigares_doc::notebook::paper(&nb),
+                pages,
+                title: Some(title),
+                ..Bundle::default()
+            },
+            ink,
+        ))
+    }
+
+    /// Copies the wanted ink of one page for the running job. A page that is not in memory is
+    /// read and not kept, so an export of a long lecture does not push out the pages in use.
+    pub(crate) fn export_ink(&mut self, wanted: &InkWanted) -> Result<PageInk, ApiError> {
+        let id = wanted.page;
+        let doc = match self.docs.get(&id) {
+            Some(loaded) => loaded.doc.clone(),
+            None => self.load_checked(id)?,
+        };
+        let strokes = match &wanted.strokes {
+            None => page::strokes(&doc),
+            Some(ids) => ids
+                .iter()
+                .filter_map(|id| Some((*id, page::stroke(&doc, *id)?)))
+                .collect(),
+        };
+        Ok(PageInk {
+            strokes,
+            bottom: self.catalogue.get(&id).map_or(0.0, |m| m.ink_bottom),
         })
     }
 

@@ -5,7 +5,9 @@
 use std::io::Write as _;
 use std::sync::{Arc, Mutex};
 
+use paigares_doc::page::StoredStroke;
 use paigares_export::bundle::Bundle;
+use paigares_export::ink::InkLine;
 use paigares_export::typst_engine::TypstEngine;
 use paigares_export::{ExportError, TypesetError, images, inkpdf, latex, picture, study, zip};
 use paigares_model::export::{
@@ -124,7 +126,52 @@ fn deliver(destination: &Destination, bytes: &[u8], cancel: &CancelToken) -> Res
     })
 }
 
-/// The job: write, deliver, report. Runs on its own thread; takes the lock only to report.
+/// One stored stroke as the writers draw it; `None` for one this build cannot read.
+fn line(stored: StoredStroke) -> Option<InkLine> {
+    let stroke = paigares_ink::decode(&stored.stroke).ok()?;
+    let style = stored.style.unwrap_or_default();
+    Some(InkLine {
+        colour: style.colour.unwrap_or(stroke.colour),
+        width: style.width,
+        xf: stored.xf,
+        stroke,
+    })
+}
+
+/// Fetches the ink of an export, page by page. The lock is held to copy the strokes of one
+/// page; they are decoded off it, so a stroke that is saved meanwhile waits for one page at
+/// most and not for the whole lecture.
+fn fetch_ink(engine: &Mutex<Engine>, job: &mut Prepared) -> Result<(), Failed> {
+    for wanted in std::mem::take(&mut job.ink) {
+        if job.cancel.is_cancelled() {
+            return Err(failed(ExportFailure::Cancelled, "error.cancelled"));
+        }
+        let ink = engine
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .export_ink(&wanted)
+            .map_err(|e| Failed(ExportFailure::Other, e))?;
+        let id = wanted.page;
+        let lines = ink
+            .strokes
+            .into_iter()
+            .filter_map(|(stroke, stored)| Some((stroke, line(stored)?)));
+        match job.bundle.pages.iter_mut().find(|p| p.id == id) {
+            Some(page) => {
+                page.ink_bottom = ink.bottom;
+                page.lines = lines.map(|(_, line)| line).collect();
+            }
+            None => job
+                .bundle
+                .ink
+                .extend(lines.map(|(stroke, line)| ((id, stroke), line))),
+        }
+    }
+    Ok(())
+}
+
+/// The job: fetch the ink, write, deliver, report. Runs on its own thread; takes the lock only
+/// to copy one page's ink at a time and to report.
 fn run_job(engine: Arc<Mutex<Engine>>, mut job: Prepared) {
     let lock = || engine.lock().unwrap_or_else(|e| e.into_inner());
     lock().notify(Event::ExportProgress {
@@ -160,6 +207,8 @@ fn run_job(engine: Arc<Mutex<Engine>>, mut job: Prepared) {
             }
             listening
         };
+        // While the window draws the slides.
+        fetch_ink(&engine, &mut job)?;
         if asked {
             // The core looked only at each header; whatever does not decode as a whole (it came
             // over IPC) becomes a frame here, off the lock, before a writer trips over it.
@@ -255,8 +304,8 @@ impl Core {
         Ok(dialog())
     }
 
-    /// `export.run`: checks and gathers under the lock, then writes on a thread of its own and
-    /// answers at once.
+    /// `export.run`: checks and gathers all but the ink under the lock, then fetches the ink and
+    /// writes on a thread of its own and answers at once.
     pub(crate) fn export_run(&self, request: &Request) -> Result<Reply, ApiError> {
         let args: ExportRun = serde_json::from_value(request.args.clone()).map_err(|e| {
             paigares_model::ops::CallError::Args(e.to_string()).into_api_error(ExportRun::NAME)

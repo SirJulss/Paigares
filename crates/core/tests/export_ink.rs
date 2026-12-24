@@ -18,7 +18,9 @@ use paigares_model::export::{
 };
 use paigares_model::ops::*;
 use paigares_model::pdf::{PdfImport, PdfPageSize};
-use paigares_model::{ApiError, DocId, ErrorCode, ExportFormat, Hash, JobId};
+use paigares_model::{
+    ApiError, DocId, ErrorCode, ExportFormat, Hash, JobId, PaperFormat, PaperPattern,
+};
 use support::{World, key};
 
 type Seen = Arc<Mutex<Vec<Event>>>;
@@ -622,6 +624,83 @@ fn images_of_two_pages_are_a_zip_of_pngs_with_the_slide() {
             let i = (y * 1654 + x) * 4;
             assert_eq!(&img.rgba[i..i + 3], &[20, 40, 200], "the slide on page 1");
         }
+    }
+}
+
+/// The job fetches the ink itself, page by page: every page gets its own strokes, and an endless
+/// page is as tall as its ink.
+#[test]
+fn an_endless_page_is_as_tall_as_its_ink_and_every_page_has_its_own() {
+    let w = World::new();
+    let s = w.session();
+    let c = w.course(s, "Algorithmen");
+    w.core
+        .run(
+            &CourseSetPaper {
+                session: s,
+                course: c.course,
+                paper: Paper {
+                    format: PaperFormat::Endless,
+                    pattern: PaperPattern::Blank,
+                },
+            },
+            None,
+        )
+        .unwrap();
+    let new_page = || {
+        Some(NewPage {
+            course: c.course,
+            section: c.section,
+        })
+    };
+    // One stroke at the top of the first page, one on the second sheet of the other.
+    let (first, second) = (DocId(w.id()), DocId(w.id()));
+    w.add_to(s, first, new_page(), vec![w.stroke(200.0, 200.0)])
+        .unwrap();
+    w.add_to(s, second, new_page(), vec![w.stroke(600.0, 1800.0)])
+        .unwrap();
+    let seen = listen(&w);
+    // An A4 sheet at 200 dpi is 1654 × 2339 pixels for 1000 × 1414 units.
+    for (page, height, x, y) in [(first, 2339, 200.0, 200.0), (second, 4677, 600.0, 1800.0)] {
+        let started: ExportStarted = w
+            .core
+            .run_as(
+                WINDOW,
+                &ExportRun {
+                    course: c.course,
+                    section: c.section,
+                    pages: vec![page],
+                    format: ExportFormat::Png,
+                    target: memory("Seite.png"),
+                },
+                None,
+            )
+            .unwrap();
+        let Event::ExportDone { size, .. } = ended(&seen, started.job) else {
+            panic!("the export failed")
+        };
+        let img =
+            paigares_export::picture::decode(&read_all(&w, started.job, size)).expect("a picture");
+        assert_eq!(img.width, 1654);
+        assert!(
+            img.height.abs_diff(height) <= 1,
+            "{} instead of {height} pixels",
+            img.height
+        );
+        // Dark pixels only around the page's own stroke.
+        let (cx, cy) = (x * 1.654, y * 1.654);
+        let mut dark = 0;
+        for (i, px) in img.rgba.chunks_exact(4).enumerate() {
+            if px[0] < 128 {
+                let (px, py) = ((i % 1654) as f64, (i / 1654) as f64);
+                assert!(
+                    (px - cx).abs() < 200.0 && (py - cy).abs() < 200.0,
+                    "ink at {px}, {py}"
+                );
+                dark += 1;
+            }
+        }
+        assert!(dark > 20, "no ink on the page");
     }
 }
 
