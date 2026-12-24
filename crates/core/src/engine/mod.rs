@@ -1473,6 +1473,10 @@ impl Engine {
             Call::TrashRestore(a) => json(&self.trash_restore(a)?),
             Call::TrashPurge(a) => json(&self.trash_purge(a)?),
             Call::TrashEmpty(a) => json(&self.trash_empty(a)?),
+            // It takes a path, and a window never names one (ADR-0017): only the command line runs it.
+            // A window will hand in a token of a folder dialog, as `pdf.choose` does.
+            #[cfg(feature = "native")]
+            Call::ImportV03(_) if owner.is_some() => Err(ApiError::new(ErrorCode::Forbidden)),
             #[cfg(feature = "native")]
             Call::ImportV03(a) => json(&self.import_v03(a)?),
             // The browser build reads no folders.

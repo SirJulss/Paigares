@@ -11,7 +11,7 @@ use paigares_ink::InkId;
 use paigares_model::import::{DeviationKind, ImportReport, ImportV03, Severity};
 use paigares_model::ops::*;
 use paigares_model::wire::{InkBatch, InkRecord};
-use paigares_model::{CoreRole, SessionId};
+use paigares_model::{CoreRole, ErrorCode, SessionId};
 use paigares_sync::{Source, VersionVector};
 
 const START_MS: u64 = 1_797_400_000_000;
@@ -41,6 +41,33 @@ fn import(core: &Core, root: &std::path::Path) -> ImportReport {
         None,
     )
     .unwrap()
+}
+
+/// The import takes a path, and a window never names one (ADR-0017): only the command line runs
+/// it, whatever the folder is.
+#[test]
+fn a_window_cannot_import_a_folder_it_names() {
+    let dir = tempfile::tempdir().unwrap();
+    synth::write(dir.path(), true).unwrap();
+    let backing = MemoryBacking::new();
+    let core = core(&backing);
+    let session = session(&core);
+    for root in [dir.path().to_path_buf(), dir.path().join("nothing here")] {
+        let refused = core
+            .run_as(
+                "main",
+                &ImportV03 {
+                    session,
+                    root: root.to_string_lossy().into_owned(),
+                },
+                None,
+            )
+            .unwrap_err();
+        assert_eq!(refused.code, ErrorCode::Forbidden, "{root:?}");
+        assert!(refused.params.is_empty(), "says nothing about the folder");
+    }
+    let courses = core.run(&LibraryList {}, None).unwrap();
+    assert!(courses.courses.is_empty());
 }
 
 #[test]
