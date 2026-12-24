@@ -234,7 +234,9 @@ export async function waitFor<T>(
       failure = error;
     }
     if (Date.now() > deadline) {
-      const seen = failure ? String(failure) : JSON.stringify(last);
+      // `fetch` says only "fetch failed"; its cause names the reason.
+      const cause = failure instanceof Error && failure.cause ? ` (${String(failure.cause)})` : '';
+      const seen = failure ? `${String(failure)}${cause}` : JSON.stringify(last);
       throw new Error(`timed out after ${timeoutMs} ms waiting for ${what}; last: ${seen}`);
     }
     await new Promise((resolve) => setTimeout(resolve, 50));

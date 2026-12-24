@@ -26,7 +26,9 @@ export function removeDir(dir: string): void {
   rmSync(dir, { recursive: true, force: true });
 }
 
-let nextPort = 4600 + (process.pid % 300) * 2;
+// Not from 4600 on, as before: `fetch` refuses 5060 and 5061 (SIP) as bad ports, so about one run
+// in twenty waited for a driver that was there. It refuses none from 7000 to 7700.
+let nextPort = 7000 + (process.pid % 300) * 2;
 
 /** The app's process: the one running the binary with this data directory. */
 function appPid(binary: string, dataDir: string): number | undefined {
