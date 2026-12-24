@@ -80,6 +80,21 @@ pub struct Signs {
     /// Pairs of tall brackets with rows of writing between them: matrices, column vectors,
     /// determinants.
     pub matrices: u8,
+    /// What stands between the first four of them, from left to right.
+    pub grids: [Grid; 4],
+}
+
+/// What the strokes say about one matrix, whatever a reader makes of it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Grid {
+    /// Its rows; 0 where the strokes do not say it clearly (rows that touch, a fraction).
+    pub rows: u8,
+    /// Straight bars enclose it: a determinant.
+    pub bars: bool,
+    /// Round or square brackets enclose it, bent clearly enough to be no bars.
+    pub brackets: bool,
+    /// A line runs down between its columns: an augmented matrix.
+    pub ruled: bool,
 }
 
 /// The writing size of a page: the height of a capital or a digit in page units, from the boxes
@@ -260,6 +275,16 @@ fn signs(feats: &[Feat], line: &TextLine, s: f64, band: &BandResult) -> Signs {
         .filter(|fi| band.overlines.contains(fi))
         .count();
     let short = letter_overlines(feats, line, s, band);
+    let mut pairs: Vec<(f64, Grid)> = line
+        .ids
+        .iter()
+        .filter_map(|fi| Some((feats[*fi].bx[0], *band.grids.get(fi)?)))
+        .collect();
+    pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut grids = [Grid::default(); 4];
+    for (to, (_, grid)) in grids.iter_mut().zip(&pairs) {
+        *to = *grid;
+    }
     Signs {
         overlines: count(long + short),
         fraction_bars: count(
@@ -268,12 +293,8 @@ fn signs(feats: &[Feat], line: &TextLine, s: f64, band: &BandResult) -> Signs {
                 .filter(|fi| band.fraction_bars.contains(fi))
                 .count(),
         ),
-        matrices: count(
-            line.ids
-                .iter()
-                .filter(|fi| band.row_brackets.contains(fi))
-                .count(),
-        ),
+        matrices: count(pairs.len()),
+        grids,
     }
 }
 

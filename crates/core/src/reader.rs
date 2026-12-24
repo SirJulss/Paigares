@@ -1179,8 +1179,9 @@ impl ReadLoop {
                 // Nothing of it is drawn (pencil only): nothing to read.
                 continue;
             };
-            // Rows between tall brackets: the reader is asked for a matrix.
-            job.rows = a.signs.matrices > 0;
+            // Rows between tall brackets: the reader is asked for a matrix, a determinant or an
+            // augmented matrix.
+            job.rows = a.signs.into();
             // The crop's hash is the block's by construction; a reading is only ever stored
             // under the hash `typeset.get` shows.
             if job.region != region {

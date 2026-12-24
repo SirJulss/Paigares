@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use crate::cleanup::{clean_latex, clean_reading, has_empty_formula, plain_commands, tidy_spacing};
 use crate::http::{self, Endpoint, HttpError, Request, SseLines};
 use crate::manifest::PromptSet;
-use crate::{Alt, CropJob, Reading, RecError, token_cap};
+use crate::{Alt, CropJob, Reading, RecError, Rows, token_cap};
 
 /// A token below this probability (in percent) is unsure, and so is a reading that has one
 /// (plan "Erkennen und Korrigieren", calibrated on the golden set).
@@ -73,15 +73,15 @@ pub fn request_body(
     lang: Lang,
     png: &[u8],
 ) -> Result<Vec<u8>, RecError> {
-    request_body_for(prompts, kind, false, lang, png)
+    request_body_for(prompts, kind, Rows::None, lang, png)
 }
 
-/// [`request_body`] for a crop whose ink has rows between tall brackets or not
+/// [`request_body`] for a crop whose ink has rows between tall brackets
 /// ([`crate::CropJob::rows`]).
 pub fn request_body_for(
     prompts: &PromptSet,
     kind: RegionKind,
-    rows: bool,
+    rows: Rows,
     lang: Lang,
     png: &[u8],
 ) -> Result<Vec<u8>, RecError> {
@@ -592,12 +592,16 @@ mod tests {
                 .to_owned()
         };
         let line = "Transcribe this handwritten line. Whatever the line says, write out its words exactly.";
-        assert!(task(RegionKind::Math, true).contains(r"\begin{pmatrix}"));
-        assert_eq!(task(RegionKind::Math, false), line);
-        assert_eq!(task(RegionKind::Line, true), line);
+        assert!(task(RegionKind::Math, Rows::Brackets).contains(r"\begin{pmatrix}"));
+        assert!(task(RegionKind::Math, Rows::Bars).contains(r"\begin{vmatrix}"));
+        assert!(task(RegionKind::Math, Rows::Ruled).contains(r"\begin{array}"));
+        assert_eq!(task(RegionKind::Math, Rows::None), line);
+        for rows in [Rows::Brackets, Rows::Bars, Rows::Ruled] {
+            assert_eq!(task(RegionKind::Line, rows), line);
+        }
         assert_eq!(
             request_body(prompts, RegionKind::Math, Lang::De, &png).unwrap(),
-            request_body_for(prompts, RegionKind::Math, false, Lang::De, &png).unwrap()
+            request_body_for(prompts, RegionKind::Math, Rows::None, Lang::De, &png).unwrap()
         );
     }
 

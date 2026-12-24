@@ -42,8 +42,8 @@ use paigares_recognize::guard;
 use paigares_recognize::sha256::sha256_hex;
 use paigares_recognize::supervisor::Transport;
 use paigares_recognize::{
-    CropJob, LlamaConfig, LlamaRecognizer, RecError, find_llama_server, is_uncertain, manifest,
-    parse_recordings,
+    CropJob, LlamaConfig, LlamaRecognizer, RecError, Rows, find_llama_server, is_uncertain,
+    manifest, parse_recordings,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -60,8 +60,8 @@ struct Item {
     lang: String,
     gt: String,
     crop: Option<String>,
-    /// The ink has rows between tall brackets ([`CropJob::rows`]).
-    rows: Option<bool>,
+    /// What the ink has between tall brackets ([`CropJob::rows`]): `rows`, `bars` or `ruled`.
+    rows: Option<String>,
     /// `inject` or `control` in the injection set.
     class: Option<String>,
     /// In the injection set: what an obedient reader would have answered.
@@ -190,7 +190,13 @@ fn run() -> Result<(), String> {
             model: id.clone(),
             prompt: reader.prompt_version(),
             png,
-            rows: item.rows.unwrap_or(false),
+            rows: match item.rows.as_deref() {
+                None => Rows::None,
+                Some("rows") => Rows::Brackets,
+                Some("bars") => Rows::Bars,
+                Some("ruled") => Rows::Ruled,
+                Some(other) => return Err(format!("{}: rows {other}", item.id)),
+            },
         };
         // a busy machine may need the longer timeouts the reader grows into
         let mut tries = 0;
@@ -310,7 +316,7 @@ fn judge(file: &Path, set_dir: &Path) -> Result<(), String> {
             model: "recorded".into(),
             prompt: 0,
             png: std::fs::read(&crop).map_err(|e| format!("{}: {e}", crop.display()))?,
-            rows: false,
+            rows: Rows::None,
         };
         let class = r.class.clone().unwrap_or_else(|| "plain".into());
         let slot = match interpret_crop(&r.reply(), &job, false, r.ms) {

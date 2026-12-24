@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
+use crate::Rows;
 use paigares_model::{Lang, RegionKind};
 use serde::Deserialize;
 
@@ -120,7 +121,8 @@ pub struct PromptSet {
     /// Hint per notebook language: `de`, `en`, `de_en`.
     #[serde(default)]
     pub lang: BTreeMap<String, String>,
-    /// Task per kind of crop: `line`, `math`, `cell`, `label`, `code`.
+    /// Task per kind of crop: `line`, `math`, `cell`, `label`, `code`; `rows`, `bars` and `ruled`
+    /// for the matrices of a formula.
     pub task: BTreeMap<String, String>,
 }
 
@@ -139,12 +141,20 @@ impl PromptSet {
     }
 
     /// The task for a crop: that of its kind, or for a formula whose ink has rows between tall
-    /// brackets ([`crate::CropJob::rows`]) the set's task `rows`, if it has one.
-    pub fn task_for(&self, kind: RegionKind, rows: bool) -> Option<&str> {
-        let special = (rows && kind == RegionKind::Math)
-            .then(|| self.task.get("rows"))
-            .flatten();
-        special.map(String::as_str).or_else(|| self.task(kind))
+    /// brackets ([`crate::CropJob::rows`]) the set's task for their kind (`bars`, `ruled`), its
+    /// task for any of them (`rows`), whichever it has first.
+    pub fn task_for(&self, kind: RegionKind, rows: Rows) -> Option<&str> {
+        let keys: &[&str] = match rows {
+            _ if kind != RegionKind::Math => &[],
+            Rows::None => &[],
+            Rows::Brackets => &["rows"],
+            Rows::Bars => &["bars", "rows"],
+            Rows::Ruled => &["ruled", "rows"],
+        };
+        keys.iter()
+            .find_map(|key| self.task.get(*key))
+            .map(String::as_str)
+            .or_else(|| self.task(kind))
     }
 }
 
@@ -544,7 +554,7 @@ mod tests {
     fn the_readers_ask_with_the_verbatim_prompts() {
         let m = manifest();
         let p = m.default_reader().prompts;
-        assert_eq!((p.id.as_str(), p.version), ("paigares-rows", 3));
+        assert_eq!((p.id.as_str(), p.version), ("paigares-matrices", 4));
         let base = m.prompts.iter().find(|p| p.id == "paigares-0.3").unwrap();
         for lang in [Lang::De, Lang::En, Lang::DeEn] {
             assert_eq!(p.system(lang), base.system(lang));
@@ -571,12 +581,12 @@ mod tests {
         // versions are part of a reading's provenance: one number per text
         let mut versions: Vec<u16> = m.prompts.iter().map(|p| p.version).collect();
         versions.sort_unstable();
-        assert_eq!(versions, [1, 1, 2, 3]);
+        assert_eq!(versions, [1, 1, 2, 3, 4]);
         for spec in m.runnable() {
             let want = if spec.model.role == Role::Math {
                 "unimumer"
             } else {
-                "paigares-rows"
+                "paigares-matrices"
             };
             assert_eq!(spec.prompts.id, want, "{}", spec.id());
         }
@@ -588,7 +598,7 @@ mod tests {
     #[test]
     fn the_task_for_rows_is_the_only_change_of_version_3() {
         let m = manifest();
-        let p = m.default_reader().prompts;
+        let p = m.prompts.iter().find(|p| p.version == 3).unwrap();
         let v2 = m.prompts.iter().find(|p| p.version == 2).unwrap();
         assert_eq!(v2.id, "paigares-verbatim");
         for lang in [Lang::De, Lang::En, Lang::DeEn] {
@@ -603,17 +613,42 @@ mod tests {
             RegionKind::Label,
             RegionKind::Code,
         ] {
-            assert_eq!(p.task_for(kind, false), v2.task(kind));
+            assert_eq!(p.task_for(kind, Rows::None), v2.task(kind));
         }
-        assert_eq!(p.task_for(RegionKind::Math, true), Some(rows.as_str()));
+        for any in [Rows::Brackets, Rows::Bars, Rows::Ruled] {
+            assert_eq!(p.task_for(RegionKind::Math, any), Some(rows.as_str()));
+        }
         assert_eq!(
-            p.task_for(RegionKind::Line, true),
+            p.task_for(RegionKind::Line, Rows::Brackets),
             v2.task(RegionKind::Line)
         );
         assert!(rows.contains("pmatrix") && rows.contains("rows separated"));
         assert_eq!(
-            v2.task_for(RegionKind::Math, true),
+            v2.task_for(RegionKind::Math, Rows::Brackets),
             v2.task(RegionKind::Math)
+        );
+    }
+
+    /// Version 4 is version 3 with a task for determinants and one for augmented matrices.
+    #[test]
+    fn the_tasks_for_bars_and_a_line_are_the_only_change_of_version_4() {
+        let m = manifest();
+        let p = m.default_reader().prompts;
+        let v3 = m.prompts.iter().find(|p| p.version == 3).unwrap();
+        for lang in [Lang::De, Lang::En, Lang::DeEn] {
+            assert_eq!(p.system(lang), v3.system(lang));
+        }
+        let mut tasks = p.task.clone();
+        let bars = tasks.remove("bars").expect("the task for bars");
+        let ruled = tasks.remove("ruled").expect("the task for a line");
+        assert_eq!(tasks, v3.task);
+        assert!(bars.contains("vmatrix") && !bars.contains("pmatrix"));
+        assert!(ruled.contains("{cc|c}") && !ruled.contains("pmatrix"));
+        assert_eq!(p.task_for(RegionKind::Math, Rows::Bars), Some(&*bars));
+        assert_eq!(p.task_for(RegionKind::Math, Rows::Ruled), Some(&*ruled));
+        assert_eq!(
+            p.task_for(RegionKind::Math, Rows::Brackets),
+            Some(&*v3.task["rows"])
         );
     }
 

@@ -28,7 +28,7 @@ use paigares_ink::geom::Rect;
 use paigares_ink::pipeline::centre_line;
 use paigares_model::{BlockType, StrokeId};
 
-use crate::CropJob;
+use crate::{CropJob, Rows};
 
 /// Pixels per image token: 32 × 32.
 pub const TOKEN_PX: u32 = 32 * 32;
@@ -207,7 +207,7 @@ pub fn crop(
         model: model.to_owned(),
         prompt,
         png: png(&pixmap)?,
-        rows: false,
+        rows: Rows::None,
     })
 }
 

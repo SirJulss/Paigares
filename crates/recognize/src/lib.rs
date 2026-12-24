@@ -47,6 +47,7 @@ pub mod supervisor;
 use std::future::Future;
 use std::pin::Pin;
 
+use paigares_geom::segment::Signs;
 use paigares_model::reading::{READING_VERSION, ReadBy, ReaderStatus, ReadingV1, RegionHash};
 use paigares_model::{Accel, CancelToken, Lang, RegionKind};
 
@@ -87,11 +88,40 @@ pub struct CropJob {
     pub prompt: u16,
     /// The crop, PNG encoded, black on white.
     pub png: Vec<u8>,
-    /// The ink of a formula has rows between a pair of tall brackets (a matrix, a column
-    /// vector, a determinant), as the segmentation saw it: the reader is asked with the task
-    /// for them, where its prompt set has one. No part of the region hash: the strokes decide
-    /// it.
-    pub rows: bool,
+    /// What the ink of a formula has between tall brackets, as the segmentation saw it: the
+    /// reader is asked with the task for it, where its prompt set has one. No part of the region
+    /// hash: the strokes decide it.
+    pub rows: Rows,
+}
+
+/// Rows of writing between a pair of tall brackets, as a formula's ink shows them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Rows {
+    /// None.
+    #[default]
+    None,
+    /// A matrix or a column vector, or matrices of several kinds.
+    Brackets,
+    /// Only determinants: straight bars enclose the rows.
+    Bars,
+    /// Only augmented matrices: a line runs down between the columns.
+    Ruled,
+}
+
+impl From<Signs> for Rows {
+    /// The kind all matrices of the ink share; one of its own is only named where the segmentation
+    /// described every one of them.
+    fn from(signs: Signs) -> Rows {
+        let n = usize::from(signs.matrices);
+        if n == 0 {
+            return Rows::None;
+        }
+        match signs.grids.get(..n) {
+            Some(grids) if grids.iter().all(|g| g.bars && !g.ruled) => Rows::Bars,
+            Some(grids) if grids.iter().all(|g| g.ruled && !g.bars) => Rows::Ruled,
+            _ => Rows::Brackets,
+        }
+    }
 }
 
 /// What a model read, before it is stored as `ReadingV1`.
@@ -248,8 +278,39 @@ mod tests {
             model: "test".into(),
             prompt: 1,
             png: Vec::new(),
-            rows: false,
+            rows: Rows::None,
         }
+    }
+
+    /// A determinant and an augmented matrix are asked for by name where all matrices of the
+    /// formula are of that kind and each is described; else the task that names all kinds.
+    #[test]
+    fn the_strokes_say_which_matrix_is_asked_for() {
+        use paigares_geom::segment::Grid;
+        let plain = Grid::default();
+        let bars = Grid {
+            bars: true,
+            ..plain
+        };
+        let ruled = Grid {
+            ruled: true,
+            ..plain
+        };
+        let rows = |matrices, grids| {
+            Rows::from(Signs {
+                matrices,
+                grids,
+                ..Signs::default()
+            })
+        };
+        assert_eq!(rows(0, [plain; 4]), Rows::None);
+        assert_eq!(rows(1, [plain; 4]), Rows::Brackets);
+        assert_eq!(rows(1, [bars, plain, plain, plain]), Rows::Bars);
+        assert_eq!(rows(2, [bars, plain, plain, plain]), Rows::Brackets);
+        assert_eq!(rows(2, [bars, bars, plain, plain]), Rows::Bars);
+        assert_eq!(rows(1, [ruled, plain, plain, plain]), Rows::Ruled);
+        assert_eq!(rows(2, [ruled, bars, plain, plain]), Rows::Brackets);
+        assert_eq!(rows(5, [bars; 4]), Rows::Brackets);
     }
 
     /// A reading of this crate passes the checks of the stored form.
