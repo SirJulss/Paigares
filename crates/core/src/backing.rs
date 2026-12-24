@@ -436,6 +436,12 @@ pub trait BlobSink: Send + Sync {
         let _ = owner;
         Ok((0, 0))
     }
+    /// Reads a stored blob again. When its bytes do not hash to its name any more it counts as
+    /// missing from then on, so a good copy can take its place. Answers whether the blob is
+    /// stored and good.
+    fn check(&self, hash: &Hash) -> Result<bool, BackingError> {
+        Ok(self.size(hash)?.is_some())
+    }
     /// Drops every unfinished transfer nobody added to for `older_than`.
     fn part_sweep(&self, older_than: std::time::Duration) -> Result<usize, BackingError> {
         let _ = older_than;

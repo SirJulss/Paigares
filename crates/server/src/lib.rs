@@ -16,8 +16,9 @@
 //! code for a device token), `POST /api/v1/pair/code` (a paired device asks for a code to
 //! show), `GET /api/v1/devices` and `POST /api/v1/devices/revoke` (a paired device lists and
 //! removes the account's devices), `GET /api/v1/sync` (the WebSocket of a paired device,
-//! [`sync`]), `GET` and `PUT /api/v1/blobs/<hash>` with `GET /api/v1/blobs/<hash>/upload` (a
-//! paired device fetches and brings PDF files in pieces, [`blobs`]) and `GET /livez`. The command line reaches the running server through its administration
+//! [`sync`]), `GET` and `PUT /api/v1/blobs/<hash>` with `GET /api/v1/blobs/<hash>/upload` and
+//! `POST /api/v1/blobs/<hash>/check` (a paired device fetches and brings PDF files in pieces,
+//! [`blobs`]) and `GET /livez`. The command line reaches the running server through its administration
 //! socket ([`admin`]) for `user`, `pair` and `device`; `import-v03`, `backup`, `verify` and
 //! `restore` work on a data directory.
 //!
@@ -70,6 +71,8 @@ pub struct AppState {
     sync: Arc<sync::Sync>,
     /// Where the data lives; `None` for a server in memory (tests).
     data_dir: Option<PathBuf>,
+    /// One look at a stored file at a time ([`blobs::check`]).
+    blob_checks: Arc<tokio::sync::Semaphore>,
 }
 
 impl AppState {
@@ -127,6 +130,7 @@ impl AppState {
         };
         let sync = Arc::new(sync::Sync::new(hub, &hello.version, MIN_CLIENT));
         Arc::new(AppState {
+            blob_checks: Arc::new(tokio::sync::Semaphore::new(1)),
             core,
             hello,
             sync,
@@ -167,6 +171,7 @@ pub fn router(state: Arc<AppState>) -> Router {
                 .layer(DefaultBodyLimit::disable()),
         )
         .route("/api/v1/blobs/{hash}/upload", get(blobs::upload_state))
+        .route("/api/v1/blobs/{hash}/check", post(blobs::check))
         .route("/livez", get(livez))
         .fallback(not_found)
         .layer(middleware::from_fn(same_server))

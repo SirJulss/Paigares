@@ -175,6 +175,52 @@ pub async fn upload_state(
     }
 }
 
+/// `POST /api/v1/blobs/<hash>/check`: a device asked for the blob, and its bytes were not what
+/// the name says, or did not come. The server reads its copy again; a spoiled one counts as
+/// missing from then on, so the next device that has a good copy brings it. Answers like
+/// [`upload_state`]. What the device claims decides nothing: only the bytes here do.
+///
+/// One at a time, others are told to come back: a look costs the server the reading of a whole
+/// file and the device a line, so many at once would take the threads every other request needs.
+pub async fn check(
+    State(state): State<Arc<AppState>>,
+    Path(hash): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let (asked, hash) = match asked(&state, &headers, &hash).await {
+        Ok(a) => a,
+        Err(e) => return error_response(e),
+    };
+    // A blob no document shows is not there for this device, whatever the disk holds.
+    if !asked.referenced {
+        return error_response(ApiError::new(ErrorCode::NotFound));
+    }
+    let Ok(turn) = state.blob_checks.clone().try_acquire_owned() else {
+        return error_response(
+            ApiError::new(ErrorCode::RateLimited).with_param("retry_after_s", 5),
+        );
+    };
+    let stands = blocking(move || {
+        // Held until the file is read, also when the device is gone by then.
+        let _turn = turn;
+        let stored = asked.blobs.check(&hash).map_err(internal)?;
+        let offset = if stored {
+            0
+        } else {
+            asked
+                .blobs
+                .part_len(&asked.owner, &hash)
+                .map_err(internal)?
+        };
+        Ok(BlobUpload { stored, offset })
+    })
+    .await;
+    match stands {
+        Ok(stands) => Json(stands).into_response(),
+        Err(e) => error_response(e),
+    }
+}
+
 /// What an upload request ends in.
 enum Took {
     /// The piece is in, or the blob is complete.
