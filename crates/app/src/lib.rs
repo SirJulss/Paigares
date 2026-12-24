@@ -329,8 +329,6 @@ fn navigation<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
 fn with_commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
     #[cfg(desktop)]
     let builder = builder.manage(closing::Closing::default());
-    #[cfg(target_os = "macos")]
-    let builder = closing::quit_asks(builder);
     builder
         .plugin(navigation())
         // A reload starts the page afresh: what the old page opened must not linger.
@@ -425,6 +423,12 @@ pub fn run() {
     #[cfg(target_os = "android")]
     {
         builder = builder.plugin(tauri_plugin_paigares_android::init());
+    }
+    // Here and not in `with_commands`: macOS makes menus on the main thread only, and the tests
+    // build their app on threads of their own.
+    #[cfg(target_os = "macos")]
+    {
+        builder = closing::quit_asks(builder);
     }
     let result = with_commands(builder)
         .setup(move |app| {
