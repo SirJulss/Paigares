@@ -573,9 +573,361 @@ pub fn clean_reading(raw: &str, kind: RegionKind) -> String {
     }
 }
 
+// ------------------------------------------------------------------ Paigares: maths signs
+
+/// A Unicode maths sign or Greek letter as the LaTeX command for it. KaTeX and Typst set most of
+/// these characters as they are, pdfLaTeX none of them inside a formula, and a formula with a raw
+/// sign in it compares unequal to the same formula typed by hand.
+fn sign_command(c: char) -> Option<&'static str> {
+    Some(match c {
+        '∧' => r"\land",
+        '∨' => r"\lor",
+        '¬' => r"\neg",
+        '⊕' => r"\oplus",
+        '⊗' => r"\otimes",
+        '→' => r"\to",
+        '←' => r"\leftarrow",
+        '↔' => r"\leftrightarrow",
+        '⇒' => r"\Rightarrow",
+        '⇐' => r"\Leftarrow",
+        '⇔' => r"\Leftrightarrow",
+        '↦' => r"\mapsto",
+        '≤' => r"\leq",
+        '≥' => r"\geq",
+        '≠' => r"\neq",
+        '≈' => r"\approx",
+        '≡' => r"\equiv",
+        '∈' => r"\in",
+        '∉' => r"\notin",
+        '⊂' => r"\subset",
+        '⊆' => r"\subseteq",
+        '⊃' => r"\supset",
+        '⊇' => r"\supseteq",
+        '∪' => r"\cup",
+        '∩' => r"\cap",
+        '∖' => r"\setminus",
+        '∅' => r"\emptyset",
+        '∀' => r"\forall",
+        '∃' => r"\exists",
+        '∞' => r"\infty",
+        '∑' => r"\sum",
+        '∏' => r"\prod",
+        '∫' => r"\int",
+        '∂' => r"\partial",
+        '∇' => r"\nabla",
+        '∘' => r"\circ",
+        '±' => r"\pm",
+        '∓' => r"\mp",
+        '·' | '⋅' => r"\cdot",
+        '×' => r"\times",
+        '÷' => r"\div",
+        '⊥' => r"\bot",
+        '⊤' => r"\top",
+        '⟨' => r"\langle",
+        '⟩' => r"\rangle",
+        '…' => r"\dots",
+        'α' => r"\alpha",
+        'β' => r"\beta",
+        'γ' => r"\gamma",
+        'δ' => r"\delta",
+        'ε' => r"\varepsilon",
+        'ϵ' => r"\epsilon",
+        'ζ' => r"\zeta",
+        'η' => r"\eta",
+        'θ' => r"\theta",
+        'κ' => r"\kappa",
+        'λ' => r"\lambda",
+        'μ' | 'µ' => r"\mu",
+        'ν' => r"\nu",
+        'ξ' => r"\xi",
+        'π' => r"\pi",
+        'ρ' => r"\rho",
+        'σ' => r"\sigma",
+        'τ' => r"\tau",
+        'φ' => r"\varphi",
+        'ϕ' => r"\phi",
+        'χ' => r"\chi",
+        'ψ' => r"\psi",
+        'ω' => r"\omega",
+        'Γ' => r"\Gamma",
+        'Δ' => r"\Delta",
+        'Θ' => r"\Theta",
+        'Λ' => r"\Lambda",
+        'Σ' => r"\Sigma",
+        'Π' => r"\Pi",
+        'Φ' => r"\Phi",
+        'Ψ' => r"\Psi",
+        'Ω' => r"\Omega",
+        _ => return None,
+    })
+}
+
+/// Commands whose argument is text, where a maths command would be wrong.
+const TEXT_COMMANDS: [&str; 7] = [
+    "text", "textbf", "textit", "textrm", "texttt", "textsf", "mbox",
+];
+
+/// The command name that starts at `chars[i]` (a backslash): its letters, without the backslash.
+fn command_at(chars: &[char], i: usize) -> String {
+    chars[i + 1..]
+        .iter()
+        .take_while(|c| c.is_ascii_alphabetic())
+        .collect()
+}
+
+/// The index after the `{...}` group that starts at `chars[i]`; `i` when no group starts there
+/// or it never closes.
+fn group_end(chars: &[char], i: usize) -> usize {
+    if chars.get(i) != Some(&'{') {
+        return i;
+    }
+    let mut depth = 0usize;
+    let mut k = i;
+    while k < chars.len() {
+        match chars[k] {
+            '\\' => k += 1,
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return k + 1;
+                }
+            }
+            _ => {}
+        }
+        k += 1;
+    }
+    i
+}
+
+/// Raw Unicode maths signs in a formula as LaTeX commands (`A ∧ B` -> `A \land B`); what stands
+/// in `\text{...}` stays.
+fn unicode_to_commands(tex: &str) -> String {
+    let chars: Vec<char> = tex.chars().collect();
+    let mut out = String::with_capacity(tex.len());
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\\' {
+            let name = command_at(&chars, i);
+            let mut end = (i + 1 + name.len().max(1)).min(chars.len());
+            if TEXT_COMMANDS.contains(&name.as_str()) {
+                let open = (end..chars.len())
+                    .find(|&k| !chars[k].is_whitespace())
+                    .unwrap_or(end);
+                end = group_end(&chars, open).max(end);
+            }
+            out.extend(&chars[i..end]);
+            i = end;
+            continue;
+        }
+        match sign_command(c) {
+            Some(cmd) => {
+                out.push_str(cmd);
+                if chars.get(i + 1).is_some_and(char::is_ascii_alphabetic) {
+                    out.push(' ');
+                }
+            }
+            None => out.push(c),
+        }
+        i += 1;
+    }
+    out
+}
+
+/// `\sum` where only the letter makes sense: no limits, and then a relation, a set operation, a
+/// comma, a closing bracket, a Kleene star (raised or not) or plus, or nothing at all
+/// (`\sum = \{0, 1\}`, `(Q, \sum, \delta)`, `w \in \sum^*`). The models read the capital sigma
+/// of an alphabet as the sum sign. A sum has limits or a summand after it and stays.
+fn sum_to_sigma(tex: &str) -> String {
+    const AFTER: [&str; 22] = [
+        "subseteq",
+        "subset",
+        "supseteq",
+        "supset",
+        "neq",
+        "ne",
+        "equiv",
+        "in",
+        "notin",
+        "ni",
+        "times",
+        "cup",
+        "cap",
+        "setminus",
+        "backslash",
+        "to",
+        "rightarrow",
+        "mapsto",
+        "right",
+        "rangle",
+        "rbrace",
+        "mid",
+    ];
+    let chars: Vec<char> = tex.chars().collect();
+    let mut out = String::with_capacity(tex.len());
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] != '\\' {
+            out.push(chars[i]);
+            i += 1;
+            continue;
+        }
+        let name = command_at(&chars, i);
+        let end = (i + 1 + name.len().max(1)).min(chars.len());
+        if name != "sum" {
+            out.extend(&chars[i..end]);
+            i = end;
+            continue;
+        }
+        let rest: String = chars[end..].iter().collect();
+        let rest = rest.trim_start();
+        let letter = match rest.chars().next() {
+            None => true,
+            Some('=' | ',' | ';' | ')' | ']' | '}' | '$' | '*') => true,
+            Some(':') => rest.starts_with(":="),
+            Some('^') => {
+                let script = rest[1..].trim_start();
+                ["*", "+", "{*}", "{+}", r"\ast", r"{\ast}"]
+                    .iter()
+                    .any(|s| script.starts_with(s))
+            }
+            Some('\\') => {
+                let next: Vec<char> = rest.chars().collect();
+                let word = command_at(&next, 0);
+                AFTER.contains(&word.as_str()) || rest.starts_with(r"\}")
+            }
+            Some(_) => false,
+        };
+        out.push_str(if letter { r"\Sigma" } else { r"\sum" });
+        i = end;
+    }
+    out
+}
+
+/// A cleaned reading with its formulas in plain LaTeX commands: raw Unicode maths signs become
+/// commands, and a `\sum` that can only be the letter becomes `\Sigma`. In a line of text only
+/// what stands between `$` is a formula; the reading of a formula region is one all through,
+/// with or without `$`. Code stays as it is.
+pub fn plain_commands(reading: &str, kind: RegionKind) -> String {
+    let formula = |tex: &str| sum_to_sigma(&unicode_to_commands(tex));
+    match kind {
+        RegionKind::Code => reading.to_owned(),
+        RegionKind::Math if !reading.contains('$') => formula(reading),
+        _ => {
+            let mut out = String::with_capacity(reading.len());
+            for (is_math, s) in segments(reading) {
+                if is_math {
+                    out.push('$');
+                    out.push_str(&formula(&s));
+                    out.push('$');
+                } else {
+                    out.push_str(&s);
+                }
+            }
+            out
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A model read the alphabet's capital sigma as a sum sign (`\Sigma = \{0, 1\}` came back as
+    /// `\sum = \{0,1\}`) and wrote operators as raw Unicode (`A ∧ 1 = A`).
+    #[test]
+    fn a_sum_sign_without_a_sum_is_the_letter() {
+        for (raw, want) in [
+            (r"\sum = \{0,1\}", r"\Sigma = \{0,1\}"),
+            (
+                r"M = (Q, \sum, \delta, q_0, F)",
+                r"M = (Q, \Sigma, \delta, q_0, F)",
+            ),
+            (r"w \in \sum^*", r"w \in \Sigma^*"),
+            (r"w \in \sum^{*}", r"w \in \Sigma^{*}"),
+            (r"L(G) \subseteq \sum^+", r"L(G) \subseteq \Sigma^+"),
+            (
+                r"\delta: Q \times \sum \to Q",
+                r"\delta: Q \times \Sigma \to Q",
+            ),
+            (
+                r"\overline{L} = \sum^* \setminus L",
+                r"\overline{L} = \Sigma^* \setminus L",
+            ),
+            (r"a \in \sum", r"a \in \Sigma"),
+            (r"L(G) \subseteq \sum*", r"L(G) \subseteq \Sigma*"),
+            (r"T = \sum * \backslash L", r"T = \Sigma * \backslash L"),
+            (r"f(\sum)", r"f(\Sigma)"),
+            (r"\{a, b\} \subseteq \sum\}", r"\{a, b\} \subseteq \Sigma\}"),
+        ] {
+            assert_eq!(plain_commands(raw, RegionKind::Math), want, "{raw}");
+        }
+    }
+
+    #[test]
+    fn a_sum_stays_a_sum() {
+        for raw in [
+            r"\sum_{i=1}^{n} a_i b_i",
+            r"\sum_{i=1}^n i = \frac{n(n+1)}{2}",
+            r"\sum_i x_i = 1",
+            r"\sum^{n}_{i=0} 2^i",
+            r"\sum^n a_n",
+            r"C_0 = -I_0 + \sum_{t=1}^{n} \frac{E_t - A_t}{(1+i)^t}",
+            r"\sum a_i",
+            r"\sum\limits_{k} k",
+            r"\sum (x_i - \bar{x})^2",
+            r"\sum |a_n| < \infty",
+            r"\summe = 1",
+        ] {
+            assert_eq!(plain_commands(raw, RegionKind::Math), raw, "{raw}");
+        }
+    }
+
+    #[test]
+    fn unicode_maths_signs_become_commands() {
+        for (raw, want) in [
+            ("A ∧ 1 = A", r"A \land 1 = A"),
+            ("A∧B ∨ ¬C", r"A\land B \lor \neg C"),
+            ("f: Q × Σ → Q", r"f: Q \times \Sigma \to Q"),
+            ("w ∈ Σ^*", r"w \in \Sigma^*"),
+            (
+                "∀n ≥ n_0: f(n) ≤ c · g(n)",
+                r"\forall n \geq n_0: f(n) \leq c \cdot g(n)",
+            ),
+            ("Σ = \\{0, 1\\}", r"\Sigma = \{0, 1\}"),
+            ("∑ = \\{0, 1\\}", r"\Sigma = \{0, 1\}"),
+            ("∑_{i=1}^{n} a_i", r"\sum_{i=1}^{n} a_i"),
+            ("x \\text{ für α ≤ 1}", "x \\text{ für α ≤ 1}"),
+            (r"\alpha \leq \beta", r"\alpha \leq \beta"),
+        ] {
+            assert_eq!(plain_commands(raw, RegionKind::Math), want, "{raw}");
+        }
+    }
+
+    #[test]
+    fn only_the_formulas_of_a_text_line_change() {
+        assert_eq!(
+            plain_commands(
+                "Für alle x ∈ M gilt $x ∈ Σ^*$ und Σ ist endlich.",
+                RegionKind::Line
+            ),
+            r"Für alle x ∈ M gilt $x \in \Sigma^*$ und Σ ist endlich."
+        );
+        assert_eq!(
+            plain_commands(r"Preis: 5 \$ und $\sum = \{a\}$", RegionKind::Line),
+            r"Preis: 5 \$ und $\Sigma = \{a\}$"
+        );
+        assert_eq!(
+            plain_commands("$A ∧ B$", RegionKind::Math),
+            r"$A \land B$",
+            "a formula region's reading keeps its dollars for the core to take off"
+        );
+        assert_eq!(
+            plain_commands("if a ∧ b: Σ = 0", RegionKind::Code),
+            "if a ∧ b: Σ = 0"
+        );
+    }
 
     /// The kinds of 0.3: only code is cleaned differently.
     fn kind_of(kind: &str) -> RegionKind {
