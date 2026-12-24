@@ -164,7 +164,7 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/api/v1/blobs/{hash}",
             get(blobs::download)
                 .put(blobs::upload)
-                .layer(DefaultBodyLimit::max(blobs::UPLOAD_BODY_MAX)),
+                .layer(DefaultBodyLimit::disable()),
         )
         .route("/api/v1/blobs/{hash}/upload", get(blobs::upload_state))
         .route("/livez", get(livez))

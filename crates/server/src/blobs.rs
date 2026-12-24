@@ -8,12 +8,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Json;
-use axum::body::Bytes;
+use axum::body::Body;
 use axum::extract::{Path, State};
 use axum::http::header::{CONTENT_RANGE, CONTENT_TYPE, RANGE};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use paigares_core::BlobSink;
+use paigares_core::{BlobSink, PartAppended};
 use paigares_model::hub::DeviceAuth;
 use paigares_model::{ApiError, ErrorCode, Hash};
 use paigares_sync::blob::{
@@ -103,10 +103,12 @@ pub async fn download(
             Some(size) if asked.referenced => size,
             _ => return Err(ApiError::new(ErrorCode::NotFound)),
         };
-        if from > size || (from == size && size > 0) {
+        // From the end on there is nothing left: an empty answer that names the size, so a
+        // device that holds every byte already learns that it does.
+        if from > size {
             return Err(ApiError::new(ErrorCode::BadRequest).with_key("error.blob_range"));
         }
-        let wanted = to.map_or(u64::MAX, |to| to - from + 1);
+        let wanted = to.map_or(u64::MAX, |to| to.saturating_sub(from).saturating_add(1));
         let len = wanted.min(size - from).min(BLOB_PIECE_BYTES as u64) as usize;
         let bytes = asked
             .blobs
@@ -181,25 +183,56 @@ enum Took {
     Elsewhere(BlobUpload),
 }
 
+/// How long the body of an upload may take to arrive: a piece of 4 MiB at 20 kB/s and more.
+pub const UPLOAD_BODY_TIMEOUT: Duration = Duration::from_secs(180);
+
 /// `PUT /api/v1/blobs/<hash>`: one piece of a blob, at the place `Content-Range` names;
-/// without the header the body is the whole blob.
+/// without the header the body is the whole blob. An empty body with
+/// `Content-Range: bytes */<size>` brings nothing and finishes an upload whose bytes are all
+/// here (the server stopped between the last piece and the check of the hash).
+///
+/// The token is checked before a byte of the body is read, and the body has
+/// [`UPLOAD_BODY_TIMEOUT`] to arrive.
 pub async fn upload(
     State(state): State<Arc<AppState>>,
     Path(hash): Path<String>,
     headers: HeaderMap,
-    body: Bytes,
+    body: Body,
 ) -> Response {
     let (asked, hash) = match asked(&state, &headers, &hash).await {
         Ok(a) => a,
         Err(e) => return error_response(e),
     };
     let bad = || ApiError::new(ErrorCode::BadRequest).with_key("error.blob_range");
+    let read = tokio::time::timeout(
+        UPLOAD_BODY_TIMEOUT,
+        axum::body::to_bytes(body, UPLOAD_BODY_MAX),
+    );
+    let body = match read.await {
+        Ok(Ok(body)) => body,
+        Ok(Err(_)) => {
+            return error_response(
+                ApiError::new(ErrorCode::PayloadTooLarge)
+                    .with_key("error.blob_piece_too_large")
+                    .with_param("max_bytes", UPLOAD_BODY_MAX as i64),
+            );
+        }
+        Err(_) => {
+            return error_response(
+                ApiError::new(ErrorCode::BadRequest).with_key("error.blob_piece_slow"),
+            );
+        }
+    };
     let len = body.len() as u64;
+    // Where the piece starts (`None`: wherever the upload ends, for a request that only
+    // finishes), the size of the whole, and whether the body is the whole.
     let (from, size, whole) = match headers.get(CONTENT_RANGE) {
-        None => (0, len, true),
+        None => (Some(0), len, true),
         Some(v) => match v.to_str().ok().and_then(parse_content_range) {
-            Some((Some((from, to)), size)) if to - from + 1 == len => (from, size, false),
-            Some((None, 0)) if len == 0 => (0, 0, false),
+            Some((Some((from, to)), size)) if (to - from).saturating_add(1) == len => {
+                (Some(from), size, false)
+            }
+            Some((None, size)) if len == 0 => (None, size, false),
             _ => return error_response(bad()),
         },
     };
@@ -212,38 +245,52 @@ pub async fn upload(
     }
     let took = blocking(move || {
         let (blobs, owner) = (&asked.blobs, asked.owner.as_str());
+        // Only a full disk is "storage full"; anything else that goes wrong is the server's.
+        let storage = |e: paigares_core::BackingError| match e {
+            paigares_core::BackingError::Full(reason) => ApiError::new(ErrorCode::StorageFull)
+                .with_key("error.blob_no_room")
+                .with_param("reason", reason),
+            other => internal(other),
+        };
         if whole {
             blobs.part_drop(owner, &hash).map_err(internal)?;
-        }
-        let have = blobs.part_len(owner, &hash).map_err(internal)?;
-        if have != from {
-            return Ok(Took::Elsewhere(BlobUpload {
-                stored: false,
-                offset: have,
-            }));
         }
         // What one device may leave unfinished is bounded in number, bytes and age.
         blobs
             .part_sweep(Duration::from_secs(BLOB_PART_AGE_MAX_S))
             .map_err(internal)?;
-        let (count, bytes) = blobs.part_usage(owner).map_err(internal)?;
-        let starts = from == 0 && blobs.part_len(owner, &hash).map_err(internal)? == 0;
-        if (starts && count >= BLOB_PARTS_MAX) || bytes + len > BLOB_PARTS_BYTES_MAX {
-            return Err(ApiError::new(ErrorCode::RateLimited)
-                .with_key("error.blob_uploads_full")
-                .with_param("retry_after_s", 60));
-        }
-        let storage = |e: paigares_core::BackingError| {
-            ApiError::new(ErrorCode::StorageFull).with_param("reason", e.to_string())
-        };
-        let end = blobs
-            .part_append(owner, &hash, from, &body)
-            .map_err(storage)?;
-        if end != from + len {
-            return Ok(Took::Elsewhere(BlobUpload {
+        let have = blobs.part_len(owner, &hash).map_err(internal)?;
+        let from = from.unwrap_or(have);
+        let elsewhere = |offset| {
+            Ok(Took::Elsewhere(BlobUpload {
                 stored: false,
-                offset: end,
-            }));
+                offset,
+            }))
+        };
+        if have != from {
+            return elsewhere(have);
+        }
+        // An empty piece of a file that has bytes brings nothing: it asks to finish. The
+        // length check, the caps and the write are one step in the store, so the same piece
+        // sent twice at once is appended once.
+        let end = if len == 0 && size > 0 {
+            have
+        } else {
+            let caps = Some((BLOB_PARTS_MAX, BLOB_PARTS_BYTES_MAX));
+            match blobs
+                .part_append(owner, &hash, from, &body, caps)
+                .map_err(storage)?
+            {
+                PartAppended::Len(end) => end,
+                PartAppended::OverCaps => {
+                    return Err(ApiError::new(ErrorCode::RateLimited)
+                        .with_key("error.blob_uploads_full")
+                        .with_param("retry_after_s", 60));
+                }
+            }
+        };
+        if end != from + len {
+            return elsewhere(end);
         }
         if end < size {
             return Ok(Took::Stands(BlobUpload {
@@ -251,7 +298,12 @@ pub async fn upload(
                 offset: end,
             }));
         }
-        // The last piece: only bytes that hash to the name become the blob.
+        if end > size {
+            // More than the file it claims to be: never this blob.
+            blobs.part_drop(owner, &hash).map_err(internal)?;
+            return Err(ApiError::new(ErrorCode::Rejected).with_key("error.blob_hash"));
+        }
+        // All bytes are here: only bytes that hash to the name become the blob.
         if blobs.part_finish(owner, &hash).map_err(storage)? {
             Ok(Took::Stands(BlobUpload {
                 stored: true,

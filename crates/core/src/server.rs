@@ -505,8 +505,9 @@ struct BlobReach {
     generation: u64,
 }
 
-impl crate::blobs::Reach for BlobReach {
-    fn server(&mut self) -> Option<(Target, String)> {
+impl BlobReach {
+    /// What is saved and the token, while this connection is up.
+    fn paired(&self) -> Option<(Arc<ServerLink>, Saved, String)> {
         let server = self.server.upgrade()?;
         let (saved, token) = {
             let inner = server.inner();
@@ -515,6 +516,17 @@ impl crate::blobs::Reach for BlobReach {
             }
             (inner.saved.clone()?, inner.token.clone()?)
         };
+        Some((server, saved, token))
+    }
+}
+
+impl crate::blobs::Reach for BlobReach {
+    fn connected(&mut self) -> bool {
+        self.paired().is_some()
+    }
+
+    fn server(&mut self) -> Option<(Target, String)> {
+        let (server, saved, token) = self.paired()?;
         let target = resolve(
             server.resolver.as_ref(),
             &saved.address,

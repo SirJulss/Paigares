@@ -367,6 +367,16 @@ pub trait Backing: Send {
     }
 }
 
+/// What became of a piece of a blob in transfer ([`BlobSink::part_append`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PartAppended {
+    /// The transfer holds this many bytes now. When that is not the piece's end, nothing
+    /// was written: the piece did not start where the transfer ends.
+    Len(u64),
+    /// The owner has too many unfinished transfers, or too many bytes in them.
+    OverCaps,
+}
+
 /// Stores blobs from any thread. A read error stores nothing.
 pub trait BlobSink: Send + Sync {
     /// Streams `src` into the store under its BLAKE3 hash and answers the hash; storing the
@@ -393,20 +403,25 @@ pub trait BlobSink: Send + Sync {
         let _ = (owner, hash);
         Ok(0)
     }
-    /// Appends a piece at `offset`, which must be the end of what is there; answers the
-    /// length afterwards. With another offset nothing is written.
+    /// Appends a piece at `offset`, which must be the end of what is there; with another
+    /// offset nothing is written. `caps` bounds what the owner may leave unfinished: files,
+    /// and their bytes together. One piece at a time is measured and written, so the same
+    /// piece sent twice at once is appended once. A piece that would leave too little room
+    /// on the disk for what is written next is refused with [`BackingError::Full`].
     fn part_append(
         &self,
         owner: &str,
         hash: &Hash,
         offset: u64,
         bytes: &[u8],
-    ) -> Result<u64, BackingError> {
-        let _ = (owner, hash, offset, bytes);
+        caps: Option<(usize, u64)>,
+    ) -> Result<PartAppended, BackingError> {
+        let _ = (owner, hash, offset, bytes, caps);
         Err(BackingError::Other("this storage keeps no blobs".into()))
     }
-    /// Ends a transfer: the bytes become the blob `hash` when they hash to it and are
-    /// dropped either way. Answers whether they matched.
+    /// Ends a transfer: the bytes become the blob `hash` when they hash to it, without a
+    /// second copy, and are dropped when they do not. Answers whether they matched. After
+    /// an error the transfer is still there.
     fn part_finish(&self, owner: &str, hash: &Hash) -> Result<bool, BackingError> {
         let _ = (owner, hash);
         Err(BackingError::Other("this storage keeps no blobs".into()))
@@ -805,13 +820,25 @@ impl BlobSink for MemoryBacking {
         hash: &Hash,
         offset: u64,
         bytes: &[u8],
-    ) -> Result<u64, BackingError> {
+        caps: Option<(usize, u64)>,
+    ) -> Result<PartAppended, BackingError> {
         let mut state = self.state();
-        let part = state.parts.entry((owner.to_owned(), *hash)).or_default();
-        if part.len() as u64 == offset {
-            part.extend_from_slice(bytes);
+        let key = (owner.to_owned(), *hash);
+        let have = state.parts.get(&key).map_or(0, |b| b.len() as u64);
+        if have != offset {
+            return Ok(PartAppended::Len(have));
         }
-        Ok(part.len() as u64)
+        if let Some((files, size)) = caps {
+            let mine = state.parts.iter().filter(|((o, _), _)| o == owner);
+            let (n, held) = mine.fold((0, 0), |(n, s), (_, b)| (n + 1, s + b.len() as u64));
+            let starts = !state.parts.contains_key(&key);
+            if (starts && n >= files) || held + bytes.len() as u64 > size {
+                return Ok(PartAppended::OverCaps);
+            }
+        }
+        let part = state.parts.entry(key).or_default();
+        part.extend_from_slice(bytes);
+        Ok(PartAppended::Len(part.len() as u64))
     }
 
     fn part_finish(&self, owner: &str, hash: &Hash) -> Result<bool, BackingError> {

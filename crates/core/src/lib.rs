@@ -63,7 +63,8 @@ use paigares_model::{ApiError, CoreRole, ErrorCode, RecognitionMode, WebMode};
 
 pub use backing::{
     Backing, BackingError, BlobSink, DocMeta, FoundHit, FoundPage, HitPlace, HitWhat, IndexDoc,
-    IndexSource, IndexState, MemoryBacking, PdfLine, Rank, SearchArgs, StoredDoc, Write,
+    IndexSource, IndexState, MemoryBacking, PartAppended, PdfLine, Rank, SearchArgs, StoredDoc,
+    Write,
 };
 #[cfg(feature = "native")]
 pub use env::SystemEnv;
@@ -72,6 +73,10 @@ pub use env::{Env, ManualEnv};
 pub use handle::{CoreHandle, Pending};
 #[cfg(feature = "native")]
 pub use native::SqliteBacking;
+/// What a transfer leaves free on the disk, and the hook that lets a test say how full a
+/// disk is.
+#[cfg(feature = "native")]
+pub use paigares_store::{DISK_RESERVE, pretend_free_space};
 
 #[cfg(feature = "native")]
 pub use choosing::OpenDialog;

@@ -32,7 +32,7 @@ use paigares_sync::blob::{
 };
 use paigares_sync::transport::{self, Target, TransportError};
 
-use crate::backing::BlobSink;
+use crate::backing::{BlobSink, PartAppended};
 use crate::engine::Engine;
 
 /// The owner of this device's partial downloads in its blob store.
@@ -76,7 +76,12 @@ impl Signal {
 
 /// What the worker needs of the device's link to its server.
 pub(crate) trait Reach: Send + 'static {
-    /// The server and the device token while the device is connected; `None` otherwise.
+    /// Whether the device is connected to its server now. Asked on every wake, so it must
+    /// cost nothing: no look-up of a name.
+    fn connected(&mut self) -> bool;
+    /// The server, at its address resolved and checked now, and the device token; `None`
+    /// when the device is not connected or the address does not resolve. Asked only when a
+    /// round is due.
     fn server(&mut self) -> Option<(Target, String)>;
 }
 
@@ -146,6 +151,9 @@ enum Moved {
     Never,
     /// It did not get through this time.
     Later,
+    /// A download whose bytes, fetched whole in this run, are not what its name says: the
+    /// server's copy is spoiled, and fetching it again would bring the same bytes.
+    Spoiled,
     /// The server knows no blob routes or refuses the token: no use asking on.
     Stop,
 }
@@ -157,7 +165,8 @@ struct Worker {
     signal: Arc<Signal>,
     /// Blobs the server said it has, during this connection.
     on_server: BTreeSet<Hash>,
-    /// Blobs the server will not take (too large for it, or not what their name says).
+    /// Blobs that are left alone until the next connection: the server will not take them
+    /// (too large for it, or not what their name says), or its own copy is spoiled.
     refused: BTreeSet<Hash>,
 }
 
@@ -183,7 +192,7 @@ impl Worker {
             let Some(needs) = self.needs() else {
                 return;
             };
-            let Some((target, token)) = self.reach.server() else {
+            if !self.reach.connected() {
                 // What the server has may differ on the next connection (a restored backup),
                 // and the device may be paired with another one by then.
                 let _ = self.with(|e| e.blob_waits_clear());
@@ -192,14 +201,22 @@ impl Worker {
                 (asked, due, pause) = (None, None, RETRY_MS);
                 self.signal.wait(None);
                 continue;
-            };
+            }
             let news = asked.as_ref() != Some(&needs);
             if news {
                 pause = RETRY_MS;
             }
+            // The worker wakes with every saved stroke. Only a round that is due looks the
+            // server's address up.
             if news || due.is_some_and(|at| std::time::Instant::now() >= at) {
-                let round = self.round(&needs, &target, &token, !swept);
-                swept = true;
+                let round = match self.reach.server() {
+                    Some((target, token)) => {
+                        let round = self.round(&needs, &target, &token, !swept);
+                        swept = true;
+                        round
+                    }
+                    None => Round::Again,
+                };
                 asked = Some(needs);
                 due = match round {
                     Round::Over => return,
@@ -244,6 +261,9 @@ impl Worker {
             if self.stopped() {
                 return Round::Over;
             }
+            if self.refused.contains(hash) {
+                continue;
+            }
             let _ = self.with(|e| e.blob_wait(*hash, Some(false)));
             match fetch(target, token, blobs.as_ref(), hash, &self.stop) {
                 Moved::Done => {
@@ -255,6 +275,12 @@ impl Worker {
                     again = true;
                 }
                 Moved::Later => again = true,
+                Moved::Spoiled => {
+                    // Not asked for again on this connection; the page says the server
+                    // does not have the file, which is as much as is true of it.
+                    self.refused.insert(*hash);
+                    let _ = self.with(|e| e.blob_wait(*hash, Some(true)));
+                }
                 Moved::Stop => return Round::Again,
             }
         }
@@ -269,7 +295,7 @@ impl Worker {
                 Moved::Done => {
                     self.on_server.insert(*hash);
                 }
-                Moved::Never => {
+                Moved::Never | Moved::Spoiled => {
                     self.refused.insert(*hash);
                 }
                 Moved::Later => again = true,
@@ -281,7 +307,10 @@ impl Worker {
 }
 
 /// Fetches a blob piece by piece from where its partial file ends, and stores it when its
-/// bytes hash to its name.
+/// bytes hash to its name. A partial file that holds every byte already is finished without
+/// fetching one. Bytes that do not hash to the name are dropped: when some of them were
+/// here before this run, the file is fetched once more from its start; when all came from
+/// the server just now, its copy is spoiled.
 fn fetch(
     target: &Target,
     token: &str,
@@ -290,6 +319,9 @@ fn fetch(
     stop: &AtomicBool,
 ) -> Moved {
     let path = blob_path(hash);
+    // Whether every byte of the partial file came from the server in this run.
+    let mut fresh = matches!(blobs.part_len(DOWNLOAD, hash), Ok(0));
+    let mut dropped = false;
     loop {
         if stop.load(Ordering::SeqCst) {
             return Moved::Later;
@@ -304,9 +336,13 @@ fn fetch(
         match answer.status {
             200 | 206 => {}
             404 => return Moved::Never,
-            // The partial file is longer than the blob: it was never this blob's.
-            400 if from > 0 => {
-                let _ = blobs.part_drop(DOWNLOAD, hash);
+            // The partial file is longer than the blob: it was never this blob's. Dropped
+            // once; a file that cannot be dropped waits for the next round.
+            400 if from > 0 && !dropped => {
+                if blobs.part_drop(DOWNLOAD, hash).is_err() {
+                    return Moved::Later;
+                }
+                (dropped, fresh) = (true, true);
                 continue;
             }
             401 | 403 => return Moved::Stop,
@@ -322,30 +358,38 @@ fn fetch(
         let piece = answer.body;
         let fits = match range {
             Some((first, last)) => first == from && last - first + 1 == piece.len() as u64,
-            None => piece.is_empty() && from == 0,
+            // Nothing is left to send: the partial file holds the whole blob.
+            None => piece.is_empty() && from == size,
         };
         if size > BLOB_MAX_BYTES || !fits || piece.len() > BLOB_PIECE_BYTES {
             let _ = blobs.part_drop(DOWNLOAD, hash);
             return Moved::Later;
         }
-        let end = match blobs.part_append(DOWNLOAD, hash, from, &piece) {
-            Ok(end) if end == from + piece.len() as u64 => end,
+        // A piece that would leave too little room on the disk is not written: later.
+        let end = match blobs.part_append(DOWNLOAD, hash, from, &piece, None) {
+            Ok(PartAppended::Len(end)) if end == from + piece.len() as u64 => end,
             _ => return Moved::Later,
         };
-        if end >= size {
-            return match blobs.part_finish(DOWNLOAD, hash) {
-                Ok(true) => Moved::Done,
-                // Not the bytes the name promises: nothing is kept; asked for again later.
-                _ => Moved::Later,
-            };
+        if end < size {
+            if piece.is_empty() {
+                return Moved::Later;
+            }
+            continue;
         }
-        if piece.is_empty() {
-            return Moved::Later;
+        match blobs.part_finish(DOWNLOAD, hash) {
+            Ok(true) => return Moved::Done,
+            // Not the bytes the name promises; nothing of them is kept.
+            Ok(false) if fresh => return Moved::Spoiled,
+            Ok(false) => fresh = true,
+            Err(_) => return Moved::Later,
         }
     }
 }
 
-/// Brings a blob to the server piece by piece, from where the server's copy ends.
+/// Brings a blob to the server piece by piece, from where the server's copy ends. When the
+/// server holds every byte and never checked them (it stopped in between), an empty piece
+/// asks it to. When the server finds the bytes wrong, they are brought once more from the
+/// start before the blob is given up for this connection.
 fn bring(
     target: &Target,
     token: &str,
@@ -370,7 +414,7 @@ fn bring(
         Ok(_) | Err(TransportError::Unreachable(_)) => return Moved::Later,
         Err(_) => return Moved::Stop,
     };
-    let mut elsewhere = 0;
+    let (mut elsewhere, mut again) = (0, false);
     loop {
         if stop.load(Ordering::SeqCst) {
             return Moved::Later;
@@ -395,10 +439,77 @@ fn bring(
                 elsewhere += 1;
                 at = s.offset;
             }
-            // Too large for this server, or the stored file is not what its name says.
+            // What the server held was not the file (two runs wrote into one upload, say);
+            // it dropped it. Once more from the start.
+            (422, _) if !again => {
+                again = true;
+                at = 0;
+            }
+            // Too large for this server, or the file stored here is not what its name says.
             (413 | 422, _) => return Moved::Never,
             (401 | 403 | 404, _) => return Moved::Stop,
             _ => return Moved::Later,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::AtomicUsize;
+
+    use super::*;
+    use crate::{Core, ManualEnv, MemoryBacking, Options};
+
+    struct Counted {
+        looked_up: Arc<AtomicUsize>,
+    }
+
+    impl Reach for Counted {
+        fn connected(&mut self) -> bool {
+            true
+        }
+        fn server(&mut self) -> Option<(Target, String)> {
+            self.looked_up.fetch_add(1, Ordering::SeqCst);
+            None
+        }
+    }
+
+    /// Review of PR 151, finding 6: the worker wakes with every saved stroke and looked the
+    /// server's address up each time, one `getaddrinfo` per stroke for a server with a name.
+    /// Now a wake that changes nothing looks nothing up.
+    #[test]
+    fn a_wake_that_changes_nothing_looks_no_address_up() {
+        let core = Core::with(
+            paigares_model::CoreRole::Device,
+            Box::new(MemoryBacking::new()),
+            Arc::new(ManualEnv::new(1, 1_800_000_000_000)),
+            Options::default(),
+        )
+        .unwrap();
+        let looked_up = Arc::new(AtomicUsize::new(0));
+        let reach = Counted {
+            looked_up: looked_up.clone(),
+        };
+        let transfers = Transfers::spawn(Arc::downgrade(&core.engine), reach).unwrap();
+        let signal = transfers.signal();
+        let patience = std::time::Instant::now() + Duration::from_secs(10);
+        while looked_up.load(Ordering::SeqCst) == 0 {
+            assert!(
+                std::time::Instant::now() < patience,
+                "the first round never ran"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // Forty saved strokes, well inside the pause before the round is tried again.
+        for _ in 0..40 {
+            signal.wake();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(
+            looked_up.load(Ordering::SeqCst),
+            1,
+            "only the round that was due asked for the address"
+        );
+        transfers.stop();
     }
 }

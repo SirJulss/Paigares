@@ -23,7 +23,7 @@ use paigares_recognize::manifest;
 use paigares_recognize::manifest::ModelSpec;
 
 /// What a download leaves free on the disk.
-const RESERVE: u64 = 256 << 20;
+const RESERVE: u64 = paigares_store::DISK_RESERVE;
 /// How often the running download looks at the free space.
 const LOOK: Duration = Duration::from_millis(500);
 

@@ -8,7 +8,9 @@
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use paigares_model::Hash;
 
@@ -19,16 +21,56 @@ use crate::{BlobMeta, BlobState, BlobStore, ReadSeek, StoreError};
 pub struct FsBlobStore {
     root: PathBuf,
     tmp_counter: AtomicU64,
+    /// Held while a partial file is measured and written or finished, so that two requests
+    /// with the same piece cannot both find it missing, and the caps hold.
+    parts: Mutex<()>,
+}
+
+/// A file in `.tmp/` that nobody wrote to for this long belongs to no running copy.
+const TMP_AGE_MAX: Duration = Duration::from_secs(60 * 60);
+
+/// What a device may leave unfinished, checked with the piece that would go over it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PartCaps {
+    /// Most partial files of one owner.
+    pub files: usize,
+    /// Most bytes of them together.
+    pub bytes: u64,
+}
+
+/// What became of a piece.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Appended {
+    /// The partial file is this long now. When that is not the piece's end, nothing was
+    /// written: the piece did not start where the file ends.
+    Len(u64),
+    /// The owner's caps do not allow it.
+    OverCaps,
 }
 
 impl FsBlobStore {
     /// Uses (and creates) `root` for blobs.
     pub fn open(root: impl Into<PathBuf>) -> io::Result<FsBlobStore> {
         let root = root.into();
-        create_private_dir(&root.join(".tmp"))?;
+        let tmp = root.join(".tmp");
+        create_private_dir(&tmp)?;
+        // What a copy that was killed left behind. A copy that still runs writes to its file
+        // all the time, so an old one has no writer, in this process or another.
+        for entry in fs::read_dir(&tmp)?.flatten() {
+            let old = entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|at| at.elapsed().ok())
+                .is_some_and(|age| age >= TMP_AGE_MAX);
+            if old {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
         Ok(FsBlobStore {
             root,
             tmp_counter: AtomicU64::new(0),
+            parts: Mutex::new(()),
         })
     }
 
@@ -74,20 +116,35 @@ impl FsBlobStore {
         }
     }
 
-    /// Appends `bytes` at `offset`, which must be where the partial file ends; answers its
-    /// length afterwards. With another offset nothing is written and the length says where to
-    /// go on.
+    /// Appends `bytes` at `offset`, which must be where the partial file ends. With another
+    /// offset nothing is written and the length says where to go on. Nothing is written
+    /// either when the piece would leave less than [`DISK_RESERVE`](crate::DISK_RESERVE) free
+    /// on the disk ([`StoreError::NoRoom`]), or take the owner over `caps`.
     pub fn part_append(
         &self,
         owner: &str,
         hash: &Hash,
         offset: u64,
         bytes: &[u8],
-    ) -> Result<u64, StoreError> {
+        caps: Option<PartCaps>,
+    ) -> Result<Appended, StoreError> {
         let dir = self.part_dir(owner)?;
+        let _one = self.parts.lock().unwrap_or_else(|e| e.into_inner());
         let have = self.part_len(owner, hash)?;
         if have != offset {
-            return Ok(have);
+            return Ok(Appended::Len(have));
+        }
+        if let Some(caps) = caps {
+            let (files, size) = self.part_usage(owner)?;
+            let starts = !dir.join(hash.to_string()).exists();
+            if (starts && files >= caps.files) || size + bytes.len() as u64 > caps.bytes {
+                return Ok(Appended::OverCaps);
+            }
+        }
+        if let Some(free) = crate::free_space(&self.root)
+            && free < (bytes.len() as u64).saturating_add(crate::DISK_RESERVE)
+        {
+            return Err(StoreError::NoRoom { free });
         }
         create_private_dir(&dir)?;
         let mut options = fs::OpenOptions::new();
@@ -100,23 +157,44 @@ impl FsBlobStore {
         let mut file = options.open(dir.join(hash.to_string()))?;
         file.write_all(bytes)?;
         file.sync_data()?;
-        Ok(have + bytes.len() as u64)
+        Ok(Appended::Len(have + bytes.len() as u64))
     }
 
-    /// Ends a partial file: it becomes the blob `hash` when its bytes hash to that, and is
-    /// deleted either way. Answers whether it matched.
+    /// Ends a partial file: when its bytes hash to `hash` it becomes that blob, moved into
+    /// place without a second copy, so finishing needs no room; with other bytes it is
+    /// deleted. Answers whether it matched. When reading or moving it fails, it stays, and
+    /// finishing can be tried again.
     pub fn part_finish(&self, owner: &str, hash: &Hash) -> Result<bool, StoreError> {
         let path = self.part_dir(owner)?.join(hash.to_string());
-        let stored = match File::open(&path) {
-            Ok(mut file) => self.put(Some(*hash), &mut file),
-            Err(e) => Err(e.into()),
-        };
-        let _ = fs::remove_file(&path);
-        match stored {
-            Ok(_) => Ok(true),
-            Err(StoreError::HashMismatch { .. }) => Ok(false),
-            Err(e) => Err(e),
+        let _one = self.parts.lock().unwrap_or_else(|e| e.into_inner());
+        let mut file = File::open(&path)?;
+        let mut hasher = blake3::Hasher::new();
+        let mut buf = vec![0u8; 64 * 1024];
+        loop {
+            match file.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => hasher.update(&buf[..n]),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e.into()),
+            };
         }
+        if Hash::from(hasher.finalize()) != *hash {
+            fs::remove_file(&path)?;
+            return Ok(false);
+        }
+        file.sync_all()?;
+        drop(file);
+        let dest = self.path(hash);
+        if dest.exists() {
+            // Same hash, same bytes: keep the existing file.
+            fs::remove_file(&path)?;
+        } else {
+            let dir = dest.parent().unwrap_or(&self.root);
+            create_private_dir(dir)?;
+            fs::rename(&path, &dest)?;
+            sync_dir(dir)?;
+        }
+        Ok(true)
     }
 
     /// Drops what the owner brought of `hash`.
@@ -330,6 +408,123 @@ mod tests {
         assert_eq!(fs::read_dir(dir.path().join(".tmp")).unwrap().count(), 0);
     }
 
+    /// Appends for the owner `dev` without caps; the length afterwards.
+    fn app(store: &FsBlobStore, hash: &Hash, offset: u64, bytes: &[u8]) -> u64 {
+        match store.part_append("dev", hash, offset, bytes, None).unwrap() {
+            Appended::Len(len) => len,
+            Appended::OverCaps => panic!("no caps were given"),
+        }
+    }
+
+    /// Review of PR 151, finding 3: two requests with the same piece both found the file
+    /// short and both appended, so the file held the piece twice and never matched its name.
+    #[test]
+    fn the_same_piece_twice_at_once_is_appended_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = FsBlobStore::open(dir.path()).unwrap();
+        let piece = vec![7u8; 256 * 1024];
+        for round in 0..40u32 {
+            let hash = Hash::of(&round.to_le_bytes());
+            std::thread::scope(|s| {
+                for _ in 0..4 {
+                    s.spawn(|| store.part_append("dev", &hash, 0, &piece, None).unwrap());
+                }
+            });
+            assert_eq!(store.part_len("dev", &hash).unwrap(), piece.len() as u64);
+            store.part_drop("dev", &hash).unwrap();
+        }
+    }
+
+    /// Review of PR 151, finding 2: a transfer leaves room for the ink that is written next,
+    /// and finishing a file needs no room of its own.
+    #[test]
+    fn a_piece_that_would_fill_the_disk_is_not_written_and_finishing_needs_no_room() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = FsBlobStore::open(dir.path()).unwrap();
+        let bytes = vec![3u8; 100_000];
+        let hash = Hash::of(&bytes);
+        crate::pretend_free_space(dir.path(), Some(crate::DISK_RESERVE + 60_000));
+        assert_eq!(app(&store, &hash, 0, &bytes[..50_000]), 50_000);
+        // The first piece took its room: what is left is less than the next one needs.
+        crate::pretend_free_space(dir.path(), Some(crate::DISK_RESERVE + 10_000));
+        let refused = store.part_append("dev", &hash, 50_000, &bytes[50_000..], None);
+        assert!(
+            matches!(refused, Err(StoreError::NoRoom { .. })),
+            "{refused:?}"
+        );
+        assert_eq!(
+            store.part_len("dev", &hash).unwrap(),
+            50_000,
+            "nothing written"
+        );
+        crate::pretend_free_space(dir.path(), Some(crate::DISK_RESERVE + 50_000));
+        assert_eq!(app(&store, &hash, 50_000, &bytes[50_000..]), 100_000);
+        // The disk is full to the reserve now. The part becomes the blob where it lies.
+        crate::pretend_free_space(dir.path(), Some(0));
+        #[cfg(unix)]
+        let part = {
+            use std::os::unix::fs::MetadataExt;
+            let path = dir.path().join(".part").join("dev").join(hash.to_string());
+            fs::metadata(path).unwrap().ino()
+        };
+        assert!(store.part_finish("dev", &hash).unwrap());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            assert_eq!(
+                fs::metadata(store.path(&hash)).unwrap().ino(),
+                part,
+                "moved, not copied"
+            );
+        }
+        crate::pretend_free_space(dir.path(), None);
+    }
+
+    #[test]
+    fn caps_bound_what_one_owner_leaves_unfinished() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = FsBlobStore::open(dir.path()).unwrap();
+        let caps = Some(PartCaps {
+            files: 2,
+            bytes: 25,
+        });
+        let h = |n: u8| Hash::of(&[n]);
+        let put = |hash: &Hash, at: u64, bytes: &[u8]| {
+            store.part_append("dev", hash, at, bytes, caps).unwrap()
+        };
+        assert_eq!(put(&h(1), 0, &[0; 10]), Appended::Len(10));
+        assert_eq!(put(&h(2), 0, &[0; 10]), Appended::Len(10));
+        assert_eq!(put(&h(3), 0, &[0; 1]), Appended::OverCaps, "a third file");
+        assert_eq!(
+            put(&h(1), 10, &[0; 6]),
+            Appended::OverCaps,
+            "over the bytes"
+        );
+        assert_eq!(put(&h(1), 10, &[0; 5]), Appended::Len(15));
+        assert_eq!(store.part_usage("other").unwrap(), (0, 0));
+    }
+
+    /// What a copy that was killed left in `.tmp/` goes at the next start; a file that is
+    /// being written stays.
+    #[test]
+    fn old_temporary_files_are_swept_at_the_start() {
+        let dir = tempfile::tempdir().unwrap();
+        drop(FsBlobStore::open(dir.path()).unwrap());
+        let (old, fresh) = (dir.path().join(".tmp/1-0"), dir.path().join(".tmp/2-0"));
+        fs::write(&old, b"left behind").unwrap();
+        fs::write(&fresh, b"being written").unwrap();
+        let long_ago = std::time::SystemTime::now() - 2 * TMP_AGE_MAX;
+        File::options()
+            .write(true)
+            .open(&old)
+            .unwrap()
+            .set_modified(long_ago)
+            .unwrap();
+        drop(FsBlobStore::open(dir.path()).unwrap());
+        assert!(!old.exists());
+        assert!(fresh.exists());
+    }
+
     #[test]
     fn a_partial_file_grows_in_order_and_becomes_a_blob_only_with_its_hash() {
         let dir = tempfile::tempdir().unwrap();
@@ -337,44 +532,28 @@ mod tests {
         let bytes: Vec<u8> = (0..10_000u32).map(|i| (i % 251) as u8).collect();
         let hash = Hash::of(&bytes);
         assert_eq!(store.part_len("dev", &hash).unwrap(), 0);
-        assert_eq!(
-            store.part_append("dev", &hash, 0, &bytes[..4000]).unwrap(),
-            4000
-        );
+        assert_eq!(app(&store, &hash, 0, &bytes[..4000]), 4000);
         // A piece at the wrong place writes nothing and says where to go on.
-        assert_eq!(
-            store.part_append("dev", &hash, 0, &bytes[..4000]).unwrap(),
-            4000
-        );
-        assert_eq!(
-            store
-                .part_append("dev", &hash, 9000, &bytes[9000..])
-                .unwrap(),
-            4000
-        );
+        assert_eq!(app(&store, &hash, 0, &bytes[..4000]), 4000);
+        assert_eq!(app(&store, &hash, 9000, &bytes[9000..]), 4000);
         assert_eq!(store.part_usage("dev").unwrap(), (1, 4000));
         assert_eq!(store.part_usage("other").unwrap(), (0, 0));
         assert_eq!(store.state(&hash), BlobState::Missing, "not a blob yet");
-        assert_eq!(
-            store
-                .part_append("dev", &hash, 4000, &bytes[4000..])
-                .unwrap(),
-            10_000
-        );
+        assert_eq!(app(&store, &hash, 4000, &bytes[4000..]), 10_000);
         assert!(store.part_finish("dev", &hash).unwrap());
         assert_eq!(store.len(&hash).unwrap(), Some(10_000));
         assert_eq!(store.part_usage("dev").unwrap(), (0, 0));
 
         // Other bytes under that name never become the blob.
         let wrong = Hash::of(b"another file");
-        store.part_append("dev", &wrong, 0, &bytes).unwrap();
+        app(&store, &wrong, 0, &bytes);
         assert!(!store.part_finish("dev", &wrong).unwrap());
         assert_eq!(store.state(&wrong), BlobState::Missing);
         assert_eq!(store.part_usage("dev").unwrap(), (0, 0));
         assert_eq!(fs::read_dir(dir.path().join(".tmp")).unwrap().count(), 0);
 
-        assert!(store.part_append("../up", &hash, 0, b"x").is_err());
-        store.part_append("dev", &wrong, 0, b"left behind").unwrap();
+        assert!(store.part_append("../up", &hash, 0, b"x", None).is_err());
+        app(&store, &wrong, 0, b"left behind");
         assert_eq!(
             store
                 .part_sweep(std::time::Duration::from_secs(3600))

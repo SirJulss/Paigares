@@ -157,8 +157,10 @@
     if (slideWaits.get(blob) === why) return;
     if (why) slideWaits.set(blob, why);
     else slideWaits.delete(blob);
-    // The engine asks for pictures only while the pen is up; so this writes none under it.
-    placeSlideNote();
+    // A picture that was on its way may end under the pen: the note waits for the lift.
+    void gate.up().then(() => {
+      if (alive) placeSlideNote();
+    });
   });
   /** The note on the page in view whose slide waits for its file: where, and why. */
   let slideNote: { x: number; y: number; width: number; why: SlideWait } | undefined = $state();
