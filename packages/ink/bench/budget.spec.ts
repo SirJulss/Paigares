@@ -519,6 +519,10 @@ test('fingers: two-finger tap undoes, one finger scrolls after a pen was seen', 
   page,
 }) => {
   await open(page);
+  // Off by default (UX-2FTAP).
+  await page.evaluate(() =>
+    window.bench?.engine.setInput({ gestures: { two_finger_undo: true, barrel_erase: true } }),
+  );
   const before = await page.evaluate(() => window.bench?.engine.viewport().column.y ?? 0);
   await page.evaluate(async () => {
     const host = document.getElementById('host') as HTMLElement;

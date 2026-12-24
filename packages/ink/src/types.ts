@@ -150,7 +150,7 @@ export interface EngineOptions {
   fingerMode?: FingerMode;
   /** `pen_seen` of the preferences. */
   penSeen?: boolean;
-  /** `gestures` of the preferences. Default: both on. */
+  /** `gestures` of the preferences. Default: the pen's eraser on, the finger tap off. */
   gestures?: Gestures;
   /** `eraser` of the preferences. Default: whole strokes, medium. */
   eraser?: EraserPrefs;
