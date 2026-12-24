@@ -248,8 +248,8 @@ impl Target {
     /// other). `pin` is the certificate's fingerprint from the pairing link.
     ///
     /// Blocks while the name resolves. Answers [`TransportError::Insecure`] for plain HTTP to
-    /// an address that is not loopback and [`TransportError::Certificate`] for TLS without a
-    /// fingerprint, both before any connection.
+    /// an address that is not loopback or with a fingerprint, and
+    /// [`TransportError::Certificate`] for TLS without one, both before any connection.
     pub fn resolve(
         address: &str,
         pin: Option<Fingerprint>,
@@ -271,6 +271,9 @@ impl Target {
         // Without a scheme: plain for loopback, TLS for anything else, and TLS whenever a
         // fingerprint came along. A fingerprint is never dropped for a plain connection.
         let tls = match typed.tls {
+            // `http://` beside a fingerprint contradicts itself: refused, or whoever holds the
+            // port would be shown and joined without the check the link asked for.
+            Some(false) if pin.is_some() => return Err(TransportError::Insecure),
             Some(tls) => tls,
             None => !loopback || pin.is_some(),
         };
@@ -483,6 +486,15 @@ mod tests {
             assert!(is_loopback(t.addr().unwrap().ip()), "{ok}");
             assert!(t.pin().is_none());
             assert!(t.shown().starts_with("http://"), "{ok}: {}", t.shown());
+            // A link that says `http://` and carries a fingerprint is refused, not joined
+            // without the check.
+            if ok.contains("://") {
+                assert_eq!(
+                    Target::resolve(ok, Some(pin()), &none),
+                    Err(TransportError::Insecure),
+                    "{ok}"
+                );
+            }
         }
         for refused in [
             "http://192.168.1.5:8795",
