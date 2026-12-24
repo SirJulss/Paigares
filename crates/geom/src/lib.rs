@@ -49,7 +49,9 @@ pub use region::{Lang, RegionHash, RegionKind, RegionMember, region_hash};
 ///
 /// 4: a determinant of three rows or more is one block where its columns stand clearly apart. The
 /// bar between two brackets belongs to them and makes no pair with a bar outside.
-pub const KERNEL: u16 = 4;
+///
+/// 5: a longer line with a sign of a formula and no word in it is a formula, not a line of text.
+pub const KERNEL: u16 = 5;
 
 /// The crop policy in the region hash: how a region's image is cut for the model. It changes when
 /// a crop of the same strokes can look different to the model.

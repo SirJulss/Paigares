@@ -85,12 +85,12 @@ fn the_crossbar_of_a_t_is_no_exponent() {
         [14.0, 2.0, 15.0, 22.0],
         [10.0, 9.0, 19.0, 10.0],
     ];
-    assert_eq!(super::scripts(&st, s), 0);
+    assert_eq!(super::scripts(&st, s, false), 0);
     // A real exponent after an x: x², with a second glyph for the baseline.
     let x2 = [
         [0.0, 10.0, 10.0, 22.0],
         [11.0, 2.0, 17.0, 11.0],
         [24.0, 10.0, 34.0, 22.0],
     ];
-    assert_eq!(super::scripts(&x2, s), 1);
+    assert_eq!(super::scripts(&x2, s, false), 1);
 }
