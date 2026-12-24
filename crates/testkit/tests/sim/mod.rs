@@ -2,6 +2,11 @@
 //! [`SimNet`], which drops, duplicates, reorders and partitions. Every frame goes through the
 //! wire codec. Devices and the hub restart on their storage; device clocks are skewed.
 //!
+//! One thing the network leaves alone, because no connection does it and the protocol relies
+//! on that (`paigares_sync::link`, "Order"): once a device has deleted its copy of a document,
+//! the frames it sends about that document on that connection arrive in order and once each,
+//! behind what was on its way ([`SimNet::in_order`]). Everything else keeps the faults.
+//!
 //! Knobs reach the paths a home network rarely takes: a small `Changes` page (several pages per
 //! round), small parts (batches of many parts), a tight rate (`SlowDown`) and a hub that
 //! rejects some batches. A hub can be restored from a backup while a device is away.
@@ -27,7 +32,7 @@ use paigares_sync::{
     Author, Client, ClientConfig, ConnId, Cursor, Frame, Hub, HubConfig, HubStore, Imported, Out,
     PING_INTERVAL_MS, Replicas, Source,
 };
-use paigares_testkit::net::{Faults, Node, SimNet};
+use paigares_testkit::net::{Faults, Lane, Node, SimNet};
 use paigares_testkit::{Rng, synth};
 
 pub const HUB: Node = 0;
@@ -282,6 +287,18 @@ fn node(d: usize) -> Node {
     d + 1
 }
 
+/// The lane of a frame a device sends: the document it is about.
+fn lane(frame: &Frame) -> Option<Lane> {
+    match frame {
+        Frame::Join { doc, .. }
+        | Frame::Want { doc, .. }
+        | Frame::Update { doc, .. }
+        | Frame::Ack { doc, .. }
+        | Frame::Error { doc: Some(doc), .. } => Some(doc.0.to_u128()),
+        _ => None,
+    }
+}
+
 impl Sim {
     /// `skews` gives each device's clock offset in ms; the first device's account is the
     /// account every other device adopts at pairing.
@@ -395,7 +412,7 @@ impl Sim {
 
     fn send_from(&mut self, d: usize, frames: Vec<Frame>) {
         for f in frames {
-            self.net.send(node(d), HUB, f.encode());
+            self.net.send_on(node(d), HUB, lane(&f), f.encode());
         }
     }
 
@@ -604,6 +621,15 @@ impl Sim {
                 continue;
             }
             for doc in changed {
+                // The device deleted its copy. Between two endpoints a document's version only
+                // grows, which is why frames may be lost, doubled or overtaken; a deleted copy
+                // is the one step back. What the hub believes of this device it corrects from
+                // the next `Join`, and that holds only if nothing the device sent before the
+                // deletion arrives after it. The transport gives that order, so the simulator
+                // gives it too, for this document on this connection from here on.
+                if dev.core.replicas().version(doc).is_none() {
+                    self.net.in_order(node(d), HUB, doc.0.to_u128());
+                }
                 out.extend(dev.client.changed(doc, &mut dev.core.replicas(), now));
             }
             self.send_from(d, out);

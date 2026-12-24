@@ -8,6 +8,18 @@
 //! a lost `Ack` or a lost `Want` only costs time. Duplicates are harmless because a Loro import
 //! is idempotent; reordered frames are harmless because an update whose dependencies are
 //! missing is not imported, and the receiver answers `Want` with its version instead.
+//!
+//! # Order
+//!
+//! All of that holds while what an endpoint holds only grows, because then every frame it ever
+//! sent names a version it still holds, and the bound may rise on any of them in any order. A
+//! device that deletes its copy of a document is the one step back. Its batches, `Ack`s and
+//! `Join`s from before the deletion name more than it holds now; its next `Join` or `Want`
+//! names what it holds and sets the bound, down if need be. So the hub is right again once
+//! that frame is in, provided nothing older of the document arrives after it. A connection
+//! (WebSocket) delivers in the order sent and never twice, and the frames of an earlier
+//! connection never reach a later one, so this holds; nothing in the frames themselves would
+//! tell an old one from a new one (`tests/deleted.rs` shows both orders).
 
 use std::collections::BTreeMap;
 

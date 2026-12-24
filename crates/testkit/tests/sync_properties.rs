@@ -4,7 +4,8 @@
 //! Random sequences of commands on 2 to 5 devices of one person, with a hub between them and
 //! the network dropping, duplicating and reordering frames, devices going offline, devices and
 //! the hub restarting, a save failing half-way (a kill between write steps) and device clocks
-//! off by up to an hour. At the end the network heals and everything settles, then:
+//! off by up to an hour (the frames a device sends about a document it deleted keep the order
+//! of their connection, see `sim`). At the end the network heals and everything settles, then:
 //!
 //! - **I1, convergence:** every document the library reaches is on the hub and every device,
 //!   with the same version and value; other documents are the same wherever they are.
@@ -1949,6 +1950,297 @@ fn a_page_deleted_while_its_join_is_answered_does_not_hold_the_round_open() {
                 n: 2,
             },
             Op::Prefs { d: 96, theme: 1 },
+        ],
+    };
+    run_case(&c).unwrap();
+}
+
+/// Found by the property on the CI's macOS machine (24 December 2026), twice in one day, with
+/// courses deleted for good. A device writes on a page and deletes the course; the batch with
+/// its strokes is still on its way when the device asks for the page again, with nothing in
+/// hand. The simulator let the batch arrive behind that `Join`, late or as a second copy. The
+/// hub then took the device to hold its own strokes, sent it the rest only, and the device
+/// kept a page without them until the connection ended.
+///
+/// No connection delivers that way: a WebSocket keeps the order, and in that order the `Join`
+/// corrects what the hub believes (`crates/sync/tests/deleted.rs` shows both orders at the
+/// hub). The simulator now keeps the order where the protocol needs it, for the frames a
+/// device sends about a document it deleted, and loses, doubles and reorders everything else
+/// as before.
+#[test]
+fn a_batch_sent_before_a_page_was_deleted_does_not_overtake_the_next_join() {
+    let c = Case {
+        seed: 13915943973433273138,
+        skews: vec![1065126, -1289531, -1799370, -3465741],
+        faults: (26, 7, 128),
+        knobs: Knobs {
+            rate: (50, 200),
+            changes_page: 3,
+            part_bytes: 262080,
+            reject_per_mille: 0,
+            backlog_bytes: 16777216,
+            slow_ms: 0,
+        },
+        before_pairing: 0,
+        library: 14,
+        synced: 314,
+        stray_library: false,
+        ops: vec![
+            Op::Pump(221),
+            Op::RestoreBackup,
+            Op::Add {
+                d: 100,
+                page: 193,
+                n: 1,
+            },
+            Op::Redo(209),
+            Op::Pump(66),
+            Op::Erase {
+                d: 213,
+                page: 101,
+                pick: 214,
+            },
+            Op::Undo(142),
+            Op::Online(132),
+            Op::AddPage {
+                d: 142,
+                section: 35,
+            },
+            Op::DeletePage { d: 212, page: 90 },
+            Op::Add {
+                d: 72,
+                page: 110,
+                n: 1,
+            },
+            Op::Add {
+                d: 40,
+                page: 200,
+                n: 3,
+            },
+            Op::Add {
+                d: 128,
+                page: 105,
+                n: 1,
+            },
+            Op::Transform {
+                d: 237,
+                page: 86,
+                pick: 6,
+            },
+            Op::Add {
+                d: 131,
+                page: 162,
+                n: 3,
+            },
+            Op::Transform {
+                d: 80,
+                page: 40,
+                pick: 196,
+            },
+            Op::Add {
+                d: 103,
+                page: 187,
+                n: 2,
+            },
+            Op::Add {
+                d: 191,
+                page: 83,
+                n: 1,
+            },
+            Op::Offline(45),
+            Op::AddPage {
+                d: 105,
+                section: 128,
+            },
+            Op::Restyle {
+                d: 235,
+                page: 103,
+                pick: 191,
+            },
+            Op::Erase {
+                d: 199,
+                page: 56,
+                pick: 154,
+            },
+            Op::Bounce { d: 8, after: 15 },
+            Op::Erase {
+                d: 138,
+                page: 0,
+                pick: 205,
+            },
+            Op::Undo(42),
+            Op::Add {
+                d: 77,
+                page: 243,
+                n: 1,
+            },
+            Op::DeleteCourse { d: 55, course: 98 },
+            Op::Undo(143),
+        ],
+    };
+    run_case(&c).unwrap();
+}
+
+/// The second case of that day, the same cause seen from the other side. The first device
+/// deletes a course while the batches of two of its pages are on their way, and asks for the
+/// pages again. One batch arrived behind the `Join` as a second copy, the other late: the hub
+/// took the device to hold both pages and sent neither. For one of them the device knew the
+/// hub had something it lacked, so its change round never ended and the replicas did not go
+/// quiet; the other it would have missed without a word.
+#[test]
+fn a_second_copy_of_a_batch_does_not_arrive_behind_the_next_join() {
+    let c = Case {
+        seed: 10930243380774807887,
+        skews: vec![0, 0],
+        faults: (11, 13, 65),
+        knobs: Knobs {
+            rate: (50, 200),
+            changes_page: 3,
+            part_bytes: 262080,
+            reject_per_mille: 0,
+            backlog_bytes: 719,
+            slow_ms: 0,
+        },
+        before_pairing: 0,
+        library: 27,
+        synced: 194,
+        stray_library: false,
+        ops: vec![
+            Op::Erase {
+                d: 180,
+                page: 0,
+                pick: 170,
+            },
+            Op::Pump(32),
+            Op::Rename {
+                d: 128,
+                course: 96,
+                title: 0,
+            },
+            Op::Bounce { d: 193, after: 39 },
+            Op::DeleteCourse { d: 104, course: 54 },
+            Op::TrashPage { d: 3, page: 242 },
+            Op::Add {
+                d: 172,
+                page: 227,
+                n: 2,
+            },
+            Op::Prefs { d: 17, theme: 1 },
+            Op::Course(4),
+            Op::Add {
+                d: 41,
+                page: 14,
+                n: 1,
+            },
+        ],
+    };
+    run_case(&c).unwrap();
+}
+
+/// The third case, a day later on the same machine and with the same cause: a page's batch
+/// arrived behind the `Join` its device sent after it had deleted the course. Here everything
+/// went quiet with the device one document short, and only the reconnect of I2, which starts
+/// every bound afresh, brought it: "a reconnect wrote".
+#[test]
+fn a_reconnect_has_nothing_left_to_bring_after_a_course_was_deleted() {
+    let c = Case {
+        seed: 4416144051784918165,
+        skews: vec![207640, -1849063, 3513701, 3367708],
+        faults: (26, 28, 178),
+        knobs: Knobs {
+            rate: (50, 200),
+            changes_page: 1000,
+            part_bytes: 3685,
+            reject_per_mille: 0,
+            backlog_bytes: 294,
+            slow_ms: 0,
+        },
+        before_pairing: 0,
+        library: 12,
+        synced: 158,
+        stray_library: false,
+        ops: vec![
+            Op::Add {
+                d: 165,
+                page: 74,
+                n: 3,
+            },
+            Op::RestoreBackup,
+            Op::Pump(15),
+            Op::Crash(205),
+            Op::Online(89),
+            Op::Pump(264),
+            Op::AddPage {
+                d: 141,
+                section: 74,
+            },
+            Op::Redo(48),
+            Op::Add {
+                d: 117,
+                page: 42,
+                n: 3,
+            },
+            Op::Add {
+                d: 186,
+                page: 173,
+                n: 2,
+            },
+            Op::RestartDevice(223),
+            Op::Offline(14),
+            Op::Add {
+                d: 61,
+                page: 3,
+                n: 2,
+            },
+            Op::Section { d: 82, course: 236 },
+            Op::TrashPage { d: 121, page: 14 },
+            Op::RestoreBackup,
+            Op::Section { d: 147, course: 79 },
+            Op::Pump(275),
+            Op::RestoreBackup,
+            Op::Add {
+                d: 142,
+                page: 135,
+                n: 3,
+            },
+            Op::Transform {
+                d: 84,
+                page: 64,
+                pick: 15,
+            },
+            Op::Bounce { d: 116, after: 15 },
+            Op::DeletePage { d: 226, page: 220 },
+            Op::Rename {
+                d: 229,
+                course: 69,
+                title: 1,
+            },
+            Op::AddPage {
+                d: 124,
+                section: 49,
+            },
+            Op::AddPage {
+                d: 169,
+                section: 31,
+            },
+            Op::Bounce { d: 216, after: 7 },
+            Op::Offline(218),
+            Op::Crash(51),
+            Op::Add {
+                d: 89,
+                page: 36,
+                n: 3,
+            },
+            Op::Undo(118),
+            Op::Add {
+                d: 252,
+                page: 114,
+                n: 3,
+            },
+            Op::DeleteCourse {
+                d: 249,
+                course: 220,
+            },
         ],
     };
     run_case(&c).unwrap();
