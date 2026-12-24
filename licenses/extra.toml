@@ -197,18 +197,20 @@ or later); LPPL is not on the list"""
 
 [[component]]
 name = "Hyphenation patterns in hypher 0.1.8"
-licence = "by language: MIT, BSD-3-Clause, LPPL, MPL-1.1, GPL-2.0-or-later, Unlicense and others"
+licence = "German: MIT; English: a permissive notice of its own (SPDX calls it FSFAP)"
 about = """
-The crate `hypher` (through `typst-layout`) embeds the hyphenation patterns of the hyph-utf8 \
-project for 48 languages. The text below holds the head of each pattern file with its authors and \
-licence.
+The German and English patterns of the hyph-utf8 project, which the crate `hypher` (through \
+`typst-layout`) embeds. The published crate has 48 languages, among them Slovak under the GPL; our \
+copy in `crates/hypher` leaves the others out. The text below holds the heads of the two pattern \
+files with their authors and licences.
 """
+goes-to = "`crates/hypher/tries`"
 source = "https://github.com/typst/hypher/tree/v0.1.8/patterns, https://github.com/hyphenation/tex-hyphen"
-texts = ["licenses/texts/typst/hypher-patterns.txt", "licenses/texts/typst/LPPL-1.3c.txt"]
+texts = ["licenses/texts/typst/hypher-patterns.txt"]
 belongs-to = ["crate hypher 0.1.8"]
 pending = """
-the Slovak patterns are GPL-2.0-or-later, which must not be in a bundle; twelve more languages are \
-only under LPPL and Hungarian only under MPL-1.1, GPL-2.0 or LGPL-2.1"""
+the English patterns allow copies "with or without modification" if their notice stays; that notice \
+(FSFAP) is not on the list"""
 
 [[component]]
 name = "Citation styles and locales in hayagriva 0.10.1"
@@ -244,6 +246,11 @@ name = "crate libsqlite3-sys"
 why = "SQLite itself is in the public domain; its blessing is only in the head of sqlite3.c"
 texts = ["licenses/standard/blessing.txt"]
 note = "contains SQLite, which its authors have placed in the public domain with a blessing."
+
+[[package]]
+name = "crate hypher"
+why = "our copy is not the published crate"
+note = "is our copy in `crates/hypher` with the patterns for German and English only; its code is unchanged."
 
 [[package]]
 name = "crate libdbus-sys"

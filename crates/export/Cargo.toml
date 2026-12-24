@@ -42,6 +42,8 @@ zune-jpeg = { workspace = true, optional = true }
 proptest.workspace = true
 tempfile.workspace = true
 serde_json.workspace = true
+# The copy in crates/hypher, which Typst uses too.
+hypher = "0.1.8"
 
 [lints]
 workspace = true
