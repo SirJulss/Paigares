@@ -20,9 +20,13 @@ import { DEFAULT_TILE_BUDGET, TILE_BYTES, TileLayer } from './tiles';
 
 type Style = Record<string, string>;
 
-/** Just enough of an element for the tile layer, and whether anything was drawn into it. */
+/**
+ * Just enough of an element for the tile layer, and whether its picture is on the screen. As in
+ * WebKitGTK, a canvas that has been shown and leaves the rendering (`display: none`) comes back
+ * empty until it is drawn again.
+ */
 class FakeElement {
-  readonly style: Style = {};
+  readonly style: Style = this.#styles();
   readonly dataset: Record<string, string> = {};
   readonly children: FakeElement[] = [];
   parent: FakeElement | undefined;
@@ -33,6 +37,19 @@ class FakeElement {
 
   constructor(doc?: { createElement: (tag: string) => FakeElement }) {
     this.ownerDocument = doc ?? { createElement: () => new FakeElement(this.ownerDocument) };
+  }
+
+  #styles(): Style {
+    const style: Style = {};
+    let display = '';
+    Object.defineProperty(style, 'display', {
+      get: () => display,
+      set: (value: string) => {
+        if (value === 'none' && display !== 'none') this.painted = false;
+        display = value;
+      },
+    });
+    return style;
   }
 
   getContext(): object {
@@ -226,10 +243,9 @@ describe.each(SCREENS)('a zoom on $name', (screen) => {
     }
     // Never less on screen than before the zoom, at any moment of it.
     expect(low).toBe(100);
-    // At the end: only the tiles of the new zoom, all of them to be seen.
+    // At the end: only the tiles of the new zoom, everywhere on the screen.
     expect(s.stage.dataset['tiles']).toBe('ready');
     expect(s.cover(s.seen())).toBe(100);
-    expect(s.tiles().every((t) => t.style['visibility'] !== 'hidden')).toBe(true);
     expect(new Set(s.tiles().map((t) => t.style['width'])).size).toBe(1);
     // Memory: the budget, or the screen where one screen is more than the budget, plus for
     // the time of the switch the tiles that were on screen before it.
@@ -346,6 +362,20 @@ describe.each(SCREENS)('moving a zoomed page on $name', (screen) => {
     }
     // And it was asked for the tiles that came into view, in the middle of the move.
     expect(sharp).toBeGreaterThan(0);
+  });
+
+  // The owner's third test on R1: "when I only scroll without zooming and go back up, nothing
+  // renders any more". The tiles it had passed were still there, and WebKitGTK showed them empty.
+  it('shows the page again after scrolling down and back up', () => {
+    const s = setup(screen);
+    s.paintAll();
+    const height = s.seen().y1 - s.seen().y0;
+    const steps = Array.from({ length: 41 }, (_, i) => Math.min(i, 40 - i) / 20);
+    for (const step of steps) {
+      s.layer.setView({ ...s.at(s.fit), y: 3000 + step * height });
+      s.paintAll();
+      expect(anyCover(s), `${step} screens down`).toBe(100);
+    }
   });
 
   it('renews the tiles once the zoom is calm, also while the page still moves', () => {
