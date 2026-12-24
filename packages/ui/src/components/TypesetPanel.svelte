@@ -1407,7 +1407,7 @@
   }
 
   .problem p {
-    flex: 1 1 calc(var(--space-64) * 4);
+    flex: 1 1 calc(var(--space-48) * 4);
     max-width: 65ch;
     text-wrap: pretty;
   }
