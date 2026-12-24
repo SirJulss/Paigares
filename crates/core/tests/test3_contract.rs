@@ -14,8 +14,8 @@ use paigares_model::export::{
 };
 use paigares_model::ops::*;
 use paigares_model::reading::{
-    ReaderDownload, ReaderStatusGet, ReadingAccept, ReadingCorrect, ReadingCorrectSame,
-    ReadingRetry, ReadingSetType,
+    ReaderDownload, ReaderRetry, ReaderStatusGet, ReadingAccept, ReadingCorrect,
+    ReadingCorrectSame, ReadingRetry, ReadingSetType,
 };
 use paigares_model::{
     ApiError, BlockType, ErrorCode, ExportFormat, Hash, JobId, ReadingRoute, StrokeId, TypesetView,
@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 use support::{World, key};
 
 /// The operations Test 3 adds, in the order of the `api!` list.
-const TEST3: [&str; 14] = [
+const TEST3: [&str; 15] = [
     "typeset.get",
     "reading.accept",
     "reading.correct",
@@ -33,6 +33,7 @@ const TEST3: [&str; 14] = [
     "reading.retry",
     "reader.status",
     "reader.download",
+    "reader.retry",
     "export.info",
     "export.choose",
     "export.run",
@@ -42,7 +43,7 @@ const TEST3: [&str; 14] = [
 ];
 
 /// The operations whose handlers are built.
-const BUILT: [&str; 13] = [
+const BUILT: [&str; 14] = [
     "typeset.get",
     "reading.accept",
     "reading.correct",
@@ -50,6 +51,7 @@ const BUILT: [&str; 13] = [
     "reading.set_type",
     "reading.retry",
     "reader.status",
+    "reader.retry",
     "export.info",
     "export.choose",
     "export.run",
@@ -109,6 +111,7 @@ fn requests(w: &World) -> Vec<(&'static str, Value)> {
         }),
         entry(&ReaderStatusGet {}),
         entry(&ReaderDownload {}),
+        entry(&ReaderRetry {}),
         entry(&ExportInfo {
             course: c.course,
             section: c.section,

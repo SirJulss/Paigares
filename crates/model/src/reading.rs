@@ -22,7 +22,8 @@
 //!
 //! The operations of the Reinschrift panel (`docs/screens/latex-panel.md`) are here too:
 //! `reading.accept`, `reading.correct`, `reading.correct_same`, `reading.set_type`,
-//! `reading.retry`, and the state of the reader (`reader.status`, `reader.download`).
+//! `reading.retry`, and the state of the reader (`reader.status`, `reader.download`,
+//! `reader.retry`).
 
 use core::fmt;
 use core::str::FromStr;
@@ -545,8 +546,9 @@ pub struct ReaderStatusGet {}
 #[serde(tag = "state", rename_all = "snake_case")]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS))]
 pub enum ReaderStatus {
-    /// Nobody reads: the setting is "Aus", or it is "Automatisch" and no reader is there. The
-    /// blocks wait ("Kein Gerät liest deine Handschrift gerade.").
+    /// Nobody reads: the setting is "Aus", or this core has no reader at all (the web, and
+    /// "Heimserver" until the home server reads). The blocks wait ("Kein Gerät liest deine
+    /// Handschrift gerade.").
     Off,
     /// This device would read, but its model is not installed ("Zum Lesen braucht dieses Gerät
     /// ein Modell ({size}).").
@@ -571,6 +573,16 @@ pub enum ReaderStatus {
         /// Bytes in total, of all files of the model.
         size: u64,
     },
+    /// The model is there, but the program that runs it (`llama-server`) is not. It is looked
+    /// for again whenever somebody asks for this state.
+    NoRuntime,
+    /// The program that runs the model failed at least twice in a row, and nothing was read
+    /// since. Blocks that wait are tried again by themselves, with pauses; `reader.retry` tries
+    /// now, and also the blocks that were given up on meanwhile.
+    Failing {
+        /// How it failed the last time.
+        reason: ReaderFailure,
+    },
     /// The reader on this device is starting; blocks are read as soon as it is up.
     Starting,
     /// A reader is there: this device, or the home server.
@@ -583,6 +595,33 @@ pub enum ReaderStatus {
     /// The home server reads and cannot be reached; reading resumes on its own.
     Offline,
 }
+
+/// How the program that runs the model failed. Nothing of the notes and no path is in it: what
+/// the program itself says stays in its log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub enum ReaderFailure {
+    /// It could not be started at all.
+    Start,
+    /// It ended by itself, while it started or while it read.
+    Exit {
+        /// Its exit code; for a program a signal ended, 128 and the number of the signal, as a
+        /// shell shows it (127: a part of it is missing, 132: not built for this processor,
+        /// 137: the system ended it, mostly for its memory).
+        code: i32,
+    },
+    /// It runs and does not answer.
+    Answer,
+}
+
+/// Tries the reader of this device again (Erneut versuchen) while its state is `no_runtime` or
+/// `failing`: looks for the program, starts it with the next block, and reads what was given up
+/// on. Answers at once; what comes of it arrives as `reader_changed`. In any other state it
+/// changes nothing.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS))]
+pub struct ReaderRetry {}
 
 /// Downloads the model this device reads with (Modell laden), only ever because the person
 /// asked. Answers at once; the start, the progress (at most twice a second) and the end arrive
@@ -798,6 +837,23 @@ mod tests {
             .unwrap(),
             json!({"state": "no_model", "model": "qwen3.5-2b-q8_0", "size": 2_680_000_000u64})
         );
+        assert_eq!(
+            serde_json::to_value(ReaderStatus::NoRuntime).unwrap(),
+            json!({"state": "no_runtime"})
+        );
+        for (reason, form) in [
+            (ReaderFailure::Start, json!({"kind": "start"})),
+            (
+                ReaderFailure::Exit { code: 127 },
+                json!({"kind": "exit", "code": 127}),
+            ),
+            (ReaderFailure::Answer, json!({"kind": "answer"})),
+        ] {
+            assert_eq!(
+                serde_json::to_value(ReaderStatus::Failing { reason }).unwrap(),
+                json!({"state": "failing", "reason": form})
+            );
+        }
         // Why the last download ended, in the form of any other error.
         let failed = json!({"state": "no_model", "model": "m", "size": 9, "error": {
             "code": "unavailable", "msg_key": "error.model_network", "retryable": true

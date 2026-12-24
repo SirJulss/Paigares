@@ -443,6 +443,16 @@ export const REGISTRY: readonly Action[] = [
     visibleWhen: inEditor,
   }),
   action({
+    // The program that runs the model kept failing.
+    id: 'reader.retry',
+    label: both(m.action_retry, {}),
+    scope: 'device',
+    frequency: 'R',
+    priority: 6,
+    placement: everywhere('context'),
+    visibleWhen: inEditor,
+  }),
+  action({
     id: 'typeset.reload',
     label: both(m.action_retry, {}),
     scope: 'lecture',

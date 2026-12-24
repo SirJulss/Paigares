@@ -142,9 +142,10 @@ impl LlamaRecognizer {
     }
 
     /// The reader's state for `reader.status`: `no_model` while the files are missing,
-    /// `starting` while llama-server loads, otherwise `ready` (the server starts with the first
-    /// crop). A server that keeps failing reads nothing: `off`. `downloading` is reported by
-    /// whoever runs the download.
+    /// `no_runtime` while llama-server is, `failing` once it failed twice in a row and until it
+    /// replies, `starting` while it loads, otherwise `ready` (it starts with the first crop, and
+    /// again with the next one after a single failure). `downloading` is reported by whoever
+    /// runs the download.
     pub fn reader_status(&self) -> ReaderStatus {
         let model = self.model.clone();
         if !self.installed() {
@@ -154,13 +155,20 @@ impl LlamaRecognizer {
                 error: None,
             };
         }
+        if !self.supervisor.config().binary.is_file() {
+            return ReaderStatus::NoRuntime;
+        }
+        if let Some(reason) = self.supervisor.failing() {
+            return ReaderStatus::Failing { reason };
+        }
         match self.supervisor.state() {
             ServerState::Starting => ReaderStatus::Starting,
-            ServerState::Failed(_) => ReaderStatus::Off,
-            ServerState::Stopped | ServerState::Ready => ReaderStatus::Ready {
-                model,
-                server: false,
-            },
+            ServerState::Stopped | ServerState::Ready | ServerState::Failed(_) => {
+                ReaderStatus::Ready {
+                    model,
+                    server: false,
+                }
+            }
         }
     }
 
@@ -271,7 +279,10 @@ impl LlamaRecognizer {
             cancel,
         );
         let raw = match raw {
-            Ok(raw) => raw,
+            Ok(raw) => {
+                self.supervisor.note_reply();
+                raw
+            }
             Err(HttpError::Cancelled) => return Err(RecError::Cancelled),
             Err(HttpError::Timeout) => {
                 // Even the longest timeout was not enough: the server is stuck, not slow.

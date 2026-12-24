@@ -1,6 +1,6 @@
-import type { ApiError } from '@paigares/api';
+import type { ApiError, ReaderFailure } from '@paigares/api';
 import { describe, expect, it } from 'vitest';
-import { modelErrorText } from './errors';
+import { modelErrorText, readerProblemText } from './errors';
 
 describe('modelErrorText', () => {
   const error = (msg_key: string, params?: ApiError['params']): ApiError => ({
@@ -24,5 +24,25 @@ describe('modelErrorText', () => {
     const texts = keys.map((k) => modelErrorText(error(`error.model_${k}`), 'de'));
     expect(new Set(texts).size).toBe(keys.length);
     expect(texts.join()).not.toContain('undefined');
+  });
+});
+
+describe('readerProblemText', () => {
+  it('names the program that is missing and how to point to it', () => {
+    const text = readerProblemText({ state: 'no_runtime' });
+    expect(text).toContain('llama-server');
+    expect(text).toContain('PAIGARES_LLAMA_SERVER');
+  });
+
+  it('says how the program failed, for every reason', () => {
+    const reasons: ReaderFailure[] = [
+      { kind: 'start' },
+      { kind: 'exit', code: 127 },
+      { kind: 'answer' },
+    ];
+    const texts = reasons.map((reason) => readerProblemText({ state: 'failing', reason }));
+    expect(new Set(texts).size).toBe(reasons.length);
+    expect(texts[1]).toContain('127');
+    for (const text of texts) expect(text).toContain('llama-server');
   });
 });

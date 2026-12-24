@@ -1473,6 +1473,7 @@ impl Engine {
             Call::ReadingRetry(a) => json(&self.reading_retry(a)?),
             Call::ReaderStatusGet(_) => json(&self.reader_status()?),
             Call::ReaderDownload(_) => json(&self.reader_download()?),
+            Call::ReaderRetry(_) => json(&self.reader_retry()?),
             Call::ExportInfo(a) => json(&self.export_info(a)?),
             Call::ExportChoose(a) => json(&self.export_choose(a)?),
             Call::ExportRun(a) => json(&self.export_run(a)?),

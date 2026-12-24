@@ -6,9 +6,9 @@
 //   ?mock=fail       every call fails, to show the error states
 //   ?mock=<scenario> the demo data in a state of the Test 3 screens (MOCK_SCENARIOS of
 //                    @paigares/api/mock): latex-invalid, no-reader, no-model, model-fail,
-//                    no-download, reader-offline, typeset-fail, export, export-writefail,
-//                    export-typesetfail, and the PDF import: pdf, pdf-large, pdf-corrupt,
-//                    pdf-encrypted, pdf-savefail, pdf-notpdf, pdf-notext
+//                    no-download, no-runtime, reader-failing, reader-offline, typeset-fail,
+//                    export, export-writefail, export-typesetfail, and the PDF import: pdf,
+//                    pdf-large, pdf-corrupt, pdf-encrypted, pdf-savefail, pdf-notpdf, pdf-notext
 //   &latency=1500    every call waits this long, to show the loading states
 //   &server=ok       how the mock's home server behaves (MockServerKind: ok, offline, revoked,
 //                    unreachable, codewrong, codeexpired, codeused, ratelimit, shortcode)
@@ -30,6 +30,8 @@ const SCENARIOS: readonly MockScenario[] = [
   'no-model',
   'model-fail',
   'no-download',
+  'no-runtime',
+  'reader-failing',
   'reader-offline',
   'typeset-fail',
   'export',

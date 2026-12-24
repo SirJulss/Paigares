@@ -502,6 +502,56 @@ fn an_old_server_that_misses_one_health_check_is_kept() {
     assert_eq!(s.reader.supervisor().starts(), 1);
 }
 
+/// Issue 122: a server that keeps failing said `off`, like the choice "Aus". One failure is a
+/// hiccup; from the second in a row on the state says how it fails, also while the next try
+/// starts, until a crop is read.
+#[test]
+fn the_reader_status_says_that_the_server_keeps_failing() {
+    use paigares_model::reading::{ReaderFailure, ReaderStatus};
+    let s = setup(Script {
+        load_ms: 0,
+        fail_starts: 2,
+        turns: vec![Turn::text("x")],
+    });
+    let ready = ReaderStatus::Ready {
+        model: manifest().default_reader().id().to_string(),
+        server: false,
+    };
+    read(&s.reader, 1).unwrap_err();
+    assert_eq!(s.reader.reader_status(), ready, "the retry may cure it");
+    read(&s.reader, 1).unwrap_err();
+    let failing = ReaderStatus::Failing {
+        reason: ReaderFailure::Exit { code: 3 },
+    };
+    assert_eq!(s.reader.reader_status(), failing);
+    assert_eq!(read(&s.reader, 1).unwrap(), "x");
+    assert_eq!(s.reader.reader_status(), ready);
+}
+
+/// A server that comes up and dies with every crop is failing too: that it starts says nothing.
+#[test]
+fn a_server_that_dies_with_every_crop_keeps_failing() {
+    use paigares_model::reading::{ReaderFailure, ReaderStatus};
+    let s = setup(Script::new(vec![Turn::Crash]));
+    for _ in 0..4 {
+        read(&s.reader, 1).unwrap_err();
+    }
+    let failing = ReaderStatus::Failing {
+        reason: ReaderFailure::Exit { code: 9 },
+    };
+    assert_eq!(s.reader.reader_status(), failing);
+}
+
+/// The program was removed while the app ran.
+#[test]
+fn the_reader_status_says_that_the_server_is_missing() {
+    use paigares_model::reading::ReaderStatus;
+    let s = setup_with(Script::new(vec![Turn::text("x")]), |cfg| {
+        cfg.binary = PathBuf::from("/nowhere/llama-server");
+    });
+    assert_eq!(s.reader.reader_status(), ReaderStatus::NoRuntime);
+}
+
 #[test]
 fn the_reader_status_follows_files_and_server() {
     use paigares_model::reading::ReaderStatus;

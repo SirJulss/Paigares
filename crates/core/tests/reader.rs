@@ -23,8 +23,8 @@ use paigares_ink::{Channels, Colour, Point, Stroke, Tool};
 use paigares_model::ast::{Block, BlockStatus, Content, Doc, TypesetGet};
 use paigares_model::ops::*;
 use paigares_model::reading::{
-    READING_VERSION, ReadBy, ReaderStatus, ReaderStatusGet, ReadingCorrect, ReadingRetry,
-    ReadingV1, RegionHash,
+    READING_VERSION, ReadBy, ReaderFailure, ReaderStatus, ReaderStatusGet, ReadingCorrect,
+    ReadingRetry, ReadingV1, RegionHash,
 };
 use paigares_model::wire::InkRecord;
 use paigares_model::{
@@ -246,9 +246,13 @@ impl Recognizer for Gate {
     }
 }
 
+const FAILING: ReaderStatus = ReaderStatus::Failing {
+    reason: ReaderFailure::Exit { code: 1 },
+};
+
 /// A recognizer whose backend fails while `failing` is set: 1 fails the crop (a crash), 2 says
-/// it cannot read anything right now (the breaker is open). While it fails it reports itself
-/// as `off`, as the llama-server reader does.
+/// it cannot read anything right now (the breaker is open). While it fails it says so, as the
+/// llama-server reader does.
 struct Flaky {
     inner: ReplayRecognizer,
     failing: AtomicUsize,
@@ -273,7 +277,7 @@ impl Recognizer for Flaky {
 
     fn status(&self) -> Option<ReaderStatus> {
         (self.failing.load(Ordering::SeqCst) != 0 && self.tries.load(Ordering::SeqCst) > 0)
-            .then_some(ReaderStatus::Off)
+            .then_some(FAILING)
     }
 }
 
@@ -1022,7 +1026,7 @@ fn a_failing_backend_keeps_its_jobs_and_comes_back() {
     assert_eq!(w.core.reader_load().jobs, 1, "the job is kept");
     assert_eq!(
         w.core.run(&ReaderStatusGet {}, None).unwrap(),
-        ReaderStatus::Off,
+        FAILING,
         "nobody reads right now"
     );
     assert_eq!(

@@ -59,6 +59,7 @@ import type {
   PrefsSet,
   Purged,
   ReaderDownload,
+  ReaderRetry,
   ReaderStatus,
   ReaderStatusGet,
   ReadingAccept,
@@ -204,6 +205,7 @@ export interface Api {
   'reader.status': { req: ReaderStatusGet; res: ReaderStatus };
   /** Downloads the model this device reads with. */
   'reader.download': { req: ReaderDownload; res: null };
+  'reader.retry': { req: ReaderRetry; res: null };
   /** Asks what a section offers for export: its pages and the unchecked readings. */
   'export.info': { req: ExportInfo; res: ExportOverview };
   /** Asks where the file of an export goes (the system save dialog). */
@@ -296,6 +298,7 @@ export const OPS: { readonly [K in OpName]: OpInfo } = {
   'reading.retry': { kind: 'command', bytesIn: false, bytesOut: false, undo: false },
   'reader.status': { kind: 'query', bytesIn: false, bytesOut: false, undo: false },
   'reader.download': { kind: 'command', bytesIn: false, bytesOut: false, undo: false },
+  'reader.retry': { kind: 'command', bytesIn: false, bytesOut: false, undo: false },
   'export.info': { kind: 'query', bytesIn: false, bytesOut: false, undo: false },
   'export.choose': { kind: 'command', bytesIn: false, bytesOut: false, undo: false },
   'export.run': { kind: 'command', bytesIn: false, bytesOut: false, undo: false },

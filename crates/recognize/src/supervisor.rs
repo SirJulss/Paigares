@@ -14,12 +14,13 @@ use std::collections::VecDeque;
 use std::fs::{self, OpenOptions};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use paigares_model::CancelToken;
+use paigares_model::reading::ReaderFailure;
 
 use crate::RecError;
 use crate::http::{self, Endpoint, HttpError, Request};
@@ -30,6 +31,9 @@ pub const START_TIMEOUT: Duration = Duration::from_secs(600);
 pub const BREAKER_FAILURES: usize = 5;
 /// The window of the circuit breaker, and how long it stays open.
 pub const BREAKER_WINDOW: Duration = Duration::from_secs(60);
+/// Failures in a row, without a reply between them, after which the server counts as failing
+/// ([`Supervisor::failing`]). One is a hiccup: the retry half a second later starts a new one.
+pub const FAILING_AFTER: u32 = 2;
 /// The log of llama-server starts over when it is larger than this.
 const MAX_LOG: u64 = 4 << 20;
 /// How long a server gets to end after a reply broke off, before its health is asked again.
@@ -143,26 +147,54 @@ pub struct Supervisor {
     /// The child; locked only briefly, so `stop` and `status` never wait for a start.
     running: Mutex<Option<Running>>,
     state: Mutex<ServerState>,
-    failures: Mutex<VecDeque<Instant>>,
+    failures: Mutex<Failures>,
     pen_session: AtomicBool,
     stopping: AtomicBool,
     starts: AtomicU64,
 }
 
-/// Why waiting for a server ended without one.
-enum Wait {
-    /// The child exited.
-    Exited(String),
-    /// Anything else.
-    Failed(RecError),
+/// What went wrong with the server so far.
+#[derive(Default)]
+struct Failures {
+    /// The last [`BREAKER_FAILURES`] failures, for the breaker.
+    times: VecDeque<Instant>,
+    /// Failures of the server since its last reply.
+    in_a_row: u32,
+    /// How it failed the last time.
+    last: Option<ReaderFailure>,
 }
 
-impl Wait {
-    fn into_error(self) -> RecError {
-        match self {
-            Wait::Exited(why) => RecError::Backend(why),
-            Wait::Failed(e) => e,
+/// Why there is no server.
+struct NoServer {
+    error: RecError,
+    /// Set when the server itself is at fault, not a missing file, a cancelled crop or a stop.
+    failure: Option<ReaderFailure>,
+}
+
+impl NoServer {
+    fn failed(what: String, failure: ReaderFailure) -> NoServer {
+        NoServer {
+            error: RecError::Backend(what),
+            failure: Some(failure),
         }
+    }
+
+    fn other(error: RecError) -> NoServer {
+        NoServer {
+            error,
+            failure: None,
+        }
+    }
+}
+
+/// How a child that ended by itself failed: its exit code, or 128 and the signal's number.
+fn ended(status: ExitStatus) -> ReaderFailure {
+    #[cfg(unix)]
+    let signal = std::os::unix::process::ExitStatusExt::signal(&status);
+    #[cfg(not(unix))]
+    let signal: Option<i32> = None;
+    ReaderFailure::Exit {
+        code: status.code().or(signal.map(|n| 128 + n)).unwrap_or(-1),
     }
 }
 
@@ -178,7 +210,7 @@ impl Supervisor {
             start: Mutex::new(()),
             running: Mutex::new(None),
             state: Mutex::new(ServerState::Stopped),
-            failures: Mutex::new(VecDeque::new()),
+            failures: Mutex::default(),
             pen_session: AtomicBool::new(false),
             stopping: AtomicBool::new(false),
             starts: AtomicU64::new(0),
@@ -215,18 +247,37 @@ impl Supervisor {
         *lock(&self.state) = state;
     }
 
-    /// Records a failure of the server (a crash, a failed start, a broken connection).
-    pub fn note_failure(&self) {
+    /// Records a failure of the server (a crash, a failed start, no answer). `None` counts for
+    /// the breaker only: a start that ended because the reader was stopped.
+    fn note_failure(&self, failure: Option<ReaderFailure>) {
         let mut f = lock(&self.failures);
-        f.push_back(Instant::now());
-        while f.len() > BREAKER_FAILURES {
-            f.pop_front();
+        f.times.push_back(Instant::now());
+        while f.times.len() > BREAKER_FAILURES {
+            f.times.pop_front();
         }
+        if failure.is_some() {
+            f.in_a_row = f.in_a_row.saturating_add(1);
+            f.last = failure;
+        }
+    }
+
+    /// The server replied to a crop: whatever failed before is over.
+    pub fn note_reply(&self) {
+        let mut f = lock(&self.failures);
+        f.in_a_row = 0;
+        f.last = None;
+    }
+
+    /// How the server failed the last time, once it failed [`FAILING_AFTER`] times without a
+    /// reply between. Stays while the next one starts, until a crop gets its reply.
+    pub fn failing(&self) -> Option<ReaderFailure> {
+        let f = lock(&self.failures);
+        f.last.filter(|_| f.in_a_row >= FAILING_AFTER)
     }
 
     /// `Some(seconds)` while the circuit breaker is open.
     fn breaker_open(&self) -> Option<u64> {
-        let f = lock(&self.failures);
+        let f = &lock(&self.failures).times;
         if f.len() < BREAKER_FAILURES {
             return None;
         }
@@ -256,7 +307,8 @@ impl Supervisor {
                     Ok(None) if r.threads == want => waiting_for = Some(r.access.clone()),
                     Ok(None) => {}
                     // it ended by itself: a crash
-                    _ => self.note_failure(),
+                    Ok(Some(status)) => self.note_failure(Some(ended(status))),
+                    Err(_) => self.note_failure(None),
                 }
                 if waiting_for.is_none()
                     && let Some(mut old) = running.take()
@@ -278,31 +330,31 @@ impl Supervisor {
             Some(access) => match self.wait_ready(access, cancel) {
                 // The server we were waiting for is gone (it crashed after a broken reply, or
                 // while it was still loading): start a new one now.
-                Err(Wait::Exited(_)) => {
-                    self.note_failure();
-                    self.start(want)
-                        .and_then(|a| self.wait_ready(a, cancel).map_err(Wait::into_error))
+                Err(NoServer {
+                    failure: failure @ Some(ReaderFailure::Exit { .. }),
+                    ..
+                }) => {
+                    self.note_failure(failure);
+                    self.start(want).and_then(|a| self.wait_ready(a, cancel))
                 }
-                other => other.map_err(Wait::into_error),
+                other => other,
             },
-            None => self
-                .start(want)
-                .and_then(|a| self.wait_ready(a, cancel).map_err(Wait::into_error)),
+            None => self.start(want).and_then(|a| self.wait_ready(a, cancel)),
         };
         match started {
             Ok(access) => {
                 self.set_state(ServerState::Ready);
                 Ok(access)
             }
-            Err(RecError::Cancelled) => Err(RecError::Cancelled),
-            Err(e @ RecError::Unavailable(_)) => {
-                self.set_state(ServerState::Failed(e.to_string()));
-                Err(e)
-            }
-            Err(e) => {
-                self.note_failure();
-                self.set_state(ServerState::Failed(e.to_string()));
-                Err(e)
+            Err(NoServer { error, failure }) => {
+                if error == RecError::Cancelled {
+                    return Err(error);
+                }
+                if !matches!(error, RecError::Unavailable(_)) {
+                    self.note_failure(failure);
+                }
+                self.set_state(ServerState::Failed(error.to_string()));
+                Err(error)
             }
         }
     }
@@ -336,15 +388,16 @@ impl Supervisor {
     }
 
     /// Spawns a server.
-    fn start(&self, threads: usize) -> Result<Access, RecError> {
-        let backend = |what: String| RecError::Backend(what);
+    fn start(&self, threads: usize) -> Result<Access, NoServer> {
+        let backend = |what: String| NoServer::failed(what, ReaderFailure::Start);
         for (what, path) in [
             ("llama-server", &self.cfg.binary),
             ("the model", &self.cfg.model),
             ("the image projector", &self.cfg.mmproj),
         ] {
             if !path.is_file() {
-                return Err(RecError::Unavailable(format!("{what} is missing")));
+                let missing = RecError::Unavailable(format!("{what} is missing"));
+                return Err(NoServer::other(missing));
             }
         }
         create_private_dir(&self.cfg.run_dir)
@@ -370,18 +423,18 @@ impl Supervisor {
     }
 
     /// Waits until the spawned server answers `/health`.
-    fn wait_ready(&self, access: Access, cancel: &CancelToken) -> Result<Access, Wait> {
+    fn wait_ready(&self, access: Access, cancel: &CancelToken) -> Result<Access, NoServer> {
         // Measured from here, not from the start of the process: a server that has run for an
         // hour and is only checked again gets the same patience as a new one.
         let waiting_since = Instant::now();
-        let stopped = || Wait::Failed(RecError::Backend("the reader was stopped".into()));
+        let stopped = || NoServer::other(RecError::Backend("the reader was stopped".into()));
         let mut pause = Duration::from_millis(20);
         loop {
             if self.stopping.load(Ordering::Relaxed) {
                 return Err(stopped());
             }
             if cancel.is_cancelled() {
-                return Err(Wait::Failed(RecError::Cancelled));
+                return Err(NoServer::other(RecError::Cancelled));
             }
             {
                 let mut running = lock(&self.running);
@@ -394,9 +447,10 @@ impl Supervisor {
                     if let Some(old) = old {
                         self.remove_socket(&old.access);
                     }
-                    return Err(Wait::Exited(format!(
-                        "llama-server exited while starting ({status})"
-                    )));
+                    return Err(NoServer::failed(
+                        format!("llama-server exited while starting ({status})"),
+                        ended(status),
+                    ));
                 }
             }
             if healthy(&access, cancel) {
@@ -408,7 +462,7 @@ impl Supervisor {
             if waiting_since.elapsed() >= self.cfg.start_timeout {
                 self.stop_child_now();
                 let late = "llama-server did not become ready in time";
-                return Err(Wait::Failed(RecError::Backend(late.into())));
+                return Err(NoServer::failed(late.into(), ReaderFailure::Answer));
             }
             std::thread::sleep(pause);
             pause = (pause * 2).min(Duration::from_millis(250));
@@ -573,7 +627,7 @@ impl Supervisor {
     /// The server is alive but does not answer (a crop ran into the longest timeout): kills
     /// it, counts a failure, and lets the next crop start a new one.
     pub fn restart_stuck(&self) {
-        self.note_failure();
+        self.note_failure(Some(ReaderFailure::Answer));
         self.stop_child_now();
     }
 
@@ -870,10 +924,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let sup = Supervisor::new(config(dir.path()));
         for _ in 0..4 {
-            sup.note_failure();
+            sup.note_failure(Some(ReaderFailure::Start));
         }
         assert_eq!(sup.breaker_open(), None);
-        sup.note_failure();
+        sup.note_failure(Some(ReaderFailure::Start));
         assert!(sup.breaker_open().is_some());
         let err = sup.ensure_ready(&CancelToken::new()).unwrap_err();
         assert!(
@@ -881,5 +935,38 @@ mod tests {
             "{err:?}"
         );
         assert_eq!(sup.starts(), 0);
+    }
+    /// One failure is a hiccup, the second in a row is a program that keeps failing, and only a
+    /// reply ends that. A reader that was stopped while it loaded did not fail.
+    #[test]
+    fn the_second_failure_in_a_row_counts_as_failing_until_a_reply() {
+        let dir = tempfile::tempdir().unwrap();
+        let sup = Supervisor::new(config(dir.path()));
+        for _ in 0..3 {
+            sup.note_failure(None);
+        }
+        sup.note_failure(Some(ReaderFailure::Start));
+        assert_eq!(sup.failing(), None);
+        let exit = ReaderFailure::Exit { code: 127 };
+        sup.note_failure(Some(exit));
+        assert_eq!(sup.failing(), Some(exit));
+        sup.set_state(ServerState::Starting);
+        assert_eq!(sup.failing(), Some(exit));
+        sup.note_reply();
+        assert_eq!(sup.failing(), None);
+        sup.note_failure(Some(ReaderFailure::Answer));
+        assert_eq!(sup.failing(), None);
+    }
+
+    /// As a shell shows it: the code, or 128 and the signal that ended the program.
+    #[cfg(unix)]
+    #[test]
+    fn an_ended_program_names_its_code_or_its_signal() {
+        let run = |script: &str| {
+            let status = Command::new("sh").args(["-c", script]).status().unwrap();
+            ended(status)
+        };
+        assert_eq!(run("exit 127"), ReaderFailure::Exit { code: 127 });
+        assert_eq!(run("kill -ILL $$"), ReaderFailure::Exit { code: 132 });
     }
 }

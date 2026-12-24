@@ -971,6 +971,40 @@ test.describe('the reader and the states (criterion 12)', () => {
     await expect(row).toHaveCount(0);
   });
 
+  // Issue 122: with the model there and its program missing or broken, the row said the same as
+  // with "Aus".
+  test('the program that reads is missing: what to install, and it is found', async ({ page }) => {
+    await openLectureToCheck(page, 'mock=no-runtime');
+    await openPanel(page);
+    const row = panelOf(page).locator('[role="status"]');
+    await expect(row).toHaveText(
+      'Zum Lesen fehlt das Programm llama-server. Installiere es im PATH, dann findet Paigares es ' +
+        'von selbst. Oder starte Paigares mit PAIGARES_LLAMA_SERVER und dem Pfad dazu.',
+    );
+    await expect(row.getByRole('button')).toHaveCount(0);
+    await expect(panelOf(page).locator('li[data-status="unread"] canvas').first()).toBeVisible();
+    // Installed in a terminal: back in the window, the panel asks and the row goes.
+    await answer(page, 'reader.status', { state: 'ready', model: 'qwen3-vl-2b-q4', server: false });
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(row).toHaveCount(0);
+  });
+
+  test('the program that reads keeps failing: how, and Erneut versuchen', async ({ page }) => {
+    await openLectureToCheck(page, 'mock=reader-failing');
+    await openPanel(page);
+    const row = panelOf(page).locator('[role="status"]');
+    await expect(row.locator('p')).toHaveText(
+      'Das Programm zum Lesen funktioniert nicht: llama-server endet mit Code 127. Prüfe ' +
+        'llama-server oder installiere es neu. Beim nächsten Start versucht Paigares es wieder.',
+    );
+    await expect(panelOf(page).locator('li[data-status="unread"] canvas').first()).toBeVisible();
+    await row.getByRole('button', { name: 'Erneut versuchen' }).click();
+    await expect(row).toHaveCount(0);
+    // The button is gone; the keyboard stays in the panel.
+    await expect(panelOf(page)).toBeFocused();
+    await expect(panelOf(page).locator('li[data-status="unread"]')).toHaveCount(0);
+  });
+
   test('the home server offline: a row without a button', async ({ page }) => {
     await openLectureToCheck(page, 'mock=reader-offline');
     await openPanel(page);

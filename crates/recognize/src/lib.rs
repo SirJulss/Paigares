@@ -175,9 +175,9 @@ pub trait Recognizer: Send + Sync {
     /// The pen is in use (`true`) or has rested for a while (`false`): a local backend gives up
     /// half its threads during a pen session. Must return at once; the default does nothing.
     fn pen_session(&self, _active: bool) {}
-    /// What the backend can do right now, for `reader.status`: `no_model`, `starting`, `ready`,
-    /// or `off` while it keeps failing. `None`, the default, for a backend that is always
-    /// ready, such as a replay. Must return at once.
+    /// What the backend can do right now, for `reader.status`: `no_model`, `no_runtime`,
+    /// `starting`, `ready`, or `failing` with the reason. `None`, the default, for a backend that
+    /// is always ready, such as a replay. Must return at once.
     fn status(&self) -> Option<ReaderStatus> {
         None
     }

@@ -21,6 +21,7 @@
   import Switch from '../components/Switch.svelte';
   import { app } from '../lib/app.svelte';
   import { inTauri } from '../lib/connect';
+  import { readerProblemText } from '../lib/errors';
   import { formatBytes } from '../lib/format';
   import type { Locale } from '../lib/locale';
   import {
@@ -131,6 +132,9 @@
           done: formatBytes(reader.done, locale),
           size: formatBytes(reader.size, locale),
         });
+      case 'no_runtime':
+      case 'failing':
+        return readerProblemText(reader);
       case 'starting':
         return m.reader_starting();
       case 'offline':
@@ -141,6 +145,26 @@
         return '';
     }
   });
+
+  /** Counts `reader_changed`: what the core says is newer than an answer on its way. */
+  let told = 0;
+
+  /** The line under Handschrift lesen. The core looks for the model and its program again. */
+  function askReader() {
+    const before = told;
+    app.core.call('reader.status', {}).then(
+      (status) => {
+        if (told === before) reader = status;
+      },
+      // Without an answer the row keeps its choice and says nothing about the reader.
+      () => {},
+    );
+  }
+
+  /** Back in the window: what was missing may have been installed meanwhile, in a terminal. */
+  function windowFocused() {
+    if (reader && ['no_model', 'no_runtime', 'failing'].includes(reader.state)) askReader();
+  }
 
   // Escape on the open row or inside its pen editor folds it and returns focus to its row.
   function foldOnEscape(event: KeyboardEvent) {
@@ -157,20 +181,12 @@
 
   onMount(() => {
     if (!app.prefs && app.prefsFailed) retry();
-    // The line under Handschrift lesen: what the core says is newer than an answer on its way.
-    let told = false;
     const quiet = app.core.events([{ topic: 'reader' }], (event) => {
       if (event.type !== 'reader_changed') return;
-      told = true;
+      told += 1;
       reader = event.status;
     });
-    app.core.call('reader.status', {}).then(
-      (status) => {
-        if (!told) reader = status;
-      },
-      // Without an answer the row keeps its choice and says nothing about the reader.
-      () => {},
-    );
+    askReader();
     const back = provide('nav.back', () => router.back());
     return () => {
       quiet();
@@ -179,7 +195,11 @@
   });
 </script>
 
-<svelte:window onkeydown={foldOnEscape} onscroll={() => (scrolled = scrollY > 0)} />
+<svelte:window
+  onkeydown={foldOnEscape}
+  onscroll={() => (scrolled = scrollY > 0)}
+  onfocus={windowFocused}
+/>
 
 {#snippet error(key: string)}
   {#if failedAt === key}<p class="error" role="alert">{m.settings_save_error()}</p>{/if}

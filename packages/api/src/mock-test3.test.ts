@@ -535,6 +535,8 @@ describe('the reader', () => {
   it.each([
     ['no-reader', { state: 'off' }],
     ['no-model', { state: 'no_model', model: 'qwen3-vl-2b-q4', size: 1_552_463_168 }],
+    ['no-runtime', { state: 'no_runtime' }],
+    ['reader-failing', { state: 'failing', reason: { kind: 'exit', code: 127 } }],
     ['reader-offline', { state: 'offline' }],
   ] as const)('%s: the blocks wait as ink', async (scenario, status) => {
     const { api, session, doc } = await demo(scenario);
@@ -631,6 +633,30 @@ describe('the reader', () => {
     expect(await api.call('reader.status', {})).toMatchObject({ done: 1_552_463_168 / 4 });
   });
 
+  // Issue 122: a missing or broken program looked like the choice "Aus".
+  it('reader-failing: tried again, the reader works, and the lecture hears of it', async () => {
+    const { api, course, doc } = await demo('reader-failing');
+    const events: ApiEvent[] = [];
+    api.events([{ topic: 'reader' }, { topic: 'course', course }], (e) => events.push(e));
+    await flush();
+    expect(await api.call('reader.retry', {})).toBeNull();
+    await flush();
+    const states = events.flatMap((e) => (e.type === 'reader_changed' ? [e.status.state] : []));
+    expect(states).toEqual(['ready']);
+    expect(events.some((e) => e.type === 'readings_changed')).toBe(true);
+    expect((await doc()).blocks.every((b) => b.status !== 'unread')).toBe(true);
+  });
+
+  it.each(['no-runtime', 'no-model', 'no-reader'] as const)(
+    '%s: trying again changes nothing',
+    async (scenario) => {
+      const { api } = await demo(scenario);
+      const before = await api.call('reader.status', {});
+      expect(await api.call('reader.retry', {})).toBeNull();
+      expect(await api.call('reader.status', {})).toEqual(before);
+    },
+  );
+
   it('reads new ink after a moment, while somebody watches the lecture', async () => {
     vi.useFakeTimers();
     let now = NOW;
@@ -709,6 +735,7 @@ describe('scenarios of the panel', () => {
       'no-download',
       'no-model',
       'no-reader',
+      'no-runtime',
       'pdf',
       'pdf-corrupt',
       'pdf-encrypted',
@@ -716,6 +743,7 @@ describe('scenarios of the panel', () => {
       'pdf-notext',
       'pdf-notpdf',
       'pdf-savefail',
+      'reader-failing',
       'reader-offline',
       'typeset-fail',
     ]);
