@@ -149,7 +149,12 @@ pub fn join_targets(groups: &[Group], sbox: B, s: f64, bar: bool) -> Vec<usize> 
     let small = sbox[3] - sbox[1] <= SCRIPT_H * s;
     let mut near: Vec<usize> = Vec::new();
     let mut strong: Vec<usize> = Vec::new();
+    // Everything below needs the stroke within this reach of the group, or a bar on one side.
+    let far = SCRIPT_Y.max(REACH_Y) * s;
     for (i, g) in groups.iter().enumerate() {
+        if zone.is_none() && g.bars.is_empty() && !overlaps(grow(g.bx, rx, far), sbox) {
+            continue;
+        }
         let by_bar = zone.is_some_and(|z| group_in_zone(z, g.bx))
             || g.bars.iter().any(|&b| stroke_in_zone(bar_zone(b, s), sbox));
         if by_bar {

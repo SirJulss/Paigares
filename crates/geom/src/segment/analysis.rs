@@ -650,11 +650,32 @@ fn group_lines(
     enclosed: &[Vec<usize>],
 ) -> Vec<Line> {
     let s = c.s;
+    /// A group in the making. `base` and `size` follow from the members and are kept up to date,
+    /// so the loops below do not work them out for every pair they look at.
     struct G {
         group: Group,
         ids: Vec<usize>,
         bottoms: Vec<f64>,
+        /// The baseline: the median bottom of the members of letter height, or the box's bottom.
+        base: f64,
+        /// The group's own glyph height where that is smaller than S, else S.
+        size: f64,
     }
+    let refresh = |g: &mut G| {
+        g.base = if g.bottoms.is_empty() {
+            g.group.bx[3]
+        } else {
+            median(&g.bottoms)
+        };
+        let hs: Vec<f64> = g
+            .ids
+            .iter()
+            .map(|&fi| c.b(fi))
+            .filter(|&k| !board::is_flat(k) && w(k).max(h(k)) >= 4.0)
+            .map(h)
+            .collect();
+        g.size = if hs.is_empty() { s } else { median(&hs).min(s) };
+    };
     let add_to = |g: &mut G, fi: usize| {
         let b = c.b(fi);
         g.ids.push(fi);
@@ -669,16 +690,11 @@ fn group_lines(
     let mut order: Vec<usize> = glyphs.to_vec();
     order.sort_by_key(|&fi| c.f[fi].id);
     let mut groups: Vec<G> = Vec::new();
+    // The groups as the joining rules see them, in step with `groups`.
+    let mut plain: Vec<Group> = Vec::new();
     for fi in order {
         let b = c.b(fi);
         let cy = cen(b)[1];
-        let plain: Vec<Group> = groups
-            .iter()
-            .map(|g| Group {
-                bx: g.group.bx,
-                bars: g.group.bars.clone(),
-            })
-            .collect();
         let targets: Vec<usize> = board::join_targets(&plain, b, s, bars.contains(&fi))
             .into_iter()
             .filter(|&t| {
@@ -693,8 +709,7 @@ fn group_lines(
                 if g.bottoms.is_empty() {
                     return true;
                 }
-                let base = median(&g.bottoms);
-                !(cy > base + 0.6 * s && b[1] > base - 0.1 * s)
+                !(cy > g.base + 0.6 * s && b[1] > g.base - 0.1 * s)
             })
             .collect();
         let Some((&first, rest)) = targets.split_first() else {
@@ -705,13 +720,21 @@ fn group_lines(
                 },
                 ids: Vec::new(),
                 bottoms: Vec::new(),
+                base: 0.0,
+                size: s,
             };
             add_to(&mut g, fi);
+            refresh(&mut g);
+            plain.push(Group {
+                bx: g.group.bx,
+                bars: g.group.bars.clone(),
+            });
             groups.push(g);
             continue;
         };
         for &t in rest.iter().rev() {
             let o = groups.remove(t);
+            plain.remove(t);
             let g = &mut groups[first];
             g.ids.extend(o.ids);
             g.group.bars.extend(o.group.bars);
@@ -719,7 +742,13 @@ fn group_lines(
             g.group.bx = union(g.group.bx, o.group.bx);
         }
         add_to(&mut groups[first], fi);
+        refresh(&mut groups[first]);
+        plain[first] = Group {
+            bx: groups[first].group.bx,
+            bars: groups[first].group.bars.clone(),
+        };
     }
+    drop(plain);
     let absorb = |groups: &mut Vec<G>, i: usize, j: usize| {
         let o = groups.remove(j);
         let g = &mut groups[if j < i { i - 1 } else { i }];
@@ -727,6 +756,7 @@ fn group_lines(
         g.bottoms.extend(o.bottoms);
         g.group.bars.extend(o.group.bars);
         g.group.bx = union(g.group.bx, o.group.bx);
+        refresh(g);
     };
     // What a pair of tall brackets encloses is one group: the columns of a matrix stand further
     // apart than letters do, and its rows are not lines.
@@ -747,115 +777,134 @@ fn group_lines(
             }
         }
     }
-    // Groups on one baseline and close together are one line.
-    let base = |g: &G| {
-        if g.bottoms.is_empty() {
-            g.group.bx[3]
-        } else {
-            median(&g.bottoms)
-        }
-    };
     // A small group right above or below a stroke of a line belongs to that line: the limit over
-    // a sum, an accent, a dot that the joining rules left alone. Twice: before the groups of a
-    // line are merged (two dots far apart are still two small groups then) and after. The measure
-    // is the host's own glyph height where that is smaller than S, so a word of a small hand is
-    // never taken for a mark of the line above it.
-    let own_size = |g: &G| {
-        let hs: Vec<f64> = g
-            .ids
-            .iter()
-            .map(|&fi| c.b(fi))
-            .filter(|&k| !board::is_flat(k) && w(k).max(h(k)) >= 4.0)
-            .map(h)
-            .collect();
-        if hs.is_empty() { s } else { median(&hs).min(s) }
-    };
-    for pass in 0..2 {
-        'orphans: loop {
-            for i in 0..groups.len() {
-                let gb = groups[i].group.bx;
-                if h(gb) > 0.8 * s || w(gb) > 2.0 * s {
+    // a sum, an accent, a dot that the joining rules left alone. The measure is the host's own
+    // glyph height where that is smaller than S, so a word of a small hand is never taken for a
+    // mark of the line above it. Returns the host of group `i` among all groups, or only `only`.
+    let host_of = |groups: &[G], i: usize, only: Option<usize>, merged: bool| -> Option<usize> {
+        let gb = groups[i].group.bx;
+        if h(gb) > 0.8 * s || w(gb) > 2.0 * s {
+            return None;
+        }
+        let reach = [gb[0] - 0.3 * s, gb[1], gb[2] + 0.3 * s, gb[3]];
+        // No stroke of a group further away than this can be the host.
+        let near = [reach[0], gb[1] - 0.5 * s, reach[2], gb[3] + 0.5 * s];
+        let mut best: Option<(f64, usize)> = None;
+        let range = match only {
+            Some(j) => j..j + 1,
+            None => 0..groups.len(),
+        };
+        for j in range {
+            let o = &groups[j];
+            if j == i || ov_x(o.group.bx, near) <= 0.0 || ov_y(o.group.bx, near) < 0.0 {
+                continue;
+            }
+            let m = o.size;
+            let fits = h(gb) <= 0.8 * m && w(gb) <= 2.0 * m;
+            if !fits && !merged {
+                continue;
+            }
+            // Two small groups are one glyph only when they touch or one is a dot.
+            let small = h(o.group.bx) <= 0.8 * s && w(o.group.bx) <= 2.0 * s;
+            let dot = w(gb).max(h(gb)) <= 0.35 * m;
+            let limit = if !small || dot { 0.5 } else { 0.15 } * m;
+            for &fi in &o.ids {
+                let k = c.b(fi);
+                // A dot sits over its letter: a descender of the line above that comes down
+                // beside it is not its host.
+                if ov_x(k, reach) <= 0.0 || dot && k[1] < gb[1] {
                     continue;
                 }
-                let reach = [gb[0] - 0.3 * s, gb[1], gb[2] + 0.3 * s, gb[3]];
-                let mut best: Option<(f64, usize)> = None;
-                for (j, o) in groups.iter().enumerate() {
-                    if j == i {
-                        continue;
-                    }
-                    let m = own_size(o);
-                    let fits = h(gb) <= 0.8 * m && w(gb) <= 2.0 * m;
-                    if !fits && pass == 0 {
-                        continue;
-                    }
-                    // Two small groups are one glyph only when they touch or one is a dot.
-                    let small = h(o.group.bx) <= 0.8 * s && w(o.group.bx) <= 2.0 * s;
-                    let dot = w(gb).max(h(gb)) <= 0.35 * m;
-                    let limit = if !small || dot { 0.5 } else { 0.15 } * m;
-                    for &fi in &o.ids {
-                        let k = c.b(fi);
-                        // A dot sits over its letter: a descender of the line above that
-                        // comes down beside it is not its host.
-                        if ov_x(k, reach) <= 0.0 || dot && k[1] < gb[1] {
-                            continue;
-                        }
-                        // A limit may be larger than a letter of the line: once the lines are
-                        // merged, what is still alone, centred under or over a stroke taller
-                        // than the line's letters (a sum or product sign, an integral) and
-                        // small against it, is its limit.
-                        let limit_of = h(k) >= 1.3 * m
-                            && h(gb) <= 0.6 * h(k)
-                            && w(gb) <= 3.0 * w(k)
-                            && (cen(gb)[0] - cen(k)[0]).abs() <= 0.5 * w(k) + 0.25 * s;
-                        if !fits && !limit_of {
-                            continue;
-                        }
-                        let d = (k[1] - gb[3]).max(gb[1] - k[3]).max(0.0);
-                        if d <= limit && best.is_none_or(|(bd, _)| d < bd) {
-                            best = Some((d, j));
-                        }
-                    }
+                // A limit may be larger than a letter of the line: once the lines are merged,
+                // what is still alone, centred under or over a stroke taller than the line's
+                // letters (a sum or product sign, an integral) and small against it, is its
+                // limit.
+                let limit_of = h(k) >= 1.3 * m
+                    && h(gb) <= 0.6 * h(k)
+                    && w(gb) <= 3.0 * w(k)
+                    && (cen(gb)[0] - cen(k)[0]).abs() <= 0.5 * w(k) + 0.25 * s;
+                if !fits && !limit_of {
+                    continue;
                 }
-                if let Some((_, j)) = best {
-                    absorb(&mut groups, j, i);
-                    continue 'orphans;
+                let d = (k[1] - gb[3]).max(gb[1] - k[3]).max(0.0);
+                if d <= limit && best.is_none_or(|(bd, _)| d < bd) {
+                    best = Some((d, j));
                 }
             }
-            break;
         }
-        if pass == 1 {
-            break;
+        best.map(|(_, j)| j)
+    };
+    // Groups on one baseline and close together are one line.
+    let one_line = |a: &G, b: &G| -> bool {
+        let (ab, bb) = (a.group.bx, b.group.bx);
+        let gap = -ov_x(ab, bb);
+        if ov_y(ab, bb) <= 0.0 || gap > 3.0 * s {
+            return false;
         }
-        'again: loop {
-            for i in 0..groups.len() {
-                for j in i + 1..groups.len() {
-                    let (a, b) = (&groups[i], &groups[j]);
-                    let (ab, bb) = (a.group.bx, b.group.bx);
-                    let gap = -ov_x(ab, bb);
-                    let same_base = (base(a) - base(b)).abs() <= 0.45 * s;
-                    let level = (cen(ab)[1] - cen(bb)[1]).abs() <= 0.5 * s;
-                    let small_inside = (h(bb) <= 0.6 * s || h(ab) <= 0.6 * s) && level;
-                    // Two groups close together of which one lies mostly within the height of the
-                    // other are on one line whatever their baselines: "A =" before a matrix, a sum
-                    // sign with its limit before its summand. A group that lies wholly over or
-                    // under a part of the other must cover it and be covered by it: a line under
-                    // a group that already reaches down into it (the long tail of a letter of the
-                    // line above) stays a line of its own.
-                    let past = |p: B, q: B| p[0] < q[0] - 0.5 * s || p[2] > q[2] + 0.5 * s;
-                    let side_by_side = h(ab).min(h(bb)) > 0.6 * s
-                        && ov_y(ab, bb) >= 0.6 * h(ab).min(h(bb))
-                        && gap <= 1.5 * s
-                        && (past(ab, bb) && past(bb, ab) || ov_y(ab, bb) >= 0.6 * h(ab).max(h(bb)));
-                    if (same_base || small_inside || side_by_side)
-                        && ov_y(ab, bb) > 0.0
-                        && gap <= 3.0 * s
-                    {
-                        absorb(&mut groups, i, j);
-                        continue 'again;
-                    }
-                }
+        let same_base = (a.base - b.base).abs() <= 0.45 * s;
+        let level = (cen(ab)[1] - cen(bb)[1]).abs() <= 0.5 * s;
+        let small_inside = (h(bb) <= 0.6 * s || h(ab) <= 0.6 * s) && level;
+        // Two groups close together of which one lies mostly within the height of the other are
+        // on one line whatever their baselines: "A =" before a matrix, a sum sign with its limit
+        // before its summand. A group that lies wholly over or under a part of the other must
+        // cover it and be covered by it: a line under a group that already reaches down into it
+        // (the long tail of a letter of the line above) stays a line of its own.
+        let past = |p: B, q: B| p[0] < q[0] - 0.5 * s || p[2] > q[2] + 0.5 * s;
+        let side_by_side = h(ab).min(h(bb)) > 0.6 * s
+            && ov_y(ab, bb) >= 0.6 * h(ab).min(h(bb))
+            && gap <= 1.5 * s
+            && (past(ab, bb) && past(bb, ab) || ov_y(ab, bb) >= 0.6 * h(ab).max(h(bb)));
+        same_base || small_inside || side_by_side
+    };
+    // Both loops below do what a fresh start after every merge would do, the first pair in
+    // order each time, without looking again at pairs a merge cannot have changed: a page of
+    // thousands of dots (a shading) took seconds that way.
+    for merged in [false, true] {
+        // Small groups to their hosts: before the groups of a line are merged (two dots far
+        // apart are still two small groups then) and after.
+        let mut i = 0;
+        while i < groups.len() {
+            let Some(j) = host_of(&groups, i, None, merged) else {
+                i += 1;
+                continue;
+            };
+            absorb(&mut groups, j, i);
+            let mut host = if j > i { j - 1 } else { j };
+            // Groups before `i` had no host; only the grown host can be one now, and the host
+            // itself, if it is small, may have found one.
+            loop {
+                let earlier = (0..i).find_map(|k| {
+                    let only = (k != host).then_some(host);
+                    host_of(&groups, k, only, merged).map(|to| (k, to))
+                });
+                let Some((k, to)) = earlier else {
+                    break;
+                };
+                absorb(&mut groups, to, k);
+                host = if to > k { to - 1 } else { to };
+                i = k;
             }
+        }
+        if merged {
             break;
+        }
+        let mut i = 0;
+        while i < groups.len() {
+            let mut j = i + 1;
+            while j < groups.len() {
+                if !one_line(&groups[i], &groups[j]) {
+                    j += 1;
+                    continue;
+                }
+                absorb(&mut groups, i, j);
+                // The grown group may now be on the line of an earlier one.
+                while let Some(a) = (0..i).find(|&a| one_line(&groups[a], &groups[i])) {
+                    absorb(&mut groups, a, i);
+                    i = a;
+                }
+                j = i + 1;
+            }
+            i += 1;
         }
     }
     groups

@@ -470,3 +470,47 @@ fn printed_words_with_a_t_are_text() {
         assert_eq!(blocks[0].block_type, BlockType::Paragraph, "{word}");
     }
 }
+
+/// Regression (issue 127): the grouping started afresh after every merge, so its time grew with
+/// the cube of the number of small strokes: 2000 single dots (a dotted shading) beside a few
+/// lines of writing took 2.2 s in a release build and far longer in a test build; now 20 ms and
+/// well under a second. The limit is loose on purpose, a loaded machine must not trip it.
+#[test]
+fn a_page_of_single_dots_is_cut_in_time() {
+    let mut strokes: Vec<Stroke> = Vec::new();
+    let mut add = |pts: Vec<P2>| {
+        let n = strokes.len() as u64 + 1;
+        strokes.push(Stroke { n, pts });
+    };
+    // Lines of letters, so that the writing size is that of writing.
+    for line in 0..12 {
+        for col in 0..30 {
+            let (x, y) = (60.0 + f64::from(col) * 22.0, 40.0 + f64::from(line) * 40.0);
+            add(vec![
+                P2 { x, y: y + 12.0 },
+                P2 { x: x + 6.0, y },
+                P2 {
+                    x: x + 12.0,
+                    y: y + 12.0,
+                },
+            ]);
+        }
+    }
+    for i in 0..2000u32 {
+        let x = 40.0 + f64::from(i % 30) * 30.0 + f64::from(i * 7919 % 13) / 13.0 * 9.0;
+        let y = 560.0 + f64::from(i / 30) * 30.0 + f64::from(i * 104_729 % 17) / 17.0 * 9.0;
+        add(vec![
+            P2 { x, y },
+            P2 {
+                x: x + 1.5,
+                y: y + 1.5,
+            },
+        ]);
+    }
+    let v = views(&strokes);
+    let start = Instant::now();
+    let blocks = segment(&v, KERNEL);
+    let took = start.elapsed();
+    assert_partition(&strokes, &blocks);
+    assert!(took.as_secs() < 5, "2000 dots took {took:?}");
+}
