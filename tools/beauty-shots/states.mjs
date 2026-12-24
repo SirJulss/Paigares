@@ -195,6 +195,20 @@ async function slowCall(page, op, ms) {
   );
 }
 
+/** Every save of ink fails from now on, with the error of a full disk or a busy core: tried again. */
+async function failSaves(page) {
+  await page.evaluate(async () => {
+    const mock = globalThis.paigaresMock;
+    const call = mock.call.bind(mock);
+    // The class of the UI's own errors, so the editor tries again instead of giving up.
+    const BackendError = await call('no.such.operation', {}).catch((e) => e.constructor);
+    mock.call = async (op, args) => {
+      if (op !== 'ink.add') return call(op, args);
+      throw new BackendError({ code: 'internal', msg_key: 'error.internal', retryable: true });
+    };
+  });
+}
+
 /** A lecture without ink: Mitschreiben in the first course. */
 async function blankLecture(page) {
   await openCourse(page);
@@ -466,6 +480,42 @@ export const STATES = [
       await page.waitForTimeout(1200);
     },
   },
+  // Slides whose PDF is not on this device: on its way, not on the home server yet, no home
+  // server in reach (pdf-import.md, `slide.waiting`; ADR-0051).
+  ...[
+    ['editor-slide-wait', 'error.blob_on_its_way'],
+    ['editor-slide-wait-server', 'error.blob_not_on_server'],
+    ['editor-slide-wait-missing', 'error.blob_not_found'],
+  ].map(([name, reason]) => ({
+    screen: 'editor',
+    name,
+    setup: async (page) => {
+      await openLecture(page, ONE_LECTURE);
+      await page.evaluate((key) => globalThis.paigaresMock.blobsAway(key), reason);
+      await choosePdf(page);
+      await page.locator('.toast').waitFor({ timeout: 15_000 });
+      await page.locator('.toast .close').click();
+      await page.locator('.slide-note').first().waitFor({ timeout: 10_000 });
+      await page.waitForTimeout(1200);
+    },
+  })),
+  {
+    // The window closes while a stroke is not saved: the question comes after 3 s of tries.
+    screen: 'editor',
+    name: 'editor-close-unsaved',
+    setup: async (page) => {
+      await openLecture(page);
+      await failSaves(page);
+      await stroke(page, [
+        [0.66, 0.32],
+        [0.72, 0.34],
+        [0.78, 0.32],
+      ]);
+      await page.locator('.toast').waitFor();
+      await page.evaluate(() => dispatchEvent(new Event('paigares:close', { cancelable: true })));
+      await page.locator('dialog[open]').waitFor({ timeout: 10_000 });
+    },
+  },
   {
     // The Stift's popover over a slide: the inks as they land on light paper, in every theme.
     screen: 'editor',
@@ -715,6 +765,17 @@ export const STATES = [
         .evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
     },
   },
+  // The program that reads is missing, or it keeps failing: the line under the choice.
+  ...['no-runtime', 'reader-failing'].map((scenario) => ({
+    screen: 'settings',
+    name: `settings-${scenario}`,
+    query: `?mock=${scenario}#/settings`,
+    setup: async (page) => {
+      const line = page.locator('.reader', { hasText: 'llama-server' });
+      await line.waitFor();
+      await line.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    },
+  })),
   {
     screen: 'settings',
     name: 'settings-pen',
@@ -1083,6 +1144,8 @@ export const STATES = [
   ...[
     ['latex-panel-no-reader', 'no-reader'],
     ['latex-panel-model', 'no-model'],
+    ['latex-panel-no-runtime', 'no-runtime'],
+    ['latex-panel-reader-failing', 'reader-failing'],
     ['latex-panel-offline', 'reader-offline'],
     ['latex-panel-error', 'typeset-fail'],
   ].map(([name, scenario]) => ({
