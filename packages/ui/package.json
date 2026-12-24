@@ -21,15 +21,15 @@
     "@paigares/i18n": "workspace:*",
     "@paigares/ink": "workspace:*",
     "@paigares/preview": "workspace:*",
-    "svelte": "5.60.2"
+    "svelte": "5.61.1"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "7.3.3",
     "@types/node": "22.20.8",
-    "lucide-static": "1.91.0",
-    "svelte-check": "4.8.0",
+    "lucide-static": "1.93.0",
+    "svelte-check": "4.8.1",
     "typescript": "6.0.3",
-    "vite": "8.4.2",
+    "vite": "8.4.4",
     "vitest": "5.1.2"
   }
 }
