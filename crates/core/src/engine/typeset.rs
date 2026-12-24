@@ -13,14 +13,18 @@
 //! - `reading.retry` belongs to the reader (`engine/reader.rs`).
 //!
 //! The blocks come from [`SEGMENTER`], the kernel of `paigares-geom`: a block per line of
-//! writing, typed from its strokes, and a sketch per table, graph or drawing.
+//! writing, typed from its strokes, and a sketch per table, graph or drawing. A page in memory
+//! keeps them ([`MadeBlocks`]): while someone writes, the panel asks for the whole section after
+//! every pause, and only the page that changed is cut again.
 
-use paigares_doc::loro::{LoroDoc, LoroValue};
+use std::collections::BTreeSet;
+
+use paigares_doc::loro::{Frontiers, LoroDoc, LoroValue};
 use paigares_doc::page;
 use paigares_doc::value::{as_bytes, map_entries, map_get, parse_id_key};
 use paigares_export::assemble::{
     Assembled, DEFAULT_LANG, GeomSegmenter, InkStroke, PageInput, ReaderView, Segmenter, Settings,
-    assemble, assemble_page, blank, region_kind,
+    assemble_page, blank, region_kind,
 };
 use paigares_ink::Tool;
 use paigares_model::ast::{BlockStatus, Content, Doc, DocCourse, DocSection, TypesetGet};
@@ -50,7 +54,32 @@ pub(crate) struct PageBlocks {
     pub blocks: Vec<Assembled>,
 }
 
-/// Everything `assemble` needs of one page, owned.
+/// The blocks of a page with everything they were made of that can change: the page's document
+/// at a version, its number and slide, and what the reader was doing in its regions.
+pub(super) struct MadeBlocks {
+    at: Frontiers,
+    number: u32,
+    background: Option<PageBackground>,
+    reader: ReaderView,
+    blocks: Vec<Assembled>,
+}
+
+/// The part of the reader's view that shows in `blocks`.
+fn view_of(reader: &ReaderView, blocks: &[Assembled]) -> ReaderView {
+    let within = |set: &BTreeSet<RegionHash>| {
+        blocks
+            .iter()
+            .filter_map(|b| b.block.region)
+            .filter(|r| set.contains(r))
+            .collect()
+    };
+    ReaderView {
+        reading: within(&reader.reading),
+        unreadable: within(&reader.unreadable),
+    }
+}
+
+/// Everything `assemble_page` needs of one page, owned.
 struct PageData {
     page: DocId,
     number: u32,
@@ -155,23 +184,23 @@ impl Engine {
     fn page_data(
         &mut self,
         page_id: DocId,
+        doc: &LoroDoc,
         number: u32,
         background: Option<PageBackground>,
-    ) -> Result<PageData, ApiError> {
-        let doc = self.doc(page_id)?;
-        let strokes = self.ink_strokes(page_id, &doc);
-        let corrections = page::winning_corrections(&doc)
+    ) -> PageData {
+        let strokes = self.ink_strokes(page_id, doc);
+        let corrections = page::winning_corrections(doc)
             .into_iter()
             .map(|c| (c.id, c.correction))
             .collect();
-        Ok(PageData {
+        PageData {
             page: page_id,
             number,
-            background: background.or_else(|| page::background(&doc)),
+            background,
             strokes,
-            readings: page::readings(&doc),
+            readings: page::readings(doc),
             corrections,
-        })
+        }
     }
 
     fn settings<'a>(reader: &'a ReaderView) -> Settings<'a> {
@@ -211,13 +240,68 @@ impl Engine {
         page_id: DocId,
         number: u32,
     ) -> Result<Vec<Assembled>, ApiError> {
-        let data = self.page_data(page_id, number, None)?;
-        let reader = self.reader.view.clone();
-        Ok(assemble_page(
+        self.page_blocks(page_id, number, None)
+    }
+
+    /// The blocks of one page with the slide its course names, or else its own: as they were
+    /// made last, or made now when anything they come from has changed.
+    fn page_blocks(
+        &mut self,
+        page_id: DocId,
+        number: u32,
+        background: Option<PageBackground>,
+    ) -> Result<Vec<Assembled>, ApiError> {
+        let doc = self.doc(page_id)?;
+        let background = background.or_else(|| page::background(&doc));
+        let at = doc.state_frontiers();
+        let made = self
+            .docs
+            .get(&page_id)
+            .and_then(|l| l.blocks.as_ref())
+            .filter(|m| {
+                m.at == at
+                    && m.number == number
+                    && m.background == background
+                    && m.reader == view_of(&self.reader.view, &m.blocks)
+            })
+            .map(|m| m.blocks.clone());
+        if let Some(blocks) = made {
+            // Every test that asks twice checks that the kept blocks are those of the page.
+            #[cfg(debug_assertions)]
+            assert_eq!(
+                blocks,
+                self.make_blocks(page_id, &doc, number, background),
+                "the kept blocks of a page are out of date"
+            );
+            return Ok(blocks);
+        }
+        let blocks = self.make_blocks(page_id, &doc, number, background);
+        let reader = view_of(&self.reader.view, &blocks);
+        if let Some(loaded) = self.docs.get_mut(&page_id) {
+            loaded.blocks = Some(MadeBlocks {
+                at,
+                number,
+                background,
+                reader,
+                blocks: blocks.clone(),
+            });
+        }
+        Ok(blocks)
+    }
+
+    fn make_blocks(
+        &mut self,
+        page_id: DocId,
+        doc: &LoroDoc,
+        number: u32,
+        background: Option<PageBackground>,
+    ) -> Vec<Assembled> {
+        let data = self.page_data(page_id, doc, number, background);
+        assemble_page(
             &data.input(),
             &SEGMENTER as &dyn Segmenter,
-            &Self::settings(&reader),
-        ))
+            &Self::settings(&self.reader.view),
+        )
     }
 
     /// The blocks of every page of a course.
@@ -313,20 +397,17 @@ impl Engine {
             number: section.number,
             date: entry.created,
         };
-        let mut pages = Vec::new();
+        let mut blocks = Vec::new();
         for ((page_id, _), number) in Self::live_pages(&nb, a.section).into_iter().zip(1u32..) {
             let background = paigares_doc::notebook::background(&nb, page_id);
-            pages.push(self.page_data(page_id, number, background)?);
+            let page = self.page_blocks(page_id, number, background)?;
+            blocks.extend(page.into_iter().map(|a| a.block));
         }
-        let inputs: Vec<PageInput<'_>> = pages.iter().map(PageData::input).collect();
-        let reader = self.reader.view.clone();
-        Ok(assemble(
+        Ok(Doc {
             course,
             section,
-            &inputs,
-            &SEGMENTER,
-            &Self::settings(&reader),
-        ))
+            blocks,
+        })
     }
 
     pub(crate) fn reading_accept(&mut self, a: ReadingAccept) -> Result<Applied, ApiError> {
