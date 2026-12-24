@@ -117,6 +117,26 @@ The lower bound is a trade: the owner's example has 6 of 29 glyphs, and at 0.3 "
 - What the layers do not cover: an answer as long as the line (a translation, a corrected spelling) passes the size check and depends on the prompt and on the token probabilities; both cases seen here were marked unsure by those. The same holds for a label, whose crop always has 64 image tokens.
 - Qwen3.5-2B and Qwen3.5-0.8B are assigned version 2 without a run of their own; they are candidates and are measured with the owner's handwriting.
 
+## What counts as unsure (24 December 2026)
+
+An unsure reading is dotted, is listed to be checked and exports as handwriting. With the bare token probability half of the right formulas were unsure, most of them for no reason a person would accept: the model splits its probability between ways to write the same. It wavers between `$` and `$$`, between "B" and " B" in a formula, or writes "Kultur" as `Kult` + `ur` or in one piece.
+
+So a token's confidence is now how likely the text goes on as it was read (`reads_on` in `crates/recognize/src/chat.rs`): a runner-up that the rest of the reply starts with counts for the token; in front of a formula's signs, dollar signs and white space mean nothing. Every other runner-up counts against it, also one that stops within the token or is only a dollar sign or a space, because what would have followed is not known. The threshold moves from 75 to 80 %, since the new number is higher for the same doubt.
+
+Counted again on the recorded replies of the 270 crops above, both sizes together (nothing was read anew):
+
+| | Bare probability, 75 % | Reads on, 80 % |
+| --- | --- | --- |
+| Right formulas that are unsure (79) | 35 | 27 |
+| Wrong formulas that are unsure (81) | 62 | 64 |
+| Other right readings that are unsure (328) | 29 | 29 |
+| Other wrong readings that are unsure (52) | 40 | 39 |
+
+- They are not all the same wrong formulas: two that were caught are sure now (a matrix read as one line, which the check against the ink's brackets catches, and a missing fraction at 81 %), four others are caught because of the higher threshold.
+- Leaving out a runner-up of nothing but a dollar sign or a space would bring the false alarms down to 19, but two more wrong formulas would be sure (`F ≈ Q` for `F \subseteq Q`, a set without its braces). A wrong formula that looks right is worse than a right one that is unsure, so it counts against the token.
+- The threshold was picked on the same synthetic crops, so the owner's handwriting may ask for another one. The target of SP-MODELS (90 % of the errors at 20 % false alarms) is not reached for formulas: 79 % at 34 %.
+- A check that doubts a reading for another reason (its length, a sign of the ink it lost) lowers it to 74, so an app from before this change sees it as unsure too. Readings stored before keep their numbers: some stay unsure until they are read again, and a few between 75 and 80 % become unsure. An older app shows a new reading between 75 and 80 % as sure.
+
 ## Spike
 
 | Spike | Exit criterion | Fallback |

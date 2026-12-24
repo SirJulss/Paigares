@@ -4,6 +4,7 @@
 use std::time::Instant;
 
 use paigares_model::CancelToken;
+use paigares_model::reading::DOUBTED;
 use paigares_model::{Lang, RegionKind};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -14,7 +15,7 @@ use crate::manifest::PromptSet;
 use crate::{Alt, CropJob, Reading, RecError, token_cap};
 
 /// A token below this probability (in percent) is unsure, and so is a reading that has one
-/// (plan "Erkennen und Korrigieren": threshold 0.75, calibrated on the golden set later).
+/// (plan "Erkennen und Korrigieren", calibrated on the golden set).
 pub const CONFIDENCE_THRESHOLD: u8 = paigares_model::reading::UNCERTAIN_BELOW;
 /// Alts per reading.
 pub const MAX_ALTERNATIVES: usize = paigares_model::reading::ALTS_MAX;
@@ -349,13 +350,84 @@ fn swappable(chosen: &[u8], other: &[u8]) -> bool {
         && count(&a, b'$') == count(&b, b'$')
 }
 
+/// How likely the text goes on as it was read, per token, in percent. A model has many ways to
+/// write the same: "Kultur" as `Kult` + `ur` or in one piece, a formula after `$` or `$$`, a
+/// letter in it with or without a space before. Its bare token probability is split between them
+/// and calls a right reading unsure. So a runner-up that the rest of the reply starts with counts
+/// for the token.
+///
+/// Every other one counts against it: what says something else, and what leaves open how the text
+/// would have gone on (`Kult` for `Kultur`; a space where the reading closes a set). In a formula
+/// dollar signs and white space in front mean nothing, except the space between a command and a
+/// letter (`\ne g` is not `\neg`).
+fn reads_on(tokens: &[Token], kind: RegionKind) -> Vec<u8> {
+    let math = kind == RegionKind::Math;
+    // The bytes without what means nothing in front of them.
+    let text = |bytes: &[u8]| -> usize {
+        let front = |b: &&u8| math && b" \n\r\t$".contains(b);
+        bytes.iter().take_while(front).count()
+    };
+    let letter = |bytes: &[u8]| bytes.first().is_some_and(u8::is_ascii_alphabetic);
+    let all: Vec<u8> = tokens.iter().flat_map(|t| t.bytes.clone()).collect();
+    let mut at = 0;
+    tokens
+        .iter()
+        .map(|token| {
+            let (before, rest) = all.split_at(at);
+            at += token.bytes.len();
+            let bare = percent(token.logprob);
+            if bare >= CONFIDENCE_THRESHOLD || !token.logprob.is_finite() {
+                return bare;
+            }
+            let after_command = math && ends_with_a_command(before);
+            let own = &token.bytes[text(&token.bytes)..];
+            let dollar = |bytes: &[u8]| bytes.contains(&b'$');
+            let same_text = |bytes: &[u8]| {
+                let (other, rest) = (&bytes[text(bytes)..], &rest[text(rest)..]);
+                if bytes.is_empty() {
+                    // The reply would end here.
+                    rest.is_empty()
+                } else if other.is_empty() {
+                    own.is_empty() && dollar(bytes) == dollar(&token.bytes)
+                } else {
+                    other.len() >= own.len() && rest.starts_with(other)
+                }
+            };
+            let same: f64 = token
+                .top
+                .iter()
+                .filter(|(bytes, logprob)| {
+                    *bytes != token.bytes
+                        && logprob.is_finite()
+                        && same_text(bytes)
+                        && !(after_command && letter(bytes) != letter(rest))
+                })
+                .map(|(_, logprob)| logprob.exp())
+                .sum();
+            percent((token.logprob.exp() + same).min(1.0).ln())
+        })
+        .collect()
+}
+
+/// Whether the text ends with the name of a command (`\ne`), which a letter written right behind
+/// it would change.
+fn ends_with_a_command(text: &[u8]) -> bool {
+    let name = text
+        .iter()
+        .rev()
+        .take_while(|b| b.is_ascii_alphabetic())
+        .count();
+    name > 0 && text[..text.len() - name].ends_with(b"\\")
+}
+
 /// Raw reply to reading, without the size check of [`interpret_crop`]: cleanup, confidence from
 /// the token probabilities, and up to three alternatives. `formula_model` is the cleanup of a formula specialist (its whole reply is one
 /// formula). `ms` is the wall time, used when the server sent no timings.
 ///
-/// - `conf` is the mean token probability in percent, `token_conf` the probability of each
-///   token. A reply without probabilities has `conf` 0: no evidence counts as unsure. A reply
-///   cut off by the token cap has its mean and its last token capped just below the threshold.
+/// - `token_conf` says per token how likely the text goes on as it was read (see `reads_on`),
+///   `conf` is the mean. A reply without probabilities has `conf` 0: no evidence counts as
+///   unsure. A reply cut off by the token cap has its mean and its last token capped below
+///   the threshold.
 /// - An alternative replaces one unsure token by one of its runners-up of the same shape (see
 ///   `swappable`) and keeps the rest of the reply, cleaned the same way. That is a cheap guess,
 ///   not what the model would have written after the other token; it gives the review list
@@ -370,7 +442,7 @@ pub fn interpret(
     if text.is_empty() || text.len() > MAX_TEXT {
         return Err(RecError::Unusable);
     }
-    let token_conf: Vec<u8> = reply.tokens.iter().map(|t| percent(t.logprob)).collect();
+    let token_conf = reads_on(&reply.tokens, kind);
     let mean = |confs: &[u8]| -> u8 {
         if confs.is_empty() {
             return 0;
@@ -428,9 +500,9 @@ pub fn interpret(
     let mut token_conf = token_conf;
     if reply.truncated {
         // cut off by the token cap: the end of the reading is unsure
-        conf = conf.min(CONFIDENCE_THRESHOLD - 1);
+        conf = conf.min(DOUBTED);
         if let Some(last) = token_conf.last_mut() {
-            *last = (*last).min(CONFIDENCE_THRESHOLD - 1);
+            *last = (*last).min(DOUBTED);
         }
     }
     let mut reading = Reading {
@@ -615,7 +687,7 @@ mod tests {
         assert_eq!(reading.token_conf, [72, 99]);
         assert_eq!(reading.conf, 86);
         assert_eq!(reading.ms, 3_818);
-        assert!(is_uncertain(&reading), "one token is below 75 %");
+        assert!(is_uncertain(&reading), "one token is below the threshold");
         // "0" (15 %) instead of the unsure "9"; "go" (4 %) is below the floor
         assert_eq!(
             reading.alts,
@@ -638,6 +710,101 @@ mod tests {
         );
         c.event(long.as_bytes()).unwrap();
         assert_eq!(c.event(long.as_bytes()), Err(HttpError::TooLarge));
+    }
+
+    /// Replies of the default reader to crops of the golden set and to synthetic matrices: every
+    /// one was right and unsure, because the model wavered between two ways to write the same.
+    #[test]
+    fn another_way_to_write_the_same_is_no_doubt() {
+        let conf = |kind, tokens: Vec<Token>| {
+            let reading = interpret(&reply(tokens), kind, false, 5).unwrap();
+            (reading.token_conf[0], is_uncertain(&reading))
+        };
+        let rest = |t: &str| tok(t, 0.99, &[]);
+        // The same word in other pieces, longer or as long.
+        let word = vec![tok("Kult", 0.74, &[("Kultur", 0.26)]), rest("ur ist")];
+        assert_eq!(conf(RegionKind::Line, word), (100, false));
+        // A formula after one dollar sign or after two, a space before a letter.
+        let dollars = |p, tops: &[(&str, f64)]| {
+            vec![
+                tok("$\\", p, tops),
+                rest("begin{pmatrix} 1 \\\\ 2 \\end{pmatrix}$"),
+            ]
+        };
+        let style = dollars(0.54, &[("$$\\", 0.40), ("$", 0.05)]);
+        assert_eq!(conf(RegionKind::Math, style), (94, false));
+        let double = vec![tok("$", 0.54, &[("$$", 0.40)]), rest("x + 1$")];
+        assert_eq!(conf(RegionKind::Math, double), (94, false));
+        let space = vec![tok("A", 0.68, &[(" A", 0.32)]), rest(" = 1")];
+        assert_eq!(conf(RegionKind::Math, space), (100, false));
+        let math = vec![tok("$", 0.53, &[("P", 0.47)]), rest("P(A)$")];
+        assert_eq!(conf(RegionKind::Math, math), (100, false));
+    }
+
+    /// What says something else still counts, whatever stands around it.
+    #[test]
+    fn a_runner_up_that_reads_on_differently_is_a_doubt() {
+        let conf = |kind, tokens: Vec<Token>| {
+            let reading = interpret(&reply(tokens), kind, false, 5).unwrap();
+            (reading.token_conf[0], is_uncertain(&reading))
+        };
+        let rest = |t: &str| tok(t, 0.99, &[]);
+        // Another letter, also behind a dollar sign.
+        let letter = vec![tok("q", 0.6, &[("$9", 0.4)]), rest("_0")];
+        assert_eq!(conf(RegionKind::Math, letter), (60, true));
+        // The runner-up opens a command the reading does not have: a lost overline.
+        let line = vec![tok("$", 0.7, &[("$\\", 0.3)]), rest("A \\land B$")];
+        assert_eq!(conf(RegionKind::Math, line), (70, true));
+        // The same, or a formula in other signs, with the dollar sign apart: what follows it is
+        // not known.
+        for (first, other) in [("A", "$"), (" }", " "), ("$", " ")] {
+            let open = vec![tok(first, 0.52, &[(other, 0.45)]), rest(" = B$")];
+            assert_eq!(conf(RegionKind::Math, open), (52, true), "{first}");
+        }
+        // The formula ends here or goes on.
+        let closed = vec![tok("$x", 0.99, &[]), tok("$", 0.6, &[(" ", 0.4)])];
+        let reading = interpret(&reply(closed), RegionKind::Math, false, 5).unwrap();
+        assert_eq!(reading.token_conf, [99, 60]);
+        // The space behind a command keeps it from becoming another one.
+        let command = vec![
+            tok("a \\", 0.99, &[]),
+            tok("ne", 0.6, &[("neg", 0.4)]),
+            rest(" g"),
+        ];
+        let reading = interpret(&reply(command), RegionKind::Math, false, 5).unwrap();
+        assert_eq!(reading.token_conf, [99, 60, 99]);
+        let command = vec![
+            tok("a \\ne", 0.99, &[]),
+            tok(" g", 0.6, &[("g", 0.4)]),
+            rest(" + 1"),
+        ];
+        let reading = interpret(&reply(command), RegionKind::Math, false, 5).unwrap();
+        assert_eq!(reading.token_conf, [99, 60, 99]);
+        // It is the start of the token, or the reply would end here.
+        let shorter = vec![tok("range", 0.55, &[("ran", 0.45)]), rest("(A) = 2")];
+        assert_eq!(conf(RegionKind::Math, shorter), (55, true));
+        let end = vec![tok("x", 0.7, &[("", 0.3)]), rest(" + 1")];
+        assert_eq!(conf(RegionKind::Math, end), (70, true));
+        // In text a space is one: the model wrote a zero as a space and a 0.
+        let zero = vec![tok(" O", 0.55, &[(" ", 0.45)]), rest(" bis Typ 3")];
+        assert_eq!(conf(RegionKind::Line, zero), (55, true));
+        // So is a dollar sign in text and in code.
+        let price = vec![tok("$", 0.55, &[(" pro", 0.4)]), rest(" pro Stück")];
+        assert_eq!(conf(RegionKind::Line, price), (55, true));
+        let code = vec![tok("scope", 0.6, &[("$scope", 0.4)]), rest(" = 1;")];
+        assert_eq!(conf(RegionKind::Code, code), (60, true));
+        // Probabilities that are no numbers say nothing.
+        let mut broken = vec![tok("x", 0.5, &[("x", 0.5), (" x", 0.5)]), rest(" = 1")];
+        assert_eq!(conf(RegionKind::Math, broken.clone()), (100, false));
+        broken[0].top.last_mut().unwrap().1 = f64::NAN;
+        assert_eq!(conf(RegionKind::Math, broken.clone()), (50, true));
+        broken[0].logprob = f64::NAN;
+        assert_eq!(conf(RegionKind::Math, broken), (0, true));
+        // The threshold is 80.
+        for (p, unsure) in [(0.79, true), (0.80, false)] {
+            let one = vec![tok("x", p, &[("y", 1.0 - p)]), rest(" = 1")];
+            assert_eq!(conf(RegionKind::Math, one).1, unsure, "{p}");
+        }
     }
 
     #[test]
@@ -678,7 +845,7 @@ mod tests {
     fn a_runner_up_of_another_shape_is_no_alternative() {
         let r = reply(vec![
             tok("REST maps to ", 0.99, &[]),
-            tok("UR", 0.5, &[("URLs", 0.3), ("U", 0.1), ("OR", 0.06)]),
+            tok("UR", 0.5, &[("URLs", 0.2), ("U", 0.2), ("OR", 0.06)]),
             tok("Ls", 0.99, &[]),
         ]);
         let reading = interpret(&r, RegionKind::Line, false, 5).unwrap();

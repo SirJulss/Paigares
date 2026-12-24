@@ -99,9 +99,10 @@ pub struct CropJob {
 pub struct Reading {
     /// The text (LaTeX for formulas), after cleanup.
     pub text: String,
-    /// Mean token probability times 100.
+    /// Mean of `token_conf`.
     pub conf: u8,
-    /// Confidence per token, for the dotted underline of unsure parts.
+    /// Per token how likely the text goes on as it was read, in percent, for the dotted
+    /// underline of unsure parts.
     pub token_conf: Vec<u8>,
     /// Up to three alternatives.
     pub alts: Vec<Alt>,
