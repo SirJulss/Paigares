@@ -223,6 +223,7 @@
   "error_export_write": "Die Datei ließ sich nicht speichern.",
   "error_export_write_way": "Deine Notizen sind unverändert. Wähle einen anderen Ordner oder gib Speicher frei.",
   "error_generic": "Das hat nicht geklappt. Deine Notizen sind auf diesem Gerät sicher.",
+  "error_model_busy": "Das Modell wird gerade schon geladen, zum Beispiel in einem Terminal. Versuche es danach noch einmal.",
   "error_model_hash": "Die geladene Datei war beschädigt. Paigares hat sie gelöscht. Lade das Modell noch einmal.",
   "error_model_network": "Das Modell ließ sich nicht fertig laden. Prüfe deine Internetverbindung und lade es weiter. Der geladene Teil bleibt.",
   "error_model_space": "Das Modell braucht {needed} freien Speicher, auf diesem Gerät sind es {free}. Schaffe Platz und lade es dann.",
@@ -513,7 +514,7 @@
   "reader_auto": "Automatisch",
   "reader_failing": "Deine Handschrift wird nicht gelesen: {reason}. Prüfe es oder installiere es neu.",
   "reader_failure_answer": "Das Programm {program} antwortet nicht",
-  "reader_failure_exit": "Das Programm {program} endet mit Code {code}",
+  "reader_failure_exit": "Das Programm {program} endet mit Code\u00a0{code}",
   "reader_failure_start": "Das Programm {program} lässt sich nicht starten",
   "reader_no_model": "Zum Lesen fehlt noch das Modell ({size}).",
   "reader_no_runtime": "Zum Lesen deiner Handschrift fehlt das Programm {program}. Installiere es im PATH, dann findet Paigares es von selbst. Oder starte Paigares mit {variable} und dem Pfad dazu.",
@@ -715,6 +716,8 @@
   "typeset_no_reader": "Kein Gerät liest deine Handschrift gerade. Die Blöcke warten.",
   "typeset_nothing_to_check": "Nichts mehr zu prüfen.",
   "typeset_on_pages": "Seiten {pages}",
+  "typeset_program_failing": "Deine Handschrift wird nicht gelesen, weil das Programm dafür nicht funktioniert. Den Grund nennen die Einstellungen.",
+  "typeset_program_missing": "Zum Lesen deiner Handschrift fehlt ein Programm.",
   "typeset_same_readings": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],
@@ -725,8 +728,6 @@
       }
     }
   ],
-  "typeset_program_failing": "Deine Handschrift wird nicht gelesen, weil das Programm dafür nicht funktioniert. Den Grund nennen die Einstellungen.",
-  "typeset_program_missing": "Zum Lesen deiner Handschrift fehlt ein Programm.",
   "typeset_server_offline": "Der Heimserver ist nicht erreichbar. Die Blöcke werden gelesen, sobald er antwortet.",
   "typeset_title": "Reinschrift",
   "typeset_to_check": [

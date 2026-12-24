@@ -4,7 +4,8 @@
 //! A file is written to `<models>/<entry id>/<file>.part` and renamed into place after its hash
 //! was checked, so a file with its final name is always complete. An interrupted download
 //! continues where it stopped: the part on disk is hashed again and the rest is requested with
-//! an HTTP range.
+//! an HTTP range. Whoever writes a part holds a lock on it, so the app and the command line never
+//! write the same one at once.
 //!
 //! The bytes come from a [`Source`]. The one for Hugging Face, [`CurlSource`], runs the
 //! system's `curl`, at the command line (`paigares models fetch`) and in the app
@@ -15,7 +16,7 @@
 //! ends when the source is stopped ([`Source::stopper`]): whoever cancels from another thread
 //! sets the token first and then calls the stopper.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
@@ -51,6 +52,9 @@ pub enum FetchError {
     /// Reading or writing the file on the disk failed. What is there stays.
     #[error("the file could not be written: {0}")]
     Disk(String),
+    /// Another process is downloading the same file.
+    #[error("{0} is being downloaded already")]
+    Busy(String),
     /// The file is complete but is not the one the manifest pins. It was deleted.
     #[error("{file}: the SHA-256 is {got}, the manifest says {want}")]
     Hash {
@@ -143,11 +147,17 @@ fn part_path(dest: &Path) -> PathBuf {
     dest.with_file_name(name)
 }
 
-/// Hashes what is on disk, up to `limit` bytes.
-fn hash_file(path: &Path, limit: u64, cancel: &CancelToken) -> Result<(Sha256, u64), FetchError> {
+/// Hashes what is on disk, up to `limit` bytes. `file` is open at its start; `path` names it in
+/// an error.
+fn hash_file(
+    file: &File,
+    path: &Path,
+    limit: u64,
+    cancel: &CancelToken,
+) -> Result<(Sha256, u64), FetchError> {
     let io_err = |e: io::Error| FetchError::disk(path, &e);
     let mut hash = Sha256::new();
-    let mut file = File::open(path).map_err(io_err)?.take(limit);
+    let mut file = file.take(limit);
     let mut buf = vec![0u8; CHUNK];
     let mut done = 0u64;
     loop {
@@ -186,7 +196,9 @@ pub fn fetch_file(
     };
 
     if fs::symlink_metadata(&dest).is_ok() {
-        let (hash, len) = hash_file(&dest, entry.size + 1, cancel)?;
+        let there = File::open(&dest).map_err(io_err)?;
+        let (hash, len) = hash_file(&there, &dest, entry.size + 1, cancel)?;
+        drop(there);
         if len == entry.size && hash.finish_hex() == entry.sha256 {
             report(entry.size, progress);
             return Ok(dest);
@@ -194,20 +206,26 @@ pub fn fetch_file(
         fs::remove_file(&dest).map_err(io_err)?;
     }
 
-    // What is on disk already counts, if it is not longer than the file.
-    if fs::metadata(&part).is_ok_and(|m| m.len() > entry.size) {
-        fs::remove_file(&part).map_err(io_err)?;
-    }
-    let (mut hash, mut done) = match fs::metadata(&part) {
-        Ok(_) => hash_file(&part, entry.size, cancel)?,
-        Err(_) => (Sha256::new(), 0),
-    };
-    report(done, progress);
     let mut out = OpenOptions::new()
         .create(true)
-        .append(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
         .open(&part)
         .map_err(io_err)?;
+    // Two writers would mix their bytes, and the hash would throw all of them away. The lock
+    // ends with the file handle, also when the process is killed. A disk that knows no locks
+    // is used without one.
+    if let Err(TryLockError::WouldBlock) = out.try_lock() {
+        return Err(FetchError::Busy(entry.file.clone()));
+    }
+    // What is on disk already counts, if it is not longer than the file.
+    if out.metadata().map_err(io_err)?.len() > entry.size {
+        out.set_len(0).map_err(io_err)?;
+    }
+    // Reading it leaves the handle at its end, where the rest goes.
+    let (mut hash, mut done) = hash_file(&out, &part, entry.size, cancel)?;
+    report(done, progress);
     let mut failed = 0;
     while done < entry.size {
         rest(source.rest_after(failed), cancel)?;
@@ -614,6 +632,35 @@ mod tests {
             [0, 30, 60, 90],
             "each attempt asks for the rest only"
         );
+    }
+
+    /// Regression (issue 111): the app and `paigares models fetch` side by side appended to
+    /// the same part, and the hash threw both downloads away.
+    #[test]
+    fn a_part_somebody_else_writes_is_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = data();
+        let entry = entry(&data);
+        fs::create_dir_all(dir.path().join("tiny")).unwrap();
+        let part = dir.path().join("tiny/tiny.gguf.part");
+        fs::write(&part, &data[..40]).unwrap();
+        let other = OpenOptions::new().write(true).open(&part).unwrap();
+        other.lock().unwrap();
+        let mut fake = Fake {
+            data: data.clone(),
+            break_after: 0,
+            ignore_offset: false,
+            opens: vec![],
+        };
+        let busy = fetch(&entry, dir.path(), &mut fake).unwrap_err();
+        assert!(matches!(busy, FetchError::Busy(_)), "{busy}");
+        assert!(fake.opens.is_empty(), "nothing was asked for");
+        drop(other);
+        assert_eq!(fs::read(&part).unwrap(), &data[..40]);
+        // The other one ended early: its part is continued.
+        let path = fetch(&entry, dir.path(), &mut fake).unwrap();
+        assert_eq!(fs::read(path).unwrap(), data);
+        assert_eq!(fake.opens, [40]);
     }
 
     #[test]

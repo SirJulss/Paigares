@@ -223,6 +223,7 @@
   "error_export_write": "The file could not be saved.",
   "error_export_write_way": "Your notes are unchanged. Choose another folder or free up space.",
   "error_generic": "That didn’t work. Your notes are safe on this device.",
+  "error_model_busy": "The model is being downloaded already, for example in a terminal. Try again after that.",
   "error_model_hash": "The downloaded file was damaged. Paigares deleted it. Download the model again.",
   "error_model_network": "The model could not be downloaded completely. Check your internet connection and continue. The part that is there stays.",
   "error_model_space": "The model needs {needed} of free space. This device has {free}. Make room, then download it.",
@@ -513,7 +514,7 @@
   "reader_auto": "Automatic",
   "reader_failing": "Your handwriting is not being read: {reason}. Check it or install it again.",
   "reader_failure_answer": "the program {program} doesn’t answer",
-  "reader_failure_exit": "the program {program} exits with code {code}",
+  "reader_failure_exit": "the program {program} exits with code\u00a0{code}",
   "reader_failure_start": "the program {program} can’t be started",
   "reader_no_model": "Reading still needs the model ({size}).",
   "reader_no_runtime": "To read your handwriting, this device needs the program {program}. Install it on the PATH and Paigares finds it by itself. Or start Paigares with {variable} set to its path.",
@@ -715,6 +716,8 @@
   "typeset_no_reader": "No device is reading your handwriting right now. The blocks are waiting.",
   "typeset_nothing_to_check": "Nothing left to check.",
   "typeset_on_pages": "Pages {pages}",
+  "typeset_program_failing": "Your handwriting is not being read because the program for it isn’t working. Settings give the reason.",
+  "typeset_program_missing": "A program needed to read your handwriting is missing.",
   "typeset_same_readings": [
     {
       "declarations": ["input count", "local countPlural = count: plural"],
@@ -725,8 +728,6 @@
       }
     }
   ],
-  "typeset_program_failing": "Your handwriting is not being read because the program for it isn’t working. Settings give the reason.",
-  "typeset_program_missing": "A program needed to read your handwriting is missing.",
   "typeset_server_offline": "The home server can’t be reached. The blocks will be read once it answers.",
   "typeset_title": "Typeset",
   "typeset_to_check": [
