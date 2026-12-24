@@ -418,6 +418,13 @@ impl BlobSink for LazyBlobs {
         }
     }
 
+    fn check(&self, hash: &Hash) -> Result<bool, BackingError> {
+        match self.store(false)? {
+            Some(store) => store.check(hash).map_err(error),
+            None => Ok(false),
+        }
+    }
+
     fn part_sweep(&self, older_than: std::time::Duration) -> Result<usize, BackingError> {
         match self.store(false)? {
             Some(store) => store.part_sweep(older_than).map_err(error),

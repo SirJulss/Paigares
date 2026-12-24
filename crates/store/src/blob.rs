@@ -5,11 +5,12 @@
 //! Like the rest of the data folder, blobs are the owner's alone: on Unix every directory is
 //! created with mode 0700 and every file with 0600.
 
+use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use paigares_model::Hash;
@@ -22,8 +23,12 @@ pub struct FsBlobStore {
     root: PathBuf,
     tmp_counter: AtomicU64,
     /// Held while a partial file is measured and written or finished, so that two requests
-    /// with the same piece cannot both find it missing, and the caps hold.
+    /// with the same piece cannot both find it missing, and the caps hold. Held as well while
+    /// a finished file is put in its place.
     parts: Mutex<()>,
+    /// Blobs whose file [`FsBlobStore::check`] found spoiled. They count as missing until a
+    /// good copy replaces the file. Not kept over a restart: the next check finds them again.
+    spoiled: Mutex<BTreeSet<Hash>>,
 }
 
 /// A file in `.tmp/` that nobody wrote to for this long belongs to no running copy.
@@ -71,6 +76,7 @@ impl FsBlobStore {
             root,
             tmp_counter: AtomicU64::new(0),
             parts: Mutex::new(()),
+            spoiled: Mutex::new(BTreeSet::new()),
         })
     }
 
@@ -169,34 +175,69 @@ impl FsBlobStore {
         let _one = self.parts.lock().unwrap_or_else(|e| e.into_inner());
         // Also for writing: Windows flushes only a file that is open for it.
         let mut file = File::options().read(true).write(true).open(&path)?;
-        let mut hasher = blake3::Hasher::new();
-        let mut buf = vec![0u8; 64 * 1024];
-        loop {
-            match file.read(&mut buf) {
-                Ok(0) => break,
-                Ok(n) => hasher.update(&buf[..n]),
-                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-                Err(e) => return Err(e.into()),
-            };
-        }
-        if Hash::from(hasher.finalize()) != *hash {
+        if hash_of(&mut file)? != *hash {
             drop(file);
             fs::remove_file(&path)?;
             return Ok(false);
         }
         file.sync_all()?;
         drop(file);
-        let dest = self.path(hash);
-        if dest.exists() {
-            // Same hash, same bytes: keep the existing file.
-            fs::remove_file(&path)?;
-        } else {
-            let dir = dest.parent().unwrap_or(&self.root);
-            create_private_dir(dir)?;
-            fs::rename(&path, &dest)?;
-            sync_dir(dir)?;
-        }
+        self.place(&path, hash)?;
         Ok(true)
+    }
+
+    /// Moves a file whose bytes hash to `hash` into its place. The caller holds `parts`.
+    fn place(&self, from: &Path, hash: &Hash) -> Result<(), StoreError> {
+        let dest = self.path(hash);
+        if dest.exists() && !self.is_spoiled(hash) {
+            // Same hash, same bytes: keep the existing file.
+            fs::remove_file(from)?;
+            return Ok(());
+        }
+        let dir = dest.parent().unwrap_or(&self.root);
+        create_private_dir(dir)?;
+        fs::rename(from, &dest)?;
+        self.spoiled().remove(hash);
+        sync_dir(dir)?;
+        Ok(())
+    }
+
+    fn spoiled(&self) -> MutexGuard<'_, BTreeSet<Hash>> {
+        self.spoiled.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn is_spoiled(&self, hash: &Hash) -> bool {
+        self.spoiled().contains(hash)
+    }
+
+    /// Reads a stored blob again. When its bytes do not hash to its name any more, or cannot be
+    /// read (a failing disk, a hand in the folder), the blob counts as missing from now on, so
+    /// a good copy can take its place. The file itself stays where it is until then: it may be
+    /// the only copy, and a backup goes on naming the damage. Answers whether the blob is
+    /// stored and good.
+    pub fn check(&self, hash: &Hash) -> Result<bool, StoreError> {
+        if self.is_spoiled(hash) {
+            return Ok(false);
+        }
+        let good = || match File::open(self.path(hash)) {
+            // A file that opens and does not read is as spoiled as one with other bytes.
+            Ok(mut file) => Ok(hash_of(&mut file).is_ok_and(|read| read == *hash)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(StoreError::from(e)),
+        };
+        if good()? {
+            return Ok(true);
+        }
+        // Once more where no good copy can take the place meanwhile; not the first time, so
+        // that a look at a good file, however large, keeps nobody from bringing another.
+        let _one = self.parts.lock().unwrap_or_else(|e| e.into_inner());
+        if good()? {
+            return Ok(true);
+        }
+        if self.path(hash).exists() {
+            self.spoiled().insert(*hash);
+        }
+        Ok(false)
     }
 
     /// Drops what the owner brought of `hash`.
@@ -256,6 +297,9 @@ impl FsBlobStore {
 
     /// The size of a stored blob.
     pub fn len(&self, hash: &Hash) -> Result<Option<u64>, StoreError> {
+        if self.is_spoiled(hash) {
+            return Ok(None);
+        }
         match fs::metadata(self.path(hash)) {
             Ok(m) if m.is_file() => Ok(Some(m.len())),
             Ok(_) => Ok(None),
@@ -285,20 +329,15 @@ impl BlobStore for FsBlobStore {
                 actual: hash,
             });
         }
-        let dest = self.path(&hash);
-        if dest.exists() {
-            // Same hash, same bytes: keep the existing file.
-            fs::remove_file(&tmp)?;
-        } else {
-            let dir = dest.parent().unwrap_or(&self.root);
-            create_private_dir(dir)?;
-            fs::rename(&tmp, &dest)?;
-            sync_dir(dir)?;
-        }
+        let _one = self.parts.lock().unwrap_or_else(|e| e.into_inner());
+        self.place(&tmp, &hash)?;
         Ok(BlobMeta { hash, size })
     }
 
     fn open(&self, hash: &Hash) -> Result<Option<Box<dyn ReadSeek>>, StoreError> {
+        if self.is_spoiled(hash) {
+            return Ok(None);
+        }
         match File::open(self.path(hash)) {
             Ok(f) => Ok(Some(Box::new(f))),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -307,7 +346,7 @@ impl BlobStore for FsBlobStore {
     }
 
     fn state(&self, hash: &Hash) -> BlobState {
-        if self.path(hash).is_file() {
+        if self.path(hash).is_file() && !self.is_spoiled(hash) {
             BlobState::Present
         } else {
             BlobState::Missing
@@ -325,6 +364,22 @@ pub fn create_private_dir(dir: &Path) -> io::Result<()> {
         builder.mode(0o700);
     }
     builder.create(dir)
+}
+
+/// The hash of what is left to read of `file`.
+fn hash_of(file: &mut File) -> io::Result<Hash> {
+    let mut hasher = blake3::Hasher::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        match file.read(&mut buf) {
+            Ok(0) => return Ok(hasher.finalize().into()),
+            Ok(n) => {
+                hasher.update(&buf[..n]);
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
 }
 
 fn write_hashed(path: &Path, src: &mut dyn Read) -> io::Result<(Hash, u64)> {
@@ -564,6 +619,63 @@ mod tests {
         );
         assert_eq!(store.part_sweep(std::time::Duration::ZERO).unwrap(), 1);
         assert_eq!(store.part_usage("dev").unwrap(), (0, 0));
+    }
+
+    /// Issue 153: a file that was spoiled on the disk stayed under its name for good.
+    #[test]
+    fn a_spoiled_blob_counts_as_missing_until_a_good_copy_replaces_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = FsBlobStore::open(dir.path()).unwrap();
+        let bytes: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+        let hash = store.put(None, &mut &bytes[..]).unwrap().hash;
+        assert!(store.check(&hash).unwrap(), "a good one stays");
+        assert_eq!(store.len(&hash).unwrap(), Some(200_000));
+
+        let mut bad = bytes.clone();
+        bad[70_000] ^= 1;
+        let spoil = || fs::write(store.path(&hash), &bad).unwrap();
+        spoil();
+        assert!(!store.check(&hash).unwrap());
+        assert!(!store.check(&hash).unwrap());
+        assert_eq!(store.state(&hash), BlobState::Missing);
+        assert_eq!(store.len(&hash).unwrap(), None);
+        assert!(store.open(&hash).unwrap().is_none());
+        // The file stays: it may be the only copy, and a backup names the damage.
+        assert_eq!(fs::read(store.path(&hash)).unwrap(), bad);
+        assert_eq!(crate::backup::blob_files(dir.path()).unwrap().len(), 1);
+
+        app(&store, &hash, 0, &bytes);
+        assert!(store.part_finish("dev", &hash).unwrap());
+        assert_eq!(fs::read(store.path(&hash)).unwrap(), bytes, "replaced");
+        assert_eq!(store.len(&hash).unwrap(), Some(200_000));
+        assert!(store.check(&hash).unwrap());
+
+        // The same for a file that is stored in one go.
+        spoil();
+        assert!(!store.check(&hash).unwrap());
+        store.put(None, &mut &bytes[..]).unwrap();
+        assert!(store.check(&hash).unwrap());
+
+        let missing = Hash::of(b"never stored");
+        assert!(!store.check(&missing).unwrap());
+        store.put(None, &mut &b"never stored"[..]).unwrap();
+        assert_eq!(store.state(&missing), BlobState::Present);
+    }
+
+    /// A file on a bad sector opens and does not read. `/proc/self/mem` answers the same way at
+    /// its start.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_blob_that_cannot_be_read_is_spoiled_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = FsBlobStore::open(dir.path()).unwrap();
+        let hash = store.put(None, &mut &b"%PDF-1.7"[..]).unwrap().hash;
+        fs::remove_file(store.path(&hash)).unwrap();
+        std::os::unix::fs::symlink("/proc/self/mem", store.path(&hash)).unwrap();
+        assert!(File::open(store.path(&hash)).is_ok_and(|mut f| hash_of(&mut f).is_err()));
+        assert!(!store.check(&hash).unwrap());
+        store.put(None, &mut &b"%PDF-1.7"[..]).unwrap();
+        assert!(store.check(&hash).unwrap());
     }
 
     /// Blobs are the owner's alone, like the rest of the data folder.

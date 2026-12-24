@@ -130,8 +130,8 @@ struct Wire {
     addr: SocketAddr,
     up: Arc<AtomicBool>,
     cut: Arc<tokio::sync::Notify>,
-    /// Connections relayed so far.
-    opened: Arc<std::sync::atomic::AtomicUsize>,
+    /// Bytes the server answered on the connections that are over.
+    answered: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl Wire {
@@ -141,8 +141,8 @@ impl Wire {
         let up = Arc::new(AtomicBool::new(true));
         let cut = Arc::new(tokio::sync::Notify::new());
         let (up2, cut2) = (up.clone(), cut.clone());
-        let opened = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let opened2 = opened.clone();
+        let answered = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let answered2 = answered.clone();
         tokio::spawn(async move {
             loop {
                 let Ok((mut near, _)) = listener.accept().await else {
@@ -151,14 +151,17 @@ impl Wire {
                 if !up2.load(Ordering::SeqCst) {
                     continue;
                 }
-                opened2.fetch_add(1, Ordering::SeqCst);
-                let cut = cut2.clone();
+                let (cut, answered) = (cut2.clone(), answered2.clone());
                 tokio::spawn(async move {
                     let Ok(mut far) = TcpStream::connect(server).await else {
                         return;
                     };
                     tokio::select! {
-                        _ = tokio::io::copy_bidirectional(&mut near, &mut far) => {}
+                        copied = tokio::io::copy_bidirectional(&mut near, &mut far) => {
+                            if let Ok((_, down)) = copied {
+                                answered.fetch_add(down, Ordering::SeqCst);
+                            }
+                        }
                         () = cut.notified() => {}
                     }
                 });
@@ -168,7 +171,7 @@ impl Wire {
             addr,
             up,
             cut,
-            opened,
+            answered,
         }
     }
 
@@ -1755,9 +1758,110 @@ async fn an_upload_without_a_token_is_refused_before_its_body_is_read() {
     server.stop().await;
 }
 
-/// Finding 5. The server's copy of a file is spoiled. The device fetches it once, finds that
-/// the bytes are not what the name says, keeps nothing, and does not fetch it again on this
-/// connection; it used to fetch the whole file again after every pause.
+/// Issue 153. The server's copy of a file is spoiled: it stayed so for good, although another
+/// device had a good one, because the server said that it had the file. Now the device that
+/// gets the wrong bytes has the server look: the copy counts as missing, and the next connection
+/// of the device with the good file replaces it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_spoiled_file_on_the_server_is_replaced_by_a_good_one() {
+    let (dir, server, _account) = setup().await;
+    let (laptop, course) = paired(dir.path(), &server).await;
+    let pdf = pdf_of(5_000_000, 14);
+    let blob = blocking(|| laptop.import(dir.path(), &course, &pdf));
+    eventually("the server holds the file", || {
+        on_server(&server.data, &blob).is_file()
+    })
+    .await;
+    let shown = blocking(|| laptop.pair_code()).unwrap();
+    drop(laptop);
+    let mut spoiled = pdf.clone();
+    spoiled[4_500_000] ^= 1;
+    std::fs::write(on_server(&server.data, &blob), &spoiled).unwrap();
+
+    let tablet = App::open(&dir.path().join("tablet"), 2);
+    blocking(|| tablet.connect(&server.url(), &shown.code)).unwrap();
+    eventually("the tablet says that the server lacks the file", || {
+        tablet.slide(blob) == Err("error.blob_not_on_server".into())
+    })
+    .await;
+    assert_eq!(
+        std::fs::read(on_server(&server.data, &blob)).unwrap(),
+        spoiled,
+        "kept, as it may be the only copy"
+    );
+
+    let laptop = App::open(&dir.path().join("laptop"), 1);
+    eventually("the laptop brought the good file", || {
+        std::fs::read(on_server(&server.data, &blob)).is_ok_and(|bytes| bytes == pdf)
+    })
+    .await;
+    eventually("the tablet shows the slide", || tablet.slide(blob).is_ok()).await;
+    drop((laptop, tablet));
+    server.stop().await;
+}
+
+/// A device can have the server look at any file its courses show, but not take a good one from
+/// the others, and it learns nothing of a file no course shows. The server looks at one file at
+/// a time, however many ask.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_good_file_stays_whatever_a_device_says() {
+    let (dir, server, _account) = setup().await;
+    let (laptop, course) = paired(dir.path(), &server).await;
+    let blob = blocking(|| laptop.import(dir.path(), &course, &pdf_of(20_000_000, 15)));
+    eventually("the server holds the file", || {
+        on_server(&server.data, &blob).is_file()
+    })
+    .await;
+    let token = App::token(&dir.path().join("laptop"));
+    let addr = server.addr;
+    let check = |hash: Hash, token: &str| {
+        let head = format!(
+            "POST {}/check HTTP/1.1\r\nHost: {addr}\r\nAuthorization: Bearer {token}\r\n\
+             Content-Length: 0\r\nConnection: close\r\n\r\n",
+            blob_path(&hash)
+        );
+        async move {
+            let mut stream = TcpStream::connect(addr).await.unwrap();
+            tokio::io::AsyncWriteExt::write_all(&mut stream, head.as_bytes())
+                .await
+                .unwrap();
+            let mut answer = String::new();
+            tokio::io::AsyncReadExt::read_to_string(&mut stream, &mut answer)
+                .await
+                .unwrap();
+            answer
+        }
+    };
+    let good = check(blob, &token).await;
+    assert!(good.starts_with("HTTP/1.1 200"), "{good}");
+    assert!(good.contains(r#""stored":true"#), "{good}");
+    assert!(on_server(&server.data, &blob).is_file());
+    let mut many = tokio::task::JoinSet::new();
+    for _ in 0..40 {
+        many.spawn(check(blob, &token));
+    }
+    let mut looked = 0;
+    while let Some(answer) = many.join_next().await {
+        let answer = answer.unwrap();
+        if answer.starts_with("HTTP/1.1 200") {
+            looked += 1;
+        } else {
+            assert!(answer.starts_with("HTTP/1.1 429"), "{answer}");
+            assert!(answer.to_lowercase().contains("retry-after: 5"), "{answer}");
+        }
+    }
+    assert!(looked > 0);
+    let other = check(Hash::of(b"no course shows this"), &token).await;
+    assert!(other.starts_with("HTTP/1.1 404"), "{other}");
+    let stranger = check(blob, "pgd_wrong").await;
+    assert!(stranger.starts_with("HTTP/1.1 401"), "{stranger}");
+    drop(laptop);
+    server.stop().await;
+}
+
+/// Finding 5 of the review of pull request 151. The server's copy of a file is spoiled. The
+/// device fetches it once, finds that the bytes are not what the name says, keeps nothing, and
+/// does not fetch them again; it used to fetch the whole file again after every pause.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_spoiled_file_on_the_server_is_fetched_once() {
     let (dir, server, _account) = setup().await;
@@ -1784,13 +1888,14 @@ async fn a_spoiled_file_on_the_server_is_fetched_once() {
         tablet.status().last_synced.is_some()
     })
     .await;
-    let before = wire.opened.load(Ordering::SeqCst);
+    let before = wire.answered.load(Ordering::SeqCst);
+    assert!(before >= pdf.len() as u64, "the file came through the wire");
     // Longer than the first two pauses (2 s and 4 s) of a round that is tried again.
     tokio::time::sleep(Duration::from_secs(7)).await;
-    assert_eq!(
-        wire.opened.load(Ordering::SeqCst),
-        before,
-        "nothing was asked of the server again"
+    let after = wire.answered.load(Ordering::SeqCst);
+    assert!(
+        after - before < 10_000,
+        "the file was not fetched again: {before} bytes, then {after}"
     );
     assert!(!on_server(&tablet_dir, &blob).exists());
     assert!(

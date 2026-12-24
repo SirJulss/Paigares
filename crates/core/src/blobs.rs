@@ -104,6 +104,8 @@ impl Transfers {
             signal: signal.clone(),
             on_server: BTreeSet::new(),
             refused: BTreeSet::new(),
+            suspect: BTreeSet::new(),
+            twice: BTreeSet::new(),
         };
         let thread = std::thread::Builder::new()
             .name("paigares-blobs".into())
@@ -152,8 +154,10 @@ enum Moved {
     /// It did not get through this time.
     Later,
     /// A download whose bytes, fetched whole in this run, are not what its name says: the
-    /// server's copy is spoiled, and fetching it again would bring the same bytes.
+    /// server's copy is spoiled, or they went wrong on the way.
     Spoiled,
+    /// A download the server failed at: it may not be able to read its copy.
+    Failed,
     /// The server knows no blob routes or refuses the token: no use asking on.
     Stop,
 }
@@ -166,8 +170,27 @@ struct Worker {
     /// Blobs the server said it has, during this connection.
     on_server: BTreeSet<Hash>,
     /// Blobs that are left alone until the next connection: the server will not take them
-    /// (too large for it, or not what their name says), or its own copy is spoiled.
+    /// (too large for it, or not what their name says), or they came spoiled and it did not
+    /// find its own copy to be.
     refused: BTreeSet<Hash>,
+    /// Blobs that came spoiled, or not at all, and that the server has yet to look at: asked
+    /// first in the next round, so that no file is fetched again just to find the same.
+    suspect: BTreeSet<Hash>,
+    /// Blobs that came spoiled during this connection although the server's copy is good.
+    twice: BTreeSet<Hash>,
+}
+
+/// What the server says of its copy of a blob after a look at it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Look {
+    /// It has none, or a spoiled one, which counts as none from now on.
+    Missing,
+    /// It is good.
+    Good,
+    /// Not said this time: no answer in time, or the server looks at another file.
+    Later,
+    /// It cannot tell, or knows no such request.
+    Unknown,
 }
 
 impl Worker {
@@ -198,6 +221,8 @@ impl Worker {
                 let _ = self.with(|e| e.blob_waits_clear());
                 self.on_server.clear();
                 self.refused.clear();
+                self.suspect.clear();
+                self.twice.clear();
                 (asked, due, pause) = (None, None, RETRY_MS);
                 self.signal.wait(None);
                 continue;
@@ -264,8 +289,13 @@ impl Worker {
             if self.refused.contains(hash) {
                 continue;
             }
-            let _ = self.with(|e| e.blob_wait(*hash, Some(false)));
-            match fetch(target, token, blobs.as_ref(), hash, &self.stop) {
+            let moved = if self.suspect.remove(hash) {
+                Moved::Spoiled
+            } else {
+                let _ = self.with(|e| e.blob_wait(*hash, Some(false)));
+                fetch(target, token, blobs.as_ref(), hash, &self.stop)
+            };
+            match moved {
                 Moved::Done => {
                     self.on_server.insert(*hash);
                     let _ = self.with(|e| e.blob_arrived(*hash));
@@ -275,11 +305,32 @@ impl Worker {
                     again = true;
                 }
                 Moved::Later => again = true,
-                Moved::Spoiled => {
-                    // Not asked for again on this connection; the page says the server
-                    // does not have the file, which is as much as is true of it.
-                    self.refused.insert(*hash);
-                    let _ = self.with(|e| e.blob_wait(*hash, Some(true)));
+                Moved::Spoiled | Moved::Failed => {
+                    let said = look_again(target, token, hash);
+                    let leave = moved == Moved::Spoiled
+                        && match said {
+                            // A device with a good copy brings it on its next connection;
+                            // this one goes on asking, as for any file the server lacks.
+                            Look::Missing => false,
+                            // The bytes went wrong on the way: the file is fetched once more.
+                            Look::Good => !self.twice.insert(*hash),
+                            Look::Later => {
+                                self.suspect.insert(*hash);
+                                false
+                            }
+                            // The same bytes would come again.
+                            Look::Unknown => true,
+                        };
+                    if leave {
+                        self.refused.insert(*hash);
+                    } else {
+                        again = true;
+                    }
+                    // The page says then that the server does not have the file, which is as
+                    // much as is true of one that is left alone.
+                    if leave || said == Look::Missing {
+                        let _ = self.with(|e| e.blob_wait(*hash, Some(true)));
+                    }
                 }
                 Moved::Stop => return Round::Again,
             }
@@ -298,7 +349,7 @@ impl Worker {
                 Moved::Never | Moved::Spoiled => {
                     self.refused.insert(*hash);
                 }
-                Moved::Later => again = true,
+                Moved::Later | Moved::Failed => again = true,
                 Moved::Stop => return Round::Again,
             }
         }
@@ -346,6 +397,7 @@ fn fetch(
                 continue;
             }
             401 | 403 => return Moved::Stop,
+            500 => return Moved::Failed,
             _ => return Moved::Later,
         }
         let Some((range, size)) = answer
@@ -383,6 +435,23 @@ fn fetch(
             Ok(false) => fresh = true,
             Err(_) => return Moved::Later,
         }
+    }
+}
+
+/// Has the server look at its copy of a blob that arrived spoiled or not at all.
+fn look_again(target: &Target, token: &str, hash: &Hash) -> Look {
+    let path = format!("{}/check", blob_path(hash));
+    let Ok(answer) = transport::request(target, "POST", &path, Some(token), None) else {
+        return Look::Later;
+    };
+    match answer.status {
+        200 => match serde_json::from_slice::<BlobUpload>(&answer.body) {
+            Ok(stands) if stands.stored => Look::Good,
+            Ok(_) => Look::Missing,
+            Err(_) => Look::Unknown,
+        },
+        429 => Look::Later,
+        _ => Look::Unknown,
     }
 }
 
@@ -511,5 +580,183 @@ mod tests {
             "only the round that was due asked for the address"
         );
         transfers.stop();
+    }
+
+    /// A server that answers each request with what `answer` makes of its method and path, and
+    /// the requests it got.
+    fn server(
+        answer: impl Fn(&str, &str, usize) -> (u16, Vec<u8>) + Send + 'static,
+    ) -> (Target, Arc<Mutex<Vec<String>>>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let target = Target::resolve(&address, None, &transport::SystemResolver).unwrap();
+        let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut head = Vec::new();
+                while !head.ends_with(b"\r\n\r\n") {
+                    let mut byte = [0];
+                    if stream.read(&mut byte).unwrap_or(0) == 0 {
+                        break;
+                    }
+                    head.push(byte[0]);
+                }
+                let head = String::from_utf8(head).unwrap();
+                let mut words = head.split(' ');
+                let (Some(method), Some(path)) = (words.next(), words.next()) else {
+                    continue;
+                };
+                let kind = if path.ends_with("/check") {
+                    "look"
+                } else {
+                    "fetch"
+                };
+                let before = {
+                    let mut log = log.lock().unwrap();
+                    log.push(kind.to_owned());
+                    log.iter().filter(|k| *k == kind).count() - 1
+                };
+                let (status, body) = answer(method, path, before);
+                let len = body.len();
+                let range = match len {
+                    0 => "bytes */0".to_owned(),
+                    _ => format!("bytes 0-{}/{len}", len - 1),
+                };
+                let head = format!(
+                    "HTTP/1.1 {status} X\r\nContent-Length: {len}\r\nContent-Range: {range}\r\n\
+                     Connection: close\r\n\r\n"
+                );
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(&body);
+            }
+        });
+        (target, seen)
+    }
+
+    /// Runs `rounds` rounds against a server whose file comes with `status` and the bytes
+    /// `file` gives for the n-th time, and that says `look` when it is asked to look at it.
+    /// Answers what it was asked, whether the last round wants another, and whether the file
+    /// arrived.
+    fn rounds(
+        rounds: usize,
+        file: impl Fn(usize) -> (u16, &'static [u8]) + Send + 'static,
+        look: impl Fn(usize) -> (u16, &'static str) + Send + 'static,
+    ) -> (String, bool, bool) {
+        let dir = tempfile::tempdir().unwrap();
+        let core = Core::open(paigares_model::CoreRole::Device, dir.path()).unwrap();
+        let hash = Hash::of(b"the file");
+        let (target, seen) = server(move |method, _, n| {
+            if method == "POST" {
+                let (status, body) = look(n);
+                (status, body.into())
+            } else {
+                let (status, body) = file(n);
+                (status, body.to_vec())
+            }
+        });
+        let mut worker = Worker {
+            engine: Arc::downgrade(&core.engine),
+            reach: Box::new(Counted {
+                looked_up: Arc::default(),
+            }),
+            stop: Arc::default(),
+            signal: Arc::default(),
+            on_server: BTreeSet::new(),
+            refused: BTreeSet::new(),
+            suspect: BTreeSet::new(),
+            twice: BTreeSet::new(),
+        };
+        let mut again = false;
+        for _ in 0..rounds {
+            again = worker.round(&[hash], &target, "token", false) == Round::Again;
+        }
+        let blobs = worker.with(|e| e.blob_sink()).unwrap().unwrap();
+        let here = blobs.size(&hash).unwrap().is_some();
+        let asked = seen.lock().unwrap().join(" ");
+        (asked, again, here)
+    }
+
+    const GONE: &str = r#"{"stored":false,"offset":0}"#;
+    const THERE: &str = r#"{"stored":true,"offset":0}"#;
+
+    /// Issue 153: what a device does after wrong bytes, by what the server says of its copy.
+    #[test]
+    fn after_wrong_bytes_the_server_looks_at_its_copy() {
+        let wrong = |_| (206, &b"xxx file"[..]);
+        // Spoiled there: from now on it is a file the server lacks, asked for again.
+        let missing = |n| {
+            if n == 0 {
+                (206, &b"xxx file"[..])
+            } else {
+                (404, &b""[..])
+            }
+        };
+        assert_eq!(
+            rounds(3, missing, |_| (200, GONE)),
+            ("fetch look fetch fetch".into(), true, false)
+        );
+        // Good there: the bytes went wrong on the way, so the file is fetched once more.
+        let once = |n| {
+            if n == 0 {
+                (206, &b"xxx file"[..])
+            } else {
+                (206, &b"the file"[..])
+            }
+        };
+        assert_eq!(
+            rounds(2, once, |_| (200, THERE)),
+            ("fetch look fetch".into(), false, true)
+        );
+        // Wrong again: left alone until the next connection.
+        assert_eq!(
+            rounds(4, wrong, |_| (200, THERE)),
+            ("fetch look fetch look".into(), false, false)
+        );
+        // The server is busy: asked again, without fetching the file again.
+        let busy = |n| if n < 2 { (429, "{}") } else { (200, GONE) };
+        assert_eq!(
+            rounds(3, wrong, busy),
+            ("fetch look look look".into(), true, false)
+        );
+        // A server that does not know the request: left alone, as before.
+        assert_eq!(
+            rounds(3, wrong, |_| (404, "{}")),
+            ("fetch look".into(), false, false)
+        );
+    }
+
+    /// A server that cannot read its file answers 500. Its look at the file makes it one the
+    /// server lacks; after any other failure the device just tries again.
+    #[test]
+    fn a_file_the_server_fails_at_is_looked_at_too() {
+        let fails = |n| {
+            if n == 0 {
+                (500, &b""[..])
+            } else {
+                (404, &b""[..])
+            }
+        };
+        assert_eq!(
+            rounds(2, fails, |_| (200, GONE)),
+            ("fetch look fetch".into(), true, false)
+        );
+        let hiccup = |n| {
+            if n < 2 {
+                (500, &b""[..])
+            } else {
+                (206, &b"the file"[..])
+            }
+        };
+        assert_eq!(
+            rounds(3, hiccup, |_| (200, THERE)),
+            ("fetch look fetch look fetch".into(), false, true)
+        );
+        assert_eq!(
+            rounds(3, hiccup, |_| (404, "{}")),
+            ("fetch look fetch look fetch".into(), false, true)
+        );
     }
 }

@@ -14,6 +14,9 @@
 //!   appends it and answers [`BlobUpload`]; `409` with [`BlobUpload`] when `<from>` is not
 //!   where the server's copy ends. The piece that completes the file is hashed with BLAKE3:
 //!   only bytes that hash to `<hash>` become a blob, others are dropped with `422`.
+//! - `POST /api/v1/blobs/<hash>/check` tells the server that its copy arrived spoiled or not at
+//!   all. It reads the copy again and answers [`BlobUpload`]; a spoiled copy counts as missing
+//!   from then on, until a good one replaces it. `429` while it looks at another.
 //!
 //! A server from before these routes answers `404` to all of them, which a device takes as
 //! "not here yet" and tries again later; the document sync is not involved.
