@@ -4,7 +4,17 @@
 
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { calls, core, dash, hold, mockOf, mutations, path, probe } from './editor-probe';
+import {
+  calls,
+  core,
+  dash,
+  editorReady,
+  hold,
+  mockOf,
+  mutations,
+  path,
+  probe,
+} from './editor-probe';
 import { blocksOf, openLectureToCheck, openPanel, panelOf, toCheckOf } from './typeset-probe';
 
 test.use({ locale: 'de-DE', viewport: { width: 1280, height: 800 } });
@@ -530,6 +540,59 @@ test.describe('findings of the review of #63', () => {
     const crops = panelOf(page).locator('canvas.crop');
     await expect(crops.first()).toBeVisible();
     await expect(crops.first()).toHaveAttribute('data-painted', '');
+  });
+
+  test('the panel opens at the page in view, also when the lecture opens with it', async ({
+    page,
+  }) => {
+    const lecture = await openLectureToCheck(page);
+    const blocks = await blocksOf(page, lecture);
+    const last = blocks.at(-1);
+    if (!last) throw new Error('no blocks');
+    const lastBlock = panelOf(page).locator('button[data-block]').last();
+    const openAt = `#/course/${lecture.course}/lecture/${lecture.section}/page/${last.page}`;
+    await page.evaluate((hash) => (location.hash = hash), `#/course/${lecture.course}`);
+    await expect(page.locator('.stage')).toHaveCount(0);
+    await page.evaluate((hash) => (location.hash = hash), openAt);
+    await editorReady(page);
+    await openPanel(page);
+    await expect(lastBlock).toBeInViewport();
+
+    // Again with the panel open from the start.
+    await page.evaluate((hash) => (location.hash = hash), `#/course/${lecture.course}`);
+    await expect(panelOf(page)).toHaveCount(0);
+    await page.evaluate((hash) => (location.hash = hash), openAt);
+    await expect(lastBlock).toBeInViewport();
+  });
+
+  test('the panel the device keeps open is open when the preferences come after the editor', async ({
+    page,
+  }) => {
+    // As at the start of the app: it opens the last page at once, and the preferences follow.
+    await page.addInitScript((name) => {
+      let mock: Mock | undefined;
+      Object.defineProperty(globalThis, name, {
+        configurable: true,
+        get: () => mock,
+        set: (made: Mock) => {
+          mock = made;
+          const call = made.call.bind(made);
+          const later = new Promise<void>((resolve) =>
+            Object.assign(globalThis, { sendPrefs: resolve }),
+          );
+          made.call = async (op, args) => {
+            if (op !== 'prefs.get') return call(op, args);
+            await later;
+            return { ...((await call(op, args)) as object), typeset_view: 'open' };
+          };
+        },
+      });
+    }, mockOf);
+    await openLectureToCheck(page);
+    await expect(panelOf(page)).toHaveCount(0);
+    await page.evaluate(() => (globalThis as unknown as { sendPrefs(): void }).sendPrefs());
+    await expect(panelOf(page).locator('button[data-block]').first()).toBeVisible();
+    await expect(typesetButton(page)).toHaveAttribute('aria-pressed', 'true');
   });
 });
 

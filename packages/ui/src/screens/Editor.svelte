@@ -310,6 +310,17 @@
       return view === 'open' || view === 'full' ? view : 'closed';
     }),
   );
+  /**
+   * The panel is as the device keeps it, or as the student set it since. At the start of the app
+   * the editor may open before the preferences are there; then they decide once they are.
+   */
+  let panelSet = untrack(() => app.prefs !== undefined);
+  $effect(() => {
+    const view = app.prefs?.typeset_view;
+    if (view === undefined || panelSet) return;
+    panelSet = true;
+    if (view === 'open' || view === 'full') untrack(() => showPanel(view));
+  });
   /** The panel as the width class shows it; undefined while it is closed. */
   const panelMode = $derived.by((): 'open' | 'full' | 'sheet' | undefined => {
     if (panelState === 'closed' || failed) return undefined;
@@ -358,7 +369,15 @@
 
   function setPanel(next: 'closed' | 'open' | 'full') {
     if (next === panelState) return;
+    panelSet = true;
+    showPanel(next);
+    void app.setPrefs({ typeset_view: next satisfies TypesetView }).catch(() => {});
+  }
+
+  function showPanel(next: 'closed' | 'open' | 'full') {
     const wide = ctx.width === 'expanded';
+    // It opens at the page part in view; on the way to Vollbild and back it stays where it is.
+    if (panelState === 'closed') followNow();
     panelState = next;
     if (next === 'closed') {
       marked = undefined;
@@ -368,7 +387,6 @@
         void tick().then(() => (anchors['view.typeset'] ?? anchors['more.open'])?.focus());
       }
     }
-    void app.setPrefs({ typeset_view: next satisfies TypesetView }).catch(() => {});
     // Beside the page the page column changes its width: it zooms to fit it again.
     // Two frames: the engine measures its new size in the first, after the layout. The new zoom
     // is the panel's doing, not the student's: no page indicator for it.
@@ -410,11 +428,14 @@
     clearTimeout(followTimer);
     followTimer = setTimeout(() => {
       followTimer = undefined;
-      void gate.up().then(() => {
-        const view = engine?.viewport();
-        if (alive && view) follow = { page: view.page, y: view.y, at: performance.now() };
-      });
+      void gate.up().then(followNow);
     }, FOLLOW_MS);
+  }
+
+  /** The panel scrolls to the page part in view. The pen is up. */
+  function followNow() {
+    const view = engine?.viewport();
+    if (alive && view) follow = { page: view.page, y: view.y, at: performance.now() };
   }
 
   // ----- pages and layout -----
@@ -1226,6 +1247,7 @@
         followDesk(shown);
         followPaper(shown);
         lastView = viewKey(shown);
+        if (panelState !== 'closed') followNow();
         stops.push(live.on('viewport', onViewport));
         if (first && loadedPages.pages.some((pg) => pg.id === first)) await loadInk(first);
         await gate.up();
