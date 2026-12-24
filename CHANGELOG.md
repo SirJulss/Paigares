@@ -104,3 +104,4 @@ Notable changes to Paigares, newest first. The format follows [Keep a Changelog]
 - Scrolling and zooming with two fingers at once no longer makes the page jump: it stays under your fingers and glides back to its place when you lift them.
 - The page rolls on after a swipe with your fingers or on the trackpad, and stops as soon as the pen or a finger touches the screen.
 - Correct where the reading is wrong: tap a word or a sign in the Typeset view, and "Edit LaTeX" opens with exactly that place selected; tap it twice to go straight there.
+- Paigares finds lines and formulas in a hand with small round letters too: it measures the height of the capitals instead of guessing it from the small letters. Fraction bars and underlines drawn quickly, short fractions beside an equals sign, results underlined twice and signs of two strokes stay in their line.

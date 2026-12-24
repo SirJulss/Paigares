@@ -11,6 +11,8 @@ const WORD_WIDTH: f64 = 3.5;
 /// From how many small letters on a run is a word. Capitals and digits make none: a number, a
 /// product of matrices.
 const WORD_LETTERS: usize = 4;
+/// A letter lower than this, in writing sizes, is a small one; digits are often lower than capitals.
+const SMALL: f64 = 0.75;
 /// Letters of one word stand closer together than this, in writing sizes.
 const LETTER_GAP: f64 = 0.4;
 
@@ -23,7 +25,7 @@ fn bracket(f: &Feat, s: f64) -> bool {
 /// Whether the line holds a word: a run of letters next to each other with nothing of a formula
 /// between them. `glyphs` are the line's, `signs` the strokes that are no letters. Names of
 /// functions are too short for one (ker, rang).
-pub fn has_word(glyphs: &[B], signs: &[B], s: f64) -> bool {
+pub fn has_word(glyphs: &[B], signs: &[B], base: Option<f64>, s: f64) -> bool {
     let mut line: Vec<B> = glyphs.to_vec();
     line.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[2].total_cmp(&b[2])));
     let (mut n, mut small, mut from, mut to) = (0, 0, 0.0, f64::MIN);
@@ -43,11 +45,17 @@ pub fn has_word(glyphs: &[B], signs: &[B], s: f64) -> bool {
         if is_flat(g) || h(g) < 0.35 * s {
             continue;
         }
+        // An index or an exponent ends the run of letters.
+        let off = |y: f64| g[3] > y + 0.35 * s || g[3] < y - 0.5 * s;
+        if h(g) < SMALL * s && base.is_some_and(off) {
+            n = 0;
+            continue;
+        }
         if n == 0 || g[0] - to > LETTER_GAP * s {
             (n, small, from, to) = (0, 0, g[0], g[2]);
         }
         n += 1;
-        small += usize::from(h(g) < 0.8 * s);
+        small += usize::from(h(g) < SMALL * s);
         to = to.max(g[2]);
         if small >= WORD_LETTERS || to - from >= WORD_WIDTH * s {
             return true;

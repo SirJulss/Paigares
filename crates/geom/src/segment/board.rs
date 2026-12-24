@@ -127,21 +127,28 @@ fn lowest_cluster(mut hs: Vec<f64>, need: usize) -> Option<f64> {
     Some(hs[n / 4])
 }
 
-/// A capital or a digit of an upright hand is about 1.6 times as tall as its small letters.
+/// A capital or a digit is at least this many times as tall as the small letters: about 1.6 in
+/// an upright hand.
 pub const CAPITAL_PER_SMALL: f64 = 1.6;
+/// In a hand with small round letters it is up to this many times as tall.
+const CAPITAL_PER_SMALL_MAX: f64 = 2.2;
 /// From this many glyphs on, the small letters of a piece of writing form a cluster.
 const CLUSTER_MIN: usize = 20;
 
-/// The height of a capital or a digit of the writing in `boxes`, from its small letters: the
+/// The heights of a capital or a digit and of a small letter of the writing in `boxes`. The
 /// lowest cluster of glyph heights (within a quarter of each other) that holds a fifth of the
-/// glyphs is the small letters, and a capital is [`CAPITAL_PER_SMALL`] times their median.
-/// Unlike the median glyph this does not depend on how many tall letters a text has. Writing
-/// with hardly a letter above that cluster is capitals and digits alone (a page of formulas),
-/// and the cluster's upper end is their height; brackets and other narrow strokes over it are
-/// no letters. Marks do not count (what is under 0.3 of the median: dots, commas, accents).
-/// Under [`CLUSTER_MIN`] glyphs (the first line on a page) there are no clusters to speak of,
-/// and the upper quartile stands for the capitals. `None` below three glyphs. Not clamped.
-pub fn capital_height(boxes: &[B], dot: f64) -> Option<f64> {
+/// glyphs is the small letters, and their median is their height. The upper quartile of the
+/// wider glyphs over it is the capitals, kept between [`CAPITAL_PER_SMALL`] and
+/// [`CAPITAL_PER_SMALL_MAX`] times a small letter. Unlike the median glyph this hardly depends
+/// on how many tall letters a text has. Writing with hardly a letter above that cluster is
+/// capitals and digits alone (a page of formulas), and the cluster's upper end is their height;
+/// brackets and other narrow strokes over it are no letters. Marks do not count (what is under
+/// 0.3 of the median: dots, commas, accents). Under [`CLUSTER_MIN`] glyphs (the first line on a
+/// page) there are no clusters to speak of, and the upper quartile stands for the capitals.
+/// Without a cluster of small letters theirs is the height an upright hand with such capitals
+/// has. `None` below three glyphs. Not clamped.
+pub fn letter_heights(boxes: &[B], dot: f64) -> Option<(f64, f64)> {
+    let upright = |capital: f64| (capital, capital / CAPITAL_PER_SMALL);
     let mut gs: Vec<B> = glyph_boxes(boxes)
         .into_iter()
         .filter(|&g| !is_dot(g, dot) && !is_flat(g))
@@ -155,7 +162,7 @@ pub fn capital_height(boxes: &[B], dot: f64) -> Option<f64> {
     gs.retain(|g| height(g) >= 0.3 * mid);
     let n = gs.len();
     if n < CLUSTER_MIN {
-        return Some(height(&gs[n * 3 / 4]));
+        return Some(upright(height(&gs[n * 3 / 4])));
     }
     let wide = |g: &&B| g[2] - g[0] >= 0.4 * height(g);
     let need = MIN_GLYPHS.max(n.div_ceil(5));
@@ -167,11 +174,14 @@ pub fn capital_height(boxes: &[B], dot: f64) -> Option<f64> {
             break;
         }
     }
-    let over = gs[hi..].iter().filter(wide).count();
-    Some(if over >= 2.max(n.div_ceil(10)) {
-        CAPITAL_PER_SMALL * height(&gs[(lo + hi) / 2])
+    let over: Vec<f64> = gs[hi..].iter().filter(wide).map(height).collect();
+    Some(if over.len() >= 2.max(n.div_ceil(10)) {
+        let small = height(&gs[(lo + hi) / 2]);
+        let capital = over[over.len() * 3 / 4];
+        let most = CAPITAL_PER_SMALL_MAX * small;
+        (capital.clamp(CAPITAL_PER_SMALL * small, most), small)
     } else {
-        height(&gs[hi - 1 - (hi - 1 - lo) / 10])
+        upright(height(&gs[hi - 1 - (hi - 1 - lo) / 10]))
     })
 }
 
@@ -331,14 +341,15 @@ mod tests {
             .map(|i| if i % 3 == 0 { 12.0 } else { 19.0 })
             .collect();
         for heights in [few, many] {
-            let s = capital_height(&line(&heights), 4.0).unwrap();
+            let (s, _) = letter_heights(&line(&heights), 4.0).unwrap();
             assert!((s - 19.2).abs() < 0.01, "{s}");
         }
         // Twice the size, twice the height.
         let double: Vec<f64> = (0..30)
             .map(|i| if i % 3 == 0 { 38.0 } else { 24.0 })
             .collect();
-        assert!((capital_height(&line(&double), 4.0).unwrap() - 38.4).abs() < 0.01);
+        let (s, _) = letter_heights(&line(&double), 4.0).unwrap();
+        assert!((s - 38.4).abs() < 0.01, "{s}");
     }
 
     #[test]
@@ -354,9 +365,10 @@ mod tests {
             let x = 1000.0 + f64::from(k) * 20.0;
             boxes.push([x, 60.0, x + 6.0, 94.0]);
         }
-        let s = capital_height(&boxes, 4.0).unwrap();
+        let (s, small) = letter_heights(&boxes, 4.0).unwrap();
         assert!((20.0..=22.0).contains(&s), "{s}");
-        assert_eq!(capital_height(&boxes[..2], 4.0), None, "too few glyphs");
+        assert!((s / small - CAPITAL_PER_SMALL).abs() < 0.01, "{small}");
+        assert_eq!(letter_heights(&boxes[..2], 4.0), None, "too few glyphs");
     }
 
     #[test]
