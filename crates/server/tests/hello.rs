@@ -79,7 +79,7 @@ async fn hello_describes_the_server() {
     assert_eq!(hello.min_client, paigares_server::MIN_CLIENT);
     assert_eq!(hello.instance, INSTANCE);
     assert_eq!(hello.name, "Heimserver");
-    assert_eq!(hello.kernel, 2);
+    assert_eq!(hello.kernel, 3);
     assert_eq!(hello.auth, [AuthMethod::Token, AuthMethod::Pairing]);
     assert!(
         (before..=after).contains(&hello.time),

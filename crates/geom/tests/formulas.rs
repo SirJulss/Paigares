@@ -7,8 +7,8 @@ mod synth;
 use std::collections::BTreeSet;
 
 use paigares_geom::KERNEL;
-use paigares_geom::segment::{Block, segment};
-use paigares_ink::geom::P2;
+use paigares_geom::segment::{Block, segment, writing_size};
+use paigares_ink::geom::{P2, Rect};
 use paigares_model::{BlockType, StrokeId};
 use synth::{Stroke, views};
 
@@ -99,8 +99,49 @@ impl Page {
         bottom
     }
 
+    /// Places an item with its baseline (the median bottom of its strokes of letter height) at
+    /// `base`, as on a ruled page.
+    fn put_on(&mut self, it: &Item, x: f64, base: f64, scale: f64) {
+        let mut bottoms: Vec<f64> = it
+            .strokes
+            .iter()
+            .map(|s| {
+                let ys = s.iter().map(|p| p.y);
+                (
+                    ys.clone().fold(f64::MAX, f64::min),
+                    ys.fold(f64::MIN, f64::max),
+                )
+            })
+            .filter(|(top, bottom)| bottom - top >= 6.0)
+            .map(|(_, bottom)| bottom)
+            .collect();
+        bottoms.sort_by(f64::total_cmp);
+        let line = bottoms[bottoms.len() / 2];
+        self.put(it, x, base - line * scale, scale);
+    }
+
     fn cut(&self) -> Vec<Block> {
         segment(&views(&self.strokes), KERNEL)
+    }
+
+    /// The page's writing size.
+    fn size(&self) -> f64 {
+        let boxes: Vec<Rect> = self
+            .strokes
+            .iter()
+            .map(|s| {
+                let fold = |f: fn(f64, f64) -> f64, of: fn(&P2) -> f64, from: f64| {
+                    s.pts.iter().map(of).fold(from, f)
+                };
+                Rect {
+                    x0: fold(f64::min, |p| p.x, f64::MAX),
+                    y0: fold(f64::min, |p| p.y, f64::MAX),
+                    x1: fold(f64::max, |p| p.x, f64::MIN),
+                    y1: fold(f64::max, |p| p.y, f64::MIN),
+                }
+            })
+            .collect();
+        writing_size(&boxes)
     }
 }
 
@@ -285,6 +326,105 @@ fn a_tail_into_the_next_line_does_not_merge_the_lines() {
     assert!(blocks.len() >= 40, "{} blocks", blocks.len());
 }
 
+/// Regression (issue 126): a letter with a long tail took the first word of the next line into
+/// its block (8 mixed blocks of 40 lines with kernels 1 and 2). A stroke now goes to the line
+/// whose letters it stands among, so every line is a block of its own, also where the tails
+/// reach deep into the next line.
+#[test]
+fn a_tail_into_the_next_line_leaves_that_line_whole() {
+    let fonts = synth::Fonts::load();
+    for pitch in [70.0, 58.0] {
+        let mut pen = synth::Pen::new(&fonts, 19);
+        let mut lines: Vec<BTreeSet<StrokeId>> = Vec::new();
+        for n in 0..40 {
+            let from = pen.strokes.len();
+            pen.text(
+                &format!("Zeile {n} hier"),
+                60.0,
+                60.0 + pitch * f64::from(n),
+                synth::T,
+            );
+            lines.push(pen.strokes[from..].iter().map(Stroke::id).collect());
+        }
+        let blocks = segment(&views(&pen.strokes), KERNEL);
+        assert_eq!(blocks.len(), 40, "pitch {pitch}");
+        for (n, line) in lines.iter().enumerate() {
+            let block = blocks
+                .iter()
+                .find(|b| line.contains(&b.strokes[0]))
+                .expect("a block");
+            let got: BTreeSet<StrokeId> = block.strokes.iter().copied().collect();
+            assert_eq!(&got, line, "line {n} at pitch {pitch}");
+        }
+    }
+}
+
+/// Regression (issue 126): lines of text closer than about two writing sizes became one block,
+/// and the writing size itself was never under 20 units, so small writing counted as close. The
+/// eight text lines of the fixture, upright print with small letters of 2, 2.5 and 4 mm, on the
+/// baselines of squared paper (5 mm, 23.8 units), of ruled paper (8 mm, 38 units) and of two
+/// squares: down to a pitch of twice the height of the small letters every line is one block.
+#[test]
+fn lines_on_squared_and_ruled_paper_are_one_block_each() {
+    let all = items();
+    let texts: Vec<&Item> = all.iter().filter(|i| !i.formula).collect();
+    for (scale, pitch) in [
+        (0.79, 23.8),
+        (1.0, 23.8),
+        (1.0, 38.0),
+        (1.59, 38.0),
+        (1.59, 47.6),
+    ] {
+        let mut page = Page::default();
+        for (n, text) in texts.iter().enumerate() {
+            page.put_on(text, 60.0, 100.0 + pitch * n as f64, scale);
+        }
+        let blocks = page.cut();
+        assert_eq!(blocks.len(), texts.len(), "scale {scale}, pitch {pitch}");
+        for k in 0..texts.len() {
+            assert!(
+                one_block(&page, &blocks, k),
+                "line {k} at scale {scale}, pitch {pitch}"
+            );
+            assert_eq!(
+                blocks_of(&page, &blocks, k)[0].block_type,
+                BlockType::Paragraph,
+                "line {k} at scale {scale}, pitch {pitch}"
+            );
+        }
+    }
+}
+
+/// The writing size is the height of a capital, whatever the size of the writing and whatever
+/// the page holds: text (small letters of 12 units at scale 1, so about 20), text with a formula,
+/// or formulas alone, whose capitals and digits are 20 units tall. With kernel 2 it was the
+/// median glyph and never under 20: 20 for text at any small size, and the height of the small
+/// letters (a capital then 1.6 writing sizes) for larger writing.
+#[test]
+fn the_writing_size_is_the_height_of_a_capital() {
+    let all = items();
+    let texts: Vec<&Item> = all.iter().filter(|i| !i.formula).collect();
+    for scale in [0.7, 1.0, 1.6] {
+        let mut text = Page::default();
+        for (n, t) in texts.iter().enumerate() {
+            text.put_on(t, 60.0, (100.0 + RULING * n as f64) * scale, scale);
+        }
+        let mixed = lecture_page(&all, item(&all, "F073"), 0, NO_LINE_LEFT, scale);
+        let mut formulas = Page::default();
+        let mut y = 60.0 * scale;
+        for id in ["F003", "F005", "F007", "F012", "F029", "F033"] {
+            y = formulas.put(item(&all, id), 160.0 * scale, y, scale) + RULING * scale;
+        }
+        for (what, page) in [("text", &text), ("mixed", &mixed), ("formulas", &formulas)] {
+            let s = page.size();
+            assert!(
+                (s - 20.0 * scale).abs() <= 3.0 * scale,
+                "{what} at scale {scale}: {s}"
+            );
+        }
+    }
+}
+
 /// A line drawn under a line of text stays its underline when the next line follows closely: it
 /// is no overline of that line and no fraction bar between the two.
 #[test]
@@ -340,30 +480,23 @@ fn count(all: &[Item], gap: Option<f64>, scale: f64) -> (usize, usize) {
 
 /// The count over the whole fixture, so a later change cannot lose a class of formula unseen.
 /// Kernel 1 cut 14 of the 80 formulas into pieces at the size they were written in (15 between
-/// text, where one text line in eight lost a dot to a block of its own). The limits for larger
-/// writing are what kernel 2 reaches, not a goal: there the page's writing size (the median
-/// glyph, mostly small letters) is small against capitals and digits, so a 0 counts as a drawn
-/// circle and near things as far.
+/// text, where one text line in eight lost a dot to a block of its own). Kernel 2 cut none at
+/// that size but 8 at 1.3 times and 26 at 1.6 times the size, where its writing size (the median
+/// glyph, mostly small letters) was small against capitals and digits. With kernel 3 the writing
+/// size is the height of a capital at any size, and none is cut from 0.7 to 1.6 times the size.
 #[test]
 fn the_golden_formulas_are_one_block_each() {
     let all = items();
     assert_eq!(all.iter().filter(|i| i.formula).count(), 80);
     let mut table = String::new();
     let mut failed = Vec::new();
-    for (scale, limit) in [
-        (0.7, 0),
-        (0.85, 0),
-        (1.0, 0),
-        (1.15, 2),
-        (1.3, 8),
-        (1.6, 26),
-    ] {
+    for scale in [0.7, 0.85, 1.0, 1.15, 1.3, 1.6] {
         for gap in [None, Some(NO_LINE_LEFT), Some(ONE_LINE_LEFT)] {
             let (formulas, texts) = count(&all, gap, scale);
             table.push_str(&format!(
                 "scale {scale} gap {gap:?}: {formulas} formulas, {texts} text lines\n"
             ));
-            if formulas > limit || texts > 0 {
+            if formulas > 0 || texts > 0 {
                 failed.push((scale, gap, formulas, texts));
             }
         }

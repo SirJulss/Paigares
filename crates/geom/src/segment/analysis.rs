@@ -655,17 +655,19 @@ fn group_lines(
     struct G {
         group: Group,
         ids: Vec<usize>,
-        bottoms: Vec<f64>,
+        /// Where the members of letter height (0.25 S to 2.5 S) stand: the middle of each one's
+        /// width and its bottom.
+        feet: Vec<Pt>,
         /// The baseline: the median bottom of the members of letter height, or the box's bottom.
         base: f64,
         /// The group's own glyph height where that is smaller than S, else S.
         size: f64,
     }
     let refresh = |g: &mut G| {
-        g.base = if g.bottoms.is_empty() {
+        g.base = if g.feet.is_empty() {
             g.group.bx[3]
         } else {
-            median(&g.bottoms)
+            median(&g.feet.iter().map(|p| p[1]).collect::<Vec<_>>())
         };
         let hs: Vec<f64> = g
             .ids
@@ -680,8 +682,8 @@ fn group_lines(
         let b = c.b(fi);
         g.ids.push(fi);
         g.group.bx = union(g.group.bx, b);
-        if h(b) <= 1.3 * s && h(b) >= 0.25 * s {
-            g.bottoms.push(b[3]);
+        if h(b) <= 2.5 * s && h(b) >= 0.25 * s {
+            g.feet.push([cen(b)[0], b[3]]);
         }
         if board::is_bar(b, s) || bars.contains(&fi) {
             g.group.bars.push(b);
@@ -692,26 +694,102 @@ fn group_lines(
     let mut groups: Vec<G> = Vec::new();
     // The groups as the joining rules see them, in step with `groups`.
     let mut plain: Vec<Group> = Vec::new();
+    // The baseline of a group near the span x0..x1: the median bottom of its members of letter
+    // height within 4 S of the span, or of the three nearest; `None` when it has none. A long
+    // line climbs or sinks by more than the distance to the next line, so its baseline is only
+    // known near a place.
+    let base_near = |g: &G, x0: f64, x1: f64| -> Option<f64> {
+        if g.feet.is_empty() {
+            return None;
+        }
+        let off = |p: &Pt| (x0 - p[0]).max(p[0] - x1).max(0.0);
+        let mut near: Vec<f64> = g
+            .feet
+            .iter()
+            .filter(|p| off(p) <= 4.0 * s)
+            .map(|p| p[1])
+            .collect();
+        if near.len() < 3 {
+            let mut by: Vec<&Pt> = g.feet.iter().collect();
+            by.sort_by(|p, q| off(p).total_cmp(&off(q)));
+            near = by.iter().take(3).map(|p| p[1]).collect();
+        }
+        Some(median(&near))
+    };
+    // How much of a stroke's height lies between `above` and `below` the baseline.
+    let share = |b: B, base: f64, above: f64, below: f64| -> f64 {
+        let part = (b[3].min(base + below * s) - b[1].max(base - above * s)).max(0.0);
+        if h(b) > 0.0 {
+            part / h(b)
+        } else if b[1] >= base - above * s && b[1] <= base + below * s {
+            1.0
+        } else {
+            0.0
+        }
+    };
     for fi in order {
         let b = c.b(fi);
-        let cy = cen(b)[1];
-        let targets: Vec<usize> = board::join_targets(&plain, b, s, bars.contains(&fi))
-            .into_iter()
-            .filter(|&t| {
-                let g = &groups[t];
-                if g.group
-                    .bars
-                    .iter()
-                    .any(|&bar| board::stroke_in_zone(board::bar_zone(bar, s), b))
-                {
-                    return true;
-                }
-                if g.bottoms.is_empty() {
-                    return true;
-                }
-                !(cy > g.base + 0.6 * s && b[1] > g.base - 0.1 * s)
-            })
+        // The groups in reach of the stroke, each with its baseline near the stroke; a group
+        // that holds the stroke by a fraction bar has none to ask.
+        let mut targets: Vec<(usize, Option<f64>)> =
+            board::join_targets(&plain, b, s, bars.contains(&fi))
+                .into_iter()
+                .filter_map(|t| {
+                    let g = &groups[t];
+                    if g.group
+                        .bars
+                        .iter()
+                        .any(|&bar| board::stroke_in_zone(board::bar_zone(bar, s), b))
+                    {
+                        return Some((t, None));
+                    }
+                    let Some(base) = base_near(g, b[0], b[2]) else {
+                        return Some((t, None));
+                    };
+                    // A stroke belongs to a line when half of it lies where the line's writing
+                    // does: from its raised parts 1.6 S over the baseline to its descenders.
+                    // What hangs lower is of the next line, even when a descender reaches it. A
+                    // mark (a dot, a short bar) under the baseline is a comma at most: lower
+                    // down it is the dot or the top bar of a letter of the next line.
+                    let mark = board::is_flat(b) || w(b).max(h(b)) <= 0.35 * s;
+                    let below = if mark { 0.12 } else { 0.3 };
+                    (share(b, base, 1.6, below) >= 0.5).then_some((t, Some(base)))
+                })
+                .collect();
+        // Lines closer than their letters are tall: a stroke in reach of two of them goes to the
+        // one whose letters it stands among, and does not make one group of both.
+        let lines: Vec<(usize, f64)> = targets
+            .iter()
+            .filter_map(|&(t, base)| Some((t, base?)))
             .collect();
+        let apart = lines
+            .iter()
+            .any(|&(_, p)| lines.iter().any(|&(_, q)| (p - q).abs() > 0.45 * s));
+        if apart {
+            // Among lines that hold it equally well a letter goes to the one it stands on. A
+            // mark goes to the one under it (the dot of an i, an accent), unless it sits on the
+            // upper one's baseline as a full stop does.
+            let mark = board::is_flat(b) || w(b).max(h(b)) <= 0.35 * s;
+            let fit = |base: f64| {
+                let stands = if mark && b[3] > base + 0.08 * s {
+                    f64::NEG_INFINITY
+                } else if mark {
+                    -(b[3] - base).max(0.0)
+                } else {
+                    -(b[3] - base).abs()
+                };
+                (share(b, base, 1.0, 0.3), stands)
+            };
+            let mut best = lines[0];
+            for &l in &lines[1..] {
+                let (p, q) = (fit(l.1), fit(best.1));
+                if p.0 > q.0 || p.0 == q.0 && p.1 > q.1 {
+                    best = l;
+                }
+            }
+            targets.retain(|&(_, base)| base.is_none_or(|v| (v - best.1).abs() <= 0.45 * s));
+        }
+        let targets: Vec<usize> = targets.into_iter().map(|(t, _)| t).collect();
         let Some((&first, rest)) = targets.split_first() else {
             let mut g = G {
                 group: Group {
@@ -719,7 +797,7 @@ fn group_lines(
                     bars: Vec::new(),
                 },
                 ids: Vec::new(),
-                bottoms: Vec::new(),
+                feet: Vec::new(),
                 base: 0.0,
                 size: s,
             };
@@ -738,7 +816,7 @@ fn group_lines(
             let g = &mut groups[first];
             g.ids.extend(o.ids);
             g.group.bars.extend(o.group.bars);
-            g.bottoms.extend(o.bottoms);
+            g.feet.extend(o.feet);
             g.group.bx = union(g.group.bx, o.group.bx);
         }
         add_to(&mut groups[first], fi);
@@ -753,7 +831,7 @@ fn group_lines(
         let o = groups.remove(j);
         let g = &mut groups[if j < i { i - 1 } else { i }];
         g.ids.extend(o.ids);
-        g.bottoms.extend(o.bottoms);
+        g.feet.extend(o.feet);
         g.group.bars.extend(o.group.bars);
         g.group.bx = union(g.group.bx, o.group.bx);
         refresh(g);
@@ -783,7 +861,8 @@ fn group_lines(
     // mark of the line above it. Returns the host of group `i` among all groups, or only `only`.
     let host_of = |groups: &[G], i: usize, only: Option<usize>, merged: bool| -> Option<usize> {
         let gb = groups[i].group.bx;
-        if h(gb) > 0.8 * s || w(gb) > 2.0 * s {
+        // A limit under a sum sign may be a little wider than a mark of a line.
+        if h(gb) > 0.8 * s || w(gb) > 2.5 * s {
             return None;
         }
         let reach = [gb[0] - 0.3 * s, gb[1], gb[2] + 0.3 * s, gb[3]];
@@ -834,14 +913,33 @@ fn group_lines(
         }
         best.map(|(_, j)| j)
     };
-    // Groups on one baseline and close together are one line.
+    // The part of a group near the span x0..x1: the box of its members within 3 S of it.
+    let part_near = |g: &G, x0: f64, x1: f64| -> Option<B> {
+        let near: Vec<B> = g
+            .ids
+            .iter()
+            .map(|&fi| c.b(fi))
+            .filter(|k| k[2] >= x0 - 3.0 * s && k[0] <= x1 + 3.0 * s)
+            .collect();
+        (!near.is_empty()).then(|| union_all(near))
+    };
+    // Groups on one baseline and close together are one line. Where they face each other, that
+    // is: over its whole length a line may climb through the heights of its neighbours.
     let one_line = |a: &G, b: &G| -> bool {
-        let (ab, bb) = (a.group.bx, b.group.bx);
-        let gap = -ov_x(ab, bb);
-        if ov_y(ab, bb) <= 0.0 || gap > 3.0 * s {
+        let gap = -ov_x(a.group.bx, b.group.bx);
+        if ov_y(a.group.bx, b.group.bx) <= 0.0 || gap > 3.0 * s {
             return false;
         }
-        let same_base = (a.base - b.base).abs() <= 0.45 * s;
+        let (ax, bx) = (a.group.bx, b.group.bx);
+        let (Some(ab), Some(bb)) = (part_near(a, bx[0], bx[2]), part_near(b, ax[0], ax[2])) else {
+            return false;
+        };
+        if ov_y(ab, bb) <= 0.0 {
+            return false;
+        }
+        let base_a = base_near(a, bb[0], bb[2]).unwrap_or(ab[3]);
+        let base_b = base_near(b, ab[0], ab[2]).unwrap_or(bb[3]);
+        let same_base = (base_a - base_b).abs() <= 0.45 * s;
         let level = (cen(ab)[1] - cen(bb)[1]).abs() <= 0.5 * s;
         let small_inside = (h(bb) <= 0.6 * s || h(ab) <= 0.6 * s) && level;
         // Two groups close together of which one lies mostly within the height of the other are
@@ -853,7 +951,7 @@ fn group_lines(
         let side_by_side = h(ab).min(h(bb)) > 0.6 * s
             && ov_y(ab, bb) >= 0.6 * h(ab).min(h(bb))
             && gap <= 1.5 * s
-            && (past(ab, bb) && past(bb, ab) || ov_y(ab, bb) >= 0.6 * h(ab).max(h(bb)));
+            && (past(ax, bx) && past(bx, ax) || ov_y(ab, bb) >= 0.6 * h(ab).max(h(bb)));
         same_base || small_inside || side_by_side
     };
     // Both loops below do what a fresh start after every merge would do, the first pair in
@@ -930,6 +1028,23 @@ pub fn writing_size_of(boxes: &[B], fallback: f64) -> f64 {
         .filter(|&b| w(b).max(h(b)) <= 3.0 * s0)
         .collect();
     board::writing_size(&small, s0, 4.0)
+}
+
+/// The writing size of a page stays within these bounds, in page units (2 mm to 38 mm).
+const PAGE_SIZE_MIN: f64 = 10.0;
+const PAGE_SIZE_MAX: f64 = 180.0;
+
+/// The writing size S of a page from its strokes in writing order: the height of a capital or a
+/// digit ([`board::capital_height`]), taken without strokes three times the median glyph (table
+/// lines, circles and arrows). `None` when there are fewer than three glyphs.
+pub fn page_size_of(boxes: &[B]) -> Option<f64> {
+    let mid = board::median_glyph(boxes, 4.0)?;
+    let writing: Vec<B> = boxes
+        .iter()
+        .copied()
+        .filter(|&b| w(b).max(h(b)) <= 3.0 * mid)
+        .collect();
+    Some(board::capital_height(&writing, 4.0)?.clamp(PAGE_SIZE_MIN, PAGE_SIZE_MAX))
 }
 
 /// What one band holds.
@@ -1463,19 +1578,22 @@ pub fn analyze_band(feats: &mut [Feat], s: f64) -> BandResult {
         } else if is_flat_glyph {
             continue;
         }
+        // A stroke about as tall as the writing beside it (a p beside an a, a d beside a K) is a
+        // letter or a digit, also in a heading written larger than the page: a closed one with
+        // nothing in it is no drawn circle, a long curved one no line of a drawing.
+        let beside_writing = || {
+            glyph_pool.iter().any(|&g| {
+                let x = gb(g);
+                g != f
+                    && !board::is_flat(x)
+                    && h(x) >= 0.35 * h(b)
+                    && h(x) <= 2.5 * h(b)
+                    && ov_y(x, b) >= 0.3 * h(x).min(h(b))
+                    && -ov_x(x, b) <= 2.5 * s
+            })
+        };
         if c.f[f].closed.is_some() {
-            // A closed stroke with nothing in it, as tall as the writing beside it, is a letter
-            // or a digit (O, D, 0) of a hand that writes them larger than its small letters.
-            let letter = inside_n == 0
-                && glyph_pool.iter().any(|&g| {
-                    let x = gb(g);
-                    g != f
-                        && !board::is_flat(x)
-                        && h(x) >= 0.6 * h(b)
-                        && h(x) <= 1.7 * h(b)
-                        && ov_y(x, b) >= 0.5 * h(x).min(h(b))
-                        && -ov_x(x, b) <= 2.5 * s
-                });
+            let letter = inside_n == 0 && beside_writing();
             if letter {
                 glyph_pool.push(f);
                 glyph_pool.extend(heads(f));
@@ -1506,6 +1624,7 @@ pub fn analyze_band(feats: &mut [Feat], s: f64) -> BandResult {
         if (vertical && h(b) <= 5.0 * s && (flank(&side_l) || flank(&side_r)))
             || (flat && w(b) <= 7.0 * s && near(&glyph_pool, &side_l) && near(&glyph_pool, &side_r))
             || (inside_n >= 2 && h(b) <= 2.2 * s)
+            || (!is_straight(&c.f[f], s) && h(b) <= 5.0 * s && beside_writing())
         {
             glyph_pool.push(f);
             glyph_pool.extend(heads(f));
@@ -1666,7 +1785,9 @@ fn text_lines(
     let s = c.s;
     struct L {
         line: TextLine,
+        /// The line's median glyph height and the height of its small letters.
         size: f64,
+        small: f64,
         frame: Option<usize>,
     }
     let mut ls: Vec<L> = lines
@@ -1674,7 +1795,9 @@ fn text_lines(
         .map(|l| {
             let boxes: Vec<B> = l.ids.iter().map(|&fi| c.b(fi)).collect();
             // A line of one or two glyphs (a word in joined-up writing) has the page's size.
-            let size = writing_size_of(&boxes, s);
+            let size = board::median_glyph(&boxes, 4.0).unwrap_or(s);
+            let small =
+                board::small_letters_of_line(&boxes, 4.0).unwrap_or(s / board::CAPITAL_PER_SMALL);
             let mut sorted = l.ids.clone();
             sorted.sort_by(|&a, &b| c.b(a)[0].total_cmp(&c.b(b)[0]));
             let mut bullet = None;
@@ -1715,24 +1838,28 @@ fn text_lines(
                     bx: l.bx,
                 },
                 size,
+                small,
                 frame,
             }
         })
         .collect();
     ls.sort_by(|a, b| a.line.bx[1].total_cmp(&b.line.bx[1]));
     // "Big" is relative to the other lines: a heading is written clearly larger than the text
-    // around it.
+    // around it. Its median glyph says so, and its small letters must agree: the median alone
+    // falls among the small or the tall letters as the text has them, so a line with many long
+    // letters would be a heading beside lines of small ones.
     let sizes: Vec<f64> = ls.iter().map(|l| l.size).collect();
     let typical = median(&sizes);
     let n = ls.len();
     for l in &mut ls {
         // A line alone in its band (a heading with blank space under it) is compared with the
         // page.
-        let big = if n > 1 {
-            l.size >= 1.4 * typical && l.size >= 1.3 * s
-        } else {
-            l.size >= 1.4 * s
-        };
+        let big = l.small >= 1.3 * s / board::CAPITAL_PER_SMALL
+            && if n > 1 {
+                l.size >= 1.4 * typical && l.size >= 1.3 * s
+            } else {
+                l.size >= 1.4 * s
+            };
         l.line.large_only = big && !l.line.heading;
         l.line.heading = l.line.heading || big;
     }
