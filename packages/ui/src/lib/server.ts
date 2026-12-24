@@ -55,6 +55,8 @@ export function pairFailure(
       return { at: 'address', text: m.error_pair_address(), retry: false };
     case 'error.pair_https':
       return { at: 'address', text: m.error_pair_https(), retry: false };
+    case 'error.pair_link':
+      return { at: 'address', text: m.error_pair_link(), retry: false };
     case 'error.pair_code_malformed':
       return { at: 'code', text: m.error_pair_code_length(), retry: false };
     case 'error.pair_code_invalid': {

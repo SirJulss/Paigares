@@ -3249,9 +3249,9 @@ export type SectionTrash = {
 /**
  * Query: asks the home server at an address who it is (`GET /api/v1/hello`), before pairing.
  * Changes nothing. Errors: `error.pair_address` (not an address), `error.pair_https` (plain
- * HTTP to an address that is not loopback; no request was made), `error.pair_certificate`
- * (TLS without a fingerprint), `error.pair_fingerprint` (another certificate),
- * `error.pair_unreachable`, `error.pair_version_app` and `error.pair_version_server`.
+ * HTTP to an address that is not loopback; no request was made), `error.pair_link` (plain
+ * HTTP beside a fingerprint; no request was made), `error.pair_certificate` (TLS without a
+ * fingerprint), `error.pair_fingerprint` (another certificate), `error.pair_unreachable`, `error.pair_version_app` and `error.pair_version_server`.
  */
 export type ServerCheck = {
   /**
