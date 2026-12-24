@@ -1232,7 +1232,8 @@ export type Frequency = 'M' | 'L' | 'W' | 'R';
  */
 export type Gestures = {
   /**
-   * Two-finger tap undoes, three-finger tap redoes.
+   * Two-finger tap undoes, three-finger tap redoes. Off until the person switches it on: a
+   * palm that settles on the screen can look like the tap (UX-2FTAP).
    */
   two_finger_undo: boolean;
   /**
