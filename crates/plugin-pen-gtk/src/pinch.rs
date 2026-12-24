@@ -59,20 +59,20 @@ pub(crate) fn keep_page_size(view: &gtk::Widget) -> bool {
     gesture.is_some()
 }
 
-/// What this event adds: the scale it reports counts from the start of the pinch.
+/// What this event adds: the scale it reports counts from the start of the pinch. Only an update
+/// carries one. On Wayland the end of every pinch says 1 (GDK's `gesture_pinch_end`), which would
+/// take the whole zoom back.
 fn step(scale: &Cell<f64>, pinch: &gdk::EventTouchpadPinch) -> (f64, (f64, f64)) {
-    let now = pinch.scale();
-    // The first event of a pinch says 1; the last one repeats the scale before it.
-    let last = if phase(pinch) == gdk::ffi::GDK_TOUCHPAD_GESTURE_PHASE_BEGIN {
-        1.0
-    } else {
-        scale.get()
-    };
-    if !(now.is_finite() && now > 0.0) {
-        return (1.0, (0.0, 0.0));
+    const NOTHING: (f64, (f64, f64)) = (1.0, (0.0, 0.0));
+    if phase(pinch) != gdk::ffi::GDK_TOUCHPAD_GESTURE_PHASE_UPDATE {
+        scale.set(1.0);
+        return NOTHING;
     }
-    scale.set(now);
-    (now / last, pinch.delta())
+    let now = pinch.scale();
+    if !(now.is_finite() && now > 0.0) {
+        return NOTHING;
+    }
+    (now / scale.replace(now), pinch.delta())
 }
 
 /// CSS px of a wheel event per unit of a scroll event, across and down. WebKitGTK takes 40 for a

@@ -537,6 +537,47 @@ describe('palm rejection (plan, "Handfläche")', () => {
     expect(got.splice(0)).toEqual(['click mouse']);
   });
 
+  it('pen, mouse and keyboard work a panel on which the writing hand rests', () => {
+    const { controller } = setup({ penSeen: true });
+    const listeners = new Map<string, (e: Event) => void>();
+    const root = {
+      addEventListener: (type: string, fn: (e: Event) => void) => listeners.set(type, fn),
+      removeEventListener: () => {},
+    } as unknown as HTMLElement;
+    guardTouches(root, controller);
+    const passes = (type: string, pointerType: string, x: number, time: number) => {
+      let stopped = false;
+      listeners.get(type)?.({
+        type,
+        pointerType,
+        pointerId: pointerType === 'touch' ? 9 : 1,
+        clientX: x,
+        clientY: 460,
+        timeStamp: time,
+        preventDefault: () => {},
+        stopImmediatePropagation: () => (stopped = true),
+      } as unknown as Event);
+      return !stopped;
+    };
+    controller.batch(pen('hover', 600, 400, 0));
+    expect(passes('pointerdown', 'touch', 650, 100)).toBe(false);
+    controller.batch(pen('hover', 600, 400, 900));
+    for (const time of [1000, 3000, 9000]) {
+      for (const type of ['pointerdown', 'pointerup', 'click']) {
+        expect(passes(type, 'pen', 600, time)).toBe(true);
+        // WebKitGTK reports the pen as a mouse, where its tip is.
+        expect(passes(type, 'mouse', 600, time)).toBe(true);
+        // What it makes of the hand comes where the hand lies.
+        expect(passes(type, 'mouse', 652, time)).toBe(false);
+      }
+      expect(passes('click', '', 650, time)).toBe(true);
+    }
+    // The hand slides and lifts elsewhere.
+    expect(passes('pointerup', 'touch', 720, 9500)).toBe(false);
+    expect(passes('click', 'mouse', 720, 9502)).toBe(false);
+    expect(passes('click', 'mouse', 600, 9510)).toBe(true);
+  });
+
   it('contacts over 35 px never count', () => {
     const { controller, take } = setup();
     controller.batch(touch('down', 5, 300, 300, 0, 36));
