@@ -78,7 +78,14 @@ fn exports_do_not_add_up_in_memory() {
     export(2);
     let before = resident();
     let written: usize = (3..7).map(export).sum();
-    let grown = resident().saturating_sub(before);
+    // Now and then the allocator holds on to one export's pages until the next one: the least of
+    // three looks counts. Exports that add up would show in every one of them.
+    let mut least = resident();
+    for seed in 7..9 {
+        export(seed);
+        least = least.min(resident());
+    }
+    let grown = least.saturating_sub(before);
     eprintln!("four exports of {written} bytes together: resident size grew by {grown} bytes");
     assert!(written > 30 << 20, "too small to show anything: {written}");
     assert!(grown < written / 2, "grew by {grown} of {written} bytes");
