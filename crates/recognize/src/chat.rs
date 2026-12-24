@@ -8,7 +8,7 @@ use paigares_model::{Lang, RegionKind};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::cleanup::{clean_latex, clean_reading, plain_commands, tidy_spacing};
+use crate::cleanup::{clean_latex, clean_reading, has_empty_formula, plain_commands, tidy_spacing};
 use crate::http::{self, Endpoint, HttpError, Request, SseLines};
 use crate::manifest::PromptSet;
 use crate::{Alt, CropJob, Reading, RecError, token_cap};
@@ -433,13 +433,19 @@ pub fn interpret(
             *last = (*last).min(CONFIDENCE_THRESHOLD - 1);
         }
     }
-    Ok(Reading {
+    let mut reading = Reading {
         text,
         conf,
         token_conf,
         alts,
         ms: reply.model_ms.unwrap_or(ms),
-    })
+    };
+    if kind != RegionKind::Code && has_empty_formula(&reply.text) {
+        // The model saw a formula and could not read it; the cleanup took the empty `$ $` out,
+        // so the text reads on as if nothing stood there.
+        crate::guard::unsure(&mut reading);
+    }
+    Ok(reading)
 }
 
 /// [`interpret`] for the reply to `job`, followed by the check of the reading against the
@@ -727,6 +733,31 @@ mod tests {
                 interpret(&r, RegionKind::Line, false, 5),
                 Err(RecError::Unusable)
             );
+        }
+    }
+
+    /// Issue 110: a formula with nothing in it is no reading. Within a sentence the cleanup
+    /// takes it out; what is left says less than the ink and is unsure.
+    #[test]
+    fn a_formula_with_nothing_in_it_leaves_an_unsure_reading_or_none() {
+        let read = |text: &str| {
+            let r = reply(vec![tok(text, 0.99, &[])]);
+            interpret(&r, RegionKind::Line, false, 5)
+        };
+        for text in ["$ $", "$$", "$$ $$", r"$\quad$", r"\( \)"] {
+            assert_eq!(read(text), Err(RecError::Unusable), "{text}");
+        }
+        for text in [
+            "Sei $ $ eine Menge",
+            "Sei $$ eine Menge",
+            r"Sei \( \) eine Menge",
+        ] {
+            let reading = read(text).unwrap();
+            assert_eq!(reading.text, "Sei eine Menge");
+            assert!(is_uncertain(&reading), "{text}");
+        }
+        for text in ["Sei $M$ eine Menge", "$$x$$", r"5\$ und 7\$$x$", "$-$"] {
+            assert!(!is_uncertain(&read(text).unwrap()), "{text}");
         }
     }
 
