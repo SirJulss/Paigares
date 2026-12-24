@@ -167,7 +167,8 @@ impl FsBlobStore {
     pub fn part_finish(&self, owner: &str, hash: &Hash) -> Result<bool, StoreError> {
         let path = self.part_dir(owner)?.join(hash.to_string());
         let _one = self.parts.lock().unwrap_or_else(|e| e.into_inner());
-        let mut file = File::open(&path)?;
+        // Also for writing: Windows flushes only a file that is open for it.
+        let mut file = File::options().read(true).write(true).open(&path)?;
         let mut hasher = blake3::Hasher::new();
         let mut buf = vec![0u8; 64 * 1024];
         loop {
@@ -179,6 +180,7 @@ impl FsBlobStore {
             };
         }
         if Hash::from(hasher.finalize()) != *hash {
+            drop(file);
             fs::remove_file(&path)?;
             return Ok(false);
         }
