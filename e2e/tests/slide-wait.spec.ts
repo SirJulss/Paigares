@@ -88,6 +88,9 @@ for (const scheme of ['light', 'dark'] as const) {
     const corner = { x: place.x, y: place.y + 40, width: 1, height: 1 };
     const inside = { ...corner, x: place.x + 3 };
     expect(sum(await darkest(page, corner))).toBeLessThan(sum(await darkest(page, inside)) - 60);
+    // No rules under it: its place is not a page to write on. The hairline alone is there.
+    const across = { x: place.x + 3, y: place.y + 40, width: 400, height: 120 };
+    expect(await darkest(page, across)).toEqual([255, 253, 248]);
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/slide-wait-fetching-${scheme}.png` });
 
     // The pen writes on the page all the same (the pen comes through CDP: Chromium).

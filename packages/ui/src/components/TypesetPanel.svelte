@@ -59,13 +59,7 @@
   import { placeOf, type ActionContext } from '../actions/types';
   import { app } from '../lib/app.svelte';
   import { drafts } from '../lib/drafts.svelte';
-  import {
-    cannotReadHere,
-    errorText,
-    modelErrorText,
-    READER_PROGRAM,
-    readerProblemText,
-  } from '../lib/errors';
+  import { cannotReadHere, errorText, modelErrorText } from '../lib/errors';
   import { formatBytes, formatDate, sectionName } from '../lib/format';
   import type { Locale } from '../lib/locale';
   import { offeredAlts } from '../lib/render-tex';
@@ -1041,12 +1035,12 @@
             size: formatBytes(reader.size, locale),
           }),
         };
-      // Nothing to press: the panel looks for the program when it opens and when the person comes
-      // back to the window.
+      // What to install, and how the program failed, stand in Einstellungen. The panel looks for
+      // the program again when it opens and when the person comes back to the window.
       case 'no_runtime':
-        return { text: readerProblemText(reader), problem: true };
+        return { text: m.typeset_program_missing(), problem: true, action: 'typeset.settings' };
       case 'failing':
-        return { text: readerProblemText(reader), problem: true, action: 'reader.retry' };
+        return { text: m.typeset_program_failing(), problem: true, action: 'reader.retry' };
       case 'offline':
         return { text: m.typeset_server_offline() };
       default:
@@ -1181,14 +1175,9 @@
       role="status"
       aria-live={reader?.state === 'downloading' ? 'off' : undefined}
     >
-      {#if readerRow.problem}
-        <span class="sign"><Icon name="triangle-alert" size="menu" /></span>
-      {/if}
       <p>
-        <!-- The program's name stays in one piece. -->
-        {#each readerRow.text.split(READER_PROGRAM) as part, i (i)}
-          {#if i > 0}<span class="whole">{READER_PROGRAM}</span>{/if}{part}
-        {/each}
+        {#if readerRow.problem}<Icon name="triangle-alert" size="menu" />{/if}
+        <span>{readerRow.text}</span>
       </p>
       {#if manual && readerRow.action === 'reader.copyCommand'}<code>{manual}</code>{/if}
       {#if readerRow.action}
@@ -1391,29 +1380,35 @@
   }
 
   /* Something the person can mend: the warning fill and sign, the text in the text colour. The
-     button stands beside the text where there is room for both. */
+     button stands under the text, or beside it where there is room for both. */
   .status.problem {
+    --sign: calc(var(--size-icon-menu) + var(--space-12));
+
     display: flex;
     flex-wrap: wrap;
-    gap: var(--space-8) var(--space-12);
+    gap: var(--space-12) 0;
     align-items: center;
     background: var(--warning-soft);
   }
 
-  .problem .sign {
-    display: inline-flex;
-    align-self: flex-start;
-    color: var(--warning);
-  }
-
   .problem p {
-    flex: 1 1 calc(var(--space-48) * 4);
-    max-width: 65ch;
+    display: flex;
+    flex: 1 1 calc(var(--space-64) * 5);
+    gap: var(--space-12);
+    align-items: flex-start;
+    max-width: calc(65ch + var(--sign));
     text-wrap: pretty;
   }
 
-  .whole {
-    white-space: nowrap;
+  .problem p > :global(svg) {
+    color: var(--warning);
+  }
+
+  /* The strong border has less than 3:1 on this fill; the warning colour is held to it there in
+     every theme (`cargo xtask themes`). */
+  .problem > :global(.button) {
+    margin-inline-start: var(--sign);
+    border-color: var(--warning);
   }
 
   /* The command wraps inside the row and can be selected, to take it into a terminal. */

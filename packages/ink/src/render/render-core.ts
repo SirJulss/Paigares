@@ -152,16 +152,22 @@ export class RenderCore {
       drawPaper(ctx, themeOf(page), this.#paper, page, job.x, job.y, job.scale, job.w, job.h);
       const image = job.picture ?? this.#backdrops.get(page.page);
       const at = page.backdrop;
-      if (image && at) {
+      if (at) {
         // The picture over the paper and under all ink, on whole device pixels.
         const x0 = Math.round(at.x * job.scale) - ox;
         const y0 = Math.round((page.top + at.y) * job.scale) - oy;
         const x1 = Math.round((at.x + at.w) * job.scale) - ox;
         const y1 = Math.round((page.top + at.y + at.h) * job.scale) - oy;
         if (x1 > 0 && y1 > 0 && x0 < job.w && y0 < job.h) {
-          ctx.imageSmoothingEnabled = true;
-          ctx.imageSmoothingQuality = 'high';
-          ctx.drawImage(image, x0, y0, x1 - x0, y1 - y0);
+          if (image) {
+            ctx.imageSmoothingEnabled = true;
+            ctx.imageSmoothingQuality = 'high';
+            ctx.drawImage(image, x0, y0, x1 - x0, y1 - y0);
+          } else {
+            // Until it is here its place is plain paper: rules say that one writes there.
+            ctx.fillStyle = themeOf(page).paper;
+            ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+          }
         }
       }
       drawEdge(ctx, themeOf(page), this.#paper, page, job.x, job.y, job.scale, job.w, job.h);

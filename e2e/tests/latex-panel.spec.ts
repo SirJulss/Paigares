@@ -9,6 +9,7 @@ import {
   core,
   dash,
   editorReady,
+  edgeInThemes,
   hold,
   mockOf,
   mutations,
@@ -1041,17 +1042,20 @@ test.describe('the reader and the states (criterion 12)', () => {
 
   // Issue 122: with the model there and its program missing or broken, the row said the same as
   // with "Aus".
-  test('the program that reads is missing: what to install, and it is found', async ({ page }) => {
+  test('the program that reads is missing: the way to what helps, and it is found', async ({
+    page,
+  }) => {
     await openLectureToCheck(page, 'mock=no-runtime');
     await openPanel(page);
     const row = panelOf(page).locator('[role="status"]');
-    await expect(row).toHaveText(
-      'Zum Lesen deiner Handschrift fehlt das Programm llama-server. Installiere es im PATH, dann ' +
-        'findet Paigares es von selbst. Oder starte Paigares mit PAIGARES_LLAMA_SERVER und dem ' +
-        'Pfad dazu.',
-    );
-    await expect(row.getByRole('button')).toHaveCount(0);
+    // What to install stands in Einstellungen, where there is room for it (settings.spec.ts).
+    await expect(row.locator('p')).toHaveText('Zum Lesen deiner Handschrift fehlt ein Programm.');
     await expect(panelOf(page).locator('li[data-status="unread"] canvas').first()).toBeVisible();
+    await row.getByRole('button', { name: 'Einstellungen öffnen' }).click();
+    await expect(page.locator('#reading')).toBeFocused();
+    await expect(page.locator('.reader')).toContainText('fehlt das Programm llama-server.');
+    await page.goBack();
+    await expect(row).toBeVisible();
     // Installed in a terminal: back in the window, the panel asks and the row goes.
     await answer(page, 'reader.status', { state: 'ready', model: 'qwen3-vl-2b-q4', server: false });
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
@@ -1063,11 +1067,9 @@ test.describe('the reader and the states (criterion 12)', () => {
     await openPanel(page);
     const row = panelOf(page).locator('[role="status"]');
     await expect(row.locator('p')).toHaveText(
-      'Deine Handschrift wird nicht gelesen: Das Programm llama-server endet mit Code 127. Prüfe ' +
-        'es oder installiere es neu.',
+      'Deine Handschrift wird nicht gelesen, weil das Programm dafür nicht funktioniert. Den ' +
+        'Grund nennen die Einstellungen.',
     );
-    // Beauty round of 24 December 2026: the program's name never breaks over a line.
-    expect(await row.locator('.whole').evaluate((el) => el.getClientRects().length)).toBe(1);
     await expect(panelOf(page).locator('li[data-status="unread"] canvas').first()).toBeVisible();
     await row.getByRole('button', { name: 'Erneut versuchen' }).click();
     await expect(row).toHaveCount(0);
@@ -1076,7 +1078,44 @@ test.describe('the reader and the states (criterion 12)', () => {
     await expect(panelOf(page).locator('li[data-status="unread"]')).toHaveCount(0);
   });
 
-  // Beauty round of 24 December 2026: nobody installs a program on a PATH there, and the core
+  // Beauty round of 24 December 2026: the strong border had 2.7:1 on the warning fill, the button
+  // stood under the sign on phones, and the sign beside the middle of the first line.
+  for (const [width, height, beside] of [
+    [412, 915, false],
+    [1280, 800, false],
+    [1920, 1080, true],
+  ] as const) {
+    test(`the warning's sign, text and button share their edges at ${width} px`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height });
+      await openLectureToCheck(page, 'mock=reader-failing');
+      await openPanel(page);
+      const row = panelOf(page).locator('[role="status"]');
+      const button = row.getByRole('button', { name: 'Erneut versuchen' });
+      await expect(button).toBeVisible();
+      // In one moment: the panel may still slide in.
+      const { sign, text, press } = await row.evaluate((el) => {
+        const box = (selector: string) => {
+          const found = el.querySelector(selector);
+          if (!found) throw new Error(`no ${selector}`);
+          const { x, y, width } = found.getBoundingClientRect();
+          return { x, y, width };
+        };
+        return { sign: box('p > svg'), text: box('p > span'), press: box('button') };
+      });
+      expect(Math.abs(sign.y - text.y)).toBeLessThanOrEqual(1);
+      if (beside) expect(press.x).toBeGreaterThan(text.x + text.width);
+      else expect(Math.abs(press.x - text.x)).toBeLessThanOrEqual(1);
+      const edges = await edgeInThemes(page, button, row);
+      expect(Object.keys(edges)).toHaveLength(19);
+      for (const [theme, ratio] of Object.entries(edges)) {
+        expect(ratio, theme).toBeGreaterThanOrEqual(3);
+      }
+    });
+  }
+
+  // The same round: nobody installs a program on a PATH there, and the core
   // cannot load the model (`find_curl` in crates/recognize), so there is nothing to press.
   test.describe('on Android', () => {
     test.use({ userAgent: ANDROID });

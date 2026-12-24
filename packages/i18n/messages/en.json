@@ -128,7 +128,7 @@
   "block_uncertain": "uncertain",
   "block_unreadable": "This handwriting could not be read.",
   "board_photo_label": "Board photo {time}",
-  "close_unsaved_body": "Paigares keeps trying and closes once everything is saved. If you keep writing, the window stays open. If you close anyway, what you last wrote or changed is lost.",
+  "close_unsaved_body": "If you wait here, Paigares keeps trying and then closes by itself. If you close anyway, what you last wrote or changed is lost.",
   "close_unsaved_confirm": "Close anyway",
   "close_unsaved_stay": "Keep writing",
   "close_unsaved_title": [
@@ -576,8 +576,8 @@
   "size_small": "Small",
   "skip_to_page": "Skip to the page",
   "slide_wait_fetching": "Loading the slide from the home server.",
-  "slide_wait_missing": "This slide’s PDF isn’t on this device. Connect it to the home server to load it.",
-  "slide_wait_not_on_server": "The home server doesn’t have this slide’s PDF. Connect the device it was imported on.",
+  "slide_wait_missing": "This slide’s PDF isn’t on this device. Connect it to the home server in Settings.",
+  "slide_wait_not_on_server": "The home server doesn’t have this slide’s PDF. Connect the device it was imported on to the home server.",
   "status_at_risk": [
     {
       "declarations": ["input days", "local daysPlural = days: plural"],
@@ -724,6 +724,8 @@
       }
     }
   ],
+  "typeset_program_failing": "Your handwriting is not being read because the program for it isn’t working. Settings give the reason.",
+  "typeset_program_missing": "A program needed to read your handwriting is missing.",
   "typeset_server_offline": "The home server can’t be reached. The blocks will be read once it answers.",
   "typeset_title": "Typeset",
   "typeset_to_check": [

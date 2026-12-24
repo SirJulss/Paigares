@@ -56,8 +56,7 @@ export function modelErrorText(error: ApiError, locale: Locale): string {
  * are values of the messages and not words in them: in the UI's own words a server is always the
  * home server (glossary).
  */
-export const READER_PROGRAM = 'llama-server';
-const program = READER_PROGRAM;
+const program = 'llama-server';
 const variable = 'PAIGARES_LLAMA_SERVER';
 
 /**
@@ -70,13 +69,21 @@ export function cannotReadHere(reader: ReaderStatus | undefined): boolean {
 
 /**
  * The model is there, but the program that runs it is missing or keeps failing: what is wrong and
- * what to do. The same words in the Reinschrift panel and in Einstellungen.
+ * what to do. Only Einstellungen say this much; the Reinschrift panel leads there.
  */
 export function readerProblemText(
   reader: Extract<ReaderStatus, { state: 'no_runtime' | 'failing' }>,
 ): string {
   if (reader.state === 'no_runtime') return m.reader_no_runtime({ program, variable });
   return m.reader_failing({ reason: failureText(reader.reason) });
+}
+
+/** A text in pieces, the names one types (the program and its variable) apart from the prose. */
+export function readerTextParts(text: string): { text: string; name: boolean }[] {
+  return text
+    .split(new RegExp(`(${program}|${variable})`))
+    .filter((part) => part !== '')
+    .map((part) => ({ text: part, name: part === program || part === variable }));
 }
 
 function failureText(reason: ReaderFailure): string {
