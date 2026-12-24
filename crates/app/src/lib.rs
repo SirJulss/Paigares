@@ -16,6 +16,7 @@
 //! - a window's sessions and subscriptions end when the window closes or reloads;
 //! - a window asks its page before it closes, which keeps it while strokes are not saved
 //!   ([`closing`]);
+//! - a page whose process has ended (a crash of the web engine) is loaded again ([`recovery`]);
 //! - a file dropped on a window goes to the core as a grant ([`CoreHandle::grant_file`]); the
 //!   page gets a token, never reads a path;
 //! - the window shows the app's own pages only: every other navigation is refused
@@ -39,6 +40,8 @@
 
 #[cfg(desktop)]
 pub mod closing;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub mod recovery;
 
 use std::path::PathBuf;
 
@@ -432,6 +435,10 @@ pub fn run() {
     #[cfg(target_os = "macos")]
     {
         builder = closing::quit_asks(builder);
+    }
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        builder = recovery::watch(builder);
     }
     let result = with_commands(builder)
         .setup(move |app| {
