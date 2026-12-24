@@ -2656,7 +2656,8 @@ export type ReaderStatus =
       /**
        * Why the last download ended without the model, until the next one starts:
        * `error.model_network`, `error.model_space` (params `needed` and `free`, in bytes),
-       * `error.model_hash` or `error.model_write`. What was loaded so far stays, except
+       * `error.model_hash`, `error.model_busy` (another program is loading the same file)
+       * or `error.model_write`. What was loaded so far stays, except
        * after `error.model_hash`.
        */
       error?: ApiError | null;

@@ -226,6 +226,7 @@ impl Download {
             let error = match &e {
                 FetchError::Io(_) => failed(ErrorCode::Unavailable, "error.model_network"),
                 FetchError::Hash { .. } => failed(ErrorCode::Internal, "error.model_hash"),
+                FetchError::Busy(_) => failed(ErrorCode::Conflict, "error.model_busy"),
                 FetchError::Full(_) => no_space(
                     on_disk(&models, &source.spec),
                     (source.free)(data_dir).unwrap_or(0),

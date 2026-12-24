@@ -44,6 +44,8 @@ export function modelErrorText(error: ApiError, locale: Locale): string {
       return m.error_model_space({ needed: size('needed'), free: size('free') });
     case 'error.model_hash':
       return m.error_model_hash();
+    case 'error.model_busy':
+      return m.error_model_busy();
     case 'error.model_write':
       return m.error_model_write();
     default:

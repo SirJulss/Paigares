@@ -20,7 +20,7 @@ describe('modelErrorText', () => {
   });
 
   it('has a text of its own for every reason, and one for a reason it does not know', () => {
-    const keys = ['network', 'space', 'hash', 'write', 'other'];
+    const keys = ['network', 'space', 'hash', 'busy', 'write', 'other'];
     const texts = keys.map((k) => modelErrorText(error(`error.model_${k}`), 'de'));
     expect(new Set(texts).size).toBe(keys.length);
     expect(texts.join()).not.toContain('undefined');
