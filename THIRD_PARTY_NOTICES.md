@@ -96,6 +96,7 @@ Tauri's bundler puts the prebuilt `libgsttauriasset.so` into the Linux packages;
 The NOTICE file of the Typst repository, which its crates do not contain. It covers the whole repository, so it also names parts that are not in the app.
 
 - Licence: MIT, BSD-3-Clause, Apache-2.0 WITH LLVM-exception, LPPL-1.3c
+- Approved by the owner: LPPL for the translated words typst-library took from Babel and cleveref on 24.12.2026
 - Source: https://github.com/typst/typst/blob/v0.15.1/NOTICE
 - Texts: [25](#text-25), [26](#text-26)
 
@@ -104,6 +105,7 @@ The NOTICE file of the Typst repository, which its crates do not contain. It cov
 The German and English patterns of the hyph-utf8 project, which the crate `hypher` (through `typst-layout`) embeds. The published crate has 48 languages, among them Slovak under the GPL; our copy in `crates/hypher` leaves the others out. The text below holds the heads of the two pattern files with their authors and licences.
 
 - Licence: German: MIT; English: a permissive notice of its own (SPDX calls it FSFAP)
+- Approved by the owner: FSFAP for the English patterns on 24.12.2026
 - Goes to: `crates/hypher/tries`
 - Source: https://github.com/typst/hypher/tree/v0.1.8/patterns, https://github.com/hyphenation/tex-hyphen
 - Texts: [27](#text-27)
@@ -113,6 +115,7 @@ The German and English patterns of the hyph-utf8 project, which the crate `hyphe
 The crate `hayagriva` (through `typst-library`) embeds styles and locales of the Citation Style Language project, unmodified.
 
 - Licence: CC-BY-SA-3.0
+- Approved by the owner: CC-BY-SA-3.0 for these unmodified files on 24.12.2026
 - Source: https://github.com/citation-style-language/styles, https://github.com/citation-style-language/locales
 - Texts: [28](#text-28)
 
@@ -121,6 +124,7 @@ The crate `hayagriva` (through `typst-library`) embeds styles and locales of the
 The crate `two-face` embeds syntax definitions collected by the bat project, for the colours of code in the study PDF. The text below is the part on syntaxes of its own list of acknowledgements; its themes are not in the app.
 
 - Licence: by language: MIT, BSD-2-Clause, BSD-3-Clause, Apache-2.0, Unlicense, WTFPL and others
+- Approved by the owner: WTFPL, the Unlicense and the permissive terms of Sublime Text's default packages for these syntax definitions on 24.12.2026
 - Source: https://github.com/CosmicHorrorDev/two-face
 - Texts: [29](#text-29)
 
@@ -129,6 +133,7 @@ The crate `two-face` embeds syntax definitions collected by the bat project, for
 The program that runs the reading models. `.github/scripts/llama-server/build.sh` builds it, unmodified, from the commit that `models/manifest.toml` pins, and puts the text below next to the binaries as `LICENSES.txt`. The build stops when the text differs from the sources or when a new library appears there. Not compiled in: TLS (OpenSSL, BoringSSL, LibreSSL), OpenMP (libgomp), the web UI and `vendor/sheredom`. libstdc++ and libgcc come from the system. Windows and macOS packages do not contain it yet.
 
 - Licence: MIT; libraries under BSD-2-Clause, MIT-0, the Unlicense, in the public domain; Unicode-3.0 for data
+- Approved by the owner: MIT-0 for miniaudio, the Unlicense for base64.hpp and public domain for SHA-1 and SHA-256 on 24.12.2026
 - Goes to: `/usr/lib/<product name>/llama/` in the deb, rpm and Arch packages
 - Source: https://github.com/ggml-org/llama.cpp
 - Texts: [30](#text-30)
