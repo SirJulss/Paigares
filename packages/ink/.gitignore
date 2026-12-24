@@ -5,3 +5,5 @@
 /bench/test-results/
 /bench/report/
 /bench/dist/
+# Written by scripts/build-pdf-data.mjs from pdfjs-dist; never committed.
+/pdf-data/*.js

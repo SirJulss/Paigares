@@ -129,6 +129,18 @@ texts = ["licenses/texts/pdfjs/core-js-LICENSE", "licenses/texts/pdfjs/brotli-LI
 belongs-to = ["npm pdfjs-dist 6.5.438"]
 
 [[component]]
+name = "musl in the picture decoders of pdf.js"
+licence = "MIT"
+about = """
+`openjpeg.wasm` and `jbig2.wasm` of `pdfjs-dist` are built with Emscripten, whose C library is musl; \
+`openjpeg.wasm` contains its text formatting. The package does not name it. The text is musl's file \
+`COPYRIGHT` as the crate `tree-sitter` 0.27.2 carries it.
+"""
+source = "https://musl.libc.org"
+texts = ["licenses/texts/pdfjs/musl-COPYRIGHT"]
+belongs-to = ["npm pdfjs-dist 6.5.438"]
+
+[[component]]
 name = "Rust standard library 1.97.0"
 licence = "MIT AND Zlib AND Apache-2.0 AND Unicode-3.0"
 about = """
@@ -313,13 +325,14 @@ https://lucide.dev."""
 
 [[package]]
 name = "npm pdfjs-dist"
-why = """the UI bundles the legacy build only: not the character maps, colour profiles, standard \
-fonts and image decoders of the package, and not its sandbox (QuickJS)"""
+why = """the UI bundles the legacy build, the decoders for JPEG 2000 and for JBIG2 and fax pictures, \
+and the fonts Foxit Symbol and Foxit Dingbats: not the character maps, the colour profiles, the other \
+standard fonts (Liberation Sans is under the GPL there) and the sandbox (QuickJS)"""
 version = "6.5.438"
 skip = [
     "cmaps/",
     "iccs/",
-    "standard_fonts/",
+    "standard_fonts/LICENSE_LIBERATION",
     "wasm/LICENSE_PDFJS_QUICKJS",
     "wasm/LICENSE_QUICKJS",
 ]
@@ -327,7 +340,9 @@ note = """
 bundled unmodified into the UI (`packages/ink/src/pdf/`, ADR-0050): it reads imported PDFs, reports \
 their page sizes and text, and draws the slides. Copyright 2024 Mozilla Foundation (the notice at the \
 top of each file of the package). Source: https://github.com/mozilla/pdf.js. The package has no NOTICE \
-file."""
+file. With it come its decoders `openjpeg.wasm` (OpenJPEG, BSD-2-Clause) and `jbig2.wasm` (from PDFium, \
+BSD-3-Clause and Apache-2.0), in which only the maximum of their memory is changed, from 2 GiB to \
+512 MiB, and unmodified its fonts Foxit Symbol and Foxit Dingbats (BSD-3-Clause)."""
 
 [[package]]
 name = "npm vite"
