@@ -43,7 +43,9 @@ use paigares_model::ops::{
     Call, Event, FingerMode, InkDelta, Language, PenHelper, Prefs, Topic, UndoState,
 };
 use paigares_model::wire::{Binary, CallFrame};
-use paigares_model::{ApiError, DocId, ErrorCode, Id, IdGenerator, SessionId, StrokeId, UserId};
+use paigares_model::{
+    ApiError, DocId, ErrorCode, Hash, Id, IdGenerator, SessionId, StrokeId, UserId,
+};
 use paigares_model::{ExportFormat, ReadingRoute, TypesetView};
 use serde::{Deserialize, Serialize};
 
@@ -219,6 +221,13 @@ pub(crate) struct Engine {
     unscanned: BTreeSet<DocId>,
     /// Told after a group saved documents (`engine/sync.rs`).
     changed_hook: Option<Box<dyn Fn() + Send>>,
+    /// Courses whose `backgrounds` were not read since the start or since they were last
+    /// saved, and the blobs each course names (`engine/sync.rs`, `scan_for_blobs`).
+    blob_unscanned: BTreeSet<DocId>,
+    blob_refs: HashMap<DocId, Vec<Hash>>,
+    /// Blobs this device lacks and its home server was asked for: `true` when the server
+    /// said it does not have the blob either (`blob_read` words its error by it).
+    blob_waits: HashMap<Hash, bool>,
     /// The version of documents as they are stored, for those the engine knows it of (noted
     /// by the storage, or worked out since the start): what the sync connection is answered
     /// without loading the document (`engine/sync.rs`).
@@ -334,6 +343,9 @@ impl Engine {
             changed: BTreeSet::new(),
             unscanned: BTreeSet::new(),
             changed_hook: None,
+            blob_unscanned: BTreeSet::new(),
+            blob_refs: HashMap::new(),
+            blob_waits: HashMap::new(),
             versions: HashMap::new(),
             unnoted: BTreeSet::new(),
             reading: HashMap::new(),
@@ -355,6 +367,12 @@ impl Engine {
             .catalogue
             .values()
             .filter(|m| matches!(m.kind, DocKind::Library | DocKind::Notebook))
+            .map(|m| m.id)
+            .collect();
+        engine.blob_unscanned = engine
+            .catalogue
+            .values()
+            .filter(|m| m.kind == DocKind::Notebook)
             .map(|m| m.id)
             .collect();
         // Both documents must load and pass their checks, or the core does not start.
@@ -532,6 +550,18 @@ impl Engine {
             return Err(storage(e));
         }
         let news = !saved.is_empty();
+        // A course that was saved may name other blobs now; one that was deleted names none.
+        for doc in &saved {
+            match self.catalogue.get(doc).map(|m| m.kind) {
+                Some(DocKind::Notebook) => {
+                    self.blob_unscanned.insert(*doc);
+                }
+                Some(_) => {}
+                None => {
+                    self.blob_refs.remove(doc);
+                }
+            }
+        }
         self.changed.extend(saved);
         if news && let Some(hook) = &self.changed_hook {
             hook();

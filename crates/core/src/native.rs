@@ -242,18 +242,7 @@ impl Backing for SqliteBacking {
         offset: u64,
         len: usize,
     ) -> Result<Option<Vec<u8>>, BackingError> {
-        use std::io::{Read, Seek, SeekFrom};
-        let Some(store) = self.blobs.store(false)? else {
-            return Ok(None);
-        };
-        let Some(mut file) = store.open(hash).map_err(error)? else {
-            return Ok(None);
-        };
-        let io = |e: std::io::Error| error(e.into());
-        file.seek(SeekFrom::Start(offset)).map_err(io)?;
-        let mut out = Vec::new();
-        file.take(len as u64).read_to_end(&mut out).map_err(io)?;
-        Ok(Some(out))
+        self.blobs.read_at(hash, offset, len)
     }
 
     fn blob_sink(&mut self) -> Option<Arc<dyn BlobSink>> {
@@ -353,5 +342,80 @@ impl BlobSink for LazyBlobs {
             .store(true)?
             .ok_or_else(|| BackingError::Other("no blob store".into()))?;
         store.put(None, src).map(|meta| meta.hash).map_err(error)
+    }
+
+    fn size(&self, hash: &Hash) -> Result<Option<u64>, BackingError> {
+        match self.store(false)? {
+            Some(store) => store.len(hash).map_err(error),
+            None => Ok(None),
+        }
+    }
+
+    fn read_at(
+        &self,
+        hash: &Hash,
+        offset: u64,
+        len: usize,
+    ) -> Result<Option<Vec<u8>>, BackingError> {
+        use std::io::{Read, Seek, SeekFrom};
+        let Some(store) = self.store(false)? else {
+            return Ok(None);
+        };
+        let Some(mut file) = store.open(hash).map_err(error)? else {
+            return Ok(None);
+        };
+        let io = |e: std::io::Error| error(e.into());
+        file.seek(SeekFrom::Start(offset)).map_err(io)?;
+        let mut out = Vec::new();
+        file.take(len as u64).read_to_end(&mut out).map_err(io)?;
+        Ok(Some(out))
+    }
+
+    fn part_len(&self, owner: &str, hash: &Hash) -> Result<u64, BackingError> {
+        match self.store(false)? {
+            Some(store) => store.part_len(owner, hash).map_err(error),
+            None => Ok(0),
+        }
+    }
+
+    fn part_append(
+        &self,
+        owner: &str,
+        hash: &Hash,
+        offset: u64,
+        bytes: &[u8],
+    ) -> Result<u64, BackingError> {
+        let store = self
+            .store(true)?
+            .ok_or_else(|| BackingError::Other("no blob store".into()))?;
+        store.part_append(owner, hash, offset, bytes).map_err(error)
+    }
+
+    fn part_finish(&self, owner: &str, hash: &Hash) -> Result<bool, BackingError> {
+        let store = self
+            .store(true)?
+            .ok_or_else(|| BackingError::Other("no blob store".into()))?;
+        store.part_finish(owner, hash).map_err(error)
+    }
+
+    fn part_drop(&self, owner: &str, hash: &Hash) -> Result<(), BackingError> {
+        match self.store(false)? {
+            Some(store) => store.part_drop(owner, hash).map_err(error),
+            None => Ok(()),
+        }
+    }
+
+    fn part_usage(&self, owner: &str) -> Result<(usize, u64), BackingError> {
+        match self.store(false)? {
+            Some(store) => store.part_usage(owner).map_err(error),
+            None => Ok((0, 0)),
+        }
+    }
+
+    fn part_sweep(&self, older_than: std::time::Duration) -> Result<usize, BackingError> {
+        match self.store(false)? {
+            Some(store) => store.part_sweep(older_than).map_err(error),
+            None => Ok(0),
+        }
     }
 }

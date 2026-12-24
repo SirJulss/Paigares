@@ -100,6 +100,72 @@ impl Engine {
         u64::from_le_bytes(bytes)
     }
 
+    /// Reads the `backgrounds` of one course that was not read since the start or since it
+    /// was last saved; answers whether more courses wait. One course per call, so the engine
+    /// is held for one document at a time (a course not in memory is read for it and not
+    /// kept).
+    pub(crate) fn scan_for_blobs(&mut self) -> bool {
+        let Some(doc) = self.blob_unscanned.pop_first() else {
+            return false;
+        };
+        if self.catalogue.contains_key(&doc) {
+            // A course that does not load names nothing; it is read again when it changes.
+            let blobs = self
+                .peek(doc)
+                .map(|d| notebook::background_blobs(&d))
+                .unwrap_or_default();
+            self.blob_refs.insert(doc, blobs);
+        } else {
+            self.blob_refs.remove(&doc);
+        }
+        !self.blob_unscanned.is_empty()
+    }
+
+    /// Every blob a course of this device names as a page's background, each once: the files
+    /// this device should hold and its home server should have (the trash included).
+    pub(crate) fn blob_needs(&self) -> Vec<paigares_model::Hash> {
+        let mut all: Vec<paigares_model::Hash> =
+            self.blob_refs.values().flatten().copied().collect();
+        all.sort_unstable();
+        all.dedup();
+        all
+    }
+
+    /// Notes where a blob this device lacks stands with the home server: `Some(true)` when
+    /// the server does not have it either, `Some(false)` when it is being fetched, `None`
+    /// when nothing is known (no connection).
+    pub(crate) fn blob_wait(&mut self, blob: paigares_model::Hash, lacks: Option<bool>) {
+        match lacks {
+            Some(lacks) => self.blob_waits.insert(blob, lacks),
+            None => self.blob_waits.remove(&blob),
+        };
+    }
+
+    /// Nothing is known of any blob any more (the connection went).
+    pub(crate) fn blob_waits_clear(&mut self) {
+        self.blob_waits.clear();
+    }
+
+    /// A blob arrived: every course that names it is announced as changed, so that its
+    /// windows draw the slides now.
+    pub(crate) fn blob_arrived(&mut self, blob: paigares_model::Hash) -> Result<(), ApiError> {
+        self.blob_waits.remove(&blob);
+        let courses: Vec<DocId> = self
+            .blob_refs
+            .iter()
+            .filter(|(_, blobs)| blobs.binary_search(&blob).is_ok())
+            .map(|(course, _)| *course)
+            .collect();
+        self.begin();
+        for course in courses {
+            self.emit(Event::CourseChanged {
+                course,
+                session: None,
+            });
+        }
+        self.end()
+    }
+
     /// Calls `hook` after every group that saved a document, while the engine is busy: it
     /// must only pass the news on (wake the sync connection) and return.
     pub(crate) fn on_changed(&mut self, hook: Option<Box<dyn Fn() + Send>>) {

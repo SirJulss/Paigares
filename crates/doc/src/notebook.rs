@@ -142,6 +142,21 @@ pub fn background(doc: &LoroDoc, page: DocId) -> Option<paigares_model::ops::Pag
         .filter(crate::page::background_valid)
 }
 
+/// Every blob the course's pages show as their background, each once: the files a replica of
+/// this course needs. Pages in the trash count, because their entry stays until they are
+/// deleted for good.
+pub fn background_blobs(doc: &LoroDoc) -> Vec<paigares_model::Hash> {
+    let mut out: Vec<paigares_model::Hash> = map_entries(doc, BACKGROUNDS)
+        .into_iter()
+        .filter_map(|(_, v)| from_value::<paigares_model::ops::PageBackground>(&v))
+        .filter(crate::page::background_valid)
+        .map(|bg| bg.blob)
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
 /// The trash entry of a section or page, if it is in the trash.
 pub fn trashed(doc: &LoroDoc, id: Id) -> Option<TrashEntry> {
     map_get(doc, TRASH, &id_key(id)).and_then(|v| from_value(&v))

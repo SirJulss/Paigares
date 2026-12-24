@@ -1068,3 +1068,434 @@ async fn two_devices_with_megabytes_for_each_other_converge() {
     drop((laptop, tablet));
     server.stop().await;
 }
+
+// ----- PDF files beside the documents (`paigares_sync::blob`, ADR-0052) -----
+
+use paigares_model::Hash;
+use paigares_model::backup::{BackupCreate, BackupVerify};
+
+use paigares_model::pdf::{BlobRead, PdfImport, PdfPageSize};
+use paigares_sync::blob::{
+    BLOB_MAX_BYTES, BLOB_PARTS_MAX, BLOB_PIECE_BYTES, BlobUpload, blob_path, parse_content_range,
+};
+use paigares_sync::transport::{self, SystemResolver, Target};
+
+const WINDOW: &str = "main";
+
+/// A PDF of `len` bytes: a small real one, padded behind its end.
+fn pdf_of(len: usize, salt: u8) -> Vec<u8> {
+    let mut pdf = paigares_import_v03::synth::tiny_pdf(&[(960, 540)]);
+    assert!(pdf.len() <= len);
+    let pad = len - pdf.len();
+    pdf.extend((0..pad).map(|i| (i % 251) as u8 ^ salt));
+    pdf
+}
+
+impl App {
+    /// Imports `pdf` as the slides of the course's first lecture; answers its blob.
+    fn import(&self, dir: &Path, c: &CourseCreated, pdf: &[u8]) -> Hash {
+        let path = dir.join("Folien.pdf");
+        std::fs::write(&path, pdf).unwrap();
+        let token = self.core.grant_file(path, WINDOW);
+        let done = self
+            .core
+            .run_as(
+                WINDOW,
+                &PdfImport {
+                    session: self.session,
+                    course: c.course,
+                    section: c.section,
+                    new_lecture: false,
+                    token,
+                    pages: vec![PdfPageSize { w: 960.0, h: 540.0 }],
+                },
+                None,
+            )
+            .unwrap();
+        assert_eq!(done.blob, Hash::of(pdf));
+        done.blob
+    }
+
+    /// The first bytes of a blob as the editor reads them, or the key of the error.
+    fn slide(&self, blob: Hash) -> Result<Vec<u8>, String> {
+        let read = BlobRead {
+            blob,
+            offset: 0,
+            len: 64,
+        };
+        let request = paigares_core::Request {
+            owner: None,
+            name: "blob.read".to_owned(),
+            args: serde_json::to_value(read).unwrap(),
+            payload: Vec::new(),
+        };
+        match self.core.request(&request) {
+            Ok(reply) => Ok(reply.into_bytes()),
+            Err(e) => Err(e.msg_key),
+        }
+    }
+
+    fn token(dir: &Path) -> String {
+        let file = std::fs::read_to_string(dir.join(TOKEN_FILE)).unwrap();
+        file.lines().next().unwrap().to_owned()
+    }
+}
+
+/// Where the server keeps a blob.
+fn on_server(server: &Path, hash: &Hash) -> PathBuf {
+    let hex = hash.to_string();
+    server.join("blobs").join(&hex[..2]).join(hex)
+}
+
+fn target(server: &Server) -> Target {
+    Target::resolve(&server.url(), None, &SystemResolver).unwrap()
+}
+
+/// A paired laptop with a course, and the server.
+async fn paired(dir: &Path, server: &Server) -> (App, CourseCreated) {
+    let laptop = App::open(&dir.join("laptop"), 1);
+    let course = laptop.course("Analysis");
+    let code = server.cli_code().await;
+    blocking(|| laptop.connect(&server.url(), &code)).unwrap();
+    eventually("the laptop is connected", || {
+        laptop.state() == ServerState::Connected
+    })
+    .await;
+    (laptop, course)
+}
+
+/// What a person gets: a PDF imported on one device is on the server and on the other device,
+/// whose page shows it without a restart; the server's backup holds it and passes `verify`.
+/// The file is larger than two pieces, so it travels in three each way.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_pdf_travels_over_the_server_to_the_other_device() {
+    let (dir, server, _account) = setup().await;
+    let (laptop, course) = paired(dir.path(), &server).await;
+    let tablet_dir = dir.path().join("tablet");
+    let tablet = App::open(&tablet_dir, 2);
+    let shown = blocking(|| laptop.pair_code()).unwrap();
+    blocking(|| tablet.connect(&server.url(), &shown.code)).unwrap();
+    eventually("the tablet has the course", || {
+        tablet.courses() == vec!["Analysis"]
+    })
+    .await;
+    let changed = Arc::new(Mutex::new(0usize));
+    let seen = changed.clone();
+    tablet
+        .core
+        .subscribe(
+            vec![Topic::Course {
+                course: course.course,
+            }],
+            None,
+            Box::new(move |event| {
+                if matches!(event, Event::CourseChanged { .. }) {
+                    *seen.lock().unwrap() += 1;
+                }
+            }),
+        )
+        .unwrap();
+
+    let pdf = pdf_of(2 * BLOB_PIECE_BYTES + 12_345, 1);
+    let blob = blocking(|| laptop.import(dir.path(), &course, &pdf));
+    // Writing goes on while the file travels.
+    let strokes = laptop.write(course.page, 3);
+    eventually("the server holds the file", || {
+        on_server(&server.data, &blob).is_file()
+    })
+    .await;
+    assert_eq!(std::fs::read(on_server(&server.data, &blob)).unwrap(), pdf);
+    eventually("the tablet shows the slide", || {
+        tablet.slide(blob) == Ok(pdf[..64].to_vec())
+    })
+    .await;
+    eventually("the tablet has the strokes", || {
+        tablet.strokes(course.page) == {
+            let mut s = strokes.clone();
+            s.sort_unstable();
+            s
+        }
+    })
+    .await;
+    eventually("the tablet's windows were told", || {
+        *changed.lock().unwrap() > 0
+    })
+    .await;
+    assert_eq!(
+        std::fs::read(on_server(&tablet_dir, &blob)).unwrap(),
+        pdf,
+        "the tablet stores the file like one it imported"
+    );
+
+    // The server's backup holds the file and is whole.
+    let data = server.data.clone();
+    server.stop().await;
+    let backup = dir.path().join("backup");
+    let text = |p: &Path| p.to_str().unwrap().to_owned();
+    paigares_core::backup::backup(&BackupCreate {
+        data: text(&data),
+        target: text(&backup),
+    })
+    .unwrap();
+    let report = paigares_core::backup::verify(&BackupVerify {
+        backup: text(&backup),
+    })
+    .unwrap();
+    assert!(report.ok, "{:?}", report.defects);
+    assert_eq!(report.blobs, 1);
+}
+
+/// Offline first: the laptop imports without a server in reach, the server is away when the
+/// tablet would fetch, and the file is where it belongs once everything is back. A slide
+/// that is not here yet says why.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_file_goes_on_after_the_server_and_the_apps_were_away() {
+    let (dir, server, _account) = setup().await;
+    let (laptop, course) = paired(dir.path(), &server).await;
+    let laptop_dir = dir.path().join("laptop");
+    let tablet_dir = dir.path().join("tablet");
+    let tablet = App::open(&tablet_dir, 2);
+    let shown = blocking(|| laptop.pair_code()).unwrap();
+    blocking(|| tablet.connect(&server.url(), &shown.code)).unwrap();
+    eventually("the tablet has the course", || {
+        tablet.courses() == vec!["Analysis"]
+    })
+    .await;
+
+    // The laptop is closed; it imports with no server in reach at its next start.
+    drop(laptop);
+    let (addr, data) = (server.addr.to_string(), server.data.clone());
+    server.stop().await;
+    let laptop = App::open(&laptop_dir, 1);
+    let pdf = pdf_of(BLOB_PIECE_BYTES + 999, 2);
+    let blob = blocking(|| laptop.import(dir.path(), &course, &pdf));
+    assert_eq!(laptop.slide(blob), Ok(pdf[..64].to_vec()));
+    drop(laptop);
+
+    // The server is back; the tablet learns of the slide before anybody brought the file,
+    // and its page must not promise it.
+    let server = Server::start(&data, &addr).await;
+    let laptop = App::open(&laptop_dir, 1);
+    eventually("the file reaches the server after both restarts", || {
+        on_server(&data, &blob).is_file()
+    })
+    .await;
+    eventually("and the tablet", || tablet.slide(blob).is_ok()).await;
+    assert_eq!(std::fs::read(on_server(&tablet_dir, &blob)).unwrap(), pdf);
+    drop(laptop);
+    server.stop().await;
+}
+
+/// While a device lacks a file, reading it says where it stands: on its way, or not on the
+/// server either. Without a server in reach it only says that it is not here.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_slide_that_is_not_here_says_whether_the_server_has_it() {
+    let (dir, server, _account) = setup().await;
+    let (laptop, course) = paired(dir.path(), &server).await;
+    let pdf = pdf_of(50_000, 3);
+    let blob = blocking(|| laptop.import(dir.path(), &course, &pdf));
+    eventually("the server holds the file", || {
+        on_server(&server.data, &blob).is_file()
+    })
+    .await;
+    // The server loses the file (a disk that was restored without it), and the laptop is
+    // closed, so nobody can bring it.
+    drop(laptop);
+    std::fs::remove_file(on_server(&server.data, &blob)).unwrap();
+
+    let tablet_dir = dir.path().join("tablet");
+    let tablet = App::open(&tablet_dir, 2);
+    assert_eq!(tablet.slide(blob), Err("error.blob_not_found".into()));
+    let code = server.cli_code().await;
+    blocking(|| tablet.connect(&server.url(), &code)).unwrap();
+    eventually("the tablet knows the server lacks the file", || {
+        tablet.slide(blob) == Err("error.blob_not_on_server".into())
+    })
+    .await;
+    // The laptop comes back and brings it again; the tablet gets it without being asked.
+    let laptop = App::open(&dir.path().join("laptop"), 1);
+    eventually("the tablet shows the slide", || tablet.slide(blob).is_ok()).await;
+    drop(laptop);
+    server.stop().await;
+}
+
+/// The routes themselves, with the real transport: who may read what, what becomes a blob,
+/// where an upload goes on after the server restarted, and what a device may leave behind.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_blob_routes_keep_their_rules() {
+    let (dir, server, _account) = setup().await;
+    let (laptop, course) = paired(dir.path(), &server).await;
+    let token = App::token(&dir.path().join("laptop"));
+    let t = target(&server);
+    let status = |hash: &Hash, token: &str| {
+        let path = format!("{}/upload", blob_path(hash));
+        let token = token.to_owned();
+        let t = t.clone();
+        blocking(move || transport::request(&t, "GET", &path, Some(&token), None).unwrap())
+    };
+    let stands =
+        |hash: &Hash| -> BlobUpload { serde_json::from_slice(&status(hash, &token).body).unwrap() };
+    let put = |hash: &Hash, from: u64, size: u64, piece: &[u8]| {
+        let (t, token, path, piece) = (t.clone(), token.clone(), blob_path(hash), piece.to_vec());
+        blocking(move || transport::bring_piece(&t, &path, &token, from, size, piece).unwrap())
+    };
+    let get = |hash: &Hash, from: u64, token: &str| {
+        let (t, token, path) = (t.clone(), token.to_owned(), blob_path(hash));
+        blocking(move || transport::fetch_piece(&t, &path, &token, from).unwrap())
+    };
+
+    // No token, or a wrong one: nothing, for reading and for writing.
+    let stray = Hash::of(b"a file no course shows");
+    assert_eq!(get(&stray, 0, "pgd_wrong").status, 401);
+    assert_eq!(status(&stray, "pgd_wrong").status, 401);
+    let no_token = {
+        let (t, path) = (t.clone(), blob_path(&stray));
+        blocking(move || transport::request(&t, "GET", &path, None, None).unwrap())
+    };
+    assert_eq!(no_token.status, 401);
+
+    // A file no course shows can be brought, but not read back, and the server does not say
+    // that it has it.
+    let bytes = b"a file no course shows".to_vec();
+    let took: BlobUpload =
+        serde_json::from_slice(&put(&stray, 0, bytes.len() as u64, &bytes).body).unwrap();
+    assert!(took.stored);
+    assert!(on_server(&server.data, &stray).is_file());
+    assert_eq!(get(&stray, 0, &token).status, 404);
+    assert_eq!(
+        get(&Hash::of(b"never seen"), 0, &token).body,
+        get(&stray, 0, &token).body,
+        "a stored file no course shows answers like one that is not there"
+    );
+    assert_eq!(stands(&stray), BlobUpload::default());
+
+    // Bytes that do not hash to the name never become a blob.
+    let wrong = Hash::of(b"the name");
+    let answer = put(&wrong, 0, 5, b"other");
+    assert_eq!(answer.status, 422);
+    assert!(!on_server(&server.data, &wrong).exists());
+    assert_eq!(stands(&wrong), BlobUpload::default(), "nothing is kept");
+
+    // Over the limit: refused before a byte is stored.
+    assert_eq!(put(&wrong, 0, BLOB_MAX_BYTES + 1, b"start").status, 413);
+    assert_eq!(stands(&wrong), BlobUpload::default());
+
+    // A course shows a large file: the laptop is closed, so the test brings it by hand, in
+    // pieces, across a restart of the server.
+    let pdf = pdf_of(BLOB_PIECE_BYTES + 70_000, 4);
+    let size = pdf.len() as u64;
+    drop(laptop);
+    let (addr, data) = (server.addr.to_string(), server.data.clone());
+    server.stop().await;
+    let laptop = App::open(&dir.path().join("laptop"), 1);
+    let blob = blocking(|| laptop.import(dir.path(), &course, &pdf));
+    // Told apart from the laptop's own upload by another device: here the laptop stays
+    // offline, since its server is away, and the documents are fed in after the pieces.
+    drop(laptop);
+    let server = Server::start(&data, &addr).await;
+    let first = put(&blob, 0, size, &pdf[..BLOB_PIECE_BYTES]);
+    assert_eq!(first.status, 200);
+    assert_eq!(
+        stands(&blob),
+        BlobUpload {
+            stored: false,
+            offset: BLOB_PIECE_BYTES as u64
+        }
+    );
+    assert_eq!(get(&blob, 0, &token).status, 404, "half a file is no blob");
+    // A piece at the wrong place is refused with the place to go on from.
+    let again = put(&blob, 0, size, &pdf[..BLOB_PIECE_BYTES]);
+    assert_eq!(again.status, 409);
+    let server = {
+        server.stop().await;
+        Server::start(&data, &addr).await
+    };
+    assert_eq!(
+        stands(&blob).offset,
+        BLOB_PIECE_BYTES as u64,
+        "the restart kept the piece"
+    );
+    let last: BlobUpload = serde_json::from_slice(
+        &put(
+            &blob,
+            BLOB_PIECE_BYTES as u64,
+            size,
+            &pdf[BLOB_PIECE_BYTES..],
+        )
+        .body,
+    )
+    .unwrap();
+    assert!(last.stored);
+    assert_eq!(std::fs::read(on_server(&data, &blob)).unwrap(), pdf);
+    // Stored, but no document on the server shows it yet: still not to be read.
+    assert_eq!(get(&blob, 0, &token).status, 404);
+
+    // The laptop connects: its course arrives, the file is there already and is not sent
+    // again, and now it can be read, a piece at a time.
+    let laptop = App::open(&dir.path().join("laptop"), 1);
+    let stored = |hash: &Hash| stands(hash).stored;
+    eventually("the course that shows the file is on the server", || {
+        stored(&blob)
+    })
+    .await;
+    let piece = get(&blob, 0, &token);
+    assert_eq!(piece.status, 206);
+    assert_eq!(
+        parse_content_range(piece.content_range.as_deref().unwrap()),
+        Some((Some((0, BLOB_PIECE_BYTES as u64 - 1)), size))
+    );
+    assert_eq!(piece.body, pdf[..BLOB_PIECE_BYTES]);
+    let rest = get(&blob, BLOB_PIECE_BYTES as u64, &token);
+    assert_eq!(rest.body, pdf[BLOB_PIECE_BYTES..]);
+    assert_eq!(get(&blob, size + 1, &token).status, 400);
+
+    // What a device may leave unfinished is bounded.
+    for i in 0..BLOB_PARTS_MAX {
+        let hash = Hash::of(format!("unfinished {i}").as_bytes());
+        assert_eq!(put(&hash, 0, 100, b"begun").status, 200);
+    }
+    let one_more = Hash::of(b"unfinished, one too many");
+    assert_eq!(put(&one_more, 0, 100, b"begun").status, 429);
+    drop(laptop);
+    server.stop().await;
+}
+
+/// A download that broke off goes on from the bytes already here, and bytes that turn out
+/// not to be the file are dropped and fetched afresh, never shown.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_download_goes_on_from_the_bytes_already_here() {
+    let (dir, server, _account) = setup().await;
+    let (laptop, course) = paired(dir.path(), &server).await;
+    let whole = pdf_of(BLOB_PIECE_BYTES + 300_000, 5);
+    let spoiled = pdf_of(200_000, 6);
+    let good = blocking(|| laptop.import(dir.path(), &course, &whole));
+    let second = laptop.course("Algebra");
+    let bad = blocking(|| laptop.import(dir.path(), &second, &spoiled));
+    eventually("the server holds both files", || {
+        on_server(&server.data, &good).is_file() && on_server(&server.data, &bad).is_file()
+    })
+    .await;
+
+    // What an earlier run of the tablet left: the start of one file, and for the other
+    // bytes that are not its start.
+    let tablet_dir = dir.path().join("tablet");
+    let parts = tablet_dir.join("blobs").join(".part").join("download");
+    std::fs::create_dir_all(&parts).unwrap();
+    std::fs::write(parts.join(good.to_string()), &whole[..123_456]).unwrap();
+    std::fs::write(parts.join(bad.to_string()), vec![7u8; 1000]).unwrap();
+    let tablet = App::open(&tablet_dir, 2);
+    let shown = blocking(|| laptop.pair_code()).unwrap();
+    blocking(|| tablet.connect(&server.url(), &shown.code)).unwrap();
+    eventually("the tablet shows both slides", || {
+        tablet.slide(good).is_ok() && tablet.slide(bad).is_ok()
+    })
+    .await;
+    assert_eq!(std::fs::read(on_server(&tablet_dir, &good)).unwrap(), whole);
+    assert_eq!(
+        std::fs::read(on_server(&tablet_dir, &bad)).unwrap(),
+        spoiled
+    );
+    assert_eq!(std::fs::read_dir(&parts).unwrap().count(), 0);
+    drop((laptop, tablet));
+    server.stop().await;
+}

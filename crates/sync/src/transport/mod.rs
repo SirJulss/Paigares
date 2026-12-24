@@ -23,7 +23,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::time::Duration;
 
-pub use http::{Response, request};
+pub use http::{PIECE_TIMEOUT, Response, bring_piece, fetch_piece, request};
 pub use session::{Connect, Device, Link, LinkStatus, LinkWaker, Timing, spawn};
 
 /// The port of `http://` without one.

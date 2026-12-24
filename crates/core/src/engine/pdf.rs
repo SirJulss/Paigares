@@ -659,7 +659,15 @@ impl Engine {
             .blob_read(&a.blob, a.offset, len)
             .map_err(storage)?
             .map(Binary)
-            .ok_or_else(|| fail(ErrorCode::NotFound, "error.blob_not_found"))
+            .ok_or_else(|| {
+                // Why it is not here, as far as the device knows: the page says it.
+                let key = match self.blob_waits.get(&a.blob) {
+                    Some(false) => "error.blob_on_its_way",
+                    Some(true) => "error.blob_not_on_server",
+                    None => "error.blob_not_found",
+                };
+                fail(ErrorCode::NotFound, key)
+            })
     }
 }
 

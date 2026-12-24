@@ -372,6 +372,60 @@ pub trait BlobSink: Send + Sync {
     /// Streams `src` into the store under its BLAKE3 hash and answers the hash; storing the
     /// same bytes again changes nothing.
     fn put(&self, src: &mut dyn std::io::Read) -> Result<Hash, BackingError>;
+    /// The size of a stored blob; `None` when it is not stored.
+    fn size(&self, hash: &Hash) -> Result<Option<u64>, BackingError> {
+        let _ = hash;
+        Ok(None)
+    }
+    /// Up to `len` bytes of a stored blob from `offset`; `None` when it is not stored.
+    fn read_at(
+        &self,
+        hash: &Hash,
+        offset: u64,
+        len: usize,
+    ) -> Result<Option<Vec<u8>>, BackingError> {
+        let _ = (hash, offset, len);
+        Ok(None)
+    }
+    /// How many bytes of `hash` the `owner` of a transfer has brought so far (a device on the
+    /// server, `download` on a device). A file in transfer is no blob: nothing reads it.
+    fn part_len(&self, owner: &str, hash: &Hash) -> Result<u64, BackingError> {
+        let _ = (owner, hash);
+        Ok(0)
+    }
+    /// Appends a piece at `offset`, which must be the end of what is there; answers the
+    /// length afterwards. With another offset nothing is written.
+    fn part_append(
+        &self,
+        owner: &str,
+        hash: &Hash,
+        offset: u64,
+        bytes: &[u8],
+    ) -> Result<u64, BackingError> {
+        let _ = (owner, hash, offset, bytes);
+        Err(BackingError::Other("this storage keeps no blobs".into()))
+    }
+    /// Ends a transfer: the bytes become the blob `hash` when they hash to it and are
+    /// dropped either way. Answers whether they matched.
+    fn part_finish(&self, owner: &str, hash: &Hash) -> Result<bool, BackingError> {
+        let _ = (owner, hash);
+        Err(BackingError::Other("this storage keeps no blobs".into()))
+    }
+    /// Drops what `owner` brought of `hash`.
+    fn part_drop(&self, owner: &str, hash: &Hash) -> Result<(), BackingError> {
+        let _ = (owner, hash);
+        Ok(())
+    }
+    /// The transfers `owner` left unfinished: how many, and their bytes together.
+    fn part_usage(&self, owner: &str) -> Result<(usize, u64), BackingError> {
+        let _ = owner;
+        Ok((0, 0))
+    }
+    /// Drops every unfinished transfer nobody added to for `older_than`.
+    fn part_sweep(&self, older_than: std::time::Duration) -> Result<usize, BackingError> {
+        let _ = older_than;
+        Ok(0)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -387,6 +441,8 @@ struct MemState {
     docs: BTreeMap<DocId, MemDoc>,
     kv: BTreeMap<String, Vec<u8>>,
     blobs: BTreeMap<Hash, Vec<u8>>,
+    /// Blobs in transfer, by owner and hash.
+    parts: BTreeMap<(String, Hash), Vec<u8>>,
     /// The search index's places, without entries (memory storage does not search).
     index: BTreeMap<DocId, IndexDoc>,
     dirty: BTreeMap<DocId, bool>,
@@ -720,6 +776,65 @@ impl BlobSink for MemoryBacking {
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
         Ok(hash)
+    }
+
+    fn size(&self, hash: &Hash) -> Result<Option<u64>, BackingError> {
+        Ok(self.state().blobs.get(hash).map(|b| b.len() as u64))
+    }
+
+    fn read_at(
+        &self,
+        hash: &Hash,
+        offset: u64,
+        len: usize,
+    ) -> Result<Option<Vec<u8>>, BackingError> {
+        Ok(self.state().blobs.get(hash).map(|b| {
+            let start = usize::try_from(offset).unwrap_or(usize::MAX).min(b.len());
+            b[start..start.saturating_add(len).min(b.len())].to_vec()
+        }))
+    }
+
+    fn part_len(&self, owner: &str, hash: &Hash) -> Result<u64, BackingError> {
+        let key = (owner.to_owned(), *hash);
+        Ok(self.state().parts.get(&key).map_or(0, |b| b.len() as u64))
+    }
+
+    fn part_append(
+        &self,
+        owner: &str,
+        hash: &Hash,
+        offset: u64,
+        bytes: &[u8],
+    ) -> Result<u64, BackingError> {
+        let mut state = self.state();
+        let part = state.parts.entry((owner.to_owned(), *hash)).or_default();
+        if part.len() as u64 == offset {
+            part.extend_from_slice(bytes);
+        }
+        Ok(part.len() as u64)
+    }
+
+    fn part_finish(&self, owner: &str, hash: &Hash) -> Result<bool, BackingError> {
+        let mut state = self.state();
+        let Some(bytes) = state.parts.remove(&(owner.to_owned(), *hash)) else {
+            return Err(BackingError::Other("no such transfer".into()));
+        };
+        if Hash::of(&bytes) != *hash {
+            return Ok(false);
+        }
+        state.blobs.entry(*hash).or_insert(bytes);
+        Ok(true)
+    }
+
+    fn part_drop(&self, owner: &str, hash: &Hash) -> Result<(), BackingError> {
+        self.state().parts.remove(&(owner.to_owned(), *hash));
+        Ok(())
+    }
+
+    fn part_usage(&self, owner: &str) -> Result<(usize, u64), BackingError> {
+        let state = self.state();
+        let mine = state.parts.iter().filter(|((o, _), _)| o == owner);
+        Ok(mine.fold((0, 0), |(n, size), (_, b)| (n + 1, size + b.len() as u64)))
     }
 }
 
