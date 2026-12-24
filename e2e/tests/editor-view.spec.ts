@@ -97,48 +97,64 @@ for (const size of [SIZES[1], SIZES[3], SIZES[5]] as typeof SIZES) {
     await page.setViewportSize(size);
     await newCourse(page);
     await page.locator('.stage').hover();
-    const indicator = page.locator('.indicator');
-    const inside = async () => {
-      const chip = await indicator.boundingBox();
-      const { sheet } = await placement(page);
-      if (!chip) throw new Error('no page indicator');
-      return {
-        left: chip.x - sheet.left,
-        right: sheet.right - (chip.x + chip.width),
-        top: chip.y - sheet.top,
+    // The indicator goes 800 ms after the last scroll, sooner than a slow runner gets from one
+    // question to the next. `show` brings it back for every try, and one call reads its box.
+    const shown = async (show: () => Promise<void>, check: (chip: Box) => Promise<void>) => {
+      await expect(async () => {
+        await show();
+        const chip = await page.waitForFunction(
+          () => {
+            const r = document.querySelector('.indicator')?.getBoundingClientRect();
+            return r ? { left: r.left, right: r.right, top: r.top, bottom: r.bottom } : null;
+          },
+          undefined,
+          { timeout: 1000 },
+        );
+        await check((await chip.jsonValue()) as Box);
+      }).toPass({ timeout: 15_000 });
+    };
+    const zoom = async (by: number) => {
+      await page.keyboard.down('Control');
+      await page.mouse.wheel(0, by);
+      await page.keyboard.up('Control');
+    };
+    /** Down and up again, so that every try moves the page. */
+    const nudge = (by: number) => {
+      let next = by;
+      return async () => {
+        await page.mouse.wheel(0, next);
+        next = -next;
       };
     };
 
     // At the very top of the lecture, where the desk above the first page shows: scrolling up
     // against the top changes nothing, so zoom out a step to make the indicator show there.
-    await page.keyboard.down('Control');
-    await page.mouse.wheel(0, 60);
-    await page.keyboard.up('Control');
-    await expect(indicator).toBeVisible();
-    let at = await inside();
-    expect(at.left).toBeGreaterThanOrEqual(8);
-    expect(at.right).toBeGreaterThanOrEqual(8);
-    expect(at.top).toBeGreaterThanOrEqual(8);
+    await shown(
+      () => zoom(60),
+      async (chip) => {
+        const { sheet } = await placement(page);
+        expect(chip.left - sheet.left).toBeGreaterThanOrEqual(8);
+        expect(sheet.right - chip.right).toBeGreaterThanOrEqual(8);
+        expect(chip.top - sheet.top).toBeGreaterThanOrEqual(8);
+      },
+    );
 
     // Fitted to the width again and scrolled into the page.
     await page.keyboard.press('Control+0');
-    await page.mouse.wheel(0, 300);
-    await expect(indicator).toBeVisible();
-    at = await inside();
-    expect(at.left).toBeGreaterThanOrEqual(8);
-    expect(at.right).toBeGreaterThanOrEqual(8);
+    await shown(nudge(300), async (chip) => {
+      const { sheet } = await placement(page);
+      expect(chip.left - sheet.left).toBeGreaterThanOrEqual(8);
+      expect(sheet.right - chip.right).toBeGreaterThanOrEqual(8);
+    });
 
     // Zoomed in the page is wider than the window: the indicator keeps to the window's edge.
-    for (let step = 0; step < 6; step++) {
-      await page.keyboard.down('Control');
-      await page.mouse.wheel(0, -120);
-      await page.keyboard.up('Control');
-    }
-    await expect(indicator).toBeVisible();
-    const chip = await indicator.boundingBox();
-    if (!chip) throw new Error('no page indicator');
-    expect(size.width - (chip.x + chip.width)).toBeGreaterThanOrEqual(8);
-    expect(size.width - (chip.x + chip.width)).toBeLessThanOrEqual(16);
+    for (let step = 0; step < 6; step++) await zoom(-120);
+    await shown(nudge(120), async (chip) => {
+      const { sheet } = await placement(page);
+      expect(sheet.right).toBeGreaterThan(size.width);
+      expect(size.width - chip.right).toBeGreaterThanOrEqual(8);
+      expect(size.width - chip.right).toBeLessThanOrEqual(16);
+    });
   });
 }
 
