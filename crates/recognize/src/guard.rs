@@ -370,7 +370,7 @@ pub fn check_signs(reading: &mut Reading, kind: RegionKind, signs: Signs) -> Opt
 }
 
 /// Marks a reading unsure: the mean and every token drop just below the threshold.
-fn unsure(reading: &mut Reading) {
+pub(crate) fn unsure(reading: &mut Reading) {
     let cap = CONFIDENCE_THRESHOLD - 1;
     reading.conf = reading.conf.min(cap);
     for c in &mut reading.token_conf {

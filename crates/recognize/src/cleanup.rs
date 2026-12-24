@@ -439,6 +439,16 @@ pub fn math_only(t: &str) -> Option<String> {
     }
 }
 
+/// Whether a reply to a line of text has a formula with nothing in it (`$ $`, `$$`, `$\quad$`).
+pub fn has_empty_formula(t: &str) -> bool {
+    static DOUBLE: LazyLock<Regex> = LazyLock::new(|| re(r"(?s)\$\$(.*?)\$\$"));
+    // what is left of `$$` once whole `$$...$$` are gone is an empty `$...$`
+    DOUBLE.replace_all(&t.replace("\\$", ""), "").contains("$$")
+        || segments(t)
+            .iter()
+            .any(|(math, s)| *math && strip_filler(s).is_empty())
+}
+
 static LATEX_HINT: LazyLock<Regex> = LazyLock::new(|| re(r"\\[A-Za-z]+|[\^_]\{|[\^_][A-Za-z0-9]"));
 // what a model may put before its reading, in English or (for German notes) in German
 static PREAMBLE: LazyLock<Regex> = LazyLock::new(|| {
