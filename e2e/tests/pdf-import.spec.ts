@@ -828,10 +828,15 @@ test.describe('slides under the ink', () => {
       await expect(async () => {
         const beside = await pixels(page, stage.x, stage.y + 10, half);
         const below = await pixels(page, stage.x, stage.y + stage.height - 10, half);
-        const edge = beside.indexOf('rgb(46, 112, 107)') - 1;
-        expect(beside[edge]).toBe(below[edge]);
-        expect(below[edge]).not.toBe(below[edge - 1]);
-        expect(below[edge]).not.toBe(below[edge + 1]);
+        // Found at the foot, where only the desk, the outline and the light paper lie side by
+        // side: WebKit now and then leaves a column between the outline and the band.
+        const edge = below.indexOf('rgb(255, 253, 248)') - 1;
+        const near = (row: string[]) => row.slice(Math.max(0, edge - 2), edge + 4).join(' ');
+        const seen = `beside the band: ${near(beside)}; at the foot: ${near(below)}`;
+        expect(edge, seen).toBeGreaterThan(0);
+        expect(below[edge], seen).not.toBe(below[edge - 1]);
+        expect(beside[edge], seen).toBe(below[edge]);
+        expect(beside.slice(edge + 1, edge + 4), seen).toContain('rgb(46, 112, 107)');
       }).toPass({ timeout: 10_000 });
       if (browserName === 'chromium') {
         const cdp = await page.context().newCDPSession(page);
