@@ -1199,6 +1199,9 @@
   // ----- mount -----
 
   onMount(() => {
+    // The pen shows where it is; the mouse cursor over it is in the way (styles/base.css).
+    const penCursor = (hidden: boolean) =>
+      document.documentElement.toggleAttribute('data-pen-near', hidden);
     const stops: (() => void)[] = [];
     const backend = app.core;
 
@@ -1274,6 +1277,8 @@
             }
           }),
           live.on('op', (op) => saver.enqueue(op)),
+          live.on('cursor', ({ hidden }) => penCursor(hidden)),
+          () => penCursor(false),
           live.on('penSeen', () => void app.setPrefs({ pen_seen: true }).catch(() => {})),
           // A finger tap is the same step as the button: it takes its place behind the
           // strokes written so far now, and goes to the core with the pen up.

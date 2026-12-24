@@ -2,7 +2,7 @@
 // finding 7: the page went blank during a zoom, for a whole stroke if the pen came down).
 //
 // "Covered" here: a point of the screen is covered when a tile lies under it that is visible
-// (not `visibility: hidden`) and has been painted at least once. The share is taken over a
+// (neither `visibility: hidden` nor `display: none`) and has been painted at least once. The share is taken over a
 // 16 px grid of the points of the screen that lie on the page column and that were on screen
 // before the zoom: after a zoom out the rim that comes into view was never painted, and only
 // the paper shows there until its tiles come. 100 % means that nothing the person saw before
@@ -129,7 +129,8 @@ function setup(screen: Screen) {
     const now = seen();
     const unit = (now.x1 - now.x0) / w;
     const shown = tiles()
-      .filter((t) => t.style['visibility'] !== 'hidden' && t.painted)
+      .filter((t) => t.style['visibility'] !== 'hidden' && t.style['display'] !== 'none')
+      .filter((t) => t.painted)
       .map((t) => {
         const left = px(t.style['left']);
         const topPx = px(t.style['top']);
@@ -299,7 +300,8 @@ describe.each(SCREENS)('moving a zoomed page on $name', (screen) => {
     const css = (screen.w / (now.x1 - now.x0) || 1) / k;
     const under = s.layer.underlay.style.visibility === 'hidden' ? [] : s.coarse();
     const boxes = [...s.tiles(), ...under]
-      .filter((t) => t.style['visibility'] !== 'hidden' && t.painted)
+      .filter((t) => t.style['visibility'] !== 'hidden' && t.style['display'] !== 'none')
+      .filter((t) => t.painted)
       .map((t) => {
         const [l, tp] = [px(t.style['left']), px(t.style['top'])];
         return [l, tp, l + px(t.style['width']), tp + px(t.style['height'])] as const;

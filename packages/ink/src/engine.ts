@@ -92,6 +92,8 @@ const PREDICT_CAP_Q = (3 / MM_PER_UNIT) * QUANTA_PER_UNIT;
 export const PENCIL_OPACITY = 0.75;
 /** A lasso shorter than this is a tap: it picks the stroke under it. CSS px. */
 const TAP_PX = 6;
+/** The mouse has to move this far to bring its cursor back, in CSS px. */
+const MOUSE_SLOP_PX = 4;
 /** A tap picks strokes within this distance of their ink, in CSS px. */
 const PICK_PX = 12;
 /** The reach of a selection handle around its corner, in CSS px (a 48 px target). */
@@ -330,6 +332,9 @@ export class InkEngine {
   /** The view the screen shows; `#view` is ahead of it for up to a frame while fingers move it. */
   #viewShown: ViewState = { x: 0, y: 0, zoom: 1 };
   #viewFrame: number | undefined;
+  /** A pen hid the mouse cursor; where the mouse was when it moved again. */
+  #cursorHidden = false;
+  #mouseAt: { x: number; y: number } | undefined;
   /** The zoom a pinch asks for, before it is clamped to 0.25 to 6. */
   #pinchZoom = 1;
   /** The host's box in client px and the device pixel ratio. */
@@ -474,6 +479,21 @@ export class InkEngine {
       observer.observe(host);
       this.#detach.push(() => observer.disconnect());
     }
+    // The cursor that a pen hid comes back with the mouse. WebKitGTK reports the pen as a mouse
+    // too, and a still mouse once more after a layout: neither brings it back.
+    const onMouse = (e: PointerEvent) => {
+      if (!this.#cursorHidden || e.pointerType !== 'mouse') return;
+      if (!this.#controller.penSilent(e.timeStamp)) {
+        this.#mouseAt = undefined;
+        return;
+      }
+      const from = (this.#mouseAt ??= { x: e.clientX, y: e.clientY });
+      if (Math.hypot(e.clientX - from.x, e.clientY - from.y) < MOUSE_SLOP_PX) return;
+      this.#cursorHidden = false;
+      this.#emit('cursor', { hidden: false });
+    };
+    view?.addEventListener('pointermove', onMouse, { capture: true, passive: true });
+    this.#detach.push(() => view?.removeEventListener('pointermove', onMouse, { capture: true }));
     // Rule 4 of the palm rejection: a stroke ends before the screen rotates.
     const onRotate = () => this.#controller.endStroke();
     view?.addEventListener('orientationchange', onRotate);
@@ -1310,7 +1330,7 @@ export class InkEngine {
    * Berührung"). Returns the function that removes it.
    */
   guardTouches(root: HTMLElement): () => void {
-    return guardTouches(root, this.#controller);
+    return guardTouches(root, this.#controller, this.#host);
   }
 
   #penFill(theme: InkTheme = this.#theme): {
@@ -1514,6 +1534,12 @@ export class InkEngine {
       },
       tap: (fingers) => this.#emit('gesture', { action: fingers === 2 ? 'undo' : 'redo' }),
       penSeen: () => this.#later(() => this.#emit('penSeen', {})),
+      hover: (at) => {
+        if (!at || this.#cursorHidden) return;
+        this.#cursorHidden = true;
+        this.#mouseAt = undefined;
+        this.#emit('cursor', { hidden: true });
+      },
     };
   }
 

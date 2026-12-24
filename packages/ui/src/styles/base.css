@@ -34,6 +34,12 @@ button {
   color: inherit;
 }
 
+/* A pen is near the screen: no mouse cursor over its tip, until the mouse moves again. */
+:root[data-pen-near],
+:root[data-pen-near] * {
+  cursor: none !important;
+}
+
 :focus-visible {
   outline: var(--focus-width) solid var(--focus);
   outline-offset: var(--focus-offset);
