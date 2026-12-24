@@ -574,6 +574,9 @@
   "size_medium": "Mittel",
   "size_small": "Klein",
   "skip_to_page": "Zur Seite springen",
+  "slide_wait_fetching": "Die Folie wird vom Heimserver geladen.",
+  "slide_wait_missing": "Die PDF dieser Folie ist nicht auf diesem Gerät.",
+  "slide_wait_not_on_server": "Der Heimserver hat die PDF dieser Folie noch nicht. Sie kommt, sobald das Gerät verbunden ist, auf dem sie importiert wurde.",
   "status_at_risk": [
     {
       "declarations": ["input days", "local daysPlural = days: plural"],

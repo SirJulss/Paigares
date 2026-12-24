@@ -925,6 +925,17 @@ export class InkEngine {
   }
 
   /**
+   * Asks now for the pictures that failed in passing, without waiting for their turn: what was
+   * in their way is gone (the file of a slide arrived on this device). Pictures that can never
+   * be drawn stay away.
+   */
+  retryBackdrops(): void {
+    if (this.#destroyed || this.#backdropRetry.size === 0) return;
+    this.#backdropRetry.clear();
+    this.#wantBackdrops();
+  }
+
+  /**
    * Asks for the pictures again in `wait` ms: the one timer of the pictures that failed. It is
    * set anew each time, for the one whose turn comes first.
    */
