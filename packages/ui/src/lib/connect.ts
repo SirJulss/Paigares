@@ -112,6 +112,19 @@ export function inTauri(): boolean {
   return '__TAURI_INTERNALS__' in globalThis;
 }
 
+/**
+ * Closes this window for good. The shell does not ask the page again (lib/closing.svelte.ts). A
+ * browser closes only a window that a script opened.
+ */
+export async function closeWindow(): Promise<void> {
+  if (!inTauri()) {
+    window.close();
+    return;
+  }
+  const { destroyWindow } = await import('@paigares/api/tauri');
+  await destroyWindow();
+}
+
 /** The backend for this window. */
 export async function createBackend(locale: Locale, search = location.search): Promise<Backend> {
   if (inTauri()) {

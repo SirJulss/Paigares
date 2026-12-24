@@ -563,19 +563,40 @@ export class AppState {
   }
 
   /**
-   * Reloads for a new language once the save queues hold nothing: a stroke waiting for another
-   * try lives only in its queue, and a reload would drop it (bug hunt finding states-1 of
-   * 14 December 2026). While saving fails the window keeps its language.
+   * Resolves once the save queues hold nothing and the pen is up, however long the tries take:
+   * the queue of the open editor and those of editors that closed and still save. A stroke that
+   * waits for another try lives only in its queue, so the page must not go before (a reload, the
+   * window closing). False when the core refused one of these changes for good.
    */
-  async #reloadSaved(): Promise<void> {
+  async saved(): Promise<boolean> {
+    let all = true;
     for (;;) {
       await this.pen.up();
       const waiting = this.#queues.filter((queue) => queue.open > 0);
-      if (waiting.length === 0) break;
+      if (waiting.length === 0) return all;
       const turns = waiting.map((queue) => queue.turn());
       for (const turn of turns) turn.done();
-      await Promise.all(turns.map((turn) => turn.ready));
+      const ready = await Promise.all(turns.map((turn) => turn.ready));
+      if (ready.includes(false)) all = false;
     }
+  }
+
+  /**
+   * The window is to close: the stroke under the pen ends, and everything that is not saved is
+   * tried now ({@link InkSaver.hurry}). Answers how many changes the core does not have yet;
+   * {@link saved} tells when it has them.
+   */
+  hurrySaves(): number {
+    for (const queue of this.#queues) queue.hurry();
+    return this.#queues.reduce((open, queue) => open + queue.open, 0);
+  }
+
+  /**
+   * Reloads for a new language once every stroke is saved (bug hunt finding states-1 of
+   * 14 December 2026). While saving fails the window keeps its language.
+   */
+  async #reloadSaved(): Promise<void> {
+    await this.saved();
     const language = this.#stored?.language;
     if (language && resolveLanguage(language) !== this.#locale) location.reload();
   }

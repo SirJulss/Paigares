@@ -21,6 +21,8 @@
 //   again). The queue of the next editor of the same lecture goes on behind it: its operations
 //   wait, so an eraser never reaches the core before the stroke it erases, and its watches name
 //   the strokes of the older queue as well (#18).
+// - Before the window closes, `InkSaver.hurry` ends the stroke under the pen and the pause between
+//   two tries, so whatever is not saved yet is tried at once (#19, lib/closing.svelte.ts).
 //
 // No Svelte and no DOM in here: the editor screen wires it to the engine, the core and the
 // toasts, and lib/ink-saver.test.ts runs it alone.
@@ -92,6 +94,8 @@ export interface SaverHost {
    * saver does not wait for it; the operations behind it go on.
    */
   refused(op: InkOp, error: unknown): void;
+  /** Ends the stroke under the pen, if there is one, so that its operation is taken now. */
+  finish?(): void;
   /** Waits between two tries; `setTimeout` unless a test brings its own. */
   wait?(ms: number): Promise<void>;
 }
@@ -121,6 +125,8 @@ export interface SaveQueue {
   turn(): SaveTurn;
   /** How many operations the core has not answered yet. */
   readonly open: number;
+  /** Brings everything of this queue to the core as soon as it can; see {@link InkSaver.hurry}. */
+  hurry(): void;
 }
 
 export class InkSaver implements SaveQueue {
@@ -133,6 +139,10 @@ export class InkSaver implements SaveQueue {
   #failing = false;
   /** How many operations the core has refused for good. */
   #refused = 0;
+  /** How many pauses the operation on its way has had: each is twice as long as the last. */
+  #pauses = 0;
+  /** Ends the pause between two tries, while there is one. */
+  #wake: (() => void) | undefined;
   /** See {@link SaverHost.behind}; forgotten once it is empty. */
   #behind: InkSaver | undefined;
 
@@ -213,6 +223,17 @@ export class InkSaver implements SaveQueue {
   }
 
   /**
+   * The person closes the window: the stroke under the pen ends here and joins the queue, and an
+   * operation that waits for another try is sent now. When it fails again, the pauses are short
+   * again. `open` then counts everything of this queue that is not saved.
+   */
+  hurry(): void {
+    this.#host.finish?.();
+    this.#pauses = 0;
+    this.#wake?.();
+  }
+
+  /**
    * Resolves when everything taken so far has been answered or refused, and every turn taken
    * so far has ended.
    */
@@ -229,7 +250,8 @@ export class InkSaver implements SaveQueue {
   async #save(op: InkOp): Promise<void> {
     const wait =
       this.#host.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-    for (let attempt = 0; ; attempt++) {
+    this.#pauses = 0;
+    for (;;) {
       await this.#gate.up();
       let follow: () => void | Promise<void>;
       try {
@@ -255,7 +277,12 @@ export class InkSaver implements SaveQueue {
           this.#failing = true;
           this.#host.failing(true);
         }
-        await wait(Math.min(RETRY_MAX_MS, RETRY_FIRST_MS * 2 ** attempt));
+        const pause = Math.min(RETRY_MAX_MS, RETRY_FIRST_MS * 2 ** this.#pauses++);
+        await new Promise<void>((resolve) => {
+          this.#wake = resolve;
+          void wait(pause).then(resolve);
+        });
+        this.#wake = undefined;
         continue;
       }
       // The core has it: the stroke is saved, whatever happens to the screen from here on.

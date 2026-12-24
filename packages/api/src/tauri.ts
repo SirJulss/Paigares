@@ -11,6 +11,8 @@
 // - `tauriCore`: Tauri's `invoke` and `Channel` for the one other user, the bridge to the Linux
 //   pen helper in @paigares/ink (`tauriPenBridge(tauriCore)`), which reaches a plugin, not the core.
 //
+// - `destroyWindow`: the one window command of the UI (`core:window:allow-destroy`).
+//
 // This is the only file of the UI packages besides packages/ink/src/input/ that imports Tauri.
 
 import { Channel, invoke } from '@tauri-apps/api/core';
@@ -24,6 +26,14 @@ import { encodeCallFrame } from './wire';
  * here, so this file stays its only import of Tauri and @paigares/ink needs no Tauri dependency.
  */
 export const tauriCore = { invoke, Channel };
+
+/**
+ * Closes the page's own window without a close request, so the shell does not ask the page again
+ * (crates/app/src/closing.rs). Called once every stroke is saved, or when the person said so.
+ */
+export function destroyWindow(): Promise<void> {
+  return invoke('plugin:window|destroy');
+}
 
 /** The core of this app, reached over Tauri IPC. */
 export class TauriBackend implements Backend {

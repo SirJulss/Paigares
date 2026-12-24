@@ -1,6 +1,6 @@
 //! The app's Tauri capabilities stay the least-privilege set: what the UI of this release calls
 //! and nothing else. For Test 1 that is `call`, `call_bin`, `subscribe` and `unsubscribe`, plus
-//! the pen helper's own commands on Linux. Architecture §12 lists more (file dialogs, files from
+//! the pen helper's own commands on Linux, and closing the window once every stroke is saved. Architecture §12 lists more (file dialogs, files from
 //! those dialogs, clipboard text, https links, deep links); each of them comes back here in the
 //! pull request whose feature calls it (export, copy LaTeX, pairing), not before: a permission
 //! nobody uses is only a way out for script that should not be there.
@@ -22,6 +22,10 @@ const ALLOWED: &[(&str, &str)] = &[
     ),
     ("allow-subscribe", "core events on a channel"),
     ("allow-unsubscribe", "ends a subscription"),
+    (
+        "core:window:allow-destroy",
+        "the page closes its window once every stroke is saved (packages/ui/src/lib/closing.svelte.ts)",
+    ),
     (
         "paigares-pen:default",
         "Linux: the pen helper's batches, status, clock and switch (capabilities/linux-pen.json)",
@@ -69,7 +73,7 @@ fn only_the_documented_permissions() {
         for permission in cap["permissions"].as_array().unwrap() {
             let id = identifier(permission);
             assert!(
-                !id.starts_with("core:"),
+                !id.starts_with("core:") || !id.ends_with(":default"),
                 "{path}: {id} is wider than the UI needs; name the single core permission and add it to this test"
             );
             assert!(
@@ -80,12 +84,30 @@ fn only_the_documented_permissions() {
     }
 }
 
+/// What the UI calls is granted: without `core:window:allow-destroy` a window that waited for its
+/// strokes would never close (issue 19).
+#[test]
+fn every_documented_permission_is_granted() {
+    let caps = capabilities();
+    for (allowed, reason) in ALLOWED {
+        assert!(
+            caps.iter().any(|(_, cap)| {
+                let permissions = cap["permissions"].as_array().unwrap();
+                permissions.iter().any(|p| identifier(p) == *allowed)
+            }),
+            "{allowed} is granted nowhere ({reason})"
+        );
+    }
+}
+
 /// The UI packages import nothing of Tauri but `@tauri-apps/api/core` (invoke and channels), so
-/// a plugin permission in a capability would be one no code of ours uses.
+/// a plugin permission in a capability would be one no code of ours uses. A command of Tauri's own
+/// is invoked by its name (`plugin:window|destroy`).
 #[test]
 fn no_plugin_permission_without_a_caller() {
     let packages = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages");
     let mut imports: Vec<String> = Vec::new();
+    let mut invoked: Vec<String> = Vec::new();
     let mut dirs = vec![packages];
     while let Some(dir) = dirs.pop() {
         for entry in std::fs::read_dir(&dir).unwrap() {
@@ -105,6 +127,11 @@ fn no_plugin_permission_without_a_caller() {
                         .filter(|part| part.starts_with("@tauri-apps/plugin-"))
                         .map(str::to_owned),
                 );
+                invoked.extend(
+                    text.split(['\'', '"'])
+                        .filter(|part| part.starts_with("plugin:"))
+                        .map(str::to_owned),
+                );
             }
         }
     }
@@ -116,6 +143,14 @@ fn no_plugin_permission_without_a_caller() {
             };
             // Our own pen helper is called through `invoke` in packages/ink/src/input/.
             if plugin == "paigares-pen" {
+                continue;
+            }
+            if plugin == "core" {
+                let command = id["core:".len()..].replacen(":allow-", "|", 1);
+                assert!(
+                    invoked.contains(&format!("plugin:{}", command.replace('-', "_"))),
+                    "{path}: {id} is granted, but no UI package invokes plugin:{command}"
+                );
                 continue;
             }
             assert!(

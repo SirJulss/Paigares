@@ -89,6 +89,47 @@ describe('InkSaver', () => {
     expect(sent.map((s) => s.penDown)).toEqual([false]);
   });
 
+  // Closing the window (#19): a stroke that waits for its fifth try would wait 8 s for it.
+  it('hurry sends a waiting operation now and starts again with short pauses', async () => {
+    const { sent, waits, saver } = world();
+    saver.enqueue(add('p', 'a'));
+    saver.enqueue(add('p', 'b'));
+    for (let i = 0; i < 4; i++) {
+      await tick();
+      sent.at(-1)?.fail('later');
+      await tick();
+      if (i < 3) waits.at(-1)?.done();
+    }
+    expect(waits.map((w) => w.ms)).toEqual([500, 1000, 2000, 4000]);
+    expect(sent).toHaveLength(4);
+
+    // In the pause: the next try goes out at once, and there is only one of it.
+    saver.hurry();
+    await tick();
+    expect(sent).toHaveLength(5);
+    waits.at(-1)?.done();
+    await tick();
+    expect(sent).toHaveLength(5);
+
+    // On its way: the try is not sent twice, and the pause after it is short.
+    saver.hurry();
+    sent.at(-1)?.fail('later');
+    await tick();
+    expect(sent).toHaveLength(5);
+    expect(waits.at(-1)?.ms).toBe(RETRY_FIRST_MS);
+    saver.hurry();
+    await tick();
+    sent.at(-1)?.answer();
+    await tick();
+    sent.at(-1)?.answer();
+    await saver.settled();
+    expect(sent.map((s) => (s.op.type === 'add' ? s.op.records[0]?.id : ''))).toEqual([
+      ...Array(6).fill('a'),
+      'b',
+    ]);
+    expect(saver.open).toBe(0);
+  });
+
   it('sends one operation at a time, in order, each only with the pen up', async () => {
     const { gate, sent, log, saver } = world();
     saver.enqueue(add('p', 'a'));
