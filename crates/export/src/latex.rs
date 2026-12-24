@@ -97,17 +97,26 @@ fn math_char(c: char) -> Option<&'static str> {
         'δ' => r"\delta",
         'ε' => r"\varepsilon",
         'ζ' => r"\zeta",
+        'ϵ' => r"\epsilon",
         'η' => r"\eta",
         'θ' => r"\theta",
+        'ϑ' => r"\vartheta",
+        'ι' => r"\iota",
+        'κ' => r"\kappa",
         'λ' => r"\lambda",
         'μ' => r"\mu",
         'ν' => r"\nu",
         'ξ' => r"\xi",
         'π' => r"\pi",
+        'ϖ' => r"\varpi",
         'ρ' => r"\rho",
+        'ϱ' => r"\varrho",
         'σ' => r"\sigma",
+        'ς' => r"\varsigma",
         'τ' => r"\tau",
+        'υ' => r"\upsilon",
         'φ' => r"\varphi",
+        'ϕ' => r"\phi",
         'χ' => r"\chi",
         'ψ' => r"\psi",
         'ω' => r"\omega",
@@ -115,8 +124,10 @@ fn math_char(c: char) -> Option<&'static str> {
         'Δ' => r"\Delta",
         'Θ' => r"\Theta",
         'Λ' => r"\Lambda",
+        'Ξ' => r"\Xi",
         'Σ' => r"\Sigma",
         'Π' => r"\Pi",
+        'Υ' => r"\Upsilon",
         'Φ' => r"\Phi",
         'Ψ' => r"\Psi",
         'Ω' => r"\Omega",
@@ -129,6 +140,25 @@ fn math_char(c: char) -> Option<&'static str> {
         '⊤' => r"\top",
         '⟨' => r"\langle",
         '⟩' => r"\rangle",
+        '⌊' => r"\lfloor",
+        '⌋' => r"\rfloor",
+        '⌈' => r"\lceil",
+        '⌉' => r"\rceil",
+        '⊢' => r"\vdash",
+        '⊨' => r"\models",
+        '∥' => r"\parallel",
+        '∠' => r"\angle",
+        '⋯' => r"\cdots",
+        '∖' => r"\setminus",
+        '⋅' => r"\cdot",
+        '⇐' => r"\Leftarrow",
+        '∣' => r"\mid",
+        '≪' => r"\ll",
+        '≫' => r"\gg",
+        '∝' => r"\propto",
+        '∼' => r"\sim",
+        '≅' => r"\cong",
+        'ℓ' => r"\ell",
         _ => return None,
     })
 }
@@ -140,32 +170,75 @@ pub fn text(s: &str) -> String {
     let chars: Vec<char> = s.chars().collect();
     let mut i = 0;
     while i < chars.len() {
-        let c = chars[i];
-        i += 1;
-        if let Some(cmd) = math_char(c) {
-            let _ = write!(out, r"\({cmd}\)");
-        } else if c.is_ascii() || ('\u{a0}'..='\u{ff}').contains(&c) || "–—„“”‚‘’…€".contains(c)
-        {
-            out.push_str(&escape_text(&c.to_string()));
-        } else if let Some((raised, first)) = script_char(c) {
-            // A run of lowered or raised characters (the reader writes `(255)₁₀` in a line
-            // it takes for text) is one index or one exponent.
-            let mut run = String::from(first);
-            while let Some((_, k)) = chars
-                .get(i)
-                .copied()
-                .and_then(script_char)
-                .filter(|(r, _)| *r == raised)
-            {
-                run.push(k);
-                i += 1;
-            }
-            let _ = write!(out, r"\({}{{{run}}}\)", if raised { '^' } else { '_' });
+        if chars[i].is_ascii() {
+            out.push_str(&escape_text(&chars[i].to_string()));
+            i += 1;
+        } else if let Some(used) = beyond_ascii(&chars[i..], (r"\(", r"\)"), &mut out) {
+            i += used;
         } else {
             out.push('?');
+            i += 1;
         }
     }
     out
+}
+
+/// Sets the character beyond ASCII that `chars` begins with, in text, and says how many
+/// characters that took; `None` when neither engine sets it. `(open, close)` begin and end maths.
+fn beyond_ascii(chars: &[char], (open, close): (&str, &str), out: &mut String) -> Option<usize> {
+    let c = *chars.first()?;
+    if let Some(cmd) = math_char(c) {
+        let _ = write!(out, "{open}{cmd}{close}");
+    } else if c == '−' {
+        let _ = write!(out, "{open}-{close}");
+    } else if ('\u{a0}'..='\u{ff}').contains(&c) || "–—„“”‚‘’…€".contains(c) {
+        out.push(c);
+    } else {
+        // A run of lowered or raised characters (the reader writes `(255)₁₀` in a line it
+        // takes for text) is one index or one exponent.
+        let (raised, _) = script_char(c)?;
+        let run: String = chars
+            .iter()
+            .map_while(|&k| script_char(k).filter(|(r, _)| *r == raised))
+            .map(|(_, k)| k)
+            .collect();
+        let sign = if raised { '^' } else { '_' };
+        let _ = write!(out, "{open}{sign}{{{run}}}{close}");
+        return Some(run.chars().count());
+    }
+    Some(1)
+}
+
+/// What stands in a formula's `\text{...}`: commands and signs of ASCII as they are, the rest as
+/// [`text`] sets it, and maths between dollar signs as [`math`] does. `None` when a character is
+/// left that neither engine sets.
+fn text_in_math(chars: &[char]) -> Option<String> {
+    let mut out = String::with_capacity(chars.len());
+    let mut i = 0;
+    while i < chars.len() {
+        match chars[i] {
+            '\\' => {
+                let end = (i + 2).min(chars.len());
+                out.extend(&chars[i..end]);
+                i = end;
+            }
+            '$' => {
+                let mut end = i + 1;
+                while end < chars.len() && chars[end] != '$' {
+                    end += if chars[end] == '\\' { 2 } else { 1 };
+                }
+                let inner: String = chars.get(i + 1..end)?.iter().collect();
+                let _ = write!(out, "${}$", math(&inner)?);
+                i = end + 1;
+            }
+            c if c.is_ascii() => {
+                out.push(c);
+                i += 1;
+            }
+            _ => i += beyond_ascii(&chars[i..], ("$", "$"), &mut out)?,
+        }
+    }
+    Some(out)
 }
 
 /// Commands whose argument is text: what stands in it is set as text, not as maths.
@@ -180,23 +253,14 @@ const TEXT_ARGUMENT: &[&str] = &[
     "mbox",
 ];
 
-/// Characters that are set as they are in text and need a command in a formula; all of them
-/// from the LaTeX kernel.
+/// Characters text sets in its own way and a formula needs a command for; all of them from the
+/// LaTeX kernel.
 fn math_only_char(c: char) -> Option<&'static str> {
     Some(match c {
         '×' => r"\times",
         '÷' => r"\div",
-        '∖' => r"\setminus",
-        '⋅' => r"\cdot",
-        '⇐' => r"\Leftarrow",
-        '∣' => r"\mid",
-        '≪' => r"\ll",
-        '≫' => r"\gg",
-        '∝' => r"\propto",
-        '∼' => r"\sim",
-        '≅' => r"\cong",
-        'ℓ' => r"\ell",
         '…' => r"\dots",
+        '−' => "-",
         '°' => r"^{\circ}",
         '′' => "'",
         _ => return None,
@@ -222,7 +286,7 @@ fn script_char(c: char) -> Option<(bool, char)> {
 /// A formula for pdfLaTeX and LuaLaTeX: the Unicode maths signs, Greek letters and raised or
 /// lowered digits in it as the commands that set them ([`math_char`]), so a correction typed
 /// with `∧`, `≤` or `x₁₀` compiles; KaTeX and Typst set those characters as they are, pdfLaTeX
-/// stops at them. What stands in `\text{...}` stays text. `None` when a character is left that
+/// stops at them. What stands in `\text{...}` stays text ([`text_in_math`]). `None` when a character is left that
 /// neither engine sets in maths (the block then goes in as ink).
 pub fn math(tex: &str) -> Option<String> {
     let chars: Vec<char> = tex.chars().collect();
@@ -238,7 +302,7 @@ pub fn math(tex: &str) -> Option<String> {
             let name: String = chars[i + 1..i + 1 + len].iter().collect();
             let mut end = (i + 1 + len.max(1)).min(chars.len());
             if TEXT_ARGUMENT.contains(&name.as_str()) {
-                // The argument in braces, as it is.
+                // The argument in braces.
                 let open = (end..chars.len()).find(|&k| !chars[k].is_whitespace());
                 if let Some(open) = open.filter(|&k| chars[k] == '{') {
                     let mut depth = 0usize;
@@ -256,6 +320,10 @@ pub fn math(tex: &str) -> Option<String> {
                         }
                     }
                     end = k.min(chars.len());
+                    out.extend(&chars[i..=open]);
+                    out.push_str(&text_in_math(&chars[open + 1..end])?);
+                    i = end;
+                    continue;
                 }
             }
             out.extend(&chars[i..end]);
@@ -1415,18 +1483,28 @@ mod tests {
             ),
             ("α∧β", r"\alpha\land\beta"),
             ("90° ⋅ 2 … n", r"90^{\circ} \cdot 2 \dots n"),
-            (r"x \leq \text{für α ≤ 1}", r"x \leq \text{für α ≤ 1}"),
+            (
+                r"x \leq \text{für α ≤ 1 und x₁₀}",
+                r"x \leq \text{für $\alpha$ $\leq$ 1 und x$_{10}$}",
+            ),
+            (r"\mbox{ falls $β ≠ 0$}", r"\mbox{ falls $\beta \neq 0$}"),
+            (r"\text{a\_b κ}, κ", r"\text{a\_b $\kappa$}, \kappa"),
+            ("⌊x − 1⌋ ⊢ ϕ", r"\lfloor x - 1\rfloor \vdash \phi"),
             (r"\frac{a}{b}", r"\frac{a}{b}"),
         ] {
             let got = math(typed).unwrap();
             assert_eq!(got, want, "{typed}");
-            if !typed.contains("text") {
-                assert!(got.is_ascii() && math_safe(&got), "{typed}");
+            if !typed.contains("für") {
+                assert!(got.is_ascii(), "{typed}");
             }
+            assert!(math_safe(&got), "{typed}");
         }
         // A character neither engine sets in maths: the block goes in as ink.
         assert_eq!(math("Größe = 3"), None);
         assert_eq!(math("x ≙ y"), None);
+        assert_eq!(math(r"x \text{ő}"), None);
+        // So maths in `\text` stands between dollar signs: the converter refuses the other way.
+        assert!(!math_safe(r"\text{\(x\)}"));
     }
 
     #[test]
@@ -1437,6 +1515,7 @@ mod tests {
         assert_eq!(text("(255)₁₀ = (FF)₁₆"), r"(255)\(_{10}\) = (FF)\(_{16}\)");
         assert_eq!(text("n² und xⁿ⁺¹"), r"n² und x\(^{n+1}\)");
         assert_eq!(text("A ∧ B"), r"A \(\land\) B");
+        assert_eq!(text("κ − 1"), r"\(\kappa\) \(-\) 1");
         assert_eq!(text(r"\input"), r"\textbackslash{}input");
         // Review of the first build: with babel ngerman, "a would print ä.
         assert_eq!(text("\"ok\""), r"\textquotedbl{}ok\textquotedbl{}");
@@ -1451,7 +1530,10 @@ mod tests {
             subseteq supset supseteq cup cap emptyset forall exists infty sum prod int surd \
             partial nabla neg land lor oplus otimes circ pm mp cdot alpha beta gamma delta \
             varepsilon zeta eta theta lambda mu nu xi pi rho sigma tau varphi chi psi omega \
-            Gamma Delta Theta Lambda Sigma Pi Phi Psi Omega bot top langle rangle";
+            Gamma Delta Theta Lambda Sigma Pi Phi Psi Omega bot top langle rangle epsilon \
+            vartheta iota kappa varpi varrho varsigma upsilon phi Xi Upsilon lfloor rfloor lceil \
+            rceil vdash models parallel angle cdots setminus Leftarrow mid ll gg propto sim cong \
+            ell";
         let mut symbols = 0;
         for (c, cmd) in ('\0'..=char::MAX).filter_map(|c| Some((c, math_char(c)?))) {
             symbols += 1;
