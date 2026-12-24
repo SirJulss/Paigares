@@ -13,6 +13,7 @@ use paigares_model::{BlockType, StrokeId};
 use synth::{Stroke, views};
 
 const FIXTURE: &str = include_str!("fixtures/golden-formulas.txt");
+const TEXT_WITH_SIGNS: &str = include_str!("fixtures/text-with-signs.txt");
 /// The ruling of a lecture page, in page units.
 const RULING: f64 = 47.6;
 /// The blank space between two lines of text written on neighbouring rulings.
@@ -28,8 +29,12 @@ struct Item {
 }
 
 fn items() -> Vec<Item> {
+    items_of(FIXTURE)
+}
+
+fn items_of(fixture: &str) -> Vec<Item> {
     let mut out: Vec<Item> = Vec::new();
-    for line in FIXTURE.lines().filter(|l| !l.starts_with('#')) {
+    for line in fixture.lines().filter(|l| !l.starts_with('#')) {
         if let Some(head) = line.strip_prefix("@ ") {
             let (id, kind) = head.split_once(' ').expect("id and kind");
             out.push(Item {
@@ -228,7 +233,8 @@ fn a_small_fraction_is_one_formula() {
 }
 
 /// A short flat stroke is a fraction bar only between a numerator and a denominator: the shaft
-/// of an arrow with its head on it is none, so `δ: Q × Σ → Q` is typed as before.
+/// of an arrow with its head on it is none. `δ: Q × Σ → Q` stays in its line and is a formula for
+/// its arrow, not for a bar.
 #[test]
 fn an_arrow_is_no_fraction_bar() {
     let all = items();
@@ -238,10 +244,9 @@ fn an_arrow_is_no_fraction_bar() {
     page.put(item(&all, "T005"), 60.0, 60.0 + 2.0 * RULING, 1.0);
     let blocks = page.cut();
     assert!(one_block(&page, &blocks, 1));
-    assert_eq!(
-        blocks_of(&page, &blocks, 1)[0].block_type,
-        BlockType::Paragraph
-    );
+    let arrow = blocks_of(&page, &blocks, 1)[0];
+    assert_eq!(arrow.block_type, BlockType::Math);
+    assert_eq!(arrow.signs.fraction_bars, 0);
 }
 
 /// Fractions side by side on one line are one formula, not one block per part.
@@ -503,6 +508,59 @@ fn the_golden_formulas_are_one_block_each() {
     }
     println!("{table}");
     assert!(failed.is_empty(), "{failed:?}\n{table}");
+}
+
+/// A formula is typed as one, so it is read by the task for formulas and set as one. Up to kernel
+/// 4 a longer line needed an equals sign or an index for every six glyphs: about every third
+/// formula between text was a paragraph (`ker(A) = {x | Ax = 0}`, `S → aSb | ε`). Now a sign of a
+/// formula in a line without a word is enough. What is left are formulas made of words (`Umsatz =
+/// Preis · Menge`) and those whose letters stand as close as a word's.
+#[test]
+fn a_formula_between_text_is_typed_as_one() {
+    let all = items();
+    let mut table = String::new();
+    let mut worst = 0;
+    for scale in [0.7, 1.0, 1.3, 1.6] {
+        for gap in [NO_LINE_LEFT, ONE_LINE_LEFT] {
+            let missed: Vec<&str> = all
+                .iter()
+                .filter(|i| i.formula)
+                .enumerate()
+                .filter(|&(n, f)| {
+                    let page = lecture_page(&all, f, n, gap, scale);
+                    let blocks = page.cut();
+                    blocks_of(&page, &blocks, 2)
+                        .iter()
+                        .any(|b| b.block_type != BlockType::Math)
+                })
+                .map(|(_, f)| f.id.as_str())
+                .collect();
+            worst = worst.max(missed.len());
+            table.push_str(&format!("scale {scale} gap {gap}: {missed:?}\n"));
+        }
+    }
+    println!("{table}");
+    assert!(worst <= 8, "{table}");
+}
+
+/// A line of text stays text for the reader of text, who sets the formulas inside it apart, also
+/// when it holds an equals sign, a plus or brackets.
+#[test]
+fn a_line_with_words_stays_text() {
+    let all = items();
+    let lines = items_of(TEXT_WITH_SIGNS);
+    assert_eq!(lines.len(), 8);
+    for scale in [0.7, 1.0, 1.3, 1.6] {
+        for (n, line) in lines.iter().enumerate() {
+            let page = lecture_page(&all, line, n, NO_LINE_LEFT, scale);
+            let blocks = page.cut();
+            let types: Vec<BlockType> = blocks_of(&page, &blocks, 2)
+                .iter()
+                .map(|b| b.block_type)
+                .collect();
+            assert_eq!(types, [BlockType::Paragraph], "{} at {scale}", line.id);
+        }
+    }
 }
 
 /// The signs a reader's answer is checked against (issue 128): the lines over writing and the

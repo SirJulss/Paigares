@@ -26,6 +26,7 @@
 mod analysis;
 mod board;
 mod geo;
+mod maths;
 
 use std::collections::BTreeSet;
 
@@ -369,8 +370,9 @@ fn line_type(feats: &[Feat], line: &TextLine, s: f64, band: &BandResult) -> Bloc
 
 /// Whether a line is a formula: a fraction bar, a matrix or an overline decides; an equals sign
 /// or raised and lowered parts decide in a short line (at most 12 glyphs) or when there is one per
-/// 6 glyphs. A text line with a formula inside stays text: the text reader writes inline formulas
-/// as `$…$`.
+/// 6 glyphs. In a longer line a sign of a formula decides ([`maths::relations`]) when there is no
+/// word in it. A text line with a formula inside stays text: the text reader writes inline
+/// formulas as `$…$`.
 fn formula(feats: &[Feat], line: &TextLine, s: f64, band: &BandResult) -> bool {
     let ids: Vec<usize> = line
         .ids
@@ -386,12 +388,35 @@ fn formula(feats: &[Feat], line: &TextLine, s: f64, band: &BandResult) -> bool {
         .into_iter()
         .filter(|&g| w(g).max(h(g)) >= 0.2 * s)
         .collect();
-    let marks = equals_signs(&boxes, s) + scripts(&glyphs, s);
-    marks >= 1 && (glyphs.len() <= 12 || marks * 6 >= glyphs.len())
+    let equals = equals_signs(&boxes, s);
+    let marks = equals + scripts(&glyphs, s, false);
+    if marks >= 1 && (glyphs.len() <= 12 || marks * 6 >= glyphs.len()) {
+        return true;
+    }
+    // A longer line: signs of a formula, brackets counted with them, for every nine glyphs, and no
+    // word in it.
+    let strokes: Vec<&Feat> = ids.iter().map(|&fi| &feats[fi]).collect();
+    let relations = baseline(&glyphs, s).map_or(0, |y| maths::relations(&strokes, y, s));
+    let signs = equals + scripts(&glyphs, s, true) + relations;
+    let brackets = maths::brackets(&strokes, s);
+    signs >= 1
+        && (signs + brackets.len()) * 9 >= glyphs.len()
+        && !maths::has_word(&glyphs, &brackets, s)
 }
 
-/// Equals signs: two flat strokes about a glyph wide, one above the other, with nothing between
-/// them (the bars of a Z or a z have their stroke between them).
+/// The line the letters stand on: the median foot of the glyphs, without dots, flat strokes and
+/// brackets.
+fn baseline(glyphs: &[B], s: f64) -> Option<f64> {
+    let feet: Vec<f64> = glyphs
+        .iter()
+        .filter(|&&g| h(g) >= 0.25 * s && h(g) <= 1.6 * s && !board::is_flat(g))
+        .map(|g| g[3])
+        .collect();
+    (feet.len() >= 2).then(|| geo::median(&feet))
+}
+
+/// Equals signs, crossed out ones too: two flat strokes about a glyph wide, one above the other,
+/// with nothing between them (the bars of a Z or a z have their stroke between them).
 fn equals_signs(boxes: &[B], s: f64) -> usize {
     let flat: Vec<B> = boxes
         .iter()
@@ -412,7 +437,11 @@ fn equals_signs(boxes: &[B], s: f64) -> usize {
             let dy = (cen(a)[1] - cen(b)[1]).abs();
             let mid = (cen(a)[1] + cen(b)[1]) / 2.0;
             let between = boxes.iter().any(|&k| {
-                k[1] < mid && k[3] > mid && ov_x(k, a).min(ov_x(k, b)) >= 0.3 * w(a).min(w(b))
+                k[1] < mid
+                    && k[3] > mid
+                    && ov_x(k, a).min(ov_x(k, b)) >= 0.3 * w(a).min(w(b))
+                    // The stroke through a ≠ runs on over both.
+                    && (k[1] > a[1].min(b[1]) - 0.1 * s || k[3] < a[3].max(b[3]) + 0.1 * s)
             });
             if (0.1 * s..=0.8 * s).contains(&dy) && ov_x(a, b) >= 0.6 * w(a).min(w(b)) && !between {
                 used[i] = true;
@@ -427,17 +456,12 @@ fn equals_signs(boxes: &[B], s: f64) -> usize {
 
 /// Raised and lowered parts: a small glyph right after a glyph on the baseline, clearly above it
 /// (an exponent) or below it (an index), with nothing under or over it (not an accent or the dot
-/// of an i).
-fn scripts(glyphs: &[B], s: f64) -> usize {
-    let bottoms: Vec<f64> = glyphs
-        .iter()
-        .filter(|&&g| h(g) >= 0.25 * s && h(g) <= 1.3 * s)
-        .map(|g| g[3])
-        .collect();
-    if bottoms.len() < 2 {
+/// of an i). `shallow` ones are off the line by less, as the letters of a sloping line are too: they
+/// say something only where no word stands.
+fn scripts(glyphs: &[B], s: f64, shallow: bool) -> usize {
+    let Some(base) = baseline(glyphs, s) else {
         return 0;
-    }
-    let base = geo::median(&bottoms);
+    };
     let mut n = 0;
     for (i, &g) in glyphs.iter().enumerate() {
         if h(g) > 0.8 * s || w(g).max(h(g)) < 0.35 * s || board::is_flat(g) {
@@ -450,11 +474,15 @@ fn scripts(glyphs: &[B], s: f64) -> usize {
         if crossed {
             continue;
         }
-        let raised = g[3] <= base - 0.45 * s;
-        let lowered = g[1] >= base - 0.35 * s
-            && cen(g)[1] > base + 0.15 * s
-            && h(g) >= 0.45 * s
-            && w(g) >= 0.35 * s;
+        // The arm of a printed r is as high as its letter, an exponent stands above it.
+        let raised = g[3] <= base - 0.45 * s
+            || (shallow && g[3] <= base - 0.3 * s && g[1] <= base - 0.85 * s);
+        let low = if shallow {
+            g[1] >= base - 0.5 * s && g[3] >= base + 0.15 * s
+        } else {
+            g[1] >= base - 0.35 * s && cen(g)[1] > base + 0.15 * s
+        };
+        let lowered = low && h(g) >= 0.45 * s && w(g) >= 0.35 * s;
         if !raised && !lowered {
             continue;
         }
