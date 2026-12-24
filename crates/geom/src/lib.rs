@@ -37,7 +37,11 @@ pub use region::{Lang, RegionHash, RegionKind, RegionMember, region_hash};
 /// Version of the segmentation kernel. It changes whenever block membership can change. A device
 /// with an older kernel than the one seen in a document writes no readings, and the server
 /// announces its kernel in `/api/v1/hello`.
-pub const KERNEL: u16 = 1;
+///
+/// 2: a formula is one block (fractions after "Z =", small fractions, matrices and column
+/// vectors, overlines, the limits of a sum), a dot stays with its line, and a formula is no
+/// heading for its size alone.
+pub const KERNEL: u16 = 2;
 
 /// The crop policy in the region hash: how a region's image is cut for the model. It changes when
 /// a crop of the same strokes can look different to the model.

@@ -7,10 +7,13 @@
 //! 3. **Units** per band, by the rules of 0.3's `analysis.js` ([`analysis`]): tables, graphs,
 //!    frames, the lines that belong to the writing (fraction bars, underlines, brackets),
 //!    lines of writing, sketches with their labels, rules, and text.
-//! 4. **Blocks:** every line of writing is a block, typed from its strokes: a heading (underlined
-//!    or written clearly larger), a formula (a fraction bar, an equals sign or raised and lowered
-//!    parts in a short line, or many of them in a long one), a list item (a bullet before it) or a
-//!    paragraph line. Tables, graphs and drawings are sketch blocks that export as ink until the
+//! 4. **Blocks:** every line of writing is a block, typed from its strokes: a heading (underlined,
+//!    or written clearly larger and no formula), a formula (a fraction bar, a matrix between tall
+//!    brackets, an overline, or an equals sign or raised and lowered parts in a short line, or
+//!    many of them in a long one), a list item (a bullet before it) or a paragraph line. A formula
+//!    is one line however tall it is: a fraction bar holds what stands right above and below it, a
+//!    pair of tall brackets the rows between them, an overline goes with what it covers, and a
+//!    small mark right over or under a line (the limit of a sum, a dot) belongs to that line. Tables, graphs and drawings are sketch blocks that export as ink until the
 //!    content types arrive in v0.7; a lone line across the page is a rule; a box or ring drawn
 //!    around writing is a sketch of its own, and the writing in it stays lines.
 //!
@@ -29,7 +32,7 @@ use paigares_ink::geom::{P2, Rect};
 use paigares_model::{BlockType, StrokeId};
 
 use crate::KERNEL;
-use analysis::{Feat, TextLine, Unit, analyze_band, writing_size_of};
+use analysis::{BandResult, Feat, TextLine, Unit, analyze_band, writing_size_of};
 use geo::{B, cen, h, ov_x, w};
 
 /// One stroke as the segmentation sees it.
@@ -170,7 +173,7 @@ pub fn segment(strokes: &[StrokeView<'_>], kernel: u16) -> Vec<Block> {
                 Unit::Frame(f) => push(BlockType::Sketch, &[*f], true, &mut out),
                 Unit::Text(lines) => {
                     for line in lines {
-                        let kind = line_type(&feats, line, s, &band.bars);
+                        let kind = line_type(&feats, line, s, &band);
                         let mut local = line.ids.clone();
                         local.extend(line.underlines.iter().copied());
                         push(kind, &local, line.starts_paragraph, &mut out);
@@ -190,11 +193,14 @@ pub fn segment(strokes: &[StrokeView<'_>], kernel: u16) -> Vec<Block> {
 }
 
 /// What a line of writing is, from its strokes.
-fn line_type(feats: &[Feat], line: &TextLine, s: f64, bars: &BTreeSet<usize>) -> BlockType {
-    if line.heading {
+fn line_type(feats: &[Feat], line: &TextLine, s: f64, band: &BandResult) -> BlockType {
+    // A formula is taller than running text (capitals, digits, brackets), so its size alone
+    // makes no heading of it; an underlined line is a heading whatever it holds.
+    let formula = formula(feats, line, s, band);
+    if line.heading && !(line.large_only && formula) {
         return BlockType::Heading;
     }
-    if formula(feats, line, s, bars) {
+    if formula {
         return BlockType::Math;
     }
     if line.bullet.is_some() {
@@ -203,17 +209,18 @@ fn line_type(feats: &[Feat], line: &TextLine, s: f64, bars: &BTreeSet<usize>) ->
     BlockType::Paragraph
 }
 
-/// Whether a line is a formula: a fraction bar decides; an equals sign or raised and lowered
-/// parts decide in a short line (at most 12 glyphs) or when there is one per 6 glyphs. A text line
-/// with a formula inside stays text: the text reader writes inline formulas as `$…$`.
-fn formula(feats: &[Feat], line: &TextLine, s: f64, bars: &BTreeSet<usize>) -> bool {
+/// Whether a line is a formula: a fraction bar, a matrix or an overline decides; an equals sign
+/// or raised and lowered parts decide in a short line (at most 12 glyphs) or when there is one per
+/// 6 glyphs. A text line with a formula inside stays text: the text reader writes inline formulas
+/// as `$…$`.
+fn formula(feats: &[Feat], line: &TextLine, s: f64, band: &BandResult) -> bool {
     let ids: Vec<usize> = line
         .ids
         .iter()
         .copied()
         .filter(|&fi| Some(fi) != line.bullet)
         .collect();
-    if ids.iter().any(|fi| bars.contains(fi)) {
+    if ids.iter().any(|fi| band.bars.contains(fi)) {
         return true;
     }
     let boxes: Vec<B> = ids.iter().map(|&fi| feats[fi].bx).collect();
