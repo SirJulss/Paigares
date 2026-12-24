@@ -288,23 +288,25 @@ impl HubCore {
             );
         }
         self.unnoted.insert(id);
-        if self.unnoted.len() >= UNNOTED_MAX {
+        // While the storage takes no writes, only every so many documents try again.
+        if self.unnoted.len().is_multiple_of(UNNOTED_MAX) {
             self.flush_versions();
         }
     }
 
+    /// What notes the versions waiting in `unnoted`.
+    fn waiting_versions(&self) -> impl Iterator<Item = Write> {
+        self.unnoted.iter().filter_map(|doc| {
+            Some(Write::Version {
+                doc: *doc,
+                vv: encode_vv(self.versions.get(doc)?),
+            })
+        })
+    }
+
     /// Writes the versions waiting in `unnoted`. A failure only leaves them waiting.
     fn flush_versions(&mut self) {
-        let writes: Vec<Write> = self
-            .unnoted
-            .iter()
-            .filter_map(|doc| {
-                Some(Write::Version {
-                    doc: *doc,
-                    vv: encode_vv(self.versions.get(doc)?),
-                })
-            })
-            .collect();
+        let writes: Vec<Write> = self.waiting_versions().collect();
         if writes.is_empty() || self.backing.apply(writes).is_ok() {
             self.unnoted.clear();
         }
@@ -391,6 +393,8 @@ impl HubCore {
             at: now,
         });
         writes.push(Write::HubSeq { doc, seq });
+        // What waits is noted along the way; this document's new version comes after it.
+        writes.extend(self.waiting_versions());
         let version = main.oplog_vv();
         writes.push(Write::Version {
             doc,
@@ -421,7 +425,7 @@ impl HubCore {
         }
         self.head = seq;
         self.versions.insert(doc, version);
-        self.unnoted.remove(&doc);
+        self.unnoted.clear();
         for p in checked.peers {
             self.bound.entry(p).or_insert(author.user);
         }

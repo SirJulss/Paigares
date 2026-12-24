@@ -173,6 +173,22 @@ fn hash_file(
     }
 }
 
+/// Whether the file is in place and is the one the manifest pins. A wrong one is deleted.
+fn in_place(dest: &Path, entry: &ModelEntry, cancel: &CancelToken) -> Result<bool, FetchError> {
+    let io_err = |e: io::Error| FetchError::disk(dest, &e);
+    if fs::symlink_metadata(dest).is_err() {
+        return Ok(false);
+    }
+    let file = File::open(dest).map_err(io_err)?;
+    let (hash, len) = hash_file(&file, dest, entry.size + 1, cancel)?;
+    drop(file);
+    if len == entry.size && hash.finish_hex() == entry.sha256 {
+        return Ok(true);
+    }
+    fs::remove_file(dest).map_err(io_err)?;
+    Ok(false)
+}
+
 /// Makes sure one file of the manifest is in `models_dir`, downloading what is missing.
 /// Returns its path. A file already in place is hashed again and replaced if it is wrong.
 pub fn fetch_file(
@@ -195,15 +211,9 @@ pub fn fetch_file(
         });
     };
 
-    if fs::symlink_metadata(&dest).is_ok() {
-        let there = File::open(&dest).map_err(io_err)?;
-        let (hash, len) = hash_file(&there, &dest, entry.size + 1, cancel)?;
-        drop(there);
-        if len == entry.size && hash.finish_hex() == entry.sha256 {
-            report(entry.size, progress);
-            return Ok(dest);
-        }
-        fs::remove_file(&dest).map_err(io_err)?;
+    if in_place(&dest, entry, cancel)? {
+        report(entry.size, progress);
+        return Ok(dest);
     }
 
     let mut out = OpenOptions::new()
@@ -218,6 +228,15 @@ pub fn fetch_file(
     // is used without one.
     if let Err(TryLockError::WouldBlock) = out.try_lock() {
         return Err(FetchError::Busy(entry.file.clone()));
+    }
+    // Another process finished the file since the look above: look again, without the lock,
+    // which on Windows would keep this process from reading the file too.
+    if fs::symlink_metadata(&dest).is_ok() {
+        if out.metadata().is_ok_and(|m| m.len() == 0) {
+            let _ = fs::remove_file(&part);
+        }
+        drop(out);
+        return fetch_file(entry, models_dir, source, cancel, progress);
     }
     // What is on disk already counts, if it is not longer than the file.
     if out.metadata().map_err(io_err)?.len() > entry.size {
@@ -249,7 +268,7 @@ pub fn fetch_file(
         }
     }
     out.sync_all().map_err(io_err)?;
-    drop(out);
+    // The lock stays until the file has its name: nobody else takes the part up meanwhile.
     let got = hash.finish_hex();
     if got != entry.sha256 {
         let _ = fs::remove_file(&part);
@@ -260,6 +279,7 @@ pub fn fetch_file(
         });
     }
     fs::rename(&part, &dest).map_err(io_err)?;
+    drop(out);
     // make the rename durable where a directory can be synced
     if let Ok(d) = File::open(dir) {
         let _ = d.sync_all();
@@ -661,6 +681,37 @@ mod tests {
         let path = fetch(&entry, dir.path(), &mut fake).unwrap();
         assert_eq!(fs::read(path).unwrap(), data);
         assert_eq!(fake.opens, [40]);
+    }
+
+    /// Two programs that start together load the file once. Whoever comes too late is told so,
+    /// or finds the file in place.
+    #[test]
+    fn two_downloads_at_once_load_the_file_once() {
+        let data = data();
+        let entry = entry(&data);
+        for _ in 0..50 {
+            let dir = tempfile::tempdir().unwrap();
+            let one = || {
+                let mut fake = Fake {
+                    data: data.clone(),
+                    break_after: 0,
+                    ignore_offset: false,
+                    opens: vec![],
+                };
+                let done = fetch(&entry, dir.path(), &mut fake);
+                (done, fake.opens.len())
+            };
+            let (a, b) = std::thread::scope(|s| {
+                let other = s.spawn(one);
+                (one(), other.join().unwrap())
+            });
+            assert_eq!(a.1 + b.1, 1, "{:?} {:?}", a.0, b.0);
+            for (done, _) in [&a, &b] {
+                assert!(matches!(done, Ok(_) | Err(FetchError::Busy(_))), "{done:?}");
+            }
+            assert_eq!(fs::read(file_path(dir.path(), &entry)).unwrap(), data);
+            assert!(!dir.path().join("tiny/tiny.gguf.part").exists());
+        }
     }
 
     #[test]
