@@ -548,3 +548,36 @@ fn the_signs_of_the_ink_are_seen_and_none_is_invented() {
         }
     }
 }
+
+/// The pairs of tall brackets with rows between them are handed on with the block
+/// (`Signs::matrices`), so the reader can be asked for a matrix and an answer without one is
+/// doubted. Formulas without such a pair have none: a pair of round brackets around one row
+/// (`(AB)^T`), a set in braces, the bars of `|w|`.
+#[test]
+fn the_matrices_of_the_ink_are_counted() {
+    let all = items();
+    let matrices = [
+        ("F001", 1),
+        ("F011", 3),
+        ("F014", 1),
+        ("F016", 1),
+        ("F017", 1),
+    ];
+    for (n, f) in all.iter().filter(|i| i.formula).enumerate() {
+        let page = lecture_page(&all, f, n, NO_LINE_LEFT, 1.0);
+        let blocks = page.cut();
+        let want = matrices
+            .iter()
+            .find(|(id, _)| *id == f.id)
+            .map_or(0, |(_, n)| *n);
+        assert_eq!(
+            blocks_of(&page, &blocks, 2)[0].signs.matrices,
+            want,
+            "matrices of {}",
+            f.id
+        );
+        for k in [0, 1, 3, 4] {
+            assert_eq!(blocks_of(&page, &blocks, k)[0].signs.matrices, 0);
+        }
+    }
+}

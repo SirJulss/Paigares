@@ -77,6 +77,9 @@ pub struct Signs {
     pub overlines: u8,
     /// Fraction bars with writing above and below.
     pub fraction_bars: u8,
+    /// Pairs of tall brackets with rows of writing between them: matrices, column vectors,
+    /// determinants.
+    pub matrices: u8,
 }
 
 /// The writing size of a page: the height of a capital or a digit in page units, from the boxes
@@ -263,6 +266,12 @@ fn signs(feats: &[Feat], line: &TextLine, s: f64, band: &BandResult) -> Signs {
             line.ids
                 .iter()
                 .filter(|fi| band.fraction_bars.contains(fi))
+                .count(),
+        ),
+        matrices: count(
+            line.ids
+                .iter()
+                .filter(|fi| band.row_brackets.contains(fi))
                 .count(),
         ),
     }

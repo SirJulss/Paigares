@@ -87,6 +87,11 @@ pub struct CropJob {
     pub prompt: u16,
     /// The crop, PNG encoded, black on white.
     pub png: Vec<u8>,
+    /// The ink of a formula has rows between a pair of tall brackets (a matrix, a column
+    /// vector, a determinant), as the segmentation saw it: the reader is asked with the task
+    /// for them, where its prompt set has one. No part of the region hash: the strokes decide
+    /// it.
+    pub rows: bool,
 }
 
 /// What a model read, before it is stored as `ReadingV1`.
@@ -240,6 +245,7 @@ mod tests {
             model: "test".into(),
             prompt: 1,
             png: Vec::new(),
+            rows: false,
         }
     }
 

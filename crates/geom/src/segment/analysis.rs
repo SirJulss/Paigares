@@ -1057,6 +1057,8 @@ pub struct BandResult {
     pub fraction_bars: BTreeSet<usize>,
     /// The lines drawn over several glyphs among them.
     pub overlines: BTreeSet<usize>,
+    /// The opening one of every pair of tall brackets with rows between them.
+    pub row_brackets: BTreeSet<usize>,
 }
 
 /// From this height on, in writing sizes, a stroke or a group is taller than a line of writing:
@@ -1784,6 +1786,7 @@ pub fn analyze_band(feats: &mut [Feat], s: f64) -> BandResult {
         bars,
         fraction_bars,
         overlines,
+        row_brackets: pairs.iter().map(|&(l, _, _)| l).collect(),
     }
 }
 

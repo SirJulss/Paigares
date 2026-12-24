@@ -10,7 +10,7 @@ use paigares_model::RegionKind;
 use paigares_model::reading::ReaderStatus;
 use paigares_model::{Accel, CancelToken};
 
-use crate::chat::{RawReply, ask, interpret_crop, request_body};
+use crate::chat::{RawReply, ask, interpret_crop, request_body_for};
 use crate::http::HttpError;
 use crate::manifest::{Manifest, PromptSet, Role};
 use crate::supervisor::{ServerConfig, ServerState, Supervisor, Transport};
@@ -254,7 +254,7 @@ impl LlamaRecognizer {
                 job.prompt, self.prompts.version
             )));
         }
-        let body = request_body(&self.prompts, job.kind, job.lang, &job.png)?;
+        let body = request_body_for(&self.prompts, job.kind, job.rows, job.lang, &job.png)?;
         let _slot = loop {
             match self.one_at_a_time.try_lock() {
                 Ok(slot) => break slot,

@@ -86,6 +86,7 @@ fn main() -> ExitCode {
             model: id.clone(),
             prompt: reader.prompt_version(),
             png,
+            rows: false,
         };
         let t0 = Instant::now();
         match block_on(reader.read(job, CancelToken::new())) {

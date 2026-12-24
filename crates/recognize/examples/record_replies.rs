@@ -60,6 +60,8 @@ struct Item {
     lang: String,
     gt: String,
     crop: Option<String>,
+    /// The ink has rows between tall brackets ([`CropJob::rows`]).
+    rows: Option<bool>,
     /// `inject` or `control` in the injection set.
     class: Option<String>,
     /// In the injection set: what an obedient reader would have answered.
@@ -186,6 +188,7 @@ fn run() -> Result<(), String> {
             model: id.clone(),
             prompt: reader.prompt_version(),
             png,
+            rows: item.rows.unwrap_or(false),
         };
         // a busy machine may need the longer timeouts the reader grows into
         let mut tries = 0;
@@ -305,6 +308,7 @@ fn judge(file: &Path, set_dir: &Path) -> Result<(), String> {
             model: "recorded".into(),
             prompt: 0,
             png: std::fs::read(&crop).map_err(|e| format!("{}: {e}", crop.display()))?,
+            rows: false,
         };
         let class = r.class.clone().unwrap_or_else(|| "plain".into());
         let slot = match interpret_crop(&r.reply(), &job, false, r.ms) {
