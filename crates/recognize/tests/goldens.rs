@@ -165,3 +165,37 @@ fn an_unknown_crop_has_no_recording_unless_a_default_is_set() {
         Err(RecError::Cancelled)
     );
 }
+
+/// Regression (issue 99): asked with the task of a line ("write out its words exactly"), the
+/// model wrote formulas down as text: 45 of 80 came out exact, 53 with the prompts of 0.3 and
+/// 54 with a task of their own.
+#[test]
+fn a_formula_is_asked_for_its_symbols() {
+    let p = manifest().default_reader().prompts;
+    let task = p.task(RegionKind::Math).unwrap();
+    assert!(
+        task.contains("formula") && task.contains("symbols exactly"),
+        "{task}"
+    );
+    assert!(!task.contains("words"), "{task}");
+}
+
+/// Regression (issue 99): the reply `L = {a^n b^n | n ≥ 0}` came out as a set without braces.
+#[test]
+fn the_braces_of_a_set_are_drawn() {
+    let read = |kind, raw| {
+        let replay = ReplayRecognizer::new("test").with_default(kind, raw);
+        let job = job(1, kind, Lang::De, b"\x89PNG\r\n\x1a\nany".to_vec());
+        block_on(replay.read(job, CancelToken::new())).unwrap().text
+    };
+    assert_eq!(
+        read(RegionKind::Math, "L = {a^n b^n | n ≥ 0}"),
+        r"L = $\{a^n b^n | n \geq 0\}$"
+    );
+    assert_eq!(
+        read(RegionKind::Line, r"Sei $w \in {a, b}^*$ ein Wort {kurz}."),
+        r"Sei $w \in \{a, b\}^*$ ein Wort {kurz}."
+    );
+    let same = r"$x_{1, 2} = \frac{a, b}{c}$";
+    assert_eq!(read(RegionKind::Math, same), same);
+}

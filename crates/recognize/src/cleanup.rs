@@ -831,12 +831,163 @@ fn sum_to_sigma(tex: &str) -> String {
     out
 }
 
+/// Commands after which a group stands for itself: relations and set operations take no argument.
+const BEFORE_SET: [&str; 27] = [
+    "in",
+    "notin",
+    "ni",
+    "subseteq",
+    "subset",
+    "supseteq",
+    "supset",
+    "neq",
+    "ne",
+    "equiv",
+    "cup",
+    "cap",
+    "setminus",
+    "backslash",
+    "times",
+    "to",
+    "rightarrow",
+    "mapsto",
+    "coloneqq",
+    "land",
+    "lor",
+    "wedge",
+    "vee",
+    "Rightarrow",
+    "Leftrightarrow",
+    "iff",
+    "implies",
+];
+
+/// Commands that style or split the group they stand in, so the group is no set.
+const IN_GROUP: [&str; 15] = [
+    "over",
+    "atop",
+    "above",
+    "choose",
+    "brace",
+    "brack",
+    "rm",
+    "bf",
+    "it",
+    "sf",
+    "tt",
+    "cal",
+    "displaystyle",
+    "textstyle",
+    "scriptstyle",
+];
+
+/// What stands before a group.
+#[derive(Clone, Copy, PartialEq)]
+enum Before {
+    /// A relation, a set operation, or the brace or comma of a set: a group here is a set.
+    Relation,
+    /// The start of the formula, a bracket, a comma: a group here is a set when it lists or
+    /// describes something.
+    Open,
+    /// A command, a script sign, a letter: the group is an argument.
+    Argument,
+}
+
+/// Whether the group `chars[open..end]` can be a set by what is in it.
+fn holds_a_set(chars: &[char], open: usize, end: usize, before: Before) -> bool {
+    let inner = &chars[open + 1..end - 1];
+    let (mut depth, mut content, mut lists) = (0i32, false, false);
+    let last = inner.iter().rposition(|c| !c.is_whitespace());
+    let mut i = 0;
+    while i < inner.len() {
+        match inner[i] {
+            '\\' => {
+                let name = command_at(inner, i);
+                if IN_GROUP.contains(&name.as_str()) {
+                    return false;
+                }
+                content |= !name.is_empty();
+                lists |= depth == 0 && ["mid", "ldots", "dots"].contains(&name.as_str());
+                i += name.len().max(1);
+            }
+            '{' | '(' | '[' => depth += 1,
+            '}' | ')' | ']' => depth -= 1,
+            // `|x|` is a value, `x | x > 0` a condition; a comma alone is a decimal one (`{,}`).
+            ',' | '|' if depth == 0 => lists |= content && Some(i) != last,
+            c => content |= c.is_alphanumeric(),
+        }
+        i += 1;
+    }
+    let script = chars[end..].iter().find(|c| !c.is_whitespace());
+    content && (lists || before == Before::Relation && !matches!(script, Some('^' | '_')))
+}
+
+/// The braces of a set, which LaTeX draws only with a backslash: the model reads
+/// `L = \{a^n b^n | n \geq 0\}` and writes `L = {a^n b^n | n \geq 0}` now and then, and the set
+/// came out without its braces. A group that is an argument (`\frac{a}{b}`, `x^{1, 2}`) stays.
+fn draw_set_braces(tex: &str) -> String {
+    let chars: Vec<char> = tex.chars().collect();
+    let mut out = String::with_capacity(tex.len());
+    // Whether each brace that is open belongs to a set.
+    let mut sets: Vec<bool> = Vec::new();
+    let mut before = Before::Open;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let mut end = i + 1;
+        match c {
+            '\\' => {
+                let name = command_at(&chars, i);
+                end = (i + 1 + name.len().max(1)).min(chars.len());
+                if TEXT_COMMANDS.contains(&name.as_str()) {
+                    end = group_end(&chars, end).max(end);
+                }
+                match chars.get(i + 1) {
+                    Some('{') => before = Before::Relation,
+                    Some(' ' | ',' | ';' | ':' | '!') => {}
+                    _ if BEFORE_SET.contains(&name.as_str()) => before = Before::Relation,
+                    _ => before = Before::Argument,
+                }
+            }
+            '{' => {
+                let close = group_end(&chars, i);
+                let set = close > i
+                    && before != Before::Argument
+                    && holds_a_set(&chars, i, close, before);
+                if set {
+                    out.push('\\');
+                }
+                sets.push(set);
+                before = if set {
+                    Before::Relation
+                } else {
+                    Before::Argument
+                };
+            }
+            '}' => {
+                if sets.pop() == Some(true) {
+                    out.push('\\');
+                }
+                before = Before::Argument;
+            }
+            '=' => before = Before::Relation,
+            ',' if sets.last() == Some(&true) => before = Before::Relation,
+            '(' | '[' | ',' | ';' | ':' | '|' => before = Before::Open,
+            c if c.is_whitespace() => {}
+            _ => before = Before::Argument,
+        }
+        out.extend(&chars[i..end]);
+        i = end;
+    }
+    out
+}
+
 /// A cleaned reading with its formulas in plain LaTeX commands: raw Unicode maths signs become
-/// commands, and a `\sum` that can only be the letter becomes `\Sigma`. In a line of text only
-/// what stands between `$` is a formula; the reading of a formula region is one all through,
-/// with or without `$`. Code stays as it is.
+/// commands, a `\sum` that can only be the letter becomes `\Sigma`, and the braces of a set are
+/// drawn. In a line of text only what stands between `$` is a formula; the reading of a formula
+/// region is one all through, with or without `$`. Code stays as it is.
 pub fn plain_commands(reading: &str, kind: RegionKind) -> String {
-    let formula = |tex: &str| sum_to_sigma(&unicode_to_commands(tex));
+    let formula = |tex: &str| draw_set_braces(&sum_to_sigma(&unicode_to_commands(tex)));
     match kind {
         RegionKind::Code => reading.to_owned(),
         RegionKind::Math if !reading.contains('$') => formula(reading),
@@ -954,6 +1105,58 @@ mod tests {
         ] {
             assert_eq!(plain_commands(raw, RegionKind::Math), want, "{raw}");
         }
+    }
+
+    /// `L = {a^n b^n | n >= 0}` came out without the braces of the set (issue 99).
+    #[test]
+    fn a_set_keeps_its_braces() {
+        for (raw, want) in [
+            (r"L = {a^n b^n | n \geq 0}", r"L = \{a^n b^n | n \geq 0\}"),
+            (r"{a^n | n \geq 0}", r"\{a^n | n \geq 0\}"),
+            (r"\Sigma = {0, 1}", r"\Sigma = \{0, 1\}"),
+            (r"w \in {a,b}^*", r"w \in \{a,b\}^*"),
+            (r"F = {q_2}", r"F = \{q_2\}"),
+            (
+                r"M = ({q_0, q_1}, \Sigma, \delta, q_0, {q_1, q_2})",
+                r"M = (\{q_0, q_1\}, \Sigma, \delta, q_0, \{q_1, q_2\})",
+            ),
+            (
+                r"P = { {a}, {a, b}, \emptyset }",
+                r"P = \{ \{a\}, \{a, b\}, \emptyset \}",
+            ),
+            (
+                r"A \cup {x_{1,2}} \setminus {1, \ldots, n}",
+                r"A \cup \{x_{1,2}\} \setminus \{1, \ldots, n\}",
+            ),
+            (
+                r"A = {x \in \mathbb{R} \mid x^{2} < 2}",
+                r"A = \{x \in \mathbb{R} \mid x^{2} < 2\}",
+            ),
+        ] {
+            assert_eq!(plain_commands(raw, RegionKind::Math), want, "{raw}");
+        }
+        for same in [
+            r"L = \{a^n b^n | n \geq 0\}",
+            r"\frac{a, b}{c, d}",
+            r"x_{1, 2}^{a | b}",
+            r"\overline{A, B} = \sqrt[3]{x, y}",
+            r"\overline {A, B}",
+            r"3{,}14 + {}^{14}C",
+            r"{ \cal L } = {n \choose k}",
+            r"= {\rm rang} A",
+            r"{|x|} + {f(x, y)}",
+            r"= {\Sigma}^*",
+            r"\text{= {a, b}}",
+            r"\begin{pmatrix} 1 & 2 \\ 3 & 4 \end{pmatrix}",
+            r"x = {a, b",
+        ] {
+            assert_eq!(plain_commands(same, RegionKind::Math), same);
+        }
+        assert_eq!(
+            plain_commands("L = ${a^n b^n | n ≥ 0}$ {x, y}", RegionKind::Line),
+            r"L = $\{a^n b^n | n \geq 0\}$ {x, y}",
+            "in a line of text only the formula changes"
+        );
     }
 
     #[test]
