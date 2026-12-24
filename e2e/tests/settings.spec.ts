@@ -4,7 +4,7 @@
 
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
-import { mockOf } from './editor-probe';
+import { edgeInThemes, mockOf } from './editor-probe';
 
 /** The WebView of the Android app, as its user agent names it. */
 const ANDROID =
@@ -433,6 +433,12 @@ test.describe('Einstellungen, Handschrift lesen', () => {
         'findet Paigares es von selbst. Oder starte Paigares mit PAIGARES_LLAMA_SERVER und dem ' +
         'Pfad dazu.',
     );
+    // What one types stands apart from the prose, each name in one piece.
+    const names = line(page).locator('code');
+    await expect(names).toHaveText(['llama-server', 'PAIGARES_LLAMA_SERVER']);
+    for (const name of await names.all()) {
+      expect(await name.evaluate((el) => el.getClientRects().length)).toBe(1);
+    }
     await group(page).getByRole('radio', { name: 'Aus' }).click();
     await expect(line(page)).toHaveText('Deine Handschrift wird nicht gelesen.');
     await group(page).getByRole('radio', { name: 'Automatisch' }).click();
@@ -459,6 +465,12 @@ test.describe('Einstellungen, Handschrift lesen', () => {
         'es oder installiere es neu.',
     );
     const again = page.locator('.reader-row').getByRole('button', { name: 'Erneut versuchen' });
+    // The strong border had 2.7:1 on the warning fill (beauty round of 24 December 2026).
+    const edges = await edgeInThemes(page, again, page.locator('.reader-row'));
+    expect(Object.keys(edges)).toHaveLength(19);
+    for (const [theme, ratio] of Object.entries(edges)) {
+      expect(ratio, theme).toBeGreaterThanOrEqual(3);
+    }
     await again.press('Enter');
     await expect(line(page)).toHaveText('Dieses Gerät liest deine Handschrift.');
     await expect(again).toHaveCount(0);

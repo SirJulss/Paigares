@@ -77,7 +77,7 @@ test('a stroke that cannot be saved is given up only by a press on Trotzdem schl
   // Beauty round of 24 December 2026: the way that loses nothing is the filled button, and what
   // the toast says about the same ink is not said twice.
   await expect(stay).toHaveClass(/primary/);
-  await expect(dialog).toContainText('Schreibst du weiter, bleibt das Fenster offen.');
+  await expect(dialog).toContainText('Wartest du hier, versucht Paigares es weiter');
   await expect(page.locator('.toast')).toHaveCount(0);
   const axe = await new AxeBuilder({ page }).include('dialog').analyze();
   expect(axe.violations).toEqual([]);

@@ -128,7 +128,7 @@
   "block_uncertain": "unsicher",
   "block_unreadable": "Diese Handschrift ließ sich nicht lesen.",
   "board_photo_label": "Tafelfoto {time}",
-  "close_unsaved_body": "Paigares versucht es weiter und schließt, sobald alles gespeichert ist. Schreibst du weiter, bleibt das Fenster offen. Schließt du trotzdem, geht verloren, was du zuletzt geschrieben oder geändert hast.",
+  "close_unsaved_body": "Wartest du hier, versucht Paigares es weiter und schließt dann von selbst. Schließt du trotzdem, geht verloren, was du zuletzt geschrieben oder geändert hast.",
   "close_unsaved_confirm": "Trotzdem schließen",
   "close_unsaved_stay": "Weiterschreiben",
   "close_unsaved_title": [
@@ -576,8 +576,8 @@
   "size_small": "Klein",
   "skip_to_page": "Zur Seite springen",
   "slide_wait_fetching": "Die Folie wird vom Heimserver geladen.",
-  "slide_wait_missing": "Die PDF dieser Folie ist nicht auf diesem Gerät. Verbinde es mit dem Heimserver, um sie zu laden.",
-  "slide_wait_not_on_server": "Der Heimserver hat die PDF dieser Folie nicht. Verbinde das Gerät, auf dem sie importiert wurde.",
+  "slide_wait_missing": "Die PDF dieser Folie ist nicht auf diesem Gerät. Verbinde es in den Einstellungen mit dem Heimserver.",
+  "slide_wait_not_on_server": "Der Heimserver hat die PDF dieser Folie nicht. Verbinde das Gerät, auf dem sie importiert wurde, mit dem Heimserver.",
   "status_at_risk": [
     {
       "declarations": ["input days", "local daysPlural = days: plural"],
@@ -724,6 +724,8 @@
       }
     }
   ],
+  "typeset_program_failing": "Deine Handschrift wird nicht gelesen, weil das Programm dafür nicht funktioniert. Den Grund nennen die Einstellungen.",
+  "typeset_program_missing": "Zum Lesen deiner Handschrift fehlt ein Programm.",
   "typeset_server_offline": "Der Heimserver ist nicht erreichbar. Die Blöcke werden gelesen, sobald er antwortet.",
   "typeset_title": "Reinschrift",
   "typeset_to_check": [

@@ -1,6 +1,6 @@
 import type { ApiError, ReaderFailure } from '@paigares/api';
 import { describe, expect, it } from 'vitest';
-import { modelErrorText, readerProblemText } from './errors';
+import { modelErrorText, readerProblemText, readerTextParts } from './errors';
 
 describe('modelErrorText', () => {
   const error = (msg_key: string, params?: ApiError['params']): ApiError => ({
@@ -44,5 +44,18 @@ describe('readerProblemText', () => {
     expect(new Set(texts).size).toBe(reasons.length);
     expect(texts[1]).toContain('127');
     for (const text of texts) expect(text).toContain('llama-server');
+  });
+
+  it('comes apart into prose and the names one types, and loses nothing', () => {
+    const text = readerProblemText({ state: 'no_runtime' });
+    const parts = readerTextParts(text);
+    expect(parts.filter((p) => p.name).map((p) => p.text)).toEqual([
+      'llama-server',
+      'PAIGARES_LLAMA_SERVER',
+    ]);
+    expect(parts.map((p) => p.text).join('')).toBe(text);
+    expect(readerTextParts('Kein Name darin.')).toEqual([
+      { text: 'Kein Name darin.', name: false },
+    ]);
   });
 });

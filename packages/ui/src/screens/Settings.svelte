@@ -21,7 +21,7 @@
   import Switch from '../components/Switch.svelte';
   import { app } from '../lib/app.svelte';
   import { inTauri } from '../lib/connect';
-  import { cannotReadHere, READER_PROGRAM, readerProblemText } from '../lib/errors';
+  import { cannotReadHere, readerProblemText, readerTextParts } from '../lib/errors';
   import { formatBytes } from '../lib/format';
   import type { Locale } from '../lib/locale';
   import {
@@ -457,9 +457,8 @@
               id="{uid}-reader-line"
               aria-live="polite"
             >
-              <!-- The program's name stays in one piece. -->
-              {#each readerLine.split(READER_PROGRAM) as part, i (i)}
-                {#if i > 0}<span class="whole">{READER_PROGRAM}</span>{/if}{part}
+              {#each readerTextParts(readerLine) as part, i (i)}
+                {#if part.name}<code>{part.text}</code>{:else}{part.text}{/if}
               {/each}
             </p>
             {#if readerProblem && reader?.state === 'failing'}
@@ -576,7 +575,6 @@
     display: flex;
     gap: var(--space-12);
     align-items: flex-start;
-    max-width: 65ch;
     border-radius: var(--radius-control);
     padding: var(--space-12);
     background: var(--warning-soft);
@@ -594,10 +592,19 @@
     flex: 1;
     gap: var(--space-12);
     justify-items: start;
+    max-width: 65ch;
     text-wrap: pretty;
   }
 
-  .whole {
+  /* The strong border has less than 3:1 on this fill; the warning colour is held to it there in
+     every theme (`cargo xtask themes`). */
+  .warning-row :global(.button) {
+    border-color: var(--warning);
+  }
+
+  /* What one types stands apart from the prose, in one piece. */
+  .reader code {
+    font-family: var(--font-code);
     white-space: nowrap;
   }
 

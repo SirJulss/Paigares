@@ -4,7 +4,7 @@
 // the core slow or make it fail, which is how the specs open the windows the review findings of
 // 13 December 2026 are about.
 
-import { expect, type CDPSession, type Page } from '@playwright/test';
+import { expect, type CDPSession, type Locator, type Page } from '@playwright/test';
 
 export const mockOf = 'paigaresMock';
 const probeOf = 'paigaresProbe';
@@ -348,3 +348,49 @@ export const around = (x: number, y: number): Clip => ({
   width: 110,
   height: 32,
 });
+
+/**
+ * The contrast between the border of `button` and the fill of `ground` around it, in every theme
+ * the page has. The app sets a theme the same way (`data-theme` on the root element).
+ */
+export async function edgeInThemes(
+  page: Page,
+  button: Locator,
+  ground: Locator,
+): Promise<Record<string, number>> {
+  const [edge, fill] = [await button.elementHandle(), await ground.elementHandle()];
+  return page.evaluate(
+    ([edge, fill]) => {
+      if (!edge || !fill) throw new Error('not on screen');
+      const luminance = (colour: string) => {
+        const [r = 0, g = 0, b = 0] = (colour.match(/[\d.]+/g) ?? []).map((v) => {
+          const c = Number(v) / 255;
+          return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      const rules = [...document.styleSheets].flatMap((sheet) => [...sheet.cssRules]);
+      const ids = rules.flatMap(
+        (rule) => /^\[data-theme="([^"]+)"\]$/.exec(selectorOf(rule))?.[1] ?? [],
+      );
+      function selectorOf(rule: CSSRule) {
+        return rule instanceof CSSStyleRule ? rule.selectorText : '';
+      }
+      const root = document.documentElement;
+      const before = root.dataset['theme'];
+      // A colour on its way (`transition`) would be read half way.
+      for (const el of [edge, fill]) (el as HTMLElement).style.transition = 'none';
+      const found = ids.map((id) => {
+        root.dataset['theme'] = id;
+        const [a, b] = [
+          luminance(getComputedStyle(edge).borderTopColor),
+          luminance(getComputedStyle(fill).backgroundColor),
+        ];
+        return [id, (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)];
+      });
+      if (before !== undefined) root.dataset['theme'] = before;
+      return Object.fromEntries(found) as Record<string, number>;
+    },
+    [edge, fill] as const,
+  );
+}
