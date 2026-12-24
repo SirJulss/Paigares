@@ -35,6 +35,7 @@
 //! The read loop of the core runs [`check`] on every reading before it stores it, whatever
 //! backend made it; the backends of this crate run it too ([`crate::chat::interpret_crop`]).
 
+use paigares_geom::segment::Signs;
 use paigares_model::RegionKind;
 
 use crate::chat::CONFIDENCE_THRESHOLD;
@@ -76,6 +77,11 @@ pub enum Doubt {
     TooShort,
     /// Far more glyphs than fit into the crop: an explanation, not the line.
     TooLong,
+    /// The ink has more lines over writing than the formula has anything that could stand for
+    /// them: a negation was lost.
+    OverlineMissing,
+    /// The ink has a fraction bar and the formula has no fraction and no division.
+    FractionMissing,
 }
 
 /// Width and height of a PNG from its header, without decoding it.
@@ -262,12 +268,98 @@ pub fn doubt(kind: RegionKind, width: u32, height: u32, text: &str) -> Option<Do
 pub fn check(reading: &mut Reading, job: &CropJob) -> Option<Doubt> {
     let (width, height) = png_size(&job.png)?;
     let doubt = doubt(job.kind, width, height, &reading.text)?;
+    unsure(reading);
+    Some(doubt)
+}
+
+/// What a formula has that can stand for a line over writing: an overline or another accent
+/// over a letter, a negation sign, a vector arrow.
+const OVER: [&str; 13] = [
+    "overline",
+    "bar",
+    "widebar",
+    "hat",
+    "widehat",
+    "tilde",
+    "widetilde",
+    "vec",
+    "overrightarrow",
+    "overleftarrow",
+    "overleftrightarrow",
+    "neg",
+    "lnot",
+];
+/// What a formula has for a fraction bar.
+const FRACTION: [&str; 7] = ["frac", "dfrac", "tfrac", "cfrac", "over", "div", "binom"];
+
+/// The LaTeX commands of a text, without their backslash.
+fn commands(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while let Some(at) = rest.find('\\') {
+        let name = &rest[at + 1..];
+        let len = name
+            .find(|c: char| !c.is_ascii_alphabetic())
+            .unwrap_or(name.len());
+        out.push(&name[..len]);
+        // `\\\\` is a line break, not the start of a command
+        rest = &name[len.max(1).min(name.len())..];
+    }
+    out
+}
+
+/// Whether the reading of a formula has lost a sign its ink shows ([`Signs`]): fewer overlines,
+/// negations and accents than the ink has lines over writing, or no fraction and no division
+/// where the ink has a fraction bar. Such a loss turns the meaning round (a negated term
+/// becomes a plain one), and the model is often sure of it. A fraction in the reading beyond
+/// the ink's fraction bars stands for an overline too: the model saw the line. Only formulas
+/// are asked: a formula region, or a line whose whole reading is one formula between `$` (a
+/// formula the segmentation took for text). In text a bar over a letter is an umlaut or a long
+/// vowel.
+pub fn doubt_signs(kind: RegionKind, text: &str, signs: Signs) -> Option<Doubt> {
+    let formula = match kind {
+        RegionKind::Math => true,
+        RegionKind::Line => crate::cleanup::math_only(text).is_some(),
+        RegionKind::Label | RegionKind::Code => false,
+    };
+    if !formula {
+        return None;
+    }
+    let commands = commands(text);
+    let count = |names: &[&str]| commands.iter().filter(|c| names.contains(c)).count();
+    let over = count(&OVER)
+        + text
+            .chars()
+            .filter(|c| "¬\u{304}\u{305}‾".contains(*c))
+            .count();
+    let fractions = count(&FRACTION);
+    let divides = fractions > 0 || text.chars().any(|c| "/÷:".contains(c));
+    let bars = usize::from(signs.fraction_bars);
+    if over + fractions.saturating_sub(bars) < usize::from(signs.overlines) {
+        Some(Doubt::OverlineMissing)
+    } else if bars > 0 && !divides {
+        Some(Doubt::FractionMissing)
+    } else {
+        None
+    }
+}
+
+/// Checks a formula's reading against the signs of its ink and marks it unsure when it lost
+/// one ([`doubt_signs`]), the way [`check`] does: it shows dotted, is listed to be checked and
+/// exports as ink until the person confirms or corrects it. Nothing is added to the text.
+pub fn check_signs(reading: &mut Reading, kind: RegionKind, signs: Signs) -> Option<Doubt> {
+    let doubt = doubt_signs(kind, &reading.text, signs)?;
+    unsure(reading);
+    Some(doubt)
+}
+
+/// Marks a reading unsure: the mean and every token drop just below the threshold.
+fn unsure(reading: &mut Reading) {
     let cap = CONFIDENCE_THRESHOLD - 1;
     reading.conf = reading.conf.min(cap);
     for c in &mut reading.token_conf {
         *c = (*c).min(cap);
     }
-    Some(doubt)
 }
 
 #[cfg(test)]
@@ -304,6 +396,110 @@ mod tests {
             alts: Vec::new(),
             ms: 1,
         }
+    }
+
+    /// Issue 128: `\overline{A \land B} = \overline{A} \lor \overline{B}` came back as
+    /// `A \land B = A \lor B`, and sure.
+    #[test]
+    fn a_formula_without_the_overlines_of_its_ink_is_doubted() {
+        use RegionKind::{Line, Math};
+        let ink = |overlines, fraction_bars| Signs {
+            overlines,
+            fraction_bars,
+        };
+        let lost = Some(Doubt::OverlineMissing);
+        assert_eq!(doubt_signs(Math, r"A \land B = A \lor B", ink(3, 0)), lost);
+        assert_eq!(
+            doubt_signs(Math, r"$Y = \overline{A} \land B$", ink(3, 0)),
+            lost
+        );
+        for kept in [
+            r"\overline{A \land B} = \overline{A} \lor \overline{B}",
+            r"\neg(A \land B) = \neg A \lor \lnot B",
+            r"\bar{A} \vee \bar{B} = \overline{AB}",
+            "¬(A ∧ B) = ¬A ∨ ¬B",
+        ] {
+            assert_eq!(doubt_signs(Math, kept, ink(3, 0)), None, "{kept}");
+        }
+        // A vector arrow or a hat stands for the line too, and so does a fraction the ink
+        // has no bar for: the model saw the line.
+        assert_eq!(
+            doubt_signs(Math, r"\vec{a} \cdot \hat{b} = 0", ink(2, 0)),
+            None
+        );
+        assert_eq!(doubt_signs(Math, r"\frac{A}{B}", ink(1, 0)), None);
+        assert_eq!(doubt_signs(Math, r"\frac{A}{B}", ink(1, 1)), lost);
+        // More in the reading than the geometry saw is no doubt: it counts only what it is
+        // sure of.
+        assert_eq!(
+            doubt_signs(Math, r"\overline{A} + \overline{B}", ink(1, 0)),
+            None
+        );
+        assert_eq!(doubt_signs(Math, "x^2 + 1", ink(0, 0)), None);
+        // Text is not asked: a bar over a letter there is an umlaut or a long vowel. A line
+        // that was read as one formula is.
+        assert_eq!(doubt_signs(Line, "fur alle", ink(1, 0)), None);
+        assert_eq!(doubt_signs(Line, "Sei $A$ fur alle", ink(1, 0)), None);
+        assert_eq!(
+            doubt_signs(Line, r"$Q = S \vee (R \wedge Q_n)$", ink(1, 0)),
+            lost
+        );
+        assert_eq!(
+            doubt_signs(Line, r"$Q = S \vee (\overline{R} \wedge Q_n)$.", ink(1, 0)),
+            None
+        );
+        // A command that only starts like one of them is none.
+        assert_eq!(
+            doubt_signs(Math, r"\barwedge x \negthinspace y", ink(1, 0)),
+            lost
+        );
+    }
+
+    #[test]
+    fn a_formula_without_the_fraction_of_its_ink_is_doubted() {
+        use RegionKind::Math;
+        let ink = Signs {
+            overlines: 0,
+            fraction_bars: 1,
+        };
+        let lost = Some(Doubt::FractionMissing);
+        assert_eq!(
+            doubt_signs(Math, r"Z = K \cdot p \cdot t 100 \cdot 360", ink),
+            lost
+        );
+        for kept in [
+            r"Z = \frac{K \cdot p \cdot t}{100 \cdot 360}",
+            r"ROI = G/K \cdot 100",
+            "f = 1 : T",
+            r"{a \over b}",
+            r"a \div b",
+        ] {
+            assert_eq!(doubt_signs(Math, kept, ink), None, "{kept}");
+        }
+        // Two bars seen (the top bar of a T under a fraction bar), one fraction read: fine.
+        let two = Signs {
+            overlines: 0,
+            fraction_bars: 2,
+        };
+        assert_eq!(doubt_signs(Math, r"f = \frac{1}{T}", two), None);
+    }
+
+    #[test]
+    fn a_lost_sign_makes_the_reading_unsure_and_leaves_its_text() {
+        let mut reading = sure(r"A \land B");
+        let ink = Signs {
+            overlines: 1,
+            fraction_bars: 0,
+        };
+        assert_eq!(
+            check_signs(&mut reading, RegionKind::Math, ink),
+            Some(Doubt::OverlineMissing)
+        );
+        assert!(is_uncertain(&reading));
+        assert_eq!(reading.text, r"A \land B");
+        let mut kept = sure(r"\overline{A} \land B");
+        assert_eq!(check_signs(&mut kept, RegionKind::Math, ink), None);
+        assert!(!is_uncertain(&kept));
     }
 
     #[test]

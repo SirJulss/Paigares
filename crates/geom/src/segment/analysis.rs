@@ -1053,6 +1053,10 @@ pub struct BandResult {
     /// Strokes that make their line a formula: fraction bars, the tall brackets of a matrix and
     /// lines drawn over writing (a negation, a complement).
     pub bars: BTreeSet<usize>,
+    /// The fraction bars among them.
+    pub fraction_bars: BTreeSet<usize>,
+    /// The lines drawn over several glyphs among them.
+    pub overlines: BTreeSet<usize>,
 }
 
 /// From this height on, in writing sizes, a stroke or a group is taller than a line of writing:
@@ -1220,6 +1224,7 @@ pub fn analyze_band(feats: &mut [Feat], s: f64) -> BandResult {
     let mut bars: BTreeSet<usize> = BTreeSet::new();
     let mut overlines: Vec<(usize, Vec<usize>)> = Vec::new();
     let mut fractions: Vec<Vec<usize>> = Vec::new();
+    let mut fraction_bars: BTreeSet<usize> = BTreeSet::new();
 
     // 1. Tables.
     let others: Vec<usize> = long.iter().chain(&glyphs).copied().collect();
@@ -1493,6 +1498,7 @@ pub fn analyze_band(feats: &mut [Feat], s: f64) -> BandResult {
                 && (!short || (up && dn && alone(&up_row) && alone(&dn_row)))
             {
                 bars.insert(f);
+                fraction_bars.insert(f);
                 let mut members = own(&up_row);
                 members.extend(own(&dn_row));
                 members.push(f);
@@ -1771,8 +1777,14 @@ pub fn analyze_band(feats: &mut [Feat], s: f64) -> BandResult {
     if !lost.is_empty() {
         units.push(Unit::Drawing(lost));
     }
-    bars.extend(overlines.iter().map(|(f, _)| *f));
-    BandResult { units, bars }
+    let overlines: BTreeSet<usize> = overlines.iter().map(|(f, _)| *f).collect();
+    bars.extend(overlines.iter().copied());
+    BandResult {
+        units,
+        bars,
+        fraction_bars,
+        overlines,
+    }
 }
 
 /// Lines with their bullets, underlines, headings and paragraph starts (`textUnits`).
