@@ -1,9 +1,9 @@
 //! Segmentation: the strokes of a page cut into blocks (plan "Erkennung, Satz und Export" step 1,
 //! architecture §4.5 and §8, ADR-0014).
 //!
-//! 1. **Writing size** S: the height of a capital or a digit of the page, 1.6 times the height of
-//!    its small letters (or, where there are none, of the capitals themselves); every threshold is
-//!    a multiple of S, so the same writing is cut the same at any size.
+//! 1. **Writing size** S: the height of a capital or a digit of the page, 1.6 to 2.2 times the
+//!    height of its small letters; every threshold is a multiple of S, so the same writing is cut
+//!    the same at any size.
 //! 2. **Bands:** the strokes are cut at blank vertical gaps of 1.5 S; a block never spans two
 //!    bands.
 //! 3. **Units** per band, by the rules of 0.3's `analysis.js` ([`analysis`]): tables, graphs,
@@ -103,12 +103,15 @@ pub struct Grid {
 /// writing.
 pub fn writing_size(boxes: &[Rect]) -> f64 {
     let bs: Vec<B> = boxes.iter().map(|r| [r.x0, r.y0, r.x1, r.y1]).collect();
-    even_size(&bs)
+    page_sizes(&bs).0
 }
 
-fn even_size(boxes: &[B]) -> f64 {
-    let s = analysis::page_size_of(boxes).unwrap_or(30.0);
-    libm::floor(s / 2.0 + 0.5) * 2.0
+/// The writing size of a page, rounded, and the height of its small letters.
+fn page_sizes(boxes: &[B]) -> (f64, f64) {
+    let (s, small) =
+        analysis::page_size_of(boxes).unwrap_or((30.0, 30.0 / board::CAPITAL_PER_SMALL));
+    let even = libm::floor(s / 2.0 + 0.5) * 2.0;
+    (even, small * even / s)
 }
 
 /// The writing size of a single line or block, as the crops scale by it: the same rules, not
@@ -156,7 +159,7 @@ pub fn segment(strokes: &[StrokeView<'_>], kernel: u16) -> Vec<Block> {
         .map(|v| v.points.iter().map(|p| [p.x, p.y]).collect())
         .collect();
     let boxes: Vec<B> = pts.iter().map(|p| geo::bbox(p)).collect();
-    let s = even_size(&boxes);
+    let (s, small) = page_sizes(&boxes);
 
     // Bands: strokes cut at blank vertical gaps (`bands` in analysis.js).
     let mut order: Vec<usize> = (0..ids.len()).collect();
@@ -180,7 +183,7 @@ pub fn segment(strokes: &[StrokeView<'_>], kernel: u16) -> Vec<Block> {
             .iter()
             .map(|&i| Feat::new(i, pts[i].clone()))
             .collect();
-        let band = analyze_band(&mut feats, s);
+        let band = analyze_band(&mut feats, s, small);
         let global = |fi: usize| feats[fi].id;
         let mut push =
             |kind: BlockType, local: &[usize], starts: bool, signs: Signs, out: &mut Vec<Block>| {
@@ -351,12 +354,35 @@ fn letter_overlines(feats: &[Feat], line: &TextLine, s: f64, band: &BandResult) 
         .count()
 }
 
+/// The left side of a result has at most this many strokes: "P(A ∩ B)", but no word and a letter.
+const RESULT_SIDE: usize = 8;
+
 /// What a line of writing is, from its strokes.
 fn line_type(feats: &[Feat], line: &TextLine, s: f64, band: &BandResult) -> BlockType {
     // A formula is taller than running text (capitals, digits, brackets), so its size alone
-    // makes no heading of it; an underlined line is a heading whatever it holds.
+    // makes no heading of it. An underlined line is a heading ("Fall n = 0"), except a result
+    // ("y = 3", "f(x) = 2x"): it begins with the left side of its equals sign, a few strokes in
+    // one piece.
     let formula = formula(feats, line, s, band);
-    if line.heading && !(line.large_only && formula) {
+    let result = || {
+        let boxes: Vec<B> = line.ids.iter().map(|&fi| feats[fi].bx).collect();
+        let Some(at) = equals_at(&boxes, s).into_iter().reduce(f64::min) else {
+            return false;
+        };
+        let mut left: Vec<B> = boxes
+            .into_iter()
+            .filter(|&b| cen(b)[0] < at && !board::is_flat(b))
+            .collect();
+        left.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        let mut to = f64::INFINITY;
+        left.len() <= RESULT_SIDE
+            && left.iter().all(|b| {
+                let joined = b[0] - to <= 0.3 * s;
+                to = if to.is_finite() { to.max(b[2]) } else { b[2] };
+                joined
+            })
+    };
+    if line.heading && !(formula && (line.large_only || result())) {
         return BlockType::Heading;
     }
     if formula {
@@ -370,8 +396,8 @@ fn line_type(feats: &[Feat], line: &TextLine, s: f64, band: &BandResult) -> Bloc
 
 /// Whether a line is a formula: a fraction bar, a matrix or an overline decides; an equals sign
 /// or raised and lowered parts decide in a short line (at most 12 glyphs) or when there is one per
-/// 6 glyphs. In a longer line a sign of a formula decides ([`maths::relations`]) when there is no
-/// word in it. A text line with a formula inside stays text: the text reader writes inline
+/// 6 glyphs. In a longer line without a word in it an equals sign decides up to 20 glyphs, and
+/// signs of a formula ([`maths::relations`]) where there is one per 9 glyphs. A text line with a formula inside stays text: the text reader writes inline
 /// formulas as `$…$`.
 fn formula(feats: &[Feat], line: &TextLine, s: f64, band: &BandResult) -> bool {
     let ids: Vec<usize> = line
@@ -396,12 +422,15 @@ fn formula(feats: &[Feat], line: &TextLine, s: f64, band: &BandResult) -> bool {
     // A longer line: signs of a formula, brackets counted with them, for every nine glyphs, and no
     // word in it.
     let strokes: Vec<&Feat> = ids.iter().map(|&fi| &feats[fi]).collect();
-    let relations = baseline(&glyphs, s).map_or(0, |y| maths::relations(&strokes, y, s));
-    let signs = equals + scripts(&glyphs, s, true) + relations;
+    let base = baseline(&glyphs, s);
+    let relations = base.map_or(0, |y| maths::relations(&strokes, y, s));
+    let signs =
+        equals + scripts(&glyphs, s, true) + relations + letter_overlines(feats, line, s, band);
     let brackets = maths::brackets(&strokes, s);
-    signs >= 1
-        && (signs + brackets.len()) * 9 >= glyphs.len()
-        && !maths::has_word(&glyphs, &brackets, s)
+    // An equals sign says more than the others, which a letter may look like.
+    (signs >= 1 && (signs + brackets.len()) * 9 >= glyphs.len()
+        || equals >= 1 && glyphs.len() <= 20)
+        && !maths::has_word(&glyphs, &brackets, base, s)
 }
 
 /// The line the letters stand on: the median foot of the glyphs, without dots, flat strokes and
@@ -415,16 +444,25 @@ fn baseline(glyphs: &[B], s: f64) -> Option<f64> {
     (feet.len() >= 2).then(|| geo::median(&feet))
 }
 
-/// Equals signs, crossed out ones too: two flat strokes about a glyph wide, one above the other,
-/// with nothing between them (the bars of a Z or a z have their stroke between them).
+/// How many equals signs there are.
 fn equals_signs(boxes: &[B], s: f64) -> usize {
+    equals_at(boxes, s).len()
+}
+
+/// Where the equals signs begin, crossed out ones too: two flat strokes about a glyph wide, one
+/// above the other, with nothing between them (the bars of a Z or a z have their stroke between
+/// them).
+fn equals_at(boxes: &[B], s: f64) -> Vec<f64> {
     let flat: Vec<B> = boxes
         .iter()
         .copied()
-        .filter(|&b| board::is_flat(b) && w(b) >= 0.4 * s && w(b) <= 2.0 * s)
+        .filter(|&b| {
+            let small = h(b) <= 0.25 * s && h(b) <= 0.45 * w(b);
+            (board::is_flat(b) || small) && w(b) >= 0.3 * s && w(b) <= 2.0 * s
+        })
         .collect();
     let mut used = vec![false; flat.len()];
-    let mut n = 0;
+    let mut at = Vec::new();
     for i in 0..flat.len() {
         if used[i] {
             continue;
@@ -436,22 +474,37 @@ fn equals_signs(boxes: &[B], s: f64) -> usize {
             let (a, b) = (flat[i], flat[j]);
             let dy = (cen(a)[1] - cen(b)[1]).abs();
             let mid = (cen(a)[1] + cen(b)[1]) / 2.0;
+            // A stroke of the sign that slopes reaches the middle itself.
             let between = boxes.iter().any(|&k| {
-                k[1] < mid
+                k != a
+                    && k != b
+                    && k[1] < mid
                     && k[3] > mid
                     && ov_x(k, a).min(ov_x(k, b)) >= 0.3 * w(a).min(w(b))
                     // The stroke through a ≠ runs on over both.
                     && (k[1] > a[1].min(b[1]) - 0.1 * s || k[3] < a[3].max(b[3]) + 0.1 * s)
             });
-            if (0.1 * s..=0.8 * s).contains(&dy) && ov_x(a, b) >= 0.6 * w(a).min(w(b)) && !between {
+            // The bars of a printed E or F start on its stem.
+            let stem = boxes.iter().any(|&k| {
+                k[0] <= a[0].max(b[0]) + 0.1 * s
+                    && k[2] >= a[0].min(b[0]) - 0.25 * s
+                    && w(k) <= 0.5 * h(k)
+                    && k[1] <= a[1].min(b[1]) + 0.1 * s
+                    && k[3] >= a[3].max(b[3]) - 0.1 * s
+            });
+            if (0.1 * s..=0.8 * s).contains(&dy)
+                && ov_x(a, b) >= 0.6 * w(a).min(w(b))
+                && !between
+                && !stem
+            {
                 used[i] = true;
                 used[j] = true;
-                n += 1;
+                at.push(a[0].min(b[0]));
                 break;
             }
         }
     }
-    n
+    at
 }
 
 /// Raised and lowered parts: a small glyph right after a glyph on the baseline, clearly above it

@@ -51,7 +51,12 @@ pub use region::{Lang, RegionHash, RegionKind, RegionMember, region_hash};
 /// bar between two brackets belongs to them and makes no pair with a bar outside.
 ///
 /// 5: a longer line with a sign of a formula and no word in it is a formula, not a line of text.
-pub const KERNEL: u16 = 5;
+///
+/// 6: the writing size is the measured height of the capitals, also in a hand with small round
+/// letters. Lines drawn quickly (a hook where the pen comes down, a sag) are fraction bars,
+/// overlines and underlines too, strokes that touch and follow each other are one sign, the top
+/// bar of a T or an F is no overline, and a result underlined twice is a formula.
+pub const KERNEL: u16 = 6;
 
 /// The crop policy in the region hash: how a region's image is cut for the model. It changes when
 /// a crop of the same strokes can look different to the model.

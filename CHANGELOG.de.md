@@ -104,3 +104,4 @@ Wichtige Änderungen an Paigares, neueste zuerst: die deutsche Fassung von `CHAN
 - Beim gleichzeitigen Scrollen und Zoomen mit zwei Fingern springt die Seite nicht mehr: Sie bleibt unter deinen Fingern und gleitet an ihren Platz zurück, wenn du sie hebst.
 - Nach einem Wisch mit den Fingern oder auf dem Touchpad läuft die Seite aus und steht sofort still, wenn Stift oder Finger den Bildschirm berühren.
 - Korrigieren, wo es falsch ist: Tippst du in der Reinschrift auf ein Wort oder Zeichen, öffnet „LaTeX bearbeiten“ mit genau dieser Stelle markiert; zweimal tippen führt direkt hinein.
+- Paigares erkennt Zeilen und Formeln auch in einer Handschrift mit kleinen runden Buchstaben: Es misst die Höhe der Großbuchstaben, statt sie aus den kleinen zu schätzen. Schnell gezogene Bruchstriche und Unterstreichungen, kurze Brüche neben einem Gleichheitszeichen, zweimal unterstrichene Ergebnisse und Zeichen aus zwei Strichen bleiben in ihrer Zeile.
