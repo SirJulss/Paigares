@@ -215,9 +215,10 @@ export class RenderCore {
     ctx.globalAlpha = 1;
     if (job.inside) {
       ctx.globalCompositeOperation = 'destination-in';
-      ctx.fillStyle = '#000';
       ctx.beginPath();
       for (const page of pages) {
+        // Of the colour only its full opacity counts: it cuts the picture to the pages.
+        ctx.fillStyle = themeOf(page).paper;
         const y0 = Math.round(page.top * job.scale) - oy + 1;
         const y1 = Math.round((page.top + page.height) * job.scale) - oy - 1;
         ctx.rect(1 - ox, y0, Math.round(PAGE_WIDTH * job.scale) - 2, y1 - y0);
