@@ -252,6 +252,41 @@ fn a_retry_survives_a_crash() {
     assert_eq!(reader.supervisor().starts(), 2);
 }
 
+/// Issue 143: a server that did not start four times used up the three tries of the first crop,
+/// which ended as "Nicht lesbar" although nobody had looked at it.
+#[test]
+fn a_server_that_does_not_start_costs_no_crop_a_try() {
+    let s = setup(Script {
+        load_ms: 0,
+        fail_starts: 4,
+        turns: vec![Turn::text("eins"), Turn::text("zwei")],
+    });
+    let reader = Arc::new(s.reader);
+    let (tx, rx) = channel();
+    let tx = std::sync::Mutex::new(tx);
+    let cfg = SchedulerConfig {
+        retry_base: Duration::from_millis(10),
+        unavailable_pause: Duration::from_millis(10),
+        ..SchedulerConfig::default()
+    };
+    let scheduler = Scheduler::with_config(reader.clone(), cfg, move |e| {
+        let _ = tx.lock().unwrap().send(e);
+    });
+    scheduler.submit(job(1), JobPriority::Visible);
+    scheduler.submit(job(2), JobPriority::Visible);
+    let mut texts = Vec::new();
+    while texts.len() < 2 {
+        match rx.recv_timeout(Duration::from_secs(30)).unwrap() {
+            JobEvent::Started(_) => {}
+            JobEvent::Read(_, reading) => texts.push(reading.text),
+            other => panic!("{other:?}"),
+        }
+    }
+    texts.sort();
+    assert_eq!(texts, ["eins", "zwei"]);
+    assert_eq!(reader.supervisor().starts(), 5);
+}
+
 #[test]
 fn a_server_that_never_starts_opens_the_breaker() {
     let s = setup(Script {
@@ -262,7 +297,7 @@ fn a_server_that_never_starts_opens_the_breaker() {
     for n in 0..5 {
         let err = read(&s.reader, n).unwrap_err();
         assert!(
-            matches!(&err, RecError::Backend(m) if m.contains("exited while starting")),
+            matches!(&err, RecError::Unavailable(m) if m.contains("exited while starting")),
             "{err:?}"
         );
     }

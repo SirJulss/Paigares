@@ -75,6 +75,8 @@ const RUN_DIR: &str = "reader";
 /// While jobs wait, llama-server loads or the model is downloaded, the reader's state is looked
 /// at this often; the progress of a download goes out no more often than this.
 const STATUS_POLL: Duration = Duration::from_millis(500);
+/// The same while the program keeps failing.
+const FAILING_POLL: Duration = Duration::from_secs(5);
 /// Failed saves of finished readings in a row after which their blocks are given up on, as
 /// "Nicht lesbar", instead of being kept for ever.
 const SAVE_TRIES: u32 = 5;
@@ -703,6 +705,10 @@ impl ReadLoop {
             // nothing about that job.
             Msg::Job(_, JobEvent::Started(_) | JobEvent::Cancelled(_)) => {}
             Msg::Job(_, JobEvent::Read(key, mut reading)) => {
+                if matches!(w.status, Some(ReaderStatus::Failing { .. })) {
+                    // It works again: say so now, not with the next look.
+                    w.poll_at = Some(now);
+                }
                 let Some(page) = w.jobs.get(&key.region).map(|j| j.page) else {
                     return;
                 };
@@ -806,9 +812,10 @@ impl ReadLoop {
             return;
         }
         // A backend that is there but failing (llama-server did not start, its breaker is
-        // open) keeps its jobs and stays the reader: the scheduler's retries and the breaker
-        // bring it back with the next crop, and a crop that keeps failing ends as "Nicht
-        // lesbar". Dropping the jobs here would leave nobody to ever start it again.
+        // open) keeps its jobs and stays the reader: the scheduler asks it again, less and less
+        // often, and brings it back with the next crop. Only a crop that a running server fails
+        // on three times ends as "Nicht lesbar". Dropping the jobs here would leave nobody to
+        // ever start it again.
         let failing = matches!(status, ReaderStatus::Failing { .. });
         let can = wanted
             && (failing || matches!(status, ReaderStatus::Ready { .. } | ReaderStatus::Starting));
@@ -831,9 +838,12 @@ impl ReadLoop {
             backend.recognizer.release();
         }
         w.can_read = can;
+        // While the program fails, its jobs wait for minutes: a look now and then is enough, and
+        // the first crop it reads looks at once.
+        let every = if failing { FAILING_POLL } else { STATUS_POLL };
         w.poll_at = (downloading
             || can && (!w.jobs.is_empty() || status == ReaderStatus::Starting))
-            .then(|| Instant::now() + STATUS_POLL);
+            .then(|| Instant::now() + every);
         if w.status.as_ref() != Some(&status) {
             w.status = Some(status.clone());
             w.status_out = Some(status);

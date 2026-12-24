@@ -36,6 +36,9 @@ pub const RETRY_BASE_MS: u64 = 500;
 /// long between tries.
 pub const UNAVAILABLE_PAUSE_MS: u64 = 5_000;
 
+/// The longest the queue rests between two tries of a backend that stays away.
+pub const UNAVAILABLE_PAUSE_MAX_MS: u64 = 10 * 60_000;
+
 /// Drives a future to its end on the calling thread.
 pub fn block_on<T>(mut fut: BoxFuture<'_, T>) -> T {
     struct Unpark(Thread, AtomicBool);
@@ -100,7 +103,9 @@ pub struct SchedulerConfig {
     pub pen_session_idle: Duration,
     /// The pause before the first retry.
     pub retry_base: Duration,
-    /// How long the queue rests when the backend is not available.
+    /// How long the queue rests when the backend is not available for the second time in a row;
+    /// each further time twice as long, up to [`UNAVAILABLE_PAUSE_MAX_MS`]. The first time may
+    /// be a hiccup and rests [`SchedulerConfig::retry_base`] only.
     pub unavailable_pause: Duration,
 }
 
@@ -148,6 +153,8 @@ struct State {
     seq: u64,
     /// The backend was not available: nothing starts before this.
     paused_until: Option<Instant>,
+    /// How often in a row the backend was not available.
+    unavailable: u32,
 }
 
 type Handler = Box<dyn Fn(JobEvent) + Send + Sync>;
@@ -326,6 +333,16 @@ impl Drop for Scheduler {
     }
 }
 
+/// How long the queue rests after the backend was not available `times` times in a row.
+fn rest(cfg: &SchedulerConfig, times: u32) -> Duration {
+    if times <= 1 {
+        return cfg.retry_base;
+    }
+    cfg.unavailable_pause
+        .saturating_mul(1 << (times - 2).min(16))
+        .min(Duration::from_millis(UNAVAILABLE_PAUSE_MAX_MS))
+}
+
 /// The pause before retry number `failures` (1 or 2): the base, four times the base, each with
 /// up to a quarter added. The jitter comes from the region hash: it only has to keep several
 /// machines from retrying in step.
@@ -440,13 +457,17 @@ fn work(shared: &Shared) {
 
         state = shared.lock();
         state.running = None;
+        if !matches!(result, Err(RecError::Unavailable(_) | RecError::Cancelled)) {
+            state.unavailable = 0;
+        }
         let event = match result {
             _ if cancel.is_cancelled() => Some(JobEvent::Cancelled(key)),
             Ok(reading) => Some(JobEvent::Read(key, reading)),
             Err(RecError::Cancelled) => Some(JobEvent::Cancelled(key)),
             // The crop is not at fault: keep it as it is and rest the whole queue for a while.
             Err(RecError::Unavailable(_)) if !state.shutdown => {
-                state.paused_until = Some(Instant::now() + shared.cfg.unavailable_pause);
+                state.unavailable = state.unavailable.saturating_add(1);
+                state.paused_until = Some(Instant::now() + rest(&shared.cfg, state.unavailable));
                 state.queue.push(entry);
                 None
             }
@@ -792,6 +813,18 @@ mod tests {
         );
         // the queue rested between the tries instead of burning through them
         assert!(starts[5].1 - starts[0].1 >= Duration::from_millis(5 * 60));
+    }
+
+    /// Once is a hiccup; a backend that stays away is asked less and less often.
+    #[test]
+    fn the_queue_rests_longer_each_time_the_backend_is_away() {
+        let cfg = SchedulerConfig::default();
+        let seconds: Vec<f64> = (1..=10).map(|n| rest(&cfg, n).as_secs_f64()).collect();
+        assert_eq!(
+            seconds,
+            [0.5, 5.0, 10.0, 20.0, 40.0, 80.0, 160.0, 320.0, 600.0, 600.0]
+        );
+        assert_eq!(rest(&cfg, u32::MAX).as_secs(), 600);
     }
 
     /// Background work that has waited for hours ranks below a line on the visible page.
