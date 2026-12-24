@@ -137,17 +137,159 @@ fn math_char(c: char) -> Option<&'static str> {
 /// maths, and anything neither sets as a question mark (never a command).
 pub fn text(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
+    let chars: Vec<char> = s.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        i += 1;
         if let Some(cmd) = math_char(c) {
             let _ = write!(out, r"\({cmd}\)");
         } else if c.is_ascii() || ('\u{a0}'..='\u{ff}').contains(&c) || "–—„“”‚‘’…€".contains(c)
         {
             out.push_str(&escape_text(&c.to_string()));
+        } else if let Some((raised, first)) = script_char(c) {
+            // A run of lowered or raised characters (the reader writes `(255)₁₀` in a line
+            // it takes for text) is one index or one exponent.
+            let mut run = String::from(first);
+            while let Some((_, k)) = chars
+                .get(i)
+                .copied()
+                .and_then(script_char)
+                .filter(|(r, _)| *r == raised)
+            {
+                run.push(k);
+                i += 1;
+            }
+            let _ = write!(out, r"\({}{{{run}}}\)", if raised { '^' } else { '_' });
         } else {
             out.push('?');
         }
     }
     out
+}
+
+/// Commands whose argument is text: what stands in it is set as text, not as maths.
+const TEXT_ARGUMENT: &[&str] = &[
+    "text",
+    "textbf",
+    "textit",
+    "textrm",
+    "textsf",
+    "texttt",
+    "textnormal",
+    "mbox",
+];
+
+/// Characters that are set as they are in text and need a command in a formula; all of them
+/// from the LaTeX kernel.
+fn math_only_char(c: char) -> Option<&'static str> {
+    Some(match c {
+        '×' => r"\times",
+        '÷' => r"\div",
+        '∖' => r"\setminus",
+        '⋅' => r"\cdot",
+        '⇐' => r"\Leftarrow",
+        '∣' => r"\mid",
+        '≪' => r"\ll",
+        '≫' => r"\gg",
+        '∝' => r"\propto",
+        '∼' => r"\sim",
+        '≅' => r"\cong",
+        'ℓ' => r"\ell",
+        '…' => r"\dots",
+        '°' => r"^{\circ}",
+        '′' => "'",
+        _ => return None,
+    })
+}
+
+/// A subscript or superscript character of Unicode as what it stands for: `true` for a
+/// superscript.
+fn script_char(c: char) -> Option<(bool, char)> {
+    const SUB: &str = "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎ₐₑₒₓₕₖₗₘₙₚₛₜᵢⱼ";
+    const SUB_AS: &str = "0123456789+-=()aeoxhklmnpstij";
+    const SUP: &str = "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿⁱ";
+    const SUP_AS: &str = "0123456789+-=()ni";
+    let at = |set: &str, to: &str| {
+        let i = set.chars().position(|k| k == c)?;
+        to.chars().nth(i)
+    };
+    at(SUB, SUB_AS)
+        .map(|k| (false, k))
+        .or_else(|| at(SUP, SUP_AS).map(|k| (true, k)))
+}
+
+/// A formula for pdfLaTeX and LuaLaTeX: the Unicode maths signs, Greek letters and raised or
+/// lowered digits in it as the commands that set them ([`math_char`]), so a correction typed
+/// with `∧`, `≤` or `x₁₀` compiles; KaTeX and Typst set those characters as they are, pdfLaTeX
+/// stops at them. What stands in `\text{...}` stays text. `None` when a character is left that
+/// neither engine sets in maths (the block then goes in as ink).
+pub fn math(tex: &str) -> Option<String> {
+    let chars: Vec<char> = tex.chars().collect();
+    let mut out = String::with_capacity(tex.len());
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\\' {
+            let len = chars[i + 1..]
+                .iter()
+                .take_while(|k| k.is_ascii_alphabetic())
+                .count();
+            let name: String = chars[i + 1..i + 1 + len].iter().collect();
+            let mut end = (i + 1 + len.max(1)).min(chars.len());
+            if TEXT_ARGUMENT.contains(&name.as_str()) {
+                // The argument in braces, as it is.
+                let open = (end..chars.len()).find(|&k| !chars[k].is_whitespace());
+                if let Some(open) = open.filter(|&k| chars[k] == '{') {
+                    let mut depth = 0usize;
+                    let mut k = open;
+                    while k < chars.len() {
+                        match chars[k] {
+                            '\\' => k += 1,
+                            '{' => depth += 1,
+                            '}' => depth = depth.saturating_sub(1),
+                            _ => {}
+                        }
+                        k += 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    end = k.min(chars.len());
+                }
+            }
+            out.extend(&chars[i..end]);
+            i = end;
+            continue;
+        }
+        if let Some((raised, _)) = script_char(c) {
+            // A run of them is one exponent or one index.
+            let mut run = String::new();
+            while let Some((r, k)) = chars.get(i).copied().and_then(script_char) {
+                if r != raised {
+                    break;
+                }
+                run.push(k);
+                i += 1;
+            }
+            let _ = write!(out, "{}{{{run}}}", if raised { '^' } else { '_' });
+            continue;
+        }
+        if let Some(cmd) = math_char(c).or_else(|| math_only_char(c)) {
+            out.push_str(cmd);
+            if cmd.ends_with(|k: char| k.is_ascii_alphabetic())
+                && chars.get(i + 1).is_some_and(char::is_ascii_alphabetic)
+            {
+                out.push(' ');
+            }
+        } else if c.is_ascii() {
+            out.push(c);
+        } else {
+            return None;
+        }
+        i += 1;
+    }
+    Some(out)
 }
 
 /// Whether a command of [`math_char`] comes from amssymb. All its others are in the LaTeX kernel
@@ -913,6 +1055,7 @@ fn typeset(block: &Block, content: &Content, needs: &mut Needs) -> Option<String
     let env = environment(block.block_type);
     let body = match content {
         Content::Math { tex, .. } => {
+            let tex = &math(tex)?;
             if !math_safe(tex) {
                 return None;
             }
@@ -955,6 +1098,7 @@ fn typeset(block: &Block, content: &Content, needs: &mut Needs) -> Option<String
                 match piece {
                     Inline::Text { text: t } => out.push_str(&set_text(&plain(t), needs)),
                     Inline::Math { tex } => {
+                        let tex = &math(tex)?;
                         if !math_safe(tex) || tex.contains('\n') {
                             return None;
                         }
@@ -1253,10 +1397,46 @@ mod tests {
         assert!(math_safe(r"\text{Nr. \#1}"));
     }
 
+    /// Regression (issue 128): a formula went into the project as it was typed, and pdfLaTeX
+    /// stops at a raw `∧` or `₁₀` ("Unicode character not set up for use with LaTeX").
+    #[test]
+    fn unicode_in_a_formula_becomes_commands() {
+        for (typed, want) in [
+            ("A ∧ ¬B ∨ C", r"A \land \neg B \lor C"),
+            ("x₁₀ ≤ y² → z", r"x_{10} \leq y^{2} \rightarrow z"),
+            ("(255)₁₀ = (FF)₁₆", r"(255)_{10} = (FF)_{16}"),
+            (
+                "w ∈ Σ*, δ: Q × Σ → Q",
+                r"w \in \Sigma*, \delta: Q \times \Sigma \rightarrow Q",
+            ),
+            (
+                "∀n ≥ n₀: f(n) ∈ ℝ",
+                r"\forall n \geq n_{0}: f(n) \in \mathbb{R}",
+            ),
+            ("α∧β", r"\alpha\land\beta"),
+            ("90° ⋅ 2 … n", r"90^{\circ} \cdot 2 \dots n"),
+            (r"x \leq \text{für α ≤ 1}", r"x \leq \text{für α ≤ 1}"),
+            (r"\frac{a}{b}", r"\frac{a}{b}"),
+        ] {
+            let got = math(typed).unwrap();
+            assert_eq!(got, want, "{typed}");
+            if !typed.contains("text") {
+                assert!(got.is_ascii() && math_safe(&got), "{typed}");
+            }
+        }
+        // A character neither engine sets in maths: the block goes in as ink.
+        assert_eq!(math("Größe = 3"), None);
+        assert_eq!(math("x ≙ y"), None);
+    }
+
     #[test]
     fn text_never_becomes_a_command() {
         assert_eq!(text("x → y"), r"x \(\rightarrow\) y");
         assert_eq!(text("Ä ő"), "Ä ?");
+        // Issue 128: indices and exponents a reader wrote into a line of text.
+        assert_eq!(text("(255)₁₀ = (FF)₁₆"), r"(255)\(_{10}\) = (FF)\(_{16}\)");
+        assert_eq!(text("n² und xⁿ⁺¹"), r"n² und x\(^{n+1}\)");
+        assert_eq!(text("A ∧ B"), r"A \(\land\) B");
         assert_eq!(text(r"\input"), r"\textbackslash{}input");
         // Review of the first build: with babel ngerman, "a would print ä.
         assert_eq!(text("\"ok\""), r"\textquotedbl{}ok\textquotedbl{}");
