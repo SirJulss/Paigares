@@ -13,13 +13,13 @@
 //! - `reading.retry` belongs to the reader (`engine/reader.rs`).
 //!
 //! The blocks come from [`SEGMENTER`], the kernel of `paigares-geom`: a block per line of
-//! writing, typed from its strokes, and a sketch per table, graph or drawing. A page in memory
-//! keeps them ([`MadeBlocks`]): while someone writes, the panel asks for the whole section after
-//! every pause, and only the page that changed is cut again.
+//! writing, typed from its strokes, and a sketch per table, graph or drawing. The engine keeps
+//! them ([`Made`]): while someone writes, the panel asks for the whole section after every pause,
+//! and only the page that changed is cut again. A page that left memory is not read for them.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
-use paigares_doc::loro::{Frontiers, LoroDoc, LoroValue};
+use paigares_doc::loro::{LoroDoc, LoroValue, VersionVector};
 use paigares_doc::page;
 use paigares_doc::value::{as_bytes, map_entries, map_get, parse_id_key};
 use paigares_export::assemble::{
@@ -54,14 +54,72 @@ pub(crate) struct PageBlocks {
     pub blocks: Vec<Assembled>,
 }
 
+/// Most pages whose blocks are kept: about 11 KB for a full page. With one more, the page asked
+/// for longest ago goes.
+const MADE_MAX: usize = 512;
+
 /// The blocks of a page with everything they were made of that can change: the page's document
 /// at a version, its number and slide, and what the reader was doing in its regions.
-pub(super) struct MadeBlocks {
-    at: Frontiers,
+struct MadeBlocks {
+    at: VersionVector,
     number: u32,
+    /// The slide the page itself names, for callers that do not know the course's.
+    own: Option<PageBackground>,
     background: Option<PageBackground>,
     reader: ReaderView,
     blocks: Vec<Assembled>,
+    /// When they were asked for last.
+    used: u64,
+}
+
+/// The blocks of pages as they were made last.
+#[derive(Default)]
+pub(super) struct Made {
+    pages: HashMap<DocId, MadeBlocks>,
+    tick: u64,
+}
+
+impl Made {
+    pub(super) fn forget(&mut self, page: DocId) {
+        self.pages.remove(&page);
+    }
+
+    /// The blocks of `page` if they are those of version `at` with this number and slide, while
+    /// the reader does what it does now.
+    fn get(
+        &mut self,
+        page: DocId,
+        at: &VersionVector,
+        number: u32,
+        background: Option<PageBackground>,
+        reader: &ReaderView,
+    ) -> Option<Vec<Assembled>> {
+        self.tick += 1;
+        let made = self.pages.get_mut(&page)?;
+        let same = made.at == *at
+            && made.number == number
+            && made.background == background.or(made.own)
+            && made.reader == view_of(reader, &made.blocks);
+        same.then(|| {
+            made.used = self.tick;
+            made.blocks.clone()
+        })
+    }
+
+    fn keep(&mut self, page: DocId, mut made: MadeBlocks) {
+        self.tick += 1;
+        made.used = self.tick;
+        self.pages.insert(page, made);
+        if self.pages.len() > MADE_MAX
+            && let Some(oldest) = self
+                .pages
+                .iter()
+                .min_by_key(|(_, m)| m.used)
+                .map(|(page, _)| *page)
+        {
+            self.pages.remove(&oldest);
+        }
+    }
 }
 
 /// The part of the reader's view that shows in `blocks`.
@@ -243,49 +301,63 @@ impl Engine {
         self.page_blocks(page_id, number, None)
     }
 
+    /// The version of a page as it is now, without reading it from the storage: `None` when
+    /// that is not known. A page the open group changed is in memory; what is not in memory is
+    /// as the storage noted it.
+    pub(super) fn version_now(&self, page_id: DocId) -> Option<VersionVector> {
+        match self.docs.get(&page_id) {
+            Some(loaded) => Some(loaded.doc.oplog_vv()),
+            None => self.versions.get(&page_id).cloned(),
+        }
+    }
+
+    /// The version the kept blocks of a page were made at.
+    pub(super) fn made_at(&self, page_id: DocId) -> Option<VersionVector> {
+        self.made.pages.get(&page_id).map(|m| m.at.clone())
+    }
+
     /// The blocks of one page with the slide its course names, or else its own: as they were
-    /// made last, or made now when anything they come from has changed.
-    fn page_blocks(
+    /// made last, or made now when anything they come from has changed. A page that is not in
+    /// memory is read for it and not kept there.
+    pub(super) fn page_blocks(
         &mut self,
         page_id: DocId,
         number: u32,
         background: Option<PageBackground>,
     ) -> Result<Vec<Assembled>, ApiError> {
-        let doc = self.doc(page_id)?;
-        let background = background.or_else(|| page::background(&doc));
-        let at = doc.state_frontiers();
-        let made = self
-            .docs
-            .get(&page_id)
-            .and_then(|l| l.blocks.as_ref())
-            .filter(|m| {
-                m.at == at
-                    && m.number == number
-                    && m.background == background
-                    && m.reader == view_of(&self.reader.view, &m.blocks)
-            })
-            .map(|m| m.blocks.clone());
-        if let Some(blocks) = made {
+        if let Some(at) = self.version_now(page_id)
+            && let Some(blocks) = self
+                .made
+                .get(page_id, &at, number, background, &self.reader.view)
+        {
             // Every test that asks twice checks that the kept blocks are those of the page.
-            #[cfg(debug_assertions)]
-            assert_eq!(
-                blocks,
-                self.make_blocks(page_id, &doc, number, background),
-                "the kept blocks of a page are out of date"
-            );
+            #[cfg(feature = "testing")]
+            if let Some(doc) = self.docs.get(&page_id).map(|l| l.doc.clone()) {
+                let background = background.or_else(|| page::background(&doc));
+                assert_eq!(
+                    blocks,
+                    self.make_blocks(page_id, &doc, number, background),
+                    "the kept blocks of a page are out of date"
+                );
+            }
             return Ok(blocks);
         }
+        let doc = self.peek(page_id)?;
+        let own = page::background(&doc);
+        let background = background.or(own);
         let blocks = self.make_blocks(page_id, &doc, number, background);
-        let reader = view_of(&self.reader.view, &blocks);
-        if let Some(loaded) = self.docs.get_mut(&page_id) {
-            loaded.blocks = Some(MadeBlocks {
-                at,
+        self.made.keep(
+            page_id,
+            MadeBlocks {
+                at: doc.oplog_vv(),
                 number,
+                own,
                 background,
-                reader,
+                reader: view_of(&self.reader.view, &blocks),
                 blocks: blocks.clone(),
-            });
-        }
+                used: 0,
+            },
+        );
         Ok(blocks)
     }
 

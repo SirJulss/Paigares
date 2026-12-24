@@ -14,9 +14,9 @@ use paigares_model::export::{
     ExportChoose, ExportChosen, ExportFailure, ExportRun, ExportStarted, ExportTarget,
 };
 use paigares_model::ops::{Event, Operation, Topic};
-use paigares_model::{ApiError, CancelToken, ErrorCode, ExportFormat, JobId};
+use paigares_model::{ApiError, CancelToken, DocId, ErrorCode, ExportFormat, JobId};
 
-use crate::engine::{Destination, Engine, Prepared, internal};
+use crate::engine::{Destination, Engine, PageInk, Prepared, internal};
 use crate::{Core, Reply, Request};
 
 /// Why a job ended without its file.
@@ -138,36 +138,65 @@ fn line(stored: StoredStroke) -> Option<InkLine> {
     })
 }
 
+/// Most times the pages are gone through for their ink. One time is enough unless someone
+/// writes meanwhile, and each further one fetches only the pages that changed.
+const FETCHES_MAX: u32 = 8;
+
 /// Fetches the ink of an export, page by page. The lock is held to copy the strokes of one
 /// page; they are decoded off it, so a stroke that is saved meanwhile waits for one page at
 /// most and not for the whole lecture.
+///
+/// Pages that changed since they were fetched are fetched again, until none did: the file then
+/// shows the lecture as it was at one moment, and a stroke moved from page to page meanwhile is
+/// in it once.
 fn fetch_ink(engine: &Mutex<Engine>, job: &mut Prepared) -> Result<(), Failed> {
-    for wanted in std::mem::take(&mut job.ink) {
-        if job.cancel.is_cancelled() {
-            return Err(failed(ExportFailure::Cancelled, "error.cancelled"));
-        }
-        let ink = engine
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .export_ink(&wanted)
-            .map_err(|e| Failed(ExportFailure::Other, e))?;
-        let id = wanted.page;
-        let lines = ink
-            .strokes
-            .into_iter()
-            .filter_map(|(stroke, stored)| Some((stroke, line(stored)?)));
-        match job.bundle.pages.iter_mut().find(|p| p.id == id) {
-            Some(page) => {
-                page.ink_bottom = ink.bottom;
-                page.lines = lines.map(|(_, line)| line).collect();
+    let mut wanted = std::mem::take(&mut job.ink);
+    for _ in 0..FETCHES_MAX {
+        let mut changed = false;
+        for page in &mut wanted {
+            if job.cancel.is_cancelled() {
+                return Err(failed(ExportFailure::Cancelled, "error.cancelled"));
             }
-            None => job
-                .bundle
-                .ink
-                .extend(lines.map(|(stroke, line)| ((id, stroke), line))),
+            let ink = engine
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .export_ink(page)
+                .map_err(|e| Failed(ExportFailure::Other, e))?;
+            if let Some(ink) = ink {
+                changed = true;
+                put_ink(&mut job.bundle, page.page, ink);
+            }
+        }
+        if !changed {
+            break;
         }
     }
     Ok(())
+}
+
+/// Puts the ink of one page into what the writer draws from, in place of what is there.
+fn put_ink(bundle: &mut Bundle, id: DocId, ink: PageInk) {
+    let lines = ink
+        .strokes
+        .into_iter()
+        .filter_map(|(stroke, stored)| Some((stroke, line(stored)?)));
+    if let Some(page) = bundle.pages.iter_mut().find(|p| p.id == id) {
+        page.ink_bottom = ink.bottom;
+        page.lines = lines.map(|(_, line)| line).collect();
+        return;
+    }
+    bundle
+        .ink
+        .extend(lines.map(|(stroke, line)| ((id, stroke), line)));
+    if let (Some((number, made)), Some(doc)) = (ink.blocks, &mut bundle.doc) {
+        doc.blocks.retain(|b| b.page != id);
+        let at = doc
+            .blocks
+            .iter()
+            .position(|b| b.page_number > number)
+            .unwrap_or(doc.blocks.len());
+        doc.blocks.splice(at..at, made);
+    }
 }
 
 /// The job: fetch the ink, write, deliver, report. Runs on its own thread; takes the lock only
@@ -388,5 +417,226 @@ impl Core {
         serde_json::to_value(chosen)
             .map(Reply::Json)
             .map_err(internal)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use paigares_model::ops::{
+        Applied, CourseCreate, InkAdd, InkErase, InkMoveToPage, InkTransform, Matrix, NewPage,
+        SessionOpen,
+    };
+    use paigares_model::wire::{InkBatch, InkRecord};
+    use paigares_model::{CoreRole, Id, IdGenerator, SectionId, SessionId, StrokeId};
+    use paigares_testkit::{Rng, synth};
+
+    use super::*;
+    use crate::{ManualEnv, MemoryBacking, Options};
+
+    const START_MS: u64 = 1_797_400_000_000;
+
+    fn next_id(ids: &RefCell<(IdGenerator, Rng)>) -> Id {
+        let (ids, rng) = &mut *ids.borrow_mut();
+        ids.next(START_MS, rng.id_bytes())
+    }
+
+    /// A lecture of two pages with three strokes in a line on each.
+    struct Lecture {
+        core: Core,
+        session: SessionId,
+        course: DocId,
+        section: SectionId,
+        pages: [DocId; 2],
+        strokes: [Vec<StrokeId>; 2],
+        ids: RefCell<(IdGenerator, Rng)>,
+    }
+
+    impl Lecture {
+        fn new() -> Lecture {
+            let core = Core::with(
+                CoreRole::Device,
+                Box::new(MemoryBacking::new()),
+                Arc::new(ManualEnv::new(7, START_MS)),
+                Options::default(),
+            )
+            .unwrap();
+            let session = core.run(&SessionOpen {}, None).unwrap().session;
+            let ids = RefCell::new((IdGenerator::new(), Rng::new(5)));
+            let id = || next_id(&ids);
+            let created = core
+                .run(
+                    &CourseCreate {
+                        session,
+                        id: DocId(id()),
+                        section: SectionId(id()),
+                        title: "Analysis".into(),
+                    },
+                    None,
+                )
+                .unwrap();
+            let pages = [DocId(id()), DocId(id())];
+            let mut l = Lecture {
+                core,
+                session,
+                course: created.course,
+                section: created.section,
+                pages,
+                strokes: [Vec::new(), Vec::new()],
+                ids,
+            };
+            for i in 0..2 {
+                l.strokes[i] = l.write(l.pages[i], 200.0, true);
+            }
+            l
+        }
+
+        fn write(&self, page: DocId, y: f64, new: bool) -> Vec<StrokeId> {
+            let mut rng = Rng::new(3);
+            let records: Vec<InkRecord> = [200.0, 230.0, 260.0]
+                .into_iter()
+                .map(|x| {
+                    let stroke = synth::stroke(&mut rng, x, y, 12.0, START_MS);
+                    InkRecord::new(
+                        StrokeId(next_id(&self.ids)),
+                        paigares_ink::encode(&stroke).unwrap(),
+                    )
+                })
+                .collect();
+            let ids = records.iter().map(|r| r.id).collect();
+            let _: Applied = self
+                .core
+                .run(
+                    &InkAdd {
+                        session: self.session,
+                        page,
+                        new_page: new.then_some(NewPage {
+                            course: self.course,
+                            section: self.section,
+                        }),
+                    },
+                    Some(&InkBatch {
+                        page,
+                        rev: 0,
+                        records,
+                    }),
+                )
+                .unwrap();
+            ids
+        }
+
+        /// The job as `export.run` hands it to its thread.
+        fn prepare(&self, format: ExportFormat, name: &str) -> Prepared {
+            let mut engine = self.core.engine();
+            engine.begin();
+            let prepared = engine.export_prepare(
+                ExportRun {
+                    course: self.course,
+                    section: self.section,
+                    pages: self.pages.to_vec(),
+                    format,
+                    target: ExportTarget::Memory { name: name.into() },
+                },
+                None,
+            );
+            engine.end().unwrap();
+            prepared.unwrap()
+        }
+
+        fn fetch(&self, job: &mut Prepared) {
+            assert!(fetch_ink(&self.core.engine, job).is_ok());
+        }
+    }
+
+    /// The typeset document dates from the start of the job and the ink from a moment later: a
+    /// page that changed in between comes with the blocks of its new ink. A frame without ink,
+    /// or ink in no block, would be a line missing from the file.
+    #[test]
+    fn a_page_that_changes_before_its_ink_is_fetched_is_exported_whole() {
+        let l = Lecture::new();
+        let mut job = l.prepare(ExportFormat::TexZip, "Analysis.zip");
+        // The line of page 1 moves down, one stroke of page 2 gives way to a new line.
+        let _: Applied = l
+            .core
+            .run(
+                &InkTransform {
+                    session: l.session,
+                    page: l.pages[0],
+                    ids: l.strokes[0].clone(),
+                    matrix: Matrix([1.0, 0.0, 0.0, 1.0, 0.0, 600.0]),
+                },
+                None,
+            )
+            .unwrap();
+        let _: Applied = l
+            .core
+            .run(
+                &InkErase {
+                    session: l.session,
+                    page: l.pages[1],
+                    remove: vec![l.strokes[1][2]],
+                    parents: Vec::new(),
+                },
+                Some(&InkBatch {
+                    page: l.pages[1],
+                    rev: 0,
+                    records: Vec::new(),
+                }),
+            )
+            .unwrap();
+        let fresh = l.write(l.pages[1], 500.0, false);
+        l.fetch(&mut job);
+
+        let doc = job.bundle.doc.as_ref().unwrap();
+        let numbers: Vec<u32> = doc.blocks.iter().map(|b| b.page_number).collect();
+        assert!(numbers.is_sorted(), "{numbers:?}");
+        let moved = doc.blocks.iter().find(|b| b.page == l.pages[0]).unwrap();
+        assert!(moved.bbox.y > 700.0, "the frame is where the ink is now");
+        let mut drawn: Vec<StrokeId> = Vec::new();
+        for b in &doc.blocks {
+            for s in &b.strokes {
+                let ink = job.bundle.ink.get(&(b.page, *s)).expect("ink of the block");
+                assert_eq!(ink.xf.is_some(), b.page == l.pages[0]);
+                drawn.push(*s);
+            }
+        }
+        drawn.sort_unstable();
+        let mut there = [&l.strokes[0][..], &l.strokes[1][..2], &fresh[..]].concat();
+        there.sort_unstable();
+        assert_eq!(drawn, there);
+    }
+
+    /// A stroke that moves to a page fetched already is in the file once.
+    #[test]
+    fn a_stroke_that_changes_pages_during_the_fetch_is_exported_once() {
+        let l = Lecture::new();
+        let mut job = l.prepare(ExportFormat::InkPdf, "Analysis.pdf");
+        // The job got as far as page 1 when page 2 gives it a stroke.
+        let page = job.ink[0].page;
+        let ink = l
+            .core
+            .engine()
+            .export_ink(&mut job.ink[0])
+            .unwrap()
+            .unwrap();
+        put_ink(&mut job.bundle, page, ink);
+        assert_eq!(page, l.pages[0]);
+        let _: Applied = l
+            .core
+            .run(
+                &InkMoveToPage {
+                    session: l.session,
+                    from: l.pages[1],
+                    to: l.pages[0],
+                    ids: vec![l.strokes[1][0]],
+                    matrix: Matrix([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]),
+                },
+                None,
+            )
+            .unwrap();
+        l.fetch(&mut job);
+        let lines: Vec<usize> = job.bundle.pages.iter().map(|p| p.lines.len()).collect();
+        assert_eq!(lines, [4, 2]);
     }
 }

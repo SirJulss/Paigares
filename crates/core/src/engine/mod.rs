@@ -15,7 +15,7 @@
 
 mod export;
 #[cfg(feature = "native")]
-pub(crate) use export::{Destination, Prepared};
+pub(crate) use export::{Destination, PageInk, Prepared};
 #[cfg(feature = "native")]
 mod import;
 mod ink;
@@ -113,8 +113,6 @@ struct Loaded {
     used: u64,
     /// Pages: the box of each stroke's points, so a summary never decodes a stroke twice.
     bounds: HashMap<StrokeId, Bounds>,
-    /// Pages: the blocks made of it last, for as long as nothing they come from changes.
-    blocks: Option<typeset::MadeBlocks>,
 }
 
 /// An editing session: one window.
@@ -236,6 +234,9 @@ pub(crate) struct Engine {
     versions: HashMap<DocId, VersionVector>,
     /// Documents whose entry in `versions` the storage has not noted yet.
     unnoted: BTreeSet<DocId>,
+    /// The blocks of pages as they were made last (`engine/typeset.rs`). Not in [`Loaded`]: a
+    /// lecture of more pages than stay in memory keeps its blocks.
+    made: typeset::Made,
     /// The page each session reads, from `position.set`.
     reading: HashMap<SessionId, DocId>,
     /// Files the app's native side granted (`pdf.rs`).
@@ -350,6 +351,7 @@ impl Engine {
             blob_waits: HashMap::new(),
             versions: HashMap::new(),
             unnoted: BTreeSet::new(),
+            made: typeset::Made::default(),
             reading: HashMap::new(),
             grants: pdf::Grants::new(),
             exports: export::Exports::default(),
@@ -584,6 +586,8 @@ impl Engine {
     fn rollback(&mut self, batch: Batch) {
         for doc in &batch.touched {
             self.docs.remove(doc);
+            // What the group wrote never happened, and its version numbers are given again.
+            self.made.forget(*doc);
             for s in self.sessions.values_mut() {
                 s.replicas.remove(doc);
             }
@@ -718,7 +722,6 @@ impl Engine {
                 doc: doc.clone(),
                 used: self.tick,
                 bounds: HashMap::new(),
-                blocks: None,
             },
         );
         Ok(doc)
@@ -865,6 +868,7 @@ impl Engine {
     fn delete_doc(&mut self, id: DocId) {
         self.catalogue.remove(&id);
         self.docs.remove(&id);
+        self.made.forget(id);
         for s in self.sessions.values_mut() {
             s.replicas.remove(&id);
         }
@@ -1083,7 +1087,6 @@ impl Engine {
                             doc: main.clone(),
                             used: self.tick,
                             bounds: HashMap::new(),
-                            blocks: None,
                         },
                     );
                     self.batch.touched.insert(*doc);

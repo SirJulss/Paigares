@@ -28,15 +28,16 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use paigares_doc::loro::VersionVector;
 use paigares_doc::page;
 use paigares_export::bundle::{Bundle, Words};
 use paigares_export::sheet::InkPage;
-use paigares_model::ast::TypesetGet;
+use paigares_model::ast::{Block, TypesetGet};
 use paigares_model::export::{
     EXPORT_NAME_MAX, EXPORT_PAGES_MAX, ExportCancel, ExportChoose, ExportChosen, ExportInfo,
     ExportOverview, ExportRead, ExportRun, ExportStarted, ExportTarget, SlideWanted,
 };
-use paigares_model::ops::{Event, Language, Topic};
+use paigares_model::ops::{Event, Language, PageBackground, Topic};
 use paigares_model::pdf::{BLOB_READ_MAX, FileToken};
 use paigares_model::wire::Binary;
 use paigares_model::{ApiError, CancelToken, DocId, ErrorCode, ExportFormat, JobId, StrokeId};
@@ -93,10 +94,24 @@ pub(crate) struct Prepared {
     pub slide_wait: Duration,
 }
 
-/// The ink an export needs of one page: the strokes of its blocks, or all of them.
+/// A page whose ink an export needs.
 pub(crate) struct InkWanted {
     pub page: DocId,
-    pub strokes: Option<BTreeSet<StrokeId>>,
+    /// The version the job has its ink of; `None` until it was fetched.
+    at: Option<VersionVector>,
+    /// The blocks the job draws of the page; `None` when it draws the page as it is, with all
+    /// its ink.
+    blocks: Option<BlocksOf>,
+}
+
+/// The blocks an export draws of one page.
+struct BlocksOf {
+    /// The version of the page they are made of.
+    at: Option<VersionVector>,
+    number: u32,
+    background: Option<PageBackground>,
+    /// Their strokes.
+    strokes: BTreeSet<StrokeId>,
 }
 
 /// The ink of one page as it is stored, not decoded yet.
@@ -105,6 +120,9 @@ pub(crate) struct PageInk {
     pub strokes: Vec<(StrokeId, page::StoredStroke)>,
     /// The lowest point of the page's ink (`PageSummary::ink_bottom`).
     pub bottom: f32,
+    /// The page's blocks in place of those the job has, when they are of another version than
+    /// the ink.
+    pub blocks: Option<(u32, Vec<Block>)>,
 }
 
 /// A file the save dialog chose, granted once to the window that asked.
@@ -387,16 +405,24 @@ impl Engine {
             section: a.section,
         })?;
         doc.blocks.retain(|b| chosen.contains(&b.page));
-        let mut wanted: BTreeMap<DocId, BTreeSet<StrokeId>> = BTreeMap::new();
+        let mut strokes: BTreeMap<DocId, BTreeSet<StrokeId>> = BTreeMap::new();
         for b in &doc.blocks {
-            wanted.entry(b.page).or_default().extend(b.strokes.iter());
+            strokes.entry(b.page).or_default().extend(&b.strokes);
         }
-        let ink = wanted
+        let (nb, _) = self.live_section(a.course, a.section)?;
+        let ink = Self::live_pages(&nb, a.section)
             .into_iter()
-            .filter(|(_, strokes)| !strokes.is_empty())
-            .map(|(page, strokes)| InkWanted {
+            .zip(1u32..)
+            .filter(|((id, _), _)| chosen.contains(id))
+            .map(|((page, _), number)| InkWanted {
                 page,
-                strokes: Some(strokes),
+                at: None,
+                blocks: Some(BlocksOf {
+                    at: self.made_at(page),
+                    number,
+                    background: paigares_doc::notebook::background(&nb, page),
+                    strokes: strokes.remove(&page).unwrap_or_default(),
+                }),
             })
             .collect();
         Ok((
@@ -434,7 +460,8 @@ impl Engine {
             .iter()
             .map(|p| InkWanted {
                 page: p.id,
-                strokes: None,
+                at: None,
+                blocks: None,
             })
             .collect();
         let section = section_ref(a.section, &entry);
@@ -456,25 +483,46 @@ impl Engine {
         ))
     }
 
-    /// Copies the wanted ink of one page for the running job. A page that is not in memory is
-    /// read and not kept, so an export of a long lecture does not push out the pages in use.
-    pub(crate) fn export_ink(&mut self, wanted: &InkWanted) -> Result<PageInk, ApiError> {
+    /// Copies the wanted ink of one page for the running job; `None` when the job has it as it
+    /// is now. Blocks that were made before the page changed are made again, so an export never
+    /// draws a block without its ink. A page that is not in memory is read and not kept, so an
+    /// export of a long lecture does not push out the pages in use.
+    pub(crate) fn export_ink(
+        &mut self,
+        wanted: &mut InkWanted,
+    ) -> Result<Option<PageInk>, ApiError> {
         let id = wanted.page;
-        let doc = match self.docs.get(&id) {
-            Some(loaded) => loaded.doc.clone(),
-            None => self.load_checked(id)?,
-        };
-        let strokes = match &wanted.strokes {
+        if wanted.at.is_some() && self.version_now(id) == wanted.at {
+            return Ok(None);
+        }
+        let doc = self.peek(id)?;
+        let at = Some(doc.oplog_vv());
+        let mut blocks = None;
+        let strokes = match &mut wanted.blocks {
             None => page::strokes(&doc),
-            Some(ids) => ids
-                .iter()
-                .filter_map(|id| Some((*id, page::stroke(&doc, *id)?)))
-                .collect(),
+            Some(of) => {
+                if of.at != at {
+                    let made: Vec<Block> = self
+                        .page_blocks(id, of.number, of.background)?
+                        .into_iter()
+                        .map(|a| a.block)
+                        .collect();
+                    of.strokes = made.iter().flat_map(|b| &b.strokes).copied().collect();
+                    of.at.clone_from(&at);
+                    blocks = Some((of.number, made));
+                }
+                of.strokes
+                    .iter()
+                    .filter_map(|id| Some((*id, page::stroke(&doc, *id)?)))
+                    .collect()
+            }
         };
-        Ok(PageInk {
+        wanted.at = at;
+        Ok(Some(PageInk {
             strokes,
             bottom: self.catalogue.get(&id).map_or(0.0, |m| m.ink_bottom),
-        })
+            blocks,
+        }))
     }
 
     /// Ends the running job: keeps its bytes for `export.read` when they stay in memory.

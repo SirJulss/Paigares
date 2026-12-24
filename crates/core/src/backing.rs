@@ -449,7 +449,7 @@ pub trait BlobSink: Send + Sync {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct MemDoc {
     meta: Option<DocMeta>,
     stored: StoredDoc,
@@ -457,7 +457,7 @@ struct MemDoc {
     vv: Option<Vec<u8>>,
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct MemState {
     docs: BTreeMap<DocId, MemDoc>,
     kv: BTreeMap<String, Vec<u8>>,
@@ -486,6 +486,11 @@ impl MemoryBacking {
     /// Empty storage.
     pub fn new() -> MemoryBacking {
         MemoryBacking::default()
+    }
+
+    /// Storage of its own with the same content: what a second engine does to it stays there.
+    pub fn copy(&self) -> MemoryBacking {
+        MemoryBacking(Arc::new(Mutex::new(self.state().clone())))
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, MemState> {
