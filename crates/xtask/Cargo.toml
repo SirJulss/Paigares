@@ -1,6 +1,6 @@
 [package]
 name = "xtask"
-description = "Repository tasks for Paigares (cargo xtask): theme resolver and contrast gate, TypeScript codegen; licences and sprite follow in M1"
+description = "Repository tasks for Paigares (cargo xtask): theme resolver and contrast gate, TypeScript codegen, third-party notices; the sprite follows in M1"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -19,10 +19,8 @@ clap.workspace = true
 # Colour spaces for the resolver (plan, stack table: palette 0.7.7).
 palette.workspace = true
 serde = { workspace = true, features = ["std"] }
-toml.workspace = true
-
-[dev-dependencies]
 serde_json.workspace = true
+toml.workspace = true
 
 [lints]
 workspace = true

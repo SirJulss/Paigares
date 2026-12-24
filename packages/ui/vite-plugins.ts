@@ -1,5 +1,6 @@
 // Build-time helpers for the UI. They run in Node while Vite builds; nothing here ships.
 
+import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -193,6 +194,55 @@ export function iconSet(
         icons[name] = shapesOfSvg(await readFile(file, 'utf8'));
       }
       return `export default ${JSON.stringify(icons)};`;
+    },
+  };
+}
+
+/** The npm packages whose code ends up in the UI, hand-written; `cargo xtask licenses` reads it. */
+const BUNDLED_PACKAGES = fileURLToPath(new URL('../../licenses/npm.json', import.meta.url));
+
+/**
+ * The npm package a module of the build belongs to, or null for our own modules. Vite and Rolldown
+ * add small helpers of their own under virtual ids; those count as their package.
+ */
+export function packageOfModule(id: string): string | null {
+  const helper = /^\0(vite|rolldown)\//.exec(id);
+  if (helper) return helper[1] as string;
+  const path = id.replaceAll('\\', '/');
+  const last = path.lastIndexOf('/node_modules/');
+  if (last < 0) return null;
+  const [scope, name] = path.slice(last + '/node_modules/'.length).split('/');
+  return scope?.startsWith('@') ? `${scope}/${name}` : (scope ?? null);
+}
+
+/**
+ * Fails the build when a package ends up in it that licenses/npm.json does not name: its licence
+ * asks for a notice in every copy, and THIRD_PARTY_NOTICES.md gets the names from that file. The
+ * module graph is the measure, so a package whose code is dropped again still counts; fonts and
+ * other files of a stylesheet are no modules and come from the list of assets.
+ */
+export function bundledPackages(file = BUNDLED_PACKAGES): Plugin {
+  return {
+    name: 'paigares:bundled-packages',
+    apply: 'build',
+    generateBundle(_options, bundle) {
+      const { bundled } = JSON.parse(readFileSync(file, 'utf8')) as {
+        bundled: Record<string, string>;
+      };
+      const missing = new Set<string>();
+      const files = Object.values(bundle).flatMap((output) =>
+        output.type === 'asset' ? output.originalFileNames : output.moduleIds,
+      );
+      for (const id of [...this.getModuleIds(), ...files]) {
+        const name = packageOfModule(id);
+        if (name !== null && !(name in bundled)) missing.add(name);
+      }
+      if (missing.size > 0) {
+        this.error(
+          `licenses/npm.json does not name ${[...missing].sort().join(', ')}, which this build ` +
+            'bundles. Add it there and run cargo xtask licenses.',
+        );
+      }
     },
   };
 }

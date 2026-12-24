@@ -1,0 +1,389 @@
+# The hand-written part of THIRD_PARTY_NOTICES.md: what no Cargo.toml and no package.json names.
+# `cargo xtask licenses` reads it, checks it and writes the notices.
+#
+# What a port does:
+#
+# 1. Keep the upstream copyright line and licence text next to the ported files (for example
+#    `crates/geom/LICENSE-mathboard`) and in a comment at the top of each ported file.
+# 2. Add a [[component]] here and run `cargo xtask licenses`.
+#
+# The same goes for a font, for data in a crate that its own licence does not cover, and for a
+# program we put into a package.
+#
+#   [[component]]
+#   name = "..."         the heading of the entry, with the version if there is one
+#   licence = "..."      an SPDX expression, or the name of a licence without an SPDX id
+#   about = "..."        what it is and what we changed (Markdown)
+#   ported-from = "..."  the original files
+#   goes-to = "..."      where it is in this repository or in a package
+#   source = "..."       the address of the original
+#   texts = ["..."]      its licence and notice files, relative to the root of the repository,
+#                        copied word for word: next to the ported files, or in licenses/texts/
+#   fonts = ["..."]      the font files it stands for; a font in crates/ or packages/ without an
+#                        entry is an error
+#   belongs-to = ["crate two-face 0.4.5"]  (also "npm ...", "rust ...", "llama.cpp <commit>")
+#                        the version the texts were copied for. After an update the check says that
+#                        the entry is out of date: compare the texts and then change the version.
+#   approved = "..."     when the owner allowed a licence outside the list of deny.toml
+#   pending = "..."      what the owner still has to decide. Pull requests pass, a release does not.
+#
+# A licence that is not on the list of deny.toml needs `approved` or `pending`. Only the owner
+# decides (CLAUDE.md section 6): a new one starts as `pending`.
+#
+# [[test-only]] and [[download]] have the same fields; their texts are optional, because we do not
+# hand them on. [[package]] is for remarks on a crate or npm package the generator finds by itself.
+# [[section]] is plain text for the end of the file.
+
+# --- Ported code ----------------------------------------------------------------------------------
+
+[[component]]
+name = "Mathboard board geometry"
+licence = "MIT"
+about = """
+Writing size, expression grouping, fraction bar, scripts, scratch-out and lasso tests. Ported to \
+`crates/geom/src/segment/board.rs` (writing size, joining rules, fraction bar, scripts), with the \
+rules of 0.3's `analysis.js` that build on it in `crates/geom/src/segment/analysis.rs`.
+"""
+ported-from = "0.3 `static/js/vendor/mathboard-geom.js` and the rules in `static/js/analysis.js`"
+goes-to = "`crates/geom`"
+source = "https://github.com/mrcal17/mathboard, through 0.3 `static/js/vendor/mathboard-geom.js`"
+texts = ["crates/geom/LICENSE-mathboard"]
+
+[[component]]
+name = "Mathboard cleanup of model output"
+licence = "MIT"
+about = "`clean_latex`, `tidy_spacing` and their helpers (ported in Test 3)."
+ported-from = "0.3 `crates/paigares-server/src/cleanup.rs` (from `server/cleanup.py`)"
+goes-to = "`crates/recognize/src/cleanup.rs`, licence text in `crates/recognize/LICENSE-mathboard`"
+source = "https://github.com/mrcal17/mathboard"
+texts = ["crates/recognize/LICENSE-mathboard"]
+
+[[component]]
+name = "perfect-freehand 1.2.3"
+licence = "MIT"
+about = """
+The stroke outline. Ported to `crates/ink/src/outline.rs` as a streaming state machine; what \
+differs from the original is listed at the top of that file.
+"""
+ported-from = "the perfect-freehand algorithm (npm `perfect-freehand` 1.2.3, or the Rust port `perfect_freehand` 0.1.1)"
+goes-to = "`crates/ink` (outline)"
+source = "https://github.com/steveruizok/perfect-freehand, https://www.npmjs.com/package/perfect-freehand"
+texts = ["crates/ink/LICENSE-perfect-freehand"]
+
+# --- Fonts ----------------------------------------------------------------------------------------
+# The UI and code fonts are npm packages.
+
+[[component]]
+name = "Fonts of the study PDF"
+licence = "Libertinus and Atkinson: OFL-1.1; NewCM Math: GUST Font License"
+about = """
+Libertinus Serif (Regular, Italic, Bold, Bold Italic), New Computer Modern Math Book, Atkinson \
+Hyperlegible Mono (Regular, Bold); Libertinus Serif Regular also draws the label of a missing slide \
+in the handwriting PDF and the images.
+
+The copyright notice inside `NewCMMath-Book.otf`: "(C) 2019-2026 Antonis Tsolomitis. This work is \
+released under the GUST Font License".
+"""
+ported-from = "crate `typst-assets` 0.15.1 (`files/fonts/`) and googlefonts/atkinson-hyperlegible-next-mono at commit 154d5036, unmodified"
+goes-to = "`crates/export/fonts/` with `LICENSE-*.txt` and `README.md` (sources and SHA-256), embedded in the app"
+source = "https://github.com/typst/typst-assets, https://github.com/googlefonts/atkinson-hyperlegible-next-mono"
+approved = "New Computer Modern with NCM Math (GUST Font License, unmodified) on 13.12.2026"
+texts = [
+    "crates/export/fonts/LICENSE-LibertinusSerif.txt",
+    "crates/export/fonts/LICENSE-NewCMMath.txt",
+    "crates/export/fonts/LICENSE-AtkinsonHyperlegibleMono.txt",
+]
+fonts = [
+    "crates/export/fonts/AtkinsonHyperlegibleMono-Bold.otf",
+    "crates/export/fonts/AtkinsonHyperlegibleMono-Regular.otf",
+    "crates/export/fonts/LibertinusSerif-Bold.otf",
+    "crates/export/fonts/LibertinusSerif-BoldItalic.otf",
+    "crates/export/fonts/LibertinusSerif-Italic.otf",
+    "crates/export/fonts/LibertinusSerif-Regular.otf",
+    "crates/export/fonts/NewCMMath-Book.otf",
+]
+
+[[component]]
+name = "KaTeX fonts"
+licence = "OFL-1.1"
+about = """
+The fonts in the npm package `katex` (`dist/fonts/KaTeX_*.woff2`), unmodified. The package is MIT; \
+the fonts name the OFL in their own licence entry, from which the notice below is copied. It is the \
+same in every file but for the Reserved Font Name.
+"""
+source = "https://github.com/KaTeX/katex-fonts"
+texts = ["licenses/texts/katex/LICENSE-fonts.txt"]
+belongs-to = ["npm katex 0.19.1"]
+
+# --- Parts of packages that their own licence file does not name ----------------------------------
+
+[[component]]
+name = "core-js 3.51.0 and Brotli in pdf.js"
+licence = "MIT"
+about = """
+The legacy build of `pdfjs-dist` contains polyfills of core-js and the Brotli decoder. The package \
+names neither in a licence file; the texts are from the two projects.
+"""
+source = "https://github.com/zloirock/core-js, https://github.com/google/brotli"
+texts = ["licenses/texts/pdfjs/core-js-LICENSE", "licenses/texts/pdfjs/brotli-LICENSE"]
+belongs-to = ["npm pdfjs-dist 6.5.438"]
+
+[[component]]
+name = "Rust standard library 1.97.0"
+licence = "MIT AND Zlib AND Apache-2.0 AND Unicode-3.0"
+about = """
+Part of every Rust program, with the crates it is built from (addr2line, adler2, cfg-if, \
+compiler_builtins, dlmalloc, foldhash, gimli, hashbrown, libc, memchr, miniz_oxide, object, \
+rustc-demangle) and tables from the Unicode Character Database. All of them are MIT, or MIT by \
+choice, except foldhash (Zlib), parts of compiler_builtins (Apache-2.0, with the LLVM exception on \
+top) and the Unicode tables (Unicode-3.0). cfg-if, dlmalloc and rustc-demangle share one text.
+"""
+source = "https://github.com/rust-lang/rust/tree/1.97.0/library"
+approved = "Unicode-3.0 for data on 13.12.2026"
+texts = [
+    "licenses/texts/rust-std/LICENSE-MIT",
+    "licenses/texts/rust-std/LICENSE-UNICODE",
+    "licenses/texts/rust-std/addr2line-LICENSE-MIT",
+    "licenses/texts/rust-std/adler2-LICENSE-MIT",
+    "licenses/texts/rust-std/cfg-if-LICENSE-MIT",
+    "licenses/texts/rust-std/compiler-builtins-LICENSE.txt",
+    "licenses/texts/rust-std/foldhash-LICENSE",
+    "licenses/texts/rust-std/gimli-LICENSE-MIT",
+    "licenses/texts/rust-std/hashbrown-LICENSE-MIT",
+    "licenses/texts/rust-std/libc-LICENSE-MIT",
+    "licenses/texts/rust-std/memchr-LICENSE-MIT",
+    "licenses/texts/rust-std/miniz_oxide-LICENSE-MIT",
+    "licenses/texts/rust-std/object-LICENSE-MIT",
+]
+belongs-to = ["rust 1.97.0"]
+
+[[component]]
+name = "WebView2 loader 1.0.3800.47 (Windows)"
+licence = "BSD-3-Clause"
+about = """
+The crate `webview2-com-sys` links Microsoft's `WebView2LoaderStatic.lib` into the Windows app. The \
+texts are from the NuGet package `Microsoft.Web.WebView2` of the same version.
+"""
+source = "https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3800.47"
+texts = ["licenses/texts/webview2/LICENSE.txt", "licenses/texts/webview2/NOTICE.txt"]
+belongs-to = ["crate webview2-com-sys 0.39.1"]
+
+[[component]]
+name = "GStreamer plugin of Tauri 0.0.2 (Linux)"
+licence = "MIT"
+about = """
+Tauri's bundler puts the prebuilt `libgsttauriasset.so` into the Linux packages; it plays media over \
+the app's own addresses. The text below holds its licence and those of the crates it is built from. \
+GStreamer and GLib themselves come from the system.
+"""
+goes-to = "`/usr/lib/<product name>/gstreamer-1.0/` in the deb, rpm and Arch packages"
+source = "https://github.com/tauri-apps/tauri-gstreamer-plugin"
+texts = ["licenses/texts/tauri-gstreamer-plugin.txt"]
+belongs-to = ["npm @tauri-apps/cli 2.13.1"]
+
+[[component]]
+name = "Parts of Typst 0.15.1"
+licence = "MIT, BSD-3-Clause, Apache-2.0 WITH LLVM-exception, LPPL-1.3c"
+about = """
+The NOTICE file of the Typst repository, which its crates do not contain. It covers the whole \
+repository, so it also names parts that are not in the app.
+"""
+source = "https://github.com/typst/typst/blob/v0.15.1/NOTICE"
+texts = ["licenses/texts/typst/NOTICE", "licenses/texts/typst/LPPL-1.3c.txt"]
+belongs-to = ["crate typst-library 0.15.1"]
+pending = """
+the translated words that typst-library took from Babel (LPPL 1.3 or later) and cleveref (LPPL 1.2 \
+or later); LPPL is not on the list"""
+
+[[component]]
+name = "Hyphenation patterns in hypher 0.1.8"
+licence = "by language: MIT, BSD-3-Clause, LPPL, MPL-1.1, GPL-2.0-or-later, Unlicense and others"
+about = """
+The crate `hypher` (through `typst-layout`) embeds the hyphenation patterns of the hyph-utf8 \
+project for 48 languages. The text below holds the head of each pattern file with its authors and \
+licence.
+"""
+source = "https://github.com/typst/hypher/tree/v0.1.8/patterns, https://github.com/hyphenation/tex-hyphen"
+texts = ["licenses/texts/typst/hypher-patterns.txt", "licenses/texts/typst/LPPL-1.3c.txt"]
+belongs-to = ["crate hypher 0.1.8"]
+pending = """
+the Slovak patterns are GPL-2.0-or-later, which must not be in a bundle; twelve more languages are \
+only under LPPL and Hungarian only under MPL-1.1, GPL-2.0 or LGPL-2.1"""
+
+[[component]]
+name = "Citation styles and locales in hayagriva 0.10.1"
+licence = "CC-BY-SA-3.0"
+about = """
+The crate `hayagriva` (through `typst-library`) embeds styles and locales of the Citation Style \
+Language project, unmodified.
+"""
+source = "https://github.com/citation-style-language/styles, https://github.com/citation-style-language/locales"
+texts = ["licenses/texts/typst/CC-BY-SA-3.0.txt"]
+belongs-to = ["crate hayagriva 0.10.1"]
+pending = "CC-BY-SA-3.0 is not on the list"
+
+[[component]]
+name = "Syntax definitions in two-face 0.4.5"
+licence = "by language: MIT, BSD-2-Clause, BSD-3-Clause, Apache-2.0, Unlicense, WTFPL and others"
+about = """
+The crate `two-face` embeds syntax definitions collected by the bat project, for the colours of code \
+in the study PDF. The text below is the part on syntaxes of its own list of acknowledgements; its \
+themes are not in the app.
+"""
+source = "https://github.com/CosmicHorrorDev/two-face"
+texts = ["licenses/texts/two-face-syntaxes.md"]
+belongs-to = ["crate two-face 0.4.5"]
+pending = """
+some definitions are only under WTFPL, the Unlicense or the permissive terms of Sublime Text's \
+default packages, which are not on the list"""
+
+# --- Remarks on packages the generator finds by itself --------------------------------------------
+
+[[package]]
+name = "crate libsqlite3-sys"
+why = "SQLite itself is in the public domain; its blessing is only in the head of sqlite3.c"
+texts = ["licenses/standard/blessing.txt"]
+note = "contains SQLite, which its authors have placed in the public domain with a blessing."
+
+[[package]]
+name = "crate libdbus-sys"
+why = "the vendored libdbus is not compiled in (AFL or GPL); the app links the system's library"
+skip = ["vendor/"]
+without-features = ["vendored"]
+
+[[package]]
+name = "crate petgraph"
+why = "the pictures of its documentation (CC-BY-SA-4.0) are not in a program"
+skip = ["assets/images/"]
+
+[[package]]
+name = "crate typst-assets"
+why = "the feature `fonts` would embed NewCM10-Regular, which is under the GPL with an exception"
+note = """
+its NOTICE covers more than the app contains. The feature `fonts` is off, so none of the fonts it \
+names comes from this crate; the app has the HTML, ARIA and MathML data (W3C Document License) and \
+the ICC profiles (CC0-1.0)."""
+without-features = ["fonts"]
+
+[[package]]
+name = "npm @fontsource-variable/atkinson-hyperlegible-mono"
+why = "where the font comes from"
+version = "5.3.1"
+note = """
+the code font, bundled as variable woff2 files (font version Mono 2.001). The files are unmodified. \
+Source: https://github.com/googlefonts/atkinson-hyperlegible-next-mono."""
+
+[[package]]
+name = "npm @fontsource-variable/atkinson-hyperlegible-next"
+why = "where the font comes from"
+version = "5.3.1"
+note = """
+the UI font, bundled as variable woff2 files. The files are unmodified. Source: \
+https://github.com/googlefonts/atkinson-hyperlegible-next."""
+
+[[package]]
+name = "npm lucide-static"
+why = "two licences in one file, and icons that are inlined"
+note = """
+ISC, with MIT for the icons derived from Feather. The package is a development dependency of \
+`packages/ui`; the icons the screens use are inlined into the bundle at build time. Source: \
+https://lucide.dev."""
+
+[[package]]
+name = "npm pdfjs-dist"
+why = """the UI bundles the legacy build only: not the character maps, colour profiles, standard \
+fonts and image decoders of the package, and not its sandbox (QuickJS)"""
+version = "6.5.438"
+skip = [
+    "cmaps/",
+    "iccs/",
+    "standard_fonts/",
+    "wasm/LICENSE_PDFJS_QUICKJS",
+    "wasm/LICENSE_QUICKJS",
+]
+note = """
+bundled unmodified into the UI (`packages/ink/src/pdf/`, ADR-0050): it reads imported PDFs, reports \
+their page sizes and text, and draws the slides. Copyright 2024 Mozilla Foundation (the notice at the \
+top of each file of the package). Source: https://github.com/mozilla/pdf.js. The package has no NOTICE \
+file."""
+
+[[package]]
+name = "npm vite"
+why = "its LICENSE.md lists what the build tool contains; the UI gets only the helper"
+version = "8.4.2"
+skip = ["LICENSE.md"]
+texts = ["licenses/texts/vite-LICENSE.txt"]
+note = "only its small helper that loads parts of the UI on demand is in the UI, not the tool."
+
+# --- Downloaded, not shipped ----------------------------------------------------------------------
+
+[[download]]
+name = "llama.cpp"
+licence = "MIT"
+about = """
+The llama.cpp server runtime that runs the models, from the commit that `models/manifest.toml` pins. \
+Downloaded at runtime and not bundled.
+"""
+source = "https://github.com/ggml-org/llama.cpp"
+
+# --- Tests ----------------------------------------------------------------------------------------
+
+[[test-only]]
+name = "Hershey fonts in JSON form"
+licence = "hersheytext: MIT; font data: the Hershey distribution terms below"
+about = """
+For the synthetic handwriting generator. `crates/geom/tests/fixtures/hershey.json` is 0.3's \
+`tests/fixtures/hershey.json` from hersheytext (MIT, `crates/geom/tests/fixtures/hersheytext-LICENSE`, \
+https://github.com/techninja/hersheytextjs). It contains three of the original Hershey fonts (script, \
+sans and Greek, single stroke).
+
+The distribution terms of the Hershey fonts ask for two acknowledgements: who created the fonts at the \
+U.S. National Bureau of Standards, and who created the format of the font data at Cognition, Inc.:
+
+- The Hershey Fonts were originally created by Dr. A. V. Hershey while working at the
+  U. S. National Bureau of Standards.
+- The format of the font data in this distribution was originally created by James Hurt,
+  Cognition, Inc., 900 Technology Park Drive, Billerica, MA 01821.
+
+The font data may be converted into any format except the format distributed by the U.S. NTIS.
+"""
+ported-from = "0.3 `tools/synth.mjs` and `tests/fixtures/hershey.json`"
+goes-to = "`crates/geom/tests/synth` and `crates/geom/tests/fixtures` (tests only, never shipped)"
+source = "https://github.com/techninja/hersheytextjs"
+
+[[test-only]]
+name = "Synthetic crops in `crates/recognize/tests/fixtures/crops/`"
+licence = "hersheytext: MIT; font data: the Hershey distribution terms above"
+about = """
+The 60 PNG files are lines, formulas, code and labels drawn with three of the original Hershey fonts \
+(script, sans and Greek, single stroke) from hersheytext (MIT, \
+`crates/recognize/tests/fixtures/hersheytext-LICENSE`, https://github.com/techninja/hersheytextjs), by \
+the generator of the model spike (a port of 0.3 `tools/synth.mjs`). The font data itself is not in \
+this repository. The distribution terms of the Hershey fonts ask for the acknowledgements above.
+"""
+
+[[test-only]]
+name = "KaTeX screenshotter formulas, part of the formula corpus"
+licence = "MIT"
+about = "Copyright (c) 2013-2020 Khan Academy and other contributors."
+ported-from = "KaTeX `test/screenshotter/ss_data.yaml` at commit 8000fbd4 (through `spikes/sp-pdf/corpus`)"
+goes-to = "`crates/export/tests/corpus/` with `KATEX-LICENSE` (tests only, never shipped)"
+source = "https://github.com/KaTeX/KaTeX"
+
+[[test-only]]
+name = "axe-core, Playwright and the browsers it downloads"
+licence = "axe-core: MPL-2.0; Playwright: Apache-2.0"
+about = "Used only in tests and never shipped: axe-core (unmodified), Playwright and the browsers it downloads."
+source = "https://github.com/dequelabs/axe-core, https://github.com/microsoft/playwright"
+
+# --- The end of the file --------------------------------------------------------------------------
+
+[[section]]
+title = "Not carried over from 0.3"
+text = """
+- **pdf-lib** is not used in 1.0.
+- **KaTeX and pdf.js** were vendored copies in 0.3; 1.0 takes them from npm, so they are in the table \
+above.
+- **MinecrafTeX** (code MIT, font OFL-1.1) survives only as an export option of the optional `latex` \
+server container. If that image ships it, the image carries its notice.
+"""

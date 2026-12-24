@@ -259,6 +259,21 @@ jobs:
         if: steps.gate.outputs.run == 'true'
         run: pnpm run build
 
+      # Everything we ship is in THIRD_PARTY_NOTICES.md, under a licence we may use: a missing or
+      # not allowed licence fails (exit code 1). A file that is only out of date (exit code 3) is a
+      # warning, because Dependabot cannot run the generator; a release needs it up to date
+      # (release-gates.sh).
+      - name: Third-party notices (xtask licenses)
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          code=0
+          cargo xtask licenses --check || code=$?
+          if [ "$code" = 3 ]; then
+            echo "::warning file=THIRD_PARTY_NOTICES.md::Out of date: run cargo xtask licenses and commit the result."
+          else
+            exit "$code"
+          fi
+
       - name: Unit tests (Vitest)
         if: steps.gate.outputs.run == 'true'
         run: pnpm run test
@@ -397,6 +412,8 @@ jobs:
           docker exec paigares-ci paigares-healthcheck
           docker exec paigares-ci curl -fsS --unix-socket /run/paigares/paigares.sock \
             http://localhost/api/v1/hello | jq -e '.server == "paigares"'
+          docker exec paigares-ci test -s /usr/share/doc/paigares/LICENSE
+          docker exec paigares-ci test -s /usr/share/doc/paigares/THIRD_PARTY_NOTICES.md
           docker image ls paigares:ci --format 'Image size: {{.Size}}'
 
       - name: Server log
