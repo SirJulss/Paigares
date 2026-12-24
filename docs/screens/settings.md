@@ -102,6 +102,7 @@ Row 5: each change is one call.
 | 20 December 2026 (with Koppeln) | 3 | | | | | Nein | pass (uncalibrated), rated as part of the round of Koppeln; not blocked after three loops (ADR-0036) | [docs/reviews/settings/2026-12-20/](../reviews/settings/2026-12-20/summary.md) |
 | 20 December 2026 (Stift und Textmarker) | 2 | 8 | 8 | 8 | 8 | Nein | pass (uncalibrated) | [docs/reviews/settings/2026-12-20-2/](../reviews/settings/2026-12-20-2/summary.md) |
 | 23 December 2026 | 2 | 8 | 8 | 8 | 8 | Nein | pass (uncalibrated), tier 8, every score at the bar; open points become issues | [docs/reviews/settings/2026-12-23/](../reviews/settings/2026-12-23/summary.md) |
+| 24 December 2026 (reading program missing or failing) | 2 | 8 | 8 | 8 | 8 | Nein | pass (uncalibrated), tier 8, every score at the bar; open points become issues | [docs/reviews/settings/2026-12-24/](../reviews/settings/2026-12-24/summary.md) |
 
 ## Open questions
 
