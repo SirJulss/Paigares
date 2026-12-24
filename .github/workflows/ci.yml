@@ -474,10 +474,10 @@ jobs:
 
       # Linux: the Tauri shell and the GTK pen plugin compile against WebKitGTK. pr-fast already
       # runs the workspace tests on Linux, so this leg lints and tests the app, then starts it.
-      # The real-app tests need a display (Xvfb, with xauth for xvfb-run) and WebKitWebDriver
-      # (webkit2gtk-driver). The downloaded packages are kept between runs, a new cache entry
-      # per ISO week from main: apt fetches only what is missing or newer, and autoclean drops
-      # what the mirrors no longer offer.
+      # The real-app tests need a display (Xvfb, with xauth for xvfb-run), WebKitWebDriver
+      # (webkit2gtk-driver) and session buses of their own (dbus-daemon). The downloaded packages
+      # are kept between runs, a new cache entry per ISO week from main: apt fetches only what is
+      # missing or newer, and autoclean drops what the mirrors no longer offer.
       - name: Week of the system package cache
         id: week
         if: steps.gate.outputs.run == 'true' && runner.os == 'Linux'
@@ -501,7 +501,7 @@ jobs:
           sudo apt-get install -y -qq --no-install-recommends \
             -o Dir::Cache::Archives="$archives/" \
             libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libxdo-dev \
-            webkit2gtk-driver xvfb xauth
+            webkit2gtk-driver xvfb xauth dbus-daemon
           sudo apt-get autoclean -qq -o Dir::Cache::Archives="$archives/"
           # apt wrote the archives as root; the cache step reads them as the runner's user.
           sudo rm -rf "$archives/partial" "$archives/lock"
@@ -540,7 +540,8 @@ jobs:
       # The real app (docs/runbooks/test-1.md, "The real-app tests"): the paigares-app binary
       # with the UI it embeds, the core on SQLite and the pen plugin, under Xvfb, driven through
       # tauri-driver and WebKitWebDriver. First start, a stroke, undo and redo, trash and
-      # restore, a restart, kill -9 after a stroke, events between sessions, the pen helper.
+      # restore, a restart, kill -9 after a stroke, events between sessions, the pen helper, and
+      # two apps that synchronise over the home server.
       - name: tauri-driver from the cache
         id: tauri-driver
         if: steps.gate.outputs.run == 'true' && runner.os == 'Linux'
@@ -566,8 +567,8 @@ jobs:
           path: ~/.cargo/bin/tauri-driver
           key: tauri-driver-${{ runner.os }}-${{ runner.arch }}-${{ env.TAURI_DRIVER_VERSION }}
 
-      # run.sh builds the UI again (a second or two) and the app with the UI embedded, then
-      # runs e2e/app/app.test.ts with node --test, one test at a time.
+      # run.sh builds the UI again (a second or two), the app with the UI embedded and the home
+      # server, then runs e2e/app/app.test.ts with node --test, one test at a time.
       - name: Real-app tests on Linux (Xvfb, tauri-driver, WebKitWebDriver)
         if: steps.gate.outputs.run == 'true' && runner.os == 'Linux'
         timeout-minutes: 10

@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# The real-app tests of Test 1: builds the UI and the app, then runs e2e/app/*.test.ts against the
-# app under Xvfb through tauri-driver. docs/runbooks/test-1.md describes what they cover.
+# The real-app tests: builds the UI, the app and the home server, then runs e2e/app/*.test.ts
+# against the app under Xvfb through tauri-driver. docs/runbooks/test-1.md describes what they cover.
 #
 #   bash e2e/app/run.sh                 build, then all tests
-#   bash e2e/app/run.sh --no-build      use the binary of the last run
+#   bash e2e/app/run.sh --no-build      use the binaries of the last run
 #   bash e2e/app/run.sh budgets         build, then measure budget rows 5, 7, 9 and 12 (budgets.ts)
 #
-# Needs: Xvfb (xvfb-run), WebKitWebDriver (Debian and Ubuntu: webkit2gtk-driver) and tauri-driver
-# (cargo install --locked tauri-driver), next to what `cargo build -p paigares-app` needs.
+# Needs: Xvfb (xvfb-run), WebKitWebDriver (Debian and Ubuntu: webkit2gtk-driver), dbus-daemon and
+# tauri-driver (cargo install --locked tauri-driver), next to what `cargo build -p paigares-app` needs.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -24,7 +24,7 @@ for arg in "$@"; do
   esac
 done
 
-for tool in xvfb-run WebKitWebDriver tauri-driver node cargo; do
+for tool in xvfb-run WebKitWebDriver dbus-daemon tauri-driver node cargo; do
   command -v "$tool" >/dev/null || { echo "missing: $tool (see the head of this script)" >&2; exit 2; }
 done
 
@@ -41,6 +41,7 @@ if [ "$what" = budgets ]; then
   flags=(--release)
 fi
 app="$target/e2e-app/$profile/paigares-app"
+server="$target/$profile/paigares"
 
 if [ "$build" = 1 ]; then
   pnpm --filter @paigares/ui build
@@ -48,10 +49,16 @@ if [ "$build" = 1 ]; then
   cargo build --locked "${flags[@]}" -p paigares-app --features tauri/custom-protocol
   mkdir -p "$(dirname "$app")"
   cp "$target/$profile/paigares-app" "$app"
+  if [ "$what" = tests ]; then
+    # The home server of the sync test. A build of its own: together with the app, cargo would
+    # give the app the server's crate features too, and the tests would not run the app that ships.
+    cargo build --locked -p paigares-server
+  fi
 fi
 [ -x "$app" ] || { echo "no app binary at $app: run without --no-build" >&2; exit 2; }
 
 export PAIGARES_APP="$app"
+export PAIGARES_HOME_SERVER="$server"
 # On a Wayland desktop GTK would open the app on the real screen instead of Xvfb's display, where
 # the window has another size (seen on R1, 14 December 2026).
 unset WAYLAND_DISPLAY

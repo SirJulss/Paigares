@@ -27,7 +27,7 @@ The owner starts it in the repository on the laptop, at `~/paigares-next/repo`: 
 ## Checks
 
 1. **Gates** for what changed, as in `CLAUDE.md`, section 8.
-2. **Real-app tests:** `bash e2e/app/run.sh`, 10 tests in about 30 s after the build. The script unsets `WAYLAND_DISPLAY` and sets `GDK_BACKEND=x11`, so the tests run in Xvfb and not on the real screen.
+2. **Real-app tests:** `bash e2e/app/run.sh`. The script unsets `WAYLAND_DISPLAY` and sets `GDK_BACKEND=x11`, so the tests run in Xvfb and not on the real screen.
 3. **The app on the real screen:**
    - Build as `e2e/app/run.sh` does. The binary is then `target/e2e-app/debug/paigares-app`.
    - Start it with `PAIGARES_DATA_DIR=~/paigares-next/runs/<time>` and no WebKit variables, unless a check compares them. Over SSH, also set `WAYLAND_DISPLAY` and `XDG_RUNTIME_DIR` of the owner's niri session.
