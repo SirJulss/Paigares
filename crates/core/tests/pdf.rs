@@ -1703,3 +1703,52 @@ fn a_page_whose_document_is_not_here_is_never_taken_for_empty() {
     assert_eq!(list.pages[0].id, other.page);
     assert!(list.pages[0].background.is_none());
 }
+
+/// Pairing writes the device's documents again under the account: the slides stay on their pages.
+#[test]
+fn pairing_keeps_the_slides() {
+    let w = World::new();
+    let dir = tempfile::tempdir().unwrap();
+    let pdf = tiny_pdf(&[(960, 540), (960, 540)]);
+    let path = write(dir.path(), "a.pdf", &pdf);
+    let s = w.session();
+    let c = w.course(s, "Theo");
+    let sizes = [SLIDE, SLIDE];
+    let first = import(
+        &w.core,
+        s,
+        c.course,
+        c.section,
+        &grant(&w.core, &path),
+        &sizes,
+    )
+    .unwrap();
+    let slides = |w: &World| -> Vec<_> {
+        let pages = w.pages(c.course, c.section).pages;
+        pages.into_iter().map(|p| (p.id, p.background)).collect()
+    };
+    let before = slides(&w);
+    assert!(before.iter().all(|(_, bg)| bg.is_some()));
+
+    let id = |n| paigares_model::Id::from_u128(n);
+    let account = paigares_core::Account {
+        user: paigares_model::UserId(id(77)),
+        library: DocId(id(78)),
+        private: DocId(id(79)),
+    };
+    assert!(w.core.adopt_account(account).unwrap());
+
+    assert_eq!(slides(&w), before);
+    // The same PDF is still known here: nothing new, and no conflict over the page ids.
+    let again = import(
+        &w.core,
+        w.session(),
+        c.course,
+        c.section,
+        &grant(&w.core, &path),
+        &sizes,
+    )
+    .unwrap();
+    assert!(again.already);
+    assert_eq!(again.pages, first.pages);
+}
