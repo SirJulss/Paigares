@@ -1161,6 +1161,20 @@ export const STATES = [
     },
   })),
   {
+    // On Android nothing can be installed or loaded, so nothing is asked for.
+    screen: 'latex-panel',
+    name: 'latex-panel-android',
+    query: '?mock=no-model',
+    setup: async (page, size) => {
+      await page.evaluate(() =>
+        Object.defineProperty(navigator, 'userAgent', { value: 'Mozilla/5.0 (Linux; Android 16)' }),
+      );
+      await openLecture(page);
+      await openPanel(page, size);
+      await page.locator('.status', { hasText: 'auf diesem Gerät nicht gelesen' }).waitFor();
+    },
+  },
+  {
     // The connection broke half way: the reason, and the way to go on.
     screen: 'latex-panel',
     name: 'latex-panel-model-fail',

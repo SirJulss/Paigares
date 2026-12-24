@@ -2421,7 +2421,7 @@
     color: var(--ink-grey);
     font: var(--type-secondary);
     text-align: center;
-    text-wrap: pretty;
+    text-wrap: balance;
   }
 
   /* The transient page indicator in the page's trailing top corner, inside the page's edges
