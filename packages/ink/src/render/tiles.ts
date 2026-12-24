@@ -377,11 +377,12 @@ export class TileLayer {
     if (!tile) {
       tile = this.#create({ key, ix, iy, scale: this.#scale, rank }, this.#stage);
       if (!tile) return undefined;
-      if (hidden) tile.canvas.style.visibility = 'hidden';
+      if (hidden || rank !== SCREEN) tile.canvas.style.visibility = 'hidden';
       this.#tiles.set(key, tile);
       jobs.push(this.#job(tile));
       return tile;
     }
+    if (!hidden) tile.canvas.style.visibility = rank === SCREEN ? '' : 'hidden';
     const sooner = rank < tile.rank && tile.applied < 0;
     tile.rank = rank;
     tile.seen = this.#clock;

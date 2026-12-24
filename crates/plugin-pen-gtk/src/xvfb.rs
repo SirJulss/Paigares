@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use gtk::prelude::*;
 use gtk::{gdk, glib};
 
-use crate::linux;
+use crate::{linux, pinch};
 
 fn tool(kind: gdk::DeviceToolType) -> gdk::DeviceTool {
     glib::Object::builder::<gdk::DeviceTool>()
@@ -221,6 +221,7 @@ fn synthetic_events_under_a_display() {
     a_new_subscriber_hears_of_a_pen_in_range(&area, &helper, &take);
     window.close();
     pump();
+    a_pinch_on_the_touchpad_leaves_the_page_at_its_size();
 }
 
 /// The helper announces a pen once. Whoever subscribes while the pen is already in range (the
@@ -342,5 +343,114 @@ fn proximity_through_the_toplevel(
         "the pen left the other window, not this one"
     );
     other.close();
+    pump();
+}
+
+/// Runs `script` in the page and returns what it says.
+fn ask(view: &webkit2gtk::WebView, script: &str) -> String {
+    use webkit2gtk::WebViewExt;
+    let answer = Rc::new(RefCell::new(None));
+    let to = Rc::clone(&answer);
+    view.evaluate_javascript(
+        script,
+        None,
+        None,
+        None::<&gtk::gio::Cancellable>,
+        move |r| {
+            *to.borrow_mut() = Some(r.map_or_else(|e| e.to_string(), |v| v.to_string()));
+        },
+    );
+    wait_until(|| answer.borrow().is_some());
+    answer.take().unwrap()
+}
+
+fn wait_until(done: impl Fn() -> bool) {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !done() {
+        assert!(
+            std::time::Instant::now() < end,
+            "the web view does not answer"
+        );
+        pump();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
+/// A touchpad pinch at (300, 200) that spreads to `scale` and drifts by (dx, dy), as GTK hands
+/// it to the view.
+#[expect(unsafe_code, reason = "gdk-rs cannot fill a touchpad event")]
+fn pinch_to(view: &webkit2gtk::WebView, scale: f64, drift: (f64, f64)) {
+    use glib::translate::ToGlibPtrMut;
+    use gtk::gdk::ffi as sys;
+    const STEPS: i32 = 10;
+    let win = view.window().expect("realized");
+    for i in 0..=STEPS {
+        let at = f64::from(i) / f64::from(STEPS);
+        let mut ev = on_window(gdk::Event::new(gdk::EventType::TouchpadPinch), &win);
+        let pointer = ev.device();
+        ev.set_source_device(pointer.as_ref());
+        // SAFETY: a new event of our own of type `GDK_TOUCHPAD_PINCH`.
+        unsafe {
+            let raw: *mut sys::GdkEvent = ev.to_glib_none_mut().0;
+            let p = &mut (*raw).touchpad_pinch;
+            p.phase = match i {
+                0 => sys::GDK_TOUCHPAD_GESTURE_PHASE_BEGIN,
+                STEPS => sys::GDK_TOUCHPAD_GESTURE_PHASE_END,
+                _ => sys::GDK_TOUCHPAD_GESTURE_PHASE_UPDATE,
+            } as i8;
+            p.n_fingers = 2;
+            p.x = 300.0;
+            p.y = 200.0;
+            p.scale = 1.0 + (scale - 1.0) * at;
+            if i > 0 && i < STEPS {
+                p.dx = drift.0 / f64::from(STEPS - 1);
+                p.dy = drift.1 / f64::from(STEPS - 1);
+            }
+        }
+        gtk::main_do_event(&mut ev);
+        pump();
+        std::thread::sleep(std::time::Duration::from_millis(8));
+    }
+}
+
+/// WebKitGTK magnifies the whole page on a pinch and keeps it so: the toolbar left the window
+/// and nothing brought it back. The page has to stay at its size and to hear of the pinch as
+/// a browser tells it, Ctrl and the wheel, with the drift as plain scrolling.
+fn a_pinch_on_the_touchpad_leaves_the_page_at_its_size() {
+    use webkit2gtk::WebViewExt;
+    let window = gtk::Window::new(gtk::WindowType::Toplevel);
+    window.set_default_size(800, 600);
+    let view = webkit2gtk::WebView::new();
+    assert!(
+        pinch::keep_page_size(view.upcast_ref()),
+        "WebKitGTK keeps its gesture under another name"
+    );
+    window.add(&view);
+    window.show_all();
+    view.load_html(
+        "<!doctype html><body style='margin:0;height:3000px'><script>\
+         var zoom=1,x=0,y=0,at='';addEventListener('wheel',e=>{e.preventDefault();\
+         if(e.ctrlKey)zoom*=Math.exp(-e.deltaY*0.0025);else{x+=e.deltaX;y+=e.deltaY}\
+         at=e.clientX+','+e.clientY},{passive:false});</script>",
+        None,
+    );
+    wait_until(|| !view.is_loading() && view.estimated_load_progress() >= 1.0);
+    assert_eq!(ask(&view, "typeof zoom"), "number");
+
+    pinch_to(&view, 1.5, (30.0, -20.0));
+    wait_until(|| ask(&view, "String(zoom > 1.49 && x < -29)") == "true");
+    let told = ask(
+        &view,
+        "[visualViewport.scale, scrollX, scrollY, zoom.toFixed(2), Math.round(x), \
+         Math.round(y), at].join(' ')",
+    );
+    assert_eq!(told, "1 0 0 1.50 -30 20 300,200");
+
+    // A second pinch counts from 1 again, and closing makes the paper smaller.
+    pinch_to(&view, 0.5, (0.0, 0.0));
+    wait_until(|| ask(&view, "String(zoom < 0.76)") == "true");
+    let told = ask(&view, "visualViewport.scale + ' ' + zoom.toFixed(2)");
+    assert_eq!(told, "1 0.75");
+    window.close();
     pump();
 }
