@@ -63,6 +63,7 @@ fn job(n: u8, kind: RegionKind, lang: Lang, png: Vec<u8>) -> CropJob {
         model: spec.id().to_string(),
         prompt: spec.prompts.version,
         png,
+        rows: false,
     }
 }
 

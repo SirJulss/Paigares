@@ -82,6 +82,9 @@ pub enum Doubt {
     OverlineMissing,
     /// The ink has a fraction bar and the formula has no fraction and no division.
     FractionMissing,
+    /// The ink has more pairs of tall brackets around rows than the formula has matrices: its
+    /// rows were written out in one line.
+    MatrixMissing,
 }
 
 /// Width and height of a PNG from its header, without decoding it.
@@ -335,6 +338,19 @@ pub fn doubt_signs(kind: RegionKind, text: &str, signs: Signs) -> Option<Doubt> 
     let fractions = count(&FRACTION);
     let divides = fractions > 0 || text.chars().any(|c| "/÷:".contains(c));
     let bars = usize::from(signs.fraction_bars);
+    // A matrix, a column vector or a determinant is an environment with rows; `cases` has rows
+    // behind one brace and is none of them.
+    let matrices = text
+        .match_indices("\\begin{")
+        .filter(|(at, _)| {
+            let name = &text[at + 7..];
+            name.find('}')
+                .is_some_and(|end| name[..end].ends_with("matrix") || &name[..end] == "array")
+        })
+        .count();
+    if matrices < usize::from(signs.matrices) {
+        return Some(Doubt::MatrixMissing);
+    }
     if over + fractions.saturating_sub(bars) < usize::from(signs.overlines) {
         Some(Doubt::OverlineMissing)
     } else if bars > 0 && !divides {
@@ -385,6 +401,7 @@ mod tests {
             model: "test".into(),
             prompt: 1,
             png: png_header(width, height),
+            rows: false,
         }
     }
 
@@ -406,6 +423,7 @@ mod tests {
         let ink = |overlines, fraction_bars| Signs {
             overlines,
             fraction_bars,
+            matrices: 0,
         };
         let lost = Some(Doubt::OverlineMissing);
         assert_eq!(doubt_signs(Math, r"A \land B = A \lor B", ink(3, 0)), lost);
@@ -461,6 +479,7 @@ mod tests {
         let ink = Signs {
             overlines: 0,
             fraction_bars: 1,
+            matrices: 0,
         };
         let lost = Some(Doubt::FractionMissing);
         assert_eq!(
@@ -480,8 +499,39 @@ mod tests {
         let two = Signs {
             overlines: 0,
             fraction_bars: 2,
+            matrices: 0,
         };
         assert_eq!(doubt_signs(Math, r"f = \frac{1}{T}", two), None);
+    }
+
+    /// A walk through the app: `A = (1 2; 3 4)` between tall brackets came back as `A = 1234`.
+    #[test]
+    fn a_matrix_written_out_in_one_line_is_doubted() {
+        use RegionKind::Math;
+        let ink = |matrices| Signs {
+            overlines: 0,
+            fraction_bars: 0,
+            matrices,
+        };
+        let lost = Some(Doubt::MatrixMissing);
+        assert_eq!(doubt_signs(Math, "A = ( 1 2 ) 3 4", ink(1)), lost);
+        assert_eq!(doubt_signs(Math, "$A = 1234$", ink(1)), lost);
+        assert_eq!(
+            doubt_signs(Math, r"\begin{cases} 1 & 2 \end{cases}", ink(1)),
+            lost
+        );
+        for kept in [
+            r"A = \begin{pmatrix} 1 & 2 \\ 3 & 4 \end{pmatrix}",
+            r"$A = \left( \begin{array}{cc} 1 & 2 \\ 3 & 4 \end{array} \right)$",
+            r"\begin{vmatrix} a & b \\ c & d \end{vmatrix} = ad - bc",
+            r"\begin{bmatrix} 1 \\ 2 \end{bmatrix}",
+        ] {
+            assert_eq!(doubt_signs(Math, kept, ink(1)), None, "{kept}");
+        }
+        // Three pairs of brackets, one matrix in the reading.
+        let one = r"\begin{pmatrix} 2 & 1 \\ 0 & 3 \end{pmatrix} (x) = (5)";
+        assert_eq!(doubt_signs(Math, one, ink(3)), lost);
+        assert_eq!(doubt_signs(Math, "x^2 + 1", ink(0)), None);
     }
 
     #[test]
@@ -490,6 +540,7 @@ mod tests {
         let ink = Signs {
             overlines: 1,
             fraction_bars: 0,
+            matrices: 0,
         };
         assert_eq!(
             check_signs(&mut reading, RegionKind::Math, ink),

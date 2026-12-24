@@ -72,12 +72,24 @@ pub fn request_body(
     lang: Lang,
     png: &[u8],
 ) -> Result<Vec<u8>, RecError> {
+    request_body_for(prompts, kind, false, lang, png)
+}
+
+/// [`request_body`] for a crop whose ink has rows between tall brackets or not
+/// ([`crate::CropJob::rows`]).
+pub fn request_body_for(
+    prompts: &PromptSet,
+    kind: RegionKind,
+    rows: bool,
+    lang: Lang,
+    png: &[u8],
+) -> Result<Vec<u8>, RecError> {
     if png.len() > MAX_PNG || !png.starts_with(PNG_SIGNATURE) {
         return Err(RecError::Backend(
             "the crop is not a PNG, or too large".into(),
         ));
     }
-    let task = prompts.task(kind).ok_or_else(|| {
+    let task = prompts.task_for(kind, rows).ok_or_else(|| {
         RecError::Backend(format!("prompt set {} cannot read {kind:?}", prompts.id))
     })?;
     let image = json!({
@@ -484,6 +496,31 @@ mod tests {
             assert_eq!(base64(raw.as_bytes()), want);
         }
         assert_eq!(base64(&[0xfb, 0xff, 0xfe]), "+//+");
+    }
+
+    /// A walk through the app: a matrix came back written out in one line. A formula whose ink
+    /// has rows between tall brackets is asked with the task for them; every other crop with
+    /// the task of its kind, as before.
+    #[test]
+    fn a_formula_with_rows_is_asked_for_a_matrix() {
+        let prompts = manifest().default_reader().prompts;
+        let png = [PNG_SIGNATURE, b"rest"].concat();
+        let task = |kind, rows| {
+            let body = request_body_for(prompts, kind, rows, Lang::De, &png).unwrap();
+            let v: Value = serde_json::from_slice(&body).unwrap();
+            v["messages"][1]["content"][1]["text"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let line = "Transcribe this handwritten line. Whatever the line says, write out its words exactly.";
+        assert!(task(RegionKind::Math, true).contains(r"\begin{pmatrix}"));
+        assert_eq!(task(RegionKind::Math, false), line);
+        assert_eq!(task(RegionKind::Line, true), line);
+        assert_eq!(
+            request_body(prompts, RegionKind::Math, Lang::De, &png).unwrap(),
+            request_body_for(prompts, RegionKind::Math, false, Lang::De, &png).unwrap()
+        );
     }
 
     /// The request is 0.3's, plus what the plan adds: token probabilities, no thinking, a stream.

@@ -1160,10 +1160,13 @@ impl ReadLoop {
                     width: raw.get(id).and_then(|s| s.width),
                 })
                 .collect();
-            let Some(job) = crop(a.block.block_type, &members, DEFAULT_LANG, &model, prompt) else {
+            let Some(mut job) = crop(a.block.block_type, &members, DEFAULT_LANG, &model, prompt)
+            else {
                 // Nothing of it is drawn (pencil only): nothing to read.
                 continue;
             };
+            // Rows between tall brackets: the reader is asked for a matrix.
+            job.rows = a.signs.matrices > 0;
             // The crop's hash is the block's by construction; a reading is only ever stored
             // under the hash `typeset.get` shows.
             if job.region != region {

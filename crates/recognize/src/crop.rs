@@ -207,6 +207,7 @@ pub fn crop(
         model: model.to_owned(),
         prompt,
         png: png(&pixmap)?,
+        rows: false,
     })
 }
 

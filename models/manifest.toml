@@ -126,6 +126,45 @@ cell = "This is one cell of a handwritten table. Transcribe it. A number or a wo
 label = "This is a short label next to a drawing: a state name, an edge label or an axis name. Transcribe it. State names and single letters are math, like $q_0$ or $a$."
 code = "This is one handwritten line of program code or pseudocode. Transcribe it exactly as plain text, keeping every symbol, bracket, operator and the indentation. Here: no LaTeX and no $ signs."
 
+# Version 3 (24 December 2026): version 2 with one more task, `rows`, for a formula whose ink
+# has rows between a pair of tall brackets (a matrix, a column vector, a determinant; the
+# segmentation sees the pair). With the task of a line the reader wrote such a formula out in one
+# line in 4 of 10 cases ("A = ( 1 2 ) 3 4"): the system message asks for one line, and so did the
+# task. Measured on 37 synthetic matrices in two sizes (Q4_K_M): 37 of 72 exact and 29 written
+# out in one line with version 2, 53 of 73 exact and 3 in one line with this task. A second
+# wording that spelt out "row by row" and the bar of an augmented matrix read column vectors as
+# rows and was dropped. The system message and every other task are those of version 2, byte
+# for byte, so what is sent for text, code, labels and every other formula is unchanged.
+[[prompts]]
+id = "paigares-rows"
+version = 3
+image_first = false
+system_head = """
+You transcribe handwritten lecture notes of a computer science student from images.
+You copy exactly what is written; you never solve, complete, correct or translate anything."""
+system_rules = '''
+Rules:
+- Output only the transcription, on one line. No code fences, no quotes, no comments.
+- Words stay plain text.
+- Put every mathematical expression, formula, variable, set or symbol into $...$ as LaTeX, for example $q_0 \in Q$, $\frac{a}{b}$, $x \leq y$.
+- If the whole image is a formula, output only $...$ with the formula.
+- Copy spelling, capital letters and punctuation exactly as written. Numbers stay as written.
+- If nothing readable is written (a doodle or a shape), output exactly: NONE'''
+
+[prompts.lang]
+de = " The notes are mostly German: keep ä, ö, ü and ß."
+en = " The notes are mostly English."
+de_en = " The notes are mostly German: keep ä, ö, ü and ß."
+
+[prompts.task]
+line = "Transcribe this handwritten line. Whatever the line says, write out its words exactly."
+math = "Transcribe this handwritten line. Whatever the line says, write out its words exactly."
+cell = "This is one cell of a handwritten table. Transcribe it. A number or a word is plain text; a single variable letter is math, like $x$."
+label = "This is a short label next to a drawing: a state name, an edge label or an axis name. Transcribe it. State names and single letters are math, like $q_0$ or $a$."
+code = "This is one handwritten line of program code or pseudocode. Transcribe it exactly as plain text, keeping every symbol, bracket, operator and the indentation. Here: no LaTeX and no $ signs."
+rows = 'Transcribe this handwritten formula. Whatever it says, write out its symbols exactly. Write a matrix or a column vector between tall brackets as \begin{pmatrix} ... \end{pmatrix} (\begin{bmatrix} for square brackets, \begin{vmatrix} for straight bars), its rows separated by \\ and its entries by &.'
+
+
 # Uni-MuMER's training prompt, verbatim (phxember/Uni-MuMER-Data): the image comes first and there
 # is no system message.
 [[prompts]]
@@ -147,7 +186,7 @@ role = "reader"
 tier = "default"
 rank = 75
 projector = "qwen3-vl-2b-mmproj-q8"
-prompts = "paigares-verbatim"
+prompts = "paigares-rows"
 few_shot_k = 0
 llama_args = ["--image-max-tokens", "1024"]
 file = "Qwen3VL-2B-Instruct-Q4_K_M.gguf"
@@ -164,7 +203,7 @@ role = "reader"
 tier = "fallback"
 rank = 80
 projector = "qwen3-vl-2b-mmproj-f16"
-prompts = "paigares-verbatim"
+prompts = "paigares-rows"
 few_shot_k = 0
 llama_args = ["--image-max-tokens", "1024"]
 file = "Qwen3VL-2B-Instruct-Q8_0.gguf"
@@ -207,7 +246,7 @@ role = "reader"
 tier = "candidate"
 rank = 90
 projector = "qwen3.5-2b-mmproj"
-prompts = "paigares-verbatim"
+prompts = "paigares-rows"
 few_shot_k = 0
 llama_args = ["--image-max-tokens", "1024"]
 file = "Qwen3.5-2B-Q8_0.gguf"
@@ -224,7 +263,7 @@ role = "reader"
 tier = "candidate"
 rank = 85
 projector = "qwen3.5-2b-mmproj"
-prompts = "paigares-verbatim"
+prompts = "paigares-rows"
 few_shot_k = 0
 llama_args = ["--image-max-tokens", "1024"]
 file = "Qwen3.5-2B-Q4_K_M.gguf"
@@ -254,7 +293,7 @@ role = "reader"
 tier = "small"
 rank = 65
 projector = "qwen3.5-0.8b-mmproj"
-prompts = "paigares-verbatim"
+prompts = "paigares-rows"
 few_shot_k = 0
 llama_args = ["--image-max-tokens", "1024"]
 file = "Qwen3.5-0.8B-Q4_K_M.gguf"

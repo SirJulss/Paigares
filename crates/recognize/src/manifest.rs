@@ -137,6 +137,15 @@ impl PromptSet {
     pub fn task(&self, kind: RegionKind) -> Option<&str> {
         self.task.get(kind_key(kind)).map(String::as_str)
     }
+
+    /// The task for a crop: that of its kind, or for a formula whose ink has rows between tall
+    /// brackets ([`crate::CropJob::rows`]) the set's task `rows`, if it has one.
+    pub fn task_for(&self, kind: RegionKind, rows: bool) -> Option<&str> {
+        let special = (rows && kind == RegionKind::Math)
+            .then(|| self.task.get("rows"))
+            .flatten();
+        special.map(String::as_str).or_else(|| self.task(kind))
+    }
 }
 
 fn lang_key(lang: Lang) -> &'static str {
@@ -535,7 +544,7 @@ mod tests {
     fn the_readers_ask_with_the_verbatim_prompts() {
         let m = manifest();
         let p = m.default_reader().prompts;
-        assert_eq!((p.id.as_str(), p.version), ("paigares-verbatim", 2));
+        assert_eq!((p.id.as_str(), p.version), ("paigares-rows", 3));
         let base = m.prompts.iter().find(|p| p.id == "paigares-0.3").unwrap();
         for lang in [Lang::De, Lang::En, Lang::DeEn] {
             assert_eq!(p.system(lang), base.system(lang));
@@ -562,15 +571,50 @@ mod tests {
         // versions are part of a reading's provenance: one number per text
         let mut versions: Vec<u16> = m.prompts.iter().map(|p| p.version).collect();
         versions.sort_unstable();
-        assert_eq!(versions, [1, 1, 2]);
+        assert_eq!(versions, [1, 1, 2, 3]);
         for spec in m.runnable() {
             let want = if spec.model.role == Role::Math {
                 "unimumer"
             } else {
-                "paigares-verbatim"
+                "paigares-rows"
             };
             assert_eq!(spec.prompts.id, want, "{}", spec.id());
         }
+    }
+
+    /// Version 3 is version 2 with one more task: what is sent for text, code, labels and every
+    /// formula without rows between tall brackets is the same, byte for byte. Only a formula
+    /// with such rows is asked for a matrix; a line never is, whatever its ink.
+    #[test]
+    fn the_task_for_rows_is_the_only_change_of_version_3() {
+        let m = manifest();
+        let p = m.default_reader().prompts;
+        let v2 = m.prompts.iter().find(|p| p.version == 2).unwrap();
+        assert_eq!(v2.id, "paigares-verbatim");
+        for lang in [Lang::De, Lang::En, Lang::DeEn] {
+            assert_eq!(p.system(lang), v2.system(lang));
+        }
+        let mut tasks = p.task.clone();
+        let rows = tasks.remove("rows").expect("the task for rows");
+        assert_eq!(tasks, v2.task);
+        for kind in [
+            RegionKind::Line,
+            RegionKind::Math,
+            RegionKind::Label,
+            RegionKind::Code,
+        ] {
+            assert_eq!(p.task_for(kind, false), v2.task(kind));
+        }
+        assert_eq!(p.task_for(RegionKind::Math, true), Some(rows.as_str()));
+        assert_eq!(
+            p.task_for(RegionKind::Line, true),
+            v2.task(RegionKind::Line)
+        );
+        assert!(rows.contains("pmatrix") && rows.contains("rows separated"));
+        assert_eq!(
+            v2.task_for(RegionKind::Math, true),
+            v2.task(RegionKind::Math)
+        );
     }
 
     #[test]
