@@ -7,12 +7,12 @@ use std::collections::BTreeSet;
 use std::time::Instant;
 
 use paigares_geom::KERNEL;
-use paigares_geom::segment::{Block, StrokeView, segment};
+use paigares_geom::segment::{Block, Grid, StrokeView, segment};
 use paigares_ink::Tool;
 use paigares_ink::geom::P2;
 use paigares_model::{BlockType, StrokeId};
 use proptest::prelude::*;
-use synth::{Fonts, Pen, Stroke, views};
+use synth::{Fonts, M, Pen, Stroke, views};
 
 fn cut(strokes: &[Stroke]) -> Vec<Block> {
     segment(&views(strokes), KERNEL)
@@ -559,4 +559,232 @@ fn three_dots_stay_a_line() {
     let last = blocks.last().unwrap();
     assert_eq!(last.strokes.len(), 3);
     assert_ne!(last.block_type, BlockType::Sketch, "the reader is asked");
+}
+
+// ---------------------------------------------------------------------------------------------
+// Matrices: what the strokes say about them, and what is none
+// ---------------------------------------------------------------------------------------------
+
+/// The matrices the segmentation sees below two lines of text; a digit is about 32 units high.
+fn grids(draw: impl Fn(&mut Pen<'_>)) -> Vec<Grid> {
+    let fonts = Fonts::load();
+    let mut pen = Pen::new(&fonts, 7);
+    pen.text("Wir betrachten dazu", 60.0, 40.0, M);
+    pen.text("das folgende Beispiel", 60.0, 110.0, M);
+    draw(&mut pen);
+    let mut out = Vec::new();
+    for block in cut(&pen.strokes) {
+        out.extend(&block.signs.grids[..usize::from(block.signs.matrices)]);
+    }
+    out
+}
+
+/// A tall bracket from `y0` to `y1`, its ends `bend` right of its middle (negative: left).
+fn bracket(pen: &mut Pen<'_>, x: f64, y0: f64, y1: f64, bend: f64) {
+    let pts: Vec<[f64; 2]> = (0..=30)
+        .map(|k| {
+            let t = f64::from(k) / 15.0 - 1.0;
+            [x + bend * t * t, y0 + (y1 - y0) * f64::from(k) / 30.0]
+        })
+        .collect();
+    pen.add(&pts);
+}
+
+/// Entries in rows `high` apart and columns `wide` apart.
+fn entries(pen: &mut Pen<'_>, x: f64, y: f64, wide: f64, high: f64, rows: &[&[&str]]) {
+    for (r, row) in rows.iter().enumerate() {
+        for (c, entry) in row.iter().enumerate() {
+            pen.text(entry, x + wide * c as f64, y + high * r as f64, M);
+        }
+    }
+}
+
+const BARS: Grid = Grid {
+    rows: 3,
+    bars: true,
+    brackets: false,
+    ruled: false,
+};
+const THREE: &[&[&str]] = &[&["1", "0", "2"], &["0", "1", "0"], &["3", "0", "1"]];
+
+/// Two long lines with something in three rows between them are a determinant where it has three
+/// columns too and nothing else is drawn there. Pictures and lists are none.
+#[test]
+fn two_long_lines_around_rows_are_rarely_a_determinant() {
+    let lines = |pen: &mut Pen<'_>, x0: f64, x1: f64| {
+        pen.line(x0, 214.0, x0, 400.0, 0.6);
+        pen.line(x1, 214.0, x1, 400.0, 0.6);
+    };
+    assert_eq!(
+        grids(|pen| {
+            lines(pen, 180.0, 380.0);
+            entries(pen, 200.0, 222.0, 60.0, 62.0, THREE);
+        }),
+        [BARS]
+    );
+    let abc: &[&[&str]] = &[&["A"], &["B"], &["Z"]];
+    for wide in [50.0, 70.0, 100.0] {
+        // A stack, open or with a floor or with a line between its cells.
+        for floors in [0..0, 3..4, 1..4] {
+            let seen = grids(|pen| {
+                lines(pen, 200.0, 200.0 + wide);
+                entries(pen, 190.0 + wide / 2.0, 222.0, 1.0, 62.0, abc);
+                for k in floors.clone() {
+                    let y = 214.0 + 62.0 * f64::from(k);
+                    pen.line(200.0, y, 200.0 + wide, y, 0.6);
+                }
+            });
+            assert_eq!(seen, [], "a stack {wide} wide with {floors:?}");
+        }
+    }
+    // The lifelines of two parties with three messages between them.
+    for (wide, head) in [(130.0, "hook"), (200.0, "hook"), (240.0, "separate")] {
+        let seen = grids(|pen| {
+            pen.text("A", 190.0, 170.0, M);
+            pen.text("B", 190.0 + wide, 170.0, M);
+            lines(pen, 200.0, 200.0 + wide);
+            for (k, name) in ["SYN", "ACK", "FIN"].iter().enumerate() {
+                let y = 258.0 + 58.0 * k as f64;
+                pen.text(name, 170.0 + wide / 2.0, y - 38.0, M);
+                let (from, to) = (204.0, 196.0 + wide);
+                let (from, to) = if k == 1 { (to, from) } else { (from, to) };
+                pen.arrow(from, y, to, y + 3.0, 0.0, head);
+            }
+        });
+        assert_eq!(seen, [], "a sequence diagram {wide} wide");
+    }
+    // A list in three columns, and three short equations between two lines.
+    let list: &[&[&str]] = &[&["1", "A", "x"], &["2", "B", "y"], &["3", "Z", "z"]];
+    let seen = grids(|pen| {
+        lines(pen, 220.0, 360.0);
+        entries(pen, 100.0, 222.0, 170.0, 62.0, list);
+    });
+    assert_eq!(seen, [], "a list");
+    let equations: &[&[&str]] = &[&["x = 1"], &["y = 2"], &["z = 3"]];
+    let seen = grids(|pen| {
+        lines(pen, 180.0, 340.0);
+        entries(pen, 200.0, 222.0, 1.0, 62.0, equations);
+    });
+    assert_eq!(seen, [], "equations");
+    // A table with every line down and none across.
+    let seen = grids(|pen| {
+        for x in [180.0, 240.0, 300.0, 360.0] {
+            pen.line(x, 214.0, x, 400.0, 0.6);
+        }
+        entries(pen, 198.0, 222.0, 60.0, 62.0, THREE);
+    });
+    assert_eq!(seen, [], "a table");
+}
+
+/// A step of an elimination: the line in each of two augmented matrices belongs to its own
+/// brackets, and what stands between them is no determinant.
+#[test]
+fn an_elimination_step_has_two_augmented_matrices() {
+    for (arrow, rows) in [(true, 2_u8), (false, 2), (true, 3)] {
+        let bottom = 210.0 + 56.0 * f64::from(rows);
+        let seen = grids(|pen| {
+            for (x, first) in [(120.0, "1"), (420.0, "2")] {
+                bracket(pen, x, 206.0, bottom, 14.0);
+                let row: &[&str] = &[first, "3", "5"];
+                entries(pen, x + 24.0, 214.0, 52.0, 56.0, &vec![row; rows.into()]);
+                pen.line(x + 118.0, 210.0, x + 118.0, bottom - 4.0, 0.5);
+                bracket(pen, x + 176.0, 206.0, bottom, -14.0);
+            }
+            if arrow {
+                pen.arrow(320.0, 260.0, 392.0, 261.0, 0.0, "hook");
+            }
+        });
+        let one = Grid {
+            rows,
+            bars: false,
+            brackets: true,
+            ruled: true,
+        };
+        assert_eq!(seen, [one, one], "{rows} rows, arrow {arrow}");
+    }
+}
+
+/// What the strokes do not say clearly is left open instead of being held against the reading.
+#[test]
+fn unclear_strokes_of_a_matrix_say_so() {
+    let two: &[&[&str]] = &[&["a", "b"], &["c", "d"]];
+    let round = |pen: &mut Pen<'_>, x1: f64, bottom: f64| {
+        bracket(pen, 170.0, 210.0, bottom, 14.0);
+        bracket(pen, x1, 210.0, bottom, -14.0);
+    };
+    // The general matrix: dots between its rows stand for more of them.
+    let seen = grids(|pen| {
+        round(pen, 330.0, 370.0);
+        entries(pen, 190.0, 216.0, 90.0, 110.0, two);
+        for x in [202.0, 292.0] {
+            for y in [276.0, 288.0, 300.0] {
+                pen.dot(x, y);
+            }
+        }
+    });
+    assert_eq!(seen.len(), 1);
+    assert_eq!((seen[0].rows, seen[0].brackets), (0, true), "dots");
+    // Without them the same matrix has two.
+    let seen = grids(|pen| {
+        round(pen, 330.0, 370.0);
+        entries(pen, 190.0, 216.0, 90.0, 110.0, two);
+    });
+    assert_eq!((seen.len(), seen[0].rows), (1, 2));
+    // Rows of long fractions.
+    let seen = grids(|pen| {
+        round(pen, 320.0, 372.0);
+        for y in [204.0, 288.0] {
+            pen.text("a+c", 208.0, y, M);
+            pen.line(200.0, y + 40.0, 290.0, y + 41.0, 0.4);
+            pen.text("x", 232.0, y + 36.0, M);
+        }
+    });
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].rows, 0, "fractions");
+    // Bars a little bent are neither clearly bars nor clearly brackets.
+    let seen = grids(|pen| {
+        bracket(pen, 180.0, 210.0, 312.0, 4.0);
+        bracket(pen, 320.0, 210.0, 312.0, -4.0);
+        entries(pen, 200.0, 216.0, 60.0, 52.0, two);
+    });
+    assert_eq!(seen.len(), 1);
+    assert!(!seen[0].bars && !seen[0].brackets, "bent bars");
+}
+
+/// The top of a 7 or a 5 below another digit is no fraction bar: the column keeps its rows.
+#[test]
+fn a_column_of_digits_keeps_its_rows() {
+    for column in [&["5", "6", "7"][..], &["6", "7"], &["3", "5"]] {
+        let bottom = 208.0 + 52.0 * column.len() as f64;
+        let seen = grids(|pen| {
+            bracket(pen, 180.0, 208.0, bottom, 14.0);
+            bracket(pen, 250.0, 208.0, bottom, -14.0);
+            for (k, digit) in column.iter().enumerate() {
+                pen.text(digit, 200.0, 216.0 + 52.0 * k as f64, M);
+            }
+        });
+        let rows = u8::try_from(column.len()).unwrap();
+        assert_eq!((seen.len(), seen[0].rows), (1, rows), "{column:?}");
+    }
+}
+
+/// A single fraction in brackets has writing above and below its bar, but no rows.
+#[test]
+fn a_fraction_in_brackets_is_no_matrix() {
+    for (long, straight) in [(true, false), (false, false), (true, true)] {
+        let seen = grids(|pen| {
+            let (x0, x1) = if long { (200.0, 290.0) } else { (222.0, 262.0) };
+            let bend = if straight { 0.0 } else { 14.0 };
+            bracket(pen, x0 - 26.0, 206.0, 308.0, bend);
+            bracket(pen, x1 + 26.0, 206.0, 308.0, -bend);
+            if long {
+                pen.text("a+1", 208.0, 212.0, M);
+            } else {
+                pen.text("1", 230.0, 212.0, M);
+            }
+            pen.line(x0, 256.0, x1, 257.0, 0.4);
+            pen.text("2", 230.0, 264.0, M);
+        });
+        assert_eq!(seen, [], "long bar {long}, straight {straight}");
+    }
 }

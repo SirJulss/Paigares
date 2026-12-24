@@ -35,7 +35,7 @@
 //! The read loop of the core runs [`check`] on every reading before it stores it, whatever
 //! backend made it; the backends of this crate run it too ([`crate::chat::interpret_crop`]).
 
-use paigares_geom::segment::Signs;
+use paigares_geom::segment::{Grid, Signs};
 use paigares_model::RegionKind;
 use paigares_model::reading::DOUBTED;
 
@@ -85,6 +85,9 @@ pub enum Doubt {
     /// The ink has more pairs of tall brackets around rows than the formula has matrices: its
     /// rows were written out in one line.
     MatrixMissing,
+    /// A matrix has other rows than its ink, other brackets where they turn the meaning round
+    /// (the bars of a determinant), or lost the line down between its columns.
+    MatrixDiffers,
 }
 
 /// Width and height of a PNG from its header, without decoding it.
@@ -311,11 +314,99 @@ fn commands(text: &str) -> Vec<&str> {
     out
 }
 
+/// The matrices, column vectors and determinants of a reading in the order they are written,
+/// described the way the ink is ([`Grid`]). They are the environments with rows; `cases` has rows
+/// behind one brace and is none of them.
+fn grids(text: &str) -> Vec<Grid> {
+    let mut out = Vec::new();
+    for (at, _) in text.match_indices("\\begin{") {
+        let name = &text[at + 7..];
+        let Some(end) = name.find('}') else { continue };
+        let (name, rest) = (&name[..end], &name[end + 1..]);
+        if !name.ends_with("matrix") && name != "array" {
+            continue;
+        }
+        let body = &rest[..rest.find(&format!("\\end{{{name}}}")).unwrap_or(rest.len())];
+        // The columns of an array: lines outside enclose it, lines inside divide it.
+        let (columns, cells) = match body.trim_start().strip_prefix('{') {
+            Some(spec) if name == "array" => spec.split_once('}').unwrap_or(("", spec)),
+            _ => ("", body),
+        };
+        let columns = columns.trim();
+        let bars = match name {
+            "vmatrix" | "Vmatrix" => true,
+            "matrix" | "smallmatrix" | "array" => {
+                opened_by_a_bar(&text[..at])
+                    || (columns.len() > 1 && columns.starts_with('|') && columns.ends_with('|'))
+            }
+            _ => false,
+        };
+        out.push(Grid {
+            rows: rows_of(cells),
+            bars,
+            brackets: !bars,
+            ruled: columns.trim_matches('|').contains('|')
+                || cells.contains('|')
+                || commands(cells)
+                    .iter()
+                    .any(|c| ["vert", "mid", "vline", "rvert", "lvert"].contains(c)),
+        });
+    }
+    out
+}
+
+/// Whether the text before an environment ends with a straight bar, thin spaces and an opened
+/// group aside.
+fn opened_by_a_bar(before: &str) -> bool {
+    let mut before = before.trim_end();
+    while let Some(rest) = ["{", "\\,", "\\;", "\\:", "\\!", "~"]
+        .iter()
+        .find_map(|end| before.strip_suffix(end))
+    {
+        before = rest.trim_end();
+    }
+    ["|", "\\vert", "\\lvert", "\\Vert", "\\lVert"]
+        .iter()
+        .any(|bar| before.ends_with(bar))
+}
+
+/// The rows of an environment's body: what `\\` separates, without empty ones and without the
+/// space a break may ask for (`\\[2pt]`); 0 (not clear) with another environment inside, whose
+/// rows are its own.
+fn rows_of(body: &str) -> u8 {
+    if body.contains("\\begin{") {
+        return 0;
+    }
+    let space = |row: &str| -> Option<usize> {
+        let end = row.strip_prefix('[')?.find(']')?;
+        let unit =
+            row[1..=end].trim_start_matches(|c: char| c.is_ascii_digit() || ".- ".contains(c));
+        ["pt", "em", "ex", "mm", "cm"]
+            .contains(&unit)
+            .then_some(end + 2)
+    };
+    let rows = body
+        .split("\\\\")
+        .map(|row| {
+            let row = row.trim_start();
+            &row[space(row).unwrap_or(0)..]
+        })
+        .filter(|row| {
+            row.replace("\\hline", "")
+                .chars()
+                .any(|c| !c.is_whitespace())
+        })
+        .count();
+    u8::try_from(rows).unwrap_or(u8::MAX)
+}
+
 /// Whether the reading of a formula has lost a sign its ink shows ([`Signs`]): fewer overlines,
 /// negations and accents than the ink has lines over writing, or no fraction and no division
 /// where the ink has a fraction bar. Such a loss turns the meaning round (a negated term
 /// becomes a plain one), and the model is often sure of it. A fraction in the reading beyond
-/// the ink's fraction bars stands for an overline too: the model saw the line. Only formulas
+/// the ink's fraction bars stands for an overline too: the model saw the line. A matrix must
+/// have the rows of its ink where they are clear, bars for bars, and the line between its
+/// columns; round or square brackets mean the same and are not compared. Only formulas
 /// are asked: a formula region, or a line whose whole reading is one formula between `$` (a
 /// formula the segmentation took for text). In text a bar over a letter is an umlaut or a long
 /// vowel.
@@ -338,18 +429,20 @@ pub fn doubt_signs(kind: RegionKind, text: &str, signs: Signs) -> Option<Doubt> 
     let fractions = count(&FRACTION);
     let divides = fractions > 0 || text.chars().any(|c| "/÷:".contains(c));
     let bars = usize::from(signs.fraction_bars);
-    // A matrix, a column vector or a determinant is an environment with rows; `cases` has rows
-    // behind one brace and is none of them.
-    let matrices = text
-        .match_indices("\\begin{")
-        .filter(|(at, _)| {
-            let name = &text[at + 7..];
-            name.find('}')
-                .is_some_and(|end| name[..end].ends_with("matrix") || &name[..end] == "array")
-        })
-        .count();
-    if matrices < usize::from(signs.matrices) {
+    let read = grids(text);
+    if read.len() < usize::from(signs.matrices) {
         return Some(Doubt::MatrixMissing);
+    }
+    // One by one, where each has its counterpart in the ink.
+    if read.len() == usize::from(signs.matrices)
+        && read.iter().zip(&signs.grids).any(|(r, ink)| {
+            (ink.rows > 0 && r.rows > 0 && r.rows != ink.rows)
+                || (ink.bars && !r.bars)
+                || (ink.brackets && r.bars)
+                || (ink.ruled && !r.ruled)
+        })
+    {
+        return Some(Doubt::MatrixDiffers);
     }
     if over + fractions.saturating_sub(bars) < usize::from(signs.overlines) {
         Some(Doubt::OverlineMissing)
@@ -401,7 +494,7 @@ mod tests {
             model: "test".into(),
             prompt: 1,
             png: png_header(width, height),
-            rows: false,
+            rows: Default::default(),
         }
     }
 
@@ -423,7 +516,7 @@ mod tests {
         let ink = |overlines, fraction_bars| Signs {
             overlines,
             fraction_bars,
-            matrices: 0,
+            ..Signs::default()
         };
         let lost = Some(Doubt::OverlineMissing);
         assert_eq!(doubt_signs(Math, r"A \land B = A \lor B", ink(3, 0)), lost);
@@ -479,7 +572,7 @@ mod tests {
         let ink = Signs {
             overlines: 0,
             fraction_bars: 1,
-            matrices: 0,
+            ..Signs::default()
         };
         let lost = Some(Doubt::FractionMissing);
         assert_eq!(
@@ -499,7 +592,7 @@ mod tests {
         let two = Signs {
             overlines: 0,
             fraction_bars: 2,
-            matrices: 0,
+            ..Signs::default()
         };
         assert_eq!(doubt_signs(Math, r"f = \frac{1}{T}", two), None);
     }
@@ -508,10 +601,13 @@ mod tests {
     #[test]
     fn a_matrix_written_out_in_one_line_is_doubted() {
         use RegionKind::Math;
+        let bars = Grid {
+            bars: true,
+            ..Grid::default()
+        };
         let ink = |matrices| Signs {
-            overlines: 0,
-            fraction_bars: 0,
             matrices,
+            ..Signs::default()
         };
         let lost = Some(Doubt::MatrixMissing);
         assert_eq!(doubt_signs(Math, "A = ( 1 2 ) 3 4", ink(1)), lost);
@@ -523,15 +619,136 @@ mod tests {
         for kept in [
             r"A = \begin{pmatrix} 1 & 2 \\ 3 & 4 \end{pmatrix}",
             r"$A = \left( \begin{array}{cc} 1 & 2 \\ 3 & 4 \end{array} \right)$",
-            r"\begin{vmatrix} a & b \\ c & d \end{vmatrix} = ad - bc",
             r"\begin{bmatrix} 1 \\ 2 \end{bmatrix}",
         ] {
             assert_eq!(doubt_signs(Math, kept, ink(1)), None, "{kept}");
         }
+        let determinant = Signs {
+            grids: [bars; 4],
+            ..ink(1)
+        };
+        let kept = r"\begin{vmatrix} a & b \\ c & d \end{vmatrix} = ad - bc";
+        assert_eq!(doubt_signs(Math, kept, determinant), None);
         // Three pairs of brackets, one matrix in the reading.
         let one = r"\begin{pmatrix} 2 & 1 \\ 0 & 3 \end{pmatrix} (x) = (5)";
         assert_eq!(doubt_signs(Math, one, ink(3)), lost);
         assert_eq!(doubt_signs(Math, "x^2 + 1", ink(0)), None);
+    }
+
+    /// Issue 154: readings of synthetic matrices that were sure (93 to 99) and wrong, each with
+    /// what its strokes say: a determinant became a matrix, the line of an augmented matrix and
+    /// the first row of a second matrix were lost, a column vector lay down.
+    #[test]
+    fn a_matrix_that_is_not_that_of_its_ink_is_doubted() {
+        use RegionKind::Math;
+        let grid = |rows, bars: bool, ruled| Grid {
+            rows,
+            bars,
+            brackets: !bars,
+            ruled,
+        };
+        let ink = |seen: &[Grid]| {
+            let mut signs = Signs {
+                matrices: u8::try_from(seen.len()).unwrap(),
+                ..Signs::default()
+            };
+            signs.grids[..seen.len()].copy_from_slice(seen);
+            signs
+        };
+        let plain = |rows| grid(rows, false, false);
+        let (det, aug) = (grid(2, true, false), grid(2, false, true));
+        let bent = Grid {
+            brackets: false,
+            ..plain(2)
+        };
+        let two = [plain(2), plain(2)];
+        let differs = Some(Doubt::MatrixDiffers);
+        for (wrong, seen) in [
+            (
+                r"$| \begin{pmatrix} 2 & 3 \\ 1 & 4 \end{pmatrix} | = 5$",
+                &[det][..],
+            ),
+            (
+                r"$\begin{pmatrix} 2 & 3 \\ 1 & 4 \end{pmatrix} = 5$",
+                &[det],
+            ),
+            (
+                r"$\begin{pmatrix} 1 & 2 & 5 \\ 3 & 4 & 6 \end{pmatrix}$",
+                &[aug],
+            ),
+            (
+                r"$\begin{pmatrix} 1 & 2 \\ 3 & 4 \end{pmatrix} \rightarrow \begin{pmatrix} 0 & -2 \end{pmatrix}$",
+                &two,
+            ),
+            (r"$\begin{pmatrix} X & Y & Z \end{pmatrix}$", &[plain(3)]),
+            (
+                r"$\begin{vmatrix} 1 & 2 \\ 3 & 4 \end{vmatrix}$",
+                &[plain(2)],
+            ),
+            // The lines around a determinant are none between its columns.
+            (
+                r"$\begin{array}{|cc|} 1 & 2 \\ 3 & 4 \end{array}$",
+                &[grid(2, true, true)],
+            ),
+        ] {
+            assert_eq!(doubt_signs(Math, wrong, ink(seen)), differs, "{wrong}");
+        }
+        for (right, seen) in [
+            (
+                r"$\begin{vmatrix} 2 & 3 \\ 1 & 4 \end{vmatrix} = 5$",
+                &[det][..],
+            ),
+            (
+                r"$| \begin{matrix} 2 & 3 \\ 1 & 4 \end{matrix} | = 5$",
+                &[det],
+            ),
+            (
+                r"$\left| \begin{array}{cc} 2 & 3 \\ 1 & 4 \end{array} \right|$",
+                &[det],
+            ),
+            (
+                r"$\left( \begin{array}{cc|c} 1 & 2 & 5 \\ 3 & 4 & 6 \end{array} \right)$",
+                &[aug],
+            ),
+            (
+                r"$\begin{pmatrix} 1 & | & 5 \\ 3 & | & 6 \\ \end{pmatrix}$",
+                &[aug],
+            ),
+            // Other ways to write bars, and space after a row.
+            (
+                r"$\begin{array}{|cc|} 2 & 3 \\ 1 & 4 \end{array} = 5$",
+                &[det],
+            ),
+            (
+                r"$\left|\, \begin{matrix} 2 & 3 \\[2pt] 1 & 4 \\[2pt] \end{matrix} \,\right|$",
+                &[det],
+            ),
+            (
+                r"$\left| {\begin{array}{cc} 2 & 3 \\ 1 & 4 \end{array}} \right|$",
+                &[det],
+            ),
+            // Bars too bent to be sure of.
+            (r"$\begin{pmatrix} 2 & 3 \\ 1 & 4 \end{pmatrix}$", &[bent]),
+            (r"$\begin{vmatrix} 2 & 3 \\ 1 & 4 \end{vmatrix}$", &[bent]),
+            // Round and square brackets mean the same.
+            (
+                r"$\begin{bmatrix} 1 & 2 \\ 3 & 4 \end{bmatrix}$",
+                &[plain(2)],
+            ),
+            // Rows the ink does not say clearly are not compared, nor is a line it does not show.
+            (r"$\begin{pmatrix} 1 \\ 2 \\ 3 \end{pmatrix}$", &[plain(0)]),
+            (
+                r"$\left( \begin{array}{c|c} 1 & 2 \\ 3 & 4 \end{array} \right)$",
+                &[plain(2)],
+            ),
+            // One of the two is not seen in the ink: nothing says which.
+            (
+                r"$\begin{pmatrix} 1 \\ 2 \end{pmatrix} \begin{vmatrix} 1 & 2 \end{vmatrix}$",
+                &[plain(2)],
+            ),
+        ] {
+            assert_eq!(doubt_signs(Math, right, ink(seen)), None, "{right}");
+        }
     }
 
     #[test]
@@ -540,7 +757,7 @@ mod tests {
         let ink = Signs {
             overlines: 1,
             fraction_bars: 0,
-            matrices: 0,
+            ..Signs::default()
         };
         assert_eq!(
             check_signs(&mut reading, RegionKind::Math, ink),

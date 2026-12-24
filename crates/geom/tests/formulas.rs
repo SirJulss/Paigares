@@ -7,7 +7,7 @@ mod synth;
 use std::collections::BTreeSet;
 
 use paigares_geom::KERNEL;
-use paigares_geom::segment::{Block, segment, writing_size};
+use paigares_geom::segment::{Block, Grid, segment, writing_size};
 use paigares_ink::geom::{P2, Rect};
 use paigares_model::{BlockType, StrokeId};
 use synth::{Stroke, views};
@@ -580,4 +580,165 @@ fn the_matrices_of_the_ink_are_counted() {
             assert_eq!(blocks_of(&page, &blocks, k)[0].signs.matrices, 0);
         }
     }
+}
+
+/// Issue 154: what stands between a pair of tall brackets is handed on with the block
+/// (`Signs::grids`), so a reading with other rows, without the bars of a determinant or without
+/// the line of an augmented matrix is doubted. Every fact is one the strokes are sure of.
+#[test]
+fn the_ink_says_what_stands_between_the_brackets() {
+    let all = items();
+    let grids = |f: &Item, n: usize, scale: f64| {
+        let page = lecture_page(&all, f, n, NO_LINE_LEFT, scale);
+        let blocks = page.cut();
+        let signs = blocks_of(&page, &blocks, 2)[0].signs;
+        signs.grids[..usize::from(signs.matrices)].to_vec()
+    };
+    let plain = |rows| Grid {
+        rows,
+        brackets: true,
+        ..Grid::default()
+    };
+    let want = [
+        ("F001", vec![plain(2)]),
+        ("F011", vec![plain(2), plain(2), plain(2)]),
+        ("F014", vec![plain(3)]),
+        ("F016", vec![plain(3)]),
+        ("F017", vec![plain(2)]),
+    ];
+    for (n, f) in all.iter().filter(|i| i.formula).enumerate() {
+        let want = want.iter().find(|(id, _)| *id == f.id);
+        for scale in [0.7, 1.0, 1.5] {
+            assert_eq!(
+                grids(f, n, scale),
+                want.map_or(Vec::new(), |(_, g)| g.clone()),
+                "{} at {scale}",
+                f.id
+            );
+        }
+    }
+
+    // The same matrices with straight bars for brackets, and with a line down between two
+    // columns. The brackets are the two tallest strokes.
+    let span = |stroke: &[P2]| {
+        let ys = || stroke.iter().map(|p| p.y);
+        let xs = || stroke.iter().map(|p| p.x);
+        let least = |v: &mut dyn Iterator<Item = f64>| v.fold(f64::MAX, f64::min);
+        let most = |v: &mut dyn Iterator<Item = f64>| v.fold(f64::MIN, f64::max);
+        (
+            least(&mut xs()),
+            least(&mut ys()),
+            most(&mut xs()),
+            most(&mut ys()),
+        )
+    };
+    let line = |x: f64, y0: f64, y1: f64| -> Vec<P2> {
+        (0..=12)
+            .map(|k| P2 {
+                x: x + 0.05 * f64::from(k),
+                y: y0 + (y1 - y0) * f64::from(k) / 12.0,
+            })
+            .collect()
+    };
+    let with = |id: &str, bars: bool, ruled: bool| {
+        let from = item(&all, id);
+        let mut strokes = from.strokes.clone();
+        let mut order: Vec<usize> = (0..strokes.len()).collect();
+        let height = |k: usize| span(&strokes[k]).3 - span(&strokes[k]).1;
+        order.sort_by(|a, b| height(*b).total_cmp(&height(*a)));
+        let pair = [span(&strokes[order[0]]), span(&strokes[order[1]])];
+        let (x0, x1) = (pair[0].0.min(pair[1].0), pair[0].2.max(pair[1].2));
+        let (top, bottom) = (pair[0].1, pair[0].3);
+        if bars {
+            for (k, at) in order[..2].iter().zip(&pair) {
+                strokes[*k] = line((at.0 + at.2) / 2.0, at.1, at.3);
+            }
+        }
+        if ruled {
+            // Halfway between the last column and the one before it.
+            let mut inner: Vec<(f64, f64)> = strokes
+                .iter()
+                .enumerate()
+                .filter(|(k, _)| !order[..2].contains(k))
+                .map(|(_, s)| (span(s).0, span(s).2))
+                .filter(|(a, b)| *a > x0 && *b < x1)
+                .collect();
+            inner.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut columns: Vec<(f64, f64)> = Vec::new();
+            for (a, b) in inner {
+                match columns.last_mut() {
+                    Some(last) if a <= last.1 + 6.0 => last.1 = last.1.max(b),
+                    _ => columns.push((a, b)),
+                }
+            }
+            let [.., before, last] = columns[..] else {
+                panic!("{id} has two columns")
+            };
+            strokes.push(line((before.1 + last.0) / 2.0, top + 3.0, bottom - 3.0));
+        }
+        Item {
+            id: id.to_owned(),
+            formula: true,
+            strokes,
+        }
+    };
+    let grid = |rows, bars: bool, ruled| {
+        vec![Grid {
+            rows,
+            bars,
+            brackets: !bars,
+            ruled,
+        }]
+    };
+    // Three rows stand about five writing sizes high.
+    for (id, rows) in [("F001", 2), ("F016", 3), ("F017", 2)] {
+        assert_eq!(
+            grids(&with(id, true, false), 0, 1.0),
+            grid(rows, true, false)
+        );
+    }
+    for (id, rows) in [("F001", 2), ("F016", 3), ("F017", 2)] {
+        assert_eq!(
+            grids(&with(id, false, true), 0, 1.0),
+            grid(rows, false, true)
+        );
+    }
+}
+
+/// Two long lines down a page with writing on both sides are the lines of a table, however clear
+/// the rows between them are: the block between them is no determinant.
+#[test]
+fn the_lines_of_a_table_are_no_determinant() {
+    let all = items();
+    let texts: Vec<&Item> = all.iter().filter(|i| !i.formula).collect();
+    let mut page = Page::default();
+    // The first strokes of a line of text are a word: three rows in three columns.
+    let word = |k: usize| Item {
+        id: format!("word {k}"),
+        formula: false,
+        strokes: texts[k % texts.len()].strokes[..3].to_vec(),
+    };
+    for row in 0..3 {
+        for column in 0..3 {
+            page.put(
+                &word(row * 3 + column),
+                100.0 + 110.0 * column as f64,
+                100.0 + 36.0 * row as f64,
+                1.0,
+            );
+        }
+    }
+    for x in [195.0, 305.0] {
+        let stroke = Stroke {
+            n: page.strokes.len() as u64 + 1,
+            pts: (0..=20)
+                .map(|k| P2 {
+                    x,
+                    y: 92.0 + 6.0 * f64::from(k),
+                })
+                .collect(),
+        };
+        page.strokes.push(stroke);
+    }
+    assert!(page.cut().iter().all(|b| b.signs.matrices == 0));
 }

@@ -75,7 +75,7 @@ fn job(n: u8) -> CropJob {
         model: spec.id().to_string(),
         prompt: spec.prompts.version,
         png: PNG.to_vec(),
-        rows: false,
+        rows: Default::default(),
     }
 }
 

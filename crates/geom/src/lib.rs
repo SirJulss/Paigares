@@ -46,7 +46,10 @@ pub use region::{Lang, RegionHash, RegionKind, RegionMember, region_hash};
 /// glyph, at least 20 units), and a stroke goes to the line whose letters it stands among, by the
 /// line's baseline near the stroke: lines closer than their letters are tall stay lines of their
 /// own.
-pub const KERNEL: u16 = 3;
+///
+/// 4: a determinant of three rows or more is one block where its columns stand clearly apart. The
+/// bar between two brackets belongs to them and makes no pair with a bar outside.
+pub const KERNEL: u16 = 4;
 
 /// The crop policy in the region hash: how a region's image is cut for the model. It changes when
 /// a crop of the same strokes can look different to the model.

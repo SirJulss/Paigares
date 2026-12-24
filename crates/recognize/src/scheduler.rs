@@ -596,7 +596,7 @@ mod tests {
             model: "m".into(),
             prompt: 1,
             png: Vec::new(),
-            rows: false,
+            rows: Default::default(),
         }
     }
 

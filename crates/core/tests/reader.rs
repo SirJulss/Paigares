@@ -33,7 +33,7 @@ use paigares_model::{
 use paigares_recognize::chat::{RawReply, Token};
 use paigares_recognize::crop::{CropStroke, crop};
 use paigares_recognize::{
-    BoxFuture, CropJob, Reading, RecError, RecognizerInfo, ReplayRecognizer, manifest,
+    BoxFuture, CropJob, Reading, RecError, RecognizerInfo, ReplayRecognizer, Rows, manifest,
 };
 use paigares_sync::{Imported, Replicas, Source, VersionVector};
 use support::World;
@@ -1653,4 +1653,54 @@ fn a_formula_read_without_its_overline_is_unsure() {
     let kept = block_with(&after, kept.strokes[0]);
     assert_eq!(text_of(kept), "\\overline{AB} = C");
     assert_eq!(kept.status, BlockStatus::Read);
+}
+
+/// Notes which matrices every crop is asked for.
+struct Asked {
+    rows: Mutex<Vec<Rows>>,
+}
+
+impl Recognizer for Asked {
+    fn info(&self) -> RecognizerInfo {
+        ReplayRecognizer::new(&model()).info()
+    }
+
+    fn read(&self, job: CropJob, _: CancelToken) -> BoxFuture<'_, Result<Reading, RecError>> {
+        Box::pin(async move {
+            self.rows.lock().unwrap().push(job.rows);
+            paigares_recognize::chat::interpret(&sure("$x$"), job.kind, false, 3)
+        })
+    }
+}
+
+/// The strokes say which question a formula is asked with: a determinant between two bars is
+/// asked for as one, a line without rows as before.
+#[test]
+fn a_determinant_is_asked_for_as_one() {
+    let fonts = Fonts::load();
+    let mut pen = Pen::new(&fonts, 5);
+    pen.text("Sei x aus der Menge", 60.0, 100.0, M);
+    for (row, cells) in ["2 3", "1 4"].iter().enumerate() {
+        pen.text(cells, 200.0, 222.0 + 52.0 * row as f64, M);
+    }
+    for x in [184.0, 270.0] {
+        pen.line(x, 214.0, x, 316.0, 0.6);
+    }
+    let asked = Arc::new(Asked {
+        rows: Mutex::default(),
+    });
+    let w = reading_world(asked.clone());
+    let s = w.session();
+    let c = w.course(s, "Lineare Algebra");
+    write(&w, s, c.page, &pen.strokes);
+    wait_for("both blocks are asked for", || {
+        asked.rows.lock().unwrap().len() >= 2
+    });
+    settle(&w);
+    let rows = asked.rows.lock().unwrap();
+    assert_eq!(rows.iter().filter(|r| **r == Rows::Bars).count(), 1);
+    assert_eq!(
+        rows.iter().filter(|r| **r == Rows::None).count(),
+        rows.len() - 1
+    );
 }

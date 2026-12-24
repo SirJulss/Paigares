@@ -220,14 +220,30 @@ fn expand_short_matrices(t: &str) -> String {
 }
 
 fn fix_matrix_cells(open: &str, body: &str, close: &str) -> String {
+    // A bar in every row at the same place between two columns is the line of an augmented matrix;
+    // any other lone bar is a 1.
+    let cells: Vec<Vec<&str>> = body
+        .split("\\\\")
+        .filter(|row| !str::trim(row).is_empty())
+        .map(|row| row.split('&').map(str::trim).collect())
+        .collect();
+    let rules = |k: usize| {
+        cells.len() > 1
+            && k > 0
+            && cells
+                .iter()
+                .all(|row| k + 1 < row.len() && row.get(k) == Some(&"|"))
+    };
     let rows: Vec<String> = body
         .split("\\\\")
         .map(|row| {
             let cells: Vec<String> = row
                 .split('&')
-                .map(|c| {
+                .enumerate()
+                .map(|(k, c)| {
                     let s = str::trim(c);
-                    match CELL_FIX.iter().find(|(k, _)| *k == s) {
+                    match CELL_FIX.iter().find(|(fix, _)| *fix == s) {
+                        Some(_) if rules(k) => c.to_string(),
                         Some((_, v)) => c.replace(s, v),
                         None => c.to_string(),
                     }
@@ -843,6 +859,31 @@ pub fn plain_commands(reading: &str, kind: RegionKind) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The line of an augmented matrix, read as a cell of its own, had become a column of ones: a
+    /// wrong matrix the reader was sure of. A bar anywhere else is still a 1.
+    #[test]
+    fn the_line_of_an_augmented_matrix_is_no_column_of_ones() {
+        let line = r"\begin{pmatrix} 1 & 2 & | & 5 \\ 3 & 4 & | & 6 \end{pmatrix}";
+        assert_eq!(clean_latex(line), line);
+        for (raw, want) in [
+            // At the edge, in one row of two, in a single row.
+            (
+                r"\begin{pmatrix} | & 2 \\ | & 3 \end{pmatrix}",
+                r"\begin{pmatrix} 1 & 2 \\ 1 & 3 \end{pmatrix}",
+            ),
+            (
+                r"\begin{pmatrix} 1 & | & 5 \\ 3 & 4 & 6 \end{pmatrix}",
+                r"\begin{pmatrix} 1 & 1 & 5 \\ 3 & 4 & 6 \end{pmatrix}",
+            ),
+            (
+                r"\begin{pmatrix} 1 & | & 5 \end{pmatrix}",
+                r"\begin{pmatrix} 1 & 1 & 5 \end{pmatrix}",
+            ),
+        ] {
+            assert_eq!(clean_latex(raw), want);
+        }
+    }
 
     /// A model read the alphabet's capital sigma as a sum sign (`\Sigma = \{0, 1\}` came back as
     /// `\sum = \{0,1\}`) and wrote operators as raw Unicode (`A ∧ 1 = A`).

@@ -8,8 +8,9 @@
 //! Strokes are numbered by their position in the band, `fi`; `Feat::id` is the position of the
 //! stroke in the page sorted by id, which decides every "sort by id" and every tie.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
+use super::Grid;
 use super::board::{self, Group};
 use super::geo::{
     B, DEG, Pt, angle_at, bbox, cen, dist, dist_pt_path, dist_pt_seg, grow, h, hits, hypot, in_box,
@@ -1057,8 +1058,8 @@ pub struct BandResult {
     pub fraction_bars: BTreeSet<usize>,
     /// The lines drawn over several glyphs among them.
     pub overlines: BTreeSet<usize>,
-    /// The opening one of every pair of tall brackets with rows between them.
-    pub row_brackets: BTreeSet<usize>,
+    /// The pairs of tall brackets with rows between them, by their opening one.
+    pub grids: BTreeMap<usize, Grid>,
 }
 
 /// From this height on, in writing sizes, a stroke or a group is taller than a line of writing:
@@ -1076,9 +1077,9 @@ enum Delim {
     Bar,
 }
 
-/// Whether a stroke is a tall delimiter, and which: taller than a line, much taller than wide,
-/// drawn in one go. Its ends lie right of its middle (opening), left of it (closing) or on it.
-fn delimiter(f: &Feat, s: f64) -> Option<Delim> {
+/// How far the ends of a tall delimiter lie right of its middle: taller than a line, much taller
+/// than wide, drawn in one go.
+fn bend(f: &Feat, s: f64) -> Option<f64> {
     if f.closed.is_some() || f.h < TALL * s || f.h < 2.5 * f.w || f.len > 1.8 * f.h {
         return None;
     }
@@ -1093,10 +1094,16 @@ fn delimiter(f: &Feat, s: f64) -> Option<Delim> {
         return None;
     }
     let mid_x = mid.iter().sum::<f64>() / mid.len() as f64;
-    let bulge = (f.first()[0] + f.last()[0]) / 2.0 - mid_x;
-    Some(if bulge >= 0.08 * s {
+    Some((f.first()[0] + f.last()[0]) / 2.0 - mid_x)
+}
+
+/// Whether a stroke is a tall delimiter, and which. Its ends lie right of its middle (opening),
+/// left of it (closing) or on it.
+fn delimiter(f: &Feat, s: f64) -> Option<Delim> {
+    let bend = bend(f, s)?;
+    Some(if bend >= 0.08 * s {
         Delim::Open
-    } else if bulge <= -0.08 * s {
+    } else if bend <= -0.08 * s {
         Delim::Close
     } else {
         Delim::Bar
@@ -1107,7 +1114,10 @@ fn delimiter(f: &Feat, s: f64) -> Option<Delim> {
 /// column vector, the bars of a determinant. An opening bracket takes the nearest closing one of its
 /// height, a bar the nearest bar. Round and square brackets may be 8 S tall and 12 S apart (four
 /// rows, four columns); bars only 5 S and 8 S, since two long vertical lines are more often a
-/// drawing. Returns each pair with the glyphs it encloses.
+/// drawing or part of a table. Taller ones and those around three rows are the bars of a determinant
+/// only where the strokes leave little doubt ([`Between::determinant`]). A bar between two brackets
+/// is the line of an augmented matrix and none of its own pair. Returns each pair with the glyphs it
+/// encloses, from left to right.
 fn bracket_pairs(
     c: &Ctx<'_>,
     cands: &[usize],
@@ -1117,7 +1127,7 @@ fn bracket_pairs(
     let mut ds: Vec<(usize, Delim)> = cands
         .iter()
         .filter_map(|&fi| Some((fi, delimiter(&c.f[fi], s)?)))
-        .filter(|&(fi, d)| c.f[fi].h <= if d == Delim::Bar { 5.0 } else { 8.0 } * s)
+        .filter(|&(fi, _)| c.f[fi].h <= 8.0 * s)
         .collect();
     ds.sort_by(|a, b| {
         c.b(a.0)[0]
@@ -1125,10 +1135,26 @@ fn bracket_pairs(
             .then(c.f[a.0].id.cmp(&c.f[b.0].id))
     });
     let mut used = vec![false; ds.len()];
-    let mut out = Vec::new();
-    for i in 0..ds.len() {
+    let mut out: Vec<(usize, usize, Vec<usize>)> = Vec::new();
+    // The brackets first: what stands between them decides which bars are left to pair.
+    let of = |kind: Delim| (0..ds.len()).filter(|&i| ds[i].1 == kind).collect();
+    let order: [Vec<usize>; 2] = [of(Delim::Open), of(Delim::Bar)];
+    for i in order.concat() {
         let (l, kind) = ds[i];
-        if used[i] || kind == Delim::Close {
+        if used[i] {
+            continue;
+        }
+        let around = |x: usize| {
+            let at = cen(c.b(x));
+            out.iter().position(|(l, r, _)| {
+                let (lb, rb) = (c.b(*l), c.b(*r));
+                at[0] > lb[0] && at[0] < rb[2] && at[1] > lb[1] && at[1] < lb[3]
+            })
+        };
+        let rules = |x: usize| {
+            around(x).is_some_and(|k| c.f[x].h >= RULE * c.f[out[k].0].h.min(c.f[out[k].1].h))
+        };
+        if kind == Delim::Bar && rules(l) {
             continue;
         }
         let lb = c.b(l);
@@ -1142,6 +1168,9 @@ fn bracket_pairs(
             let (r, rk) = ds[j];
             let rb = c.b(r);
             if used[j] || rk != want || ov_y(lb, rb) < 0.75 * h(lb).max(h(rb)) {
+                continue;
+            }
+            if kind == Delim::Bar && (rules(r) || around(l) != around(r)) {
                 continue;
             }
             let gap = rb[0] - lb[2];
@@ -1175,13 +1204,149 @@ fn bracket_pairs(
             if !rows {
                 continue;
             }
+            let between = Between::new(c, l, r, &inside, &|_| false);
+            let tall = h(lb).max(h(rb)) > 5.0 * s;
+            if kind == Delim::Bar && (tall || between.grid.rows >= 3) {
+                let beside: Vec<B> = glyphs
+                    .iter()
+                    .filter(|&&g| g != l && g != r)
+                    .map(|&g| c.b(g))
+                    .filter(|&g| {
+                        let at = cen(g);
+                        at[1] > zone[1]
+                            && at[1] < zone[3]
+                            && ((g[2] <= lb[0] && lb[0] - g[2] <= 3.0 * s)
+                                || (g[0] >= rb[2] && g[0] - rb[2] <= 3.0 * s))
+                    })
+                    .collect();
+                let top = beside.iter().map(|g| g[1]).fold(f64::MAX, f64::min);
+                let bottom = beside.iter().map(|g| g[3]).fold(f64::MIN, f64::max);
+                if !between.determinant() || (tall && bottom - top > 2.2 * s) {
+                    continue;
+                }
+            }
             used[i] = true;
             used[j] = true;
             out.push((l, r, inside));
             break;
         }
     }
+    out.sort_by(|a, b| {
+        c.b(a.0)[0]
+            .total_cmp(&c.b(b.0)[0])
+            .then(c.f[a.0].id.cmp(&c.f[b.0].id))
+    });
     out
+}
+
+/// A bar between two brackets at least this share of their height is the line of an augmented
+/// matrix.
+const RULE: f64 = 0.7;
+
+/// What stands between a pair of tall delimiters.
+struct Between {
+    grid: Grid,
+    /// Its columns with clear space between them.
+    columns: usize,
+    /// A flat stroke runs across half of it or more: an arrow, the line of a table or a box.
+    crossed: bool,
+    /// A single fraction in brackets, which has writing above and below its bar but no rows.
+    fraction: bool,
+}
+
+impl Between {
+    /// `parts` says whether a stroke inside is a fraction bar: a fraction has writing above and
+    /// below it that is no row of its own, so the rows of a matrix with one are not counted.
+    fn new(
+        c: &Ctx<'_>,
+        l: usize,
+        r: usize,
+        inside: &[usize],
+        parts: &dyn Fn(usize) -> bool,
+    ) -> Between {
+        let s = c.s;
+        let (lb, rb) = (c.b(l), c.b(r));
+        let high = h(lb).min(h(rb));
+        let is_rule =
+            |g: usize| delimiter(&c.f[g], s) == Some(Delim::Bar) && h(c.b(g)) >= RULE * high;
+        let (rules, rest): (Vec<usize>, Vec<usize>) = inside.iter().partition(|&&g| is_rule(g));
+        let (flat, solid): (Vec<usize>, Vec<usize>) =
+            rest.iter().partition(|&&g| board::is_flat(c.b(g)));
+        let (entries, dots): (Vec<B>, Vec<B>) = solid
+            .iter()
+            .map(|&g| c.b(g))
+            .partition(|&x| w(x).max(h(x)) >= 0.35 * s);
+        let ruled = rules.iter().any(|&g| {
+            let b = c.b(g);
+            entries.iter().any(|&e| cen(e)[0] < b[0]) && entries.iter().any(|&e| cen(e)[0] > b[2])
+        });
+        // A flat stroke longer than a minus sign counts as the bar of a fraction too; a short one
+        // where another stroke starts is the top of a 7 or a 5 below another digit.
+        let top_of_a_digit = |g: usize| {
+            solid.iter().any(|&x| {
+                [c.f[x].first(), c.f[x].last()]
+                    .iter()
+                    .any(|&end| c.f[g].pts.iter().any(|&p| dist(p, end) <= 0.12 * s))
+            })
+        };
+        let bars: Vec<B> = flat
+            .iter()
+            .filter(|&&g| w(c.b(g)) >= 1.2 * s || (parts(g) && !top_of_a_digit(g)))
+            .map(|&g| c.b(g))
+            .collect();
+        // The rows are counted only where nothing but clear space lies between them, no dots of a
+        // general matrix either, and none is so high that two may have grown together. Entries are
+        // often written larger than the page.
+        let mut heights: Vec<f64> = entries.iter().map(|&e| h(e)).collect();
+        heights.sort_by(f64::total_cmp);
+        let own = heights.get(heights.len() / 2).copied().unwrap_or(s);
+        let unit = own.clamp(s, 1.5 * s);
+        let spans: Vec<[f64; 2]> = entries.iter().map(|e| [e[1], e[3]]).collect();
+        let bands = merge_intervals(&spans, 0.0);
+        let clear = bands.iter().all(|b| b[1] - b[0] <= 1.4 * unit)
+            && bands.windows(2).all(|p| p[1][0] - p[0][1] >= 0.3 * s);
+        let dotted = dots.iter().any(|&d| {
+            let y = cen(d)[1];
+            !bands
+                .iter()
+                .any(|b| y >= b[0] - 0.25 * s && y <= b[1] + 0.25 * s)
+        });
+        let spans: Vec<[f64; 2]> = entries.iter().map(|e| [e[0], e[2]]).collect();
+        let bends = [l, r].map(|g| bend(&c.f[g], s).unwrap_or(0.0).abs());
+        Between {
+            grid: Grid {
+                rows: match bands.len() {
+                    1 if clear => 1,
+                    n if clear && !dotted && bars.is_empty() => u8::try_from(n).unwrap_or(0),
+                    _ => 0,
+                },
+                bars: delimiter(&c.f[l], s) == Some(Delim::Bar),
+                brackets: bends.iter().all(|&b| b >= 0.2 * s),
+                ruled,
+            },
+            columns: merge_intervals(&spans, 0.5 * s).len(),
+            crossed: flat.iter().any(|&g| w(c.b(g)) >= 0.5 * (rb[0] - lb[2])),
+            fraction: bars.len() == 1
+                && entries.iter().all(|&e| {
+                    let (bar, x, y) = (bars[0], cen(e)[0], cen(bars[0])[1]);
+                    (x >= bar[0] - 0.3 * s && x <= bar[2] + 0.3 * s) || (e[1] < y && e[3] > y)
+                }),
+        }
+    }
+
+    /// Whether this is clearly a determinant of three rows or more: as many columns as rows, and
+    /// no line across or down between them. Lifelines with messages between them, a stack drawn as
+    /// a column of cells and a list between two lines are none.
+    fn determinant(&self) -> bool {
+        let rows = usize::from(self.grid.rows);
+        rows >= 3 && self.columns == rows && !self.grid.ruled && !self.crossed
+    }
+
+    /// Whether there are rows at all: one clear row (an index under a letter had passed for a
+    /// second one) and a single fraction in brackets are no matrix.
+    fn has_rows(&self) -> bool {
+        self.grid.rows != 1 && !self.fraction
+    }
 }
 
 /// Sorts every stroke of a band into one unit (`analyzeBand`).
@@ -1781,12 +1946,20 @@ pub fn analyze_band(feats: &mut [Feat], s: f64) -> BandResult {
     }
     let overlines: BTreeSet<usize> = overlines.iter().map(|(f, _)| *f).collect();
     bars.extend(overlines.iter().copied());
+    let grids = pairs
+        .iter()
+        .filter_map(|(l, r, inside)| {
+            let fraction = |g: usize| fraction_bars.contains(&g);
+            let between = Between::new(&c, *l, *r, inside, &fraction);
+            between.has_rows().then_some((*l, between.grid))
+        })
+        .collect();
     BandResult {
         units,
         bars,
         fraction_bars,
         overlines,
-        row_brackets: pairs.iter().map(|&(l, _, _)| l).collect(),
+        grids,
     }
 }
 

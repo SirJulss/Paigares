@@ -38,7 +38,7 @@ fn job(n: usize, r: &Recording) -> CropJob {
         model: spec.id().to_string(),
         prompt: spec.prompts.version,
         png: crop(&r.id),
-        rows: false,
+        rows: Default::default(),
     }
 }
 

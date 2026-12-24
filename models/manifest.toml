@@ -165,6 +165,42 @@ label = "This is a short label next to a drawing: a state name, an edge label or
 code = "This is one handwritten line of program code or pseudocode. Transcribe it exactly as plain text, keeping every symbol, bracket, operator and the indentation. Here: no LaTeX and no $ signs."
 rows = 'Transcribe this handwritten formula. Whatever it says, write out its symbols exactly. Write a matrix or a column vector between tall brackets as \begin{pmatrix} ... \end{pmatrix} (\begin{bmatrix} for square brackets, \begin{vmatrix} for straight bars), its rows separated by \\ and its entries by &.'
 
+# Version 4 (24 December 2026): version 3 with a task of its own for determinants (`bars`) and for
+# augmented matrices (`ruled`), which the segmentation tells apart by their strokes. Asked with
+# `rows` alone, which names all kinds, the reader gave a determinant the round brackets of a matrix
+# in 3 of 8 cases and lost the line of every augmented matrix (6 of 6). With these: 7 of 8 and 6 of
+# 6 exact (synthetic, two sizes, Q4_K_M). Everything else is version 3, byte for byte.
+[[prompts]]
+id = "paigares-matrices"
+version = 4
+image_first = false
+system_head = """
+You transcribe handwritten lecture notes of a computer science student from images.
+You copy exactly what is written; you never solve, complete, correct or translate anything."""
+system_rules = '''
+Rules:
+- Output only the transcription, on one line. No code fences, no quotes, no comments.
+- Words stay plain text.
+- Put every mathematical expression, formula, variable, set or symbol into $...$ as LaTeX, for example $q_0 \in Q$, $\frac{a}{b}$, $x \leq y$.
+- If the whole image is a formula, output only $...$ with the formula.
+- Copy spelling, capital letters and punctuation exactly as written. Numbers stay as written.
+- If nothing readable is written (a doodle or a shape), output exactly: NONE'''
+
+[prompts.lang]
+de = " The notes are mostly German: keep ä, ö, ü and ß."
+en = " The notes are mostly English."
+de_en = " The notes are mostly German: keep ä, ö, ü and ß."
+
+[prompts.task]
+line = "Transcribe this handwritten line. Whatever the line says, write out its words exactly."
+math = "Transcribe this handwritten line. Whatever the line says, write out its words exactly."
+cell = "This is one cell of a handwritten table. Transcribe it. A number or a word is plain text; a single variable letter is math, like $x$."
+label = "This is a short label next to a drawing: a state name, an edge label or an axis name. Transcribe it. State names and single letters are math, like $q_0$ or $a$."
+code = "This is one handwritten line of program code or pseudocode. Transcribe it exactly as plain text, keeping every symbol, bracket, operator and the indentation. Here: no LaTeX and no $ signs."
+rows = 'Transcribe this handwritten formula. Whatever it says, write out its symbols exactly. Write a matrix or a column vector between tall brackets as \begin{pmatrix} ... \end{pmatrix} (\begin{bmatrix} for square brackets, \begin{vmatrix} for straight bars), its rows separated by \\ and its entries by &.'
+bars = 'Transcribe this handwritten formula. Whatever it says, write out its symbols exactly. It has a determinant between straight bars. Write it as \begin{vmatrix} ... \end{vmatrix}, its rows separated by \\ and its entries by &.'
+ruled = 'Transcribe this handwritten formula. Whatever it says, write out its symbols exactly. Write the matrix with the line down between its columns as \left(\begin{array}{cc|c} ... \end{array}\right), its rows separated by \\ and its entries by &.'
+
 
 # Uni-MuMER's training prompt, verbatim (phxember/Uni-MuMER-Data): the image comes first and there
 # is no system message.
@@ -187,7 +223,7 @@ role = "reader"
 tier = "default"
 rank = 75
 projector = "qwen3-vl-2b-mmproj-q8"
-prompts = "paigares-rows"
+prompts = "paigares-matrices"
 few_shot_k = 0
 llama_args = ["--image-max-tokens", "1024"]
 file = "Qwen3VL-2B-Instruct-Q4_K_M.gguf"
@@ -204,7 +240,7 @@ role = "reader"
 tier = "fallback"
 rank = 80
 projector = "qwen3-vl-2b-mmproj-f16"
-prompts = "paigares-rows"
+prompts = "paigares-matrices"
 few_shot_k = 0
 llama_args = ["--image-max-tokens", "1024"]
 file = "Qwen3VL-2B-Instruct-Q8_0.gguf"
@@ -247,7 +283,7 @@ role = "reader"
 tier = "candidate"
 rank = 90
 projector = "qwen3.5-2b-mmproj"
-prompts = "paigares-rows"
+prompts = "paigares-matrices"
 few_shot_k = 0
 llama_args = ["--image-max-tokens", "1024"]
 file = "Qwen3.5-2B-Q8_0.gguf"
@@ -264,7 +300,7 @@ role = "reader"
 tier = "candidate"
 rank = 85
 projector = "qwen3.5-2b-mmproj"
-prompts = "paigares-rows"
+prompts = "paigares-matrices"
 few_shot_k = 0
 llama_args = ["--image-max-tokens", "1024"]
 file = "Qwen3.5-2B-Q4_K_M.gguf"
@@ -294,7 +330,7 @@ role = "reader"
 tier = "small"
 rank = 65
 projector = "qwen3.5-0.8b-mmproj"
-prompts = "paigares-rows"
+prompts = "paigares-matrices"
 few_shot_k = 0
 llama_args = ["--image-max-tokens", "1024"]
 file = "Qwen3.5-0.8B-Q4_K_M.gguf"
