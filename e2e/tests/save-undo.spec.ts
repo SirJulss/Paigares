@@ -483,6 +483,11 @@ for (const way of WAYS) {
     /** A saved first stroke, then the probe: what the screen and the core look like with it. */
     async function oneStroke(page: Page, cdp: CDPSession) {
       await newCourse(page);
+      // Off by default (UX-2FTAP).
+      if (way.touch)
+        await core(page, 'prefs.set', {
+          gestures: { two_finger_undo: true, barrel_erase: true },
+        });
       const stage = await stageOf(page);
       const [first, second] = [
         around(stage.left, stage.y + 250),

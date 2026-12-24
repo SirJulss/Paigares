@@ -174,7 +174,7 @@ mod tests {
         };
         prefs.pen.width = 90;
         prefs.highlighter.colour = paigares_model::enums::HighlighterId::Pink;
-        prefs.gestures.two_finger_undo = false;
+        prefs.gestures.two_finger_undo = true;
         write_prefs(&doc, &prefs).unwrap();
         doc.commit();
         let mut read = Prefs::default();
@@ -287,7 +287,7 @@ mod tests {
         // B saves later: under last-writer-wins its write would come out on top.
         let mut on_b = Prefs::default();
         read_prefs(&b, &mut on_b);
-        on_b.gestures.two_finger_undo = false;
+        on_b.gestures.two_finger_undo = true;
         write_prefs(&b, &on_b).unwrap();
         b.commit();
 
@@ -299,7 +299,7 @@ mod tests {
             let mut read = Prefs::default();
             read_prefs(doc, &mut read);
             assert_eq!(read.pen.ink, InkId::Red);
-            assert!(!read.gestures.two_finger_undo);
+            assert!(read.gestures.two_finger_undo);
         }
     }
 

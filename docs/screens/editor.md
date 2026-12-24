@@ -283,8 +283,8 @@ Vollbild hides Stift, Textmarker, Radierer, Lasso and "+" (`onPage` in `registry
 | Gesture | Action | Visible substitute |
 | --- | --- | --- |
 | Pinch, ctrl + wheel | zoom 0.25–6 | ⋮ › Vergrößern, Verkleinern |
-| Two-finger tap | Rückgängig | Rückgängig |
-| Three-finger tap | Wiederholen | Wiederholen |
+| Two-finger tap (off by default, Einstellungen › Gesten) | Rückgängig | Rückgängig |
+| Three-finger tap (with the same switch) | Wiederholen | Wiederholen |
 | Eraser end, barrel button | erase | Radierer |
 | Drag a selection, a placed image or a corner | move, scale | Auf Seite verschieben…, arrow keys |
 | Drop an image file onto a page (desktop) | insert there | "+" › Bild… |

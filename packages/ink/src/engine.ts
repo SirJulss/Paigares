@@ -439,7 +439,7 @@ export class InkEngine {
       hold: (column) => this.#penDown && this.#live.parked.some((p) => boxesMeet(p.column, column)),
     });
 
-    const gestures: Gestures = options.gestures ?? { two_finger_undo: true, barrel_erase: true };
+    const gestures: Gestures = options.gestures ?? { two_finger_undo: false, barrel_erase: true };
     this.#controller = new InputController(
       {
         fingerMode: options.fingerMode ?? 'auto',
