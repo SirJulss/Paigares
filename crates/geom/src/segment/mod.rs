@@ -95,6 +95,12 @@ pub fn block_size(boxes: &[Rect]) -> f64 {
     writing_size_of(&bs, fallback.max(4.0))
 }
 
+/// The largest side of a dot, in writing sizes.
+const DOT: f64 = 0.35;
+/// From this many dots in lines of dots alone on, they are a shading or a dotted line; fewer are
+/// an ellipsis or a colon, which the reader can read.
+const SHADING_MIN: usize = 8;
+
 /// Cuts the strokes of a page into blocks with the kernel `kernel`. This build has one kernel,
 /// [`KERNEL`]; for any other version it cuts nothing, so a device never writes blocks of a kernel
 /// it does not know. The blocks come top to bottom, then left to right.
@@ -169,6 +175,23 @@ pub fn segment(strokes: &[StrokeView<'_>], kernel: u16) -> Vec<Block> {
                 starts_paragraph: starts,
             });
         };
+        // Many dots and nothing else are a shading or a dotted line, not writing: one drawing
+        // per band, not a line per dot that the reader would be asked about one by one.
+        let dots = |line: &TextLine| {
+            let mut all = line.ids.iter().chain(&line.underlines);
+            all.all(|&fi| w(feats[fi].bx).max(h(feats[fi].bx)) <= DOT * s)
+        };
+        let mut shading: Vec<usize> = Vec::new();
+        for unit in &band.units {
+            if let Unit::Text(lines) = unit {
+                let lines = lines.iter().filter(|l| dots(l));
+                shading.extend(lines.flat_map(|l| l.ids.iter().chain(&l.underlines)));
+            }
+        }
+        if shading.len() < SHADING_MIN {
+            shading.clear();
+        }
+        push(BlockType::Sketch, &shading, true, &mut out);
         for unit in &band.units {
             match unit {
                 Unit::Drawing(local) => push(BlockType::Sketch, local, true, &mut out),
@@ -176,6 +199,9 @@ pub fn segment(strokes: &[StrokeView<'_>], kernel: u16) -> Vec<Block> {
                 Unit::Frame(f) => push(BlockType::Sketch, &[*f], true, &mut out),
                 Unit::Text(lines) => {
                     for line in lines {
+                        if !shading.is_empty() && dots(line) {
+                            continue;
+                        }
                         let kind = line_type(&feats, line, s, &band);
                         let mut local = line.ids.clone();
                         local.extend(line.underlines.iter().copied());

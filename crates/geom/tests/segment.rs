@@ -513,4 +513,50 @@ fn a_page_of_single_dots_is_cut_in_time() {
     let took = start.elapsed();
     assert_partition(&strokes, &blocks);
     assert!(took.as_secs() < 5, "2000 dots took {took:?}");
+    // A row of dots is one drawing: as lines of text each dot would go to the reader.
+    let dotted: Vec<&Block> = blocks.iter().filter(|b| b.bbox.y0 >= 540.0).collect();
+    assert_eq!(blocks.len() - dotted.len(), 12, "the lines of letters");
+    let drawn = |b: &&Block| b.block_type == BlockType::Sketch;
+    assert!(dotted.iter().all(drawn), "every dot is drawn, none is read");
+    assert!(dotted.len() <= 67, "{} drawings of dots", dotted.len());
+}
+
+/// An ellipsis on a line of its own is writing: too few dots for a shading.
+#[test]
+fn three_dots_stay_a_line() {
+    let mut strokes: Vec<Stroke> = Vec::new();
+    let mut add = |pts: Vec<P2>| {
+        let n = strokes.len() as u64 + 1;
+        strokes.push(Stroke { n, pts });
+    };
+    for col in 0..30 {
+        let x = 60.0 + f64::from(col) * 22.0;
+        let foot = P2 {
+            x: x + 12.0,
+            y: 52.0,
+        };
+        add(vec![
+            P2 { x, y: 52.0 },
+            P2 {
+                x: x + 6.0,
+                y: 40.0,
+            },
+            foot,
+        ]);
+    }
+    for i in 0..3 {
+        let x = 60.0 + f64::from(i) * 9.0;
+        add(vec![
+            P2 { x, y: 110.0 },
+            P2 {
+                x: x + 1.5,
+                y: 111.5,
+            },
+        ]);
+    }
+    let blocks = segment(&views(&strokes), KERNEL);
+    assert_partition(&strokes, &blocks);
+    let last = blocks.last().unwrap();
+    assert_eq!(last.strokes.len(), 3);
+    assert_ne!(last.block_type, BlockType::Sketch, "the reader is asked");
 }
