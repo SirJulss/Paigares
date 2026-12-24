@@ -14,11 +14,12 @@
   import PdfImportCard from './PdfImportCard.svelte';
   import ToastHost from './ToastHost.svelte';
 
-  let { locale }: { locale: Locale } = $props();
+  /** `toast`: false while a dialog says the same; the toast comes back after it. */
+  let { locale, toast = true }: { locale: Locale; toast?: boolean } = $props();
 </script>
 
 <div class="notices">
-  <ToastHost />
+  <ToastHost shown={toast} />
   <div class="cards">
     <PdfImportCard {locale} />
     <ExportCard {locale} />

@@ -3,6 +3,7 @@
 
 import { BackendError, type ApiError, type ReaderFailure, type ReaderStatus } from '@paigares/api';
 import { m } from '@paigares/i18n/messages';
+import { onAndroid } from './connect';
 import { formatBytes } from './format';
 import type { Locale } from './locale';
 
@@ -55,8 +56,17 @@ export function modelErrorText(error: ApiError, locale: Locale): string {
  * are values of the messages and not words in them: in the UI's own words a server is always the
  * home server (glossary).
  */
-const program = 'llama-server';
+export const READER_PROGRAM = 'llama-server';
+const program = READER_PROGRAM;
 const variable = 'PAIGARES_LLAMA_SERVER';
+
+/**
+ * This device cannot read at all: it lacks the model or its program, and nobody can install them
+ * here. Its reader says `no_model` like a new desktop's, but there is nothing to offer.
+ */
+export function cannotReadHere(reader: ReaderStatus | undefined): boolean {
+  return onAndroid() && ['no_model', 'no_runtime', 'failing'].includes(reader?.state ?? '');
+}
 
 /**
  * The model is there, but the program that runs it is missing or keeps failing: what is wrong and
@@ -66,7 +76,7 @@ export function readerProblemText(
   reader: Extract<ReaderStatus, { state: 'no_runtime' | 'failing' }>,
 ): string {
   if (reader.state === 'no_runtime') return m.reader_no_runtime({ program, variable });
-  return m.reader_failing({ program, reason: failureText(reader.reason) });
+  return m.reader_failing({ reason: failureText(reader.reason) });
 }
 
 function failureText(reason: ReaderFailure): string {

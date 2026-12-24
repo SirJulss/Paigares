@@ -6,6 +6,11 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { mockOf } from './editor-probe';
 
+/** The WebView of the Android app, as its user agent names it. */
+const ANDROID =
+  'Mozilla/5.0 (Linux; Android 16; Tablet) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 ' +
+  'Chrome/143.0.0.0 Safari/537.36';
+
 /** Collects console errors and uncaught exceptions. */
 function watchErrors(page: Page) {
   const errors: string[] = [];
@@ -424,13 +429,14 @@ test.describe('Einstellungen, Handschrift lesen', () => {
   }) => {
     await page.goto('/?mock=no-runtime#/settings');
     await expect(line(page)).toHaveText(
-      'Zum Lesen fehlt das Programm llama-server. Installiere es im PATH, dann findet Paigares es ' +
-        'von selbst. Oder starte Paigares mit PAIGARES_LLAMA_SERVER und dem Pfad dazu.',
+      'Zum Lesen deiner Handschrift fehlt das Programm llama-server. Installiere es im PATH, dann ' +
+        'findet Paigares es von selbst. Oder starte Paigares mit PAIGARES_LLAMA_SERVER und dem ' +
+        'Pfad dazu.',
     );
     await group(page).getByRole('radio', { name: 'Aus' }).click();
     await expect(line(page)).toHaveText('Deine Handschrift wird nicht gelesen.');
     await group(page).getByRole('radio', { name: 'Automatisch' }).click();
-    await expect(line(page)).toContainText('Zum Lesen fehlt das Programm llama-server.');
+    await expect(line(page)).toContainText('fehlt das Programm llama-server.');
     // Installed in a terminal: back in the window, the line asks the core, which looks again.
     await page.evaluate((mock) => {
       type Call = (op: string, args: object) => Promise<unknown>;
@@ -444,12 +450,36 @@ test.describe('Einstellungen, Handschrift lesen', () => {
     await expect(line(page)).toHaveText('Dieses Gerät liest deine Handschrift.');
   });
 
-  test('says that the program that reads keeps failing, and how', async ({ page }) => {
+  test('says that the program that reads keeps failing, and how, and tries again', async ({
+    page,
+  }) => {
     await page.goto('/?mock=reader-failing#/settings');
     await expect(line(page)).toHaveText(
-      'Das Programm zum Lesen funktioniert nicht: llama-server endet mit Code 127. Prüfe ' +
-        'llama-server oder installiere es neu. Beim nächsten Start versucht Paigares es wieder.',
+      'Deine Handschrift wird nicht gelesen: Das Programm llama-server endet mit Code 127. Prüfe ' +
+        'es oder installiere es neu.',
     );
+    const again = page.locator('.reader-row').getByRole('button', { name: 'Erneut versuchen' });
+    await again.press('Enter');
+    await expect(line(page)).toHaveText('Dieses Gerät liest deine Handschrift.');
+    await expect(again).toHaveCount(0);
+    // The button is gone; the keyboard stays at the choice it belongs to.
+    await expect(page.locator('#reading')).toBeFocused();
+  });
+
+  test.describe('on Android', () => {
+    test.use({ userAgent: ANDROID });
+
+    for (const scenario of ['no-model', 'no-runtime', 'reader-failing']) {
+      test(`says that the ink is not read here, and asks for nothing (${scenario})`, async ({
+        page,
+      }) => {
+        await page.goto(`/?mock=${scenario}#/settings`);
+        await expect(line(page)).toHaveText(
+          'Deine Handschrift wird auf diesem Gerät nicht gelesen. Die Tinte bleibt, wie sie ist.',
+        );
+        await expect(page.locator('[data-action="reader.retry"]')).toHaveCount(0);
+      });
+    }
   });
 
   test('can take the focus when another screen leads to it', async ({ page }) => {

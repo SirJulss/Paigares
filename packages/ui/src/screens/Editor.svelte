@@ -151,7 +151,7 @@
   let pages: Pages | undefined = $state.raw();
   /** The pictures of this editor's slides; their PDFs close with the editor. */
   /** Why the PDF of a slide is not on this device, by blob; empty when every file is here. */
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping; `slideNote` is what is rendered
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- bookkeeping; `slideNotes` is what is rendered
   const slideWaits = new Map<string, SlideWait>();
   const slides = slidePictures(undefined, undefined, (blob, why) => {
     if (slideWaits.get(blob) === why) return;
@@ -162,8 +162,17 @@
       if (alive) placeSlideNote();
     });
   });
-  /** The note on the page in view whose slide waits for its file: where, and why. */
-  let slideNote: { x: number; y: number; width: number; why: SlideWait } | undefined = $state();
+  /** The slides in view that wait for their file: the part of each on screen, why, and where the
+      whole slide lies from there. */
+  let slideNotes: {
+    page: DocId;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    why: SlideWait;
+    slide: { x: number; y: number; width: number; height: number };
+  }[] = $state.raw([]);
   /** The empty page after the last one on A4 paper; it becomes real with its first stroke. */
   let extraPage: DocId = left?.extraPage ?? app.ids.next();
   let failed = $state(false);
@@ -417,29 +426,29 @@
   }
 
   /**
-   * The page in view shows a slide whose PDF is not on this device: a note in the middle of the
-   * slide's place says why, in place of blank paper. Nothing while every file is here.
+   * Every slide in view whose PDF is not on this device has a note that says why, in place of
+   * blank paper: in the middle of its part on screen. None while every file is here.
    */
   function placeSlideNote() {
-    if (slideWaits.size === 0) {
-      if (slideNote) slideNote = undefined;
+    const box = slideWaits.size > 0 ? host?.getBoundingClientRect() : undefined;
+    if (!box) {
+      if (slideNotes.length > 0) slideNotes = [];
       return;
     }
-    const bg = pages?.pages.find((p) => p.id === current)?.background;
-    const why = bg ? slideWaits.get(bg.blob) : undefined;
-    const box = host?.getBoundingClientRect();
-    const r = bg && why && box && current ? engine?.screenRect(current, bg.rect) : undefined;
-    if (!r || !box || !why) {
-      slideNote = undefined;
-      return;
+    const notes: typeof slideNotes = [];
+    for (const { id, background } of pages?.pages ?? []) {
+      const why = background ? slideWaits.get(background.blob) : undefined;
+      const r = background && why ? engine?.screenRect(id, background.rect) : undefined;
+      if (!r || !why) continue;
+      const x = Math.max(box.left, box.x + r.x);
+      const y = Math.max(box.top, box.y + r.y);
+      const width = Math.min(box.right, box.x + r.x + r.width) - x;
+      const height = Math.min(box.bottom, box.y + r.y + r.height) - y;
+      if (width <= 0 || height <= 0) continue;
+      const slide = { x: box.x + r.x - x, y: box.y + r.y - y, width: r.width, height: r.height };
+      notes.push({ page: id, x, y, width, height, why, slide });
     }
-    // The middle of the part of the slide that is on screen.
-    const top = Math.max(box.top, box.y + r.y);
-    const bottom = Math.min(box.bottom, box.y + r.y + r.height);
-    slideNote =
-      bottom > top
-        ? { x: box.x + r.x + r.width / 2, y: (top + bottom) / 2, width: r.width, why }
-        : undefined;
+    slideNotes = notes;
   }
 
   function slideNoteText(why: SlideWait): string {
@@ -998,7 +1007,7 @@
     followDesk(view);
     followPaper(view);
     if (marked) placeMark();
-    if (slideWaits.size > 0 || slideNote) placeSlideNote();
+    if (slideWaits.size > 0 || slideNotes.length > 0) placeSlideNote();
     // A new layout reports the view too. The indicator is for scrolling and zooming only.
     const key = viewKey(view);
     if (key === lastView) return;
@@ -1844,19 +1853,34 @@
       {ready ? placeName(restedOn) : ''}
     </p>
     <p class="visually-hidden" aria-live="polite">{zoomSaid}</p>
+    <p class="visually-hidden" role="status">
+      {slideNotes[0] ? slideNoteText(slideNotes[0].why) : ''}
+    </p>
   {/if}
 
-  {#if slideNote && ready && !pageCovered}
-    <!-- The slide of this page waits for its PDF (ADR-0051): said on the page, not as an error. -->
-    <p
-      class="slide-note"
-      role="status"
-      style:left="{slideNote.x}px"
-      style:top="{slideNote.y}px"
-      style:--slide-width="{slideNote.width}px"
-    >
-      {slideNoteText(slideNote.why)}
-    </p>
+  {#if ready && !pageCovered}
+    <!-- The slides that wait for their PDF (ADR-0051): said on the page, not as an error. A
+         screen reader has it once, in the status above. -->
+    {#each slideNotes as note (note.page)}
+      <div
+        class="slide-place"
+        data-paper="light"
+        aria-hidden="true"
+        style:left="{note.x}px"
+        style:top="{note.y}px"
+        style:width="{note.width}px"
+        style:height="{note.height}px"
+      >
+        <span
+          class="slide-edge"
+          style:left="{note.slide.x}px"
+          style:top="{note.slide.y}px"
+          style:width="{note.slide.width}px"
+          style:height="{note.slide.height}px"
+        ></span>
+        <p class="slide-note">{slideNoteText(note.why)}</p>
+      </div>
+    {/each}
   {/if}
 
   {#if marked && markRect && !pageCovered}
@@ -2371,28 +2395,38 @@
     background: var(--pressed-overlay);
   }
 
-  /* The transient page indicator in the page's trailing top corner, inside the page's edges
-     wherever the page sits (the desk around it comes from the engine), with tabular figures
-     (UX-TNUM). */
-  /* The note of a slide that waits for its file: the page indicator's chip, in the middle of
-     the slide's place. It lets the pen through. */
-  .slide-note {
+  /* A slide that waits for its file: its part on screen, with a note in the middle. It lets the
+     pen through. Over the page and under the bar: on phones the page comes after it in the
+     grid's order and would cover it at the level of the flow. */
+  .slide-place {
     position: fixed;
-    z-index: var(--z-flow);
-    transform: translate(-50%, -50%);
-    box-sizing: border-box;
-    max-width: min(calc(var(--slide-width) - var(--space-24)), 32rem);
-    border-radius: var(--radius-control);
-    padding: var(--space-8) var(--space-12);
-    background: var(--surface-raised);
-    color: var(--text);
-    font: var(--type-secondary);
-    text-align: center;
-    text-wrap: pretty;
-    box-shadow: var(--shadow-2);
+    z-index: calc(var(--z-sticky) - 1);
+    display: grid;
+    place-content: safe center;
+    overflow: hidden;
+    padding-inline: var(--space-12);
     pointer-events: none;
   }
 
+  /* Where the slide will lie: the hairline the engine draws around such paper, nothing in it. */
+  .slide-edge {
+    position: absolute;
+    border: 1px solid var(--rule-margin);
+  }
+
+  /* Printed on the paper, in its tones (light under slides, in every theme) and without a
+     ground: what is written there stays in sight. */
+  .slide-note {
+    max-width: 32rem;
+    color: var(--ink-grey);
+    font: var(--type-secondary);
+    text-align: center;
+    text-wrap: pretty;
+  }
+
+  /* The transient page indicator in the page's trailing top corner, inside the page's edges
+     wherever the page sits (the desk around it comes from the engine), with tabular figures
+     (UX-TNUM). */
   .indicator {
     position: fixed;
     top: calc(var(--bar-top) + var(--desk-top, 0px) + var(--space-12));

@@ -151,7 +151,8 @@
 {/key}
 
 <DropHint />
-<Notices {locale} />
+<!-- The question below says itself what is not saved. -->
+<Notices {locale} toast={closing.unsaved === 0} />
 
 {#if closing.unsaved > 0}
   <ConfirmDialog
@@ -159,6 +160,7 @@
     body={m.close_unsaved_body()}
     confirm={m.close_unsaved_confirm()}
     cancel={m.close_unsaved_stay()}
+    stay
     onconfirm={() => closing.anyway()}
     onclose={() => closing.stay()}
   />

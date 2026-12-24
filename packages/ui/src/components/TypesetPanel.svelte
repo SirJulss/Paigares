@@ -59,7 +59,13 @@
   import { placeOf, type ActionContext } from '../actions/types';
   import { app } from '../lib/app.svelte';
   import { drafts } from '../lib/drafts.svelte';
-  import { errorText, modelErrorText, readerProblemText } from '../lib/errors';
+  import {
+    cannotReadHere,
+    errorText,
+    modelErrorText,
+    READER_PROGRAM,
+    readerProblemText,
+  } from '../lib/errors';
   import { formatBytes, formatDate, sectionName } from '../lib/format';
   import type { Locale } from '../lib/locale';
   import { offeredAlts } from '../lib/render-tex';
@@ -86,6 +92,7 @@
     type Crop,
   } from '../lib/typeset';
   import Button from './Button.svelte';
+  import Icon from './Icon.svelte';
   import IconButton from './IconButton.svelte';
   import Menu, { type MenuItem } from './Menu.svelte';
   import TypesetBlock from './TypesetBlock.svelte';
@@ -1003,9 +1010,12 @@
     text: string;
     action?: string;
     label?: string;
+    /** Something is broken or missing, and the person can mend it: a warning, not a note. */
+    problem?: boolean;
   }
 
   const readerRow = $derived.by((): ReaderRow | undefined => {
+    if (cannotReadHere(reader)) return { text: m.reader_not_here() };
     switch (reader?.state) {
       case 'off':
         return { text: m.typeset_no_reader(), action: 'typeset.settings' };
@@ -1034,9 +1044,9 @@
       // Nothing to press: the panel looks for the program when it opens and when the person comes
       // back to the window.
       case 'no_runtime':
-        return { text: readerProblemText(reader) };
+        return { text: readerProblemText(reader), problem: true };
       case 'failing':
-        return { text: readerProblemText(reader), action: 'reader.retry' };
+        return { text: readerProblemText(reader), problem: true, action: 'reader.retry' };
       case 'offline':
         return { text: m.typeset_server_offline() };
       default:
@@ -1167,11 +1177,19 @@
   {#if readerRow}
     <div
       bind:this={row}
-      class="status"
+      class={['status', { problem: readerRow.problem }]}
       role="status"
       aria-live={reader?.state === 'downloading' ? 'off' : undefined}
     >
-      <p>{readerRow.text}</p>
+      {#if readerRow.problem}
+        <span class="sign"><Icon name="triangle-alert" size="menu" /></span>
+      {/if}
+      <p>
+        <!-- The program's name stays in one piece. -->
+        {#each readerRow.text.split(READER_PROGRAM) as part, i (i)}
+          {#if i > 0}<span class="whole">{READER_PROGRAM}</span>{/if}{part}
+        {/each}
+      </p>
       {#if manual && readerRow.action === 'reader.copyCommand'}<code>{manual}</code>{/if}
       {#if readerRow.action}
         {@const action = actionById(readerRow.action)}
@@ -1372,6 +1390,32 @@
     font: var(--type-secondary);
   }
 
+  /* Something the person can mend: the warning fill and sign, the text in the text colour. The
+     button stands beside the text where there is room for both. */
+  .status.problem {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-8) var(--space-12);
+    align-items: center;
+    background: var(--warning-soft);
+  }
+
+  .problem .sign {
+    display: inline-flex;
+    align-self: flex-start;
+    color: var(--warning);
+  }
+
+  .problem p {
+    flex: 1 1 calc(var(--space-64) * 4);
+    max-width: 65ch;
+    text-wrap: pretty;
+  }
+
+  .whole {
+    white-space: nowrap;
+  }
+
   /* The command wraps inside the row and can be selected, to take it into a terminal. */
   .status code {
     max-width: 100%;
@@ -1434,6 +1478,8 @@
 
   .blocks {
     display: grid;
+    /* Never wider than the column: a strip of ink is scaled down to it. */
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-4);
     margin: 0;
     padding: 0;

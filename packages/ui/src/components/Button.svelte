@@ -1,5 +1,6 @@
 <!--
   Button (ux-design §8.13): primary, secondary, danger, ghost or link. One primary per area;
+  `quiet` takes the fill from a danger button that stands beside a safer way (as in a menu);
   labels are verb and object. The hit area is --size-target: 48 px with touch or pen, 40 px with
   a mouse only. State changes are instant: only transform and opacity may animate, and nothing
   here needs to.
@@ -10,6 +11,8 @@
 
   interface Props extends HTMLButtonAttributes {
     variant?: 'primary' | 'secondary' | 'danger' | 'ghost' | 'link';
+    /** A danger button without its fill, where the way back is the stronger one. */
+    quiet?: boolean;
     ref?: HTMLButtonElement | undefined;
     children: Snippet;
   }
@@ -17,13 +20,14 @@
   let {
     variant = 'secondary',
     type = 'button',
+    quiet = false,
     ref = $bindable(),
     children,
     ...rest
   }: Props = $props();
 </script>
 
-<button bind:this={ref} {...rest} {type} class={['button', variant, rest.class]}>
+<button bind:this={ref} {...rest} {type} class={['button', variant, { quiet }, rest.class]}>
   {@render children()}
 </button>
 
@@ -61,6 +65,12 @@
     color: var(--text-on-danger);
   }
 
+  .danger.quiet {
+    border-color: var(--border-strong);
+    background: none;
+    color: var(--danger);
+  }
+
   .ghost {
     color: var(--link);
   }
@@ -95,6 +105,7 @@
     }
 
     .secondary:hover,
+    .danger.quiet:hover,
     .ghost:hover {
       background: var(--hover-overlay);
     }
@@ -110,6 +121,7 @@
   }
 
   .secondary:active,
+  .danger.quiet:active,
   .ghost:active {
     background: var(--pressed-overlay);
   }

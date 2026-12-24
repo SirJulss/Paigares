@@ -74,12 +74,18 @@ test('a stroke that cannot be saved is given up only by a press on Trotzdem schl
   expect(await pressClose(page)).toBe(false);
   await expect(dialog).toBeVisible();
   await expect(stay).toBeFocused();
+  // Beauty round of 24 December 2026: the way that loses nothing is the filled button, and what
+  // the toast says about the same ink is not said twice.
+  await expect(stay).toHaveClass(/primary/);
+  await expect(dialog).toContainText('Schreibst du weiter, bleibt das Fenster offen.');
+  await expect(page.locator('.toast')).toHaveCount(0);
   const axe = await new AxeBuilder({ page }).include('dialog').analyze();
   expect(axe.violations).toEqual([]);
 
   // Escape and the first button keep the window, and the person writes on.
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
+  await expect(page.locator('.toast')).toContainText('noch nicht gespeichert');
   await write(page, 450);
   expect(await pressClose(page)).toBe(false);
   const two = page.getByRole('alertdialog', {

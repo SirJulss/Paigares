@@ -17,6 +17,11 @@ import {
 } from './editor-probe';
 import { blocksOf, openLectureToCheck, openPanel, panelOf, toCheckOf } from './typeset-probe';
 
+/** The WebView of the Android app, as its user agent names it. */
+const ANDROID =
+  'Mozilla/5.0 (Linux; Android 16; Tablet) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 ' +
+  'Chrome/143.0.0.0 Safari/537.36';
+
 test.use({ locale: 'de-DE', viewport: { width: 1280, height: 800 } });
 
 interface Mock {
@@ -1041,8 +1046,9 @@ test.describe('the reader and the states (criterion 12)', () => {
     await openPanel(page);
     const row = panelOf(page).locator('[role="status"]');
     await expect(row).toHaveText(
-      'Zum Lesen fehlt das Programm llama-server. Installiere es im PATH, dann findet Paigares es ' +
-        'von selbst. Oder starte Paigares mit PAIGARES_LLAMA_SERVER und dem Pfad dazu.',
+      'Zum Lesen deiner Handschrift fehlt das Programm llama-server. Installiere es im PATH, dann ' +
+        'findet Paigares es von selbst. Oder starte Paigares mit PAIGARES_LLAMA_SERVER und dem ' +
+        'Pfad dazu.',
     );
     await expect(row.getByRole('button')).toHaveCount(0);
     await expect(panelOf(page).locator('li[data-status="unread"] canvas').first()).toBeVisible();
@@ -1057,9 +1063,11 @@ test.describe('the reader and the states (criterion 12)', () => {
     await openPanel(page);
     const row = panelOf(page).locator('[role="status"]');
     await expect(row.locator('p')).toHaveText(
-      'Das Programm zum Lesen funktioniert nicht: llama-server endet mit Code 127. Prüfe ' +
-        'llama-server oder installiere es neu. Beim nächsten Start versucht Paigares es wieder.',
+      'Deine Handschrift wird nicht gelesen: Das Programm llama-server endet mit Code 127. Prüfe ' +
+        'es oder installiere es neu.',
     );
+    // Beauty round of 24 December 2026: the program's name never breaks over a line.
+    expect(await row.locator('.whole').evaluate((el) => el.getClientRects().length)).toBe(1);
     await expect(panelOf(page).locator('li[data-status="unread"] canvas').first()).toBeVisible();
     await row.getByRole('button', { name: 'Erneut versuchen' }).click();
     await expect(row).toHaveCount(0);
@@ -1067,6 +1075,58 @@ test.describe('the reader and the states (criterion 12)', () => {
     await expect(panelOf(page)).toBeFocused();
     await expect(panelOf(page).locator('li[data-status="unread"]')).toHaveCount(0);
   });
+
+  // Beauty round of 24 December 2026: nobody installs a program on a PATH there, and the core
+  // cannot load the model (`find_curl` in crates/recognize), so there is nothing to press.
+  test.describe('on Android', () => {
+    test.use({ userAgent: ANDROID });
+
+    for (const scenario of ['no-model', 'no-runtime', 'reader-failing']) {
+      test(`the ink is not read here, and nothing is asked for (${scenario})`, async ({ page }) => {
+        await openLectureToCheck(page, `mock=${scenario}`);
+        await openPanel(page);
+        const row = panelOf(page).locator('[role="status"]');
+        await expect(row).toHaveText(
+          'Deine Handschrift wird auf diesem Gerät nicht gelesen. Die Tinte bleibt, wie sie ist.',
+        );
+        await expect(row.getByRole('button')).toHaveCount(0);
+      });
+    }
+  });
+
+  // The same round: on phones and beside the page at 1280 px, strips of ink ran out of the panel.
+  for (const [width, height] of [
+    [412, 915],
+    [1280, 800],
+  ] as const) {
+    test(`no strip of ink is wider than its column at ${width} px`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await openLectureToCheck(page, 'mock=no-runtime');
+      await openPanel(page);
+      await expect(panelOf(page).locator('li canvas.crop').first()).toBeVisible();
+      const seen = await panelOf(page)
+        .locator('.scroll')
+        .evaluate((scroll) => {
+          const { left } = scroll.getBoundingClientRect();
+          return {
+            runsOut: scroll.scrollWidth - scroll.clientWidth,
+            strips: [...scroll.querySelectorAll('canvas.crop')].map((el) => {
+              const box = el.getBoundingClientRect();
+              return {
+                before: box.left - left,
+                after: left + scroll.clientWidth - box.right,
+              };
+            }),
+          };
+        });
+      expect(seen.runsOut).toBe(0);
+      expect(seen.strips.length).toBeGreaterThan(3);
+      for (const strip of seen.strips) {
+        // The room at the end is at least the room at the start.
+        expect(strip.after).toBeGreaterThanOrEqual(strip.before - 1);
+      }
+    });
+  }
 
   test('the home server offline: a row without a button', async ({ page }) => {
     await openLectureToCheck(page, 'mock=reader-offline');
