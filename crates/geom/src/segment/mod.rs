@@ -1,7 +1,9 @@
 //! Segmentation: the strokes of a page cut into blocks (plan "Erkennung, Satz und Export" step 1,
 //! architecture §4.5 and §8, ADR-0014).
 //!
-//! 1. **Writing size** S: the median glyph height of the page; every threshold is a multiple of S.
+//! 1. **Writing size** S: the height of a capital or a digit of the page, 1.6 times the height of
+//!    its small letters (or, where there are none, of the capitals themselves); every threshold is
+//!    a multiple of S, so the same writing is cut the same at any size.
 //! 2. **Bands:** the strokes are cut at blank vertical gaps of 1.5 S; a block never spans two
 //!    bands.
 //! 3. **Units** per band, by the rules of 0.3's `analysis.js` ([`analysis`]): tables, graphs,
@@ -61,16 +63,17 @@ pub struct Block {
     pub starts_paragraph: bool,
 }
 
-/// The writing size of a page: the median glyph height in page units, from the boxes of its
-/// strokes in writing order, rounded to an even number; 30 for a page with too little writing.
+/// The writing size of a page: the height of a capital or a digit in page units, from the boxes
+/// of its strokes in writing order, rounded to an even number; 30 for a page with too little
+/// writing.
 pub fn writing_size(boxes: &[Rect]) -> f64 {
     let bs: Vec<B> = boxes.iter().map(|r| [r.x0, r.y0, r.x1, r.y1]).collect();
     even_size(&bs)
 }
 
 fn even_size(boxes: &[B]) -> f64 {
-    let s = libm::floor(writing_size_of(boxes, 30.0) / 2.0 + 0.5) * 2.0;
-    if s > 0.0 { s } else { 30.0 }
+    let s = analysis::page_size_of(boxes).unwrap_or(30.0);
+    libm::floor(s / 2.0 + 0.5) * 2.0
 }
 
 /// The writing size of a single line or block, as the crops scale by it: the same rules, not
@@ -232,7 +235,8 @@ fn formula(feats: &[Feat], line: &TextLine, s: f64, band: &BandResult) -> bool {
     marks >= 1 && (glyphs.len() <= 12 || marks * 6 >= glyphs.len())
 }
 
-/// Equals signs: two flat strokes about a glyph wide, one above the other.
+/// Equals signs: two flat strokes about a glyph wide, one above the other, with nothing between
+/// them (the bars of a Z or a z have their stroke between them).
 fn equals_signs(boxes: &[B], s: f64) -> usize {
     let flat: Vec<B> = boxes
         .iter()
@@ -251,7 +255,11 @@ fn equals_signs(boxes: &[B], s: f64) -> usize {
             }
             let (a, b) = (flat[i], flat[j]);
             let dy = (cen(a)[1] - cen(b)[1]).abs();
-            if (0.1 * s..=0.8 * s).contains(&dy) && ov_x(a, b) >= 0.6 * w(a).min(w(b)) {
+            let mid = (cen(a)[1] + cen(b)[1]) / 2.0;
+            let between = boxes.iter().any(|&k| {
+                k[1] < mid && k[3] > mid && ov_x(k, a).min(ov_x(k, b)) >= 0.3 * w(a).min(w(b))
+            });
+            if (0.1 * s..=0.8 * s).contains(&dy) && ov_x(a, b) >= 0.6 * w(a).min(w(b)) && !between {
                 used[i] = true;
                 used[j] = true;
                 n += 1;

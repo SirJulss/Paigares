@@ -41,7 +41,12 @@ pub use region::{Lang, RegionHash, RegionKind, RegionMember, region_hash};
 /// 2: a formula is one block (fractions after "Z =", small fractions, matrices and column
 /// vectors, overlines, the limits of a sum), a dot stays with its line, and a formula is no
 /// heading for its size alone.
-pub const KERNEL: u16 = 2;
+///
+/// 3: the writing size is the height of a capital at any size of writing (it was the median
+/// glyph, at least 20 units), and a stroke goes to the line whose letters it stands among, by the
+/// line's baseline near the stroke: lines closer than their letters are tall stay lines of their
+/// own.
+pub const KERNEL: u16 = 3;
 
 /// The crop policy in the region hash: how a region's image is cut for the model. It changes when
 /// a crop of the same strokes can look different to the model.
