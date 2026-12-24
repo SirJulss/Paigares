@@ -84,6 +84,7 @@
   import PenEditor from '../components/PenEditor.svelte';
   import Popover from '../components/Popover.svelte';
   import { app } from '../lib/app.svelte';
+  import { onAndroid } from '../lib/connect';
   import { errorText } from '../lib/errors';
   import { InkSaver } from '../lib/ink-saver';
   import { leaveInk, leftInk } from '../lib/left-ink';
@@ -1235,6 +1236,8 @@
           ids: app.ids,
           // The slides under the ink, drawn by pdf.js in the window's idle time.
           backdrops: slides.source,
+          // Phones have less memory to spare for tiles (budget row 8).
+          ...(onAndroid() ? { tileBudget: 48 * 1024 * 1024 } : {}),
           ...(source ? { source } : {}),
           ...(p
             ? {

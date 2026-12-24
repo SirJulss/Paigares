@@ -142,7 +142,7 @@ export interface EngineOptions {
   theme: InkTheme;
   /** The paper of the course. Default: Kariert 5 mm on A4. */
   paper?: Paper;
-  /** Bytes the tiles may use. Default 48 MiB (desktop); pass 24 MiB on phones. */
+  /** Bytes the tiles may use. Default 96 MiB (desktop); pass 48 MiB on phones. */
   tileBudget?: number;
   /** `handedness` of the preferences. Default right. */
   handedness?: Handedness;

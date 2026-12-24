@@ -8,8 +8,8 @@
 // the paper shows there until its tiles come. 100 % means that nothing the person saw before
 // the zoom left the screen before its sharp replacement was there.
 //
-// The byte budget is the engine's own (`DEFAULT_TILE_BUDGET`, 48 MiB, which the app uses on
-// every device) and the 24 MiB the README names for phones. The budget is what the layer keeps
+// The byte budget is the engine's own (`DEFAULT_TILE_BUDGET`, 96 MiB), the 48 MiB the app gives
+// phones, and half of that. The budget is what the layer keeps
 // once a zoom has settled; while the tiles of a zoom are painted it holds, on top of the
 // budget, at most the tiles of the old zoom that are on the screen.
 
@@ -75,7 +75,7 @@ interface Screen {
 
 const MIB = 1024 * 1024;
 const SCREENS: Screen[] = [
-  { name: '1920x1080 @2x, 48 MiB', w: 1920, h: 1080, dpr: 2, budget: DEFAULT_TILE_BUDGET },
+  { name: '1920x1080 @2x, 96 MiB', w: 1920, h: 1080, dpr: 2, budget: DEFAULT_TILE_BUDGET },
   { name: 'a phone, 412x915 @2.625x, 48 MiB', w: 412, h: 915, dpr: 2.625, budget: 48 * MIB },
   { name: 'a phone, 412x915 @2.625x, 24 MiB', w: 412, h: 915, dpr: 2.625, budget: 24 * MIB },
 ];
@@ -92,7 +92,10 @@ function setup(screen: Screen) {
   const at = (zoom: number) => ({ x: (PAGE_WIDTH - w / scaleOf(zoom)) / 2, y: top, zoom });
   layer.setView(at(fit));
   layer.setViewport(w, h, dpr, COLUMN);
-  const tiles = () => stage.children.filter((c) => c !== (layer.units as unknown as FakeElement));
+  const others = [layer.units, layer.underlay] as unknown as FakeElement[];
+  /** The sharp tiles; the coarse picture lies in its own element. */
+  const tiles = () => stage.children.filter((c) => !others.includes(c));
+  const coarse = () => (layer.underlay as unknown as FakeElement).children;
   /** The jobs sent since the last call, without the ones cancelled since. */
   const waiting = (): PaintJob[] => {
     const jobs = new Map<string, PaintJob>();
@@ -152,7 +155,21 @@ function setup(screen: Screen) {
   const bytes = () => layer.stats().bytes;
   /** The tiles of the scale on screen that meet the screen: what a zoom must not take away. */
   const onScreen = () => tiles().filter((t) => t.style['visibility'] !== 'hidden').length;
-  return { stage, layer, fit, at, tiles, waiting, deliver, paintAll, seen, cover, bytes, onScreen };
+  return {
+    stage,
+    layer,
+    fit,
+    at,
+    tiles,
+    coarse,
+    waiting,
+    deliver,
+    paintAll,
+    seen,
+    cover,
+    bytes,
+    onScreen,
+  };
 }
 
 describe.each(SCREENS)('a zoom on $name', (screen) => {
@@ -261,5 +278,115 @@ describe.each(SCREENS)('a zoom on $name', (screen) => {
     const range = s.tiles().filter((t) => t.style['visibility'] !== 'hidden').length;
     expect(s.bytes()).toBeLessThanOrEqual(Math.max(screen.budget, range * TILE_BYTES));
     expect(s.cover(s.seen())).toBe(100);
+  });
+});
+
+// The owner's first test on R1 (24 December 2026): "when I zoom in and move, one sees how
+// everything that is not in view gets loaded". Until then nothing was painted while two fingers
+// moved the page, because the distance between them never rests, and the zoom with it.
+describe.each(SCREENS)('moving a zoomed page on $name', (screen) => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** The share in percent of the page on screen under which a painted tile lies, sharp or coarse. */
+  function anyCover(s: ReturnType<typeof setup>): number {
+    const now = s.seen();
+    const k = Number(/scale\(([\d.e-]+)\)/.exec(s.stage.style['transform'] ?? '')?.[1] ?? 1);
+    const css = (screen.w / (now.x1 - now.x0) || 1) / k;
+    const under = s.layer.underlay.style.visibility === 'hidden' ? [] : s.coarse();
+    const boxes = [...s.tiles(), ...under]
+      .filter((t) => t.style['visibility'] !== 'hidden' && t.painted)
+      .map((t) => {
+        const [l, tp] = [px(t.style['left']), px(t.style['top'])];
+        return [l, tp, l + px(t.style['width']), tp + px(t.style['height'])] as const;
+      });
+    let all = 0;
+    let hit = 0;
+    for (let y = now.y0 + 1; y < now.y1; y += (now.y1 - now.y0) / 40) {
+      for (let x = Math.max(now.x0, 0) + 1; x < Math.min(now.x1, PAGE_WIDTH); x += 20) {
+        all += 1;
+        if (
+          boxes.some(([l, t, r, b]) => l <= x * css && x * css < r && t <= y * css && y * css < b)
+        )
+          hit += 1;
+      }
+    }
+    return (100 * hit) / all;
+  }
+
+  /** Zooms in and lets everything be painted. */
+  function zoomedIn() {
+    const s = setup(screen);
+    s.paintAll();
+    const view = { ...s.at(s.fit * 2.5), x: 60 };
+    s.layer.setView(view);
+    vi.advanceTimersByTime(200);
+    s.paintAll();
+    return { s, view };
+  }
+
+  it('shows the page everywhere while two fingers move it, also before a tile is painted', () => {
+    const { s, view } = zoomedIn();
+    const w = s.seen().x1 - s.seen().x0;
+    let sharp = 0;
+    // Most of a screen to the right and down in 40 frames, the fingers' distance trembling.
+    for (let i = 1; i <= 40; i++) {
+      const zoom = view.zoom * (1 + 0.004 * Math.sin(i));
+      s.layer.setView({ x: view.x + (w * 0.8 * i) / 40, y: view.y + (w * 0.8 * i) / 40, zoom });
+      // The renderer has not come round to anything new yet.
+      expect(anyCover(s), `frame ${i}`).toBe(100);
+      vi.advanceTimersByTime(16);
+      sharp += s.waiting().filter((job) => (job.rank ?? 0) === 0).length;
+    }
+    // And it was asked for the tiles that came into view, in the middle of the move.
+    expect(sharp).toBeGreaterThan(0);
+  });
+
+  it('renews the tiles once the zoom is calm, also while the page still moves', () => {
+    const { s, view } = zoomedIn();
+    const zoom = view.zoom * 1.6;
+    let jobs: PaintJob[] = [];
+    for (let i = 1; i <= 12; i++) {
+      const now = { x: view.x + i * 4, y: view.y + i * 4, zoom: zoom * (1 + 0.004 * Math.sin(i)) };
+      s.layer.setView(now);
+      vi.advanceTimersByTime(16);
+      jobs = [...jobs, ...s.waiting()];
+    }
+    const wanted = scaleOf(zoom) * screen.dpr;
+    expect(jobs.some((job) => Math.abs(job.scale / wanted - 1) < 0.01)).toBe(true);
+  });
+
+  it('paints the screen first, then the side the page moves to, then the coarse picture', () => {
+    const s = setup(screen);
+    const ranks = s.waiting().map((job) => job.rank ?? 0);
+    expect(ranks).toContain(0);
+    expect(ranks).toContain(2);
+    expect(s.waiting()).toEqual([]);
+    s.paintAll();
+    // Scrolling down: the rows below come before the rows above.
+    s.layer.setView({ ...s.at(s.fit), y: 9000 });
+    s.layer.setView({ ...s.at(s.fit), y: 9010 });
+    const jobs = s.waiting();
+    const near = jobs.filter((job) => job.rank === 1);
+    const middle = 9010 + (s.seen().y1 - s.seen().y0) / 2;
+    if (near.length > 0) expect(near[0]!.y).toBeGreaterThan(middle);
+  });
+
+  it('forgets tiles the view has passed before they were painted', () => {
+    const s = setup(screen);
+    s.paintAll();
+    // A flick over twenty screens; the renderer paints nothing meanwhile.
+    for (let i = 1; i <= 40; i++) s.layer.setView({ ...s.at(s.fit), y: 3000 + i * 1000 });
+    const box = s.seen();
+    const size = (job: PaintJob) => job.w / job.scale;
+    const reach = 3;
+    for (const job of s.waiting().filter((j) => (j.rank ?? 0) < 2)) {
+      expect(job.y).toBeGreaterThan(box.y0 - reach * size(job));
+      expect(job.y).toBeLessThan(box.y1 + reach * size(job));
+    }
   });
 });

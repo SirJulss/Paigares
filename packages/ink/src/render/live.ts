@@ -66,6 +66,8 @@ export class LiveLayer {
   #parked: Parked[] = [];
   /** Whether anything is drawn on the visible canvas. */
   #dirty = false;
+  /** Whether anything is drawn on the hidden one. */
+  #hiddenDirty = false;
 
   constructor(canvas: HTMLCanvasElement) {
     this.#canvas = canvas;
@@ -146,6 +148,7 @@ export class LiveLayer {
       this.#hctx.beginPath();
       replayPath(this.#hctx, delta.commit);
       this.#hctx.fill();
+      this.#hiddenDirty = true;
     }
     const tip = this.#rect(delta.tipBounds, m);
     const ctx = this.#ctx;
@@ -210,6 +213,9 @@ export class LiveLayer {
   /** Clears both canvases and draws the parked strokes for the current view. */
   redraw(matrixOf: (page: number) => PageMatrix | undefined): void {
     if (this.#matrix) return;
+    // Every step of a scroll comes here, nearly always with nothing drawn and nothing to draw:
+    // clearing two canvases of the size of the screen would be most of the step's work.
+    if (!this.#dirty && !this.#hiddenDirty && this.#parked.length === 0) return;
     const h = this.#hctx;
     h.setTransform(1, 0, 0, 1, 0, 0);
     h.clearRect(0, 0, this.#w, this.#h);
@@ -227,5 +233,6 @@ export class LiveLayer {
       if (this.#parked.length > 0) ctx.drawImage(this.#hidden, 0, 0);
     }
     this.#dirty = this.#parked.length > 0;
+    this.#hiddenDirty = this.#dirty;
   }
 }
