@@ -128,6 +128,19 @@
   "block_uncertain": "unsicher",
   "block_unreadable": "Diese Handschrift ließ sich nicht lesen.",
   "board_photo_label": "Tafelfoto {time}",
+  "close_unsaved_body": "Paigares versucht es weiter und schließt dann von selbst. Schließt du jetzt, geht verloren, was du zuletzt geschrieben oder geändert hast.",
+  "close_unsaved_confirm": "Trotzdem schließen",
+  "close_unsaved_stay": "Weiterschreiben",
+  "close_unsaved_title": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Deine letzte Änderung ist nicht gespeichert",
+        "countPlural=other": "Deine letzten {count} Änderungen sind nicht gespeichert"
+      }
+    }
+  ],
   "command_copied": "Befehl kopiert",
   "correction_ink_changed": "Handschrift seit deiner Korrektur geändert",
   "course_count_lectures": [

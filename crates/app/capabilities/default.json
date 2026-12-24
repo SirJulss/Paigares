@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The app's own window: the core's calls and events, nothing else. Test 1 calls no plugin, so none is granted; a plugin permission (file dialogs, picked files, clipboard text, https links, deep links: architecture §12) is added with the feature that calls it. No core:default (menus, tray, events, paths), no shell, no remote origins; tests/capabilities.rs keeps this list.",
+  "description": "The app's own window: the core's calls and events, and closing it once every stroke is saved (core:window:allow-destroy). Test 1 calls no plugin, so none is granted; a plugin permission (file dialogs, picked files, clipboard text, https links, deep links: architecture §12) is added with the feature that calls it. No core:default (menus, tray, events, paths), no shell, no remote origins; tests/capabilities.rs keeps this list.",
   "windows": [
     "main"
   ],
@@ -9,6 +9,7 @@
     "allow-call",
     "allow-call-bin",
     "allow-subscribe",
-    "allow-unsubscribe"
+    "allow-unsubscribe",
+    "core:window:allow-destroy"
   ]
 }

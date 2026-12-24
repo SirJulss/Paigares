@@ -128,6 +128,19 @@
   "block_uncertain": "uncertain",
   "block_unreadable": "This handwriting could not be read.",
   "board_photo_label": "Board photo {time}",
+  "close_unsaved_body": "Paigares keeps trying and then closes by itself. If you close now, what you last wrote or changed is lost.",
+  "close_unsaved_confirm": "Close anyway",
+  "close_unsaved_stay": "Keep writing",
+  "close_unsaved_title": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Your last change is not saved",
+        "countPlural=other": "Your last {count} changes are not saved"
+      }
+    }
+  ],
   "command_copied": "Command copied",
   "correction_ink_changed": "Handwriting changed since your correction",
   "course_count_lectures": [

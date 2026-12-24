@@ -55,6 +55,7 @@ class Staged implements Backend {
   readonly calls: string[] = [];
   readonly #held = new Map<string, (() => void)[]>();
   readonly #failing = new Map<string, number>();
+  readonly #refused = new Set<string>();
 
   /** Holds the answers of `name` from now on. */
   hold(name: OpName) {
@@ -73,8 +74,14 @@ class Staged implements Backend {
     this.#failing.set(name, times);
   }
 
+  /** Refuses `name` for good from now on. */
+  refuse(name: OpName) {
+    this.#refused.add(name);
+  }
+
   async call<K extends OpName>(name: K, args: Req<K>): Promise<Res<K>> {
     this.calls.push(name);
+    if (this.#refused.has(name)) throw new Error('refused');
     const failing = this.#failing.get(name) ?? 0;
     if (failing > 0) {
       this.#failing.set(name, failing - 1);
@@ -891,6 +898,7 @@ describe('undo, redo and the save queue', () => {
         ready: new Promise<boolean>((resolve) => (ready = resolve)),
         done: () => void (done += 1),
       }),
+      hurry: () => {},
     });
     const before = core.calls.length;
     const step = app.step('undo');
@@ -982,6 +990,31 @@ describe('a language switch and the save queue', () => {
     await app.setPrefs({ language: 'de' });
     await tick();
     expect(reload).toHaveBeenCalled();
+  });
+});
+
+describe('closing the window and the save queue', () => {
+  // #19; closing.svelte.test.ts has the waiting itself, on a queue without the core.
+  it('tries what waits now, and tells whether the core has all of it', async () => {
+    const core = new Staged();
+    const { app, write, strokes } = await lecture(core);
+    core.fail('ink.add', 1);
+    const first = write();
+    const second = write();
+    await tick();
+    expect(await strokes()).toEqual([]);
+
+    // The pause of the first stroke is not over, and nobody ends it.
+    expect(app.hurrySaves()).toBe(2);
+    expect(await app.saved()).toBe(true);
+    expect(await strokes()).toEqual([first.id, second.id].sort());
+    expect(app.hurrySaves()).toBe(0);
+
+    // A refused stroke waits no longer, but the core does not have it.
+    core.refuse('ink.add');
+    write();
+    expect(await app.saved()).toBe(false);
+    expect(app.hurrySaves()).toBe(0);
   });
 });
 

@@ -714,6 +714,7 @@
       if (!alive) answeredLate?.(home.section, opPages(op));
       else for (const page of opPages(op)) void loadInk(page, 'empty').catch(() => {});
     },
+    finish: () => engine?.finishStroke(),
   });
 
   /**

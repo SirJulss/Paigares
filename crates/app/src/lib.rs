@@ -14,6 +14,8 @@
 //!   directory [`DATA_DIR_ENV`] names (tests, support). A build that loads its UI from the dev
 //!   server never opens that library: it keeps its own next to it ([`library_dir`]);
 //! - a window's sessions and subscriptions end when the window closes or reloads;
+//! - a window asks its page before it closes, which keeps it while strokes are not saved
+//!   ([`closing`]);
 //! - a file dropped on a window goes to the core as a grant ([`CoreHandle::grant_file`]); the
 //!   page gets a token, never reads a path;
 //! - the window shows the app's own pages only: every other navigation is refused
@@ -34,6 +36,9 @@
 //! The releases 0.4 to 0.9 and every pre-release run as `io.github.sirjulss.paigares.dev`
 //! ("Paigares Next"), so Paigares 0.3 stays installed next to them as the fallback; 1.0 takes over
 //! `io.github.sirjulss.paigares`.
+
+#[cfg(desktop)]
+pub mod closing;
 
 use std::path::PathBuf;
 
@@ -322,6 +327,10 @@ fn navigation<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
 
 /// Adds the app's commands and the clean-up of closed and reloaded windows to a builder.
 fn with_commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
+    #[cfg(desktop)]
+    let builder = builder.manage(closing::Closing::default());
+    #[cfg(target_os = "macos")]
+    let builder = closing::quit_asks(builder);
     builder
         .plugin(navigation())
         // A reload starts the page afresh: what the old page opened must not linger.
@@ -337,6 +346,8 @@ fn with_commands<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
                 return;
             };
             match event {
+                #[cfg(desktop)]
+                WindowEvent::CloseRequested { api, .. } => closing::requested(window, api),
                 WindowEvent::Destroyed => core.release(window.label()),
                 // Files reach the core only from here, never as a path from the page
                 // (ADR-0017): the core grants a dropped file and gives the page a token. While

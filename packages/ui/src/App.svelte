@@ -2,7 +2,8 @@
   The app shell: the route decides the screen; the window's width class, the screen's state and
   the route make the action context that bars, menus and shortcuts read. One keyboard handler
   runs the registry's shortcuts (vectorlab keyboard). It also passes on the two things the home
-  server can ask of the person. No timer and no animation frame here.
+  server can ask of the person, and asks before the window closes on strokes that are not saved.
+  No timer and no animation frame here.
 -->
 <script lang="ts">
   import { m } from '@paigares/i18n/messages';
@@ -11,9 +12,11 @@
   import { actionById } from './actions/registry';
   import { shortcutAction } from './actions/run';
   import type { ActionContext } from './actions/types';
+  import ConfirmDialog from './components/ConfirmDialog.svelte';
   import DropHint from './components/DropHint.svelte';
   import Notices from './components/Notices.svelte';
-  import { browserDrop, inTauri } from './lib/connect';
+  import { Closing } from './lib/closing.svelte';
+  import { browserDrop, closeWindow, inTauri } from './lib/connect';
   import { pdfImports } from './lib/pdf-import.svelte';
   import type { Locale } from './lib/locale';
   import { app } from './lib/app.svelte';
@@ -36,6 +39,9 @@
   const route = $derived(router.route);
   const width = $derived(widthClassOf(innerWidth, innerHeight));
   const ctx: ActionContext = $derived({ ...screen.extras, screen: route.name, width });
+
+  /** The window waits for the strokes that are not saved before it closes (#19). */
+  const closing = new Closing(app, closeWindow);
 
   // Rückgängig and Wiederholen belong to the window's one journal, on every screen.
   onMount(() => {
@@ -61,11 +67,13 @@
     });
     // Files dropped on the window and dragged over it (docs/screens/pdf-import.md).
     const files = pdfImports.attach();
+    const close = closing.attach(!inTauri());
     return () => {
       undo();
       redo();
       server();
       files();
+      close();
     };
   });
 
@@ -144,3 +152,14 @@
 
 <DropHint />
 <Notices {locale} />
+
+{#if closing.unsaved > 0}
+  <ConfirmDialog
+    title={m.close_unsaved_title({ count: closing.unsaved })}
+    body={m.close_unsaved_body()}
+    confirm={m.close_unsaved_confirm()}
+    cancel={m.close_unsaved_stay()}
+    onconfirm={() => closing.anyway()}
+    onclose={() => closing.stay()}
+  />
+{/if}

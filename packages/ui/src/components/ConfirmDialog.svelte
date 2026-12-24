@@ -1,9 +1,9 @@
 <!--
   The confirmation for what cannot be undone (plan: "Dialoge gibt es nur für Unumkehrbares";
   vectorlab surfaces): the title names the item, the text says it cannot be undone, Abbrechen
-  has the first focus, the danger button names the action. A native modal <dialog> traps focus
-  and closes on Esc; focus returns to the trigger. An error stays inside the dialog. Centred from
-  600 px up; a bottom sheet below.
+  (or `cancel`) has the first focus, the danger button names the action. A native modal <dialog>
+  traps focus and closes on Esc; focus returns to the trigger. An error stays inside the dialog.
+  Centred from 600 px up; a bottom sheet below.
 -->
 <script lang="ts">
   import { m } from '@paigares/i18n/messages';
@@ -14,15 +14,17 @@
     title: string;
     body: string;
     confirm: string;
+    /** The way back, where Abbrechen does not say what happens. */
+    cancel?: string;
     /** Runs the action; a rejection keeps the dialog open with an error. */
     onconfirm: () => Promise<void>;
     onclose: () => void;
   }
 
-  let { title, body, confirm, onconfirm, onclose }: Props = $props();
+  let { title, body, confirm, cancel, onconfirm, onclose }: Props = $props();
 
   let dialog: HTMLDialogElement | undefined = $state();
-  let cancel: HTMLButtonElement | undefined = $state();
+  let back: HTMLButtonElement | undefined = $state();
   let busy = $state(false);
   let failed = $state(false);
   const uid = $props.id();
@@ -30,7 +32,7 @@
   onMount(() => {
     const trigger = document.activeElement as HTMLElement | null;
     dialog?.showModal();
-    cancel?.focus();
+    back?.focus();
     return () => trigger?.focus();
   });
 
@@ -64,8 +66,8 @@
   <p id="{uid}-body">{body}</p>
   {#if failed}<p class="error" role="alert">{m.error_generic()}</p>{/if}
   <div class="buttons">
-    <Button variant="secondary" bind:ref={cancel} onclick={() => onclose()}>
-      {m.action_cancel()}
+    <Button variant="secondary" bind:ref={back} onclick={() => onclose()}>
+      {cancel ?? m.action_cancel()}
     </Button>
     <Button variant="danger" aria-busy={busy} onclick={run}>{confirm}</Button>
   </div>
