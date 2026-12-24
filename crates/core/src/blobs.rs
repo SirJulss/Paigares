@@ -12,8 +12,14 @@
 //! - **Never in the way:** the engine is taken for moments (which blobs, an event at the
 //!   end), never while a piece is on the network or on the disk, so strokes are saved as
 //!   fast as without a transfer.
-//! - **A round** runs while the device is connected: at the start, when a document was
-//!   saved, and again after a pause while something is still missing (2 s, doubling to 60 s).
+//! - **A round** asks the server while the device is connected: at once when the connection
+//!   comes up and when the set of needed blobs changes, and otherwise, while something is
+//!   still missing (the server does not have a file yet, knows no blob routes, or its disk
+//!   is full), after a pause that doubles from 2 s to 5 min. Being woken by a save that
+//!   changes nothing asks nothing. While nothing is missing the worker sleeps without a
+//!   timer.
+//! - **A blob no course names any more** is not needed: it is neither fetched nor brought,
+//!   and what was fetched of it goes with the partial files nobody added to for a day.
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -33,7 +39,9 @@ use crate::engine::Engine;
 const DOWNLOAD: &str = "download";
 /// The first pause before a round is tried again, and the longest.
 const RETRY_MS: u64 = 2_000;
-const RETRY_MAX_MS: u64 = 60_000;
+const RETRY_MAX_MS: u64 = 300_000;
+/// A partial download nobody added to for this long is dropped.
+const PART_AGE_MAX: Duration = Duration::from_secs(paigares_sync::blob::BLOB_PART_AGE_MAX_S);
 
 /// Wakes the worker.
 #[derive(Default)]
@@ -126,8 +134,6 @@ enum Round {
     Done,
     /// Something is still missing: try again after a pause.
     Again,
-    /// Not connected: wait to be woken.
-    Away,
     /// The core is gone.
     Over,
 }
@@ -168,48 +174,69 @@ impl Worker {
 
     fn run(mut self) {
         let mut pause = RETRY_MS;
+        // What the last round that asked the server needed, and when the next one is due
+        // although nothing changed; `None` while nothing is missing.
+        let mut asked: Option<Vec<Hash>> = None;
+        let mut due: Option<std::time::Instant> = None;
+        let mut swept = false;
         while !self.stopped() {
-            match self.round() {
-                Round::Over => return,
-                Round::Done => {
-                    pause = RETRY_MS;
-                    self.signal.wait(None);
-                }
-                Round::Away => {
-                    pause = RETRY_MS;
-                    // What the server has may differ on the next connection (a restored
-                    // backup), and the device may be paired with another one by then.
-                    self.on_server.clear();
-                    self.refused.clear();
-                    self.signal.wait(None);
-                }
-                Round::Again => {
-                    self.signal.wait(Some(pause));
-                    pause = (pause * 2).min(RETRY_MAX_MS);
-                }
+            let Some(needs) = self.needs() else {
+                return;
+            };
+            let Some((target, token)) = self.reach.server() else {
+                // What the server has may differ on the next connection (a restored backup),
+                // and the device may be paired with another one by then.
+                let _ = self.with(|e| e.blob_waits_clear());
+                self.on_server.clear();
+                self.refused.clear();
+                (asked, due, pause) = (None, None, RETRY_MS);
+                self.signal.wait(None);
+                continue;
+            };
+            let news = asked.as_ref() != Some(&needs);
+            if news {
+                pause = RETRY_MS;
             }
+            if news || due.is_some_and(|at| std::time::Instant::now() >= at) {
+                let round = self.round(&needs, &target, &token, !swept);
+                swept = true;
+                asked = Some(needs);
+                due = match round {
+                    Round::Over => return,
+                    Round::Done => None,
+                    Round::Again => {
+                        let at = std::time::Instant::now() + Duration::from_millis(pause);
+                        pause = (pause * 2).min(RETRY_MAX_MS);
+                        Some(at)
+                    }
+                };
+            }
+            let left = due.map(|at| {
+                let left = at.saturating_duration_since(std::time::Instant::now());
+                u64::try_from(left.as_millis()).unwrap_or(u64::MAX).max(1)
+            });
+            self.signal.wait(left);
         }
     }
 
-    fn round(&mut self) -> Round {
-        // One course at a time, so the engine is free between two of them.
-        loop {
-            match self.with(|e| e.scan_for_blobs()) {
-                None => return Round::Over,
-                Some(true) => {}
-                Some(false) => break,
-            }
-        }
-        let Some((needs, blobs)) = self.with(|e| (e.blob_needs(), e.blob_sink())) else {
+    /// Every blob the courses name, after the courses saved since the last call were read:
+    /// one course at a time, so the engine is free between two of them. `None` when the
+    /// core is gone.
+    fn needs(&self) -> Option<Vec<Hash>> {
+        while self.with(|e| e.scan_for_blobs())? {}
+        self.with(|e| e.blob_needs())
+    }
+
+    fn round(&mut self, needs: &[Hash], target: &Target, token: &str, sweep: bool) -> Round {
+        let Some(blobs) = self.with(|e| e.blob_sink()) else {
             return Round::Over;
         };
         let Some(blobs) = blobs else {
             return Round::Done;
         };
-        let Some((target, token)) = self.reach.server() else {
-            let _ = self.with(|e| e.blob_waits_clear());
-            return Round::Away;
-        };
+        if sweep {
+            let _ = blobs.part_sweep(PART_AGE_MAX);
+        }
         let held = |hash: &Hash| matches!(blobs.size(hash), Ok(Some(_)));
         let mut again = false;
         // What the person waits for first: the files this device lacks.
@@ -218,7 +245,7 @@ impl Worker {
                 return Round::Over;
             }
             let _ = self.with(|e| e.blob_wait(*hash, Some(false)));
-            match fetch(&target, &token, blobs.as_ref(), hash, &self.stop) {
+            match fetch(target, token, blobs.as_ref(), hash, &self.stop) {
                 Moved::Done => {
                     self.on_server.insert(*hash);
                     let _ = self.with(|e| e.blob_arrived(*hash));
@@ -238,7 +265,7 @@ impl Worker {
             if self.on_server.contains(hash) || self.refused.contains(hash) {
                 continue;
             }
-            match bring(&target, &token, blobs.as_ref(), hash, &self.stop) {
+            match bring(target, token, blobs.as_ref(), hash, &self.stop) {
                 Moved::Done => {
                     self.on_server.insert(*hash);
                 }

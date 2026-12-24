@@ -417,6 +417,8 @@ export class MockBackend implements Backend {
   /** What the next `pdf.choose` answers (`chooseNext`); else the scenario's file. */
   #nextChoice: MockFile | 'cancel' | undefined;
   readonly #blobs = new Map<string, Uint8Array>();
+  /** Set while the stored PDFs count as not here (`blobsAway`). */
+  #blobsAway: string | undefined;
   readonly #language: 'de' | 'en';
   readonly #scenario: MockScenario | undefined;
   readonly #corrections = new Map<string, CorrectionRow>();
@@ -496,6 +498,21 @@ export class MockBackend implements Backend {
   chooseNext(choice: { name: string; bytes: Uint8Array } | 'cancel'): void {
     this.#nextChoice =
       choice === 'cancel' ? choice : { name: choice.name, bytes: choice.bytes.slice() };
+  }
+
+  /**
+   * Stored PDFs are not on this device, as on one that got the pages from its home server
+   * before their file: `blob.read` fails with `key` (`error.blob_on_its_way`,
+   * `error.blob_not_on_server`). Without a key the files are here again, and every course is
+   * said to have changed, as when a file arrives.
+   */
+  blobsAway(key?: string): void {
+    this.#blobsAway = key;
+    if (key === undefined) {
+      this.#emit(
+        [...this.#courses.keys()].map((course) => ({ type: 'course_changed', course }) as const),
+      );
+    }
   }
 
   /** The file "Datei wählen" picks in this scenario. */
@@ -1054,6 +1071,7 @@ export class MockBackend implements Backend {
     },
     'blob.read': ({ blob, offset, len }) => {
       const bytes = this.#blobs.get(blob);
+      if (this.#blobsAway !== undefined) throw fail('not_found', this.#blobsAway);
       if (!bytes) throw fail('not_found', 'error.blob_not_found');
       const start = Math.min(offset, bytes.length);
       return bytes.slice(start, Math.min(bytes.length, start + Math.min(len, BLOB_READ_MAX)));

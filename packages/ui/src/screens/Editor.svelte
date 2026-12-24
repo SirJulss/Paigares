@@ -91,7 +91,7 @@
   import type { Locale } from '../lib/locale';
   import { penHelper } from '../lib/pen-source';
   import { pdfImports, type PdfTarget } from '../lib/pdf-import.svelte';
-  import { backdropKey, slidePictures } from '../lib/slides';
+  import { backdropKey, slidePictures, type SlideWait } from '../lib/slides';
   import {
     colourName,
     dotColour,
@@ -150,7 +150,17 @@
   let course: Course | undefined = $state.raw();
   let pages: Pages | undefined = $state.raw();
   /** The pictures of this editor's slides; their PDFs close with the editor. */
-  const slides = slidePictures();
+  /** Why the PDF of a slide is not on this device, by blob; empty when every file is here. */
+  const slideWaits = new Map<string, SlideWait>();
+  const slides = slidePictures(undefined, undefined, (blob, why) => {
+    if (slideWaits.get(blob) === why) return;
+    if (why) slideWaits.set(blob, why);
+    else slideWaits.delete(blob);
+    // The engine asks for pictures only while the pen is up; so this writes none under it.
+    placeSlideNote();
+  });
+  /** The note on the page in view whose slide waits for its file: where, and why. */
+  let slideNote: { x: number; y: number; width: number; why: SlideWait } | undefined = $state();
   /** The empty page after the last one on A4 paper; it becomes real with its first stroke. */
   let extraPage: DocId = left?.extraPage ?? app.ids.next();
   let failed = $state(false);
@@ -401,6 +411,38 @@
         ),
       );
     }
+  }
+
+  /**
+   * The page in view shows a slide whose PDF is not on this device: a note in the middle of the
+   * slide's place says why, in place of blank paper. Nothing while every file is here.
+   */
+  function placeSlideNote() {
+    if (slideWaits.size === 0) {
+      if (slideNote) slideNote = undefined;
+      return;
+    }
+    const bg = pages?.pages.find((p) => p.id === current)?.background;
+    const why = bg ? slideWaits.get(bg.blob) : undefined;
+    const box = host?.getBoundingClientRect();
+    const r = bg && why && box && current ? engine?.screenRect(current, bg.rect) : undefined;
+    if (!r || !box || !why) {
+      slideNote = undefined;
+      return;
+    }
+    // The middle of the part of the slide that is on screen.
+    const top = Math.max(box.top, box.y + r.y);
+    const bottom = Math.min(box.bottom, box.y + r.y + r.height);
+    slideNote =
+      bottom > top
+        ? { x: box.x + r.x + r.width / 2, y: (top + bottom) / 2, width: r.width, why }
+        : undefined;
+  }
+
+  function slideNoteText(why: SlideWait): string {
+    if (why === 'fetching') return m.slide_wait_fetching();
+    if (why === 'not_on_server') return m.slide_wait_not_on_server();
+    return m.slide_wait_missing();
   }
 
   /** Where the tapped block is on screen, for its mark; nothing while it is off the page. */
@@ -953,6 +995,7 @@
     followDesk(view);
     followPaper(view);
     if (marked) placeMark();
+    if (slideWaits.size > 0 || slideNote) placeSlideNote();
     // A new layout reports the view too. The indicator is for scrolling and zooming only.
     const key = viewKey(view);
     if (key === lastView) return;
@@ -1276,6 +1319,8 @@
               // `page.list` per stroke would lay out the page stack while the person writes.
               if (event.type === 'course_changed' && event.session !== app.session) {
                 void loadPages().catch(() => {});
+                // The file of a slide may have arrived: the pages that wait ask again now.
+                if (slideWaits.size > 0) void gate.up().then(() => engine?.retryBackdrops());
               }
               if (event.type === 'ink_changed' && event.session !== app.session) {
                 remoteInk(event.delta);
@@ -1798,6 +1843,19 @@
     <p class="visually-hidden" aria-live="polite">{zoomSaid}</p>
   {/if}
 
+  {#if slideNote && ready && !pageCovered}
+    <!-- The slide of this page waits for its PDF (ADR-0052): said on the page, not as an error. -->
+    <p
+      class="slide-note"
+      role="status"
+      style:left="{slideNote.x}px"
+      style:top="{slideNote.y}px"
+      style:--slide-width="{slideNote.width}px"
+    >
+      {slideNoteText(slideNote.why)}
+    </p>
+  {/if}
+
   {#if marked && markRect && !pageCovered}
     <!-- The strokes of the block tapped in the panel (latex-panel.md, "Linking the two panes"). -->
     <span
@@ -2313,6 +2371,25 @@
   /* The transient page indicator in the page's trailing top corner, inside the page's edges
      wherever the page sits (the desk around it comes from the engine), with tabular figures
      (UX-TNUM). */
+  /* The note of a slide that waits for its file: the page indicator's chip, in the middle of
+     the slide's place. It lets the pen through. */
+  .slide-note {
+    position: fixed;
+    z-index: var(--z-flow);
+    transform: translate(-50%, -50%);
+    box-sizing: border-box;
+    max-width: min(calc(var(--slide-width) - var(--space-24)), 32rem);
+    border-radius: var(--radius-control);
+    padding: var(--space-8) var(--space-12);
+    background: var(--surface-raised);
+    color: var(--text);
+    font: var(--type-secondary);
+    text-align: center;
+    text-wrap: pretty;
+    box-shadow: var(--shadow-2);
+    pointer-events: none;
+  }
+
   .indicator {
     position: fixed;
     top: calc(var(--bar-top) + var(--desk-top, 0px) + var(--space-12));

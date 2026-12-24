@@ -1198,8 +1198,26 @@ async fn a_pdf_travels_over_the_server_to_the_other_device() {
 
     let pdf = pdf_of(2 * BLOB_PIECE_BYTES + 12_345, 1);
     let blob = blocking(|| laptop.import(dir.path(), &course, &pdf));
-    // Writing goes on while the file travels.
-    let strokes = laptop.write(course.page, 3);
+    // Writing goes on while the file travels: every stroke is saved as fast as ever.
+    let mut strokes = Vec::new();
+    let mut took = Vec::new();
+    for _ in 0..40 {
+        let at = Instant::now();
+        strokes.extend(laptop.write(course.page, 1));
+        took.push(at.elapsed());
+    }
+    took.sort_unstable();
+    let p95 = took[took.len() * 95 / 100];
+    eprintln!(
+        "saves during the transfer: p95 {p95:?}, slowest {:?}",
+        took[took.len() - 1]
+    );
+    // 5 ms on the build machine; the bound leaves room for a slow disk in CI, and is far
+    // below the seconds a piece of the file takes on a real network.
+    assert!(
+        p95 < Duration::from_millis(250),
+        "a stroke waited for the file: p95 {p95:?}"
+    );
     eventually("the server holds the file", || {
         on_server(&server.data, &blob).is_file()
     })
@@ -1496,6 +1514,55 @@ async fn a_download_goes_on_from_the_bytes_already_here() {
         spoiled
     );
     assert_eq!(std::fs::read_dir(&parts).unwrap().count(), 0);
+    drop((laptop, tablet));
+    server.stop().await;
+}
+
+/// A file no course shows any more is nobody's to fetch: after the import was taken back, a
+/// new device gets the course without the file and waits for nothing, and the server, which
+/// keeps its copy on disk as before, no longer hands it out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_file_no_course_shows_any_more_is_not_fetched() {
+    let (dir, server, _account) = setup().await;
+    let (laptop, course) = paired(dir.path(), &server).await;
+    let pdf = pdf_of(60_000, 7);
+    let blob = blocking(|| laptop.import(dir.path(), &course, &pdf));
+    eventually("the server holds the file", || {
+        on_server(&server.data, &blob).is_file()
+    })
+    .await;
+    laptop
+        .core
+        .run(
+            &paigares_model::ops::Undo {
+                session: laptop.session,
+            },
+            None,
+        )
+        .unwrap();
+    let marker = laptop.write(course.page, 1);
+
+    let tablet_dir = dir.path().join("tablet");
+    let tablet = App::open(&tablet_dir, 2);
+    let shown = blocking(|| laptop.pair_code()).unwrap();
+    blocking(|| tablet.connect(&server.url(), &shown.code)).unwrap();
+    eventually(
+        "the tablet has everything written after the import was undone",
+        || tablet.strokes(course.page) == marker && tablet.status().last_synced.is_some(),
+    )
+    .await;
+    // Time for a fetch, if one were to come.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!tablet_dir.join("blobs").exists(), "nothing was fetched");
+    assert_eq!(tablet.slide(blob), Err("error.blob_not_found".into()));
+    assert!(
+        on_server(&server.data, &blob).is_file(),
+        "the server keeps its copy"
+    );
+    let token = App::token(&tablet_dir);
+    let (t, path) = (target(&server), blob_path(&blob));
+    let answer = blocking(move || transport::fetch_piece(&t, &path, &token, 0).unwrap());
+    assert_eq!(answer.status, 404, "and no longer hands it out");
     drop((laptop, tablet));
     server.stop().await;
 }
