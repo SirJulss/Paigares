@@ -504,3 +504,47 @@ fn the_golden_formulas_are_one_block_each() {
     println!("{table}");
     assert!(failed.is_empty(), "{failed:?}\n{table}");
 }
+
+/// The signs a reader's answer is checked against (issue 128): the lines over writing and the
+/// fraction bars of every formula between text, as the strokes show them. No formula without
+/// one has one (a reading must not be doubted for a sign that is not there), no line of text
+/// has any, and the counts are those the geometry is sure of: a line over several glyphs
+/// always, a line over a single letter where it clearly stands off the letter (not over an L,
+/// whose stem under a bar is a T).
+#[test]
+fn the_signs_of_the_ink_are_seen_and_none_is_invented() {
+    let all = items();
+    let overlines = [
+        ("F021", 3),
+        ("F022", 3),
+        ("F024", 2),
+        ("F028", 1),
+        ("F030", 1),
+        ("F032", 3),
+        ("F036", 2),
+        ("F059", 0),
+    ];
+    let fractions = [
+        "F040", "F064", "F066", "F068", "F070", "F071", "F072", "F073", "F076", "F077", "F078",
+    ];
+    for (n, f) in all.iter().filter(|i| i.formula).enumerate() {
+        let page = lecture_page(&all, f, n, NO_LINE_LEFT, 1.0);
+        let blocks = page.cut();
+        let signs = blocks_of(&page, &blocks, 2)[0].signs;
+        let want = overlines
+            .iter()
+            .find(|(id, _)| *id == f.id)
+            .map_or(0, |(_, n)| *n);
+        assert_eq!(signs.overlines, want, "overlines of {}", f.id);
+        assert_eq!(
+            signs.fraction_bars > 0,
+            fractions.contains(&f.id.as_str()),
+            "fraction bars of {}",
+            f.id
+        );
+        for k in [0, 1, 3, 4] {
+            let text = blocks_of(&page, &blocks, k)[0].signs;
+            assert_eq!(text, Default::default(), "text line {k} beside {}", f.id);
+        }
+    }
+}

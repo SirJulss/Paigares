@@ -61,6 +61,22 @@ pub struct Block {
     /// Whether a paragraph starts with this line: a blank line's worth of space, a heading or a
     /// frame lies before it. Always true for blocks that are not lines of writing.
     pub starts_paragraph: bool,
+    /// The signs its strokes show whatever a reader makes of them.
+    pub signs: Signs,
+}
+
+/// Signs in the ink of a line that turn a formula's meaning round when a reading loses them, as
+/// far as the strokes alone show them. A reader's answer is checked against them
+/// (`paigares_recognize::guard`); they never add anything to a reading. The counts err on the low
+/// side: a sign the geometry is not sure of is not counted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Signs {
+    /// Lines drawn over writing: a negation, a complement, a mean. In a line of text a line over
+    /// a single letter is an umlaut or a long vowel as well; who checks a reading against this
+    /// count asks only where the reading is a formula.
+    pub overlines: u8,
+    /// Fraction bars with writing above and below.
+    pub fraction_bars: u8,
 }
 
 /// The writing size of a page: the height of a capital or a digit in page units, from the boxes
@@ -147,34 +163,36 @@ pub fn segment(strokes: &[StrokeView<'_>], kernel: u16) -> Vec<Block> {
             .collect();
         let band = analyze_band(&mut feats, s);
         let global = |fi: usize| feats[fi].id;
-        let mut push = |kind: BlockType, local: &[usize], starts: bool, out: &mut Vec<Block>| {
-            let mut members: Vec<usize> = local
-                .iter()
-                .map(|&fi| global(fi))
-                .filter(|g| !placed.contains(g))
-                .collect();
-            members.sort_unstable();
-            members.dedup();
-            if members.is_empty() {
-                return;
-            }
-            placed.extend(members.iter().copied());
-            let bx = members
-                .iter()
-                .map(|&g| boxes[g])
-                .fold(geo::union_all([]), geo::union);
-            out.push(Block {
-                block_type: kind,
-                strokes: members.iter().map(|&g| ids[g]).collect(),
-                bbox: Rect {
-                    x0: bx[0],
-                    y0: bx[1],
-                    x1: bx[2],
-                    y1: bx[3],
-                },
-                starts_paragraph: starts,
-            });
-        };
+        let mut push =
+            |kind: BlockType, local: &[usize], starts: bool, signs: Signs, out: &mut Vec<Block>| {
+                let mut members: Vec<usize> = local
+                    .iter()
+                    .map(|&fi| global(fi))
+                    .filter(|g| !placed.contains(g))
+                    .collect();
+                members.sort_unstable();
+                members.dedup();
+                if members.is_empty() {
+                    return;
+                }
+                placed.extend(members.iter().copied());
+                let bx = members
+                    .iter()
+                    .map(|&g| boxes[g])
+                    .fold(geo::union_all([]), geo::union);
+                out.push(Block {
+                    block_type: kind,
+                    strokes: members.iter().map(|&g| ids[g]).collect(),
+                    bbox: Rect {
+                        x0: bx[0],
+                        y0: bx[1],
+                        x1: bx[2],
+                        y1: bx[3],
+                    },
+                    starts_paragraph: starts,
+                    signs,
+                });
+            };
         // Many dots and nothing else are a shading or a dotted line, not writing: one drawing
         // per band, not a line per dot that the reader would be asked about one by one.
         let dots = |line: &TextLine| {
@@ -191,12 +209,20 @@ pub fn segment(strokes: &[StrokeView<'_>], kernel: u16) -> Vec<Block> {
         if shading.len() < SHADING_MIN {
             shading.clear();
         }
-        push(BlockType::Sketch, &shading, true, &mut out);
+        push(
+            BlockType::Sketch,
+            &shading,
+            true,
+            Signs::default(),
+            &mut out,
+        );
         for unit in &band.units {
             match unit {
-                Unit::Drawing(local) => push(BlockType::Sketch, local, true, &mut out),
-                Unit::Rule(f) => push(BlockType::Rule, &[*f], true, &mut out),
-                Unit::Frame(f) => push(BlockType::Sketch, &[*f], true, &mut out),
+                Unit::Drawing(local) => {
+                    push(BlockType::Sketch, local, true, Signs::default(), &mut out);
+                }
+                Unit::Rule(f) => push(BlockType::Rule, &[*f], true, Signs::default(), &mut out),
+                Unit::Frame(f) => push(BlockType::Sketch, &[*f], true, Signs::default(), &mut out),
                 Unit::Text(lines) => {
                     for line in lines {
                         if !shading.is_empty() && dots(line) {
@@ -205,7 +231,8 @@ pub fn segment(strokes: &[StrokeView<'_>], kernel: u16) -> Vec<Block> {
                         let kind = line_type(&feats, line, s, &band);
                         let mut local = line.ids.clone();
                         local.extend(line.underlines.iter().copied());
-                        push(kind, &local, line.starts_paragraph, &mut out);
+                        let signs = signs(&feats, line, s, &band);
+                        push(kind, &local, line.starts_paragraph, signs, &mut out);
                     }
                 }
             }
@@ -219,6 +246,78 @@ pub fn segment(strokes: &[StrokeView<'_>], kernel: u16) -> Vec<Block> {
             .then(a.strokes[0].cmp(&b.strokes[0]))
     });
     out
+}
+
+/// The signs of a line ([`Signs`]).
+fn signs(feats: &[Feat], line: &TextLine, s: f64, band: &BandResult) -> Signs {
+    let count = |n: usize| u8::try_from(n).unwrap_or(u8::MAX);
+    let long = line
+        .ids
+        .iter()
+        .filter(|fi| band.overlines.contains(fi))
+        .count();
+    let short = letter_overlines(feats, line, s, band);
+    Signs {
+        overlines: count(long + short),
+        fraction_bars: count(
+            line.ids
+                .iter()
+                .filter(|fi| band.fraction_bars.contains(fi))
+                .count(),
+        ),
+    }
+}
+
+/// Lines over a single letter (a negated A): a short flat stroke with a letter clearly under it
+/// and nothing over it but a longer overline. Bars that are part of a letter are none: the bar
+/// of a t or an A is crossed, the top bar of a T, an F or an E stands on a stem, that of a Z, a
+/// 5 or a 7 touches the stroke under it, and the upper stroke of an equals sign has a flat
+/// stroke under it.
+fn letter_overlines(feats: &[Feat], line: &TextLine, s: f64, band: &BandResult) -> usize {
+    let boxes: Vec<(usize, B)> = line.ids.iter().map(|&fi| (fi, feats[fi].bx)).collect();
+    boxes
+        .iter()
+        .filter(|&&(fi, b)| {
+            if band.bars.contains(&fi) || !board::is_flat(b) || w(b) < 0.4 * s || w(b) >= 1.2 * s {
+                return false;
+            }
+            let mid = cen(b)[1];
+            let others = || boxes.iter().filter(move |&&(gi, _)| gi != fi);
+            let over = |g: B| ov_x(g, b) >= 0.3 * w(b).min(w(g));
+            // Crossed, or with writing over it: a bar inside a letter, a minus, a fraction bar.
+            let crossed = others()
+                .any(|&(_, g)| ov_x(g, b) > 0.0 && g[1] < mid - 0.1 * s && g[3] > mid + 0.1 * s);
+            let covered = others().any(|&(gi, g)| {
+                !band.overlines.contains(&gi)
+                    && over(g)
+                    && g[3] <= mid + 0.05 * s
+                    && g[3] >= mid - 0.8 * s
+            });
+            if crossed || covered {
+                return false;
+            }
+            // What stands right under it: the nearest stroke decides.
+            let mut under: Vec<B> = others()
+                .map(|&(_, g)| g)
+                .filter(|&g| over(g) && g[1] >= mid - 0.05 * s && g[1] <= mid + 0.6 * s)
+                .collect();
+            under.sort_by(|p, q| p[1].total_cmp(&q[1]));
+            let Some(&first) = under.first() else {
+                return false;
+            };
+            let gap = first[1] - b[3];
+            // The strokes that start with it are the letter: wider than a stem, and a letter
+            // high.
+            let body = geo::union_all(
+                under
+                    .iter()
+                    .copied()
+                    .filter(|g| g[1] <= first[1] + 0.3 * s && !board::is_flat(*g)),
+            );
+            let letter = w(body) >= 0.4 * s && h(body) >= 0.5 * s;
+            !board::is_flat(first) && gap >= 0.06 * s && letter
+        })
+        .count()
 }
 
 /// What a line of writing is, from its strokes.

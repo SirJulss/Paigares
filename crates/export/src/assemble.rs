@@ -24,7 +24,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use paigares_geom::segment::{StrokeView, segment};
+use paigares_geom::segment::{Signs, StrokeView, segment};
 use paigares_geom::{KERNEL, RegionMember, block_region};
 use paigares_ink::Tool;
 use paigares_ink::geom::P2;
@@ -73,6 +73,8 @@ pub struct Segment {
     /// Whether a paragraph starts with the block. `false` only for a handwritten line that
     /// goes on with the paragraph of the line above it ([`Block::continues`]).
     pub starts_paragraph: bool,
+    /// The signs the segmenter saw in the block's ink (none when it does not look for any).
+    pub signs: Signs,
 }
 
 /// Cuts the strokes of a page into blocks. The seam where the kernel of `paigares-geom` plugs in.
@@ -159,6 +161,7 @@ impl Segmenter for AnchorSegmenter {
                 strokes: members,
                 block_type: BlockType::Paragraph,
                 starts_paragraph: true,
+                signs: Signs::default(),
             });
         }
         let rest: Vec<StrokeId> = present.difference(&claimed).copied().collect();
@@ -167,6 +170,7 @@ impl Segmenter for AnchorSegmenter {
                 strokes: rest,
                 block_type: BlockType::Paragraph,
                 starts_paragraph: true,
+                signs: Signs::default(),
             });
         }
         out
@@ -212,6 +216,7 @@ impl Segmenter for GeomSegmenter {
                 strokes: b.strokes,
                 block_type: b.block_type,
                 starts_paragraph: b.starts_paragraph,
+                signs: b.signs,
             })
             .collect()
     }
@@ -271,6 +276,9 @@ pub struct Assembled {
     pub machine: Option<String>,
     /// The `reading` correction the block shows, if any.
     pub correction: Option<CorrectionId>,
+    /// The signs the segmenter saw in the block's ink; a reader's answer is checked against
+    /// them (`paigares_recognize::guard::check_signs`).
+    pub signs: Signs,
 }
 
 /// What a block exports as: its content while it is `read` or `confirmed`, otherwise its ink. A
@@ -415,6 +423,7 @@ struct Cut {
     bbox: PageRect,
     block_type: BlockType,
     starts_paragraph: bool,
+    signs: Signs,
     /// The winning correction of each op attached to it.
     reading: Option<(CorrectionId, Correction)>,
     kind: Option<(CorrectionId, Correction)>,
@@ -540,6 +549,7 @@ pub fn assemble_page(
             bbox,
             block_type: seg.block_type,
             starts_paragraph: seg.starts_paragraph,
+            signs: seg.signs,
             reading: None,
             kind: None,
             ink_only: None,
@@ -582,13 +592,16 @@ pub fn assemble_page(
             },
             machine: None,
             correction: None,
+            signs: Signs::default(),
         });
     }
     let mut blocks: Vec<(Assembled, bool)> = cuts
         .into_iter()
         .map(|cut| {
-            let starts = cut.starts_paragraph;
-            (block_of(input, settings, &boxes, cut), starts)
+            let (starts, signs) = (cut.starts_paragraph, cut.signs);
+            let mut block = block_of(input, settings, &boxes, cut);
+            block.signs = signs;
+            (block, starts)
         })
         .collect();
     blocks.sort_by(|(a, _), (b, _)| {
@@ -686,6 +699,7 @@ fn block_of(
             block,
             machine,
             correction: None,
+            signs: Signs::default(),
         };
     }
     // Blocks that are not read: diagrams, sketches, figures.
@@ -695,6 +709,7 @@ fn block_of(
             block,
             machine: None,
             correction: None,
+            signs: Signs::default(),
         };
     }
     // The person's text.
@@ -739,6 +754,7 @@ fn block_of(
             block,
             machine,
             correction: Some(*id),
+            signs: Signs::default(),
         };
     }
     // A model's text.
@@ -754,6 +770,7 @@ fn block_of(
             block,
             machine: None,
             correction: None,
+            signs: Signs::default(),
         };
     };
     block.origin = Some(Origin {
@@ -781,6 +798,7 @@ fn block_of(
         block,
         machine,
         correction: None,
+        signs: Signs::default(),
     }
 }
 

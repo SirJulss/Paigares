@@ -42,6 +42,7 @@
 //! starts the download on a thread of its own (`crate::model_download`), looks at it twice a
 //! second for `reader_changed`, and reads as soon as the files are in place.
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -242,6 +243,8 @@ impl PageState {
 struct Job {
     page: DocId,
     crop: CropJob,
+    /// The signs the segmenter saw in the block's ink.
+    signs: paigares_geom::segment::Signs,
     /// It replaces the reading its region has (`reading.retry`).
     replace: bool,
 }
@@ -700,8 +703,12 @@ impl ReadLoop {
                 // too short or too long for its crop (an answer such as "Banane" to a line
                 // that asks for it) is stored as unsure, whatever backend made it and however
                 // sure the model was. It shows dotted and exports as ink until it is confirmed.
+                // A formula that lost a sign its ink shows (a line over a term, a fraction
+                // bar) says something else than was written, and the model is often sure of
+                // it: unsure in the same way.
                 if let Some(job) = w.jobs.get(&key.region) {
                     paigares_recognize::guard::check(&mut reading, &job.crop);
+                    paigares_recognize::guard::check_signs(&mut reading, job.crop.kind, job.signs);
                 }
                 // The page changed since it was cut: only a region that is still a block's
                 // gets its reading.
@@ -1139,20 +1146,21 @@ impl ReadLoop {
             if job.region != region {
                 continue;
             }
-            queued.push((region, job, priority, forced));
+            queued.push((region, job, priority, forced, a.signs));
         }
         state.plan_at = next;
         state.remote.retain(|_, until| now < *until);
         if more && !w.backlog.contains(&page) {
             w.backlog.push_back(page);
         }
-        for (region, job, priority, replace) in queued {
+        for (region, job, priority, replace, signs) in queued {
             scheduler.submit(job.clone(), priority);
             w.jobs.insert(
                 region,
                 Job {
                     page,
                     crop: job,
+                    signs,
                     replace,
                 },
             );
@@ -1247,9 +1255,12 @@ impl ReadLoop {
 /// The source text of a formula block from what the reader answered. The reader writes the
 /// way running text is written, formulas between `$`; the source text of a formula block is
 /// the bare LaTeX (`docs/api/test3.md` §2). An answer that is exactly one formula loses its
-/// `$`; anything else (text around a formula, several formulas) stays as it is and shows as
-/// a reading that cannot be set, for the person to look at.
-fn formula_source(text: &str) -> &str {
+/// `$`. So does an answer with `$` around only a part of it when what stands outside is no
+/// text (no word of three letters) and the whole is a formula without them: the reader wrote
+/// `DB = p - $k_v$` for a line that is one formula. Anything else (text around a formula,
+/// several formulas with words between them) stays as it is and shows as a reading that
+/// cannot be set, for the person to look at.
+fn formula_source(text: &str) -> Cow<'_, str> {
     let t = text.trim();
     for fence in ["$$", "$"] {
         let inner = t
@@ -1263,20 +1274,61 @@ fn formula_source(text: &str) -> &str {
                     .enumerate()
                     .any(|(i, b)| *b == b'$' && (i == 0 || bytes[i - 1] != b'\\'));
             if plain {
-                return inner.trim();
+                return Cow::Borrowed(inner.trim());
             }
         }
     }
-    text
+    // Split at the `$` that are fences (`\\$` is a dollar sign that was written).
+    let mut parts: Vec<String> = vec![String::new()];
+    let mut escaped = false;
+    for c in t.chars() {
+        if c == '$' && !escaped {
+            parts.push(String::new());
+        } else if let Some(part) = parts.last_mut() {
+            part.push(c);
+        }
+        escaped = c == '\\' && !escaped;
+    }
+    if parts.len() < 2 {
+        return Cow::Borrowed(text);
+    }
+    // Outside the fences are the even parts. A LaTeX command there is no word.
+    let wordy = |s: &str| {
+        let mut run = 0;
+        let mut command = false;
+        for c in s.chars() {
+            if c == '\\' {
+                (command, run) = (true, 0);
+            } else if c.is_alphabetic() {
+                run += usize::from(!command);
+                if run >= 3 {
+                    return true;
+                }
+            } else {
+                (command, run) = (false, 0);
+            }
+        }
+        false
+    };
+    if parts.iter().step_by(2).any(|p| wordy(p)) {
+        return Cow::Borrowed(text);
+    }
+    let bare = parts.concat();
+    let bare = bare.trim();
+    if !bare.is_empty() && paigares_export::conv::convert(bare, true).is_ok() {
+        Cow::Owned(bare.to_owned())
+    } else {
+        Cow::Borrowed(text)
+    }
 }
 
 /// A reading as its page stores it.
 fn stored(reading: &Reading, job: &CropJob, by: ReadBy, at: u64) -> ReadingV1 {
     let mut v1 = reading.to_v1(job, paigares_geom::KERNEL, by, at);
     if job.kind == RegionKind::Math {
-        v1.text = formula_source(&v1.text).to_owned();
+        v1.text = formula_source(&v1.text).into_owned();
         for alt in &mut v1.alts {
-            alt.text = formula_source(&alt.text).to_owned();
+            alt.text = formula_source(&alt.text).into_owned();
         }
     }
     v1
@@ -1395,5 +1447,25 @@ mod tests {
         assert_eq!(formula_source("$a$ und $b$"), "$a$ und $b$");
         assert_eq!(formula_source("$$"), "$$");
         assert_eq!(formula_source("x = y"), "x = y");
+    }
+
+    /// Regression (issue 128): 3 of 80 formulas came back with `$` around only a part of
+    /// them, and a formula block with a `$` in its source text is a reading that cannot be set.
+    #[test]
+    fn dollars_around_a_part_of_a_formula_come_off() {
+        assert_eq!(formula_source("DB = p - $k_v$"), "DB = p - k_v");
+        assert_eq!(formula_source("$t_{pd}$ = 10"), "t_{pd} = 10");
+        assert_eq!(
+            formula_source("L = $\\{a^n b^n | n \\geq 0\\}$"),
+            "L = \\{a^n b^n | n \\geq 0\\}"
+        );
+        assert_eq!(formula_source("$a$ = $b$ + 1"), "a = b + 1");
+        // Words outside the formula: text, left as it is.
+        assert_eq!(formula_source("Sei $x$ gerade"), "Sei $x$ gerade");
+        assert_eq!(formula_source("$a$ und $b$"), "$a$ und $b$");
+        // A written dollar sign is none of the fences, and what is no formula without them
+        // stays.
+        assert_eq!(formula_source("5 \\$ = $x$"), "5 \\$ = x");
+        assert_eq!(formula_source("\\begin{x} $b$"), "\\begin{x} $b$");
     }
 }

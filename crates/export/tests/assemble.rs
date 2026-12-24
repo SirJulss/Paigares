@@ -606,6 +606,7 @@ impl Segmenter for Lines {
                 strokes: vec![s.id],
                 block_type: BlockType::Paragraph,
                 starts_paragraph: !self.on.contains(&s.id),
+                signs: Default::default(),
             })
             .collect()
     }
