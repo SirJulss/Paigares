@@ -511,6 +511,28 @@ test('kill -9 right after an acknowledged stroke: nothing saved is lost', async 
   });
 });
 
+test("the page's process ends: the page is loaded again and opens the lecture", async (t) => {
+  await withDataDir(async (dir) => {
+    let at: Place | undefined;
+    const app = await App.start(dir);
+    try {
+      at = await createCourse(app, COURSE);
+      await writeStroke(t, app, at, 0.3);
+      // Let what the page still writes about the stroke and the place come first.
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      // Without the recovery the window stayed blank, and only a new start of the app helped.
+      await app.crashPage();
+    } finally {
+      await app.stop();
+    }
+    const where = at;
+    await withApp(dir, async (again) => {
+      assert.deepEqual(await place(again), where);
+      assert.equal(await strokes(again, where), 1);
+    });
+  });
+});
+
 test('undoing the stroke that made a page takes the page away and leaves the view', async (t) => {
   await withDataDir((dir) =>
     withApp(dir, async (app) => {

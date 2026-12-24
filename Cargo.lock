@@ -4189,6 +4189,7 @@ dependencies = [
  "tauri-plugin-paigares-android",
  "tauri-plugin-paigares-pen",
  "tauri-plugin-single-instance",
+ "webkit2gtk",
 ]
 
 [[package]]
