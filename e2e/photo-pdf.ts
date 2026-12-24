@@ -18,7 +18,7 @@ export function photoPdf(): Uint8Array {
   const page = (content: number) =>
     `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 960 540] /Resources << /XObject << /Im1 7 0 R >> >> /Contents ${content} 0 R >>`;
   const stream = (text: string) => `<< /Length ${text.length} >>\nstream\n${text}\nendstream`;
-  const objects = [
+  return pdfOf([
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
     page(5),
@@ -26,7 +26,11 @@ export function photoPdf(): Uint8Array {
     stream(band),
     stream(`q 960 0 0 480 0 0 cm /Im1 Do Q ${band}`),
     `<< /Type /XObject /Subtype /Image /Width ${w} /Height ${h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Interpolate true /Filter /FlateDecode /Length ${image.length} >>\nstream\n${image.toString('latin1')}\nendstream`,
-  ];
+  ]);
+}
+
+/** A PDF file of these objects, numbered from 1; the first is the catalog. */
+export function pdfOf(objects: string[]): Uint8Array {
   let body = '%PDF-1.7\n';
   const offsets = objects.map((object, i) => {
     const at = body.length;

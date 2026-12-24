@@ -21,6 +21,8 @@ interface FakeDoc {
   port: object | undefined;
   range: { requestDataRange(begin: number, end: number): void };
   maxImageSize: number | undefined;
+  canvasMaxAreaInBytes: number | undefined;
+  BinaryDataFactory: unknown;
   pages: Map<number, FakePage>;
   destroyed: boolean;
 }
@@ -68,6 +70,8 @@ vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => {
   const getDocument = (params: {
     range: FakeDoc['range'];
     maxImageSize?: number;
+    canvasMaxAreaInBytes?: number;
+    BinaryDataFactory?: unknown;
     worker?: PDFWorker;
   }) => {
     // Only a worker pdf.js looked up itself goes with the document.
@@ -79,6 +83,8 @@ vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => {
       port,
       range: params.range,
       maxImageSize: params.maxImageSize,
+      canvasMaxAreaInBytes: params.canvasMaxAreaInBytes,
+      BinaryDataFactory: params.BinaryDataFactory,
       pages: new Map(),
       destroyed: false,
     };
@@ -492,6 +498,26 @@ describe('images without a limit (security review of 23 December 2026)', () => {
     // An A3 scan at 600 dpi still shows; as RGBA the largest image stays below 300 MB.
     expect(PDF_IMAGE_MAX).toBeGreaterThan(9921 * 7016);
     expect(PDF_IMAGE_MAX * 4).toBeLessThan(300_000_000);
+    await doc.close();
+  });
+
+  it('has pdf.js make an image smaller that has more pixels than any slide shows', async () => {
+    const { PdfDocument, PDF_IMAGE_AREA } = await load();
+    const doc = await PdfDocument.open(source());
+    expect(fake.docs.at(-1)?.canvasMaxAreaInBytes).toBe(4 * PDF_IMAGE_AREA);
+    // An A4 page at 400 dpi keeps every pixel, and the canvas of an iPad holds the image.
+    expect(PDF_IMAGE_AREA).toBeGreaterThan(3307 * 4677);
+    expect(PDF_IMAGE_AREA).toBeLessThanOrEqual(16_777_216);
+    await doc.close();
+  });
+});
+
+describe('the files pdf.js needs besides its code (issue 88)', () => {
+  it('come from the app itself, not from an address', async () => {
+    const { PdfDocument } = await load();
+    const { PdfData } = await import('./data');
+    const doc = await PdfDocument.open(source());
+    expect(fake.docs.at(-1)?.BinaryDataFactory).toBe(PdfData);
     await doc.close();
   });
 });

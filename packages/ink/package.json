@@ -11,11 +11,11 @@
     "./package.json": "./package.json"
   },
   "scripts": {
-    "build": "node scripts/build-wasm.mjs",
+    "build": "node scripts/build-wasm.mjs && node scripts/build-pdf-data.mjs",
     "check": "tsc -p . && tsc -p tsconfig.node.json",
-    "pretest": "node scripts/build-wasm.mjs",
+    "pretest": "pnpm run build",
     "test": "vitest run",
-    "bench": "node scripts/build-wasm.mjs && playwright test --config bench/playwright.config.ts"
+    "bench": "pnpm run build && playwright test --config bench/playwright.config.ts"
   },
   "dependencies": {
     "@paigares/api": "workspace:*",

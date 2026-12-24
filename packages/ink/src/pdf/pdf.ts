@@ -49,6 +49,15 @@ export const PDF_CHUNK = 256 * 1024;
 export const PDF_IMAGE_MAX = 72_000_000;
 
 /**
+ * The pixels a decoded image keeps; pdf.js makes a larger one smaller, a JPEG 2000 one already
+ * while it decodes. 4096 × 4096 is what the canvas of every webview holds (the iPad's no more),
+ * and an A4 page keeps 416 dpi, where a slide is drawn at most 4096 px wide. Needed beside
+ * {@link PDF_IMAGE_MAX}, which goes by the size the PDF states: a JPEG 2000 image may have
+ * another, and a file of 4 KB with 256 million pixels took 6 GB (measured 24 December 2026).
+ */
+export const PDF_IMAGE_AREA = 4096 * 4096;
+
+/**
  * A page's PNG up to this many bytes is taken as it is. At 200 dpi an A4 page of text has
  * 0.7 to 0.9 MB, one of small print 1.3 MB, a scan or a photo 6.5 to 7.8 MB (plan, 24.12.2026).
  */
@@ -239,7 +248,8 @@ export class PdfDocument {
    */
   static async open(source: PdfSource, options: PdfOpenOptions = {}): Promise<PdfDocument> {
     const { ready, signal } = options;
-    const lib = await pdfjs();
+    // `PdfData` comes with it, so its list of files is not in the app's start either.
+    const [lib, { PdfData }] = await Promise.all([pdfjs(), import('./data')]);
     signal?.throwIfAborted();
     const gated: PdfSource = ready
       ? {
@@ -274,11 +284,13 @@ export class PdfDocument {
       disableAutoFetch: true,
       disableStream: true,
       // No fetch from the page (CSP `connect-src`): fonts the PDF does not embed come from the
-      // system.
+      // system, and the decoders and symbol fonts from the app's own scripts.
       useSystemFonts: true,
       useWorkerFetch: false,
+      BinaryDataFactory: PdfData,
       stopAtErrors: false,
       maxImageSize: PDF_IMAGE_MAX,
+      canvasMaxAreaInBytes: 4 * PDF_IMAGE_AREA,
     });
     loading.task = task;
     signal?.addEventListener('abort', () => fail(signal.reason), { once: true });
