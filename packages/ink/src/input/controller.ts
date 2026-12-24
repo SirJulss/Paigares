@@ -27,6 +27,7 @@
 // so it can be tested with plain data.
 
 import { Buttons, SAMPLE_STRIDE, SampleField, type SampleBatch, type SampleKind } from './source';
+import type { Pinch } from '../page-move';
 import { mmToPx } from '../units';
 
 /** Touches are dropped for this long after the pen left range, in ms. */
@@ -42,10 +43,14 @@ export const PALM_BESIDE_PX = mmToPx(25);
 export const PALM_ABOVE_PX = mmToPx(15);
 /** Two fingers next to a hovering pen are a pinch once their distance changed by this (8 mm). */
 export const PINCH_NEAR_PX = mmToPx(8);
+/** A touch under the writing hand rests while it has moved by less than this (5 mm). */
+const PINCH_REST_PX = mmToPx(5);
 /** A press on a button shorter than this is a tap and no resting hand, in ms. */
 export const PRESS_MS = 500;
 /** How long after a touch the mouse events that WebKitGTK makes of it may come, in ms. */
 const ECHO_MS = 300;
+/** How far from the touch they may lie, in CSS px. */
+const ECHO_PX = 12;
 /** How long a touch that never reported its lift may hold back such mouse events, in ms. */
 const HELD_MS = 10_000;
 /** A contact wider or taller than this never counts, in CSS px. */
@@ -92,21 +97,19 @@ export interface InputActions {
   strokeEnd(batch?: SampleBatch): void;
   /** The stroke is dropped: a finger's, when it turns out not to be writing. */
   strokeCancel(): void;
-  /**
-   * Fingers moved the page by (dx, dy). While two fingers zoom, `pinch` is by how many px their
-   * distance has changed since they came down.
-   */
-  pan(dx: number, dy: number, pinch?: number): void;
+  /** Fingers moved the page by (dx, dy). `pinch` comes with two fingers. */
+  pan(dx: number, dy: number, pinch?: Pinch): void;
   /**
    * Fingers scaled the page by `factor` around (x, y), relative to the step before. Two
    * fingers report one at a time, so the factors of a plain two-finger scroll wobble around 1.
    */
   zoom(factor: number, x: number, y: number): void;
   /**
-   * One or two fingers start to move the page: the reference for the steps that follow. They
-   * have already travelled by (dx, dy), which does not move the page.
+   * One or two fingers move the page from here on: the reference for the steps that follow.
+   * `from` is what they have travelled since they came down, which does not move the page;
+   * without it, fingers that were already moving it go on with one more or less.
    */
-  navStart?(dx: number, dy: number): void;
+  navStart?(from?: { dx: number; dy: number }): void;
   /** A tap with two or three fingers. */
   tap(fingers: 2 | 3): void;
   /** The first pen contact or hover on this device. */
@@ -200,6 +203,8 @@ export class InputController {
   #solo: number | undefined;
   /** The spread when two fingers started to navigate; a pinch begins once it changed by 8 %. */
   #pinchBase = 0;
+  /** The distance of the two fingers when they came down, or when one joined. */
+  #landSpread = 0;
   #pinching = false;
 
   constructor(config: InputConfig, actions: InputActions) {
@@ -628,7 +633,8 @@ export class InputController {
 
   /**
    * Two touches next to a hovering pen, and no third one: a pinch once their distance changed
-   * far enough. A hand that settles or slides keeps its shape.
+   * far enough. A hand that settles or slides keeps its shape. Next to a finger that already
+   * moves the page, a touch under the writing hand is a second one only if it moves as well.
    */
   #takePinch(time: number): void {
     const [a, b, more] = this.#touches.values();
@@ -637,6 +643,8 @@ export class InputController {
     const was = Math.hypot(a.x0 - b.x0, a.y0 - b.y0);
     const now = Math.hypot(a.x - b.x, a.y - b.y);
     if (Math.abs(now - was) < PINCH_NEAR_PX) return;
+    const rests = (t: Touch) => Math.hypot(t.x - t.x0, t.y - t.y0) < PINCH_REST_PX;
+    if (a.rejected !== b.rejected && rests(a.rejected ? a : b)) return;
     for (const t of [a, b]) {
       t.rejected = false;
       t.maybe = false;
@@ -648,6 +656,7 @@ export class InputController {
     this.#sessionStart = time;
     this.#sessionMax = 2;
     this.#sessionMoved = true;
+    this.#navigating = true;
     this.#resetNav();
   }
 
@@ -693,7 +702,8 @@ export class InputController {
       }
     }
     this.#fresh.clear();
-    if (!this.#navigating) {
+    const first = !this.#navigating;
+    if (first) {
       const moved = fingers.some((t) => Math.hypot(t.x - t.x0, t.y - t.y0) >= TAP_SLOP_PX);
       if (!moved && time - this.#sessionStart < TAP_MS) return;
       this.#navigating = true;
@@ -707,16 +717,22 @@ export class InputController {
     if (this.#navCount !== count) {
       this.#pinchBase = spread;
       this.#pinching = false;
-      const n = b ? 2 : 1;
-      const sum = (of: (t: Touch) => number) => (of(a) + (b ? of(b) : 0)) / n;
-      this.#act.navStart?.(
-        sum((t) => t.x - t.x0),
-        sum((t) => t.y - t.y0),
-      );
+      if (first) {
+        const x0 = b ? (a.x0 + b.x0) / 2 : a.x0;
+        const y0 = b ? (a.y0 + b.y0) / 2 : a.y0;
+        this.#landSpread = b ? Math.hypot(a.x0 - b.x0, a.y0 - b.y0) : 0;
+        this.#act.navStart?.({ dx: cx - x0, dy: cy - y0 });
+      } else {
+        this.#landSpread = spread;
+        this.#act.navStart?.();
+      }
     } else if (!this.#penDown) {
       const dx = cx - this.#navX;
       const dy = cy - this.#navY;
-      const pinch = this.#pinching ? Math.abs(spread - this.#pinchBase) : undefined;
+      const pinch = b && {
+        spread: Math.abs(spread - this.#landSpread),
+        zooms: this.#pinching,
+      };
       if (dx !== 0 || dy !== 0) this.#act.pan(dx, dy, pinch);
       if (count === 2 && spread > 0 && this.#pinchBase > 0) {
         if (this.#pinching) {
@@ -747,13 +763,26 @@ export function guardTouches(
   controller: InputController,
   canvas?: HTMLElement,
 ): () => void {
-  /** The last touch: whether it was held back, and once it lifted, when and as what. */
-  let last: { id: number; from: number; held: boolean; lift?: number; press?: boolean } | undefined;
-  /** Whether a mouse event at `time` is what WebKitGTK makes of a hand that rested. */
-  const echo = (time: number) => {
+  /** The last touch: where it is, whether it was held back, and once it lifted, when and as what. */
+  interface Last {
+    id: number;
+    from: number;
+    held: boolean;
+    at: { x: number; y: number }[];
+    lift?: number;
+    press?: boolean;
+  }
+  let last: Last | undefined;
+  /**
+   * Whether an event is what WebKitGTK makes of a hand that rested: a mouse, where the hand came
+   * down or lifted. The pen, which it reports as a mouse too, and the keyboard go on working.
+   */
+  const echo = (e: PointerEvent) => {
+    if (e.pointerType !== 'mouse' && e.type !== 'contextmenu') return false;
     if (!last?.held || last.press) return false;
-    if (last.lift !== undefined) return time - last.lift < ECHO_MS;
-    return time - last.from < HELD_MS && !controller.isPress(last.from, time);
+    if (!last.at.some((p) => Math.hypot(e.clientX - p.x, e.clientY - p.y) <= ECHO_PX)) return false;
+    if (last.lift !== undefined) return e.timeStamp - last.lift < ECHO_MS;
+    return e.timeStamp - last.from < HELD_MS && !controller.isPress(last.from, e.timeStamp);
   };
   const drop = (e: Event) => {
     e.preventDefault();
@@ -765,16 +794,19 @@ export function guardTouches(
     const time = p.timeStamp;
     if (p.pointerType !== 'touch') {
       // WebKitGTK makes the click of a touch after the lift, and calls it a mouse.
-      if (echo(time)) drop(e);
+      if (echo(p)) drop(e);
       return;
     }
     const blocked = controller.touchBlocked(p.clientX, p.clientY, time);
-    if (e.type === 'pointerdown') last = { id: p.pointerId, from: time, held: blocked };
+    if (e.type === 'pointerdown') {
+      last = { id: p.pointerId, from: time, held: blocked, at: [{ x: p.clientX, y: p.clientY }] };
+    }
     const mine = last?.id === p.pointerId ? last : undefined;
     if (mine && blocked) mine.held = true;
     const press = mine !== undefined && controller.isPress(mine.from, time);
     if (mine && (e.type === 'pointerup' || e.type === 'pointercancel')) {
       mine.lift = time;
+      mine.at.push({ x: p.clientX, y: p.clientY });
       mine.press = press;
     }
     if (!blocked) return;

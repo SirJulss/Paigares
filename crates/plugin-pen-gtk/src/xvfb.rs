@@ -385,7 +385,7 @@ fn pinch_to(view: &webkit2gtk::WebView, scale: f64, drift: (f64, f64)) {
     const STEPS: i32 = 10;
     let win = view.window().expect("realized");
     for i in 0..=STEPS {
-        let at = f64::from(i) / f64::from(STEPS);
+        let at = f64::from(i) / f64::from(STEPS - 1);
         let mut ev = on_window(gdk::Event::new(gdk::EventType::TouchpadPinch), &win);
         let pointer = ev.device();
         ev.set_source_device(pointer.as_ref());
@@ -401,8 +401,10 @@ fn pinch_to(view: &webkit2gtk::WebView, scale: f64, drift: (f64, f64)) {
             p.n_fingers = 2;
             p.x = 300.0;
             p.y = 200.0;
-            p.scale = 1.0 + (scale - 1.0) * at;
+            // GDK says 1 at the start and, on Wayland, at the end of every pinch.
+            p.scale = 1.0;
             if i > 0 && i < STEPS {
+                p.scale = 1.0 + (scale - 1.0) * at;
                 p.dx = drift.0 / f64::from(STEPS - 1);
                 p.dy = drift.1 / f64::from(STEPS - 1);
             }

@@ -249,7 +249,7 @@ are never animated. The view follows fingers and wheel once per frame.
 A page that fits into the host is centred, with the same desk on both sides, until the person
 pushes it to the side. From then on it stays where it is put, at every zoom, and at least a
 quarter of it (or of the host, where the page is wider) stays on screen; `fitWidth()` brings it
-back to the middle. A drag that goes mostly up or down keeps the column (`src/rail.ts`), and two
+back to the middle. A drag that goes mostly up or down keeps the column (`src/page-move.ts`), and two
 fingers that zoom push the page only when the point between them moves by itself. Without such a
 push a wider page can be moved until 24 units of desk show beside it.
 
