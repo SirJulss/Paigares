@@ -617,13 +617,9 @@ impl ReadLoop {
         let now = Instant::now();
         match msg {
             Msg::Reset => {
-                self.stop_jobs(w);
-                let old = lock(&self.scheduler).take();
-                w.backend = None;
-                drop(old);
+                self.let_go(w);
                 w.timing = lock(&self.setup).timing;
                 self.take_timing(&w.timing);
-                w.can_read = false;
                 self.refresh(w);
             }
             Msg::Note(Note::Refresh) => self.refresh(w),
@@ -632,6 +628,17 @@ impl ReadLoop {
                 self.refresh(w);
                 if matches!(w.status, Some(ReaderStatus::NoModel { .. })) {
                     self.load_model();
+                    self.refresh(w);
+                }
+            }
+            Msg::Note(Note::TryAgain) => {
+                // From the start: the program is looked for, its failures are forgotten, and
+                // the blocks that were given up on meanwhile are read with the others.
+                if matches!(
+                    w.status,
+                    Some(ReaderStatus::NoRuntime | ReaderStatus::Failing { .. })
+                ) {
+                    self.let_go(w);
                     self.refresh(w);
                 }
             }
@@ -802,7 +809,7 @@ impl ReadLoop {
         // open) keeps its jobs and stays the reader: the scheduler's retries and the breaker
         // bring it back with the next crop, and a crop that keeps failing ends as "Nicht
         // lesbar". Dropping the jobs here would leave nobody to ever start it again.
-        let failing = status == ReaderStatus::Off && w.backend.is_some();
+        let failing = matches!(status, ReaderStatus::Failing { .. });
         let can = wanted
             && (failing || matches!(status, ReaderStatus::Ready { .. } | ReaderStatus::Starting));
         if can && !w.can_read {
@@ -844,7 +851,12 @@ impl ReadLoop {
     /// The backend's state; makes the backend when the model is there and there is none yet.
     fn reader_status(self: &Arc<Self>, w: &mut Work) -> ReaderStatus {
         if let Some(backend) = &w.backend {
-            return backend.status();
+            let status = backend.status();
+            if status != ReaderStatus::NoRuntime {
+                return status;
+            }
+            // Its program went away: look for one again, as at the start.
+            self.let_go(w);
         }
         let setup = lock(&self.setup).clone();
         let source = setup.model();
@@ -865,9 +877,10 @@ impl ReadLoop {
                 (injected.recognizer, injected.model, injected.prompt)
             } else if let Some(dir) = setup.data_dir {
                 let models = models_dir(&dir);
-                // The model is there but nothing can run it: nobody reads.
+                // The model is there but nothing can run it. Every look at the state comes
+                // here again, so a program that was installed meanwhile is found.
                 let Some(binary) = find_llama_server(None) else {
-                    return ReaderStatus::Off;
+                    return ReaderStatus::NoRuntime;
                 };
                 let cfg = LlamaConfig {
                     binary,
@@ -916,6 +929,16 @@ impl ReadLoop {
         let status = backend.status();
         w.backend = Some(backend);
         status
+    }
+
+    /// Drops every job and the backend with its program; the next look at the state makes a new
+    /// one.
+    fn let_go(&self, w: &mut Work) {
+        self.stop_jobs(w);
+        let old = lock(&self.scheduler).take();
+        w.backend = None;
+        drop(old);
+        w.can_read = false;
     }
 
     /// Drops every job: nobody reads any more.

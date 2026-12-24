@@ -35,7 +35,7 @@ use crate::pdf::{
     PdfRemove, PdfRemoved, PdfStore, PdfStored,
 };
 use crate::reading::{
-    ReaderDownload, ReaderStatus, ReaderStatusGet, ReadingAccept, ReadingCorrect,
+    ReaderDownload, ReaderRetry, ReaderStatus, ReaderStatusGet, ReadingAccept, ReadingCorrect,
     ReadingCorrectSame, ReadingCorrected, ReadingCorrectedSame, ReadingRetry, ReadingSetType,
 };
 use crate::search::{SearchFind, SearchRebuild, SearchRebuilt, SearchResults, SearchSetPdfText};
@@ -1790,6 +1790,7 @@ api! {
     query "reader.status" ReaderStatusGet => ReaderStatus, no_undo;
     /// Downloads the model this device reads with.
     command "reader.download" ReaderDownload => (), no_undo;
+    command "reader.retry" ReaderRetry => (), no_undo;
 
     /// Asks what a section offers for export: its pages and the unchecked readings.
     query "export.info" ExportInfo => ExportOverview, no_undo;
@@ -2095,6 +2096,7 @@ mod tests {
         for name in [
             "reading.retry",
             "reader.download",
+            "reader.retry",
             "export.choose",
             "export.run",
             "export.cancel",

@@ -2598,6 +2598,31 @@ export type QueueInfo = {
 export type ReaderDownload = Record<symbol, never>;
 
 /**
+ * How the program that runs the model failed. Nothing of the notes and no path is in it: what
+ * the program itself says stays in its log.
+ */
+export type ReaderFailure =
+  | { kind: 'start' }
+  | {
+      kind: 'exit';
+      /**
+       * Its exit code; for a program a signal ended, 128 and the number of the signal, as a
+       * shell shows it (127: a part of it is missing, 132: not built for this processor,
+       * 137: the system ended it, mostly for its memory).
+       */
+      code: number;
+    }
+  | { kind: 'answer' };
+
+/**
+ * Tries the reader of this device again (Erneut versuchen) while its state is `no_runtime` or
+ * `failing`: looks for the program, starts it with the next block, and reads what was given up
+ * on. Answers at once; what comes of it arrives as `reader_changed`. In any other state it
+ * changes nothing.
+ */
+export type ReaderRetry = Record<symbol, never>;
+
+/**
  * Who reads the handwriting of this device, after the setting "Handschrift lesen"
  * (`Prefs::reader`). The Reinschrift panel shows one row for every state but `ready` and
  * `starting`.
@@ -2636,6 +2661,14 @@ export type ReaderStatus =
        * Bytes in total, of all files of the model.
        */
       size: number;
+    }
+  | { state: 'no_runtime' }
+  | {
+      state: 'failing';
+      /**
+       * How it failed the last time.
+       */
+      reason: ReaderFailure;
     }
   | { state: 'starting' }
   | {

@@ -109,8 +109,10 @@ Skills: `ui-ux-behaves:ui-ux` with `ui-ux-dialog` (`dialog.sidePanel`), `ui-ux-p
 | | `page.empty` | the lecture has no ink | "Noch nichts zu lesen. Schreib auf die Seite, die Reinschrift folgt." |
 | | `page.ready` | blocks assembled | the document |
 | | `page.error` | assembling failed | "Die Reinschrift lässt sich gerade nicht zeigen. Deine Handschrift ist sicher." with Erneut versuchen |
-| Reader | `status.blocked` | no reader on "Automatisch", or reading is "Aus" | one row at the top: "Kein Gerät liest deine Handschrift gerade. Die Blöcke warten." with Einstellungen öffnen, which leads to the row "Handschrift lesen" there and focuses it; unread blocks show their ink |
+| Reader | `status.blocked` | reading is "Aus", or this version has no reader for the setting | one row at the top: "Kein Gerät liest deine Handschrift gerade. Die Blöcke warten." with Einstellungen öffnen, which leads to the row "Handschrift lesen" there and focuses it; unread blocks show their ink |
 | | `status.hint` | the model is not installed on this device and it would read | "Zum Lesen braucht dieses Gerät ein Modell." with "Modell laden ({size})" (`reader.download`); size from `models/manifest.toml`. When the last download ended early, the row says why (`no_model.error`: no connection, no room with the sizes, a damaged file, not writable) with Erneut versuchen, which goes on where it stopped. A device that cannot load it (no `curl`, a phone) answers `not_implemented` with the command in `instead` (`docs/api/test3.md` §3): only then the row shows the command as the core names it, says that the folder of Paigares goes behind it with `--data`, and offers "Befehl kopieren". Any other failure: "Das Modell ließ sich nicht laden. Versuche es erneut." Back in the window, the panel asks again and the row goes |
+| | `status.blocked` | the model is there, the program that runs it is not (`no_runtime`) | "Zum Lesen fehlt das Programm llama-server." with what to do: install it on the `PATH`, or start Paigares with `PAIGARES_LLAMA_SERVER`. No button: the panel looks again when it opens and when the person comes back to the window, and the row goes |
+| | `status.error` | the program keeps failing (`failing`, from the second time in a row) | "Das Programm zum Lesen funktioniert nicht: llama-server endet mit Code 127." with what to do, and Erneut versuchen (`reader.retry`), which also reads the blocks that were given up on. The reason is one of three (it does not start, it ends with a code, it does not answer), never a path or a word of the notes |
 | | `status.offline` | the home server reads and is unreachable | "Der Heimserver ist nicht erreichbar. Die Blöcke werden gelesen, sobald er antwortet." No retry button: reading resumes on its own |
 | Block | `block.reading` | a job runs | the ink crop with a quiet dot; no spinner |
 | | `block.uncertain` | a token below the threshold | dotted underline in the warning colour, also marked for screen readers ("unsicher") |
@@ -164,6 +166,9 @@ Skills: `design:ux-copy`, then `unslop:unslop` on both languages. Proposed keys 
 | `typeset_model_needed` | Zum Lesen braucht dieses Gerät ein Modell. | To read, this device needs a model. | with the button |
 | `action_model_download` | Modell laden ({size}) | Download model ({size}) | |
 | `typeset_model_manual` | Paigares kann das Modell hier nicht selbst laden. Lade es im Terminal mit diesem Befehl und gib dahinter mit --data den Ordner von Paigares an: | Paigares can’t download the model here itself. Download it in a terminal with this command, and name the Paigares folder after it with --data: | with the command of the core; the UI knows no path (ADR-0017) |
+| `reader_no_runtime` | Zum Lesen fehlt das Programm {program}. Installiere es im PATH, dann findet Paigares es von selbst. Oder starte Paigares mit {variable} und dem Pfad dazu. | To read, this device needs the program {program}. Install it on the PATH and Paigares finds it by itself. Or start Paigares with {variable} set to its path. | also the line in Einstellungen; `llama-server` and `PAIGARES_LLAMA_SERVER` are inputs, so "server" as a word stays the home server's |
+| `reader_failing` | Das Programm zum Lesen funktioniert nicht: {reason}. Prüfe {program} oder installiere es neu. Beim nächsten Start versucht Paigares es wieder. | The program that reads isn’t working: {reason}. Check {program} or install it again. At the next start Paigares tries once more. | also the line in Einstellungen; here with `action_retry` |
+| `reader_failure_start`, `_exit`, `_answer` | {program} lässt sich nicht starten; {program} endet mit Code {code}; {program} antwortet nicht | {program} can’t be started; {program} exits with code {code}; {program} doesn’t answer | the reason in `reader_failing` |
 | `action_copy_command`, `command_copied` | Befehl kopieren, Befehl kopiert | Copy command, Command copied | the button, before and after |
 | `error_model_network`, `_space`, `_hash`, `_write` | as in `packages/i18n/messages` | | why the last download ended; with `action_retry` |
 | `typeset_model_failed` | Das Modell ließ sich nicht laden. Versuche es erneut. | The model could not be downloaded. Try again. | |
@@ -210,6 +215,7 @@ Checks: du-form; buttons name the action; no "OK"; no middle dots; "Lesart", nev
 | `block.retry` | Erneut lesen / Read again | rotate-cw | – | R | context | context | context | an unreadable block expanded |
 | `typeset.settings`, `typeset.reload` | Einstellungen öffnen, Erneut versuchen | – | – | R | context | context | context | the reader's row or the panel's error |
 | `reader.download`, `reader.copyCommand` | Modell laden ({size}), Befehl kopieren | – | – | R | context | context | context | the reader's row without a model |
+| `reader.retry` | Erneut versuchen / Try again | – | – | R | context | context | context | the reader's row while its program keeps failing |
 
 Built (20 December 2026): the expanded block's actions, its alternatives and the offer of the same fix are `context` (like a toast's action, they show after a tap and are not part of the resting panel); the reader's row and the error carry one way out each, also `context`. Keys without a modifier carry their scope in the registry (`keys: ['page']`, `['panel']` or both on `Action`; `scope` already names what an action works on): 1 to 3, E, J and K act in the panel, 1, 2 and E on the page, V and F in both; `checkShortcuts` reports a key twice only where both scopes could fire.
 
@@ -246,6 +252,8 @@ Keyboard scope: 1–3, E, J and K (next and previous block), Enter and Esc act o
 | Model needed | `?mock=no-model` | `latex-panel-model` |
 | The download broke off | `?mock=model-fail`, Modell laden | `latex-panel-model-fail` |
 | Model needed, the core names a command | `?mock=no-download`, Modell laden | `latex-panel-model-command` |
+| Program missing | `?mock=no-runtime` | `latex-panel-no-runtime` |
+| Program keeps failing | `?mock=reader-failing` | `latex-panel-reader-failing` |
 | Home server offline | `?mock=reader-offline` | `latex-panel-offline` |
 | Error | `?mock=typeset-fail` | `latex-panel-error` |
 | Dark theme | every state above | `*-dark` |

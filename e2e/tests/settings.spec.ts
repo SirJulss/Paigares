@@ -4,6 +4,7 @@
 
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { mockOf } from './editor-probe';
 
 /** Collects console errors and uncaught exceptions. */
 function watchErrors(page: Page) {
@@ -415,6 +416,40 @@ test.describe('Einstellungen, Handschrift lesen', () => {
   test('says that the model is missing', async ({ page }) => {
     await page.goto('/?mock=no-model#/settings');
     await expect(line(page)).toHaveText('Zum Lesen fehlt noch das Modell (1,6 GB).');
+  });
+
+  // Issue 122: both read "Deine Handschrift wird nicht gelesen.", the line of "Aus".
+  test('says that the program that reads is missing, and asks again in the window', async ({
+    page,
+  }) => {
+    await page.goto('/?mock=no-runtime#/settings');
+    await expect(line(page)).toHaveText(
+      'Zum Lesen fehlt das Programm llama-server. Installiere es im PATH, dann findet Paigares es ' +
+        'von selbst. Oder starte Paigares mit PAIGARES_LLAMA_SERVER und dem Pfad dazu.',
+    );
+    await group(page).getByRole('radio', { name: 'Aus' }).click();
+    await expect(line(page)).toHaveText('Deine Handschrift wird nicht gelesen.');
+    await group(page).getByRole('radio', { name: 'Automatisch' }).click();
+    await expect(line(page)).toContainText('Zum Lesen fehlt das Programm llama-server.');
+    // Installed in a terminal: back in the window, the line asks the core, which looks again.
+    await page.evaluate((mock) => {
+      type Call = (op: string, args: object) => Promise<unknown>;
+      const api = (globalThis as unknown as Record<string, { call: Call }>)[mock];
+      if (!api) throw new Error('no mock');
+      const call = api.call.bind(api);
+      const ready = { state: 'ready', model: 'qwen3-vl-2b-q4', server: false };
+      api.call = (op, args) => (op === 'reader.status' ? Promise.resolve(ready) : call(op, args));
+      window.dispatchEvent(new Event('focus'));
+    }, mockOf);
+    await expect(line(page)).toHaveText('Dieses Gerät liest deine Handschrift.');
+  });
+
+  test('says that the program that reads keeps failing, and how', async ({ page }) => {
+    await page.goto('/?mock=reader-failing#/settings');
+    await expect(line(page)).toHaveText(
+      'Das Programm zum Lesen funktioniert nicht: llama-server endet mit Code 127. Prüfe ' +
+        'llama-server oder installiere es neu. Beim nächsten Start versucht Paigares es wieder.',
+    );
   });
 
   test('can take the focus when another screen leads to it', async ({ page }) => {

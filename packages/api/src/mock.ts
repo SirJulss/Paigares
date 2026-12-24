@@ -108,6 +108,9 @@ const DAY_MS = 86_400_000;
  *   (`error.model_network`). Asked again, the download goes on from there and ends well;
  * - `no-download`: the same, and `reader.download` answers as where nothing can download (no `curl`,
  *   a phone): `not_implemented`, with the command to use instead;
+ * - `no-runtime`: the model is there, but not the program that runs it (`no_runtime`);
+ * - `reader-failing`: that program ends with code 127 every time (`failing`); `reader.retry` cures
+ *   it;
  * - `reader-offline`: the home server reads and cannot be reached;
  * - `typeset-fail`: `typeset.get` fails;
  * - `export`: exports take long enough to show the progress card;
@@ -133,6 +136,8 @@ export const MOCK_SCENARIOS = [
   'no-model',
   'model-fail',
   'no-download',
+  'no-runtime',
+  'reader-failing',
   'reader-offline',
   'typeset-fail',
   'export',
@@ -423,6 +428,8 @@ export class MockBackend implements Backend {
   readonly #fresh = new Map<DocId, { at: number; strokes: Set<StrokeId> }>();
   /** The model download of `reader.download`, while it runs or after it finished. */
   #download: MockDownload = { done: 0, state: 'waits' };
+  /** `reader-failing`: the reader was tried again (`reader.retry`), and it works now. */
+  #cured = false;
   #export: MockExport | undefined;
   /** The newest finished export, for `export.read`. */
   #exported: { job: JobId; bytes: Uint8Array } | undefined;
@@ -1221,6 +1228,14 @@ export class MockBackend implements Backend {
       return null;
     },
 
+    'reader.retry': () => {
+      if (this.#readerStatus().state !== 'failing') return null;
+      this.#cured = true;
+      this.#emit([{ type: 'reader_changed', status: this.#readerStatus() }]);
+      this.#announceReadings();
+      return null;
+    },
+
     'export.info': ({ course, section }) => {
       const c = this.#liveCourse(course);
       const sec = this.#liveSection(course, section);
@@ -1396,6 +1411,10 @@ export class MockBackend implements Backend {
   #readerStatus(): ReaderStatus {
     if (this.#prefs.reader === 'off' || this.#scenario === 'no-reader') return { state: 'off' };
     if (this.#scenario === 'reader-offline') return { state: 'offline' };
+    if (this.#scenario === 'no-runtime') return { state: 'no_runtime' };
+    if (this.#scenario === 'reader-failing' && !this.#cured) {
+      return { state: 'failing', reason: { kind: 'exit', code: 127 } };
+    }
     const { done, state, error } = this.#download;
     const missing =
       this.#scenario === 'no-model' ||

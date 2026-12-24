@@ -60,10 +60,12 @@ pub(crate) enum Note {
     /// A window shows this page now.
     Visible { page: DocId },
     /// The setting `reader` changed, or somebody asked for the reader's state: look again
-    /// whether the model is there.
+    /// whether the model and its program are there.
     Refresh,
     /// `reader.download`: load the model, if it is not there and nothing loads it yet.
     Download,
+    /// `reader.retry`: start over with the program that is missing or keeps failing.
+    TryAgain,
 }
 
 /// A stroke as its page stores it; nothing is decoded.
@@ -325,8 +327,8 @@ impl Engine {
     }
 
     pub(crate) fn reader_status(&mut self) -> Result<ReaderStatus, ApiError> {
-        // The model may have been installed since the loop last looked (`paigares models
-        // fetch`): it looks again and sends `reader_changed` if so. Nothing waits for it.
+        // The model (`paigares models fetch`) or its program may have been installed since the
+        // loop last looked: it looks again and sends `reader_changed` if so. Nothing waits for it.
         self.reader.note(Note::Refresh);
         Ok(self.reader_status_now())
     }
@@ -343,6 +345,17 @@ impl Engine {
         // the setting changed, and must not load then what nobody could ask for before.
         if matches!(self.reader_status_now(), ReaderStatus::NoModel { .. }) {
             self.reader.note(Note::Download);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn reader_retry(&mut self) -> Result<(), ApiError> {
+        // Decided by the state the caller sees, as for the download.
+        if matches!(
+            self.reader_status_now(),
+            ReaderStatus::NoRuntime | ReaderStatus::Failing { .. }
+        ) {
+            self.reader.note(Note::TryAgain);
         }
         Ok(())
     }

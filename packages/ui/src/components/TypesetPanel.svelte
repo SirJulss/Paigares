@@ -59,7 +59,7 @@
   import { placeOf, type ActionContext } from '../actions/types';
   import { app } from '../lib/app.svelte';
   import { drafts } from '../lib/drafts.svelte';
-  import { errorText, modelErrorText } from '../lib/errors';
+  import { errorText, modelErrorText, readerProblemText } from '../lib/errors';
   import { formatBytes, formatDate, sectionName } from '../lib/format';
   import type { Locale } from '../lib/locale';
   import { offeredAlts } from '../lib/render-tex';
@@ -447,6 +447,7 @@
       provide('typeset.settings', () => openReaderSettings()),
       provide('reader.download', () => downloadModel()),
       provide('reader.copyCommand', () => copyCommand()),
+      provide('reader.retry', () => tryReader()),
       provide('typeset.reload', () => {
         failed = false;
         void reload();
@@ -492,11 +493,12 @@
   }
 
   /**
-   * Back in the window: the model may have been downloaded meanwhile, in a terminal. The core
-   * looks for it when it is asked (docs/api/test3.md §3).
+   * Back in the window: the model or the program that runs it may have been installed meanwhile,
+   * in a terminal. The core looks for them when it is asked (docs/api/test3.md §3).
    */
   function windowFocused() {
-    if (reader?.state === 'no_model' || reader?.state === 'off') void loadReader();
+    const fixable = ['no_model', 'no_runtime', 'failing', 'off'];
+    if (reader && fixable.includes(reader.state)) void loadReader();
   }
 
   // ----- linking with the page -----
@@ -1028,6 +1030,12 @@
             size: formatBytes(reader.size, locale),
           }),
         };
+      // Nothing to press: the panel looks for the program when it opens and when the person comes
+      // back to the window.
+      case 'no_runtime':
+        return { text: readerProblemText(reader) };
+      case 'failing':
+        return { text: readerProblemText(reader), action: 'reader.retry' };
       case 'offline':
         return { text: m.typeset_server_offline() };
       default:
@@ -1054,6 +1062,15 @@
       manual = instead;
       await tick();
       root?.querySelector<HTMLElement>('[data-action="reader.copyCommand"]')?.focus();
+    }
+  }
+
+  /** Starts over with the program that kept failing; `reader_changed` says what came of it. */
+  async function tryReader() {
+    try {
+      await app.core.call('reader.retry', {});
+    } catch {
+      // The row stays as it is, with its button.
     }
   }
 

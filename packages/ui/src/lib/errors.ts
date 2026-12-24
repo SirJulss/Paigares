@@ -1,7 +1,7 @@
 // The core answers with message keys (docs/api/test1.md §8); the UI says them in its language.
 // Keys this UI does not know become the general message, which says what is safe.
 
-import { BackendError, type ApiError } from '@paigares/api';
+import { BackendError, type ApiError, type ReaderFailure, type ReaderStatus } from '@paigares/api';
 import { m } from '@paigares/i18n/messages';
 import { formatBytes } from './format';
 import type { Locale } from './locale';
@@ -47,6 +47,36 @@ export function modelErrorText(error: ApiError, locale: Locale): string {
       return m.error_model_write();
     default:
       return m.typeset_model_failed();
+  }
+}
+
+/**
+ * The program that runs the reading model, and the environment variable that names its path. They
+ * are values of the messages and not words in them: in the UI's own words a server is always the
+ * home server (glossary).
+ */
+const program = 'llama-server';
+const variable = 'PAIGARES_LLAMA_SERVER';
+
+/**
+ * The model is there, but the program that runs it is missing or keeps failing: what is wrong and
+ * what to do. The same words in the Reinschrift panel and in Einstellungen.
+ */
+export function readerProblemText(
+  reader: Extract<ReaderStatus, { state: 'no_runtime' | 'failing' }>,
+): string {
+  if (reader.state === 'no_runtime') return m.reader_no_runtime({ program, variable });
+  return m.reader_failing({ program, reason: failureText(reader.reason) });
+}
+
+function failureText(reason: ReaderFailure): string {
+  switch (reason.kind) {
+    case 'start':
+      return m.reader_failure_start({ program });
+    case 'exit':
+      return m.reader_failure_exit({ program, code: String(reason.code) });
+    case 'answer':
+      return m.reader_failure_answer({ program });
   }
 }
 
