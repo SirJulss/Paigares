@@ -48,7 +48,7 @@ git -C "$src" checkout --quiet --detach FETCH_HEAD
 # The licences below are of these libraries. A new one has to pass CLAUDE.md §6 first.
 vendored="$(find "$src/vendor" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | LC_ALL=C sort | tr '\n' ' ')"
 [ "$vendored" = "cpp-httplib hash miniaudio nlohmann sheredom wuffs " ] ||
-  die "llama.cpp brings other libraries than before ($vendored): check their licences, here and in THIRD_PARTY_NOTICES.md"
+  die "llama.cpp brings other libraries than before ($vendored): check their licences, here and in licenses/extra.toml"
 
 ldflags='-Wl,--disable-new-dtags,-z,relro,-z,now'
 cflags="-ffile-prefix-map=$work/=" # the build directory stays out of the binaries
@@ -133,5 +133,8 @@ heading() { printf '\n\n==== %s (%s)\n\n' "$1" "$2"; }
   heading "Tables made from the Unicode Character Database: Unicode-3.0" src/unicode-data.cpp
   cat "$here/LICENSE-unicode"
 } >"$out/LICENSES.txt"
+# The same text is in THIRD_PARTY_NOTICES.md, which is made from this file (cargo xtask licenses).
+diff -u "$root/licenses/texts/llama-server.txt" "$out/LICENSES.txt" ||
+  die "the licence texts differ from licenses/texts/llama-server.txt: compare them (CLAUDE.md §6), copy the new ones there and run cargo xtask licenses"
 
 du -sh "$out" | cut -f1 | sed 's/^/Installed size: /'

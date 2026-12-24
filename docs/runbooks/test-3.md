@@ -83,7 +83,9 @@ Einstellungen › Schreiben › Handschrift lesen says what the reader does. Go 
 | --- | --- | --- |
 | "Zum Lesen fehlt noch das Modell (1,6 GB)." | The model is not there or not complete | Section 3 again. The panel names the reason of a failed download |
 | "Das Modell startet." | llama-server loads the model | Wait a minute. If it stays, look at the log below |
-| "Deine Handschrift wird nicht gelesen." and **Automatisch** is chosen | The model is there, but its program is missing or keeps failing | The two commands below |
+| "Zum Lesen fehlt das Programm llama-server. …" | The package is incomplete | Install it again; the first command below shows whether the program is there |
+| "Das Programm zum Lesen funktioniert nicht: …" | The program is there but keeps failing; the line names the reason | The two commands below |
+| "Deine Handschrift wird nicht gelesen." | **Aus** is chosen | Choose **Automatisch** |
 | "Dieses Gerät liest deine Handschrift.", but a block says "Diese Handschrift ließ sich nicht lesen." | The reader runs; this line was too hard | Tap the block, **Erneut lesen**, or write its LaTeX yourself |
 
 ```sh

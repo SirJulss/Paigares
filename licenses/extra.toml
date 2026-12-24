@@ -239,6 +239,25 @@ pending = """
 some definitions are only under WTFPL, the Unlicense or the permissive terms of Sublime Text's \
 default packages, which are not on the list"""
 
+[[component]]
+name = "llama-server of llama.cpp and its libraries (Linux packages)"
+licence = "MIT; libraries under BSD-2-Clause, MIT-0, the Unlicense, in the public domain; Unicode-3.0 for data"
+about = """
+The program that runs the reading models. `.github/scripts/llama-server/build.sh` builds it, \
+unmodified, from the commit that `models/manifest.toml` pins, and puts the text below next to the \
+binaries as `LICENSES.txt`. The build stops when the text differs from the sources or when a new \
+library appears there. Not compiled in: TLS (OpenSSL, BoringSSL, LibreSSL), OpenMP (libgomp), the \
+web UI and `vendor/sheredom`. libstdc++ and libgcc come from the system. Windows and macOS packages \
+do not contain it yet.
+"""
+goes-to = "`/usr/lib/<product name>/llama/` in the deb, rpm and Arch packages"
+source = "https://github.com/ggml-org/llama.cpp"
+texts = ["licenses/texts/llama-server.txt"]
+belongs-to = ["llama.cpp e73bdeb3436c60a96ed02f8649078298ee5deea1"]
+pending = """
+miniaudio (MIT-0 by choice), base64.hpp (Unlicense), SHA-1 and SHA-256 (public domain) are under \
+terms that are not on the list"""
+
 # --- Remarks on packages the generator finds by itself --------------------------------------------
 
 [[package]]
@@ -324,14 +343,7 @@ note = "only its small helper that loads parts of the UI on demand is in the UI,
 
 # --- Downloaded, not shipped ----------------------------------------------------------------------
 
-[[download]]
-name = "llama.cpp"
-licence = "MIT"
-about = """
-The llama.cpp server runtime that runs the models, from the commit that `models/manifest.toml` pins. \
-Downloaded at runtime and not bundled.
-"""
-source = "https://github.com/ggml-org/llama.cpp"
+# The models of `models/manifest.toml` are listed by the generator.
 
 # --- Tests ----------------------------------------------------------------------------------------
 
