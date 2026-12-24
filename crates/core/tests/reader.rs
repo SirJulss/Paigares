@@ -1594,3 +1594,59 @@ fn an_answer_instead_of_a_transcription_is_stored_as_unsure() {
         assert_eq!(r.conf < 75 && r.tok.iter().all(|t| *t < 75), doubted);
     }
 }
+
+/// Regression (issue 128): a formula whose ink has a line over a term, read without it, says the
+/// opposite of what was written, and the model is sure of it. Such a reading is stored as unsure:
+/// it is listed to be checked and exports as ink. The same ink read with its overline is a sure
+/// reading as before.
+#[test]
+fn a_formula_read_without_its_overline_is_unsure() {
+    let fonts = Fonts::load();
+    let mut pen = Pen::new(&fonts, 5);
+    let formula = |pen: &mut Pen<'_>, y: f64| {
+        let first = pen.strokes.len();
+        let end = pen.text("AB", 120.0, y, M);
+        pen.line(118.0, y - 6.0, 164.0, y - 6.0, 0.3);
+        pen.text(" = C", end, y, M);
+        first
+    };
+    let lost = formula(&mut pen, 100.0);
+    let kept = formula(&mut pen, 400.0);
+    let strokes = pen.strokes.clone();
+
+    let w = World::new();
+    w.core.set_reader_timing(fast());
+    w.core.reader_start();
+    let s = w.session();
+    let c = w.course(s, "Digitaltechnik");
+    write(&w, s, c.page, &strokes);
+    settle(&w);
+    let before = typeset(&w, c.course, c.section);
+    let (lost, kept) = (
+        block_with(&before, strokes[lost].id()).clone(),
+        block_with(&before, strokes[kept].id()).clone(),
+    );
+    assert_eq!(lost.block_type, BlockType::Math, "{before:?}");
+    assert_eq!(kept.block_type, BlockType::Math);
+
+    let reader = Arc::new(
+        replay()
+            .with_crop(&crop_of(&lost, &strokes).png, sure("$AB = C$"))
+            .with_crop(&crop_of(&kept, &strokes).png, sure("$\\overline{AB} = C$")),
+    );
+    w.core.set_reader(reader, &model(), 1);
+    wait_for("both formulas are read", || {
+        typeset(&w, c.course, c.section)
+            .blocks
+            .iter()
+            .all(|b| !matches!(b.status, BlockStatus::Unread | BlockStatus::Reading))
+    });
+    let after = typeset(&w, c.course, c.section);
+    let lost = block_with(&after, lost.strokes[0]);
+    assert_eq!(text_of(lost), "AB = C", "nothing is added to the reading");
+    assert_eq!(lost.status, BlockStatus::Uncertain);
+    assert_eq!(exported(lost), Content::Ink);
+    let kept = block_with(&after, kept.strokes[0]);
+    assert_eq!(text_of(kept), "\\overline{AB} = C");
+    assert_eq!(kept.status, BlockStatus::Read);
+}
