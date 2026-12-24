@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use gtk::prelude::*;
 use gtk::{gdk, glib};
 
+use crate::cursor;
 use crate::map::{Backend, Batcher, EventClock, Kind, RawEvent, Tool, tilt_range_deg};
 use crate::mono_ms;
 
@@ -237,6 +238,11 @@ fn on_event(this: &Rc<RefCell<Helper>>, w: &gtk::Widget, ev: &gdk::Event) -> gli
     let Some(kind) = kind else {
         return propagation;
     };
+    if kind == Kind::ProximityIn
+        && let (Some(win), Some(device)) = (w.window(), ev.device())
+    {
+        cursor::say_again(&win, &device);
+    }
 
     let now = mono_ms();
     let zoom = css_zoom(w);

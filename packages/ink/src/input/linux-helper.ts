@@ -129,6 +129,8 @@ export const WirePhase = {
   cancel: 4,
   proximityIn: 5,
   proximityOut: 6,
+  /** Not the pen's: fingers that scrolled lifted from the touchpad at `t0`. */
+  scrollEnd: 7,
 } as const;
 
 /** One helper message, decoded. */
@@ -738,6 +740,10 @@ class GtkSource implements LinuxHelperSource {
       const msg = decodeMessage(raw);
       if (!msg) return;
       const now = this.#clock.now();
+      if (msg.phase === WirePhase.scrollEnd) {
+        sink.scrollEnd?.(Math.min(now, msg.t0 - this.#sync.offset));
+        return;
+      }
       // A helper that speaks is not gone: its contact's mouse stays dropped.
       this.#lastMessage = now;
       tail.length = 0;

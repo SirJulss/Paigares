@@ -12,7 +12,8 @@
 //! ```
 //!
 //! - `v` = [`WIRE_VERSION`];
-//! - `phase`: 0 hover, 1 down, 2 move, 3 up, 4 cancel, 5 proximity in, 6 proximity out;
+//! - `phase`: 0 hover, 1 down, 2 move, 3 up, 4 cancel, 5 proximity in, 6 proximity out,
+//!   7 fingers that scrolled lifted from the touchpad (the pen has no part in it);
 //! - `tool`: 0 pen, 1 eraser end;
 //! - `flags`: bit 0 barrel button held, bit 1 pressure valid, bit 2 tilt valid;
 //! - `id`: the pointer, new on every proximity in;
@@ -92,6 +93,9 @@ pub enum Phase {
     ProximityIn = 5,
     ProximityOut = 6,
 }
+
+/// The phase that is not the pen's ([`scroll_end`]).
+const SCROLL_END: u32 = 7;
 
 /// Degrees per unit of GDK's normalized tilt. GDK3 maps the device's declared tilt range onto
 /// -1..1. On Wayland (tablet-v2) the range is -90..90 degrees; on X11 the driver declares it
@@ -242,6 +246,16 @@ impl Batch {
         out.push(']');
         out
     }
+}
+
+/// The message that fingers which scrolled on the touchpad lifted, sent at `now` (monotonic ms).
+pub fn scroll_end(now: f64) -> String {
+    let mut out = format!("[{WIRE_VERSION},{SCROLL_END},0,0,0,");
+    num(&mut out, now, 3);
+    out.push(',');
+    num(&mut out, now, 3);
+    out.push_str(",0]");
+    out
 }
 
 /// Writes a finite number with at most `decimals` decimals and no trailing zeros; anything

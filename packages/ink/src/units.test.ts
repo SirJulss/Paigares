@@ -14,6 +14,23 @@ import {
   zoomAround,
 } from './units';
 
+describe('a page that gets as narrow as the host', () => {
+  it('does not jump into the middle', () => {
+    const limits = { width: 1280, height: 750, columnHeight: 6000 };
+    const fit = fitWidthZoom(1280);
+    for (const x of [-500, 0, 500]) {
+      let last: number | undefined;
+      for (let zoom = fit * 1.1; zoom > fit * 0.95; zoom -= fit / 2000) {
+        const view = clampView({ x, y: 0, zoom }, limits);
+        // Where the page's left edge is, in CSS px.
+        const left = -view.x * scaleOf(zoom);
+        if (last !== undefined) expect(Math.abs(left - last)).toBeLessThan(3);
+        last = left;
+      }
+    }
+  });
+});
+
 describe('units', () => {
   it('a page is A4: 210 by 297 mm, and the rules are 5 and 8 mm', () => {
     expect(PAGE_WIDTH * PX_PER_UNIT).toBeCloseTo((210 / 25.4) * 96, 6);

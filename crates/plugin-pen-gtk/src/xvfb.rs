@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use gtk::prelude::*;
 use gtk::{gdk, glib};
 
-use crate::{linux, pinch};
+use crate::{cursor, linux, map, pinch};
 
 fn tool(kind: gdk::DeviceToolType) -> gdk::DeviceTool {
     glib::Object::builder::<gdk::DeviceTool>()
@@ -219,6 +219,8 @@ fn synthetic_events_under_a_display() {
 
     proximity_through_the_toplevel(&window, &area, &take);
     a_new_subscriber_hears_of_a_pen_in_range(&area, &helper, &take);
+    fingers_that_lift_from_the_touchpad_are_told(&area);
+    the_cursor_under_a_pen_is_said_again(&area);
     window.close();
     pump();
     a_pinch_on_the_touchpad_leaves_the_page_at_its_size();
@@ -344,6 +346,65 @@ fn proximity_through_the_toplevel(
     );
     other.close();
     pump();
+}
+
+/// A pen on Wayland has a device of its own. GDK is told its cursor again each time it comes
+/// near, and afterwards the window's own cursor holds, whichever that is.
+fn the_cursor_under_a_pen_is_said_again(area: &gtk::DrawingArea) {
+    let win = area.window().expect("realized");
+    let display = win.display();
+    let mouse = display
+        .default_seat()
+        .and_then(|s| s.pointer())
+        .expect("a mouse");
+    // On X11 the pen moves the mouse's device: its cursor stays as it is.
+    assert!(!cursor::say_again(&win, &mouse));
+
+    // A device of the backend's own type, with the properties GDK gives one.
+    let mut properties = [
+        ("name", "pen".to_value()),
+        ("type", gdk::DeviceType::Master.to_value()),
+        ("input-source", gdk::InputSource::Pen.to_value()),
+        ("input-mode", gdk::InputMode::Screen.to_value()),
+        ("has-cursor", true.to_value()),
+        ("display", display.to_value()),
+        ("device-manager", mouse.property_value("device-manager")),
+    ];
+    let pen = glib::Object::with_mut_values(ObjectExt::type_(&mouse), &mut properties)
+        .downcast::<gdk::Device>()
+        .expect("a device");
+    let hidden = gdk::Cursor::for_display(&display, gdk::CursorType::BlankCursor);
+    win.set_cursor(hidden.as_ref());
+    assert!(cursor::say_again(&win, &pen));
+    assert_eq!(win.device_cursor(&pen), None);
+    assert_eq!(win.cursor(), hidden);
+}
+
+/// Fingers that scrolled lift: GTK says so with a scroll event that goes nowhere.
+fn fingers_that_lift_from_the_touchpad_are_told(area: &gtk::DrawingArea) {
+    let told = Rc::new(std::cell::Cell::new(0));
+    let count = Rc::clone(&told);
+    pinch::on_scroll_end(area.upcast_ref(), move || count.set(count.get() + 1));
+    assert!(!emit(area, &scroll(false)));
+    assert_eq!(told.get(), 0);
+    assert!(!emit(area, &scroll(true)), "WebKitGTK hears of it too");
+    assert_eq!(told.get(), 1);
+    let msg = map::scroll_end(1234.5);
+    assert_eq!(header(&msg), [1.0, 7.0, 0.0, 0.0, 0.0, 1234.5, 1234.5, 0.0]);
+}
+
+#[expect(unsafe_code, reason = "gdk-rs cannot fill a scroll event")]
+fn scroll(stop: bool) -> gdk::Event {
+    use glib::translate::ToGlibPtrMut;
+    let mut ev = event(gdk::EventType::Scroll, None);
+    // SAFETY: a new event of our own of type `GDK_SCROLL`.
+    unsafe {
+        let raw: *mut gdk::ffi::GdkEvent = ev.to_glib_none_mut().0;
+        (*raw).scroll.direction = gdk::ffi::GDK_SCROLL_SMOOTH;
+        (*raw).scroll.delta_y = if stop { 0.0 } else { 1.0 };
+        (*raw).scroll.is_stop = u32::from(stop);
+    }
+    ev
 }
 
 /// Runs `script` in the page and returns what it says.

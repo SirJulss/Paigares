@@ -100,5 +100,7 @@ Wichtige Änderungen an Paigares, neueste zuerst: die deutsche Fassung von `CHAN
 - Beim Bewegen und Zoomen gibt es keine leeren Stellen mehr: Paigares malt voraus und zeigt ein grobes Bild, wo das scharfe noch fehlt.
 - Linux: Eine Geste mit zwei Fingern auf dem Touchpad oder auf der Leiste vergrößert nicht mehr das ganze Fenster, wodurch die Leiste bis zum Neustart aus dem Bild geriet. Auf dem Touchpad zoomt und bewegt sie jetzt die Seite.
 - Neben dem schwebenden Stift gehen die Finger der anderen Hand, zwei Finger zoomen, und ein kurzer Tipp drückt einen Knopf; nur die aufliegende Hand bleibt ohne Wirkung.
-- Der Mauszeiger verschwindet, solange du den Stift benutzt, und kommt zurück, wenn du die Maus bewegst.
+- Der Mauszeiger verschwindet, solange du den Stift benutzt, und kommt zurück, wenn du die Maus bewegst. Er blitzt nicht mehr auf, wenn die Hand auf dem Bildschirm liegt und der Stift näher kommt.
+- Beim gleichzeitigen Scrollen und Zoomen mit zwei Fingern springt die Seite nicht mehr: Sie bleibt unter deinen Fingern und gleitet an ihren Platz zurück, wenn du sie hebst.
+- Nach einem Wisch mit den Fingern oder auf dem Touchpad läuft die Seite aus und steht sofort still, wenn Stift oder Finger den Bildschirm berühren.
 - Korrigieren, wo es falsch ist: Tippst du in der Reinschrift auf ein Wort oder Zeichen, öffnet „LaTeX bearbeiten“ mit genau dieser Stelle markiert; zweimal tippen führt direkt hinein.

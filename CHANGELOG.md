@@ -100,5 +100,7 @@ Notable changes to Paigares, newest first. The format follows [Keep a Changelog]
 - Moving and zooming the page shows no blank places any more: Paigares paints ahead of the movement and shows a coarse picture where the sharp one is still missing.
 - Linux: a two-finger gesture on the trackpad or on the bar no longer enlarges the whole window, which pushed the bar out of sight until a restart. On the trackpad it now zooms and moves the page.
 - Next to a hovering pen, fingers of the other hand work, two fingers zoom and a short tap presses a button; only the resting hand stays without effect.
-- The mouse cursor disappears while you use the pen and comes back when you move the mouse.
+- The mouse cursor disappears while you use the pen and comes back when you move the mouse. It no longer flashes up when your hand lies on the screen and the pen comes near.
+- Scrolling and zooming with two fingers at once no longer makes the page jump: it stays under your fingers and glides back to its place when you lift them.
+- The page rolls on after a swipe with your fingers or on the trackpad, and stops as soon as the pen or a finger touches the screen.
 - Correct where the reading is wrong: tap a word or a sign in the Typeset view, and "Edit LaTeX" opens with exactly that place selected; tap it twice to go straight there.

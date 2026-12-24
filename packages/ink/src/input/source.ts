@@ -171,6 +171,11 @@ export interface InputSink {
   batch(batch: SampleBatch): void;
   /** The source learned more about the hardware (for example the first pen seen). */
   caps?(caps: InputCaps): void;
+  /**
+   * Fingers that scrolled with the trackpad lifted at `time` (page clock), where the platform
+   * tells and does not roll the page out by itself.
+   */
+  scrollEnd?(time: number): void;
 }
 
 /** A platform's pen, touch and mouse input. */

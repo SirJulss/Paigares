@@ -15,6 +15,9 @@
 //! - event times mapped onto the monotonic clock; JavaScript maps that clock onto
 //!   `performance.now()` with the `now` command (ping offset).
 //!
+//! Two things that WebKitGTK keeps from the page come along: a pinch on the touchpad, and the
+//! moment in which fingers that scrolled on it lift.
+//!
 //! The receiver is `packages/ink/src/input/linux-helper.ts`. Touch still comes through the DOM.
 //! On other platforms the commands answer but no handler is attached.
 //!
@@ -22,6 +25,8 @@
 
 pub mod map;
 
+#[cfg(target_os = "linux")]
+mod cursor;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
@@ -206,6 +211,18 @@ fn on_webview_ready<R: Runtime>(webview: Webview<R>) {
         shared
             .tablet_seat
             .store(linux::tablet_seat(), Ordering::Relaxed);
+        let lifted = {
+            let (app, label) = (app.clone(), label.clone());
+            move || {
+                if let Some(ch) = app
+                    .try_state::<Shared>()
+                    .and_then(|shared| shared.channel(&label))
+                {
+                    let _ = ch.send(InvokeResponseBody::Json(map::scroll_end(mono_ms())));
+                }
+            }
+        };
+        pinch::on_scroll_end(gtk::prelude::Cast::upcast_ref(&wv), lifted);
         let app = app.clone();
         let of = label.clone();
         let send: linux::Sender = Rc::new(move |msgs: Vec<String>| {

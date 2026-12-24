@@ -282,7 +282,8 @@ Vollbild hides Stift, Textmarker, Radierer, Lasso and "+" (`onPage` in `registry
 
 | Gesture | Action | Visible substitute |
 | --- | --- | --- |
-| Pinch (touchscreen, trackpad), ctrl + wheel | zoom 0.25–6; the window itself never zooms | ⋮ › Vergrößern, Verkleinern |
+| Pinch (touchscreen, trackpad), ctrl + wheel | zoom 0.25–6; the window itself never zooms. The page hangs on two fingers, past its edges too, and glides back within about 0.3 s once they lift | ⋮ › Vergrößern, Verkleinern |
+| Flick (fingers, trackpad) | the page rolls on and slows down, for 1.6 s at most; the pen or a finger stops it at once; none with reduced motion | Page Down, Seitenübersicht |
 | Drag to the side (fingers, trackpad) | the page leaves the middle and stays there, at every zoom | ⋮ › Seitenbreite brings it back |
 | Two-finger tap (off by default, Einstellungen › Gesten) | Rückgängig | Rückgängig |
 | Three-finger tap (with the same switch) | Wiederholen | Wiederholen |

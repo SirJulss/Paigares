@@ -86,7 +86,39 @@ test('the mouse cursor goes with the pen and comes back with the mouse', async (
   await expect.poll(cursor).toEqual(['none', 'none']);
   // The mouse that lies still says nothing; one that moves brings its cursor back.
   await page.waitForTimeout(700);
-  await page.mouse.move(610, 400);
-  await page.mouse.move(640, 420);
+  for (let i = 0; i < 12; i++) {
+    await page.mouse.move(610 + 5 * i, 400);
+    await page.waitForTimeout(15);
+  }
   await expect.poll(cursor).not.toContain('none');
+});
+
+test('a hand that comes down and a pen that comes near do not flash the cursor', async ({
+  page,
+}) => {
+  await newCourse(page);
+  await editorReady(page);
+  const cdp = await page.context().newCDPSession(page);
+  await hover(cdp, 600, 400);
+  const cursor = () => page.evaluate(() => getComputedStyle(document.body).cursor);
+  await expect.poll(cursor).toBe('none');
+  await page.evaluate(() => {
+    const seen = ((window as unknown as { seen: string[] }).seen = []) as string[];
+    const look = () => {
+      seen.push(getComputedStyle(document.body).cursor);
+      requestAnimationFrame(look);
+    };
+    look();
+  });
+  await page.waitForTimeout(700);
+  // WebKitGTK tells the hand's touch as a mouse where it lies, and the pen that comes near as a
+  // mouse as well, a moment before the helper says that it is a pen.
+  await page.mouse.move(820, 620);
+  await page.waitForTimeout(400);
+  for (let i = 0; i < 3; i++) await page.mouse.move(640 - 8 * i, 430 - 8 * i);
+  await hover(cdp, 616, 406);
+  await page.waitForTimeout(200);
+  const seen = await page.evaluate(() => (window as unknown as { seen: string[] }).seen);
+  expect(seen.length).toBeGreaterThan(20);
+  expect(new Set(seen)).toEqual(new Set(['none']));
 });
