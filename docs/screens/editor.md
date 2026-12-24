@@ -350,6 +350,7 @@ Rows 1, 2 (pen path) belong to the ink engine and its bench; the editor adds no 
 | 13 December 2026 (confirming round after Ansicht left the bar) | 1 | 9 | 9 | 9 | 8 | Nein | blocked (uncalibrated; Praktikabilität 8 everywhere, R1 Gesamtwirkung 8 in both themes; bar 9; Test 1 runs under the owner's written exception, [decision](../reviews/editor/2026-12-13-2/decision.md)) | [docs/reviews/editor/2026-12-13-3/](../reviews/editor/2026-12-13-3/summary.md) |
 | 13 December 2026 (confirming round after the toast and menu fixes) | 1 | 9 | 9 | 9 | 8 | Nein | pass under the owner's written exception (uncalibrated; no new defect, the toast defect of the round before fixed; Praktikabilität 8 everywhere, R1 Gesamtwirkung 8 in both themes; [decision](../reviews/editor/2026-12-13-2/decision.md)) | [docs/reviews/editor/2026-12-13-4/](../reviews/editor/2026-12-13-4/summary.md) |
 | 23 December 2026 | 3 | 9 | 8 to 9 | 8 | 8 | Nein | pass with a written exception ([decision](../reviews/editor/2026-12-23/decision.md)), uncalibrated; open points become issues | [docs/reviews/editor/2026-12-23/](../reviews/editor/2026-12-23/summary.md) |
+| 24 December 2026 (waiting slide, closing with unsaved ink) | 2 | 9 | 8 | 8 | 8 | Nein | pass with a written exception ([decision](../reviews/editor/2026-12-24/decision.md)), uncalibrated; open points become issues | [docs/reviews/editor/2026-12-24/](../reviews/editor/2026-12-24/summary.md) |
 
 ## Skills run
 
