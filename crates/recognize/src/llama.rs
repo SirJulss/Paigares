@@ -267,7 +267,12 @@ impl LlamaRecognizer {
                 }
             }
         };
-        let access = self.supervisor.ensure_ready(cancel)?;
+        // No server, and it never saw this crop: that is the program's failure, not one of the
+        // crop's three tries.
+        let access = self.supervisor.ensure_ready(cancel).map_err(|e| match e {
+            RecError::Cancelled | RecError::Unavailable(_) => e,
+            other => RecError::Unavailable(other.to_string()),
+        })?;
         let t0 = Instant::now();
         let limit = self.timeout(job.kind);
         let deadline = t0 + limit;

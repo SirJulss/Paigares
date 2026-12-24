@@ -198,17 +198,21 @@ fn a_program_that_keeps_failing_says_how_and_is_tried_again_when_asked() {
     let failing = json!({"state": "failing", "reason": {"kind": "exit", "code": 127}});
     wait(&core, &failing);
 
-    // Three tries, then the line is given up on, and nobody starts the program any more.
-    let until = Instant::now() + Duration::from_secs(20);
-    while core.reader_load().jobs > 0 {
-        assert!(Instant::now() < until, "{:?}", core.reader_load());
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    // The program is at fault and not the line (issue 143): it is not given up on after three
+    // tries, it waits. The program is started again, but less and less often: after half a
+    // second, then after five.
     let before = starts(&root);
-    assert_eq!(before, 3);
-    std::thread::sleep(Duration::from_millis(700));
+    assert_eq!(before, 2);
+    std::thread::sleep(Duration::from_millis(1500));
     assert_eq!(starts(&root), before);
+    let until = Instant::now() + Duration::from_secs(20);
+    while starts(&root) < 3 {
+        assert!(Instant::now() < until, "nobody starts it any more");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(core.reader_load().jobs, 1, "the line still waits");
     assert_eq!(status(&core), failing, "it stays until something was read");
+    let before = starts(&root);
 
     // Asked again, the line is read from the start, with the program that is there now.
     install(&root, 9);

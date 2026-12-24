@@ -154,12 +154,14 @@ pub enum RecError {
     /// The model took longer than the timeout of the job's kind.
     #[error("the model did not answer in time")]
     Timeout,
-    /// Reading this crop failed in the backend: a broken reply, an HTTP error, a crash.
+    /// Reading this crop failed in the backend: a broken reply, an HTTP error, a crash while it
+    /// was read.
     #[error("recognition backend failed: {0}")]
     Backend(String),
     /// The backend cannot read anything right now and the crop is not at fault: the model
-    /// files are missing, or llama-server failed 5 times in 60 s and the circuit breaker is
-    /// open. The scheduler keeps such a job and tries again later.
+    /// files are missing, llama-server does not start or ends while it loads, or it failed 5
+    /// times in 60 s and the circuit breaker is open. The scheduler keeps such a job and tries
+    /// again later.
     #[error("the reader is not available: {0}")]
     Unavailable(String),
     /// The output could not be cleaned up into a reading.
