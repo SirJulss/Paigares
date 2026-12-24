@@ -186,6 +186,7 @@ fn sample(
         "strokes": strokes_name,
         "course": page.course,
         "page": number,
+        "page_number": page.number,
         "bbox": b.bbox,
     })))
 }
