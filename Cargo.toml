@@ -269,8 +269,12 @@ opt-level = 0
 [profile.test.package.quick-xml]
 opt-level = 0
 
+# The packages count against budget row 14: one codegen unit per crate and no symbol table make them
+# smaller.
 [profile.release]
 lto = "thin"
+codegen-units = 1
+strip = "symbols"
 
 # The ink engine's WebAssembly module (crates/ink/wasm, built by packages/ink/scripts/build-wasm.mjs).
 # Optimised for size: it counts against budget row 14 (editor JS). wasm32-unknown-unknown has no
