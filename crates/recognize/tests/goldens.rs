@@ -94,6 +94,10 @@ fn the_replay_reader_answers_the_committed_crops() {
                 .all(|a| a.text != reading.text && !a.text.is_empty())
         );
         unsure += usize::from(is_uncertain(&reading));
+        if r.id == "F001" {
+            // A matrix read as a set; the model wavered between its closing brace and a space.
+            assert!(is_uncertain(&reading), "{:?}", reading.token_conf);
+        }
         with_alts += usize::from(!reading.alts.is_empty());
     }
     // the set was picked half sure, half with a token below the threshold

@@ -89,7 +89,7 @@ describe('typeset.get', () => {
     expect(uncertain).toHaveLength(7);
     for (const b of uncertain) {
       expect(b.status).toBe('uncertain');
-      expect(b.tok_conf.some((c) => c < 75)).toBe(true);
+      expect(b.tok_conf.some((c) => c < 80)).toBe(true);
       expect(b.alts.length).toBeGreaterThan(0);
       expect(b.alts.length).toBeLessThanOrEqual(3);
       expect(b.uncertain.length).toBe(1);

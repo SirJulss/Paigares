@@ -68,7 +68,7 @@ export function segment(strokes: readonly SegmentStroke[]): Segment[] {
 export interface CannedReading {
   block_type: BlockType;
   content: Content;
-  /** Confidence per token; one below 75 makes the reading uncertain. */
+  /** Confidence per token; one below 80 makes the reading uncertain. */
   tok_conf: number[];
   alts: Alt[];
   /** The line goes on with the paragraph of the line before it (`Block.continues`). */

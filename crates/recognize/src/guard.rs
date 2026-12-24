@@ -37,8 +37,8 @@
 
 use paigares_geom::segment::Signs;
 use paigares_model::RegionKind;
+use paigares_model::reading::DOUBTED;
 
-use crate::chat::CONFIDENCE_THRESHOLD;
 use crate::crop::{TOKEN_PX, target};
 use crate::{CropJob, Reading};
 
@@ -266,7 +266,7 @@ pub fn doubt(kind: RegionKind, width: u32, height: u32, text: &str) -> Option<Do
 }
 
 /// Checks a reading against the crop it was read from and marks it unsure when it does not
-/// fit: the mean and every token drop just below the threshold. A crop whose size cannot be
+/// fit: the mean and every token drop below the threshold. A crop whose size cannot be
 /// read is not checked; llama-server would not have read it either.
 pub fn check(reading: &mut Reading, job: &CropJob) -> Option<Doubt> {
     let (width, height) = png_size(&job.png)?;
@@ -369,9 +369,9 @@ pub fn check_signs(reading: &mut Reading, kind: RegionKind, signs: Signs) -> Opt
     Some(doubt)
 }
 
-/// Marks a reading unsure: the mean and every token drop just below the threshold.
+/// Marks a reading unsure: the mean and every token drop below the threshold.
 pub(crate) fn unsure(reading: &mut Reading) {
-    let cap = CONFIDENCE_THRESHOLD - 1;
+    let cap = DOUBTED;
     reading.conf = reading.conf.min(cap);
     for c in &mut reading.token_conf {
         *c = (*c).min(cap);

@@ -2865,12 +2865,12 @@ export type ReadingV1 = {
    */
   text: string;
   /**
-   * Mean token probability times 100.
+   * Mean of `tok`.
    */
   conf: number;
   /**
-   * Confidence per token of the model's output, 0 to 100, in reading order; at most
-   * [`TOKENS_MAX`]. The source of the dotted underline.
+   * Per token of the model's output how likely the text goes on as it was read, 0 to 100, in
+   * reading order; at most [`TOKENS_MAX`]. The source of the dotted underline.
    */
   tok: Array<number>;
   /**

@@ -62,9 +62,15 @@ pub const ANCHOR_STROKES_MAX: usize = 4096;
 /// the largest whole number a document value and JavaScript both keep exactly.
 pub const TIME_MAX: u64 = (1 << 53) - 1;
 
-/// A token below this confidence (0 to 100) is uncertain: the plan's threshold 0.75,
-/// calibrated on the golden set.
-pub const UNCERTAIN_BELOW: u8 = 75;
+/// A token below this confidence (0 to 100) is uncertain, calibrated on the golden set. The plan
+/// started with 75 on the bare token probabilities. The readers now count how likely the text
+/// goes on as it was read, which is higher for a right reading, and 80 finds more wrong formulas
+/// than before with fewer false alarms.
+pub const UNCERTAIN_BELOW: u8 = 80;
+
+/// What a check that doubts a reading lowers its confidence to. It stays below 75, so an app
+/// from before [`UNCERTAIN_BELOW`] was raised sees the reading as uncertain too.
+pub const DOUBTED: u8 = 74;
 
 // ---------------------------------------------------------------------------------------------
 // Region hash
@@ -202,10 +208,10 @@ pub struct ReadingV1 {
     /// The text after cleanup: LaTeX in KaTeX's dialect for formulas, plain text for lines and
     /// labels, source code for code. At most [`READING_TEXT_MAX`] bytes.
     pub text: String,
-    /// Mean token probability times 100.
+    /// Mean of `tok`.
     pub conf: u8,
-    /// Confidence per token of the model's output, 0 to 100, in reading order; at most
-    /// [`TOKENS_MAX`]. The source of the dotted underline.
+    /// Per token of the model's output how likely the text goes on as it was read, 0 to 100, in
+    /// reading order; at most [`TOKENS_MAX`]. The source of the dotted underline.
     #[serde(default)]
     pub tok: Vec<u8>,
     /// Up to [`ALTS_MAX`] alternatives, best first.
