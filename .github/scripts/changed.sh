@@ -28,8 +28,8 @@ case "$lane" in
   # Everything except documentation and files only GitHub reads.
   pr-fast) skip='^(docs/|[^/]+\.md$|LICENSE$|\.github/(ISSUE_TEMPLATE/|PULL_REQUEST_TEMPLATE\.md$|CODEOWNERS$|labels\.yml$|dependabot\.yml$))' ;;
   pr-e2e) want="$ci|$rust|$js|^(e2e/|themes/)" ;;
-  # The Linux leg also runs the real-app tests (e2e/app).
-  desktop) want="$ci|$rust|$js|^e2e/app/" ;;
+  # The Linux leg also runs the real-app tests (e2e/app) and the scroll check (e2e/webkit).
+  desktop) want="$ci|$rust|$js|^e2e/(app|webkit)/" ;;
   android) want="$ci|^(Cargo\.(toml|lock)|rust-toolchain\.toml|\.cargo/)|$android_crates|$js" ;;
   # The server image (lane server-image), built only when its own files change (the lab builds it nightly).
   image) want="$ci|^deploy/(Dockerfile|Dockerfile\.dockerignore|healthcheck\.sh)$|^models/manifest\.toml$" ;;

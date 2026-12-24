@@ -595,6 +595,21 @@ jobs:
         timeout-minutes: 10
         run: bash e2e/app/run.sh
 
+      # The screen itself, not a picture WebKit paints for the driver (e2e/webkit/README.md).
+      - name: Scroll check in WebKitGTK
+        if: steps.gate.outputs.run == 'true' && runner.os == 'Linux'
+        timeout-minutes: 3
+        run: bash e2e/webkit/run.sh
+
+      - name: Keep the pictures of the scroll check
+        if: failure() && steps.gate.outputs.run == 'true' && runner.os == 'Linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scroll-check-pictures
+          path: e2e/webkit/test-results/
+          retention-days: 14
+          if-no-files-found: ignore
+
       - name: Keep the screenshots of the real-app tests
         if: failure() && steps.gate.outputs.run == 'true' && runner.os == 'Linux'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

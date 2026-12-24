@@ -15,3 +15,6 @@ its own Chromium, point `PLAYWRIGHT_CHROMIUM_EXECUTABLE` at it instead of downlo
 `tests/library.spec.ts` is the smoke test of the first start: the empty state in German and English,
 the theme following the system, keyboard access, no sideways scrolling and 48 px targets on a phone,
 and axe-core (MPL-2.0, tests only, unmodified) without serious or critical findings.
+
+`webkit/` scrolls the built UI in WebKitGTK and compares the screen with what the page has drawn;
+its [README](webkit/README.md) says why.
