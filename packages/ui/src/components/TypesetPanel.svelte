@@ -102,7 +102,7 @@
     crop: Crop | undefined;
     /** The lasso selection on the page: its blocks are highlighted here. */
     lasso: { page: DocId; ids: readonly StrokeId[] } | undefined;
-    /** The page part in view after the pen lifted; the panel follows it. */
+    /** The page part in view, as the panel opened or after the pen lifted; the panel follows it. */
     follow: { page: DocId | undefined; y: number; at: number } | undefined;
     /** Show only the readings to check (the header's entry, or "Zuerst prüfen" of the export). */
     checking?: boolean;
@@ -576,12 +576,13 @@
   /** Whether the student scrolled the panel lately or works on a block: then it stays. */
   const holding = () => openId !== undefined || performance.now() - lastOwnScroll < OWN_SCROLL_MS;
 
-  // The panel follows the page after the pen lifted (the editor sends it 2 s later), once per
-  // lift: a reload of the document does not scroll it again.
+  // The panel follows the page when it opens and after the pen lifted (the editor sends it 2 s
+  // later), once each: a reload of the document does not scroll it again. The place it opens at
+  // waits for the first blocks.
   let followed = 0;
   $effect(() => {
     const at = follow;
-    if (!at || at.at === followed) return;
+    if (!at || at.at === followed || blocks.length === 0) return;
     followed = at.at;
     untrack(() => {
       const target = blockInView(blocks, at.page, at.y);
