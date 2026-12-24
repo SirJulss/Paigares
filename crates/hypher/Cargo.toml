@@ -1,0 +1,26 @@
+# hypher 0.1.8 (https://github.com/typst/hypher) with the patterns for German and English only.
+# README.md says why; `[patch.crates-io]` in the workspace manifest puts it in the place of the
+# crate from crates.io. Only this manifest differs from the original, and the other files of
+# `tries/` are gone.
+[package]
+name = "hypher"
+version = "0.1.8"
+authors = ["Laurenz <laurmaedje@gmail.com>"]
+edition = "2021"
+rust-version = "1.64"
+description = "hypher separates words into syllables."
+repository = "https://github.com/typst/hypher"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[features]
+default = ["alloc", "full"]
+alloc = []
+# Typst asks for the default features, so "full" has to stay.
+full = ["english", "german"]
+english = []
+german = []
+
+[lints.rust]
+# The code still names the languages whose patterns are gone.
+unexpected_cfgs = "allow"

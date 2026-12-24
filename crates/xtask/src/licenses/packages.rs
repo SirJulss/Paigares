@@ -349,7 +349,8 @@ fn tree(output: &str) -> Result<Vec<(String, String, Vec<String>)>, String> {
         .collect()
 }
 
-/// The external packages of `cargo metadata` that are in `used`.
+/// The packages of `cargo metadata` that are in `used` and not our own. A copy of a published
+/// crate in this repository (`[patch.crates-io]`) is no member of the workspace, so it counts.
 fn metadata_packages(
     json: &str,
     used: &BTreeMap<(String, String), BTreeSet<String>>,
@@ -357,17 +358,18 @@ fn metadata_packages(
     #[derive(Deserialize)]
     struct Metadata {
         packages: Vec<Listed>,
+        /// The ids of our own crates.
+        workspace_members: BTreeSet<String>,
     }
     #[derive(Deserialize)]
     struct Listed {
+        id: String,
         name: String,
         version: String,
         license: Option<String>,
         #[serde(default)]
         authors: Vec<String>,
         repository: Option<String>,
-        /// `null` for the crates of this repository.
-        source: Option<String>,
         manifest_path: PathBuf,
     }
     let metadata: Metadata =
@@ -375,7 +377,7 @@ fn metadata_packages(
     let mut packages: Vec<Package> = metadata
         .packages
         .into_iter()
-        .filter(|p| p.source.is_some())
+        .filter(|p| !metadata.workspace_members.contains(&p.id))
         .filter_map(|p| {
             let features = used.get(&(p.name.clone(), p.version.clone()))?;
             Some(Package {
@@ -695,15 +697,16 @@ mod tests {
     #[test]
     fn metadata_leaves_out_our_own_and_unused_crates() {
         let json = r#"{"packages": [
-            {"name": "b", "version": "2.0.0", "license": "MIT", "source": "registry",
+            {"id": "b 2", "name": "b", "version": "2.0.0", "license": "MIT",
              "authors": ["A Person <a@example.org>"], "repository": "https://example.org/b",
              "manifest_path": "/r/b-2.0.0/Cargo.toml"},
-            {"name": "a", "version": "1.0.0", "license": null, "source": "registry",
+            {"id": "a 1", "name": "a", "version": "1.0.0", "license": null,
              "repository": null, "manifest_path": "/r/a-1.0.0/Cargo.toml"},
-            {"name": "own", "version": "1.0.0", "license": "MIT", "source": null,
+            {"id": "own 1", "name": "own", "version": "1.0.0", "license": "MIT",
              "repository": null, "manifest_path": "/repo/own/Cargo.toml"},
-            {"name": "unused", "version": "1.0.0", "license": "MIT", "source": "registry",
-             "repository": null, "manifest_path": "/r/unused/Cargo.toml"}]}"#;
+            {"id": "unused 1", "name": "unused", "version": "1.0.0", "license": "MIT",
+             "repository": null, "manifest_path": "/r/unused/Cargo.toml"}],
+            "workspace_members": ["own 1"]}"#;
         let used = ["a 1.0.0", "b 2.0.0", "own 1.0.0"].map(|k| {
             let (name, version) = k.split_once(' ').unwrap();
             ((name.to_owned(), version.to_owned()), BTreeSet::new())

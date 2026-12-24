@@ -414,8 +414,9 @@ fn render(input: &Input) -> (String, usize) {
     out.push_str(
         "\n## Rust crates\n\n\
          Every crate in the app (Linux, Windows, macOS, Android), its WebAssembly module or the \
-         server, on at least one platform. All are used unmodified; the link leads to the source \
-         of exactly this version, also for the crates under MPL-2.0. Where a licence gives a \
+         server, on at least one platform. All are used unmodified, except where a remark below the \
+         table says otherwise; the link leads to the source of exactly this version, also for the \
+         crates under MPL-2.0. Where a licence gives a \
          choice, \"Used under\" names the one we take. \"Standard text\" means that the crate \
          comes without a licence text: the standard text of its licence stands in, and the \
          authors are those its manifest names.\n\n\

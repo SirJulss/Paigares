@@ -20,7 +20,7 @@ ci='^\.github/(workflows/ci\.yml|scripts/)'
 rust='^(Cargo\.(toml|lock)|rust-toolchain\.toml|\.cargo/|clippy\.toml|rustfmt\.toml|deny\.toml|crates/)'
 js='^(package\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|\.npmrc|tsconfig\.base\.json|eslint\.config\.js|packages/)'
 # The crates inside the Android app (everything `paigares-app` links).
-android_crates='^crates/(app|plugin-android|core|ink|model|geom|doc|store|sync|recognize|export)/'
+android_crates='^crates/(app|plugin-android|core|ink|model|geom|doc|store|sync|recognize|export|hypher)/'
 
 skip=''
 want=''

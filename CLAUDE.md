@@ -21,7 +21,7 @@ Rules for agents working in this repository. Paigares 1.0 is a pen-first, offlin
 
 | Path | What |
 | --- | --- |
-| `crates/` | The Rust workspace: edition 2024, MSRV 1.92, toolchain pinned in `rust-toolchain.toml` |
+| `crates/` | The Rust workspace: edition 2024, MSRV 1.92, toolchain pinned in `rust-toolchain.toml`; `crates/hypher` is a patched copy of a published crate and no member |
 | `packages/ui` | `@paigares/ui`, the Svelte 5 app; builds to `packages/ui/dist`, which Tauri embeds |
 | `packages/{ink,api,design,i18n,preview}` | Ink engine, typed `Backend`, design tokens and generated themes, messages with glossary, KaTeX and diagram preview |
 | `e2e/` | Playwright: flows, budgets, axe, screenshots |
