@@ -540,9 +540,13 @@ jobs:
           -p paigares-app -p tauri-plugin-paigares-pen -p tauri-plugin-paigares-android
           -- -D warnings
 
+      # Under a display: the pen plugin's window test (its `xvfb.rs`) returns early without one.
       - name: Tests for the Linux app and its plugins
         if: steps.gate.outputs.run == 'true' && runner.os == 'Linux'
+        env:
+          GDK_BACKEND: x11
         run: >-
+          xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session --
           cargo nextest run --locked --no-fail-fast
           -p paigares-app -p tauri-plugin-paigares-pen -p tauri-plugin-paigares-android
 
