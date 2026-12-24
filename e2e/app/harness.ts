@@ -4,7 +4,15 @@
 // (`PAIGARES_DATA_DIR`) and a killed app leaves no driver state behind.
 
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  readlinkSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { Session, waitFor, type Point } from './webdriver.ts';
@@ -61,6 +69,67 @@ function stopGroup(driver: ChildProcess): void {
     process.kill(-driver.pid, 'SIGKILL');
   } catch {
     // Already gone.
+  }
+}
+
+/**
+ * A D-Bus session of its own, as every login on a desktop has one: the app is single-instance per
+ * session, so two apps that are to run side by side as two devices each need one. The bus starts
+ * nothing by itself (no service files), so no portal or keyring of the machine joins in.
+ */
+export class SessionBus {
+  readonly address: string;
+  readonly #daemon: ChildProcess;
+  readonly #dir: string;
+
+  private constructor(address: string, daemon: ChildProcess, dir: string) {
+    this.address = address;
+    this.#daemon = daemon;
+    this.#dir = dir;
+  }
+
+  static async start(): Promise<SessionBus> {
+    const dir = mkdtempSync(join(tmpdir(), 'paigares-app-bus-'));
+    const config = join(dir, 'session.conf');
+    writeFileSync(
+      config,
+      `<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
+         "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+       <busconfig>
+         <type>session</type>
+         <listen>unix:path=${join(dir, 'bus')}</listen>
+         <policy context="default">
+           <allow send_destination="*" eavesdrop="true"/>
+           <allow eavesdrop="true"/>
+           <allow own="*"/>
+         </policy>
+       </busconfig>`,
+    );
+    const daemon = spawn(
+      'dbus-daemon',
+      [`--config-file=${config}`, '--nofork', '--print-address=1'],
+      { stdio: ['ignore', 'pipe', 'inherit'] },
+    );
+    const address = await new Promise<string>((done, fail) => {
+      let printed = '';
+      daemon.once('error', fail);
+      daemon.once('exit', (code) => fail(new Error(`dbus-daemon ended with ${code}`)));
+      daemon.stdout.on('data', (chunk) => {
+        printed += String(chunk);
+        const [line, rest] = printed.split('\n');
+        if (line && rest !== undefined) done(line);
+      });
+    });
+    return new SessionBus(address, daemon, dir);
+  }
+
+  async stop(): Promise<void> {
+    if (this.#daemon.exitCode === null && this.#daemon.signalCode === null) {
+      const exited = new Promise((done) => this.#daemon.once('exit', done));
+      this.#daemon.kill('SIGTERM');
+      await exited;
+    }
+    removeDir(this.#dir);
   }
 }
 
@@ -187,9 +256,11 @@ export class App {
 
   /**
    * The ink batch of a page through `call_bin`, as the UI fetches it: the raw answer's size, its
-   * magic and its record count (docs/api/test1.md §3.2).
+   * magic, its record count and the id of every stroke in it (docs/api/test1.md §3.2).
    */
-  async inkPage(page: string): Promise<{ bytes: number; magic: string; records: number }> {
+  async inkPage(
+    page: string,
+  ): Promise<{ bytes: number; magic: string; records: number; strokes: string[] }> {
     return this.session.executeAsync(
       `const name = new TextEncoder().encode('ink.page');
        const args = new TextEncoder().encode(JSON.stringify({ page: arguments[0] }));
@@ -201,10 +272,20 @@ export class App {
        view.setUint32(6 + name.length, args.length, true);
        frame.set(args, 10 + name.length);
        const answer = new Uint8Array(await window.__TAURI_INTERNALS__.invoke('call_bin', frame));
+       const batch = new DataView(answer.buffer);
+       const strokes = [];
+       for (let at = 36; at < answer.length; ) {
+         const id = answer.slice(at, at + 16);
+         strokes.push([...id].map((b) => b.toString(16).padStart(2, '0')).join(''));
+         const flags = answer[at + 16];
+         at += 24 + batch.getUint32(at + 20, true);
+         at += (flags & 1 ? 24 : 0) + (flags & 2 ? 8 : 0) + (flags & 4 ? 16 : 0);
+       }
        return {
          bytes: answer.length,
          magic: String.fromCharCode(...answer.slice(0, 4)),
-         records: new DataView(answer.buffer).getUint32(32, true),
+         records: batch.getUint32(32, true),
+         strokes,
        };`,
       page,
     );
@@ -249,6 +330,18 @@ export class App {
       `document.querySelector(${JSON.stringify(css)})?.scrollIntoView({ block: 'center' });`,
     );
     if (element) await this.session.click(element);
+  }
+
+  /** Types `text` into the field with this visible label. */
+  async fill(label: string, text: string): Promise<void> {
+    const xpath = `//input[@id=//label[normalize-space(.)=${JSON.stringify(label)}]/@for]`;
+    const field = await waitFor(`the field "${label}"`, () => this.session.findXPath(xpath));
+    if (field) await this.session.type(field, text);
+  }
+
+  /** What the window shows as text. */
+  async text(): Promise<string> {
+    return this.session.execute<string>('return document.body.innerText;');
   }
 
   /** The place the router shows: the hash without `#`. */

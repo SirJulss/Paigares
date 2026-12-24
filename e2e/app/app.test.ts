@@ -11,15 +11,19 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { App, freshDataDir, removeDir } from './harness.ts';
+import { isDeepStrictEqual } from 'node:util';
+import { App, freshDataDir, removeDir, SessionBus } from './harness.ts';
+import { HomeServer } from './home-server.ts';
 import { inflateSync } from 'node:zlib';
 import { slidePdf } from '../../packages/api/src/demo-pdf.ts';
 import { photoPdf } from '../photo-pdf.ts';
 import { waitFor, type Point, type PointerKind } from './webdriver.ts';
 
 const COURSE = 'Theoretische Informatik';
+const SECOND_COURSE = 'Analysis';
 const ENTER = '';
 const ESCAPE = '';
+const CONTROL = '';
 /** Rounds of the kill test; `PAIGARES_KILL_ROUNDS=50` for a longer run. */
 const KILL_ROUNDS = Number(process.env['PAIGARES_KILL_ROUNDS'] ?? 5);
 const SHOTS = join(import.meta.dirname, 'test-results');
@@ -719,11 +723,13 @@ test('the pen helper measures its clock once: a lecture opened again subscribes 
   );
 });
 
+type Pixels = (x: number, y: number) => [number, number, number];
+
 /**
- * The colour of one pixel of a PNG (8 bits per channel, RGB or RGBA, not interlaced: what
- * WebKitWebDriver's screenshots are). Our own few lines instead of an image package.
+ * The colours of a PNG (8 bits per channel, RGB or RGBA, not interlaced: what WebKitWebDriver's
+ * screenshots are). Our own few lines instead of an image package.
  */
-function pngPixel(png: Buffer, x: number, y: number): [number, number, number] {
+function pngPixels(png: Buffer): Pixels {
   const width = png.readUInt32BE(16);
   const height = png.readUInt32BE(20);
   const [depth, colour, , , interlace] = png.subarray(24, 29);
@@ -739,14 +745,12 @@ function pngPixel(png: Buffer, x: number, y: number): [number, number, number] {
   }
   const raw = inflateSync(Buffer.concat(chunks));
   const stride = width * bpp;
-  const px = Math.min(width - 1, Math.max(0, Math.round(x)));
-  const py = Math.min(height - 1, Math.max(0, Math.round(y)));
+  const lines: Buffer[] = [];
   let prev = Buffer.alloc(stride);
-  let line = prev;
-  for (let row = 0; row <= py; row++) {
+  for (let row = 0; row < height; row++) {
     const start = row * (stride + 1);
     const filter = raw[start] ?? 0;
-    line = Buffer.from(raw.subarray(start + 1, start + 1 + stride));
+    const line = Buffer.from(raw.subarray(start + 1, start + 1 + stride));
     for (let i = 0; i < stride; i++) {
       const a = i >= bpp ? (line[i - bpp] ?? 0) : 0;
       const b = prev[i] ?? 0;
@@ -761,9 +765,19 @@ function pngPixel(png: Buffer, x: number, y: number): [number, number, number] {
       const add = [0, a, b, (a + b) >> 1, paeth][filter] ?? 0;
       line[i] = ((line[i] ?? 0) + add) & 0xff;
     }
+    lines.push(line);
     prev = line;
   }
-  return [line[px * bpp] ?? 0, line[px * bpp + 1] ?? 0, line[px * bpp + 2] ?? 0];
+  return (x, y) => {
+    const line = lines[Math.min(height - 1, Math.max(0, Math.round(y)))];
+    const px = Math.min(width - 1, Math.max(0, Math.round(x))) * bpp;
+    return [line?.[px] ?? 0, line?.[px + 1] ?? 0, line?.[px + 2] ?? 0];
+  };
+}
+
+/** The colour of one pixel of a PNG. */
+function pngPixel(png: Buffer, x: number, y: number): [number, number, number] {
+  return pngPixels(png)(x, y);
 }
 
 /**
@@ -969,4 +983,260 @@ test('an exported slide with a photo went to the core as a JPEG', async () => {
   // The grain below the band: next to each other light and dark, where a frame would be white.
   const reds = [300, 340, 380, 420, 460, 500].map((x) => pngPixel(png, x, 500)[0]);
   assert.ok(Math.max(...reds) - Math.min(...reds) > 30, `the photo is ${reds.join(', ')}`);
+});
+
+interface Held {
+  courses: {
+    id: string;
+    title: string;
+    sections: { id: string; pages: { id: string; strokes: string[] }[] }[];
+  }[];
+  trash: unknown[];
+}
+
+/** Everything a core holds: courses, lectures, pages and strokes by their ids, and the trash. */
+async function held(app: App): Promise<Held> {
+  const library = await app.core<{ courses: { id: string; title: string }[] }>('library.list');
+  const courses: Held['courses'] = [];
+  // By id: the library lists the newest change first, and each device has its own.
+  for (const { id, title } of library.courses.sort((a, b) => (a.id < b.id ? -1 : 1))) {
+    const course = await app.core<{ sections: { id: string }[] }>('course.get', { course: id });
+    const sections = [];
+    for (const section of course.sections) {
+      const at = { course: id, section: section.id };
+      const pages = [];
+      for (const page of (await app.core<PageList>('page.list', at)).pages) {
+        pages.push({ id: page.id, strokes: (await app.inkPage(page.id)).strokes });
+      }
+      sections.push({ id: section.id, pages });
+    }
+    courses.push({ id, title, sections });
+  }
+  const trash = await app.core<{ items: { target: unknown }[] }>('trash.list');
+  return { courses, trash: trash.items.map((item) => item.target) };
+}
+
+/** Waits until both cores hold the same and `accept` likes it; answers what they hold. */
+async function agreed(
+  what: string,
+  one: App,
+  other: App,
+  accept: (both: Held) => boolean,
+): Promise<Held> {
+  const [both] = await waitFor(
+    `both devices to hold the same: ${what}`,
+    async () => [await held(one), await held(other)] as const,
+    ([a, b]) => isDeepStrictEqual(a, b) && accept(a),
+    40_000,
+  );
+  return both;
+}
+
+/** The ids of all strokes on the first page of the course's first lecture. */
+function inkOf(what: Held, at: Place): string[] {
+  const course = what.courses.find((c) => c.id === at.course);
+  return course?.sections[0]?.pages.find((p) => p.id === at.page)?.strokes ?? [];
+}
+
+/** Waits until the window draws the stroke that {@link strokePoints} makes at `row`. */
+async function waitForInk(app: App, row: number): Promise<void> {
+  const scale = await app.session.execute<number>('return devicePixelRatio;');
+  const points = await strokePoints(app, row);
+  // Both ends: the line between them is smoothed and misses the points of the pointer.
+  const ends = [points.at(0), points.at(-1)].filter((p) => p !== undefined);
+  await waitFor(`ink on the screen at ${row}`, async () => {
+    const at = pngPixels(await app.session.screenshot());
+    // Dark ink within 3 px of each; the paper and its grid are light.
+    return ends.every(({ x, y }) =>
+      [-3, -2, -1, 0, 1, 2, 3].some((dy) =>
+        [-3, -2, -1, 0, 1, 2, 3].some(
+          (dx) => Math.max(...at((x + dx) * scale, (y + dy) * scale)) < 110,
+        ),
+      ),
+    );
+  });
+}
+
+/** Einstellungen from the ⋮ of the screen, with the section Heimserver loaded. */
+async function openHomeServer(app: App): Promise<void> {
+  await app.act('more.open');
+  await app.pressItem('Settings');
+  await waitFor(
+    'the section Home server',
+    () => app.text(),
+    (text) => /Home server\n+(Not connected|Connected)/.test(text),
+  );
+}
+
+/** Sends the filled form of "Connect to home server" and goes on to the courses. */
+async function connectHomeServer(app: App): Promise<void> {
+  // The address is checked when its field is left; then the button names who answered.
+  await app.press(`Connect to ${HomeServer.NAME}`);
+  await waitFor(
+    'the connection',
+    () => app.text(),
+    (text) => text.includes(`Connected to ${HomeServer.NAME}`),
+  );
+  await app.press('Go to courses');
+}
+
+async function waitForServer(app: App, state: 'connected' | 'offline'): Promise<void> {
+  await waitFor(
+    `the home server to be ${state}`,
+    () => app.core<{ state: string }>('server.status'),
+    (status) => status.state === state,
+  );
+}
+
+// Issue 65. `crates/server/tests/app_sync.rs` shows the same with two cores; here it is the app
+// itself on both ends of the real server, through the screens a person uses: two devices, each
+// with its own data directory and D-Bus session.
+test('two apps synchronise over a home server: writing, both offline, and the trash', async (t) => {
+  const kind = await pointerKind(t);
+  t.diagnostic(`writing with: ${kind}`);
+  const dirs = { server: freshDataDir(), laptop: freshDataDir(), tablet: freshDataDir() };
+  const cleanUp: (() => Promise<void>)[] = [];
+  try {
+    const server = await HomeServer.start(dirs.server, join(SHOTS, 'home-server.log'));
+    cleanUp.push(() => server.stop());
+    await server.cli('user', 'add', '--name', 'Test');
+    const device = async (dir: string): Promise<App> => {
+      const bus = await SessionBus.start();
+      cleanUp.push(() => bus.stop());
+      const app = await App.start(dir, { DBUS_SESSION_BUS_ADDRESS: bus.address });
+      cleanUp.push(() => app.stop());
+      return app;
+    };
+    const laptop = await device(dirs.laptop);
+    const tablet = await device(dirs.tablet);
+
+    // The first device: the server's address and the code of `paigares pair`, typed.
+    const [code = ''] = (await server.cli('pair')).split('\n');
+    await openHomeServer(laptop);
+    await laptop.press('Connect to home server');
+    await laptop.fill('Address', server.url);
+    await laptop.fill('Code', code);
+    await connectHomeServer(laptop);
+
+    // It has a course with two strokes before the second device joins.
+    const at = await createCourse(laptop, COURSE);
+    await writeStroke(t, laptop, at, 0.1);
+    await writeStroke(t, laptop, at, 0.15);
+
+    // The second device: the first one copies the pairing link, and it is pasted here.
+    await openHomeServer(laptop);
+    await laptop.press('Pair another device');
+    // The button waits for the code before it copies.
+    await waitFor('the pairing code', () =>
+      laptop.session.find('[data-action="pair.link.copy"][aria-disabled="false"]'),
+    );
+    await laptop.act('pair.link.copy');
+    await waitFor(
+      'the link to be copied',
+      () => laptop.text(),
+      (text) => text.includes('Pairing link copied'),
+    );
+    await shot(laptop, '13-pair-another-device');
+    await openHomeServer(tablet);
+    await tablet.press('Connect to home server');
+    await tablet.session.keys(CONTROL, 'v');
+    await shot(tablet, '14-the-pasted-link');
+    await connectHomeServer(tablet);
+    await laptop.press('Close');
+    await laptop.act('nav.back');
+    await laptop.editorReady();
+
+    // The course arrives with its ink; the second device opens it and shows the strokes.
+    await agreed('the first course', laptop, tablet, (all) => inkOf(all, at).length === 2);
+    await tablet.pressHref(`/course/${at.course}`);
+    await tablet.pressHref(`/lecture/${at.section}`);
+    assert.deepEqual(await place(tablet), at);
+    await tablet.editorReady();
+    await waitForInk(tablet, 0.1);
+    await waitForInk(tablet, 0.15);
+
+    // With the lecture open on both, each stroke appears on the other: in its core and drawn.
+    await writeStroke(t, tablet, at, 0.2);
+    await waitForInk(laptop, 0.2);
+    await writeStroke(t, laptop, at, 0.25);
+    await waitForInk(tablet, 0.25);
+    const before = await agreed('four strokes', laptop, tablet, (h) => inkOf(h, at).length === 4);
+
+    // The server is gone: both go on writing on the same page, and one adds a course.
+    await server.stop();
+    await waitForServer(laptop, 'offline');
+    await waitForServer(tablet, 'offline');
+    for (const row of [0.3, 0.35]) await writeStroke(t, laptop, at, row);
+    for (const row of [0.4, 0.45]) await writeStroke(t, tablet, at, row);
+    await tablet.act('nav.back');
+    await tablet.act('nav.back');
+    await tablet.act('more.open');
+    await tablet.press('Create course');
+    await tablet.fill('Course name', SECOND_COURSE);
+    await tablet.session.keys(ENTER);
+    const second = await place(tablet);
+    await tablet.editorReady();
+    await writeStroke(t, tablet, second, 0.2);
+    const [here, there] = [await held(laptop), await held(tablet)];
+    assert.deepEqual([here.courses.length, there.courses.length], [1, 2]);
+    assert.deepEqual([inkOf(here, at).length, inkOf(there, at).length], [6, 6]);
+
+    // It is back: both have every stroke of both, none twice, and the second course.
+    await server.serve();
+    const every = new Set([...inkOf(before, at), ...inkOf(here, at), ...inkOf(there, at)]);
+    assert.equal(every.size, 8);
+    const after = await agreed('all of it', laptop, tablet, (all) => inkOf(all, at).length === 8);
+    assert.deepEqual(new Set(inkOf(after, at)), every);
+    assert.deepEqual(
+      after.courses.map((c) => c.title),
+      [COURSE, SECOND_COURSE],
+    );
+    assert.deepEqual(inkOf(after, second), inkOf(there, second));
+    await waitForInk(laptop, 0.4);
+    await waitForInk(laptop, 0.45);
+    await shot(laptop, '15-both-devices-ink-after-offline');
+    await waitForServer(laptop, 'connected');
+    await waitForServer(tablet, 'connected');
+
+    // The second course goes to the trash on the one and is in the trash of the other, whose
+    // open library loses it ...
+    await laptop.act('nav.back');
+    await laptop.act('nav.back');
+    await waitFor(
+      'the second course in the library',
+      () => laptop.text(),
+      (text) => text.includes(SECOND_COURSE),
+    );
+    await tablet.act('nav.back');
+    await tablet.act('more.open');
+    await tablet.press('Move course to trash');
+    const trashed = await agreed('the trash', laptop, tablet, (all) => all.trash.length === 1);
+    assert.deepEqual(trashed.trash, [{ kind: 'course', course: second.course }]);
+    assert.deepEqual(
+      trashed.courses.map((c) => c.id),
+      [at.course],
+    );
+    await waitFor(
+      'the second course to leave the library',
+      () => laptop.text(),
+      (text) => text.includes(COURSE) && !text.includes(SECOND_COURSE),
+    );
+    // ... which restores it, with its lecture and its stroke, for both.
+    await laptop.act('more.open');
+    await laptop.press('Trash');
+    await laptop.press(`Restore “${SECOND_COURSE}”`);
+    const restored = await agreed('the restored course', laptop, tablet, (all) => {
+      return all.trash.length === 0 && all.courses.length === 2;
+    });
+    assert.deepEqual(restored, after);
+    await waitFor(
+      'the restored course in the library',
+      () => tablet.text(),
+      (text) => text.includes(SECOND_COURSE),
+    );
+    await shot(tablet, '16-restored-by-the-other-device');
+  } finally {
+    for (const stop of cleanUp.reverse()) await stop();
+    Object.values(dirs).forEach(removeDir);
+  }
 });
