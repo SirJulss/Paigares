@@ -77,7 +77,7 @@ The last line shows a code. It is valid for 10 minutes and one device.
 
 ### Samples of your handwriting
 
-With these the agents measure how well the reader reads *your* writing. The sheets to copy and solve are made from `docs/research/handwriting/`. Write them into a course of their own, for example "Schriftproben", correct what was read wrong in the solved ones, close the app, then:
+With these the agents measure how well the reader reads *your* writing. The sheets to copy and solve are `docs/research/handwriting/schriftproben.pdf`. Create a course "Schriftproben", bring the PDF into its first lecture with **+**, write below the tasks, correct what was read wrong in the solved ones, close the app, then:
 
 ```sh
 paigares-next --samples ~/schriftproben.zip --course Schriftproben

@@ -61,6 +61,8 @@ pub(crate) struct PageBlocks {
 pub(crate) struct SamplePage {
     /// The course it is of, counted from 1; its title stays out.
     pub course: u32,
+    /// Its number in its lecture.
+    pub number: u32,
     /// The strokes as stored.
     pub strokes: Vec<super::reader::RawStroke>,
     /// Their centre lines, sorted by id.
@@ -430,6 +432,7 @@ impl Engine {
                 let doc = self.peek(page_id)?;
                 out.push(SamplePage {
                     course: number,
+                    number: page_number,
                     ink: self.ink_strokes(page_id, &doc),
                     strokes: snapshot.strokes,
                     readings: snapshot.readings,

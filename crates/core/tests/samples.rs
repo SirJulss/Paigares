@@ -101,6 +101,10 @@ fn samples_hold_what_was_checked_or_one_course() {
         (&"text".into(), &"de".into())
     );
     assert_eq!(item["checked"], true);
+    assert_eq!(
+        (&item["page"], &item["page_number"]),
+        (&1.into(), &1.into())
+    );
     assert!(files[1].1.starts_with(b"\x89PNG"));
     let strokes = json(&files, "strokes/S0001.json");
     assert_eq!(strokes["strokes"].as_array().unwrap().len(), 1);
