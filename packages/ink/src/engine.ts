@@ -41,6 +41,7 @@ import {
 import { Metrics } from './metrics';
 import { opStrokes } from './ops';
 import { isPermanentFailure } from './pictures';
+import { Rail } from './rail';
 import { LiveLayer, type PageMatrix, type Parked } from './render/live';
 import { HALO_PX, HANDLE_PX, Overlay } from './render/overlay';
 import type { PageBox } from './render/paper';
@@ -94,6 +95,10 @@ export const PENCIL_OPACITY = 0.75;
 const TAP_PX = 6;
 /** The mouse has to move this far to bring its cursor back, in CSS px. */
 const MOUSE_SLOP_PX = 4;
+/** How long after a touch a mouse move is the browser's echo of it, in ms. */
+const TOUCH_MOUSE_MS = 500;
+/** Wheel events closer together than this are one drag on the trackpad, in ms. */
+const WHEEL_RUN_MS = 200;
 /** A tap picks strokes within this distance of their ink, in CSS px. */
 const PICK_PX = 12;
 /** The reach of a selection handle around its corner, in CSS px (a 48 px target). */
@@ -335,6 +340,14 @@ export class InkEngine {
   /** A pen hid the mouse cursor; where the mouse was when it moved again. */
   #cursorHidden = false;
   #mouseAt: { x: number; y: number } | undefined;
+  /** The person pushed the page out of the middle: it stays where it is, at every zoom. */
+  #aside = false;
+  /** Which way the fingers or the wheel move the page. */
+  readonly #rail = new Rail();
+  /** The time of the last wheel event. */
+  #wheelTime = Number.NEGATIVE_INFINITY;
+  /** The time of the last one that zoomed. */
+  #wheelZoom = Number.NEGATIVE_INFINITY;
   /** The zoom a pinch asks for, before it is clamped to 0.25 to 6. */
   #pinchZoom = 1;
   /** The host's box in client px and the device pixel ratio. */
@@ -481,8 +494,14 @@ export class InkEngine {
     }
     // The cursor that a pen hid comes back with the mouse. WebKitGTK reports the pen as a mouse
     // too, and a still mouse once more after a layout: neither brings it back.
+    // A finger's tap makes one too, where it tapped.
+    let touched = Number.NEGATIVE_INFINITY;
+    const onTouch = (e: PointerEvent) => {
+      if (e.pointerType === 'touch') touched = e.timeStamp;
+    };
     const onMouse = (e: PointerEvent) => {
       if (!this.#cursorHidden || e.pointerType !== 'mouse') return;
+      if (e.timeStamp - touched < TOUCH_MOUSE_MS) return;
       if (!this.#controller.penSilent(e.timeStamp)) {
         this.#mouseAt = undefined;
         return;
@@ -492,6 +511,10 @@ export class InkEngine {
       this.#cursorHidden = false;
       this.#emit('cursor', { hidden: false });
     };
+    for (const type of ['pointerdown', 'pointerup'] as const) {
+      view?.addEventListener(type, onTouch, { capture: true, passive: true });
+      this.#detach.push(() => view?.removeEventListener(type, onTouch, { capture: true }));
+    }
     view?.addEventListener('pointermove', onMouse, { capture: true, passive: true });
     this.#detach.push(() => view?.removeEventListener('pointermove', onMouse, { capture: true }));
     // Rule 4 of the palm rejection: a stroke ends before the screen rotates.
@@ -724,12 +747,12 @@ export class InkEngine {
     this.#measure();
   }
 
-  #clamp(view: ViewState): ViewState {
-    return clampView(view, {
-      columnHeight: this.#columnHeight,
-      width: this.#width,
-      height: this.#height,
-    });
+  #clamp(view: ViewState, aside = this.#aside): ViewState {
+    return clampView(
+      view,
+      { columnHeight: this.#columnHeight, width: this.#width, height: this.#height },
+      aside,
+    );
   }
 
   /** Device px per unit. */
@@ -1417,6 +1440,18 @@ export class InkEngine {
     else this.#viewFrame ??= win.requestAnimationFrame(() => this.#showView());
   }
 
+  /**
+   * Moves the page by a step of a drag. Pushed to the side it leaves the middle and stays where
+   * it is put; a scroll up or down leaves it in its column.
+   */
+  #pan(dx: number, dy: number, pinch?: number): void {
+    const fits = this.#width >= PAGE_WIDTH * scaleOf(this.#view.zoom);
+    const step = this.#rail.step(dx, dy, fits ? 1 : 0.5, pinch);
+    const next = panBy(this.#view, step.dx, dy);
+    if (step.push) this.#aside ||= Math.abs(this.#clamp(next, false).x - next.x) > 1e-6;
+    this.#moveView(next);
+  }
+
   /** Brings the screen to the view. */
   #showView(now = false): void {
     if (this.#viewFrame !== undefined) {
@@ -1442,10 +1477,11 @@ export class InkEngine {
     this.#setView(zoomAround(this.#view, clampZoom(zoom) / this.#view.zoom, x, y));
   }
 
-  /** Fits the page width to the host. */
+  /** Fits the page width to the host, and brings a page pushed aside back to the middle. */
   fitWidth(): void {
     if (this.#penDown) return;
     const zoom = fitWidthZoom(this.#width, FIT_MARGIN_PX);
+    this.#aside = false;
     this.#setView({ ...this.#view, zoom, x: 0 }, true);
   }
 
@@ -1492,12 +1528,17 @@ export class InkEngine {
     e.preventDefault();
     if (this.#penDown) return;
     const lines = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? this.#height : 1;
+    if (e.timeStamp - this.#wheelTime > WHEEL_RUN_MS) this.#rail.start();
+    this.#wheelTime = e.timeStamp;
     if (e.ctrlKey || e.metaKey) {
       // Pinch on a trackpad arrives as ctrl + wheel.
+      this.#wheelZoom = e.timeStamp;
       const factor = Math.exp(-e.deltaY * lines * 0.0025);
       this.#moveView(zoomAround(this.#view, factor, e.clientX - this.#left, e.clientY - this.#top));
     } else {
-      this.#moveView(panBy(this.#view, -e.deltaX * lines, -e.deltaY * lines));
+      // What a pinch on a trackpad drifts follows the fingers and pushes nothing aside.
+      const pinch = e.timeStamp - this.#wheelZoom < WHEEL_RUN_MS ? Infinity : undefined;
+      this.#pan(-e.deltaX * lines, -e.deltaY * lines, pinch);
     }
   }
 
@@ -1522,8 +1563,9 @@ export class InkEngine {
       strokeMove: (batch) => this.#strokeMove(batch),
       strokeEnd: (batch) => this.#strokeEnd(batch, false),
       strokeCancel: () => this.#strokeEnd(undefined, true),
-      pan: (dx, dy) => this.#moveView(panBy(this.#view, dx, dy)),
-      navStart: () => {
+      pan: (dx, dy, pinch) => this.#pan(dx, dy, pinch),
+      navStart: (dx, dy) => {
+        this.#rail.start(dx, dy);
         this.#pinchZoom = this.#view.zoom;
       },
       zoom: (factor, x, y) => {

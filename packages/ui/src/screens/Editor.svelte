@@ -986,12 +986,17 @@
 
   const viewKey = (view: Viewport) => `${view.page} ${view.y} ${view.zoom}`;
 
+  /** Room for the page indicator in CSS px. */
+  const INDICATOR_PX = 260;
+
   /** Follows the page's corner. No DOM changes unless the indicator shows. */
   function followDesk(view: Viewport) {
     const top = Math.round(view.desk.top);
     // The page column may end before the window does: the Reinschrift panel sits beside it.
     const beside = host ? Math.max(0, innerWidth - host.getBoundingClientRect().right) : 0;
-    const right = Math.round(view.desk.right + beside);
+    // A page pushed far to the left takes the indicator along only as far as it can be read.
+    const most = Math.max(0, (host?.clientWidth ?? 0) - INDICATOR_PX);
+    const right = Math.round(Math.min(view.desk.right, most) + beside);
     if (top !== desk.top || right !== desk.right) desk = { top, right };
   }
 

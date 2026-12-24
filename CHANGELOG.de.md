@@ -96,3 +96,8 @@ Wichtige Änderungen an Paigares, neueste zuerst: die deutsche Fassung von `CHAN
 - Linux und macOS: `paigares-next --samples DATEI.zip --course NAME` gibt einen Kurs als Schriftproben zum Messen des Lesemodells aus: jede Zeile als Bild und als Linienzug, mit Lesart und deiner Korrektur, ohne Uhrzeiten, Stiftdruck und Titel. Ohne `--course` stehen nur die Zeilen darin, die du bestätigt oder korrigiert hast. Verschickt wird nichts.
 - Linux: Startet die App ohne Bildschirm, etwa über SSH, sagt sie das in einem Satz, statt mit einer Absturzmeldung zu enden.
 - Der aufgelegte Handballen macht nichts mehr rückgängig: Der Tipp mit zwei Fingern (und mit drei für Wiederholen) ist aus, bis du ihn unter Einstellungen › Schreiben › Gesten einschaltest, und unterscheidet Handballen und Finger dann besser. Der Knopf Rückgängig und Strg+Z bleiben, wie sie sind.
+- Die Seite bleibt, wohin du sie schiebst: Mit den Fingern oder dem Touchpad rückst du sie zur Seite, um weiter links oder rechts zu schreiben, und sie behält ihren Platz beim Scrollen und Zoomen. „Seitenbreite“ (⋮ oder Strg+0) stellt sie zurück in die Mitte.
+- Beim Bewegen und Zoomen gibt es keine leeren Stellen mehr: Paigares malt voraus und zeigt ein grobes Bild, wo das scharfe noch fehlt.
+- Linux: Eine Geste mit zwei Fingern auf dem Touchpad oder auf der Leiste vergrößert nicht mehr das ganze Fenster, wodurch die Leiste bis zum Neustart aus dem Bild geriet. Auf dem Touchpad zoomt und bewegt sie jetzt die Seite.
+- Neben dem schwebenden Stift gehen die Finger der anderen Hand, zwei Finger zoomen, und ein kurzer Tipp drückt einen Knopf; nur die aufliegende Hand bleibt ohne Wirkung.
+- Der Mauszeiger verschwindet, solange du den Stift benutzt, und kommt zurück, wenn du die Maus bewegst.

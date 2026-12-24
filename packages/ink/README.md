@@ -78,9 +78,9 @@ desk colour (`background: var(--desk)`); the engine paints paper and ink.
 | `fingerMode`     | `auto`                                | `prefs.finger_mode`                                              |
 | `penSeen`        | `false`                               | `prefs.pen_seen`                                                 |
 | `handedness`     | `right`                               | `prefs.handedness`                                               |
-| `gestures`       | both on                               | `prefs.gestures`                                                 |
+| `gestures`       | the finger tap off, the barrel on     | `prefs.gestures`                                                 |
 | `source`         | `createPointerSource()`               | Where input comes from ([Input](#input))                         |
-| `tileBudget`     | 48 MiB                                | Bytes the tiles may hold; pass 24 MiB on phones                  |
+| `tileBudget`     | 96 MiB                                | Bytes the tiles may hold; pass 48 MiB on phones                  |
 | `backdrops`      | none                                  | Draws the slides under the ink ([Slides](#slides-under-the-ink)) |
 | `backdropBudget` | 128 MiB                               | Bytes those pictures may hold                                    |
 | `lightTheme`     | the house light set                   | Paper and inks of pages with a slide, where the theme is dark    |
@@ -244,8 +244,14 @@ event arrives, in the same task.
 
 A zoom of 1 shows the page at its physical size (5 mm of grid are 5 mm on a 96 dpi screen). The
 wheel scrolls, ctrl + wheel (and a trackpad pinch) zooms; fingers scroll and pinch. Pan and zoom
-are never animated. A page that is narrower than the host is always centred, with the same desk
-on both sides; a wider one can be moved until 24 units of desk show beside it.
+are never animated. The view follows fingers and wheel once per frame.
+
+A page that fits into the host is centred, with the same desk on both sides, until the person
+pushes it to the side. From then on it stays where it is put, at every zoom, and at least a
+quarter of it (or of the host, where the page is wider) stays on screen; `fitWidth()` brings it
+back to the middle. A drag that goes mostly up or down keeps the column (`src/rail.ts`), and two
+fingers that zoom push the page only when the point between them moves by itself. Without such a
+push a wider page can be moved until 24 units of desk show beside it.
 
 ## Slides under the ink
 
@@ -289,6 +295,7 @@ under the eraser and in thumbnails. The engine gets the pictures from `options.b
 | `penSeen`   | `{}`                           | The first pen contact ended, or the first hover: call `prefs.set { pen_seen: true }`                                                             |
 | `gesture`   | `{ action: 'undo' \| 'redo' }` | Two-finger and three-finger tap: call `edit.undo` or `edit.redo`                                                                                 |
 | `viewport`  | `Viewport`                     | Scroll and zoom                                                                                                                                  |
+| `cursor`    | `{ hidden }`                   | The pen came: hide the mouse cursor. `false`: a real mouse moved again                                                                           |
 | `selection` | `Selection \| null`            |                                                                                                                                                  |
 | `caps`      | `InputCaps`                    | The source saw a pen, pressure, tilt, an eraser end, a barrel button or touch                                                                    |
 | `fallback`  | `{ reason }`                   | The tile worker failed after it had started; the main thread paints tiles from now on. Whether a worker is used at all: `engine.info().renderer` |
@@ -306,10 +313,13 @@ What a contact does is decided by `InputController`, not by the source:
 - **Fingers before any pen was seen, or with `fingerMode: 'on'`:** one finger writes, two scroll
   and pinch.
 - **Fingers after a pen was seen:** they never draw; one finger scrolls, two pinch.
-- **Palm rejection** (plan, "Handfläche"): while the pen is in range and for 500 ms after, every
-  touch is dropped, except a touch on the side of the free hand more than 60 mm from the tip;
-  contacts over 35 px never count; a touch that was dropped stays dropped until it lifts. While
-  the pen touches, fingers do not move the page.
+- **Palm rejection** (plan, "Handfläche"): while the pen touches and for 500 ms after, every
+  touch is dropped, except a touch on the side of the free hand more than 60 mm from the tip.
+  While it only hovers, touches are dropped where the writing hand can rest: from 25 mm beside
+  the tip on the side of the free hand, and from 15 mm above it. Two such fingers count after all
+  once their distance has changed by 8 mm: that is a pinch and no hand. Contacts over 35 px never
+  count; a touch that was dropped stays dropped until it lifts. While the pen touches, fingers do
+  not move the page.
 - **Taps:** two fingers undo, three redo (under 250 ms, under 10 px), while
   `gestures.two_finger_undo` is on.
 - **Rotation:** a stroke in progress ends and is kept when the screen rotates.
@@ -501,8 +511,11 @@ What the R1 checklist (`docs/spikes/sp-pen-linux.md`) must look for, of the firs
   maximum of `source.latency()` stays under 50 ms and `source.state().degraded` stays 0.
 
 The plan asks the whole app to drop touches while the pen is near. Call
-`engine.guardTouches(appRoot)` once: it stops touch `pointerdown`, `pointerup` and `click` on the
-rest of the UI under the same rule and returns the function that removes it.
+`engine.guardTouches(appRoot)` once: it stops the touches on the rest of the UI under the same
+rule and returns the function that removes it. While the pen hovers, a press of less than 500 ms
+clicks all the same. WebKitGTK makes the click of a touch after its lift, as a mouse, and makes
+none when `pointerdown` was cancelled; so the guard cancels only while the pen writes, and drops
+the mouse events of a hand that rested.
 
 ## Numbers for diagnostics
 
@@ -511,6 +524,9 @@ rest of the UI under the same rule and returns the function that removes it.
 - `engine.info()` returns the renderer in use (`worker` or `main`), whether the browser granted a
   `desynchronized` canvas, the input source, the tiles and bytes held, the slides' pictures and
   their bytes, and `rev`, which counts what the engine sent to the renderer.
+- **Tiles ahead.** While the view moves, tiles are painted one ring around the screen and two in
+  the direction of the movement (ADR-0053). Under them lies a coarse picture of the pages around
+  the view, a quarter of the budget; it shows only where a sharp tile is missing.
 - **Tiles and the budget.** `tileBudget` is what the tiles hold once a zoom has settled, or one
   screen where a screen alone is more (1920 x 1080 at 2x is 54 tiles, 54 MiB). While the tiles
   of a new zoom are painted, the old tiles that are on screen, or were when the zoom began,

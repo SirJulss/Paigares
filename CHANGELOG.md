@@ -96,3 +96,8 @@ Notable changes to Paigares, newest first. The format follows [Keep a Changelog]
 - Linux and macOS: `paigares-next --samples FILE.zip --course NAME` writes a course as handwriting samples for measuring the reader: every line as an image and as strokes, with its reading and your correction, without times, pen pressure or titles. Without `--course` it holds only the lines you confirmed or corrected. Nothing is sent anywhere.
 - Linux: started without a screen, as over SSH, the app says so in one sentence instead of ending in a panic.
 - A palm resting on the screen no longer takes steps back: undo with a two-finger tap (and redo with three) is off until you switch it on under Settings › Writing › Gestures, and then tells a palm from two fingers better. The Undo button and Ctrl+Z stay as they are.
+- The page stays where you push it: with fingers or the trackpad you can move it to the side to write further left or right, and it keeps its place while you scroll and zoom. "Fit width" (⋮ or Ctrl+0) puts it back in the middle.
+- Moving and zooming the page shows no blank places any more: Paigares paints ahead of the movement and shows a coarse picture where the sharp one is still missing.
+- Linux: a two-finger gesture on the trackpad or on the bar no longer enlarges the whole window, which pushed the bar out of sight until a restart. On the trackpad it now zooms and moves the page.
+- Next to a hovering pen, fingers of the other hand work, two fingers zoom and a short tap presses a button; only the resting hand stays without effect.
+- The mouse cursor disappears while you use the pen and comes back when you move the mouse.

@@ -481,6 +481,62 @@ describe('palm rejection (plan, "Handfläche")', () => {
     expect(got.splice(0)).toEqual([]);
   });
 
+  it('WebKitGTK makes a click of a tap on a button, and none of a hand that rested on it', () => {
+    const { controller } = setup({ penSeen: true });
+    const listeners = new Map<string, (e: Event) => void>();
+    const root = {
+      addEventListener: (type: string, fn: (e: Event) => void) => listeners.set(type, fn),
+      removeEventListener: () => {},
+    } as unknown as HTMLElement;
+    guardTouches(root, controller);
+    const got: string[] = [];
+    /** One event; whether the browser goes on with the touch it belongs to. */
+    const send = (type: string, pointerType: string, time: number) => {
+      let stopped = false;
+      let cancelled = false;
+      listeners.get(type)?.({
+        type,
+        pointerType,
+        pointerId: pointerType === 'touch' ? 9 : 1,
+        clientX: 650,
+        clientY: 460,
+        timeStamp: time,
+        preventDefault: () => (cancelled = true),
+        stopImmediatePropagation: () => (stopped = true),
+      } as unknown as Event);
+      if (!stopped) got.push(`${type} ${pointerType}`);
+      return !cancelled;
+    };
+    /** The touch, and after its lift the mouse events the engine makes of it. */
+    const press = (from: number, to: number) => {
+      const down = send('pointerdown', 'touch', from);
+      if (!send('pointerup', 'touch', to) || !down) return;
+      for (const type of ['pointerdown', 'pointerup', 'click']) send(type, 'mouse', to + 2);
+    };
+    const click = ['pointerdown mouse', 'pointerup mouse', 'click mouse'];
+    controller.batch(pen('hover', 600, 400, 0));
+    press(1000, 1120);
+    expect(got.splice(0)).toEqual(click);
+    press(2000, 2000 + PRESS_MS);
+    expect(got.splice(0)).toEqual([]);
+    // A hand that rests and then slides: the mouse is pressed before the lift.
+    send('pointerdown', 'touch', 4000);
+    send('pointerdown', 'mouse', 5200);
+    send('contextmenu', 'mouse', 5210);
+    send('pointerup', 'touch', 5400);
+    send('pointerup', 'mouse', 5402);
+    send('click', 'mouse', 5403);
+    expect(got.splice(0)).toEqual([]);
+    // The pen wrote a moment ago.
+    controller.batch(pen('down', 600, 400, 6000));
+    controller.batch(pen('up', 600, 400, 6100));
+    press(6300, 6400);
+    expect(got.splice(0)).toEqual([]);
+    // The mouse itself clicks.
+    send('click', 'mouse', 7000);
+    expect(got.splice(0)).toEqual(['click mouse']);
+  });
+
   it('contacts over 35 px never count', () => {
     const { controller, take } = setup();
     controller.batch(touch('down', 5, 300, 300, 0, 36));

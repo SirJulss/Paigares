@@ -44,6 +44,10 @@ export const PALM_ABOVE_PX = mmToPx(15);
 export const PINCH_NEAR_PX = mmToPx(8);
 /** A press on a button shorter than this is a tap and no resting hand, in ms. */
 export const PRESS_MS = 500;
+/** How long after a touch the mouse events that WebKitGTK makes of it may come, in ms. */
+const ECHO_MS = 300;
+/** How long a touch that never reported its lift may hold back such mouse events, in ms. */
+const HELD_MS = 10_000;
 /** A contact wider or taller than this never counts, in CSS px. */
 export const MAX_CONTACT_PX = 35;
 /** A tap lasts less than this, in ms, and moves less than {@link TAP_SLOP_PX}. */
@@ -88,15 +92,21 @@ export interface InputActions {
   strokeEnd(batch?: SampleBatch): void;
   /** The stroke is dropped: a finger's, when it turns out not to be writing. */
   strokeCancel(): void;
-  /** Fingers moved the page by (dx, dy). */
-  pan(dx: number, dy: number): void;
+  /**
+   * Fingers moved the page by (dx, dy). While two fingers zoom, `pinch` is by how many px their
+   * distance has changed since they came down.
+   */
+  pan(dx: number, dy: number, pinch?: number): void;
   /**
    * Fingers scaled the page by `factor` around (x, y), relative to the step before. Two
    * fingers report one at a time, so the factors of a plain two-finger scroll wobble around 1.
    */
   zoom(factor: number, x: number, y: number): void;
-  /** One or two fingers start to move the page: the reference for the steps that follow. */
-  navStart?(): void;
+  /**
+   * One or two fingers start to move the page: the reference for the steps that follow. They
+   * have already travelled by (dx, dy), which does not move the page.
+   */
+  navStart?(dx: number, dy: number): void;
   /** A tap with two or three fingers. */
   tap(fingers: 2 | 3): void;
   /** The first pen contact or hover on this device. */
@@ -697,11 +707,17 @@ export class InputController {
     if (this.#navCount !== count) {
       this.#pinchBase = spread;
       this.#pinching = false;
-      this.#act.navStart?.();
+      const n = b ? 2 : 1;
+      const sum = (of: (t: Touch) => number) => (of(a) + (b ? of(b) : 0)) / n;
+      this.#act.navStart?.(
+        sum((t) => t.x - t.x0),
+        sum((t) => t.y - t.y0),
+      );
     } else if (!this.#penDown) {
       const dx = cx - this.#navX;
       const dy = cy - this.#navY;
-      if (dx !== 0 || dy !== 0) this.#act.pan(dx, dy);
+      const pinch = this.#pinching ? Math.abs(spread - this.#pinchBase) : undefined;
+      if (dx !== 0 || dy !== 0) this.#act.pan(dx, dy, pinch);
       if (count === 2 && spread > 0 && this.#pinchBase > 0) {
         if (this.#pinching) {
           if (spread !== this.#navSpread) this.#act.zoom(spread / this.#navSpread, cx, cy);
@@ -731,19 +747,44 @@ export function guardTouches(
   controller: InputController,
   canvas?: HTMLElement,
 ): () => void {
-  let pressed: { id: number; time: number } | undefined;
-  const stop = (e: Event) => {
-    const p = e as PointerEvent;
-    if (p.pointerType !== 'touch' || canvas?.contains(e.target as Node | null)) return;
-    if (e.type === 'pointerdown') pressed = { id: p.pointerId, time: p.timeStamp };
-    if (!controller.touchBlocked(p.clientX, p.clientY, p.timeStamp)) return;
-    if (e.type === 'click' && pressed?.id === p.pointerId) {
-      if (controller.isPress(pressed.time, p.timeStamp)) return;
-    }
+  /** The last touch: whether it was held back, and once it lifted, when and as what. */
+  let last: { id: number; from: number; held: boolean; lift?: number; press?: boolean } | undefined;
+  /** Whether a mouse event at `time` is what WebKitGTK makes of a hand that rested. */
+  const echo = (time: number) => {
+    if (!last?.held || last.press) return false;
+    if (last.lift !== undefined) return time - last.lift < ECHO_MS;
+    return time - last.from < HELD_MS && !controller.isPress(last.from, time);
+  };
+  const drop = (e: Event) => {
     e.preventDefault();
     e.stopImmediatePropagation();
   };
-  const types = ['pointerdown', 'pointerup', 'click'] as const;
+  const stop = (e: Event) => {
+    const p = e as PointerEvent;
+    if (canvas?.contains(e.target as Node | null)) return;
+    const time = p.timeStamp;
+    if (p.pointerType !== 'touch') {
+      // WebKitGTK makes the click of a touch after the lift, and calls it a mouse.
+      if (echo(time)) drop(e);
+      return;
+    }
+    const blocked = controller.touchBlocked(p.clientX, p.clientY, time);
+    if (e.type === 'pointerdown') last = { id: p.pointerId, from: time, held: blocked };
+    const mine = last?.id === p.pointerId ? last : undefined;
+    if (mine && blocked) mine.held = true;
+    const press = mine !== undefined && controller.isPress(mine.from, time);
+    if (mine && (e.type === 'pointerup' || e.type === 'pointercancel')) {
+      mine.lift = time;
+      mine.press = press;
+    }
+    if (!blocked) return;
+    if (e.type === 'click' && press) return;
+    // While it is still open whether this is a press, the browser may go on with it: WebKitGTK
+    // makes no click of a touch whose events were cancelled.
+    if (press) e.stopImmediatePropagation();
+    else drop(e);
+  };
+  const types = ['pointerdown', 'pointerup', 'pointercancel', 'click', 'contextmenu'] as const;
   for (const type of types) root.addEventListener(type, stop, { capture: true });
   return () => {
     for (const type of types) root.removeEventListener(type, stop, { capture: true });

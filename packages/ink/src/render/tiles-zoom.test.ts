@@ -375,7 +375,7 @@ describe.each(SCREENS)('moving a zoomed page on $name', (screen) => {
     const jobs = s.waiting();
     const near = jobs.filter((job) => job.rank === 1);
     const middle = 9010 + (s.seen().y1 - s.seen().y0) / 2;
-    if (near.length > 0) expect(near[0]!.y).toBeGreaterThan(middle);
+    expect(near[0]?.y ?? Infinity).toBeGreaterThan(middle);
   });
 
   it('forgets tiles the view has passed before they were painted', () => {

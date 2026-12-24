@@ -101,4 +101,23 @@ describe('units', () => {
       }
     }
   });
+
+  it('a page pushed aside stays there at every zoom and never leaves the screen', () => {
+    for (const width of [412, 1280, 1920]) {
+      const limits = { columnHeight: 3000, width, height: 800 };
+      for (const zoom of [MIN_ZOOM, fitWidthZoom(width, 16), 3]) {
+        const s = scaleOf(zoom);
+        const page = PAGE_WIDTH * s;
+        const centre = (PAGE_WIDTH - width / s) / 2;
+        const put = centre + 40 / s;
+        expect(clampView({ x: put, y: 0, zoom }, limits, true).x).toBeCloseTo(put, 9);
+        const least = Math.min(page, width) / 4;
+        for (const x of [-90_000, 90_000]) {
+          const view = clampView({ x, y: 0, zoom }, limits, true);
+          const seen = Math.min(width, page - view.x * s) - Math.max(0, -view.x * s);
+          expect(seen, `${width} px, zoom ${zoom}, from ${x}`).toBeCloseTo(least, 6);
+        }
+      }
+    }
+  });
 });
