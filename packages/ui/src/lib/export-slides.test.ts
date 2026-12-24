@@ -125,6 +125,36 @@ describe('answerSlides', () => {
     ]);
   });
 
+  it('draws a slide again when drawing it failed, three times at most', async () => {
+    const asked: number[] = [];
+    const fails: Record<number, number> = { 1: 2, 2: 3 };
+    const t = deps((_b, page) => {
+      asked.push(page);
+      if ((fails[page] ?? 0) > 0) {
+        fails[page] = (fails[page] ?? 0) - 1;
+        return Promise.reject(new Error('the worker went away'));
+      }
+      return Promise.resolve(new Uint8Array(10));
+    });
+    await answerSlides(t.deps, job, [slide(1), slide(2), slide(3)]);
+    expect(asked).toEqual([1, 1, 1, 2, 2, 2, 3]);
+    expect(t.sent.map((s) => s.bytes)).toEqual([10, 0, 10]);
+    // The pen is asked again before every try.
+    expect(t.log.slice(0, 5)).toEqual(['up', 'up', 'up', 'up', 'answer 1']);
+  });
+
+  it('asks a broken file only once', async () => {
+    let asked = 0;
+    const broken = Object.assign(new Error('not a PDF'), { permanent: true });
+    const t = deps(() => {
+      asked++;
+      return Promise.reject(broken);
+    });
+    await answerSlides(t.deps, job, [slide(1)]);
+    expect(asked).toBe(1);
+    expect(t.sent).toEqual([{ page: 1, bytes: 0 }]);
+  });
+
   it('stops when the job is gone and goes on after a refused picture', async () => {
     const gone = new BackendError({
       code: 'not_found',

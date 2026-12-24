@@ -76,6 +76,17 @@ const TIME_STEP = 1000;
 /** How often a slide is drawn when its picture is too large. */
 const TRIES = 4;
 
+/**
+ * How often drawing one slide may fail, as in the editor (`lib/slides.ts`): a busy core or a
+ * worker of pdf.js that went away passes, a page pdf.js cannot draw does not.
+ */
+const DRAW_TRIES = 3;
+
+/** Whether asking again cannot help: the file itself is at fault (`PdfOpenError`). */
+function permanent(error: unknown): boolean {
+  return error instanceof Error && 'permanent' in error && error.permanent === true;
+}
+
 let make: (() => SlideRenderer) | undefined;
 
 /** Sets who draws the slides of every export from now on. */
@@ -132,23 +143,30 @@ async function picture(
   let end: (() => void) | undefined;
   let best: Uint8Array = new Uint8Array(0);
   let width = slide.width;
+  let failures = 0;
   try {
-    for (let i = 0; i < TRIES && width >= 1; i++) {
+    for (let sizes = 0; sizes < TRIES && width >= 1;) {
       await Promise.race([penUp(), stopped]);
       if (own.signal.aborted) break;
       end ??= countTime(penUp, stop);
-      const drawn = await Promise.race([
-        renderer.render(slide.blob, slide.page, width, own.signal, share),
-        stopped,
-      ]);
+      let drawn: Uint8Array | undefined;
+      try {
+        drawn = await Promise.race([
+          renderer.render(slide.blob, slide.page, width, own.signal, share),
+          stopped,
+        ]);
+      } catch (error) {
+        // A wider picture that came before still counts when it stays that way.
+        if (permanent(error) || ++failures >= DRAW_TRIES) break;
+        continue;
+      }
+      sizes++;
       if (!drawn || drawn.length === 0) break;
       if (drawn.length <= most) best = drawn;
       if (drawn.length <= share) break;
       // The bytes go with the pixels, so the width that fits is known after one try.
       width = Math.floor(width * Math.sqrt(share / drawn.length) * 0.95);
     }
-  } catch {
-    // pdf.js cannot draw it: a wider picture that came before still counts.
   } finally {
     end?.();
     given?.removeEventListener('abort', stop);
