@@ -4,6 +4,7 @@
 
 import { InkCore } from '../wasm/core';
 import type { FromRenderer, PaintJob, ToRenderer } from './protocol';
+import { takeNext, tileContext } from './queue';
 import { RenderCore } from './render-core';
 
 interface Scope {
@@ -15,7 +16,7 @@ const scope = globalThis as unknown as Scope;
 
 let render: RenderCore | undefined;
 let rev = 0;
-/** Waiting jobs by key, oldest first. */
+/** Waiting jobs by key, oldest first; `takeNext` picks by rank. */
 const jobs = new Map<string, PaintJob>();
 let running = false;
 /** Messages that arrived before the core was ready. */
@@ -37,13 +38,11 @@ async function run(): Promise<void> {
   if (running || !render) return;
   running = true;
   try {
-    while (jobs.size > 0) {
-      const [key, job] = jobs.entries().next().value as [string, PaintJob];
-      jobs.delete(key);
+    for (let job = takeNext(jobs); job; job = takeNext(jobs)) {
       if (!canvas || canvas.width !== job.w || canvas.height !== job.h) {
         canvas = new OffscreenCanvas(job.w, job.h);
       }
-      const ctx = canvas.getContext('2d');
+      const ctx = tileContext(canvas);
       if (!ctx) throw new Error('no 2d context on OffscreenCanvas');
       const painted = rev;
       for (const _ of render.paint(ctx, job)) {
@@ -51,7 +50,7 @@ async function run(): Promise<void> {
       }
       job.picture?.close();
       const image = canvas.transferToImageBitmap();
-      scope.postMessage({ type: 'painted', key, rev: painted, image }, [image]);
+      scope.postMessage({ type: 'painted', key: job.key, rev: painted, image }, [image]);
       await breathe();
     }
   } catch (error) {

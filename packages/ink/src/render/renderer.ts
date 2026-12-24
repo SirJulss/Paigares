@@ -4,6 +4,7 @@
 
 import type { InkCore } from '../wasm/core';
 import type { FromRenderer, PaintJob, ToRenderer } from './protocol';
+import { takeNext, tileContext } from './queue';
 import { RenderCore } from './render-core';
 
 /** The longest slice of main-thread rendering in ms. */
@@ -97,14 +98,12 @@ export function mainRenderer(core: InkCore, doc: Document): Renderer {
     const over = () => performance.now() - start >= budget;
     while (!over()) {
       if (!running) {
-        const next = jobs.entries().next().value;
-        if (!next) break;
-        const [key, job] = next;
-        jobs.delete(key);
+        const job = takeNext(jobs);
+        if (!job) break;
         const canvas = spare.pop() ?? doc.createElement('canvas');
         if (canvas.width !== job.w) canvas.width = job.w;
         if (canvas.height !== job.h) canvas.height = job.h;
-        const ctx = canvas.getContext('2d');
+        const ctx = tileContext(canvas);
         if (!ctx) {
           renderer.onmessage?.({ type: 'failed', message: 'no 2d context' });
           continue;

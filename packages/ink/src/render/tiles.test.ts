@@ -53,7 +53,9 @@ function setup(view = { x: 0, y: 0, zoom: 1 }, dpr = DPR) {
   // The view first: before the viewport is known no tile is made.
   layer.setView(view);
   layer.setViewport(800, 600, dpr, 5000);
-  const tiles = () => stage.children.filter((c) => c !== (layer.units as unknown as FakeElement));
+  const others = [layer.units, layer.underlay] as unknown as FakeElement[];
+  /** The sharp tiles; the coarse picture lies in its own element. */
+  const tiles = () => stage.children.filter((c) => !others.includes(c));
   /** Delivers every job sent so far, or the ones `pick` keeps, as the renderer would. */
   const paint = (pick: (job: PaintJob) => boolean = () => true, rev = 0) => {
     const jobs = sent.flatMap((m) => (m.type === 'paint' ? m.jobs : []));

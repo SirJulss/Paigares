@@ -3,6 +3,7 @@
 // thread in slices.
 
 import type { Paper } from '@paigares/api';
+import { PAGE_WIDTH } from '../units';
 import { boxesMeet, replayPath, type Box, type InkCore } from '../wasm/core';
 import { drawEdge, drawPaper, type Ctx2D, type PageBox } from './paper';
 import type { PaintJob, StrokePut } from './protocol';
@@ -212,6 +213,17 @@ export class RenderCore {
     }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = 1;
+    if (job.inside) {
+      ctx.globalCompositeOperation = 'destination-in';
+      ctx.fillStyle = '#000';
+      ctx.beginPath();
+      for (const page of pages) {
+        const y0 = Math.round(page.top * job.scale) - oy + 1;
+        const y1 = Math.round((page.top + page.height) * job.scale) - oy - 1;
+        ctx.rect(1 - ox, y0, Math.round(PAGE_WIDTH * job.scale) - 2, y1 - y0);
+      }
+      ctx.fill();
+    }
     ctx.globalCompositeOperation = 'source-over';
   }
 }

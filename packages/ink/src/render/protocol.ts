@@ -35,6 +35,17 @@ export interface PaintJob {
   /** Size in device px. */
   w: number;
   h: number;
+  /**
+   * What is painted first: the lowest rank, and in it the oldest job. Absent: 0, the screen;
+   * 1 for tiles ahead of it, 2 for the coarse picture under the tiles.
+   */
+  rank?: number;
+  /**
+   * For the coarse picture under the tiles: nothing is painted outside the pages or on their
+   * outermost pixel, which is several pixels of the screen wide there and would stick out from
+   * under the sharp tiles.
+   */
+  inside?: boolean;
   /** Paint only this page (a thumbnail), without the desk between pages. */
   page?: number;
   /**

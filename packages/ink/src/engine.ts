@@ -327,6 +327,9 @@ export class InkEngine {
   #rev = 0;
 
   #view: ViewState = { x: 0, y: 0, zoom: 1 };
+  /** The view the screen shows; `#view` is ahead of it for up to a frame while fingers move it. */
+  #viewShown: ViewState = { x: 0, y: 0, zoom: 1 };
+  #viewFrame: number | undefined;
   /** The zoom a pinch asks for, before it is clamped to 0.25 to 6. */
   #pinchZoom = 1;
   /** The host's box in client px and the device pixel ratio. */
@@ -684,6 +687,7 @@ export class InkEngine {
     this.#dpr = dpr;
     if (!changed) return;
     this.#view = this.#clamp(this.#view);
+    this.#viewShown = this.#view;
     this.#live.resize(w, h, (page) => this.#matrixOf(page));
     this.#overlay.resize(w, h, dpr);
     this.#tiles.setViewport(this.#width, this.#height, dpr, this.#columnHeight);
@@ -1049,6 +1053,7 @@ export class InkEngine {
     const anchor = anchors.find((a) => a.page.placed);
     const y = anchor ? this.#view.y + anchor.page.top - anchor.top : this.#view.y;
     this.#view = this.#clamp({ ...this.#view, y });
+    this.#viewShown = this.#view;
     // Strokes that wait for their tiles moved with their pages.
     this.#live.move((p) => {
       const page = this.#column.find((c) => c.handle === p.page);
@@ -1376,10 +1381,32 @@ export class InkEngine {
   }
 
   #setView(view: ViewState, now = false): void {
-    const next = this.#clamp(view);
-    const moved =
-      next.x !== this.#view.x || next.y !== this.#view.y || next.zoom !== this.#view.zoom;
-    this.#view = next;
+    this.#view = this.#clamp(view);
+    this.#showView(now);
+  }
+
+  /**
+   * Fingers and the wheel move the view: the state changes at once, the screen once per frame.
+   * Two fingers report one after the other and faster than the screen refreshes, so there are
+   * several reports per frame, and only the last one is ever seen.
+   */
+  #moveView(view: ViewState): void {
+    this.#view = this.#clamp(view);
+    const win = this.#host.ownerDocument.defaultView;
+    if (!win) this.#showView();
+    else this.#viewFrame ??= win.requestAnimationFrame(() => this.#showView());
+  }
+
+  /** Brings the screen to the view. */
+  #showView(now = false): void {
+    if (this.#viewFrame !== undefined) {
+      this.#host.ownerDocument.defaultView?.cancelAnimationFrame(this.#viewFrame);
+      this.#viewFrame = undefined;
+    }
+    const next = this.#view;
+    const was = this.#viewShown;
+    const moved = next.x !== was.x || next.y !== was.y || next.zoom !== was.zoom;
+    this.#viewShown = next;
     this.#tiles.setView(next, now);
     if (!moved) return;
     this.#live.redraw((page) => this.#matrixOf(page));
@@ -1448,9 +1475,9 @@ export class InkEngine {
     if (e.ctrlKey || e.metaKey) {
       // Pinch on a trackpad arrives as ctrl + wheel.
       const factor = Math.exp(-e.deltaY * lines * 0.0025);
-      this.#setView(zoomAround(this.#view, factor, e.clientX - this.#left, e.clientY - this.#top));
+      this.#moveView(zoomAround(this.#view, factor, e.clientX - this.#left, e.clientY - this.#top));
     } else {
-      this.#setView(panBy(this.#view, -e.deltaX * lines, -e.deltaY * lines));
+      this.#moveView(panBy(this.#view, -e.deltaX * lines, -e.deltaY * lines));
     }
   }
 
@@ -1475,7 +1502,7 @@ export class InkEngine {
       strokeMove: (batch) => this.#strokeMove(batch),
       strokeEnd: (batch) => this.#strokeEnd(batch, false),
       strokeCancel: () => this.#strokeEnd(undefined, true),
-      pan: (dx, dy) => this.#setView(panBy(this.#view, dx, dy)),
+      pan: (dx, dy) => this.#moveView(panBy(this.#view, dx, dy)),
       navStart: () => {
         this.#pinchZoom = this.#view.zoom;
       },
@@ -1483,7 +1510,7 @@ export class InkEngine {
         // The pinch is followed unclamped, so the zoom does not drift at its limits.
         this.#pinchZoom *= factor;
         const to = clampZoom(this.#pinchZoom) / this.#view.zoom;
-        this.#setView(zoomAround(this.#view, to, x - this.#left, y - this.#top));
+        this.#moveView(zoomAround(this.#view, to, x - this.#left, y - this.#top));
       },
       tap: (fingers) => this.#emit('gesture', { action: fingers === 2 ? 'undo' : 'redo' }),
       penSeen: () => this.#later(() => this.#emit('penSeen', {})),
@@ -1495,6 +1522,8 @@ export class InkEngine {
     const rect = this.#host.getBoundingClientRect();
     this.#left = rect.left;
     this.#top = rect.top;
+    // A scroll that waits for its frame is shown first: the stroke is drawn over what is seen.
+    if (this.#viewFrame !== undefined) this.#showView();
     this.#penDown = true;
     // The contact has a session from here on, whatever fails below: its lift looks for one,
     // and without it the pen would stay down for the engine until the next stroke ended.
@@ -2661,6 +2690,10 @@ export class InkEngine {
     this.#closing.abort();
     if (this.#backdropTimer !== undefined) clearTimeout(this.#backdropTimer);
     this.#backdropTimer = undefined;
+    if (this.#viewFrame !== undefined) {
+      this.#host.ownerDocument.defaultView?.cancelAnimationFrame(this.#viewFrame);
+      this.#viewFrame = undefined;
+    }
     for (const detach of this.#detach.splice(0)) detach();
     this.#tiles.destroy();
     this.#renderer.destroy();
