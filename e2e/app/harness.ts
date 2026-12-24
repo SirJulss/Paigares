@@ -11,6 +11,7 @@ import {
   readdirSync,
   readlinkSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -60,6 +61,22 @@ function alive(pid: number): boolean {
   } catch {
     return false;
   }
+}
+
+/** The WebKit process that shows the page of the app `pid`; undefined while there is none. */
+function pagePid(pid: number): number | undefined {
+  for (const entry of readdirSync('/proc')) {
+    if (!/^\d+$/.test(entry)) continue;
+    try {
+      if (basename(readlinkSync(`/proc/${entry}/exe`)) !== 'WebKitWebProcess') continue;
+      // "pid (name) state ppid …": the name may hold spaces and brackets.
+      const stat = readFileSync(`/proc/${entry}/stat`, 'utf8');
+      if (stat.slice(stat.lastIndexOf(')') + 2).split(' ')[1] === String(pid)) return Number(entry);
+    } catch {
+      // The process ended, or is not ours to read.
+    }
+  }
+  return undefined;
 }
 
 /** Stops tauri-driver and the WebKitWebDriver it started (one process group). */
@@ -227,6 +244,31 @@ export class App {
     process.kill(this.pid, 'SIGKILL');
     await waitFor('the killed app to be gone', async () => !alive(this.pid), Boolean, 5_000);
     await this.#stopDriver();
+  }
+
+  /**
+   * Ends the process that shows the page, as a crash of the web engine does, and waits until
+   * another one shows it and the page has written to the library: it opened a lecture, which
+   * records the place. The WebDriver session ends with the old process, so nothing else can be
+   * asked of this app.
+   */
+  async crashPage(): Promise<void> {
+    const before = pagePid(this.pid);
+    if (before === undefined) throw new Error('no web process');
+    const written = () => statSync(join(this.dataDir, 'library.sqlite-wal')).mtimeMs;
+    const last = written();
+    process.kill(before, 'SIGKILL');
+    await waitFor(
+      'another web process',
+      async () => pagePid(this.pid),
+      (now) => now !== undefined && now !== before,
+      10_000,
+    );
+    await waitFor(
+      'the page to reach the core again',
+      async () => written(),
+      (now) => now > last,
+    );
   }
 
   /** Ends the app however it is doing (test teardown). */
