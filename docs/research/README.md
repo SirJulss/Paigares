@@ -9,6 +9,7 @@ The owner invites the students and leads the sessions. Guides and tasks are writ
 ```
 docs/research/
 ├─ README.md
+├─ handwriting/            sheets to copy and solve, for measuring the reader
 ├─ m0-interviews/          5 interviews with classmates, 20 minutes each
 │  ├─ guide.md             the interview guide
 │  ├─ notes-p1.md … p5.md  notes per session, anonymised

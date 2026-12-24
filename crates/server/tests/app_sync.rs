@@ -86,7 +86,8 @@ impl Server {
             task,
         };
         let socket = admin::socket_path(data);
-        while !socket.exists() {
+        // The file is there a moment before anyone listens on it.
+        while std::os::unix::net::UnixStream::connect(&socket).is_err() {
             assert!(Instant::now() < deadline, "no administration socket");
             tokio::time::sleep(Duration::from_millis(10)).await;
         }

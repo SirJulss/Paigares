@@ -50,6 +50,7 @@ tauri-plugin-single-instance = { workspace = true, features = ["deep-link"] }
 tauri = { workspace = true, features = ["test"] }
 paigares-ink.workspace = true
 paigares-testkit.workspace = true
+tempfile.workspace = true
 
 # Own lints instead of the workspace's: `std::env::set_var` is unsafe in edition 2024, and the
 # shell sets WebKitGTK's environment once before any thread starts (`prepare_webkit_env`).
