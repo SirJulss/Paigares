@@ -145,6 +145,7 @@ Skills: `design:ux-copy`, then an `unslop:unslop` pass on both languages; `verbs
 | `action_pair_done` | Zu den Kursen | Go to courses | |
 | `error_pair_address_required` | Gib die Adresse deines Heimservers ein. | Enter the address of your home server. | |
 | `error_pair_https` | Paigares verbindet nur über https://, außer mit diesem Gerät. | Paigares connects only over https://, except to this device. | shown for non-loopback `http://` |
+| `error_pair_link` | Dieser Koppel-Link ist fehlerhaft. Zeige auf dem anderen Gerät einen neuen an. | This pairing link is broken. Show a new one on the other device. | a link with `http://` and a fingerprint |
 | `error_pair_code_length` | Der Code hat 8 oder 16 Zeichen aus Buchstaben und Ziffern. | The code has 8 or 16 letters and digits. | also for `error.pair_code_malformed` |
 | `error_pair_code_wrong` | Der Code stimmt nicht. Prüfe ihn auf dem anderen Gerät. | The code is wrong. Check it on the other device. | |
 | `pair_tries_left` | Noch {count} Versuche. | {count} tries left. | plural |

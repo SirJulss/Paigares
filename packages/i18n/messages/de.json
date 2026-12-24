@@ -237,6 +237,7 @@
   "error_pair_failed": "Das Verbinden mit {name} hat nicht geklappt. Es wurde nichts geändert.",
   "error_pair_fingerprint": "Das Zertifikat passt nicht zum Fingerabdruck im Koppel-Link. Paigares hat nicht verbunden.",
   "error_pair_https": "Diese Adresse braucht https://. Verbinde vorerst Paigares auf dem Computer des Heimservers, dort mit http://127.0.0.1.",
+  "error_pair_link": "Dieser Koppel-Link ist fehlerhaft. Zeige auf dem anderen Gerät einen neuen an.",
   "error_pair_rate": "Gerade kommen zu viele falsche Codes an. Zeige auf dem anderen Gerät einen neuen Code, er hat dann 16 Zeichen.",
   "error_pair_unreachable": "Keine Antwort von {address}. Deine Notizen sind auf diesem Gerät sicher. Prüfe die Adresse und den Heimserver.",
   "error_pair_version_app": "Dieser Heimserver braucht ein neueres Paigares. Aktualisiere Paigares.",

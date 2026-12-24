@@ -125,6 +125,7 @@ fn transport_error(e: TransportError) -> ApiError {
     match e {
         TransportError::Address => key(ErrorCode::BadRequest, "error.pair_address"),
         TransportError::Insecure => key(ErrorCode::BadRequest, "error.pair_https"),
+        TransportError::PlainWithPin => key(ErrorCode::BadRequest, "error.pair_link"),
         TransportError::Certificate => key(ErrorCode::BadRequest, "error.pair_certificate"),
         TransportError::Fingerprint => key(ErrorCode::Forbidden, "error.pair_fingerprint"),
         TransportError::Unreachable(_)

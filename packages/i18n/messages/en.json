@@ -237,6 +237,7 @@
   "error_pair_failed": "Connecting to {name} did not work. Nothing was changed.",
   "error_pair_fingerprint": "The certificate does not match the fingerprint in the pairing link. Paigares did not connect.",
   "error_pair_https": "This address needs https://. For now, connect Paigares on the home server’s computer, with http://127.0.0.1 there.",
+  "error_pair_link": "This pairing link is broken. Show a new one on the other device.",
   "error_pair_rate": "Too many wrong codes are arriving right now. Show a new code on the other device; it will have 16 characters.",
   "error_pair_unreachable": "No answer from {address}. Your notes are safe on this device. Check the address and the home server.",
   "error_pair_version_app": "This home server needs a newer Paigares. Update Paigares.",

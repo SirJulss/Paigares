@@ -39,6 +39,7 @@ describe('pairing codes and links', () => {
 describe('where a failure shows', () => {
   it('puts address and code mistakes under their field', () => {
     expect(pairFailure(failed('error.pair_https'), 'check', typed).at).toBe('address');
+    expect(pairFailure(failed('error.pair_link'), 'check', typed).at).toBe('address');
     expect(pairFailure(failed('error.pair_address'), 'check', typed).at).toBe('address');
     for (const key of ['invalid', 'expired', 'used', 'malformed']) {
       expect(pairFailure(failed(`error.pair_code_${key}`), 'connect', known).at, key).toBe('code');

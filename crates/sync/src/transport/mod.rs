@@ -99,6 +99,10 @@ pub enum TransportError {
     /// Plain HTTP to an address that is not loopback: refused before any connection.
     #[error("plain HTTP is only for loopback addresses")]
     Insecure,
+    /// Plain HTTP beside a fingerprint to pin, which contradicts itself: refused before any
+    /// connection.
+    #[error("plain HTTP cannot be checked against a fingerprint")]
+    PlainWithPin,
     /// TLS without a fingerprint to pin: refused before any connection.
     #[error("the server's certificate needs a fingerprint")]
     Certificate,
@@ -248,8 +252,9 @@ impl Target {
     /// other). `pin` is the certificate's fingerprint from the pairing link.
     ///
     /// Blocks while the name resolves. Answers [`TransportError::Insecure`] for plain HTTP to
-    /// an address that is not loopback or with a fingerprint, and
-    /// [`TransportError::Certificate`] for TLS without one, both before any connection.
+    /// an address that is not loopback, [`TransportError::PlainWithPin`] for plain HTTP with a
+    /// fingerprint and [`TransportError::Certificate`] for TLS without one, all before any
+    /// connection.
     pub fn resolve(
         address: &str,
         pin: Option<Fingerprint>,
@@ -273,7 +278,7 @@ impl Target {
         let tls = match typed.tls {
             // `http://` beside a fingerprint contradicts itself: refused, or whoever holds the
             // port would be shown and joined without the check the link asked for.
-            Some(false) if pin.is_some() => return Err(TransportError::Insecure),
+            Some(false) if pin.is_some() => return Err(TransportError::PlainWithPin),
             Some(tls) => tls,
             None => !loopback || pin.is_some(),
         };
@@ -491,7 +496,7 @@ mod tests {
             if ok.contains("://") {
                 assert_eq!(
                     Target::resolve(ok, Some(pin()), &none),
-                    Err(TransportError::Insecure),
+                    Err(TransportError::PlainWithPin),
                     "{ok}"
                 );
             }
@@ -514,7 +519,7 @@ mod tests {
             // A fingerprint does not make plain HTTP acceptable.
             assert_eq!(
                 Target::resolve(refused, Some(pin()), &none),
-                Err(TransportError::Insecure),
+                Err(TransportError::PlainWithPin),
                 "{refused}"
             );
         }
