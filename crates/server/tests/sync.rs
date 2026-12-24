@@ -762,7 +762,16 @@ async fn a_running_server_holds_its_data_directory() {
     assert_eq!(again.map(|a| a.user), Some(account.user));
 
     server.stop().await;
-    let out = restore().await.unwrap();
+    // The stopped server's last tasks may still let go of the data (see `Server::start`). In the
+    // real program they end with the process.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let out = loop {
+        let out = restore().await.unwrap();
+        if out.status.code() != Some(2) || Instant::now() > deadline {
+            break out;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
     assert!(out.status.success(), "{}", say(&out));
     let server = Server::start(&data).await;
     let restored: Option<AccountInfo> = server
