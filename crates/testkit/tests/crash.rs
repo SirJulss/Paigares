@@ -361,8 +361,10 @@ impl Child {
             }
             96 if self.pick(3) == 0 => {
                 // A new name and PDF text: the search index changes with the documents.
+                // The name comes from an id: step numbers start again with every child, and a rename to
+                // the name the course already has is no step an undo could take back.
                 let course = self.course;
-                let title = format!("Kurs {}", self.seq);
+                let title = format!("Kurs {}", DocId(self.id()));
                 self.step(Effect::default(), |core| {
                     core.run(
                         &CourseRename {
