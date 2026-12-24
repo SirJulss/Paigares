@@ -114,6 +114,11 @@ export function inTauri(): boolean {
   return '__TAURI_INTERNALS__' in globalThis;
 }
 
+/** Whether this is a phone or tablet with Android, where nobody installs a program on a PATH. */
+export function onAndroid(userAgent = navigator.userAgent): boolean {
+  return /\bAndroid\b/.test(userAgent);
+}
+
 /**
  * Closes this window for good. The shell does not ask the page again (lib/closing.svelte.ts). A
  * browser closes only a window that a script opened.

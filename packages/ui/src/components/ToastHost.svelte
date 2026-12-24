@@ -11,7 +11,9 @@
   import { toasts } from '../lib/toast.svelte';
   import Icon from './Icon.svelte';
 
-  const toast = $derived(toasts.current);
+  let { shown = true }: { shown?: boolean } = $props();
+
+  const toast = $derived(shown ? toasts.current : undefined);
 </script>
 
 <div class="region" role="status" aria-live="polite">

@@ -21,7 +21,7 @@
   import Switch from '../components/Switch.svelte';
   import { app } from '../lib/app.svelte';
   import { inTauri } from '../lib/connect';
-  import { readerProblemText } from '../lib/errors';
+  import { cannotReadHere, READER_PROGRAM, readerProblemText } from '../lib/errors';
   import { formatBytes } from '../lib/format';
   import type { Locale } from '../lib/locale';
   import {
@@ -121,7 +121,12 @@
 
   /** Who reads the handwriting now (`reader.status`, then `reader_changed`). */
   let reader: ReaderStatus | undefined = $state.raw();
+  /** The program that reads is missing or keeps failing: a warning, not a hint. */
+  const readerProblem = $derived(
+    !cannotReadHere(reader) && (reader?.state === 'no_runtime' || reader?.state === 'failing'),
+  );
   const readerLine = $derived.by(() => {
+    if (cannotReadHere(reader)) return m.reader_not_here();
     switch (reader?.state) {
       case 'ready':
         return reader.server ? m.reader_ready_server() : m.reader_ready();
@@ -159,6 +164,18 @@
       // Without an answer the row keeps its choice and says nothing about the reader.
       () => {},
     );
+  }
+
+  /** Starts over with the program that kept failing; `reader_changed` says what came of it. */
+  async function tryReader() {
+    try {
+      await app.core.call('reader.retry', {});
+      await tick();
+      // The button may be gone: the keyboard stays at the choice it belongs to.
+      if (document.activeElement === document.body) document.getElementById('reading')?.focus();
+    } catch {
+      // The line stays as it is, with its button.
+    }
   }
 
   /** Back in the window: what was missing may have been installed meanwhile, in a terminal. */
@@ -432,7 +449,26 @@
           value={prefs.reader}
           onchange={(reader) => void set('reader', { reader })}
         />
-        <p class="hint reader" id="{uid}-reader-line" aria-live="polite">{readerLine}</p>
+        <div class={['reader-row', { 'warning-row': readerProblem }]}>
+          {#if readerProblem}<Icon name="triangle-alert" size="menu" />{/if}
+          <div class="says">
+            <p
+              class={['reader', { hint: !readerProblem }]}
+              id="{uid}-reader-line"
+              aria-live="polite"
+            >
+              <!-- The program's name stays in one piece. -->
+              {#each readerLine.split(READER_PROGRAM) as part, i (i)}
+                {#if i > 0}<span class="whole">{READER_PROGRAM}</span>{/if}{part}
+              {/each}
+            </p>
+            {#if readerProblem && reader?.state === 'failing'}
+              <Button data-action="reader.retry" data-place="context" onclick={tryReader}>
+                {m.action_retry()}
+              </Button>
+            {/if}
+          </div>
+        </div>
         {@render error('reader')}
       </div>
     </section>
@@ -533,6 +569,36 @@
   /* The line keeps its height until the core has answered, so nothing below it moves. */
   .reader {
     min-height: var(--type-secondary-line);
+  }
+
+  /* The program is missing or fails: the warning fill and sign, the text in the text colour. */
+  .warning-row {
+    display: flex;
+    gap: var(--space-12);
+    align-items: flex-start;
+    max-width: 65ch;
+    border-radius: var(--radius-control);
+    padding: var(--space-12);
+    background: var(--warning-soft);
+    color: var(--text);
+    font: var(--type-secondary);
+  }
+
+  .warning-row > :global(svg) {
+    flex: none;
+    color: var(--warning);
+  }
+
+  .warning-row .says {
+    display: grid;
+    flex: 1;
+    gap: var(--space-12);
+    justify-items: start;
+    text-wrap: pretty;
+  }
+
+  .whole {
+    white-space: nowrap;
   }
 
   .error {

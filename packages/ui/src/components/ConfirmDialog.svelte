@@ -16,12 +16,14 @@
     confirm: string;
     /** The way back, where Abbrechen does not say what happens. */
     cancel?: string;
+    /** The way back loses nothing and is the one to take: the filled button, at the end. */
+    stay?: boolean;
     /** Runs the action; a rejection keeps the dialog open with an error. */
     onconfirm: () => Promise<void>;
     onclose: () => void;
   }
 
-  let { title, body, confirm, cancel, onconfirm, onclose }: Props = $props();
+  let { title, body, confirm, cancel, stay = false, onconfirm, onclose }: Props = $props();
 
   let dialog: HTMLDialogElement | undefined = $state();
   let back: HTMLButtonElement | undefined = $state();
@@ -65,13 +67,18 @@
   <h2 id="{uid}-title">{title}</h2>
   <p id="{uid}-body">{body}</p>
   {#if failed}<p class="error" role="alert">{m.error_generic()}</p>{/if}
-  <div class="buttons">
-    <Button variant="secondary" bind:ref={back} onclick={() => onclose()}>
-      {cancel ?? m.action_cancel()}
-    </Button>
-    <Button variant="danger" aria-busy={busy} onclick={run}>{confirm}</Button>
+  <div class={['buttons', { stay }]}>
+    {#if !stay}{@render wayBack('secondary')}{/if}
+    <Button variant="danger" quiet={stay} aria-busy={busy} onclick={run}>{confirm}</Button>
+    {#if stay}{@render wayBack('primary')}{/if}
   </div>
 </dialog>
+
+{#snippet wayBack(variant: 'primary' | 'secondary')}
+  <Button {variant} bind:ref={back} onclick={() => onclose()}>
+    {cancel ?? m.action_cancel()}
+  </Button>
+{/snippet}
 
 <style>
   dialog {
@@ -102,6 +109,7 @@
 
   h2 {
     font: var(--type-h3);
+    text-wrap: balance;
   }
 
   p {
@@ -140,6 +148,10 @@
     .buttons {
       flex-direction: column-reverse;
       align-items: stretch;
+    }
+
+    .buttons.stay {
+      flex-direction: column;
     }
   }
 
