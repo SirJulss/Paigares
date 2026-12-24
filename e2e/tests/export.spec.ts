@@ -444,6 +444,17 @@ test.describe('slides (docs/api/test3.md, "Slides in exports")', () => {
       };
     });
   }
+  /** The browser gives no picture for these calls (from 1), as when its memory runs out. */
+  const losePictures = (page: Page, calls: number[]) =>
+    page.evaluate((lost) => {
+      const toBlob = HTMLCanvasElement.prototype.toBlob;
+      let n = 0;
+      HTMLCanvasElement.prototype.toBlob = function (done, ...rest) {
+        if (lost.includes(++n)) done(null);
+        else toBlob.call(this, done, ...rest);
+      };
+    }, calls);
+
   const sent = (page: Page): Promise<Sent[]> =>
     page.evaluate(() =>
       Promise.all((globalThis as unknown as { sentSlides: Promise<Sent>[] }).sentSlides),
@@ -534,20 +545,30 @@ test.describe('slides (docs/api/test3.md, "Slides in exports")', () => {
     );
   });
 
+  test('a slide whose picture failed once is drawn again and is in the export', async ({
+    page,
+  }) => {
+    await lectureOfSlides(page, 3);
+    await openExport(page);
+    await losePictures(page, [2]);
+    const file = page.waitForEvent('download', { timeout: 30_000 });
+    await run(page).click();
+    await file;
+    expect((await sent(page)).map((s) => [s.page, s.width])).toEqual([
+      [1, 1654],
+      [2, 1654],
+      [3, 1654],
+    ]);
+    await expect(toast(page).filter({ hasText: 'fehlt im Export' })).toHaveCount(0);
+  });
+
   test('a slide that cannot be drawn is a frame, the others come, and the result names its page', async ({
     page,
   }) => {
     await lectureOfSlides(page, 4);
     await openExport(page);
-    // The browser gives no picture for the second slide, as when its memory runs out.
-    await page.evaluate(() => {
-      const toBlob = HTMLCanvasElement.prototype.toBlob;
-      let n = 0;
-      HTMLCanvasElement.prototype.toBlob = function (done, ...rest) {
-        if (++n === 2) done(null);
-        else toBlob.call(this, done, ...rest);
-      };
-    });
+    // The browser gives no picture for the second slide, however often it is asked.
+    await losePictures(page, [2, 3, 4]);
     const file = page.waitForEvent('download', { timeout: 30_000 });
     await run(page).click();
     await file;
@@ -577,10 +598,12 @@ test.describe('slides (docs/api/test3.md, "Slides in exports")', () => {
       placeOf(page),
     );
     const second = pages.findIndex((p) => p.background?.page === 2);
-    await page.evaluate(
-      (key) => localStorage.setItem(`paigares-drawing:${key}`, `2 ${Date.now()}`),
-      `${pages[second]?.background?.blob}#2`,
-    );
+    // Not while the editor still draws the slide: the end of that draw takes the mark away.
+    await page.waitForFunction((key) => {
+      if (localStorage.getItem(key) !== null) return false;
+      localStorage.setItem(key, `2 ${Date.now()}`);
+      return true;
+    }, `paigares-drawing:${pages[second]?.background?.blob}#2`);
     const file = page.waitForEvent('download', { timeout: 30_000 });
     await run(page).click();
     await file;
