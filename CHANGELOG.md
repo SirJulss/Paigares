@@ -101,3 +101,4 @@ Notable changes to Paigares, newest first. The format follows [Keep a Changelog]
 - Linux: a two-finger gesture on the trackpad or on the bar no longer enlarges the whole window, which pushed the bar out of sight until a restart. On the trackpad it now zooms and moves the page.
 - Next to a hovering pen, fingers of the other hand work, two fingers zoom and a short tap presses a button; only the resting hand stays without effect.
 - The mouse cursor disappears while you use the pen and comes back when you move the mouse.
+- Correct where the reading is wrong: tap a word or a sign in the Typeset view, and "Edit LaTeX" opens with exactly that place selected; tap it twice to go straight there.

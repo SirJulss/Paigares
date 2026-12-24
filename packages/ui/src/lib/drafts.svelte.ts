@@ -6,6 +6,7 @@
 // this window and are gone when it closes.
 
 import type { Block, DocId, StrokeId } from '@paigares/api';
+import type { SourceSpan } from '@paigares/preview';
 import { SvelteMap } from 'svelte/reactivity';
 import { blockOf, editableSource, idOf } from './typeset';
 
@@ -20,6 +21,8 @@ export class Draft {
   strokes: readonly StrokeId[];
   /** Where the caret was, for a field that is drawn anew. */
   caret: number | undefined;
+  /** The place that was tapped: selected once, when the field opens. */
+  spot: SourceSpan | undefined;
 
   constructor(block: Block) {
     this.base = editableSource(block);
@@ -47,9 +50,15 @@ class Drafts {
     return this.#all.get(id)?.changed === true;
   }
 
-  /** Opens the field of a block: with the draft it has, else with its source. */
-  open(block: Block): void {
-    if (!this.#all.has(idOf(block))) this.#all.set(idOf(block), new Draft(block));
+  /**
+   * Opens the field of a block: with the draft it has, else with its source and `spot`, the place
+   * in it that was tapped, selected.
+   */
+  open(block: Block, spot?: SourceSpan): void {
+    if (this.#all.has(idOf(block))) return;
+    const draft = new Draft(block);
+    draft.spot = spot;
+    this.#all.set(idOf(block), draft);
   }
 
   drop(id: string): void {
