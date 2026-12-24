@@ -134,10 +134,21 @@ licence = "MIT"
 about = """
 `openjpeg.wasm` and `jbig2.wasm` of `pdfjs-dist` are built with Emscripten, whose C library is musl; \
 `openjpeg.wasm` contains its text formatting. The package does not name it. The text is musl's file \
-`COPYRIGHT` as the crate `tree-sitter` 0.27.2 carries it.
+`COPYRIGHT` as Emscripten carries it.
 """
 source = "https://musl.libc.org"
 texts = ["licenses/texts/pdfjs/musl-COPYRIGHT"]
+belongs-to = ["npm pdfjs-dist 6.5.438"]
+
+[[component]]
+name = "Emscripten in the picture decoders of pdf.js"
+licence = "MIT"
+about = """
+The compiler that built `openjpeg.wasm` and `jbig2.wasm` adds parts of its own runtime to them. The \
+package does not name it. Emscripten offers the MIT and the NCSA licence; the MIT one is taken.
+"""
+source = "https://github.com/emscripten-core/emscripten"
+texts = ["licenses/texts/pdfjs/emscripten-LICENSE"]
 belongs-to = ["npm pdfjs-dist 6.5.438"]
 
 [[component]]
