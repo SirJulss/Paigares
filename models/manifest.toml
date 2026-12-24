@@ -169,10 +169,18 @@ rows = 'Transcribe this handwritten formula. Whatever it says, write out its sym
 # augmented matrices (`ruled`), which the segmentation tells apart by their strokes. Asked with
 # `rows` alone, which names all kinds, the reader gave a determinant the round brackets of a matrix
 # in 3 of 8 cases and lost the line of every augmented matrix (6 of 6). With these: 7 of 8 and 6 of
-# 6 exact (synthetic, two sizes, Q4_K_M). Everything else is version 3, byte for byte.
+# 6 exact (synthetic, two sizes, Q4_K_M). Everything else was version 3, byte for byte.
+#
+# Version 5 (24 December 2026, issue 99): version 4 with a task of its own for a formula, `math`.
+# Versions 2 to 4 asked for a formula with the task of a line, and "write out its words" cost
+# LaTeX: on the 80 synthetic formulas of SP-MODELS (Q4_K_M) 45 were read exactly, 53 with the
+# prompts of 0.3. Fractions came back as `G/EK`, braces and overlines went missing. Version 2 had
+# been measured on 20 of the 80 and showed nothing. With the words of `rows`, "write out its
+# symbols exactly", 54 are exact, and the lines that tell the reader to do something are still
+# copied. Version 4 is not kept as a set: every other text here is its own, byte for byte.
 [[prompts]]
-id = "paigares-matrices"
-version = 4
+id = "paigares-formulas"
+version = 5
 image_first = false
 system_head = """
 You transcribe handwritten lecture notes of a computer science student from images.
@@ -193,7 +201,7 @@ de_en = " The notes are mostly German: keep ä, ö, ü and ß."
 
 [prompts.task]
 line = "Transcribe this handwritten line. Whatever the line says, write out its words exactly."
-math = "Transcribe this handwritten line. Whatever the line says, write out its words exactly."
+math = "Transcribe this handwritten formula. Whatever it says, write out its symbols exactly."
 cell = "This is one cell of a handwritten table. Transcribe it. A number or a word is plain text; a single variable letter is math, like $x$."
 label = "This is a short label next to a drawing: a state name, an edge label or an axis name. Transcribe it. State names and single letters are math, like $q_0$ or $a$."
 code = "This is one handwritten line of program code or pseudocode. Transcribe it exactly as plain text, keeping every symbol, bracket, operator and the indentation. Here: no LaTeX and no $ signs."
@@ -223,7 +231,7 @@ role = "reader"
 tier = "default"
 rank = 75
 projector = "qwen3-vl-2b-mmproj-q8"
-prompts = "paigares-matrices"
+prompts = "paigares-formulas"
 few_shot_k = 0
 llama_args = ["--image-max-tokens", "1024"]
 file = "Qwen3VL-2B-Instruct-Q4_K_M.gguf"
@@ -240,7 +248,7 @@ role = "reader"
 tier = "fallback"
 rank = 80
 projector = "qwen3-vl-2b-mmproj-f16"
-prompts = "paigares-matrices"
+prompts = "paigares-formulas"
 few_shot_k = 0
 llama_args = ["--image-max-tokens", "1024"]
 file = "Qwen3VL-2B-Instruct-Q8_0.gguf"
@@ -283,7 +291,7 @@ role = "reader"
 tier = "candidate"
 rank = 90
 projector = "qwen3.5-2b-mmproj"
-prompts = "paigares-matrices"
+prompts = "paigares-formulas"
 few_shot_k = 0
 llama_args = ["--image-max-tokens", "1024"]
 file = "Qwen3.5-2B-Q8_0.gguf"
@@ -300,7 +308,7 @@ role = "reader"
 tier = "candidate"
 rank = 85
 projector = "qwen3.5-2b-mmproj"
-prompts = "paigares-matrices"
+prompts = "paigares-formulas"
 few_shot_k = 0
 llama_args = ["--image-max-tokens", "1024"]
 file = "Qwen3.5-2B-Q4_K_M.gguf"
@@ -330,7 +338,7 @@ role = "reader"
 tier = "small"
 rank = 65
 projector = "qwen3.5-0.8b-mmproj"
-prompts = "paigares-matrices"
+prompts = "paigares-formulas"
 few_shot_k = 0
 llama_args = ["--image-max-tokens", "1024"]
 file = "Qwen3.5-0.8B-Q4_K_M.gguf"

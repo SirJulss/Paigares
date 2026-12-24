@@ -613,7 +613,7 @@ mod tests {
         assert!(task(RegionKind::Math, Rows::Brackets).contains(r"\begin{pmatrix}"));
         assert!(task(RegionKind::Math, Rows::Bars).contains(r"\begin{vmatrix}"));
         assert!(task(RegionKind::Math, Rows::Ruled).contains(r"\begin{array}"));
-        assert_eq!(task(RegionKind::Math, Rows::None), line);
+        assert!(!task(RegionKind::Math, Rows::None).contains(r"\begin"));
         for rows in [Rows::Brackets, Rows::Bars, Rows::Ruled] {
             assert_eq!(task(RegionKind::Line, rows), line);
         }

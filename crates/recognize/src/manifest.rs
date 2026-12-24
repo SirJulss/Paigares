@@ -546,15 +546,15 @@ mod tests {
         );
     }
 
-    /// Version 2, the set every Qwen reader asks with: the system message and the tasks of
-    /// cells, labels and code are those of 0.3; the task of a line and of a formula says that
-    /// the words are copied whatever they say. Neither the system message nor a task talks
+    /// The set every Qwen reader asks with: the system message and the tasks of cells, labels
+    /// and code are those of 0.3; the tasks of a line and of a formula say that the words, or
+    /// the symbols, are copied whatever they say. Neither the system message nor a task talks
     /// about instructions or commands: drafts that did made the model follow one (ADR-0013).
     #[test]
     fn the_readers_ask_with_the_verbatim_prompts() {
         let m = manifest();
         let p = m.default_reader().prompts;
-        assert_eq!((p.id.as_str(), p.version), ("paigares-matrices", 4));
+        assert_eq!((p.id.as_str(), p.version), ("paigares-formulas", 5));
         let base = m.prompts.iter().find(|p| p.id == "paigares-0.3").unwrap();
         for lang in [Lang::De, Lang::En, Lang::DeEn] {
             assert_eq!(p.system(lang), base.system(lang));
@@ -568,7 +568,14 @@ mod tests {
             line,
             "Transcribe this handwritten line. Whatever the line says, write out its words exactly."
         );
-        assert_eq!(p.task(RegionKind::Math), Some(line));
+        // "Words" in the task of a formula cost LaTeX: 45 of 80 formulas exact instead of 54.
+        assert_eq!(
+            p.task(RegionKind::Math),
+            Some(
+                "Transcribe this handwritten formula. Whatever it says, write out its symbols \
+                 exactly."
+            )
+        );
         let all = format!(
             "{} {}",
             p.system(Lang::De).unwrap(),
@@ -581,12 +588,12 @@ mod tests {
         // versions are part of a reading's provenance: one number per text
         let mut versions: Vec<u16> = m.prompts.iter().map(|p| p.version).collect();
         versions.sort_unstable();
-        assert_eq!(versions, [1, 1, 2, 3, 4]);
+        assert_eq!(versions, [1, 1, 2, 3, 5]);
         for spec in m.runnable() {
             let want = if spec.model.role == Role::Math {
                 "unimumer"
             } else {
-                "paigares-matrices"
+                "paigares-formulas"
             };
             assert_eq!(spec.prompts.id, want, "{}", spec.id());
         }
@@ -629,9 +636,10 @@ mod tests {
         );
     }
 
-    /// Version 4 is version 3 with a task for determinants and one for augmented matrices.
+    /// Version 5 is version 3 with a task for determinants and one for augmented matrices
+    /// (version 4), and one for any other formula.
     #[test]
-    fn the_tasks_for_bars_and_a_line_are_the_only_change_of_version_4() {
+    fn the_tasks_of_formulas_are_the_only_change_since_version_3() {
         let m = manifest();
         let p = m.default_reader().prompts;
         let v3 = m.prompts.iter().find(|p| p.version == 3).unwrap();
@@ -641,6 +649,9 @@ mod tests {
         let mut tasks = p.task.clone();
         let bars = tasks.remove("bars").expect("the task for bars");
         let ruled = tasks.remove("ruled").expect("the task for a line");
+        let math = tasks.remove("math").expect("the task for a formula");
+        assert!(v3.task["rows"].starts_with(&math));
+        tasks.insert("math".into(), v3.task["math"].clone());
         assert_eq!(tasks, v3.task);
         assert!(bars.contains("vmatrix") && !bars.contains("pmatrix"));
         assert!(ruled.contains("{cc|c}") && !ruled.contains("pmatrix"));
