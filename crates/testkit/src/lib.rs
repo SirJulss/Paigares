@@ -4,8 +4,8 @@
 //! - [`Rng`]: a small deterministic PRNG, so fixtures and property tests replay from a seed;
 //! - [`synth`]: synthetic handwriting as valid format v1 strokes (later: Hershey glyphs, ported
 //!   from 0.3 `tools/synth.mjs`);
-//! - [`net`]: a simulated network (drop, duplicate, reorder, partition, reset) for the
-//!   multi-device simulator; the simulator itself drives cores and a hub and lives with the sync
+//! - [`net`]: a simulated network (drop, duplicate, reorder, partition, reset, and lanes that
+//!   keep the order of a connection) for the multi-device simulator; the simulator itself drives cores and a hub and lives with the sync
 //!   properties in `tests/sim/` and `tests/sync_properties.rs`, because this library stays on
 //!   `ink` and `model`;
 //! - [`fake_llama`]: a stand-in for llama-server (also the binary `fake-llama-server`), so the

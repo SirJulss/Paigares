@@ -19,10 +19,13 @@
 //! implements. [`validate::check_batch`] is what the server runs on every batch. Network code
 //! lives only in this crate, `recognize` and the server.
 //!
-//! Reliability does not rest on the transport: a link per document knows a lower bound of what
-//! the other side holds and sends the difference again until it is acknowledged ([`link`]), so
-//! dropped, duplicated and reordered frames, restarts on either side and a server restored from
-//! an older backup all end in the same state (property tests in `paigares-testkit`).
+//! Reliability rests on the transport in one place only: a link per document knows a lower
+//! bound of what the other side holds and sends the difference again until it is acknowledged
+//! ([`link`]), so dropped, duplicated and reordered frames, restarts on either side and a
+//! server restored from an older backup all end in the same state (property tests in
+//! `paigares-testkit`). The one place is a device that deletes its copy of a document: what it
+//! sent about the document before must not arrive behind what it sends after, which is the
+//! order of a connection ([`link`], "Order").
 
 mod clock;
 mod frame;
