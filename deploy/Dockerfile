@@ -47,7 +47,7 @@ RUN --mount=type=cache,id=paigares-cargo-registry,target=/usr/local/cargo/regist
     cargo build --release --locked --target "$triple" -p paigares-server --bin paigares; \
     install -D -m 0755 "target/$triple/release/paigares" /out/paigares
 
-FROM docker.io/library/debian:trixie-20261123-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+FROM docker.io/library/debian:trixie-20261218-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends ca-certificates curl; \
